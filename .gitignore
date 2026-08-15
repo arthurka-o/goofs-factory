@@ -1,0 +1,11 @@
+node_modules
+**/node_modules
+**/dist
+**/.next
+**/.turbo
+data/
+apps/runtime/generated/
+apps/runtime/.codegen-tmp/
+.env
+*.log
+apps/runtime/.goof-cache/

@@ -1,0 +1,183 @@
+import { randomUUID } from "node:crypto";
+import { readdir, readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { eq } from "drizzle-orm";
+import {
+  goofDefinitionVersions,
+  goofDefinitions,
+  goofInstances,
+  streamers,
+  type Db,
+} from "@goofs/db";
+import { SDK_VERSION, type GoofBundleFiles } from "@goofs/goof-sdk";
+import { compileBundle } from "./loader";
+
+/**
+ * The two hand-written contract goofs, seeded as ordinary goof definitions. Nothing about
+ * how they load differs from how a generated goof will load in M6 — that is the point of
+ * seeding them rather than special-casing them.
+ */
+export const CONTRACT_GOOFS = [
+  {
+    slug: "spotlight",
+    definitionId: "def-spotlight",
+    name: "Viewer Spotlight",
+    description:
+      "A randomly chosen viewer who typed !play gets their picture and name on stream, and their chat messages are spoken aloud.",
+    kind: "static" as const,
+  },
+  {
+    slug: "bingo",
+    definitionId: "def-bingo",
+    name: "Bingo Board",
+    description:
+      "A 5x5 board of things that might happen on stream. The streamer marks squares from the control panel as they happen.",
+    kind: "static" as const,
+  },
+];
+
+export interface SeedOptions {
+  db: Db;
+  /** Repo-root `goofs/` directory. */
+  goofsDir: string;
+  streamerId: string;
+  cacheRoot: string;
+}
+
+export interface SeededGoof {
+  definitionId: string;
+  instanceId: string;
+  version: number;
+  bundleHash: string;
+}
+
+async function readBundle(dir: string): Promise<GoofBundleFiles> {
+  const files: GoofBundleFiles = {};
+  for (const entry of await readdir(dir, { withFileTypes: true })) {
+    if (!entry.isFile()) continue;
+    if (!/\.(ts|tsx)$/.test(entry.name)) continue;
+    files[entry.name] = await readFile(join(dir, entry.name), "utf8");
+  }
+  return files;
+}
+
+/**
+ * Compile first, store second — always. A definition version that exists in the database is
+ * compilable by construction, which is what moves "it didn't build" off the stream and into
+ * generation time where it belongs.
+ */
+export async function seedContractGoofs(options: SeedOptions): Promise<SeededGoof[]> {
+  const { db, streamerId } = options;
+
+  db.insert(streamers)
+    .values({ id: streamerId })
+    .onConflictDoNothing()
+    .run();
+
+  const seeded: SeededGoof[] = [];
+
+  for (const fixture of CONTRACT_GOOFS) {
+    const files = await readBundle(join(options.goofsDir, fixture.slug));
+    const compiled = await compileBundle(files, { cacheRoot: options.cacheRoot });
+
+    db.insert(goofDefinitions)
+      .values({
+        id: fixture.definitionId,
+        name: fixture.name,
+        description: fixture.description,
+        kind: fixture.kind,
+        origin: "library",
+        visibility: "library",
+      })
+      .onConflictDoNothing()
+      .run();
+
+    const versions = db
+      .select()
+      .from(goofDefinitionVersions)
+      .where(eq(goofDefinitionVersions.definitionId, fixture.definitionId))
+      .all();
+
+    let version = versions.find((v) => v.bundleHash === compiled.bundleHash)?.version;
+
+    if (version === undefined) {
+      // Versions are immutable; edited source is always a new one, never a rewrite.
+      version = versions.reduce((max, v) => Math.max(max, v.version), 0) + 1;
+      db.insert(goofDefinitionVersions)
+        .values({
+          definitionId: fixture.definitionId,
+          version,
+          files,
+          bundleHash: compiled.bundleHash,
+          controlsManifest: compiled.controlsManifest,
+          sdkVersion: SDK_VERSION,
+        })
+        .run();
+    }
+
+    const instanceId = `inst-${fixture.slug}`;
+    const [existing] = db
+      .select()
+      .from(goofInstances)
+      .where(eq(goofInstances.id, instanceId))
+      .limit(1)
+      .all();
+
+    if (!existing) {
+      db.insert(goofInstances)
+        .values({
+          id: instanceId,
+          streamerId,
+          goofDefinitionId: fixture.definitionId,
+          pinnedVersion: version,
+          running: false,
+          overlayToken: randomUUID(),
+        })
+        .run();
+    } else if (existing.pinnedVersion !== version) {
+      // Fixture-only behaviour. A real instance pins its version precisely so a shared goof
+      // can't change under a live stream; these two are our own source, edited by us, and
+      // leaving them pinned to stale code would just be confusing during development.
+      console.log(
+        `[seed] repinning ${instanceId} from version ${existing.pinnedVersion} to ${version}`
+      );
+      db.update(goofInstances)
+        .set({ pinnedVersion: version })
+        .where(eq(goofInstances.id, instanceId))
+        .run();
+    }
+
+    seeded.push({
+      definitionId: fixture.definitionId,
+      instanceId,
+      version,
+      bundleHash: compiled.bundleHash,
+    });
+  }
+
+  return seeded;
+}
+
+/**
+ * Adds a second instance of an existing definition. Used by the contract harness to prove
+ * one definition can serve many instances with fully independent state — the cheapest
+ * available check that the definition/instance split and capability-passing actually hold.
+ */
+export function createInstance(
+  db: Db,
+  params: { id: string; streamerId: string; definitionId: string; version: number }
+): string {
+  db.insert(streamers).values({ id: params.streamerId }).onConflictDoNothing().run();
+  db.insert(goofInstances)
+    .values({
+      id: params.id,
+      streamerId: params.streamerId,
+      goofDefinitionId: params.definitionId,
+      pinnedVersion: params.version,
+      running: false,
+      overlayToken: randomUUID(),
+    })
+    .onConflictDoNothing()
+    .run();
+  return params.id;
+}

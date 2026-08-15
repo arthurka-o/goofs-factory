@@ -1,0 +1,431 @@
+import assert from "node:assert/strict";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before, describe, test } from "node:test";
+import type { RuntimeEvent } from "@goofs/types";
+import { createInstance } from "../src/goof/seed";
+import {
+  createTestPlatform,
+  REPO_ROOT,
+  seededGoof,
+  waitFor,
+  type TestPlatform,
+} from "./harness";
+
+/**
+ * The M2 contract harness.
+ *
+ * Every assertion in this file exists because the first build passed every milestone while
+ * being wrong. With one goof, "correctly generic" and "hardcoded to this goof" are
+ * observationally identical — so these tests are written against *two* structurally
+ * different goofs, and the ones that matter most are the ones bingo can fail on its own.
+ */
+
+interface SpotlightState {
+  selected: { userId: string; displayName: string } | null;
+  imageUrl: string | null;
+  lastSpoken: string | null;
+}
+
+interface BingoState {
+  size: number;
+  cells: string[];
+  marked: number[];
+  lines: number[][];
+}
+
+const SPOTLIGHT = "def-spotlight";
+const BINGO = "def-bingo";
+
+describe("M2 (a) — two structurally different goofs, one platform", () => {
+  let dir: string;
+  let platform: TestPlatform;
+
+  before(async () => {
+    dir = await mkdtemp(join(tmpdir(), "goofs-contract-"));
+    platform = await createTestPlatform(dir);
+  });
+
+  after(async () => {
+    await platform.shutdown();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  test("the spotlight goof runs: pool, reroll, chat, and platform-owned speech", async () => {
+    const { instanceId } = seededGoof(platform, SPOTLIGHT);
+    await platform.manager.startInstance(instanceId);
+    const runtime = platform.manager.get(instanceId)!;
+
+    // Rerolling before anyone has opted in is normal, not an error.
+    assert.equal(runtime.dispatchControl("reroll", null), true);
+    assert.equal((runtime.snapshot().data as SpotlightState).selected, null);
+
+    platform.simulated.inject("pixel_pat", "!play");
+    await waitFor(
+      () => Object.values(runtime.snapshot().pool).some((p) => p.length > 0),
+      "viewer joined the pool"
+    );
+
+    runtime.dispatchControl("reroll", null);
+    await waitFor(
+      () => (runtime.snapshot().data as SpotlightState).selected !== null,
+      "a viewer was selected"
+    );
+    const selected = (runtime.snapshot().data as SpotlightState).selected!;
+    assert.equal(selected.displayName, "pixel_pat");
+
+    // A message from someone else is ignored; one from the selected viewer is spoken.
+    platform.simulated.inject("someone_else", "hello?");
+    platform.simulated.inject("pixel_pat", "hi chat");
+
+    await waitFor(
+      () => platform.eventsFor(instanceId).some((e) => e.type === "speech"),
+      "speech was delivered"
+    );
+
+    const speech = platform
+      .eventsFor(instanceId)
+      .filter((e): e is Extract<RuntimeEvent, { type: "speech" }> => e.type === "speech");
+    assert.equal(speech.length, 1, "only the selected viewer is voiced");
+    assert.equal(speech[0].text, "hi chat");
+    assert.equal(speech[0].speaker, "spotlight", "the goof names a speaker, not a channel");
+
+    // The whole point of platform-owned audio: the goof's state never carries an audio URL,
+    // which is also what makes opaque state and TTS non-contradictory.
+    const published = JSON.stringify(runtime.snapshot().data);
+    assert.ok(speech[0].audioUrl.startsWith("test://audio/"));
+    assert.ok(!published.includes("test://audio"), "goof state must not contain audio URLs");
+    assert.ok(!published.includes("audioUrl"));
+  });
+
+  test("the bingo goof runs on the same platform using no capabilities at all", async () => {
+    const { instanceId } = seededGoof(platform, BINGO);
+    await platform.manager.startInstance(instanceId);
+    const runtime = platform.manager.get(instanceId)!;
+
+    const initial = runtime.snapshot().data as BingoState;
+    assert.equal(initial.marked.length, 0);
+    assert.equal(initial.cells.length, 25);
+
+    // A grid press: an id that was never declared as a descriptor, carrying a payload. This
+    // is the case a closed control union cannot express at all.
+    assert.equal(runtime.dispatchControl("board:7", "7"), true);
+    await waitFor(
+      () => (runtime.snapshot().data as BingoState).marked.length === 1,
+      "square 7 was marked"
+    );
+    assert.deepEqual((runtime.snapshot().data as BingoState).marked, [7]);
+
+    // Re-declaring controls at runtime is normal: the board's marks live in the declaration.
+    const declared = runtime.snapshot().controls;
+    const board = declared.find((c) => c.id === "board");
+    assert.ok(board && board.kind === "grid");
+    assert.equal(board.cells[7].state, "marked");
+    assert.equal(board.cells[6].state, undefined);
+
+    // A collection replaced wholesale, not index-merged — the exact shape of state change
+    // that a flat-scalar goof could never have surfaced.
+    runtime.dispatchControl("board:7", "7");
+    await waitFor(
+      () => (runtime.snapshot().data as BingoState).marked.length === 0,
+      "square 7 was unmarked"
+    );
+
+    for (const i of [0, 1, 2, 3, 4]) runtime.dispatchControl(`board:${i}`, String(i));
+    await waitFor(
+      () => (runtime.snapshot().data as BingoState).lines.length > 0,
+      "a winning line was detected"
+    );
+    assert.deepEqual((runtime.snapshot().data as BingoState).lines, [[0, 1, 2, 3, 4]]);
+
+    // Nothing external: bingo never speaks, never reads chat, never touches the pool.
+    const bingoEvents = platform.eventsFor(instanceId);
+    assert.equal(bingoEvents.filter((e) => e.type === "speech").length, 0);
+    assert.deepEqual(runtime.snapshot().pool, {});
+  });
+
+  test("both goofs are running at once and neither is the platform's special case", async () => {
+    const spotlight = platform.manager.get(seededGoof(platform, SPOTLIGHT).instanceId)!;
+    const bingo = platform.manager.get(seededGoof(platform, BINGO).instanceId)!;
+
+    assert.equal(spotlight.isRunning(), true);
+    assert.equal(bingo.isRunning(), true);
+
+    // Stopping one must not disturb the other — the lifecycle is per instance.
+    await bingo.stop();
+    assert.equal(bingo.isRunning(), false);
+    assert.equal(spotlight.isRunning(), true);
+    assert.equal(
+      (spotlight.snapshot().data as SpotlightState).selected?.displayName,
+      "pixel_pat"
+    );
+
+    await bingo.start();
+    assert.equal(bingo.isRunning(), true);
+  });
+});
+
+describe("M2 (a) — no goof-specific code in any shared package", () => {
+  /**
+   * The rule this codebase exists to hold. It is checked mechanically because it was
+   * violated silently last time: `packages/types` shipped an `OverlayState` whose fields
+   * were one goof's, and every test still passed.
+   *
+   * This is a heuristic and it knows it — the real guard is the two goofs above running on
+   * unmodified shared code. But a word list catches the specific way it went wrong before,
+   * and costs nothing.
+   */
+  const SHARED_PACKAGES = [
+    "packages/types/src",
+    "packages/goof-sdk/src",
+    "packages/platform-primitives/src",
+  ];
+
+  /**
+   * Concepts belonging to exactly one goof. Deliberately excludes generic vocabulary the
+   * platform legitimately owns — `cell`, `grid`, and `board` are control primitives that any
+   * board-shaped goof uses, not bingo's private property.
+   */
+  const GOOF_CONCEPTS = [
+    "spotlight",
+    "bingo",
+    "reroll",
+    "selectedviewer",
+    "viewerimage",
+    "clearboard",
+    "def-spotlight",
+    "def-bingo",
+  ];
+
+  test("shared packages name no concept from one specific goof", async () => {
+    const offences: string[] = [];
+
+    for (const pkg of SHARED_PACKAGES) {
+      const root = join(REPO_ROOT, pkg);
+      for (const file of await sourceFiles(root)) {
+        const code = stripComments(await readFile(file, "utf8")).toLowerCase();
+        for (const concept of GOOF_CONCEPTS) {
+          if (code.includes(concept)) {
+            offences.push(`${file.replace(REPO_ROOT + "/", "")}: "${concept}"`);
+          }
+        }
+      }
+    }
+
+    assert.deepEqual(
+      offences,
+      [],
+      `Shared packages must not name a specific goof's concepts:\n${offences.join("\n")}`
+    );
+  });
+});
+
+describe("M2 (b) — one definition, many instances, independent state", () => {
+  let dir: string;
+  let platform: TestPlatform;
+
+  before(async () => {
+    dir = await mkdtemp(join(tmpdir(), "goofs-instances-"));
+    platform = await createTestPlatform(dir);
+  });
+
+  after(async () => {
+    await platform.shutdown();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  /**
+   * The cheapest possible proof that the definition/instance split and capability-passing
+   * actually hold. The first build's module-level `Map<streamerId, session>` that goof code
+   * reached into by id could not have passed this at all.
+   */
+  test("two instances of the same definition share code and share nothing else", async () => {
+    const bingo = seededGoof(platform, BINGO);
+
+    const second = createInstance(platform.db, {
+      id: "inst-bingo-second-streamer",
+      streamerId: "other-streamer",
+      definitionId: bingo.definitionId,
+      version: bingo.version,
+    });
+
+    await platform.manager.startInstance(bingo.instanceId);
+    await platform.manager.startInstance(second);
+
+    const first = platform.manager.get(bingo.instanceId)!;
+    const other = platform.manager.get(second)!;
+
+    first.dispatchControl("board:1", "1");
+    other.dispatchControl("board:20", "20");
+    other.dispatchControl("board:21", "21");
+
+    await waitFor(
+      () => (other.snapshot().data as BingoState).marked.length === 2,
+      "the second instance marked two squares"
+    );
+
+    assert.deepEqual((first.snapshot().data as BingoState).marked, [1]);
+    assert.deepEqual((other.snapshot().data as BingoState).marked, [20, 21]);
+
+    // Same code, different instances: one compiled module, two contexts.
+    const rows = platform.db
+      .select()
+      .from((await import("@goofs/db")).goofInstances)
+      .all()
+      .filter((r) => r.goofDefinitionId === bingo.definitionId);
+    assert.equal(rows.length, 2);
+    assert.equal(rows[0].pinnedVersion, rows[1].pinnedVersion);
+
+    // Events are addressed per instance, never per streamer.
+    const firstStates = platform
+      .eventsFor(bingo.instanceId)
+      .filter((e) => e.type === "state");
+    const otherStates = platform.eventsFor(second).filter((e) => e.type === "state");
+    assert.ok(firstStates.length > 0 && otherStates.length > 0);
+  });
+});
+
+describe("M2 (c) — a runtime restart restores state, controls, and the viewer pool", () => {
+  let dir: string;
+
+  before(async () => {
+    dir = await mkdtemp(join(tmpdir(), "goofs-restart-"));
+  });
+
+  after(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  /**
+   * A streamer must not lose a half-marked board because we deployed mid-stream. This is the
+   * condition that makes durable state a property of the platform rather than a promise, and
+   * it is checked against a real second process-lifetime over the same database file.
+   */
+  test("a half-marked board is still half-marked after the runtime dies", async () => {
+    const before = await createTestPlatform(dir);
+    const bingo = seededGoof(before, BINGO);
+    const spotlight = seededGoof(before, SPOTLIGHT);
+
+    await before.manager.startInstance(bingo.instanceId);
+    await before.manager.startInstance(spotlight.instanceId);
+
+    const board = before.manager.get(bingo.instanceId)!;
+    for (const i of [2, 8, 14]) board.dispatchControl(`board:${i}`, String(i));
+    await waitFor(
+      () => (board.snapshot().data as BingoState).marked.length === 3,
+      "three squares were marked"
+    );
+
+    before.simulated.inject("queue_of_hearts", "!play");
+    const spot = before.manager.get(spotlight.instanceId)!;
+    await waitFor(
+      () => (spot.snapshot().pool["!play"] ?? []).length === 1,
+      "a viewer opted in"
+    );
+    spot.dispatchControl("reroll", null);
+    await waitFor(
+      () => (spot.snapshot().data as SpotlightState).selected !== null,
+      "a viewer was selected"
+    );
+
+    // The process goes away. Not a stop: `running` must survive, or boot resumes nothing.
+    await before.shutdown();
+
+    const after = await createTestPlatform(dir);
+    try {
+      await after.manager.bootRunning();
+
+      const rebootedBoard = after.manager.get(bingo.instanceId);
+      assert.ok(rebootedBoard, "the bingo instance was resumed automatically");
+      assert.equal(rebootedBoard.isRunning(), true);
+      assert.deepEqual(
+        (rebootedBoard.snapshot().data as BingoState).marked,
+        [2, 8, 14],
+        "the half-marked board came back half-marked"
+      );
+
+      // Controls survive too, so the panel renders correctly before anything is pressed.
+      const declared = rebootedBoard.snapshot().controls.find((c) => c.id === "board");
+      assert.ok(declared && declared.kind === "grid");
+      assert.equal(declared.cells[8].state, "marked");
+
+      const rebootedSpot = after.manager.get(spotlight.instanceId)!;
+      assert.equal(
+        (rebootedSpot.snapshot().data as SpotlightState).selected?.displayName,
+        "queue_of_hearts",
+        "the selected viewer survived the restart"
+      );
+      assert.equal(
+        (rebootedSpot.snapshot().pool["!play"] ?? []).length,
+        1,
+        "the opt-in pool survived, so nobody has to type !play again"
+      );
+
+      // And the restored state is live, not a frozen snapshot.
+      rebootedBoard.dispatchControl("board:3", "3");
+      await waitFor(
+        () => (rebootedBoard.snapshot().data as BingoState).marked.length === 4,
+        "the resumed goof still responds to controls"
+      );
+    } finally {
+      await after.shutdown();
+    }
+  });
+
+  test("an explicit stop is remembered as a stop, and reset returns to initial state", async () => {
+    const platform = await createTestPlatform(dir);
+    try {
+      const bingo = seededGoof(platform, BINGO);
+      await platform.manager.bootRunning();
+
+      const board = platform.manager.get(bingo.instanceId)!;
+      assert.equal(board.isRunning(), true);
+
+      await board.resetState();
+      assert.deepEqual(
+        (board.snapshot().data as BingoState).marked,
+        [],
+        "reset returns the goof to its declared initial state"
+      );
+      assert.equal(board.isRunning(), true, "reset restarts a running goof");
+
+      await board.stop();
+    } finally {
+      await platform.shutdown();
+    }
+
+    // A stopped goof stays stopped across a restart: lifecycle is persisted, not inferred
+    // from process uptime.
+    const later = await createTestPlatform(dir);
+    try {
+      await later.manager.bootRunning();
+      assert.equal(
+        later.manager.get(seededGoof(later, BINGO).instanceId),
+        undefined,
+        "a goof the streamer stopped is not resumed"
+      );
+    } finally {
+      await later.shutdown();
+    }
+  });
+});
+
+async function sourceFiles(root: string): Promise<string[]> {
+  const out: string[] = [];
+  for (const entry of await readdir(root, { withFileTypes: true, recursive: true })) {
+    if (!entry.isFile()) continue;
+    if (!/\.tsx?$/.test(entry.name)) continue;
+    out.push(join(entry.parentPath, entry.name));
+  }
+  return out;
+}
+
+/**
+ * The rule is about code, not prose. Explaining *why* the boundary exists — including by
+ * naming the goofs that stress it — is exactly what these comments are for, so they are
+ * stripped before the scan rather than being forced into euphemism.
+ */
+function stripComments(source: string): string {
+  return source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
+}

@@ -1,0 +1,103 @@
+import type { ChatMessage, Unsubscribe } from "./chat";
+import type { Pool, Viewer } from "./viewer";
+import type { ControlDescriptor, ControlValue } from "./controls";
+
+export interface LlmOptions {
+  system?: string;
+  maxOutputTokens?: number;
+  temperature?: number;
+}
+
+export interface SpeakOptions {
+  /**
+   * Names a speaker. The view binds a component to the same name, so each avatar animates
+   * to *its own* voice rather than to a global amplitude. Defaults to `"default"`.
+   */
+  as?: string;
+  /** Overrides the instance's configured voice, e.g. one voice per D&D persona. */
+  voiceId?: string;
+}
+
+export type LogLevel = "info" | "warn" | "error";
+
+/**
+ * Everything a goof may do. This object is *passed into* the goof's `start()`, never
+ * imported by it.
+ *
+ * That is not a style preference. Architecture.md names sandboxed execution as the real
+ * security boundary, and a sandboxed isolate cannot share a module-level registry with the
+ * host process — so an import-and-look-up API shape would make the eventual sandbox
+ * migration a rewrite of every goof ever generated. Passing one object in means that object
+ * becomes an RPC proxy under a sandbox and generated code is untouched. It is also what
+ * lets one compiled definition serve many instances at once, each with its own context.
+ *
+ * Note what is absent: no `streamerId` parameter anywhere. The context is already scoped to
+ * one instance for one streamer, so a goof cannot name another streamer to reach them.
+ */
+export interface GoofContext<TState = unknown> {
+  chat: {
+    onMessage(handler: (msg: ChatMessage) => void): Unsubscribe;
+    send(text: string): Promise<void>;
+  };
+
+  pool: {
+    /** Opt-in viewer pool, joined by typing `command` in chat. Persists across restarts. */
+    create(command: string): Pool;
+    /** Returns null on an empty pool — rerolling before anyone opted in is normal, not an error. */
+    pickRandom(pool: Pool): Viewer | null;
+  };
+
+  tts: {
+    /**
+     * The platform generates the audio, delivers it to this instance's overlay, plays it,
+     * and drives the audio-reactive animation. The goof never sees an audio URL and never
+     * sets a `speaking` flag.
+     *
+     * Resolves when the speech has been dispatched to a channel, not when playback ends.
+     * The platform runs a fixed number of channels and drops rather than queues without
+     * bound — late TTS is worse than no TTS on a live stream — so a call may legitimately
+     * result in nothing being spoken.
+     */
+    speak(text: string, opts?: SpeakOptions): Promise<void>;
+  };
+
+  state: {
+    /** Rehydrated from storage on restart; the goof's declared initial state when fresh. */
+    get(): TState;
+    /**
+     * Shallow top-level merge: each key in `patch` *replaces* the existing value rather than
+     * being merged into it, so publishing an array replaces the array. Publishing is how
+     * both the overlay and the control panel learn anything changed.
+     */
+    publish(patch: Partial<TState>): Promise<void>;
+  };
+
+  controls: {
+    /** Callable at any time. The panel re-renders to whatever the latest list is. */
+    declare(list: ControlDescriptor[]): void;
+    on(id: string, handler: (value: ControlValue) => void): Unsubscribe;
+    /** For generated control families — `onPrefix("cell:", ...)` catches every cell. */
+    onPrefix(
+      prefix: string,
+      handler: (id: string, value: ControlValue) => void
+    ): Unsubscribe;
+    /** The persisted value of a valued control, restored across restarts. */
+    value(id: string): ControlValue | undefined;
+  };
+
+  /** LLM-enabled goofs only. Static goofs never call this. */
+  llm: {
+    complete(prompt: string, opts?: LlmOptions): Promise<string>;
+  };
+
+  log(level: LogLevel, message: string): void;
+}
+
+/**
+ * A goof's `logic.ts` default export. May return a cleanup function, which the platform
+ * calls when the instance is stopped — that is where a goof releases anything `start()`
+ * created that the platform can't see, such as a timer.
+ */
+export type GoofStart<TState = unknown> = (
+  goof: GoofContext<TState>
+) => void | (() => void) | Promise<void | (() => void)>;
