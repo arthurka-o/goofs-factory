@@ -103,6 +103,11 @@ export function createHttpServer(deps: HttpServerDeps) {
       case "injectChatMessage":
         deps.simulated.inject(action.userLogin, action.text);
         break;
+      case "setVoiceBindings": {
+        const runtime = await deps.manager.load(instanceId);
+        runtime.setVoiceBindings(action.bindings);
+        break;
+      }
       default:
         res.status(400).json({ ok: false, error: `Unknown platform action` });
         return;

@@ -164,19 +164,3 @@ export function themeToCssVars(
   }
   return vars;
 }
-
-/**
- * Reads a numeric token off an element's computed style. Used for the motion constants,
- * which need to be numbers in JS rather than strings in CSS.
- */
-export function readNumericToken(
-  element: Element,
-  name: ThemeTokenName,
-  fallback: number
-): number {
-  const raw = getComputedStyle(element)
-    .getPropertyValue(`${CSS_VAR_PREFIX}${name}`)
-    .trim();
-  const parsed = Number.parseFloat(raw);
-  return Number.isFinite(parsed) ? parsed : fallback;
-}

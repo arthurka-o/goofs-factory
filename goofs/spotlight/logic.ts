@@ -32,11 +32,9 @@ export default function start(goof: GoofContext<State>) {
     const selected = goof.state.get().selected;
     if (!selected || msg.userId !== selected.userId) return;
 
-    const voiceId = goof.controls.value("voiceId");
-    await goof.tts.speak(msg.text, {
-      as: "spotlight",
-      voiceId: typeof voiceId === "string" && voiceId.length > 0 ? voiceId : undefined,
-    });
+    // `voice` is an alias the goof invents for a role, not a vendor's voice id — the
+    // streamer binds it to a real voice on their instance.
+    await goof.tts.speak(msg.text, { as: "spotlight", voice: "spotlight" });
     await goof.state.publish({ lastSpoken: msg.text });
   });
 }

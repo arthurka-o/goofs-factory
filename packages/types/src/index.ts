@@ -43,6 +43,8 @@ export interface GoofInstance {
   /** Persisted, so a runtime restart resumes exactly what was live. */
   running: boolean;
   controlValues: Record<string, ControlValue>;
+  /** Voice alias -> the configured TTS provider's voice id. */
+  voiceBindings: Record<string, string>;
   overlayToken: string;
 }
 
@@ -110,7 +112,9 @@ export type PlatformAction =
   | { type: "stop" }
   | { type: "resetState" }
   | { type: "setChatMode"; mode: ChatMode }
-  | { type: "injectChatMessage"; userLogin: string; text: string };
+  | { type: "injectChatMessage"; userLogin: string; text: string }
+  /** Audio is the platform's, so binding voices is a platform control, not a goof's. */
+  | { type: "setVoiceBindings"; bindings: Record<string, string> };
 
 export type ChatMode = "dry" | "live";
 
@@ -122,4 +126,8 @@ export interface InstanceSnapshot {
   running: boolean;
   chatMode: ChatMode;
   bundleHash: string;
+  /** Which TTS vendor is configured, and whether speech will be audible at all. */
+  tts: { provider: string; configured: boolean };
+  /** Voice aliases this goof has actually asked for, so the panel can offer bindings. */
+  requestedVoices: string[];
 }

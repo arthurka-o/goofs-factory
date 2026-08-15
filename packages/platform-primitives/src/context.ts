@@ -9,15 +9,23 @@ import type {
   Unsubscribe,
   Viewer,
 } from "@goofs/goof-sdk";
+import type { SynthesisResult, TtsProvider } from "@goofs/tts";
 import { ControlRegistry } from "./controls";
 import { PoolRegistry } from "./pool";
 import { GoofStateHandle } from "./state";
-import { SpeechDirector, type Speech, type TtsResult } from "./tts";
+import { SpeechDirector, type Speech, type VoiceResolver } from "./tts";
 
+/**
+ * Every metered call routes through one shape, attributed to one instance. `provider` is
+ * part of it because rates differ per vendor — token accounting that only counted characters
+ * would silently misprice the moment the provider changed.
+ */
 export interface MeteredUsage {
   kind: "tts" | "llm";
+  provider?: string;
   characters?: number;
   voiceId?: string;
+  voiceAlias?: string;
   promptChars?: number;
 }
 
@@ -27,7 +35,14 @@ export interface GoofContextDeps<TState> {
   initialState: TState;
   controlValues: Record<string, ControlValue>;
   restoredPool: Record<string, Viewer[]>;
-  defaultVoiceId: string;
+  /** The configured TTS vendor. Nothing above this line knows which one it is. */
+  ttsProvider: TtsProvider;
+  /**
+   * Instance config: voice alias -> provider voice id. Read live rather than captured, so
+   * rebinding a voice from the panel takes effect on the next line spoken without the
+   * streamer restarting a goof mid-segment.
+   */
+  voiceBindings: () => Record<string, string>;
   ttsChannels?: number;
 
   onStateChange: (next: TState) => void | Promise<void>;
@@ -38,9 +53,11 @@ export interface GoofContextDeps<TState> {
   onLog: (level: LogLevel, message: string) => void;
   /** Every metered call routes through here, attributed to one instance. */
   onMetered?: (usage: MeteredUsage) => void;
+  /** Voice aliases this goof has actually asked for, so the panel can offer bindings. */
+  onVoiceRequested?: (alias: string) => void;
 
   /** Test seams. Production leaves these unset. */
-  synthesize?: (text: string, voiceId: string) => Promise<TtsResult>;
+  storeAudio?: (result: SynthesisResult) => Promise<string>;
   estimateSpeechDurationMs?: (text: string) => number;
   complete?: (prompt: string, opts?: LlmOptions) => Promise<string>;
 }
@@ -83,14 +100,30 @@ export function createGoofContext<TState>(
     onChange: deps.onPoolChange,
   });
 
+  /**
+   * Alias -> provider voice id, from instance config. An unbound alias resolves to
+   * undefined, which the provider reads as "use your default" — so switching providers
+   * degrades to a different-sounding voice rather than to a runtime failure.
+   */
+  const resolveVoice: VoiceResolver = (alias) =>
+    alias === undefined ? undefined : deps.voiceBindings()[alias];
+
   const speech = new SpeechDirector({
     channels: deps.ttsChannels,
-    defaultVoiceId: deps.defaultVoiceId,
+    provider: deps.ttsProvider,
+    resolveVoice,
     deliver: deps.onSpeech,
-    synthesize: deps.synthesize,
+    storeAudio: deps.storeAudio,
     estimateDurationMs: deps.estimateSpeechDurationMs,
+    onVoiceRequested: deps.onVoiceRequested,
     onMetered: (usage) =>
-      deps.onMetered?.({ kind: "tts", characters: usage.characters, voiceId: usage.voiceId }),
+      deps.onMetered?.({
+        kind: "tts",
+        provider: usage.provider,
+        characters: usage.characters,
+        voiceId: usage.voiceId,
+        voiceAlias: usage.alias,
+      }),
     onError: (err) =>
       deps.onLog("error", `TTS failed: ${err instanceof Error ? err.message : String(err)}`),
   });

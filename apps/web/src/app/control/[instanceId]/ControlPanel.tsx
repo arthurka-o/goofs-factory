@@ -222,6 +222,25 @@ export function ControlPanel({
           } />
         </div>
 
+        {/*
+          Voices are platform config, not a goof control. Audio is the platform's end to end,
+          so a goof names a role ("spotlight") and the streamer binds it here — which is also
+          what makes switching TTS providers a rebind rather than a break.
+        */}
+        <div className="control-group">
+          <h3>Voices</h3>
+          <p className="muted">
+            {snapshot.tts.configured
+              ? `Speech via ${snapshot.tts.provider}.`
+              : `No TTS credentials configured — speech runs silently (${snapshot.tts.provider}).`}
+          </p>
+          <VoiceBindings
+            bindings={snapshot.instance.voiceBindings}
+            requested={snapshot.requestedVoices}
+            onSave={(bindings) => void platform({ type: "setVoiceBindings", bindings })}
+          />
+        </div>
+
         <div className="control-group">
           <h3>OBS Browser Source</h3>
           <input readOnly value={overlayUrl} onFocus={(e) => e.currentTarget.select()} />
@@ -250,6 +269,77 @@ export function ControlPanel({
         </details>
       ) : null}
     </div>
+  );
+}
+
+/**
+ * Alias -> provider voice id. Aliases a goof has actually asked for are offered as one-click
+ * additions, because otherwise a streamer has no way to discover what a generated goof
+ * decided to call its voices.
+ */
+function VoiceBindings({
+  bindings,
+  requested,
+  onSave,
+}: {
+  bindings: Record<string, string>;
+  requested: string[];
+  onSave: (bindings: Record<string, string>) => void;
+}) {
+  const [rows, setRows] = useState<Array<[string, string]>>(Object.entries(bindings));
+
+  const unbound = requested.filter((alias) => !rows.some(([name]) => name === alias));
+
+  const commit = (next: Array<[string, string]>) => {
+    setRows(next);
+    onSave(Object.fromEntries(next.filter(([alias]) => alias.trim() !== "")));
+  };
+
+  return (
+    <>
+      {rows.map(([alias, voiceId], index) => (
+        <div className="row" key={index}>
+          <input
+            value={alias}
+            placeholder="alias (e.g. spotlight)"
+            style={{ maxWidth: "12rem" }}
+            onChange={(e) =>
+              setRows(rows.map((r, i) => (i === index ? [e.target.value, r[1]] : r)))
+            }
+            onBlur={() => commit(rows)}
+          />
+          <input
+            value={voiceId}
+            placeholder="provider voice id"
+            onChange={(e) =>
+              setRows(rows.map((r, i) => (i === index ? [r[0], e.target.value] : r)))
+            }
+            onBlur={() => commit(rows)}
+          />
+          <button
+            className="danger"
+            onClick={() => commit(rows.filter((_, i) => i !== index))}
+          >
+            Remove
+          </button>
+        </div>
+      ))}
+
+      <div className="row">
+        <button onClick={() => setRows([...rows, ["", ""]])}>Add voice</button>
+        {unbound.map((alias) => (
+          <button key={alias} onClick={() => setRows([...rows, [alias, ""]])}>
+            + {alias}
+          </button>
+        ))}
+      </div>
+
+      {rows.length === 0 && unbound.length === 0 ? (
+        <p className="muted">
+          No voices bound. Goofs that ask for one fall back to the provider&apos;s default.
+        </p>
+      ) : null}
+    </>
   );
 }
 

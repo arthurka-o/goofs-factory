@@ -1,10 +1,25 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import {
+  extensionForContentType,
+  type SynthesisResult,
+  type TtsProvider,
+} from "@goofs/tts";
 
-export interface TtsResult {
+export interface Speech {
+  speaker: string;
   audioUrl: string;
+  text: string;
 }
+
+/**
+ * Maps a goof's voice **alias** to whatever the configured provider calls that voice.
+ * Returning undefined means "no binding" — the provider's default is used rather than the
+ * call failing, because a goof naming a voice nobody has bound yet is a configuration gap,
+ * not an error worth silencing a stream over.
+ */
+export type VoiceResolver = (alias: string | undefined) => string | undefined;
 
 function audioDir(): string {
   return process.env.TTS_AUDIO_DIR ?? join(process.cwd(), "data", "tts");
@@ -14,153 +29,118 @@ function publicBaseUrl(): string {
   return process.env.RUNTIME_PUBLIC_URL ?? "http://localhost:4001";
 }
 
-/** Tiny silent mono WAV, used as a stand-in when ELEVENLABS_API_KEY isn't set yet. */
-function silentWav(durationSeconds = 1, sampleRate = 8000): Buffer {
-  const numSamples = Math.floor(durationSeconds * sampleRate);
-  const dataSize = numSamples * 2; // 16-bit mono
-  const buffer = Buffer.alloc(44 + dataSize);
-  buffer.write("RIFF", 0);
-  buffer.writeUInt32LE(36 + dataSize, 4);
-  buffer.write("WAVE", 8);
-  buffer.write("fmt ", 12);
-  buffer.writeUInt32LE(16, 16);
-  buffer.writeUInt16LE(1, 20); // PCM
-  buffer.writeUInt16LE(1, 22); // mono
-  buffer.writeUInt32LE(sampleRate, 24);
-  buffer.writeUInt32LE(sampleRate * 2, 28);
-  buffer.writeUInt16LE(2, 32);
-  buffer.writeUInt16LE(16, 34);
-  buffer.write("data", 36);
-  buffer.writeUInt32LE(dataSize, 40);
-  // Data section stays zeroed (silence).
-  return buffer;
-}
-
 /**
- * ElevenLabs Flash v2.5, non-streaming (chat messages are short, so streaming buys little
- * for MVP). Falls back to a silent placeholder + warning when ELEVENLABS_API_KEY isn't set,
- * so local dev and dry-mode work before real creds are wired up.
+ * Storage is the platform's, not a provider's. Every provider hands back bytes and a content
+ * type; writing them somewhere the overlay can fetch is one implementation shared by all of
+ * them, and it means adding a provider never means reimplementing file handling.
  */
-export async function synthesizeSpeech(
-  text: string,
-  voiceId: string
-): Promise<TtsResult> {
+export async function storeSpeechAudio(result: SynthesisResult): Promise<string> {
   const dir = audioDir();
   mkdirSync(dir, { recursive: true });
-  const apiKey = process.env.ELEVENLABS_API_KEY;
-
-  if (!apiKey) {
-    console.warn(
-      "[tts] ELEVENLABS_API_KEY not set — returning silent placeholder audio"
-    );
-    const id = randomUUID();
-    writeFileSync(join(dir, `${id}.wav`), silentWav());
-    return { audioUrl: `${publicBaseUrl()}/tts/${id}.wav` };
-  }
-
-  const res = await fetch(
-    `https://api.elevenlabs.io/v1/text-to-speech/${voiceId}`,
-    {
-      method: "POST",
-      headers: { "xi-api-key": apiKey, "Content-Type": "application/json" },
-      body: JSON.stringify({ text, model_id: "eleven_flash_v2_5" }),
-    }
-  );
-
-  if (!res.ok) {
-    throw new Error(
-      `ElevenLabs TTS request failed: ${res.status} ${await res.text()}`
-    );
-  }
-
-  const bytes = Buffer.from(await res.arrayBuffer());
-  const id = randomUUID();
-  writeFileSync(join(dir, `${id}.mp3`), bytes);
-  return { audioUrl: `${publicBaseUrl()}/tts/${id}.mp3` };
+  const name = `${randomUUID()}${extensionForContentType(result.contentType)}`;
+  writeFileSync(join(dir, name), result.audio);
+  return `${publicBaseUrl()}/tts/${name}`;
 }
 
-export interface Speech {
-  speaker: string;
-  audioUrl: string;
-  text: string;
+export interface SpeechUsage {
+  characters: number;
+  provider: string;
+  /** The provider-specific voice actually used, or undefined if the provider's default. */
+  voiceId: string | undefined;
+  /** The alias the goof asked for, if any. */
+  alias: string | undefined;
 }
 
 export interface SpeechDirectorOptions {
   /**
-   * Concurrent audio channels. Several voices may legitimately play at once — D&D personas
-   * talking over each other, multiple chess pieces reacting — so this is not 1.
+   * Concurrent audio channels. Several voices may legitimately play at once — personas
+   * talking over each other, multiple pieces reacting — so this is not 1.
    */
   channels?: number;
-  defaultVoiceId: string;
+  provider: TtsProvider;
+  resolveVoice: VoiceResolver;
   deliver: (speech: Speech) => void;
-  /** Injectable so tests can exercise the drop policy without hitting ElevenLabs. */
-  synthesize?: (text: string, voiceId: string) => Promise<TtsResult>;
+  /** Injectable so tests never touch the filesystem. */
+  storeAudio?: (result: SynthesisResult) => Promise<string>;
   /**
    * How long a channel stays occupied after delivery. An estimate for now: the overlay does
-   * not yet report playback-ended back to the runtime, so we approximate from length.
-   * Replace with a real end-of-playback signal when the overlay host lands.
+   * not report playback-ended back to the runtime, so we approximate from length.
    */
   estimateDurationMs?: (text: string) => number;
-  /** Metering hook, attributed per instance. Cheap now, expensive to retrofit later. */
-  onMetered?: (usage: { characters: number; voiceId: string }) => void;
+  /** Metering hook, attributed per instance. Carries the provider, since rates differ. */
+  onMetered?: (usage: SpeechUsage) => void;
+  /** Lets the panel offer bindings for aliases a goof actually uses. */
+  onVoiceRequested?: (alias: string) => void;
   onError?: (err: unknown) => void;
 }
 
 const DEFAULT_CHANNELS = 5;
-/** Roughly Flash v2.5's pace. Only used for the channel-occupancy estimate above. */
+/** Rough speaking pace. Only used for the channel-occupancy estimate above. */
 const CHARS_PER_SECOND = 14;
 
 /**
- * Owns speech end to end, so no generated goof ever handles an audio URL.
+ * Owns speech end to end, so no generated goof ever handles an audio URL — or knows which
+ * TTS vendor is configured.
  *
  * The policy, and why: throughput is far below chat volume — five channels is on the order
- * of 60-100 spoken messages per minute against bursts of hundreds of messages per second.
- * So most eligible messages will never be voiced, and the only question is *which* ones get
+ * of 60-100 spoken messages per minute against bursts of hundreds of messages per second. So
+ * most eligible messages will never be voiced, and the only question is *which* ones get
  * dropped. Answer: newest-first, one in flight per speaker, backlog discarded. A queue that
  * grows without bound is worse than one that drops, because TTS arriving 90 seconds late is
  * actively confusing on stream.
  */
 export class SpeechDirector {
   private readonly channels: number;
-  private readonly synthesize: (text: string, voiceId: string) => Promise<TtsResult>;
+  private readonly storeAudio: (result: SynthesisResult) => Promise<string>;
   private readonly estimateDurationMs: (text: string) => number;
 
   private active = 0;
   private inFlight = new Set<string>();
   /** At most one pending item per speaker — a newer request replaces the older one. */
-  private pending = new Map<string, { text: string; voiceId: string; seq: number }>();
+  private pending = new Map<string, { text: string; alias?: string; seq: number }>();
   private seq = 0;
   private timers = new Set<NodeJS.Timeout>();
   private disposed = false;
 
   constructor(private readonly options: SpeechDirectorOptions) {
     this.channels = options.channels ?? DEFAULT_CHANNELS;
-    this.synthesize = options.synthesize ?? synthesizeSpeech;
+    this.storeAudio = options.storeAudio ?? storeSpeechAudio;
     this.estimateDurationMs =
       options.estimateDurationMs ??
       ((text) => Math.ceil((text.length / CHARS_PER_SECOND) * 1000));
   }
 
-  async speak(text: string, opts?: { as?: string; voiceId?: string }): Promise<void> {
+  async speak(text: string, opts?: { as?: string; voice?: string }): Promise<void> {
     if (this.disposed) return;
     const speaker = opts?.as ?? "default";
-    const voiceId = opts?.voiceId ?? this.options.defaultVoiceId;
+    if (opts?.voice) this.options.onVoiceRequested?.(opts.voice);
 
     if (this.inFlight.has(speaker) || this.active >= this.channels) {
-      this.pending.set(speaker, { text, voiceId, seq: ++this.seq });
+      this.pending.set(speaker, { text, alias: opts?.voice, seq: ++this.seq });
       return;
     }
 
-    await this.run(speaker, text, voiceId);
+    await this.run(speaker, text, opts?.voice);
   }
 
-  private async run(speaker: string, text: string, voiceId: string): Promise<void> {
+  private async run(speaker: string, text: string, alias?: string): Promise<void> {
     this.inFlight.add(speaker);
     this.active += 1;
 
     try {
-      const { audioUrl } = await this.synthesize(text, voiceId);
-      this.options.onMetered?.({ characters: text.length, voiceId });
+      // Resolved here rather than at queue time, so rebinding a voice takes effect for
+      // anything still waiting.
+      const voiceId = this.options.resolveVoice(alias);
+      const result = await this.options.provider.synthesize({ text, voiceId });
+      const audioUrl = await this.storeAudio(result);
+
+      this.options.onMetered?.({
+        characters: text.length,
+        provider: this.options.provider.name,
+        voiceId,
+        alias,
+      });
+
       if (!this.disposed) this.options.deliver({ speaker, audioUrl, text });
       await this.holdChannel(this.estimateDurationMs(text));
     } catch (err) {
@@ -183,7 +163,7 @@ export class SpeechDirector {
     });
   }
 
-  /** Newest-first: whatever was asked for most recently is what a viewer is still expecting. */
+  /** Newest-first: whatever was asked for most recently is what a viewer still expects. */
   private drain(): void {
     if (this.disposed) return;
     while (this.active < this.channels) {
@@ -199,7 +179,7 @@ export class SpeechDirector {
       if (bestSpeaker === null) return;
       const item = this.pending.get(bestSpeaker)!;
       this.pending.delete(bestSpeaker);
-      void this.run(bestSpeaker, item.text, item.voiceId);
+      void this.run(bestSpeaker, item.text, item.alias);
     }
   }
 

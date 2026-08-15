@@ -11,6 +11,7 @@
  * specific goof. `Board` and `Cell` are board-shaped-goof vocabulary, not bingo's.
  */
 export * from "./tokens";
+export * from "./readToken";
 export * from "./motion";
 export * from "./layout";
 export * from "./components";

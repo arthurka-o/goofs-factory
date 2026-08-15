@@ -14,8 +14,16 @@ export interface SpeakOptions {
    * to *its own* voice rather than to a global amplitude. Defaults to `"default"`.
    */
   as?: string;
-  /** Overrides the instance's configured voice, e.g. one voice per D&D persona. */
-  voiceId?: string;
+  /**
+   * A **voice alias** — a name the goof invents for a role, like `"narrator"` or
+   * `"villain"`, not a voice id belonging to some TTS vendor.
+   *
+   * The streamer binds aliases to concrete voices on their instance, so the same definition
+   * runs with different voices for different streamers, and switching TTS providers rebinds
+   * config instead of invalidating every goof that ever named a voice. An alias with no
+   * binding falls back to the instance's default voice rather than failing.
+   */
+  voice?: string;
 }
 
 export type LogLevel = "info" | "warn" | "error";

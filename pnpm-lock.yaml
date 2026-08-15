@@ -35,6 +35,9 @@ importers:
       '@goofs/platform-primitives':
         specifier: workspace:*
         version: link:../../packages/platform-primitives
+      '@goofs/tts':
+        specifier: workspace:*
+        version: link:../../packages/tts
       '@goofs/types':
         specifier: workspace:*
         version: link:../../packages/types
@@ -242,10 +245,25 @@ importers:
       '@goofs/llm':
         specifier: workspace:*
         version: link:../llm
+      '@goofs/tts':
+        specifier: workspace:*
+        version: link:../tts
     devDependencies:
       '@types/node':
         specifier: ^22.10.0
         version: 22.20.1
+      typescript:
+        specifier: ^5.9.2
+        version: 5.9.3
+
+  packages/tts:
+    devDependencies:
+      '@types/node':
+        specifier: ^22.10.0
+        version: 22.20.1
+      tsx:
+        specifier: ^4.23.12
+        version: 4.23.12
       typescript:
         specifier: ^5.9.2
         version: 5.9.3
