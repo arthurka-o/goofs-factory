@@ -1,7 +1,8 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { subscribeToSpeaker } from "./audio";
 import { motion } from "./motion";
-import { readNumericToken, tokens } from "./tokens";
+import { readNumericToken } from "./readToken";
+import { tokens } from "./tokens";
 
 /**
  * The component vocabulary, drawn from the Overlay line of every entry in the Goof Catalog

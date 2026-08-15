@@ -1,5 +1,5 @@
 import type { AudioBridge, SpeechFrame } from "@goofs/overlay-primitives";
-import { readNumericToken } from "@goofs/overlay-primitives/tokens";
+import { readNumericToken } from "@goofs/overlay-primitives";
 
 /**
  * The platform's audio graph, and the reason a goof never handles an audio URL.

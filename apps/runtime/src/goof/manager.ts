@@ -6,7 +6,7 @@ import {
   type Db,
 } from "@goofs/db";
 import { SDK_VERSION, type ChatSource } from "@goofs/goof-sdk";
-import type { TtsResult } from "@goofs/platform-primitives";
+import type { SynthesisResult, TtsProvider } from "@goofs/tts";
 import type { ChatMode, InstanceSnapshot, RuntimeEvent } from "@goofs/types";
 import { compileBundle, type CompiledBundle } from "./loader";
 import { GoofInstanceRuntime } from "./instance";
@@ -16,14 +16,15 @@ export interface GoofManagerDeps {
   chat: ChatSource;
   broadcast: (event: RuntimeEvent) => void;
   cacheRoot: string;
-  defaultVoiceId: string;
+  /** Resolved once at boot from config. Nothing above this line names a vendor. */
+  ttsProvider: TtsProvider;
   /** Read at snapshot time; the router owns the actual mode, this just reports it. */
   chatMode: () => ChatMode;
 
   /** Test seams. Production leaves these unset. */
   coalesceMs?: number;
   broadcastIntervalMs?: number;
-  synthesize?: (text: string, voiceId: string) => Promise<TtsResult>;
+  storeAudio?: (result: SynthesisResult) => Promise<string>;
   estimateSpeechDurationMs?: (text: string) => number;
 }
 
@@ -99,10 +100,10 @@ export class GoofManager {
       compiled,
       chat: this.deps.chat,
       broadcast: this.deps.broadcast,
-      defaultVoiceId: this.deps.defaultVoiceId,
+      ttsProvider: this.deps.ttsProvider,
       coalesceMs: this.deps.coalesceMs,
       broadcastIntervalMs: this.deps.broadcastIntervalMs,
-      synthesize: this.deps.synthesize,
+      storeAudio: this.deps.storeAudio,
       estimateSpeechDurationMs: this.deps.estimateSpeechDurationMs,
     });
 
@@ -179,6 +180,7 @@ export class GoofManager {
         pinnedVersion: instance!.pinnedVersion,
         running: runtime.isRunning(),
         controlValues: runtime.currentControlValues(),
+        voiceBindings: runtime.currentVoiceBindings(),
         overlayToken: instance!.overlayToken,
       },
       definition: {
@@ -194,6 +196,12 @@ export class GoofManager {
       running: runtime.isRunning(),
       chatMode: this.deps.chatMode(),
       bundleHash: version!.bundleHash,
+      // The resolved provider, so the panel reports what will actually be heard.
+      tts: {
+        provider: this.deps.ttsProvider.name,
+        configured: this.deps.ttsProvider.audible,
+      },
+      requestedVoices: runtime.currentRequestedVoices(),
     };
   }
 

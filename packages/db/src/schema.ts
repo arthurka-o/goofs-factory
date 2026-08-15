@@ -105,6 +105,16 @@ export const goofInstances = sqliteTable(
       .$type<Record<string, string>>()
       .notNull()
       .default({}),
+    /**
+     * Voice alias -> the configured provider's voice id. Instance-level for the same reason
+     * a voice was never allowed in the bundle: two streamers running one definition want
+     * different voices. Provider-level for a second reason — switching TTS vendors rebinds
+     * this column instead of invalidating every goof that ever named a voice.
+     */
+    voiceBindings: text("voice_bindings", { mode: "json" })
+      .$type<Record<string, string>>()
+      .notNull()
+      .default({}),
     anchor: text("anchor").notNull().default("bottom-center"),
     /**
      * Per *instance*, not per streamer and not per definition — so revoking one goof's

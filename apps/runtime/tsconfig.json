@@ -2,10 +2,11 @@
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "outDir": "dist",
-    "rootDir": "src",
     "types": ["node"],
     "declaration": false,
     "declarationMap": false
   },
-  "include": ["src"]
+  // The contract harness is the most load-bearing code here, so it is typechecked like any
+  // other source. Leaving it out let a fake that no longer satisfied TtsProvider through.
+  "include": ["src", "test"]
 }

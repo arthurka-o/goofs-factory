@@ -122,7 +122,7 @@ That makes *speaker identity* part of the contract. The goof names a speaker; th
 
 ```ts
 await goof.tts.speak(msg.text, { as: "spotlight" });
-await goof.tts.speak(line, { as: `persona:${id}`, voiceId });
+await goof.tts.speak(line, { as: `persona:${id}`, voice: `persona:${id}` });
 ```
 
 And the view binds a component to that speaker, so each avatar animates to **its own** voice rather than to a global amplitude:
@@ -226,7 +226,7 @@ These held up in the first build and are carried forward unchanged unless noted.
 | Goof runtime | Standalone persistent Node/TS process on a cheap VPS (Hetzner/DigitalOcean, ~$5-20/mo) | Holds the Twitch chat connection + live goof state for the duration of a stream (hours) — needs a real always-on process regardless of platform, so it may as well be flat-rate compute we control rather than metered function time. |
 | Twitch integration | [Twurple](https://github.com/twurple/twurple) — EventSub WebSocket (chat) + Helix (send/actions) | TS-native, actively maintained, handles OAuth token refresh and EventSub session setup. IRC/tmi.js is being phased out in favor of EventSub. **Unverified against a live Twitch app as of the first build** — treat as the first thing to debug when real creds exist. |
 | Realtime fan-out (runtime → overlay + control panel) | Self-hosted WebSocket server (`ws`) on the runtime process | The runtime is *already* a persistent process holding the Twitch socket — adding a WS endpoint is ~free marginal cost. Paying Ably/Pusher here would be paying twice for the same fact. |
-| TTS | ElevenLabs, Flash v2.5, non-streaming for MVP | Low-latency model; non-streaming is simpler and fine given chat messages are short. Metered/passed-through per Business Model.md, so not a margin concern the way hosting is. |
+| TTS | Provider-agnostic `packages/tts`, default provider by env var; ElevenLabs (Flash v2.5, non-streaming) as the default, Azure AI Speech as the second implementation, plus a silent provider for credential-free local dev | Low-latency model; non-streaming is simpler and fine given chat messages are short. **Nothing outside `packages/tts` names a TTS vendor** — same rule and same reason as `packages/llm`: TTS spend is metered and marked up, so shopping cost and quality per provider is a business capability, not a nicety. A second implementation exists because an interface with one implementation is indistinguishable from that implementation's shape. |
 | Audio-reactive animation | Hand-rolled Web Audio (`AudioContext` + `AnalyserNode`), living in `@goofs/overlay-primitives` | No OBS plugin needed since we own the overlay page. ~30-60 lines; no library earns its keep. **Change from v1**: it lives in a shared overlay primitive, not in a per-goof page. |
 | Generated-bundle compilation | esbuild, in the runtime process: `logic.ts` → Node ESM, `view.tsx` → browser ESM chunk | Already a dependency; fast enough to run inside the generate request. With capabilities passed in rather than imported from shared mutable state, bundling mode is no longer correctness-critical. |
 | LLM (codegen + live LLM calls) | Provider-agnostic `packages/llm` wrapping the Vercel AI SDK's unified model interface, default provider by env var | Nothing outside `packages/llm` imports a vendor SDK. Keeps provider a config change; matters for avoiding lock-in and for shopping cost/quality per model as goof tokens are metered pass-through. |
@@ -246,6 +246,7 @@ packages/platform-primitives   our implementations behind GoofContext (twitch, p
 packages/overlay-primitives    client-side view components incl. SpeakingAvatar
 packages/codegen               prompt, validation, repair loop, bundle compilation
 packages/llm                   provider-agnostic model interface
+packages/tts                   provider-agnostic speech synthesis (the only place a TTS vendor is named)
 packages/db                    Drizzle schema, client, token crypto
 packages/types                 platform-level types ONLY (Streamer, GoofInstance, wire envelopes)
 ```
@@ -273,7 +274,7 @@ Streamer's browser              OBS (Browser Source)
         │   + loaded goof bundle) │
         └───────┬───────┬─────────┘
                 │       │
-          Twitch API  ElevenLabs API
+          Twitch API   TTS provider
 ```
 
 One VPS hosts the Next.js app and the runtime process as separate Docker containers sharing one SQLite file on a mounted volume. The runtime process is the only source of truth for a goof's live state and the only thing with real API egress — matching [Architecture](Architecture.md)'s "primitives are the only way a goof's code touches the outside world," even before sandboxing exists.
@@ -300,8 +301,15 @@ interface GoofContext<TState> {
     /** Platform generates, delivers to the overlay, plays, and drives the animation.
      *  `as` names a speaker, which the view binds a component to; the platform maps
      *  speakers onto a fixed number of audio channels (5 by default) and enforces the
-     *  drop policy when they're all busy. The goof never sees an audio URL. */
-    speak(text: string, opts?: { as?: string; voiceId?: string }): Promise<void>;
+     *  drop policy when they're all busy. The goof never sees an audio URL.
+     *
+     *  `voice` is a **platform voice alias** — a name the goof invents for a role
+     *  ("narrator", "villain"), never a TTS vendor's voice id. The streamer binds
+     *  aliases to concrete voices on their instance, so one definition runs with
+     *  different voices per streamer and changing provider rebinds config instead of
+     *  invalidating every goof that ever named a voice. An unbound alias falls back to
+     *  the provider's default rather than failing. */
+    speak(text: string, opts?: { as?: string; voice?: string }): Promise<void>;
   };
   state: {
     get(): TState;                            // rehydrated from storage on restart
@@ -320,7 +328,7 @@ interface GoofContext<TState> {
 }
 ```
 
-Keeping these high-level (not thin `fetch` wrappers) is deliberate — it narrows what the LLM has room to reinvent. `tts.speak` queues per streamer internally; ElevenLabs' real ceiling for live-chat volume is concurrency, not per-message rate, and a goof should not have to know that.
+Keeping these high-level (not thin `fetch` wrappers) is deliberate — it narrows what the LLM has room to reinvent. `tts.speak` queues per streamer internally; a TTS vendor's real ceiling for live-chat volume is concurrency rather than per-message rate, and a goof should not have to know that — or know which vendor it is.
 
 Note what is *not* here: no `streamerId` argument anywhere, no overlay-shape-specific method (`publishOverlayState` became generic `state.publish`), no way to enumerate other sessions.
 
@@ -347,7 +355,7 @@ The load-bearing split: **a goof's code is a separate entity from a streamer's u
 - `Streamer` — id, twitchUserId, twitchLogin, twitchAccessToken (enc), twitchRefreshToken (enc).
 - `GoofDefinition` — id, name, description, kind (`static` | `llm-enabled`), origin (`generated` | `library`), authorStreamerId (null for library goofs), visibility (`private` | `library`). *Identity only.*
 - `GoofDefinitionVersion` — (definitionId, version), files (JSON `path → contents`), bundleHash, controlsManifest, sdkVersion, compiledAt. *The code. Immutable. No streamer's data in here.* See [Storing generated code](#storing-generated-code).
-- `GoofInstance` — id, streamerId, goofDefinitionId, **pinnedVersion**, **running** (persisted, so a runtime restart resumes what was live), controlValues (persisted values of valued controls — see [Controls](#controls-are-published-not-statically-declared)), themeOverrides, anchor, overlayToken. *One streamer's installation of a definition.*
+- `GoofInstance` — id, streamerId, goofDefinitionId, **pinnedVersion**, **running** (persisted, so a runtime restart resumes what was live), controlValues (persisted values of valued controls — see [Controls](#controls-are-published-not-statically-declared)), themeOverrides, **voiceBindings** (voice alias → the configured provider's voice id), anchor, overlayToken. *One streamer's installation of a definition.*
 - `GoofStateSnapshot` — keyed by goofInstanceId: `{ version, updatedAt, data, controls, pool }`. `data` is the opaque state blob the platform never parses; `controls` is the goof's currently published control list, stored so the panel can render before the goof starts; `pool` is the opt-in viewer pool, stored so a mid-stream restart doesn't force everyone to `!play` again. Written through on publish, coalesced to at most one write per instance per ~250ms plus a flush on shutdown.
 - `GoofGenerationAttempt` — definitionId, round, files, errors, model, token counts. Failed and successful attempts alike; never a load path.
 - Viewer pool is the runtime's working copy in memory, persisted with the state snapshot above (changed from the first plan, which made it ephemeral — losing it on a mid-stream restart is user-visible in a way losing it never justified).
@@ -356,7 +364,7 @@ Notes on the shape:
 
 - **`overlayToken` lives on the instance**, not the streamer and not the definition — so revoking one goof's Browser Source URL doesn't invalidate every other one the streamer has configured, and two streamers running the same library goof never share a URL.
 - **Instances pin a definition version.** A curated library goof getting a fix must not change under someone's live stream; upgrades are an explicit action between streams. This is the whole reason `version` exists.
-- **Config is instance-level, state is instance-level, code is definition-level.** Voice ID, theme overrides, and anchor position belong to the streamer's installation — baking them into the bundle would make a shared goof unshareable the moment two streamers want different voices. Since valued controls persist per instance, this needs no separate config-declaration mechanism.
+- **Config is instance-level, state is instance-level, code is definition-level.** Voice bindings, theme overrides, and anchor position belong to the streamer's installation — baking them into the bundle would make a shared goof unshareable the moment two streamers want different voices. Since valued controls persist per instance, goof-owned config needs no separate declaration mechanism; voice bindings are *platform*-owned instead, because audio is the platform's end to end and a goof publishing a voice picker would be publishing a vendor's vocabulary.
 - **One compiled module serves many instances.** Because a goof holds no module state and receives its context as an argument, the runtime compiles a definition once and calls it once per instance with a different `GoofContext`. This falls straight out of capability-passing — the first build's `Map<streamerId, session>` singleton, which goof code reached into by ID, could not have supported it at all. Worth noting as concrete evidence that contract choice pays off beyond sandboxing.
 - **Sandboxing gets more urgent here**, not less: shared library code running for many tenants is exactly the multi-tenant/untrusted case [Architecture](Architecture.md) says needs real isolation. Still deferred for a self-dogfooded MVP; the point is the deferral has a clear expiry.
 
@@ -550,7 +558,7 @@ Deferred, but it needs no new infrastructure — dry-mode plus the metering hook
 - **Generated views are an XSS surface** — chat text is attacker-controlled and generated code renders it. Mitigated structurally (React escaping + lint bans), but this is the one place where "the LLM wrote something weird" has a security consequence rather than just a broken goof.
 - **The graphics library ossifies too early.** A component vocabulary drawn from six catalog entries will be wrong for the seventh, and a too-rigid library recreates the plugin-system failure [Vision](Vision.md) rejects — just at the view layer instead of the logic layer. Mitigation: the enforcement rules are warn-level for "you could have used a component," hard-fail only for raw values and unsafe rendering; and the vocabulary is expected to grow as catalog goofs get built, not to be right on the first pass.
 - **EventSub reconnect races** dropping chat mid-stream — dual-socket reconnect handoff, plus basic alerting on the runtime.
-- **ElevenLabs concurrency ceiling** under bursty chat — our own 5-channel budget plus a drop policy sits inside `tts.speak` from the start, never a goof's responsibility. Worth checking our channel count against the plan's actual API concurrency limit before raising it.
+- **TTS concurrency ceiling** under bursty chat — our own 5-channel budget plus a drop policy sits inside `tts.speak` from the start, never a goof's responsibility. Ceilings differ per provider and per plan, so the channel count is worth re-checking against whichever provider is configured before raising it; it belongs on the provider, not hardcoded in the director.
 - **Self-repair loop not converging** on M6, now harder than v1 because the LLM writes four coordinated files instead of one. Mitigations: the worked example in the prompt, the cross-file coherence checks, and overlay-primitives being high-level enough that view code stays short. Watch this closely — if it doesn't converge, the fallback is generating `view.tsx` against a tighter component vocabulary, not going back to a fixed overlay.
 - **Self-hosting means no managed platform safety net** — we own uptime, TLS, backups, monitoring. Acceptable for margin at dogfood scale.
 - **Single VPS is a single point of failure** — fine for a self-dogfooded stream, not a shape to carry into a paying multi-tenant product without re-costing redundancy.

@@ -1,6 +1,7 @@
 import { eq } from "drizzle-orm";
 import { goofInstances, type Db, type GoofDefinitionRow, type GoofDefinitionVersionRow, type GoofInstanceRow } from "@goofs/db";
-import { createGoofContext, type GoofRuntimeHandle, type TtsResult } from "@goofs/platform-primitives";
+import { createGoofContext, type GoofRuntimeHandle } from "@goofs/platform-primitives";
+import type { SynthesisResult, TtsProvider } from "@goofs/tts";
 import type { ChatSource, ControlDescriptor, ControlValue, LogLevel, Viewer } from "@goofs/goof-sdk";
 import type { GoofStateSnapshot, RuntimeEvent } from "@goofs/types";
 import type { CompiledBundle } from "./loader";
@@ -23,12 +24,12 @@ export interface InstanceRuntimeDeps {
   compiled: CompiledBundle;
   chat: ChatSource;
   broadcast: (event: RuntimeEvent) => void;
-  defaultVoiceId: string;
+  ttsProvider: TtsProvider;
 
   /** Test seams. Production leaves these unset. */
   coalesceMs?: number;
   broadcastIntervalMs?: number;
-  synthesize?: (text: string, voiceId: string) => Promise<TtsResult>;
+  storeAudio?: (result: SynthesisResult) => Promise<string>;
   estimateSpeechDurationMs?: (text: string) => number;
 }
 
@@ -51,6 +52,9 @@ export class GoofInstanceRuntime {
   private controls: ControlDescriptor[];
   private pool: Record<string, Viewer[]>;
   private controlValues: Record<string, ControlValue>;
+  private voiceBindings: Record<string, string>;
+  /** Aliases the goof has actually asked to speak as — observed, not declared, so it can't drift. */
+  private requestedVoices = new Set<string>();
   private running = false;
   /** Whether the last teardown actually did anything, so stop() only persists a real stop. */
   private wasTornDown = false;
@@ -70,6 +74,7 @@ export class GoofInstanceRuntime {
     this.controls = persisted?.controls ?? deps.version.controlsManifest ?? [];
     this.pool = persisted?.pool ?? {};
     this.controlValues = deps.instance.controlValues ?? {};
+    this.voiceBindings = deps.instance.voiceBindings ?? {};
   }
 
   isRunning(): boolean {
@@ -84,9 +89,11 @@ export class GoofInstanceRuntime {
       initialState: (this.data ?? {}) as Record<string, unknown>,
       controlValues: this.controlValues,
       restoredPool: this.pool,
-      defaultVoiceId: this.deps.defaultVoiceId,
-      synthesize: this.deps.synthesize,
+      ttsProvider: this.deps.ttsProvider,
+      voiceBindings: () => this.voiceBindings,
+      storeAudio: this.deps.storeAudio,
       estimateSpeechDurationMs: this.deps.estimateSpeechDurationMs,
+      onVoiceRequested: (alias) => this.requestedVoices.add(alias),
 
       onStateChange: (next) => {
         this.data = next;
@@ -234,6 +241,25 @@ export class GoofInstanceRuntime {
 
   currentControlValues(): Record<string, ControlValue> {
     return this.controlValues;
+  }
+
+  currentVoiceBindings(): Record<string, string> {
+    return this.voiceBindings;
+  }
+
+  /** Observed from actual `speak` calls, so the panel offers what the goof really uses. */
+  currentRequestedVoices(): string[] {
+    return [...this.requestedVoices];
+  }
+
+  /** Platform control: audio is the platform's, so voices are bound outside the goof. */
+  setVoiceBindings(bindings: Record<string, string>): void {
+    this.voiceBindings = bindings;
+    this.deps.db
+      .update(goofInstances)
+      .set({ voiceBindings: bindings })
+      .where(eq(goofInstances.id, this.instanceId))
+      .run();
   }
 
   flush(): void {

@@ -198,6 +198,16 @@ describe("M2 (a) — no goof-specific code in any shared package", () => {
     "def-bingo",
   ];
 
+  /**
+   * The same rule, one axis over. A TTS vendor's vocabulary in the goof contract is the same
+   * category of mistake as one goof's vocabulary in the platform types: it typechecks, works
+   * fine, and quietly makes the thing unswappable. `packages/tts` is where vendor names are
+   * allowed to exist, and nowhere else.
+   */
+  const VENDOR_NAMES = ["elevenlabs", "xi-api-key", "azure", "ocp-apim", "eleven_flash"];
+
+  const CONTRACT_SURFACES = ["packages/goof-sdk/src", "goofs/spotlight", "goofs/bingo"];
+
   test("shared packages name no concept from one specific goof", async () => {
     const offences: string[] = [];
 
@@ -217,6 +227,28 @@ describe("M2 (a) — no goof-specific code in any shared package", () => {
       offences,
       [],
       `Shared packages must not name a specific goof's concepts:\n${offences.join("\n")}`
+    );
+  });
+
+  test("the goof contract and shipped goofs name no TTS vendor", async () => {
+    const offences: string[] = [];
+
+    for (const surface of CONTRACT_SURFACES) {
+      const root = join(REPO_ROOT, surface);
+      for (const file of await sourceFiles(root)) {
+        const code = stripComments(await readFile(file, "utf8")).toLowerCase();
+        for (const vendor of VENDOR_NAMES) {
+          if (code.includes(vendor)) {
+            offences.push(`${file.replace(REPO_ROOT + "/", "")}: "${vendor}"`);
+          }
+        }
+      }
+    }
+
+    assert.deepEqual(
+      offences,
+      [],
+      `Only packages/tts may name a TTS vendor:\n${offences.join("\n")}`
     );
   });
 });
@@ -408,6 +440,90 @@ describe("M2 (c) — a runtime restart restores state, controls, and the viewer 
     } finally {
       await later.shutdown();
     }
+  });
+});
+
+describe("TTS is provider-agnostic end to end", () => {
+  let dir: string;
+  let platform: TestPlatform;
+
+  before(async () => {
+    dir = await mkdtemp(join(tmpdir(), "goofs-tts-"));
+    platform = await createTestPlatform(dir);
+  });
+
+  after(async () => {
+    await platform.shutdown();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  /**
+   * The whole point of aliases: a goof names a *role*, the streamer binds that role to a
+   * concrete voice, and switching TTS providers rebinds one column instead of invalidating
+   * every goof that ever named a voice.
+   */
+  test("a goof names a voice alias and the instance binds it", async () => {
+    const { instanceId } = seededGoof(platform, SPOTLIGHT);
+    await platform.manager.startInstance(instanceId);
+    const runtime = platform.manager.get(instanceId)!;
+
+    platform.simulated.inject("pixel_pat", "!play");
+    await waitFor(
+      () => Object.values(runtime.snapshot().pool).some((p) => p.length > 0),
+      "viewer joined"
+    );
+    runtime.dispatchControl("reroll", null);
+    await waitFor(
+      () => (runtime.snapshot().data as SpotlightState).selected !== null,
+      "viewer selected"
+    );
+
+    // Unbound: resolves to nothing, and the provider falls back to its own default rather
+    // than the call failing. A config gap must not silence a live stream.
+    platform.simulated.inject("pixel_pat", "first line");
+    await waitFor(() => platform.spoken.length === 1, "first line was synthesized");
+    assert.equal(platform.spoken[0].voiceId, undefined);
+
+    // The alias the goof asked for is observed, so the panel can offer a binding for it.
+    assert.deepEqual(runtime.currentRequestedVoices(), ["spotlight"]);
+
+    // Bound from the platform section — no goof control, no restart.
+    runtime.setVoiceBindings({ spotlight: "provider-voice-42" });
+    platform.simulated.inject("pixel_pat", "second line");
+    await waitFor(() => platform.spoken.length === 2, "second line was synthesized");
+    assert.equal(platform.spoken[1].voiceId, "provider-voice-42");
+
+    // Rebinding takes effect on the next line, without restarting the goof.
+    runtime.setVoiceBindings({ spotlight: "provider-voice-99" });
+    platform.simulated.inject("pixel_pat", "third line");
+    await waitFor(() => platform.spoken.length === 3, "third line was synthesized");
+    assert.equal(platform.spoken[2].voiceId, "provider-voice-99");
+  });
+
+  test("bindings survive a restart, since they are instance config", async () => {
+    const { instanceId } = seededGoof(platform, SPOTLIGHT);
+    const runtime = platform.manager.get(instanceId)!;
+    runtime.setVoiceBindings({ spotlight: "persisted-voice" });
+
+    await platform.shutdown();
+    const after = await createTestPlatform(dir);
+    try {
+      await after.manager.bootRunning();
+      const rebooted = after.manager.get(instanceId)!;
+      assert.deepEqual(rebooted.currentVoiceBindings(), { spotlight: "persisted-voice" });
+    } finally {
+      await after.shutdown();
+      platform = await createTestPlatform(dir);
+    }
+  });
+
+  /** The platform reports which vendor is live without any of its own code naming one. */
+  test("the snapshot reports the resolved provider", async () => {
+    const snapshot = await platform.manager.snapshot(
+      seededGoof(platform, SPOTLIGHT).instanceId
+    );
+    assert.equal(snapshot.tts.provider, "test");
+    assert.equal(typeof snapshot.tts.configured, "boolean");
   });
 });
 

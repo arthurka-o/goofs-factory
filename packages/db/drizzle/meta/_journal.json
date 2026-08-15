@@ -8,6 +8,13 @@
       "when": 1786803475967,
       "tag": "0000_harsh_goblin_queen",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1786807033504,
+      "tag": "0001_military_proemial_gods",
+      "breakpoints": true
     }
   ]
 }

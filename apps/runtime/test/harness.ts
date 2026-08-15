@@ -1,6 +1,7 @@
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createDb, type Db } from "@goofs/db";
+import type { SynthesisRequest, TtsProvider } from "@goofs/tts";
 import type { RuntimeEvent } from "@goofs/types";
 import { ChatSourceRouter } from "../src/chatSource/router";
 import { SimulatedChatSource } from "../src/chatSource/simulated";
@@ -19,6 +20,8 @@ export interface TestPlatform {
   seeded: SeededGoof[];
   events: RuntimeEvent[];
   eventsFor(instanceId: string): RuntimeEvent[];
+  /** Every synthesis request the platform made, for asserting voice resolution. */
+  spoken: SynthesisRequest[];
   /** Mirrors process shutdown: suspend in memory, leave `running` persisted. */
   shutdown(): Promise<void>;
 }
@@ -43,18 +46,32 @@ export async function createTestPlatform(dir: string): Promise<TestPlatform> {
   const router = new ChatSourceRouter(simulated, "dry");
   const events: RuntimeEvent[] = [];
 
+  /**
+   * A fake TTS vendor. That this is a plain `TtsProvider` and needs nothing else — no
+   * filesystem, no URL minting, no queueing — is itself the check that provider concerns and
+   * platform concerns actually separated.
+   */
+  const spoken: SynthesisRequest[] = [];
+  const ttsProvider: TtsProvider = {
+    name: "test",
+    audible: true,
+    defaultVoiceId: "test-default-voice",
+    async synthesize(request) {
+      spoken.push(request);
+      return { audio: new Uint8Array([0]), contentType: "audio/wav" };
+    },
+  };
+
   const manager = new GoofManager({
     db,
     chat: router,
     broadcast: (event) => events.push(event),
     cacheRoot,
-    defaultVoiceId: "test-voice",
+    ttsProvider,
     chatMode: () => router.mode(),
 
-    // Never call ElevenLabs, and never wait on a real channel-occupancy estimate.
-    synthesize: async (text) => ({
-      audioUrl: `test://audio/${encodeURIComponent(text)}`,
-    }),
+    // Never touch disk, and never wait on a real channel-occupancy estimate.
+    storeAudio: async () => `test://audio/${spoken.length}`,
     estimateSpeechDurationMs: () => 0,
     // Persist immediately: the restart tests assert what actually reached disk.
     coalesceMs: 0,
@@ -75,6 +92,7 @@ export async function createTestPlatform(dir: string): Promise<TestPlatform> {
     simulated,
     seeded,
     events,
+    spoken,
     eventsFor: (instanceId) =>
       events.filter((event) => event.goofInstanceId === instanceId),
     async shutdown() {

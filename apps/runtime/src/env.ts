@@ -28,7 +28,8 @@ export const env = {
   twitchClientId: process.env.TWITCH_CLIENT_ID ?? "",
   twitchClientSecret: process.env.TWITCH_CLIENT_SECRET ?? "",
 
-  elevenlabsVoiceId: process.env.ELEVENLABS_VOICE_ID ?? "21m00Tcm4TlvDq8ikWAM",
+  // TTS provider selection and its credentials live entirely in @goofs/tts — no vendor name
+  // belongs in the platform's own env surface.
 
   /** Hand-written contract goofs, seeded as ordinary definitions at boot. */
   goofsDir: process.env.GOOFS_DIR ?? resolve(REPO_ROOT, "goofs"),

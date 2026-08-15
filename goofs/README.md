@@ -21,7 +21,7 @@ They differ on all four goof-owned parts:
 The last row is the sharpest: a goof touching nothing external is the strongest available
 evidence that the runtime lifecycle isn't welded to the Twitch socket or the TTS queue. It is
 also why bingo can run in CI on every commit forever — no credentials, no LLM tokens, no
-ElevenLabs characters, no live viewers.
+TTS spend, no live viewers.
 
 Neither is throwaway. Both are real entries in [the Goof Catalog](../docs/Goof%20Catalog.md), and
 bingo is precisely the free-tier shape: server compute only, no metered spend.

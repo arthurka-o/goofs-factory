@@ -19,7 +19,7 @@ The tree builds, typechecks, and its contract harness passes. What exists now:
 - **M3 — done.** The graphics library, the generic overlay host, and the control panel that
   renders whatever a goof publishes. Both goofs have views; a theme change restyles both from one
   column with no bundle regenerated.
-- **M4 onward** — not started. Real ElevenLabs delivery and metering, dry-mode chatter, then the
+- **M4 onward** — not started. Real speech delivery against a live vendor, metering, dry-mode chatter, then the
   codegen pipeline.
 
 ## The rule this codebase exists to hold
@@ -45,7 +45,8 @@ packages/
   platform-primitives/      Our implementations behind GoofContext
   overlay-primitives/       Graphics library: tokens, anchors, components, motion
   codegen/                  Generate -> validate -> repair -> compile -> store (M6)
-  llm/                      Provider-agnostic model interface (only place a vendor SDK is imported)
+  llm/                      Provider-agnostic model interface (only place an LLM vendor is named)
+  tts/                      Provider-agnostic speech synthesis (only place a TTS vendor is named)
   db/                       Drizzle schema, SQLite client, token encryption
   types/                    Platform-level types ONLY
 goofs/
@@ -54,7 +55,11 @@ goofs/
 ```
 
 `packages/types` is under a hard rule: if a type in it names a concept from one specific goof, it
-is in the wrong package. The harness checks this mechanically.
+is in the wrong package. `packages/llm` and `packages/tts` are under the matching rule one axis
+over: no vendor's name or vocabulary may appear outside them. The harness checks both
+mechanically — a goof names a *voice alias* like `"spotlight"`, and the streamer binds that alias
+to a concrete voice on their instance, so switching speech vendors rebinds one column instead of
+invalidating every goof that ever asked for a voice.
 
 A compiled view chunk bundles its own React and exports a `mount()` synthesized by the runtime's
 loader, rather than being rendered by the host's React — a view whose components use hooks cannot
@@ -86,7 +91,7 @@ for the failure that caused the rewrite. It asserts the three things M2 is "done
 3. **Killing and restarting the runtime restores state, controls, and the viewer pool**, with a
    half-marked bingo board still half-marked.
 
-It needs no Twitch connection, no ElevenLabs key, no LLM key, and no live viewers — TTS is faked
+It needs no Twitch connection, no TTS key, no LLM key, and no live viewers — speech is faked
 at the platform seam and bingo touches nothing external — so it runs on a fresh checkout and can
 stay in CI forever rather than being run twice and abandoned.
 

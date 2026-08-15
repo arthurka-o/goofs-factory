@@ -1,4 +1,5 @@
 import { createServer } from "node:http";
+import { resolveTtsProvider } from "@goofs/tts";
 import { env } from "./env";
 import { db } from "./db";
 import { ChatSourceRouter } from "./chatSource/router";
@@ -17,12 +18,18 @@ async function main(): Promise<void> {
   const router = new ChatSourceRouter(simulated, "dry");
   let twitch: TwitchChatSource | null = null;
 
+  // Resolved once, here. Everything downstream sees a TtsProvider and never learns which
+  // vendor it is; with no credentials configured this is the silent provider, so the whole
+  // speech path still runs.
+  const ttsProvider = resolveTtsProvider();
+  console.log(`[runtime] TTS provider: ${ttsProvider.name}`);
+
   const manager = new GoofManager({
     db,
     chat: router,
     broadcast: (event) => broadcast(event.goofInstanceId, event),
     cacheRoot: env.goofCacheDir,
-    defaultVoiceId: env.elevenlabsVoiceId,
+    ttsProvider,
     chatMode: () => router.mode(),
   });
 
