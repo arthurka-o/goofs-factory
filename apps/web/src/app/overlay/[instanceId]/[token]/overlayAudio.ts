@@ -1,0 +1,157 @@
+import type { AudioBridge, SpeechFrame } from "@goofs/overlay-primitives";
+import { readNumericToken } from "@goofs/overlay-primitives/tokens";
+
+/**
+ * The platform's audio graph, and the reason a goof never handles an audio URL.
+ *
+ * One analyser per *speaker*, not one globally: several voices may play at once, and each
+ * bound component has to move to its own voice rather than to a summed amplitude. Keeping
+ * this here rather than in generated view code is what makes consistent TTS presentation a
+ * property of the system instead of something each generated goof is trusted to get right.
+ *
+ * Autoplay policy is handled here too. Browsers block audio without a user gesture; OBS's
+ * Browser Source can be configured to allow it, but a streamer previewing the overlay URL in
+ * Chrome would otherwise get silence and no explanation — a confusing failure with nothing
+ * to do with the goof.
+ */
+export class OverlayAudio implements AudioBridge {
+  private context: AudioContext | null = null;
+  private listeners = new Map<string, Set<(frame: SpeechFrame) => void>>();
+  private channels = new Map<string, Channel>();
+  private smoothing = 0.7;
+
+  constructor(private readonly themeRoot: () => Element | null) {}
+
+  subscribe(speaker: string, listener: (frame: SpeechFrame) => void): () => void {
+    let set = this.listeners.get(speaker);
+    if (!set) {
+      set = new Set();
+      this.listeners.set(speaker, set);
+    }
+    set.add(listener);
+    listener({ amplitude: 0, speaking: false });
+    return () => {
+      set.delete(listener);
+      if (set.size === 0) this.listeners.delete(speaker);
+    };
+  }
+
+  /** Resumes a suspended context. Wired to the first user gesture on the page. */
+  async resume(): Promise<void> {
+    if (this.context?.state === "suspended") await this.context.resume();
+  }
+
+  isBlocked(): boolean {
+    return this.context?.state === "suspended";
+  }
+
+  async play(speaker: string, audioUrl: string): Promise<void> {
+    const context = this.ensureContext();
+
+    // One in flight per speaker, matching the runtime's own drop policy: a newer line
+    // replaces whatever that speaker was still saying.
+    this.channels.get(speaker)?.stop();
+
+    const element = new Audio();
+    // Required for the analyser to see samples from another origin rather than zeros.
+    element.crossOrigin = "anonymous";
+    element.src = audioUrl;
+
+    const source = context.createMediaElementSource(element);
+    const analyser = context.createAnalyser();
+    analyser.fftSize = 256;
+    source.connect(analyser);
+    analyser.connect(context.destination);
+
+    const channel = new Channel(
+      element,
+      analyser,
+      this.smoothing,
+      (frame) => this.emit(speaker, frame),
+      () => this.channels.delete(speaker)
+    );
+    this.channels.set(speaker, channel);
+
+    try {
+      await element.play();
+      channel.start();
+    } catch {
+      // Autoplay refused. The page's gesture handler will resume the context; dropping this
+      // one line is better than stacking up audio that fires all at once later.
+      channel.stop();
+    }
+  }
+
+  dispose(): void {
+    for (const channel of this.channels.values()) channel.stop();
+    this.channels.clear();
+    this.listeners.clear();
+    void this.context?.close();
+    this.context = null;
+  }
+
+  private ensureContext(): AudioContext {
+    if (!this.context) {
+      this.context = new AudioContext();
+      const root = this.themeRoot();
+      // Smoothing is a motion token, so how speech looks is themeable rather than baked in.
+      if (root) this.smoothing = readNumericToken(root, "motion-speak-smoothing", 0.7);
+    }
+    return this.context;
+  }
+
+  private emit(speaker: string, frame: SpeechFrame): void {
+    for (const listener of this.listeners.get(speaker) ?? []) listener(frame);
+  }
+}
+
+/** One speaker's playback: RMS per frame, decay-smoothed so motion doesn't jitter. */
+class Channel {
+  private raf = 0;
+  private amplitude = 0;
+  // Explicitly backed by an ArrayBuffer: getByteTimeDomainData rejects a SharedArrayBuffer view.
+  private data: Uint8Array<ArrayBuffer>;
+  private stopped = false;
+
+  constructor(
+    private readonly element: HTMLAudioElement,
+    private readonly analyser: AnalyserNode,
+    private readonly smoothing: number,
+    private readonly emit: (frame: SpeechFrame) => void,
+    private readonly onDone: () => void
+  ) {
+    this.data = new Uint8Array(new ArrayBuffer(analyser.frequencyBinCount));
+    element.addEventListener("ended", () => this.stop());
+    element.addEventListener("error", () => this.stop());
+  }
+
+  start(): void {
+    const tick = () => {
+      if (this.stopped) return;
+      this.analyser.getByteTimeDomainData(this.data);
+
+      let sumSquares = 0;
+      for (const value of this.data) {
+        const centered = (value - 128) / 128;
+        sumSquares += centered * centered;
+      }
+      const rms = Math.sqrt(sumSquares / this.data.length);
+
+      this.amplitude = this.amplitude * this.smoothing + rms * (1 - this.smoothing);
+      this.emit({ amplitude: this.amplitude, speaking: true });
+
+      this.raf = requestAnimationFrame(tick);
+    };
+    this.raf = requestAnimationFrame(tick);
+  }
+
+  stop(): void {
+    if (this.stopped) return;
+    this.stopped = true;
+    cancelAnimationFrame(this.raf);
+    this.element.pause();
+    // Snap back rather than letting the decay trail off after the audio is already gone.
+    this.emit({ amplitude: 0, speaking: false });
+    this.onDone();
+  }
+}

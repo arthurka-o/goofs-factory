@@ -26,5 +26,6 @@ ElevenLabs characters, no live viewers.
 Neither is throwaway. Both are real entries in [the Goof Catalog](../docs/Goof%20Catalog.md), and
 bingo is precisely the free-tier shape: server compute only, no metered spend.
 
-`view.tsx` lands in M3 alongside `@goofs/overlay-primitives` — the bundle contract already treats
-it as optional, and the overlay host has nowhere to mount it until then.
+Both now carry a `view.tsx` composed from `@goofs/overlay-primitives`. Neither writes a raw pixel
+value, hex color, or keyframe — everything is a token reference, which is what lets a streamer's
+theme restyle both of them without either bundle being touched.

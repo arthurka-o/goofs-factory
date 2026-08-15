@@ -1,20 +1,68 @@
+import Link from "next/link";
+import { eq } from "drizzle-orm";
+import { goofDefinitions, goofInstances } from "@goofs/db";
+import { db } from "@/lib/db";
+
 /**
- * Placeholder landing page. The real surface here is the control panel, which is
- * goof-instance-aware and lands in M3 — v1's `/control/{streamerId}` route was deleted with
- * the rest of the streamer-keyed model, so redirecting to it would only produce a 404.
+ * Every goof instance on this box, each linking to its own panel. A streamer has many goof
+ * instances and each one is its own unit — its own state, its own overlay URL, its own
+ * panel route.
  */
-export default function Home() {
+/** Reads live instance rows, so it must not be prerendered at build time. */
+export const dynamic = "force-dynamic";
+
+export default async function Home() {
+  const rows = db
+    .select({
+      id: goofInstances.id,
+      running: goofInstances.running,
+      version: goofInstances.pinnedVersion,
+      name: goofDefinitions.name,
+      description: goofDefinitions.description,
+    })
+    .from(goofInstances)
+    .innerJoin(goofDefinitions, eq(goofInstances.goofDefinitionId, goofDefinitions.id))
+    .all();
+
   return (
-    <main style={{ padding: "3rem", maxWidth: "40rem" }}>
-      <h1>Goofs Factory</h1>
-      <p>
-        The runtime is the live surface right now. The control panel and overlay host arrive
-        in M3.
+    <main className="panel">
+      <header>
+        <h1>Goofs Factory</h1>
+        <Link href="/api/twitch/connect" className="badge">
+          Connect Twitch
+        </Link>
+      </header>
+
+      <p className="muted">
+        Dry-mode needs no credentials — connect Twitch only to run a goof against real chat.
       </p>
-      <p>
-        <a href="/api/twitch/connect">Connect Twitch</a> — required only to run a goof against
-        real chat. Dry-mode needs no credentials.
-      </p>
+
+      <section>
+        <h2>Goof instances</h2>
+        {rows.length === 0 ? (
+          <p className="muted">
+            None yet. Start the runtime with <code>pnpm dev</code> — it seeds the contract
+            goofs on boot.
+          </p>
+        ) : (
+          <ul className="instances">
+            {rows.map((row) => (
+              <li key={row.id}>
+                <Link href={`/control/${row.id}`}>
+                  <strong>{row.name}</strong>
+                  <span className={row.running ? "badge running" : "badge"}>
+                    {row.running ? "running" : "stopped"}
+                  </span>
+                </Link>
+                <p className="muted">{row.description}</p>
+                <code>
+                  {row.id} · v{row.version}
+                </code>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
     </main>
   );
 }

@@ -411,6 +411,72 @@ describe("M2 (c) — a runtime restart restores state, controls, and the viewer 
   });
 });
 
+describe("M3 — the overlay host contract", () => {
+  let dir: string;
+  let platform: TestPlatform;
+
+  before(async () => {
+    dir = await mkdtemp(join(tmpdir(), "goofs-overlay-"));
+    platform = await createTestPlatform(dir);
+  });
+
+  after(async () => {
+    await platform.shutdown();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  /**
+   * The host mounts whatever a bundle compiled to and knows nothing else about it. A chunk
+   * that doesn't export `mount` is a chunk the host cannot render, so this is the seam worth
+   * pinning: it is synthesized by the loader, not written by the goof, and nothing else in
+   * the system would notice if it broke.
+   */
+  test("each goof compiles to a mountable view chunk, distinct per goof", async () => {
+    const chunks = new Map<string, string>();
+
+    for (const definitionId of [SPOTLIGHT, BINGO]) {
+      const goof = seededGoof(platform, definitionId);
+      await platform.manager.load(goof.instanceId);
+
+      const path = platform.manager.viewChunkPath(goof.bundleHash);
+      assert.ok(path, `${definitionId} produced no view chunk`);
+
+      const source = await readFile(path, "utf8");
+      assert.match(source, /as mount/, "the chunk must export mount()");
+      chunks.set(definitionId, source);
+    }
+
+    assert.notEqual(
+      chunks.get(SPOTLIGHT),
+      chunks.get(BINGO),
+      "two structurally different goofs must not compile to the same view"
+    );
+  });
+
+  /**
+   * Condition (c) of M3, at the level where it is actually decided: a theme is a value
+   * change. If tokens ever stop being data, restyling would mean regenerating every goof
+   * ever produced, which is the retrofit the token layer exists to prevent.
+   */
+  test("a theme override changes one token and touches nothing else", async () => {
+    const { defaultTheme, themeToCssVars } = await import(
+      "@goofs/overlay-primitives/tokens"
+    );
+
+    const base = themeToCssVars();
+    const themed = themeToCssVars({ "color-accent": "#00e5a0" });
+
+    assert.equal(base["--goof-color-accent"], defaultTheme["color-accent"]);
+    assert.equal(themed["--goof-color-accent"], "#00e5a0");
+
+    const changed = Object.keys(themed).filter((key) => themed[key] !== base[key]);
+    assert.deepEqual(changed, ["--goof-color-accent"]);
+
+    // Every token is addressable, so nothing a view references can fall outside the theme.
+    assert.equal(Object.keys(base).length, Object.keys(defaultTheme).length);
+  });
+});
+
 async function sourceFiles(root: string): Promise<string[]> {
   const out: string[] = [];
   for (const entry of await readdir(root, { withFileTypes: true, recursive: true })) {

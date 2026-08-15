@@ -32,7 +32,12 @@ export function createHttpServer(deps: HttpServerDeps) {
 
   // TTS audio is fetched by the overlay's <audio> element, so it cannot require a header.
   // Nothing sensitive is here: the filenames are random UUIDs.
+  //
+  // CORS matters more than it looks: the overlay page is served by the Next app on a
+  // different origin, and without an explicit grant the AnalyserNode reads a tainted stream
+  // as pure silence — audible speech, motionless avatar, no error anywhere.
   app.get("/tts/:file", (req, res) => {
+    res.setHeader("Access-Control-Allow-Origin", "*");
     const dir = process.env.TTS_AUDIO_DIR ?? join(process.cwd(), "data", "tts");
     const file = join(dir, basename(req.params.file));
     if (!existsSync(file)) {
