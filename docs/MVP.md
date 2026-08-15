@@ -17,10 +17,15 @@ A randomly chosen Twitch viewer gets visual + audio presence on stream:
 - **LLM generation itself is in scope, not stubbed out.** We build the primitives this goof needs, then let the LLM combine them into the actual goof — this is the main thing MVP needs to prove works, even though it's the steepest part.
 - Dry-mode (simulated Twitch chat) to test the goof before going live with it.
 
+## Also in scope (added after the first build attempt)
+
+- **A second goof as a contract test, not as a shipped feature.** Bingo Board ([Goof Catalog](Goof%20Catalog.md)) — collection state, payload-carrying controls, a grid view, and no external capabilities at all. The first MVP build produced a codebase where a second goof would have required editing our shared packages, and with only one goof that was undetectable. Keeping two structurally different goofs running at all times is the only reliable guard. See [Implementation Plan](Implementation%20Plan.md#why-two-goofs-and-why-bingo).
+
 ## Out of scope
 
 - Billing / goof tokens (Business Model still has open TBDs there).
-- The rest of the Goof Catalog.
+- The rest of the Goof Catalog beyond the Bingo contract test above.
+- Publishing/sharing goofs, the curated library, theme-editor UI. The *data shapes* for these land in MVP (definition/instance split, immutable versions, theme tokens); the product surfaces don't.
 - Promoting goofs to the permanent, tested roster.
 - Backend-script sandboxing.
 

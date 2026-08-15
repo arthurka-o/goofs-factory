@@ -1,0 +1,10 @@
+# Replace with your real domains before deploying — Caddy provisions TLS automatically via
+# Let's Encrypt for any domain (not localhost) pointed at this box.
+
+your-domain.example {
+	reverse_proxy web:3000
+}
+
+runtime.your-domain.example {
+	reverse_proxy runtime:4001
+}

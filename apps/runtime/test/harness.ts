@@ -1,0 +1,105 @@
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { createDb, type Db } from "@goofs/db";
+import type { RuntimeEvent } from "@goofs/types";
+import { ChatSourceRouter } from "../src/chatSource/router";
+import { SimulatedChatSource } from "../src/chatSource/simulated";
+import { GoofManager } from "../src/goof/manager";
+import { seedContractGoofs, type SeededGoof } from "../src/goof/seed";
+
+const TEST_DIR = dirname(fileURLToPath(import.meta.url));
+export const REPO_ROOT = resolve(TEST_DIR, "..", "..", "..");
+export const GOOFS_DIR = join(REPO_ROOT, "goofs");
+
+export interface TestPlatform {
+  db: Db;
+  manager: GoofManager;
+  router: ChatSourceRouter;
+  simulated: SimulatedChatSource;
+  seeded: SeededGoof[];
+  events: RuntimeEvent[];
+  eventsFor(instanceId: string): RuntimeEvent[];
+  /** Mirrors process shutdown: suspend in memory, leave `running` persisted. */
+  shutdown(): Promise<void>;
+}
+
+/**
+ * A whole platform, in-process, against a scratch database.
+ *
+ * The point of building this at M2 rather than M9: M2's "done when" conditions *are* the
+ * regression suite for the thing that failed last time, so writing them as an automated
+ * harness now means every later milestone is checked against them for free. Left as manual
+ * checks, they get run once.
+ *
+ * Deliberately needs no credentials and spends nothing metered — TTS is faked at the seam,
+ * chat is simulated, and bingo touches nothing external at all. That is what lets this run
+ * in CI on every commit rather than twice and then never again.
+ */
+export async function createTestPlatform(dir: string): Promise<TestPlatform> {
+  const db = createDb(join(dir, "test.db"));
+  const cacheRoot = join(dir, "goof-cache");
+
+  const simulated = new SimulatedChatSource();
+  const router = new ChatSourceRouter(simulated, "dry");
+  const events: RuntimeEvent[] = [];
+
+  const manager = new GoofManager({
+    db,
+    chat: router,
+    broadcast: (event) => events.push(event),
+    cacheRoot,
+    defaultVoiceId: "test-voice",
+    chatMode: () => router.mode(),
+
+    // Never call ElevenLabs, and never wait on a real channel-occupancy estimate.
+    synthesize: async (text) => ({
+      audioUrl: `test://audio/${encodeURIComponent(text)}`,
+    }),
+    estimateSpeechDurationMs: () => 0,
+    // Persist immediately: the restart tests assert what actually reached disk.
+    coalesceMs: 0,
+    broadcastIntervalMs: 0,
+  });
+
+  const seeded = await seedContractGoofs({
+    db,
+    goofsDir: GOOFS_DIR,
+    streamerId: "test-streamer",
+    cacheRoot,
+  });
+
+  return {
+    db,
+    manager,
+    router,
+    simulated,
+    seeded,
+    events,
+    eventsFor: (instanceId) =>
+      events.filter((event) => event.goofInstanceId === instanceId),
+    async shutdown() {
+      await manager.shutdown();
+      (db as unknown as { $client: { close(): void } }).$client.close();
+    },
+  };
+}
+
+export function seededGoof(platform: TestPlatform, definitionId: string): SeededGoof {
+  const goof = platform.seeded.find((s) => s.definitionId === definitionId);
+  if (!goof) throw new Error(`Fixture ${definitionId} was not seeded`);
+  return goof;
+}
+
+/** Goof handlers are async; polling beats guessing at how many microtasks to await. */
+export async function waitFor(
+  predicate: () => boolean,
+  message = "condition never became true",
+  timeoutMs = 2000
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (predicate()) return;
+    await new Promise((r) => setTimeout(r, 5));
+  }
+  throw new Error(`Timed out waiting for: ${message}`);
+}

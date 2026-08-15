@@ -1,0 +1,294 @@
+import { eq } from "drizzle-orm";
+import { goofInstances, type Db, type GoofDefinitionRow, type GoofDefinitionVersionRow, type GoofInstanceRow } from "@goofs/db";
+import { createGoofContext, type GoofRuntimeHandle, type TtsResult } from "@goofs/platform-primitives";
+import type { ChatSource, ControlDescriptor, ControlValue, LogLevel, Viewer } from "@goofs/goof-sdk";
+import type { GoofStateSnapshot, RuntimeEvent } from "@goofs/types";
+import type { CompiledBundle } from "./loader";
+import { StateStore } from "./stateStore";
+
+/**
+ * State pushes are coalesced to roughly frame rate. A goof publishing per chat message means
+ * hundreds of WS pushes per second into an OBS Browser Source that is re-rendering on the
+ * same machine encoding the video — our bottleneck would surface as *the streamer's* dropped
+ * frames, and they would blame their encoder. Nobody can perceive more than this anyway, and
+ * generated code will never think about it, so it cannot be the goof's job.
+ */
+const BROADCAST_INTERVAL_MS = 33;
+
+export interface InstanceRuntimeDeps {
+  db: Db;
+  instance: GoofInstanceRow;
+  definition: GoofDefinitionRow;
+  version: GoofDefinitionVersionRow;
+  compiled: CompiledBundle;
+  chat: ChatSource;
+  broadcast: (event: RuntimeEvent) => void;
+  defaultVoiceId: string;
+
+  /** Test seams. Production leaves these unset. */
+  coalesceMs?: number;
+  broadcastIntervalMs?: number;
+  synthesize?: (text: string, voiceId: string) => Promise<TtsResult>;
+  estimateSpeechDurationMs?: (text: string) => number;
+}
+
+/**
+ * One running goof instance. The unit is the *instance*, not the streamer: the first build
+ * keyed everything by streamerId, which capped the product at one goof per streamer.
+ *
+ * Nothing in this file knows what any goof does. It starts one, feeds it a context, stores
+ * whatever opaque blob it publishes, and stops it.
+ */
+export class GoofInstanceRuntime {
+  readonly instanceId: string;
+
+  private readonly store: StateStore;
+  private handle: GoofRuntimeHandle<Record<string, unknown>> | null = null;
+  private cleanup: (() => void) | null = null;
+
+  private stateVersion: number;
+  private data: unknown;
+  private controls: ControlDescriptor[];
+  private pool: Record<string, Viewer[]>;
+  private controlValues: Record<string, ControlValue>;
+  private running = false;
+  /** Whether the last teardown actually did anything, so stop() only persists a real stop. */
+  private wasTornDown = false;
+
+  private broadcastTimer: NodeJS.Timeout | null = null;
+  private queuedState = false;
+
+  constructor(private readonly deps: InstanceRuntimeDeps) {
+    this.instanceId = deps.instance.id;
+    this.store = new StateStore(deps.db, deps.instance.id, deps.coalesceMs);
+
+    const persisted = this.store.load();
+    this.stateVersion = persisted?.version ?? 0;
+    // A fresh instance gets the goof's declared initial state; a restarted one gets its own
+    // state back, which is what makes a mid-stream deploy recoverable rather than a repair.
+    this.data = persisted ? persisted.data : deps.compiled.initialState;
+    this.controls = persisted?.controls ?? deps.version.controlsManifest ?? [];
+    this.pool = persisted?.pool ?? {};
+    this.controlValues = deps.instance.controlValues ?? {};
+  }
+
+  isRunning(): boolean {
+    return this.running;
+  }
+
+  async start(): Promise<void> {
+    if (this.running) return;
+
+    const handle = createGoofContext<Record<string, unknown>>({
+      chat: this.deps.chat,
+      initialState: (this.data ?? {}) as Record<string, unknown>,
+      controlValues: this.controlValues,
+      restoredPool: this.pool,
+      defaultVoiceId: this.deps.defaultVoiceId,
+      synthesize: this.deps.synthesize,
+      estimateSpeechDurationMs: this.deps.estimateSpeechDurationMs,
+
+      onStateChange: (next) => {
+        this.data = next;
+        this.stateVersion += 1;
+        this.store.update({ version: this.stateVersion, data: next });
+        this.queueStateBroadcast();
+      },
+      onControlsChange: (list) => {
+        this.controls = list;
+        this.store.update({ controls: list });
+        this.deps.broadcast({
+          type: "controls",
+          goofInstanceId: this.instanceId,
+          controls: list,
+        });
+      },
+      onControlValuesChange: (values) => {
+        this.controlValues = values;
+        this.deps.db
+          .update(goofInstances)
+          .set({ controlValues: values })
+          .where(eq(goofInstances.id, this.instanceId))
+          .run();
+      },
+      onPoolChange: (pools) => {
+        this.pool = pools;
+        this.store.update({ pool: pools });
+      },
+      onSpeech: (speech) => {
+        this.deps.broadcast({
+          type: "speech",
+          goofInstanceId: this.instanceId,
+          speaker: speech.speaker,
+          audioUrl: speech.audioUrl,
+          text: speech.text,
+        });
+      },
+      onLog: (level, message) => this.log(level, message),
+    });
+
+    this.handle = handle;
+
+    // One compiled definition, called once per instance with a different context. The goof
+    // gets its capabilities as an argument and holds no module state, so two instances of
+    // the same definition share the code and share nothing else.
+    const result = await this.deps.compiled.start(handle.context);
+    this.cleanup = typeof result === "function" ? result : null;
+
+    this.running = true;
+    this.persistRunning(true);
+    this.deps.broadcast({
+      type: "lifecycle",
+      goofInstanceId: this.instanceId,
+      running: true,
+    });
+    this.broadcastState();
+  }
+
+  /**
+   * Explicit stop: the streamer pressed stop, so `running` is persisted as false and boot
+   * will not resume it.
+   */
+  async stop(): Promise<void> {
+    await this.teardown();
+    if (!this.wasTornDown) return;
+    this.persistRunning(false);
+    this.deps.broadcast({
+      type: "lifecycle",
+      goofInstanceId: this.instanceId,
+      running: false,
+    });
+  }
+
+  /**
+   * Process shutdown: tear down in memory but leave `running` alone, so a deploy or reboot
+   * resumes exactly what was live rather than looking like the streamer stopped everything.
+   */
+  async suspend(): Promise<void> {
+    await this.teardown();
+  }
+
+  private async teardown(): Promise<void> {
+    this.wasTornDown = false;
+    if (!this.running) return;
+    this.running = false;
+    this.wasTornDown = true;
+
+    try {
+      this.cleanup?.();
+    } catch (err) {
+      this.log("error", `Cleanup threw: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    this.cleanup = null;
+
+    this.handle?.dispose();
+    this.handle = null;
+
+    if (this.broadcastTimer) {
+      clearTimeout(this.broadcastTimer);
+      this.broadcastTimer = null;
+    }
+    this.queuedState = false;
+
+    this.store.flush();
+  }
+
+  /**
+   * Returns false when nothing was listening, so a press on a stale control surfaces as a
+   * no-op rather than being silently swallowed.
+   */
+  dispatchControl(controlId: string, value: ControlValue): boolean {
+    if (!this.handle) return false;
+    return this.handle.dispatchControl(controlId, value);
+  }
+
+  /**
+   * Platform-level, so no generated code has to remember to provide it and every goof gets
+   * it for free. Since nothing about a goof's state auto-clears, this is the only way back
+   * to the declared initial state.
+   */
+  async resetState(): Promise<void> {
+    const wasRunning = this.running;
+    await this.stop();
+
+    this.store.clear();
+    this.stateVersion = 0;
+    this.data = this.deps.compiled.initialState;
+    this.controls = this.deps.version.controlsManifest ?? [];
+    this.pool = {};
+
+    if (wasRunning) await this.start();
+    else this.broadcastState();
+  }
+
+  snapshot(): GoofStateSnapshot {
+    return {
+      goofInstanceId: this.instanceId,
+      version: this.stateVersion,
+      updatedAt: new Date().toISOString(),
+      data: this.data,
+      controls: this.controls,
+      pool: this.pool,
+    };
+  }
+
+  currentControlValues(): Record<string, ControlValue> {
+    return this.controlValues;
+  }
+
+  flush(): void {
+    this.store.flush();
+  }
+
+  private log(level: LogLevel, message: string): void {
+    const line = `[goof ${this.deps.definition.name}/${this.instanceId}] ${message}`;
+    if (level === "error") console.error(line);
+    else if (level === "warn") console.warn(line);
+    else console.log(line);
+
+    this.deps.broadcast({
+      type: "log",
+      goofInstanceId: this.instanceId,
+      level,
+      message,
+      at: new Date().toISOString(),
+    });
+  }
+
+  private persistRunning(running: boolean): void {
+    this.deps.db
+      .update(goofInstances)
+      .set({ running })
+      .where(eq(goofInstances.id, this.instanceId))
+      .run();
+  }
+
+  /** Leading-edge throttle: the first push goes out at once, the rest collapse into one. */
+  private queueStateBroadcast(): void {
+    const interval = this.deps.broadcastIntervalMs ?? BROADCAST_INTERVAL_MS;
+
+    if (this.broadcastTimer) {
+      this.queuedState = true;
+      return;
+    }
+
+    this.broadcastState();
+    this.broadcastTimer = setTimeout(() => {
+      this.broadcastTimer = null;
+      if (this.queuedState) {
+        this.queuedState = false;
+        this.queueStateBroadcast();
+      }
+    }, interval);
+    this.broadcastTimer.unref?.();
+  }
+
+  private broadcastState(): void {
+    this.deps.broadcast({
+      type: "state",
+      goofInstanceId: this.instanceId,
+      version: this.stateVersion,
+      data: this.data,
+    });
+  }
+}
