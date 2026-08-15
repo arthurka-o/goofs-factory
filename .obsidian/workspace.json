@@ -13,12 +13,12 @@
             "state": {
               "type": "markdown",
               "state": {
-                "file": "docs/Business Model.md",
+                "file": "docs/MVP.md",
                 "mode": "source",
                 "source": false
               },
               "icon": "lucide-file",
-              "title": "Business Model"
+              "title": "MVP"
             }
           }
         ]
@@ -99,7 +99,7 @@
             "state": {
               "type": "backlink",
               "state": {
-                "file": "docs/Business Model.md",
+                "file": "docs/MVP.md",
                 "collapseAll": false,
                 "extraContext": false,
                 "sortOrder": "alphabetical",
@@ -118,7 +118,7 @@
             "state": {
               "type": "outgoing-link",
               "state": {
-                "file": "docs/Business Model.md",
+                "file": "docs/MVP.md",
                 "linksCollapsed": false,
                 "unlinkedCollapsed": true
               },
@@ -161,7 +161,7 @@
             "state": {
               "type": "outline",
               "state": {
-                "file": "docs/Business Model.md",
+                "file": "docs/MVP.md",
                 "followCursor": false,
                 "showSearch": false,
                 "searchQuery": ""
@@ -190,14 +190,16 @@
   },
   "active": "c75c9a568187460d",
   "lastOpenFiles": [
+    "docs/Main (Draft).md",
     "docs/Architecture.md",
+    "docs/MVP.md",
     "docs/Business Model.md",
+    "docs/MVP.md.tmp.764092.271e5dc0fa95",
     "docs/Goof Catalog.md",
     "docs/Business Model.md.tmp.764092.c0e295e1c7a4",
     "docs/Goof Catalog.md.tmp.764092.79fd256e7b91",
     "docs/Main (Draft).md.tmp.764092.786b4c4015eb",
     "docs/Vision.md",
-    "docs/Architecture.md.tmp.764092.92e8a2e931df",
-    "docs/Main (Draft).md"
+    "docs/Architecture.md.tmp.764092.92e8a2e931df"
   ]
 }
