@@ -2,7 +2,7 @@ SaaS that lets Twitch streamers produce interactive stream segments ("goofs") wi
 them from scratch — LLMs combine tested primitives into the goof a streamer describes. See
 [docs/Vision.md](docs/Vision.md).
 
-## Status: M2 (the contract) is done
+## Status: M3 done — the contract, plus the overlay host and control panel
 
 A first MVP was built end to end and then deleted. It worked, but it encoded one specific goof
 into the shared type packages, so a second goof would have required editing our own source — the
@@ -16,8 +16,11 @@ The tree builds, typechecks, and its contract harness passes. What exists now:
   `docker compose build` has still never been run.
 - **M2 — done.** The goof↔platform contract, both hand-written contract goofs running on it, and
   the automated harness for all three of M2's "done when" conditions.
-- **M3 onward** — not started. Overlay host, control panel, graphics library, then TTS delivery,
-  dry-mode UI, and the codegen pipeline.
+- **M3 — done.** The graphics library, the generic overlay host, and the control panel that
+  renders whatever a goof publishes. Both goofs have views; a theme change restyles both from one
+  column with no bundle regenerated.
+- **M4 onward** — not started. Real ElevenLabs delivery and metering, dry-mode chatter, then the
+  codegen pipeline.
 
 ## The rule this codebase exists to hold
 
@@ -35,11 +38,12 @@ definitions, with no special-casing anywhere in the runtime.
 
 ```
 apps/
-  web/                      Next.js — API routes today; panel + overlay host land in M3
+  web/                      Next.js — control panel, overlay host, API routes
   runtime/                  Persistent Node process — chat sources, WS server, goof execution
 packages/
   goof-sdk/                 GoofContext + bundle/control/state contracts (types only, no state)
   platform-primitives/      Our implementations behind GoofContext
+  overlay-primitives/       Graphics library: tokens, anchors, components, motion
   codegen/                  Generate -> validate -> repair -> compile -> store (M6)
   llm/                      Provider-agnostic model interface (only place a vendor SDK is imported)
   db/                       Drizzle schema, SQLite client, token encryption
@@ -52,9 +56,11 @@ goofs/
 `packages/types` is under a hard rule: if a type in it names a concept from one specific goof, it
 is in the wrong package. The harness checks this mechanically.
 
-`packages/overlay-primitives` (the graphics library) is the one package in the target layout that
-does not exist yet — it lands in M3 together with the overlay host that can mount it. Until then
-the contract goofs ship without a `view.tsx`, which the bundle format already treats as optional.
+A compiled view chunk bundles its own React and exports a `mount()` synthesized by the runtime's
+loader, rather than being rendered by the host's React — a view whose components use hooks cannot
+be rendered by a different React instance. The same choice lets the audio bridge be handed to the
+chunk at mount time instead of read off a window global, so capabilities are passed in on the view
+side exactly as they are on the backend side.
 
 ## Commands
 
@@ -89,11 +95,17 @@ stay in CI forever rather than being run twice and abandoned.
 Real: the capability-passing contract, published controls with dynamic re-declaration, durable
 opaque state with coalesced write-through, persisted instance lifecycle, the definition/instance
 split with immutable pinned versions, content-addressed bundle compilation, the TTS channel
-budget and drop policy, encrypted Twitch tokens, per-instance WS fan-out.
+budget and drop policy, encrypted Twitch tokens, per-instance WS fan-out, the token-gated overlay
+host, the generic control panel, and runtime theming.
 
-Not yet: the overlay host and control panel UI (M3), real TTS delivery to a browser and the
-audio-reactive animation (M4), the codegen pipeline (M6). Deliberately out of MVP scope:
-sandboxing of generated code, billing, and any auth layer beyond one seeded streamer.
+Not verified against the real thing: TTS has only ever run against the silent-placeholder
+fallback, so the audio-reactive path is wired end to end but has never moved to an actual voice —
+that is M4. `TwitchChatSource` has still never run against a live Twitch app, and
+`docker compose build` has still never been run.
+
+Not yet built: dry-mode chatter UI (M5) and the codegen pipeline (M6). Deliberately out of MVP
+scope: sandboxing of generated code, billing, and any auth layer beyond one seeded streamer —
+the control panel is reachable by anyone who can reach the box.
 
 ## Docs
 

@@ -11,11 +11,14 @@
   },
   "dependencies": {
     "@goofs/db": "workspace:*",
+    "@goofs/goof-sdk": "workspace:*",
+    "@goofs/overlay-primitives": "workspace:*",
     "@goofs/types": "workspace:*",
     "drizzle-orm": "^0.45.2",
     "next": "^16.3.1",
     "react": "^19.2.8",
-    "react-dom": "^19.2.8"
+    "react-dom": "^19.2.8",
+    "server-only": "^0.0.1"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",

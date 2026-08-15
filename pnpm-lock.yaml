@@ -29,6 +29,9 @@ importers:
       '@goofs/llm':
         specifier: workspace:*
         version: link:../../packages/llm
+      '@goofs/overlay-primitives':
+        specifier: workspace:*
+        version: link:../../packages/overlay-primitives
       '@goofs/platform-primitives':
         specifier: workspace:*
         version: link:../../packages/platform-primitives
@@ -56,6 +59,12 @@ importers:
       express:
         specifier: ^5.2.1
         version: 5.2.1
+      react:
+        specifier: ^19.2.8
+        version: 19.2.8
+      react-dom:
+        specifier: ^19.2.8
+        version: 19.2.8(react@19.2.8)
       ws:
         specifier: ^8.21.3
         version: 8.21.3
@@ -84,6 +93,12 @@ importers:
       '@goofs/db':
         specifier: workspace:*
         version: link:../../packages/db
+      '@goofs/goof-sdk':
+        specifier: workspace:*
+        version: link:../../packages/goof-sdk
+      '@goofs/overlay-primitives':
+        specifier: workspace:*
+        version: link:../../packages/overlay-primitives
       '@goofs/types':
         specifier: workspace:*
         version: link:../../packages/types
@@ -99,6 +114,9 @@ importers:
       react-dom:
         specifier: ^19.2.8
         version: 19.2.8(react@19.2.8)
+      server-only:
+        specifier: ^0.0.1
+        version: 0.0.1
     devDependencies:
       '@types/node':
         specifier: ^22.10.0
@@ -118,7 +136,16 @@ importers:
       '@goofs/goof-sdk':
         specifier: workspace:*
         version: link:../packages/goof-sdk
+      '@goofs/overlay-primitives':
+        specifier: workspace:*
+        version: link:../packages/overlay-primitives
     devDependencies:
+      '@types/react':
+        specifier: ^19.2.18
+        version: 19.2.18
+      react:
+        specifier: ^19.2.8
+        version: 19.2.8
       typescript:
         specifier: ^5.9.2
         version: 5.9.3
@@ -191,6 +218,18 @@ importers:
       '@types/node':
         specifier: ^22.10.0
         version: 22.20.1
+      typescript:
+        specifier: ^5.9.2
+        version: 5.9.3
+
+  packages/overlay-primitives:
+    devDependencies:
+      '@types/react':
+        specifier: ^19.2.18
+        version: 19.2.18
+      react:
+        specifier: ^19.2.8
+        version: 19.2.8
       typescript:
         specifier: ^5.9.2
         version: 5.9.3
@@ -1791,6 +1830,9 @@ packages:
     resolution: {integrity: sha512-xRXBn0pPqQTVQiC8wyQrKs2MOlX24zQ0POGaj0kultvoOCstBQM5yvOhAVSUwOMjQtTvsPWoNCHfPGwaaQJhTw==}
     engines: {node: '>= 18'}
 
+  server-only@0.0.1:
+    resolution: {integrity: sha512-qepMx2JxAa5jjfzxG79yPPq+8BuFToHd1hm7kI+Z4zAq1ftQiP7HcxMhDDItrbtwVeLg/cY2JnKnrcFkmiswNA==}
+
   setprototypeof@1.2.0:
     resolution: {integrity: sha512-E5LDX7Wrp85Kil5bhZv46j8jOeboKq5JMmYM3gVGdGH8xFpPWXUMsNrlODCrkoxMEeNi/XZIwuRvY4XNwYMJpw==}
 
@@ -3268,6 +3310,8 @@ snapshots:
       send: 1.2.1
     transitivePeerDependencies:
       - supports-color
+
+  server-only@0.0.1: {}
 
   setprototypeof@1.2.0: {}
 

@@ -14,6 +14,7 @@
     "@goofs/db": "workspace:*",
     "@goofs/goof-sdk": "workspace:*",
     "@goofs/llm": "workspace:*",
+    "@goofs/overlay-primitives": "workspace:*",
     "@goofs/platform-primitives": "workspace:*",
     "@goofs/types": "workspace:*",
     "@twurple/api": "^8.1.4",
@@ -23,6 +24,8 @@
     "drizzle-orm": "^0.45.2",
     "esbuild": "^0.28.2",
     "express": "^5.2.1",
+    "react": "^19.2.8",
+    "react-dom": "^19.2.8",
     "ws": "^8.21.3",
     "zod": "^4.4.3"
   },

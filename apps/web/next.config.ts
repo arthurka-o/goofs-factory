@@ -7,6 +7,7 @@ const nextConfig: NextConfig = {
     "@goofs/types",
     "@goofs/db",
     "@goofs/goof-sdk",
+    "@goofs/overlay-primitives",
     "@goofs/platform-primitives",
   ],
   agentRules: false,

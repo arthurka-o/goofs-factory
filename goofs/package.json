@@ -7,9 +7,12 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@goofs/goof-sdk": "workspace:*"
+    "@goofs/goof-sdk": "workspace:*",
+    "@goofs/overlay-primitives": "workspace:*"
   },
   "devDependencies": {
+    "@types/react": "^19.2.18",
+    "react": "^19.2.8",
     "typescript": "^5.9.2"
   }
 }

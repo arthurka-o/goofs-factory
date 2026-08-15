@@ -58,6 +58,39 @@ export { initialState } from "./state";
 export { controls } from "./controls";
 `;
 
+/**
+ * The view chunk owns its own React root, and gets the audio bridge handed to it.
+ *
+ * Bundling React into the chunk rather than sharing the host's copy is deliberate. A view
+ * rendered by a *different* React instance than the one its components' hooks call into
+ * breaks outright — `SpeakingAvatar` uses hooks, so this is not hypothetical. Giving the
+ * chunk its own root sidesteps the whole class of problem with no import map and no
+ * cross-origin module loading, at the cost of one React copy per chunk, which an OBS source
+ * loads once per session.
+ *
+ * The same choice is what lets the audio bridge be *passed in* at mount rather than read off
+ * a window global: the host installs it into the chunk's own module scope. Capability
+ * passing on the view side, matching the backend contract.
+ */
+const VIEW_ENTRY_SOURCE = `
+import { createRoot } from "react-dom/client";
+import { installAudioBridge } from "@goofs/overlay-primitives";
+import View from "./view";
+
+export function mount(container, options) {
+  if (options && options.audio) installAudioBridge(options.audio);
+  const root = createRoot(container);
+  return {
+    render(props) {
+      root.render(<View state={props.state} controls={props.controls} />);
+    },
+    unmount() {
+      root.unmount();
+    },
+  };
+}
+`;
+
 export interface CompileOptions {
   /** Content-addressed cache root. Disposable: anything here re-derives from source. */
   cacheRoot: string;
@@ -114,6 +147,9 @@ export async function compileBundle(
       await writeFile(target, contents, "utf8");
     }
     await writeFile(join(srcDir, "__entry.ts"), ENTRY_SOURCE, "utf8");
+    if (hasView) {
+      await writeFile(join(srcDir, "__view-entry.jsx"), VIEW_ENTRY_SOURCE, "utf8");
+    }
 
     try {
       await esbuild.build({
@@ -130,7 +166,7 @@ export async function compileBundle(
 
       if (hasView) {
         await esbuild.build({
-          entryPoints: [join(srcDir, BUNDLE_VIEW)],
+          entryPoints: [join(srcDir, "__view-entry.jsx")],
           outfile: viewOut,
           bundle: true,
           format: "esm",
@@ -138,9 +174,10 @@ export async function compileBundle(
           target: "es2022",
           jsx: "automatic",
           sourcemap: true,
+          minify: true,
           nodePaths: NODE_PATHS,
-          // The overlay host supplies React; a per-goof copy would break hooks outright.
-          external: ["react", "react-dom", "react/jsx-runtime"],
+          // React is bundled in, not external — see VIEW_ENTRY_SOURCE for why.
+          define: { "process.env.NODE_ENV": '"production"' },
           logLevel: "silent",
         });
       }
