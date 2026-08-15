@@ -34,6 +34,7 @@ We need to have filters for every instance where TTS powers are given to viewers
 - "Chess, but every piece is controlled by a viewer". It has an actual chess board (HTML page), to each piece viewer is assigned (probably randomly chosen from ones who entered with !play or smth) and TTS is played on each of their message.
 - "Can Twitch Chat defeat the literal smartest Ai in Geoguessr?". This one has a Twitch chat messages fed to an LLM and getting the top answer. This can be generalized into any Twitch Chat vs Anyone in any game, just tweak prompt. Also there should be buttons that control when LLMs listens and stops to Twitch messages.
 - " I made 1 guy fight ALL of Twitch Chat in TABS". This is close to a previous goof but there's also now a random Twitch chatter.
+- "Only 8,000 people can watch this stream". Viewer count is capped, a curtain appears on stream until enough people leave to get under the limit.
 - to be continued
 
 ## MVP
