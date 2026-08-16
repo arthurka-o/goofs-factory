@@ -4,6 +4,7 @@ import { existsSync } from "node:fs";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { formatProblems, lintBundle } from "@goofs/codegen";
 import {
   BUNDLE_ENTRY,
   BUNDLE_VIEW,
@@ -126,6 +127,15 @@ export async function compileBundle(
       "Bundle is not a valid shape",
       shapeProblems.map((p) => (p.file ? `${p.file}: ${p.message}` : p.message))
     );
+  }
+
+  // The banned-API lint runs *here*, at the same choke point as the shape check, because
+  // "compilation is a precondition of storage" is what makes the bans structural rather than
+  // advisory. Anything past this line is esbuilt and imported into this process; a bundle
+  // that opens its own door to the network or the filesystem must never reach that point.
+  const lintProblems = lintBundle(files);
+  if (lintProblems.length > 0) {
+    throw new BundleCompileError("Bundle uses a banned API", formatProblems(lintProblems));
   }
 
   const bundleHash = hashBundle(files);
