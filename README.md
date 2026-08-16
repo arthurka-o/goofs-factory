@@ -24,8 +24,8 @@ The tree builds, typechecks, and its contract harness passes. What exists now:
 - **M4 onward** — not started. Real speech delivery against a live vendor, metering, dry-mode
   chatter, then the codegen pipeline.
 
-[docs/Build Notes (Rebuild).md](docs/Build%20Notes%20(Rebuild).md) is the handoff document: what
-is genuinely verified, what is only written, and the decisions worth not re-deriving.
+[docs/Build Notes.md](docs/Build%20Notes.md) is the handoff document: what is genuinely verified,
+what is only written, and the decisions worth not re-deriving.
 
 ## The rule this codebase exists to hold
 
@@ -125,7 +125,6 @@ the control panel is reachable by anyone who can reach the box.
 - [Implementation Plan](docs/Implementation%20Plan.md) — the contract, stack, storage, build sequence
 - [Goof Catalog](docs/Goof%20Catalog.md) — concrete goofs shaping what primitives we need
 - [Business Model](docs/Business%20Model.md) — tiers, metering, open pricing questions
-- [Build Notes (Rebuild)](docs/Build%20Notes%20(Rebuild).md) — **start here to pick the work up**:
-  current state, non-obvious decisions, what's verified vs. only written, next steps
-- [Build Notes](docs/Build%20Notes.md) — historical, from the deleted build; findings still useful
+- [Build Notes](docs/Build%20Notes.md) — **start here to pick the work up**: current state,
+  non-obvious decisions, what's verified vs. only written, next steps
 - [reference/v1-harvest.md](reference/v1-harvest.md) — code fragments saved from the deleted build
