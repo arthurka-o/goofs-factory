@@ -174,14 +174,34 @@ Actually executed and observed, not merely typechecked:
 - View chunks compile, serve with the right content type, and import cleanly as ESM exporting
   `mount`.
 - TTS provider selection: `TTS_PROVIDER=azure` changes the resolved provider with no code change.
+- **A real browser has now rendered both overlays** (headless Chromium via Playwright, 1280x720).
+  Bingo's 25-square board and spotlight's avatar, name tag and subtitle all mount and paint; a
+  square marked from the panel repaints the overlay over WS; no console errors, no page errors, no
+  failed requests on either overlay.
+
+  It had never worked before, and could not have: `res.sendFile` defaults to `dotfiles: "ignore"`,
+  and the compiled cache lives in `.goof-cache`, so `/instances/:id/view/:hash` 404'd on every
+  request and the dynamic import always failed. Fixed in `httpServer.ts` with `dotfiles: "allow"`.
+
+  Two traps that cost time getting here. The view chunk 404s unless the instance is *running* —
+  the manager only compiles on start and `viewChunkPath` reads that map, so a stopped goof's
+  overlay cannot mount. And `/* webpackIgnore */` was suspected as the cause; it was not.
+  Turbopack leaves a fully-dynamic import alone in dev and in build even without the hint;
+  `turbopackIgnore` was added as belt-and-braces but changed no emitted output.
 
 **Never run, and the honest gaps:**
 
-- **A real browser has never rendered the overlay.** Everything above was verified by SSR output,
-  served-chunk inspection, WS payloads, and a Node import. The actual pixels, the React mount, and
-  the audio-reactive animation have not been seen. This is the single biggest unknown.
-- **Real TTS audio.** Only the silent provider has ever run. The analyser path is wired end to end
-  but has never moved to an actual voice.
+- **Real TTS audio, and with it `SpeakingAvatar`'s motion.** Only the silent provider has ever run.
+  The audio graph is confirmed correct in a browser: the WAV is fetched (206, `access-control-
+  allow-origin: *`), the element reaches `playing`, the `AudioContext` is `running`, and the rAF
+  loop read the analyser 299 times across one line. Every sample came back exactly 128 — digital
+  silence — so amplitude stays 0 and the avatar never leaves `scale(1) translateY(0)`.
+
+  That is the silent provider being honest, not a bug in the graph: `silent.ts` zeroes its sample
+  data outright. Note the provider's own docstring claims it makes "the overlay's analyser graph"
+  exercisable without credentials — **it does not**, and cannot while the samples are zeroed.
+  Either give it a low-amplitude waveform or stop claiming that; the animation is unverifiable
+  until one of the two happens.
 - **`TwitchChatSource`** against a live Twitch app — still the least-trustworthy file in the repo.
 - **Azure TTS** against a real account.
 - **`docker compose build`** — still never run.
@@ -193,13 +213,19 @@ Actually executed and observed, not merely typechecked:
   runtime never passes it — nothing records usage yet. M4.
 - Auth is one seeded streamer from env config. The control panel is reachable by anyone who can
   reach the box. Fine for a self-dogfooded MVP, not past that.
+- **`/api/uploads` is an unauthenticated write-to-disk endpoint.** It validates content type,
+  caps each file at 8MB, randomises the filename, and now refuses with 507 once the uploads
+  directory passes 500MB. That ceiling bounds the damage; it does not close the hole. Anyone who
+  can reach the box can still fill 500MB, and the real fix is the auth layer above, not a tighter
+  cap here.
 - No sandboxing of generated code. Explicitly out of MVP scope; the capability-passing contract is
   what keeps it a swap rather than a rewrite.
 
 ## Suggested next steps
 
-1. **Open the overlay and a panel in a real browser.** Cheapest way to close the biggest gap. A
-   goof instance's overlay URL is on its control panel page.
+1. **Decide what the silent provider owes the analyser** (see the TTS gap above) — a low-amplitude
+   waveform makes `SpeakingAvatar` verifiable with no credentials and no spend, which is the only
+   part of the overlay a browser still cannot exercise.
 2. **Get an ElevenLabs key in and run M4 for real** — real speech, two simultaneous speakers
    animating independently, bingo still rendering alongside. Then wire the metering hooks.
 3. **Real Twitch credentials**, then exercise `TwitchChatSource`.
