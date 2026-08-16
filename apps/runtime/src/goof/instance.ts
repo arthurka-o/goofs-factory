@@ -70,7 +70,11 @@ export class GoofInstanceRuntime {
     this.stateVersion = persisted?.version ?? 0;
     // A fresh instance gets the goof's declared initial state; a restarted one gets its own
     // state back, which is what makes a mid-stream deploy recoverable rather than a repair.
-    this.data = persisted ? persisted.data : deps.compiled.initialState;
+    //
+    // Cloned, because `initialState` is a module-level constant shared by every instance of
+    // this definition. Nothing mutates it in place today, but the moment generated code does,
+    // two streamers running the same library goof would be writing into one object.
+    this.data = persisted ? persisted.data : structuredClone(deps.compiled.initialState);
     this.controls = persisted?.controls ?? deps.version.controlsManifest ?? [];
     this.pool = persisted?.pool ?? {};
     this.controlValues = deps.instance.controlValues ?? {};
@@ -220,7 +224,7 @@ export class GoofInstanceRuntime {
 
     this.store.clear();
     this.stateVersion = 0;
-    this.data = this.deps.compiled.initialState;
+    this.data = structuredClone(this.deps.compiled.initialState);
     this.controls = this.deps.version.controlsManifest ?? [];
     this.pool = {};
 
