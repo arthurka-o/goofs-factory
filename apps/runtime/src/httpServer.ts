@@ -128,7 +128,12 @@ export function createHttpServer(deps: HttpServerDeps) {
     }
     res.type("application/javascript");
     res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
-    res.sendFile(path);
+    // `dotfiles: "allow"` is load-bearing, not tidying: the compiled cache lives in
+    // `.goof-cache`, and sendFile's default of "ignore" 404s on any path with a dotted
+    // component. That 404 is why the overlay's view chunk never loaded and the overlay has
+    // never rendered. Nothing here is user-supplied — the hash is looked up in the compiled
+    // map and the file's existence is checked above — so there is no traversal to open up.
+    res.sendFile(path, { dotfiles: "allow" });
   });
 
   app.use(errorHandler);
