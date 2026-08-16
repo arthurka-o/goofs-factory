@@ -19,8 +19,13 @@ The tree builds, typechecks, and its contract harness passes. What exists now:
 - **M3 — done.** The graphics library, the generic overlay host, and the control panel that
   renders whatever a goof publishes. Both goofs have views; a theme change restyles both from one
   column with no bundle regenerated.
-- **M4 onward** — not started. Real speech delivery against a live vendor, metering, dry-mode chatter, then the
-  codegen pipeline.
+- **TTS provider abstraction — done** (out of band, after M3). `packages/tts` fronts ElevenLabs,
+  Azure, and a silent local provider; swapping vendor is a config change.
+- **M4 onward** — not started. Real speech delivery against a live vendor, metering, dry-mode
+  chatter, then the codegen pipeline.
+
+[docs/Build Notes (Rebuild).md](docs/Build%20Notes%20(Rebuild).md) is the handoff document: what
+is genuinely verified, what is only written, and the decisions worth not re-deriving.
 
 ## The rule this codebase exists to hold
 
@@ -120,5 +125,7 @@ the control panel is reachable by anyone who can reach the box.
 - [Implementation Plan](docs/Implementation%20Plan.md) — the contract, stack, storage, build sequence
 - [Goof Catalog](docs/Goof%20Catalog.md) — concrete goofs shaping what primitives we need
 - [Business Model](docs/Business%20Model.md) — tiers, metering, open pricing questions
+- [Build Notes (Rebuild)](docs/Build%20Notes%20(Rebuild).md) — **start here to pick the work up**:
+  current state, non-obvious decisions, what's verified vs. only written, next steps
 - [Build Notes](docs/Build%20Notes.md) — historical, from the deleted build; findings still useful
 - [reference/v1-harvest.md](reference/v1-harvest.md) — code fragments saved from the deleted build

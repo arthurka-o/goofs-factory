@@ -1,4 +1,5 @@
-> **Historical — describes the first MVP build, which has been deleted.** That build encoded one
+> **Historical — describes the first MVP build, which has been deleted.** For the current tree,
+> read [Build Notes (Rebuild)](Build%20Notes%20(Rebuild).md) instead. That build encoded one
 > goof into the shared packages, so a second goof would have required editing our source; see
 > [Implementation Plan](Implementation%20Plan.md) for the diagnosis and the replacement contract.
 > Kept because its findings on module resolution, esbuild behaviour, Twurple call shapes, and what
