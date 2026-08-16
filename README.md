@@ -66,6 +66,13 @@ mechanically — a goof names a *voice alias* like `"spotlight"`, and the stream
 to a concrete voice on their instance, so switching speech vendors rebinds one column instead of
 invalidating every goof that ever asked for a voice.
 
+A bundle is four required files plus an optional view: `state.ts` exports `initialState`,
+`controls.ts` exports `controls`, `capabilities.ts` exports `capabilities`, `logic.ts`
+default-exports `start`, and `view.tsx` is optional because a goof with no overlay presence is
+legitimate. The capability declaration names only what reaches outside or costs money — `chat`,
+`pool`, `tts`, `llm` — and reaching for something undeclared warns once per instance without
+withholding it.
+
 A compiled view chunk bundles its own React and exports a `mount()` synthesized by the runtime's
 loader, rather than being rendered by the host's React — a view whose components use hooks cannot
 be rendered by a different React instance. The same choice lets the audio bridge be handed to the

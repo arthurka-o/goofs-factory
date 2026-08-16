@@ -142,6 +142,23 @@ needs to ship as a lean image.
 
 ## Traps that cost time here
 
+- **The compiled-bundle cache was keyed only by bundle hash**, which covers the goof's own files
+  and nothing about how the platform compiles them. Adding the `capabilities` export to the
+  synthesized entry silently reused every existing artifact, and the failure mode was the worst
+  available: the stale artifact has no such export, `?? []` reads that as a *valid* declaration
+  meaning "reaches for nothing", and a correctly-declared goof then warns about everything it
+  does. Artifacts now live under `cacheRoot/<compiler fingerprint>/<bundle hash>`, the
+  fingerprint derived from the entry sources themselves so it cannot be forgotten. The bundle
+  hash is untouched — it is the dedup key, the version's identity and the overlay's chunk URL,
+  and none of those should move because the platform changed how it builds.
+- **Platform-derived columns on a version row go stale the same way.** `files` and `bundleHash`
+  are immutable, but `controlsManifest` and `capabilities` are *derived* from them by whichever
+  platform version compiled first — a cache, not user data. Seed now re-derives them when they
+  disagree with a fresh compile, compared by value rather than gated on an `sdkVersion` bump,
+  since making the repair depend on someone remembering to bump a constant reintroduces exactly
+  the failure it exists to fix.
+- **`tsx watch` only watches `apps/runtime/src`.** Editing a bundle under `goofs/` does not
+  restart the runtime, so a changed goof appears to have no effect. Touch a runtime source file.
 - **CORS on `/tts/*` is load-bearing.** The overlay is served by Next on a different origin than
   the runtime. Without the header, `AnalyserNode` reads the cross-origin stream as pure silence —
   which presents as *audible speech with a motionless avatar and no error anywhere*.
@@ -188,6 +205,14 @@ Actually executed and observed, not merely typechecked:
   overlay cannot mount. And `/* webpackIgnore */` was suspected as the cause; it was not.
   Turbopack leaves a fully-dynamic import alone in dev and in build even without the hint;
   `turbopackIgnore` was added as belt-and-braces but changed no emitted output.
+
+- **Capability declarations, end to end in the running app.** Both goofs seeded new immutable
+  versions when the fourth bundle file changed their hash, instances repinned with no special
+  casing, and the stored declarations read back correctly. Stripping `tts` from spotlight's
+  `capabilities.ts` produced exactly one warning across four spoken lines, delivered over WS to
+  the panel's log section; restoring it silenced the warning and repinned back to the *existing*
+  version rather than minting a new one, since the bytes — and so the hash — were identical
+  again.
 
 **Never run, and the honest gaps:**
 

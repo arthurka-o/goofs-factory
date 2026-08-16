@@ -15,13 +15,19 @@ They differ on all four goof-owned parts:
 |---|---|---|
 | State | flat scalars | collections (`cells[]`, `marked[]`) |
 | Controls | fixed, unparameterized | a 25-cell grid, re-declared as the board changes |
-| Capabilities | chat, pool, TTS | **none at all** |
+| Capabilities | declares `["chat", "pool", "tts"]` | declares `[]` |
 | View | one avatar | a grid |
 
-The last row is the sharpest: a goof touching nothing external is the strongest available
-evidence that the runtime lifecycle isn't welded to the Twitch socket or the TTS queue. It is
-also why bingo can run in CI on every commit forever — no credentials, no LLM tokens, no
-TTS spend, no live viewers.
+The capabilities row is the sharpest, and it is now a **declaration rather than a description**:
+each bundle carries a `capabilities.ts`, read off the bundle at compile time and stored on the
+version. A goof touching nothing external is the strongest available evidence that the runtime
+lifecycle isn't welded to the Twitch socket or the TTS queue — and bingo's empty array says so in
+a form the platform reads, instead of leaving it to a comment and a test that watches how the
+fixture happens to behave. It is also why bingo can run in CI on every commit forever — no
+credentials, no LLM tokens, no TTS spend, no live viewers.
+
+Reaching for something undeclared logs a warning, once per instance, into the panel's log
+section. It does not withhold the capability and does not throw.
 
 Neither is throwaway. Both are real entries in [the Goof Catalog](../docs/Goof%20Catalog.md), and
 bingo is precisely the free-tier shape: server compute only, no metered spend.

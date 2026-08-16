@@ -12,7 +12,7 @@ The plan listed four primitives but never said **who owns the goof's state shape
 
 The rule everything else follows: **nothing goof-specific may live in a shared package.** If adding a second goof requires editing `packages/*` or `apps/*`, the contract is wrong.
 
-A goof instance is a **generated bundle** owning all four of its goof-specific parts:
+A goof instance is a **generated bundle** owning all of its goof-specific parts:
 
 | Part | Owned by | Platform's view of it |
 |---|---|---|
@@ -20,6 +20,7 @@ A goof instance is a **generated bundle** owning all four of its goof-specific p
 | Backend logic | The goof (`logic.ts`) | Called once with a capability object; platform knows nothing about what it does. |
 | Overlay view | The goof (`view.tsx`) | A module the overlay host mounts and feeds `data` into. |
 | Controls | The goof (a declared manifest) | Rendered generically by the control panel from the declaration. |
+| Capabilities | The goof (`capabilities.ts`) | Read off the bundle at compile time and pinned to the version, so the platform can reason about a goof before it runs. |
 
 Everything else — Twitch connection, dry/live switching, WS fan-out, snapshot persistence, TTS queueing, token storage, the overlay page shell, the control panel shell — is platform, hand-written by us, and identical for every goof.
 
@@ -54,6 +55,28 @@ export default function start(goof: GoofContext<State>) {
 This is not a style preference. [Architecture](Architecture.md)'s security model names sandboxed execution as the real boundary, and **a sandboxed isolate cannot share a module-level `Map` with the host process** — so an import-and-look-up-the-registry API shape makes the eventual sandbox migration a rewrite of every generated goof ever produced. Passing one object in means that object becomes an RPC proxy under a sandbox and generated code is untouched. It also removes the reason the first build needed an `external: ["@goofs/primitives"]` esbuild workaround — bundling that package inlined a second copy of its module-level session registry, so the runtime bound a session into its copy and the goof looked for one in its own and found nothing. With no shared mutable module state, bundling is no longer load-bearing.
 
 `streamerId` is not a parameter of anything a goof calls. The context is already scoped to one goof instance for one streamer; a goof cannot name another streamer to reach them.
+
+### Bundles declare what they reach for
+
+Passing the context in solves *how* a goof reaches the outside world. It does not address *how much* of the outside world every goof is handed, which is currently all of it. Bingo — the goof that exists specifically to prove the platform assumes nothing about what a goof consumes — receives a working `goof.llm.complete()` and `goof.tts.speak()`. The harness asserts it doesn't call them; nothing prevents it. That is an assertion about a fixture's behaviour, not a property of the platform.
+
+So a bundle carries a fourth required file:
+
+```ts
+// capabilities.ts
+import type { GoofCapabilityManifest } from "@goofs/goof-sdk";
+export const capabilities: GoofCapabilityManifest = ["chat", "pool", "tts"];
+```
+
+Only capabilities with **external reach or metered cost** are declarable — `chat`, `pool`, `tts`, `llm`. `state`, `controls` and `log` are universal, free and always present; declaring them would be ceremony every bundle repeats and nobody reads. Bingo declares `[]`, which is a meaningful declaration rather than a missing one, and turns its sharpest property from a comment into something the platform can read.
+
+Required rather than optional, because a bundle that may omit its declaration defeats the purpose: "declared nothing" and "said nothing" would be indistinguishable. It is required now, while there are two hand-written bundles and none have been generated, because this is the cheapest it will ever be — the bundle contract is the expensive thing to change once bundles are generated and stored.
+
+**Warn-only for now.** Undeclared use logs once per instance through `goof.log`, so it reaches the panel's log section and the streamer sees it. Nothing is withheld and nothing throws, so no goof can break mid-stream as a result.
+
+Deliberately deferred: lazy construction of capability subsystems, withholding undeclared capabilities from the context, and typing the context as `GoofContext<TState, TCaps>` — a `Pick` over what was declared, so `tsc --noEmit` catches violations at M6 validation time rather than at runtime. All of those want the pre-M6 paper dry-run against more catalog entries first; that exercise is what reveals whether the real capability set is four namespaces or seventy, and designing the machinery against today's four risks being wrong for the real set.
+
+One guard rail, because the two look superficially alike: a platform-side registry of capability *factories* is **not** the v1 mistake. v1 failed because goof code imported a module-level registry and looked itself up in it. A registry the platform reads to assemble an object it then passes in keeps the contract intact.
 
 ### Controls are published, not statically declared
 
