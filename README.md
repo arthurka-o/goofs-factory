@@ -127,4 +127,3 @@ the control panel is reachable by anyone who can reach the box.
 - [Business Model](docs/Business%20Model.md) — tiers, metering, open pricing questions
 - [Build Notes](docs/Build%20Notes.md) — **start here to pick the work up**: current state,
   non-obvious decisions, what's verified vs. only written, next steps
-- [reference/v1-harvest.md](reference/v1-harvest.md) — code fragments saved from the deleted build

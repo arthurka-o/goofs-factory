@@ -1,3 +1,7 @@
-// The generate -> validate -> repair -> compile pipeline lands in M6 (Implementation Plan).
-// Kept as a workspace package so it has a home and the layout in README matches the tree.
-export {};
+/**
+ * The generate -> validate -> repair -> compile -> store pipeline lands in M6.
+ *
+ * What exists so far is the static-ban half of validation, which is the piece with a
+ * security argument behind it rather than a correctness one.
+ */
+export * from "./rules";
