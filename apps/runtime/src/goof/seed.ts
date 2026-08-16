@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import {
   goofDefinitionVersions,
   goofDefinitions,
@@ -42,6 +42,22 @@ export interface SeedOptions {
   goofsDir: string;
   streamerId: string;
   cacheRoot: string;
+}
+
+/**
+ * Whether a stored version's platform-derived columns still match what compiling its bundle
+ * produces now. Compared as canonical JSON — these are small declarations, and a structural
+ * comparison is what the column actually means.
+ */
+function isStale(
+  row: { controlsManifest: unknown; capabilities: unknown; sdkVersion: string },
+  compiled: { controlsManifest: unknown; capabilities: unknown }
+): boolean {
+  return (
+    row.sdkVersion !== SDK_VERSION ||
+    JSON.stringify(row.controlsManifest) !== JSON.stringify(compiled.controlsManifest) ||
+    JSON.stringify(row.capabilities) !== JSON.stringify(compiled.capabilities)
+  );
 }
 
 export interface SeededGoof {
@@ -98,7 +114,8 @@ export async function seedContractGoofs(options: SeedOptions): Promise<SeededGoo
       .where(eq(goofDefinitionVersions.definitionId, fixture.definitionId))
       .all();
 
-    let version = versions.find((v) => v.bundleHash === compiled.bundleHash)?.version;
+    const match = versions.find((v) => v.bundleHash === compiled.bundleHash);
+    let version = match?.version;
 
     if (version === undefined) {
       // Versions are immutable; edited source is always a new one, never a rewrite.
@@ -110,8 +127,37 @@ export async function seedContractGoofs(options: SeedOptions): Promise<SeededGoo
           files,
           bundleHash: compiled.bundleHash,
           controlsManifest: compiled.controlsManifest,
+          capabilities: compiled.capabilities,
           sdkVersion: SDK_VERSION,
         })
+        .run();
+    } else if (isStale(match!, compiled)) {
+      /**
+       * Same bundle, different answer. `files` and `bundleHash` are immutable and stay put;
+       * the other columns are *derived* from them by whatever platform version happened to
+       * compile first, so they are a cache and go stale exactly when the platform learns
+       * something new about the same bytes.
+       *
+       * Left alone, a row written before this change reads `capabilities: []` — which is not a
+       * missing value but a valid declaration meaning "reaches for nothing", so a chat-reading
+       * goof would look capability-free to anything querying the row.
+       *
+       * Compared by value rather than gated on an `sdkVersion` bump: the row and the compiled
+       * bundle disagreeing is the condition worth repairing, and making the repair depend on
+       * someone having remembered to bump a constant reintroduces the failure it exists to fix.
+       */
+      db.update(goofDefinitionVersions)
+        .set({
+          controlsManifest: compiled.controlsManifest,
+          capabilities: compiled.capabilities,
+          sdkVersion: SDK_VERSION,
+        })
+        .where(
+          and(
+            eq(goofDefinitionVersions.definitionId, fixture.definitionId),
+            eq(goofDefinitionVersions.version, version)
+          )
+        )
         .run();
     }
 

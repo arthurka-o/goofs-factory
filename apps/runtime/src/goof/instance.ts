@@ -90,6 +90,10 @@ export class GoofInstanceRuntime {
 
     const handle = createGoofContext<Record<string, unknown>>({
       chat: this.deps.chat,
+      // Read off the compiled bundle rather than the version row: the row is where it is
+      // stored for the platform to query, but the code about to run is the authority on what
+      // it declared.
+      capabilities: this.deps.compiled.capabilities,
       initialState: (this.data ?? {}) as Record<string, unknown>,
       controlValues: this.controlValues,
       restoredPool: this.pool,
