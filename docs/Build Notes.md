@@ -1,160 +1,217 @@
-> **Historical — describes the first MVP build, which has been deleted.** For the current tree,
-> read [Build Notes (Rebuild)](Build%20Notes%20(Rebuild).md) instead. That build encoded one
-> goof into the shared packages, so a second goof would have required editing our source; see
-> [Implementation Plan](Implementation%20Plan.md) for the diagnosis and the replacement contract.
-> Kept because its findings on module resolution, esbuild behaviour, Twurple call shapes, and what
-> was actually verified vs. merely written are real and would cost a session to re-derive. Read the
-> *findings*, not the architecture.
+Handoff notes, written for whoever (human or Claude) picks this up next. Describes the tree as it
+stands.
 
-Written after building the MVP in one sitting (auto mode, no check-ins), for whoever (human or
-Claude) picks this up next. Covers what got built, why specific calls were made, what's
-actually been verified vs. just written, and what's next. Read alongside
-[Implementation Plan](Implementation%20Plan.md) — that doc is the pre-build plan; this one is
-what actually happened and why it sometimes differs.
+(An earlier version of this file documented the first MVP build, which was deleted. It was
+removed once the rebuild superseded it — the two findings from it that still constrain this tree
+are carried below, under "Two constraints inherited from the first build.")
 
-## Status against the build sequence
+Read [Implementation Plan](Implementation%20Plan.md) first — it is the design. This document is
+what actually happened, what is genuinely verified, and the decisions whose reasoning is not
+obvious from the code alone.
 
-M0-M5 done and verified live (see "What's been run for real" below). M6 (codegen pipeline) is
-code-complete and its failure path is verified live, but the success path — actually generating
-a working goof from a description — has never run, because no LLM API key was available this
-session. M7 (debugging UX) is partially there: errors surface in the control panel as plain
-text, but the "user restates the problem -> next repair round" loop isn't wired as a distinct
-flow, just the same generate form. M8 (dogfood) hasn't happened — that's a you-with-real-Twitch-
-creds step.
+## Where we are
 
-## Why the repo is structured this way
+| Milestone | State |
+|---|---|
+| M0 Foundations | **Partial.** Scaffold, SQLite, secrets, both processes run. No `litestream`, nothing deployed to a box, `docker compose build` still never run. |
+| M1 Twitch auth + chat | **Partial.** Code exists and typechecks. `TwitchChatSource` has never run against a live Twitch app, so M1's "done when" is unmet. |
+| M2 The contract | **Done.** All three "done when" conditions automated and passing. |
+| M3 Overlay host + panel + graphics library | **Done.** All three "done when" conditions verified against both goofs on real processes. |
+| TTS provider abstraction | **Done.** Not a numbered milestone — done out of band after M3, see below. |
+| M4 TTS + audio-reactive animation | **Next.** Mostly verification plus metering; the plumbing already exists. |
+| M5–M9 | Not started. |
 
-Turborepo + pnpm workspaces, matching Implementation Plan's stack table exactly: `apps/web`
-(Next.js, browser-facing), `apps/runtime` (persistent Node process, server-only), and five
-packages (`types`, `db`, `primitives`, `llm`, `codegen`). No deviation from the plan here — it
-was already well-reasoned (see Implementation Plan's own "Why" column) and there was no reason
-to second-guess it.
+Git: three commits on branch **`m2-contract`** (M2, M3, TTS refactor), not yet merged to
+`master`. `.obsidian/workspace.json` is deliberately left uncommitted — editor UI state.
 
-One thing not explicit in the plan: `primitives/src/goof-api.ts` is a separate, curated barrel
-from `primitives/src/index.ts`. `index.ts` is the internal surface the runtime uses (includes
-`session.ts`'s `bindSession`/`getSession`/`dispatchControlPanelAction`). `goof-api.ts` is
-*only* the four primitives a goof script is allowed to see (`onChatMessage`, `createViewerPool`,
-`generateTts`, `publishOverlayState`, etc.) — this is literally what gets fed into the LLM
-codegen prompt as "your only building blocks," so it has to be a hard boundary, not just a
-convention. Keeping session internals out of it also means a generated script can't reach in
-and manipulate another streamer's session state even pre-sandbox.
+Gate as of the last commit: **11 packages typechecking, 23 tests passing, web build clean.**
 
-## The one real architectural bug, and why the fix looks the way it does
+## What exists now
 
-`primitives/src/session.ts` holds a module-level singleton: a `Map<streamerId, GoofSessionContext>`.
-The runtime calls `bindSession()` on it before running a goof; the goof's own `onChatMessage`/
-`publishOverlayState` calls read from it via `getSession()`. This only works if the runtime
-process and the goof script are looking at the *same loaded copy* of `session.ts`.
+The contract (`packages/goof-sdk`), our implementations behind it
+(`packages/platform-primitives`), the graphics library (`packages/overlay-primitives`),
+provider-agnostic speech (`packages/tts`), the definition/instance schema (`packages/db`), the
+runtime's goof execution layer (`apps/runtime/src/goof/`), and the overlay host + control panel
+(`apps/web`). Two contract goofs in `goofs/` are seeded as ordinary definitions with no
+special-casing anywhere.
 
-`runGoofScript()` (in `apps/runtime/src/goofRunner/`) uses esbuild to turn generated TS into a
-runnable module. My first pass had `bundle: true` with no exclusions, which inlines
-`@goofs/primitives` (including `session.ts`) into the generated file — a second, disconnected
-copy of the singleton. The runtime binds a session into *its* copy; the bundled goof script
-looks for a session in *its own* copy and finds nothing. This surfaced immediately on the first
-real run: `No goof session bound for streamer dev-streamer`, thrown from inside the bundled
-`.mjs`, one line into the hand-written reference goof.
+`packages/codegen` is an empty placeholder for M6.
 
-Fix: `external: ["@goofs/primitives", "@goofs/primitives/*"]` in the esbuild call. The generated
-file keeps a bare `import ... from "@goofs/primitives/goof-api"`, resolved at actual import time
-against the one copy already loaded in the runtime process. This is *why* `runGoofScript` only
-transpiles rather than fully bundles — worth remembering if someone "cleans this up" later by
-bundling everything, since that reintroduces the exact bug above. Left a comment in the source
-pointing at this.
+## Decisions whose reasoning isn't obvious from the code
 
-## Module resolution: why Bundler everywhere, not NodeNext
+### The loader synthesizes its own entry points
 
-`apps/runtime` originally used `moduleResolution: "NodeNext"` (matches how a real Node ESM
-process resolves modules, which felt more "correct" for a long-running server process). This
-broke as soon as the workspace packages it depends on used extensionless relative imports
-(`./schema` instead of `./schema.js`) — NodeNext requires the extension, Bundler mode doesn't
-care either way.
+`apps/runtime/src/goof/loader.ts` writes two files that no goof author ever sees:
 
-The other direction has the same problem: Next.js's Turbopack bundler, when transpiling the
-workspace packages directly (via `transpilePackages`), does its own module resolution and
-doesn't apply TypeScript's NodeNext-specific ".js resolves to .ts" convention — it just looks
-for a literal file named `schema.js` and fails.
+- `__entry.ts` re-exports `start` from `logic.ts`, `initialState` from `state.ts`, and
+  `controls` from `controls.ts`, so the platform gets all three from one compiled module while
+  the authored bundle keeps exactly the shape the contract describes.
+- `__view-entry.jsx` wraps `view.tsx` in a `mount(container, { audio })` that creates its own
+  React root.
 
-Rather than pick one convention and special-case the other consumer, every package's own
-internal imports (schema.ts, client.ts, primitives' files, codegen's files) now use
-extensionless specifiers, and every tsconfig in the repo resolves to `module: "ESNext"` /
-`moduleResolution: "Bundler"` (the `tsconfig.base.json` default — nothing overrides it anymore).
-This matches what actually executes: `tsx` (runtime, dev and "prod" per the Dockerfile) and
-Turbopack (web) are both lenient bundler-style resolvers, and `tsc --noEmit` is only ever used
-for typechecking, not as the thing producing what runs. Picking the resolution mode that matches
-the real runtime rather than the most "spec-correct" one avoided a second class of mismatch.
+**Bundling is safe now**, unlike v1. That build needed `external: ["@goofs/primitives"]` because
+inlining the package duplicated a module-level session registry. With capabilities passed in as
+an argument there is no shared mutable module state to duplicate. Do not reintroduce a registry.
 
-## Why `apps/runtime` has no real build step
+### The view chunk carries its own React
 
-`apps/runtime/Dockerfile` runs `tsx src/index.ts` directly, in what's nominally the "production"
-container — no `tsc` compile to `dist/`. This was a deliberate call, not a shortcut I forgot to
-finish: the runtime imports workspace packages (`@goofs/primitives`, `@goofs/db`, ...) that ship
-TS source with no build step of their own (see `main`/`exports` in their `package.json`s all
-pointing at `.ts` files). `tsx`'s loader hook transpiles those transparently, same in dev and
-"prod" — one code path instead of two (a tsc-compiled dist/ that imports raw TS from
-node_modules wouldn't work without also giving every package its own build step). Given the
-explicit MVP scope — single-streamer, self-hosted, no real deploy this session — "simplest thing
-that works" beat "properly optimized image." Revisit if/when this needs to actually ship as a
-lean image.
+A view rendered by a *different* React instance than the one its components' hooks call into
+breaks outright, and `SpeakingAvatar` uses hooks. So the chunk bundles React + ReactDOM (~195KB
+minified, loaded once per OBS source) and owns its root. This also removes any need for an import
+map or cross-origin module loading.
 
-## ChatSourceRouter: why mode-switching doesn't restart the goof
+The same choice is what lets the **audio bridge be passed into `mount()`** rather than read off a
+`window` global — the host installs it into the chunk's own module scope. React context cannot
+cross the boundary for the same reason hooks can't.
 
-A goof script calls `onChatMessage()` exactly once, at startup, and expects to keep receiving
-messages indefinitely. But dry/live mode needs to be toggleable mid-session from the control
-panel, without restarting the goof or asking it to re-subscribe. `apps/runtime/src/chatSource/
-router.ts` is the answer: it's the actual `ChatSource` bound into the session, and it forwards
-to whichever concrete source (`SimulatedChatSource` or `TwitchChatSource`) is currently active.
-Swapping mode just calls `router.setActive(newSource)` — the goof's original handler
-registrations, made against the router itself, never need to move.
+### `suspend()` vs `stop()`
 
-## What's been run for real vs. only typechecked
+`GoofInstanceRuntime.stop()` persists `running = false`; `suspend()` tears down in memory and
+leaves the flag alone. Process shutdown calls `suspend()`. Getting this backwards means a deploy
+looks like the streamer stopping every goof, and boot comes back up with nothing running.
 
-Actually executed and observed this session (not just "should work"):
-- Runtime boots, seeds `dev-streamer` + the hand-written reference goof into SQLite, serves
-  HTTP (:4001) and WS on the same process.
-- Full dry-mode loop: `injectPoolEntry` -> `reroll` -> viewer selected -> `injectChatMessage`
-  from that viewer -> `generateTts` fires (silent placeholder WAV, no ElevenLabs key) ->
-  `publishOverlayState` -> WS push observed live via a raw `ws` client -> REST snapshot matches.
-- Control panel (`/control/dev-streamer`) and token-gated overlay (`/overlay/:id/:token`, wrong
-  token -> 404) both render via the real Next dev server.
-- Codegen's failure path (`POST /goof/generate` with no `ANTHROPIC_API_KEY` set) returns a clean
-  `{ok:false, error}` — this is also where I found and fixed the httpServer route not catching
-  the thrown `LlmNotConfiguredError`, which was leaking a full stack trace as a raw HTML 500.
-- `pnpm typecheck` and `pnpm --filter @goofs/web build` both clean across all 7 packages.
+### State merge is shallow, top-level, and must stay that way
 
-Never run, because the credentials didn't exist this session:
-- `TwitchChatSource` (`apps/runtime/src/chatSource/twitch.ts`) against a real Twitch dev app —
-  the Twurple API shapes used (`RefreshingAuthProvider`, `EventSubWsListener.onChannelChatMessage`,
-  `apiClient.chat.sendChatMessage`) are my best-effort match to Twurple's documented API from
-  training knowledge, not verified against a live call. Treat this file as the first thing to
-  debug when real Twitch creds are available, not as trustworthy as the rest.
-- The codegen success path (an actual LLM turning a description into a working goof) — only the
-  failure path was exercisable.
-- `docker compose build` / anything in `docker-compose.yml` or the two Dockerfiles — written to
-  be plausible and consistent with how the app actually runs, but genuinely untested. The
-  Dockerfiles intentionally copy the whole repo into the build context rather than cherry-picking
-  `package.json` files per stage (a more typical Docker-layer-caching pattern) because pnpm's
-  lockfile spans the whole workspace — a partial copy breaks `--frozen-lockfile`. Right tradeoff
-  for a monorepo this size, costs build cache efficiency not correctness.
+`GoofStateHandle.publish` does `{ ...current, ...patch }`. A published array *replaces* the array.
+A deep merge would index-merge two arrays into a board that is neither the old one nor the new
+one. This is the specific bug bingo exists to catch, and a flat-scalar goof could never surface it.
 
-## Known simplifications (not oversights — see README's "What's real vs. simplified")
+### Grid dispatch takes no special case
 
-Single-tenant (one seeded streamer via `STREAMER_ID` env var, no signup/session auth layer),
-no sandboxing of generated code, no billing. All three are explicitly out of scope per
-[MVP](MVP.md); flagging here only so a future session doesn't mistake "not built" for
-"forgotten."
+A grid press arrives as `"<gridId>:<cellId>"` — an id matching no declared descriptor. The
+dispatch path deliberately does not require an id to have been declared; prefix handlers are how
+a goof takes delivery of a control family. If you ever find yourself adding a lookup that rejects
+undeclared ids, that is the closed-union mistake coming back.
+
+### Voice aliases, not vendor voice ids
+
+A goof names a *role* (`voice: "spotlight"`); the streamer binds it to a concrete voice on their
+instance (`goof_instances.voice_bindings`). Unbound aliases fall back to the provider's default
+rather than failing — a config gap must not silence a live stream. This is what makes switching
+speech vendors a rebind rather than a break.
+
+Resolution happens at synthesis time, not queue time, so rebinding affects anything still pending.
+
+### `tokens.ts` must stay DOM-free
+
+`@goofs/overlay-primitives/tokens` is imported by the Node runtime and by server components. The
+one function that touches the DOM (`readNumericToken`) lives in `readToken.ts` for that reason.
+The barrel (`.`) pulls in hook-using components and will break a server component — import the
+`/tokens` subpath there.
+
+### Migrations apply on database open
+
+`createDb()` runs the drizzle migrator by default. After editing `schema.ts`, run
+`pnpm --filter @goofs/db generate`; there is no separate setup step before `pnpm dev`.
+
+## Two constraints inherited from the first build
+
+Both were re-verified against the current tree. They look like things a tidy-minded person would
+"fix", and both fixes break the repo.
+
+### Module resolution is `Bundler` everywhere, and relative imports are extensionless
+
+`tsconfig.base.json` sets `moduleResolution: "Bundler"` and nothing overrides it; every package's
+internal imports are extensionless (`./schema`, `./controls`).
+
+Do not switch to `NodeNext`. It breaks in both directions:
+
+- NodeNext requires explicit `.js` extensions on relative imports, which none of these packages
+  use.
+- Adding the extensions to satisfy it then breaks Next.js: Turbopack transpiles the workspace
+  packages directly (`transpilePackages`) with its own resolver, which does not apply TypeScript's
+  "`.js` resolves to `.ts`" convention — it looks for a literal `schema.js` and fails.
+
+`Bundler` is the mode that matches what actually executes: `tsx` (runtime, dev and prod) and
+Turbopack (web) are both lenient bundler-style resolvers, and `tsc` is only ever used for
+typechecking, never to produce what runs.
+
+### `apps/runtime` has no build step, and runs under `tsx` in "production"
+
+`"start": "tsx src/index.ts"`, and the Dockerfile's `CMD` runs `tsx` too. This is deliberate, not
+an unfinished shortcut.
+
+The runtime imports workspace packages that ship TS source with no build step of their own —
+their `main`/`exports` point straight at `.ts` files. `tsx`'s loader transpiles those
+transparently, identically in dev and in the container, which is one code path instead of two. A
+`tsc`-compiled `dist/` importing raw TS out of `node_modules` would not work without also giving
+every package its own build step. Right tradeoff at single-streamer scale; revisit if this ever
+needs to ship as a lean image.
+
+## Traps that cost time here
+
+- **CORS on `/tts/*` is load-bearing.** The overlay is served by Next on a different origin than
+  the runtime. Without the header, `AnalyserNode` reads the cross-origin stream as pure silence —
+  which presents as *audible speech with a motionless avatar and no error anywhere*.
+- **The overlay route forces a transparent background** (`apps/web/src/app/overlay/layout.tsx`).
+  The root layout paints an opaque panel background, which in OBS composites as a solid rectangle
+  over gameplay.
+- **Express 5 / path-to-regexp v8** cannot express `/view.:hash.mjs`. The view chunk route is
+  `/instances/:id/view/:hash` with an explicit content type instead.
+- **Next 16 route `params` are Promises** — `await params` in every handler and page.
+- **`pkill -f "index.ts"` matches the agent's own shell** and kills the session. Kill by captured
+  PID. This bit twice.
+- **Check for a stale listener before trusting a port.** A leftover process on the port produced a
+  boot log and an HTTP response from two *different* runtimes, which looked exactly like a config
+  bug that did not exist.
+
+## Verified for real vs. only written
+
+Actually executed and observed, not merely typechecked:
+
+- Full dry-mode loop: `!play` → pool → reroll → viewer selected → chat message → speech dispatched
+  → WS push → REST snapshot agrees.
+- Both goofs running concurrently on one platform; stopping one leaves the other untouched.
+- Two instances of one definition with fully independent state.
+- **A genuinely killed process** restarted and resumed only what was running, board still marked.
+- Control dispatch and WS push over real HTTP against real processes.
+- One panel route and one overlay route serving entirely different goofs; wrong overlay token
+  → 404 on both page and chunk.
+- Bingo re-declaring its board pushed an updated 25-cell grid over WS.
+- A theme override on one column restyled both goofs with both bundle hashes unchanged.
+- View chunks compile, serve with the right content type, and import cleanly as ESM exporting
+  `mount`.
+- TTS provider selection: `TTS_PROVIDER=azure` changes the resolved provider with no code change.
+
+**Never run, and the honest gaps:**
+
+- **A real browser has never rendered the overlay.** Everything above was verified by SSR output,
+  served-chunk inspection, WS payloads, and a Node import. The actual pixels, the React mount, and
+  the audio-reactive animation have not been seen. This is the single biggest unknown.
+- **Real TTS audio.** Only the silent provider has ever run. The analyser path is wired end to end
+  but has never moved to an actual voice.
+- **`TwitchChatSource`** against a live Twitch app — still the least-trustworthy file in the repo.
+- **Azure TTS** against a real account.
+- **`docker compose build`** — still never run.
+- The codegen pipeline does not exist.
+
+## Known incomplete, deliberately
+
+- `onMetered` is plumbed through `platform-primitives` and carries the provider name, but the
+  runtime never passes it — nothing records usage yet. M4.
+- Auth is one seeded streamer from env config. The control panel is reachable by anyone who can
+  reach the box. Fine for a self-dogfooded MVP, not past that.
+- No sandboxing of generated code. Explicitly out of MVP scope; the capability-passing contract is
+  what keeps it a swap rather than a rewrite.
 
 ## Suggested next steps
 
-1. Get real Twitch dev app credentials and an ElevenLabs key into `.env`, then actually exercise
-   `TwitchChatSource` — it's the least-trustworthy file in the codebase precisely because it's
-   never run.
-2. Get an `ANTHROPIC_API_KEY` (or `OPENAI_API_KEY`) in and run the codegen success path for
-   real — the self-repair loop's prompt quality (`packages/codegen/src/prompt.ts`) has never
-   been tuned against actual model output, only reasoned about.
-3. Tests. Deliberately skipped this session (explicit call, not an oversight) — see this repo's
-   git history / conversation log for the reasoning. Priority order suggested: unit tests on
-   `packages/primitives` (pool selection, overlay state merging) and `packages/codegen`
-   (validate/repair loop with a mocked LLM), then an integration test that replays the dry-mode
-   flow in "What's been run for real" above against a real runtime instance — that's the flow
-   that actually caught both bugs described here, so it's the highest-value one to automate.
-4. `docker compose build` at least once, before assuming the deploy path works.
+1. **Open the overlay and a panel in a real browser.** Cheapest way to close the biggest gap. A
+   goof instance's overlay URL is on its control panel page.
+2. **Get an ElevenLabs key in and run M4 for real** — real speech, two simultaneous speakers
+   animating independently, bingo still rendering alongside. Then wire the metering hooks.
+3. **Real Twitch credentials**, then exercise `TwitchChatSource`.
+4. `docker compose build` once, before assuming the deploy path works.
+5. M5 (dry-mode chatter) is small — `SimulatedChatSource` already has description-aware
+   auto-chatter written, it just has no UI.
+
+## The rule, restated
+
+Nothing goof-specific in a shared package; no vendor's vocabulary outside `packages/llm` and
+`packages/tts`. Both are checked mechanically by the harness
+(`apps/runtime/test/contract.test.ts`), and both scans strip comments first — explaining *why* a
+boundary exists, including by naming the goofs that stress it, is what those comments are for.
+
+Two structurally different goofs run at all times. With one goof, "correctly generic" and
+"hardcoded to this goof" are observationally identical, which is exactly how the first build
+passed every milestone while being wrong.

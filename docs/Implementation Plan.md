@@ -1,6 +1,6 @@
 MVP implementation plan for the goof described in [MVP](MVP.md): a randomly chosen Twitch viewer gets TTS + audio-reactive presence on stream. Grounded in [Vision](Vision.md), [Architecture](Architecture.md), and [Goof Catalog](Goof%20Catalog.md); business model ([Business Model](Business%20Model.md)) is out of scope per MVP.md.
 
-**This is a rewrite of the first plan.** The first version was built to completion (see [Build Notes](Build%20Notes.md)) and the result was too rigid to be the product: the shared type packages ended up encoding one specific goof, so a second goof would have required editing our source rather than being generated. The [Contract](#the-contract-platform-vs-goof) section below is the fix and is the part of this document that matters most. Everything else is downstream of it.
+**This is a rewrite of the first plan.** The first version was built to completion, and the result was too rigid to be the product: the shared type packages ended up encoding one specific goof, so a second goof would have required editing our source rather than being generated. The [Contract](#the-contract-platform-vs-goof) section below is the fix and is the part of this document that matters most. Everything else is downstream of it.
 
 ---
 
@@ -51,7 +51,7 @@ export default function start(goof: GoofContext<State>) {
 
 `GoofContext` carries `chat`, `pool`, `tts`, `state`, `controls`, `llm`, `log` — and it is the *only* way generated code reaches anything. No module-level singletons, no `getSession(streamerId)` lookup, no ambient registry.
 
-This is not a style preference. [Architecture](Architecture.md)'s security model names sandboxed execution as the real boundary, and **a sandboxed isolate cannot share a module-level `Map` with the host process** — so an import-and-look-up-the-registry API shape makes the eventual sandbox migration a rewrite of every generated goof ever produced. Passing one object in means that object becomes an RPC proxy under a sandbox and generated code is untouched. It also removes the reason the first build needed its `external: ["@goofs/primitives"]` esbuild workaround ([Build Notes](Build%20Notes.md) documents that bug at length) — with no shared mutable module state, bundling is no longer load-bearing.
+This is not a style preference. [Architecture](Architecture.md)'s security model names sandboxed execution as the real boundary, and **a sandboxed isolate cannot share a module-level `Map` with the host process** — so an import-and-look-up-the-registry API shape makes the eventual sandbox migration a rewrite of every generated goof ever produced. Passing one object in means that object becomes an RPC proxy under a sandbox and generated code is untouched. It also removes the reason the first build needed an `external: ["@goofs/primitives"]` esbuild workaround — bundling that package inlined a second copy of its module-level session registry, so the runtime bound a session into its copy and the goof looked for one in its own and found nothing. With no shared mutable module state, bundling is no longer load-bearing.
 
 `streamerId` is not a parameter of anything a goof calls. The context is already scoped to one goof instance for one streamer; a goof cannot name another streamer to reach them.
 
@@ -459,7 +459,7 @@ Bingo differs from the spotlight goof on all four goof-owned parts, and each dif
 | The view is a grid | Forces `Board`/`Cell` into the graphics library; proves the overlay host isn't avatar-shaped. |
 | **It uses no capabilities at all** — no chat, no pool, no TTS | The sharpest property: proves the runtime lifecycle isn't welded to the Twitch socket or the TTS queue. A goof touching nothing external is the strongest available evidence the platform assumes nothing about what a goof consumes. |
 
-And it is nearly free to run: no LLM tokens, no ElevenLabs characters, no Twitch connection, no live viewers, **no credentials**. That is what makes it a test rather than a ceremony — it runs in CI on every commit, forever. A contract test requiring a live Twitch stream with real viewers gets run twice and then never again. Given [Build Notes](Build%20Notes.md) records that the first build could exercise neither Twitch nor codegen for lack of credentials, "runs in any environment including a fresh checkout" is worth a great deal here.
+And it is nearly free to run: no LLM tokens, no ElevenLabs characters, no Twitch connection, no live viewers, **no credentials**. That is what makes it a test rather than a ceremony — it runs in CI on every commit, forever. A contract test requiring a live Twitch stream with real viewers gets run twice and then never again. Given that the first build could exercise neither Twitch nor codegen for lack of credentials, "runs in any environment including a fresh checkout" is worth a great deal here.
 
 It is also not throwaway: it's a real catalog entry ("Needs: Nothing (static goof)"), and per [Business Model](Business%20Model.md) it is precisely the free-tier shape — server compute only, no metered spend. The fixture ships as product.
 
