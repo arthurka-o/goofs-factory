@@ -498,7 +498,7 @@ The first build has been deleted — this section is a record of what was kept a
 
 **Deleted**: `packages/types` (the source of the failure), all of `packages/primitives` except `tts.ts`, all of `packages/codegen`, `db/schema.ts`, the runtime's `index`/`httpServer`/`goofSession`/`goofRunner`/`goofs`, both web pages (control + overlay), `api/actions`, `api/goofs`, `lib/runtimeClient.ts`, and the v1 SQLite database and generated artifacts.
 
-**Harvested** into [`reference/v1-harvest.md`](../reference/v1-harvest.md) before deletion: the audio-reactive animation math, the banned-API lint rules, and the opt-in viewer pool logic — the only fragments inside deleted files worth not re-deriving.
+**Harvested** before deletion, and since re-homed as working code rather than notes: the audio-reactive animation math (now `apps/web`'s overlay audio graph plus `SpeakingAvatar`), the opt-in viewer pool logic (now `platform-primitives/pool.ts`), and the banned-API lint rules (now `packages/codegen/src/rules.ts`, with tests asserting each ban fires). The staging file they passed through is gone.
 
 ### Known dangling references — resolved in M2
 

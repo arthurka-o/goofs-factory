@@ -35,7 +35,9 @@ runtime's goof execution layer (`apps/runtime/src/goof/`), and the overlay host 
 (`apps/web`). Two contract goofs in `goofs/` are seeded as ordinary definitions with no
 special-casing anywhere.
 
-`packages/codegen` is an empty placeholder for M6.
+`packages/codegen` holds only the static-ban half of M6's validation — `src/rules.ts`, the
+banned-API lint rules carried over from the first build, with tests asserting each ban actually
+fires. The generate/repair/compile pipeline around it does not exist yet.
 
 ## Decisions whose reasoning isn't obvious from the code
 
