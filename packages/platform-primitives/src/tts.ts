@@ -126,6 +126,7 @@ export class SpeechDirector {
   private async run(speaker: string, text: string, alias?: string): Promise<void> {
     this.inFlight.add(speaker);
     this.active += 1;
+    let holding = false;
 
     try {
       // Resolved here rather than at queue time, so rebinding a voice takes effect for
@@ -142,14 +143,25 @@ export class SpeechDirector {
       });
 
       if (!this.disposed) this.options.deliver({ speaker, audioUrl, text });
-      await this.holdChannel(this.estimateDurationMs(text));
+
+      // The channel stays occupied for the estimated playback duration, but the caller does
+      // not wait for it: speak() resolves on dispatch, per the SDK contract. Awaiting the
+      // hold here would block the goof's handler for the length of the line — and would also
+      // serialise every request, so the drop policy below could never engage.
+      holding = true;
+      void this.holdChannel(this.estimateDurationMs(text)).then(() => this.release(speaker));
     } catch (err) {
       this.options.onError?.(err);
     } finally {
-      this.inFlight.delete(speaker);
-      this.active -= 1;
-      this.drain();
+      if (!holding) this.release(speaker);
     }
+  }
+
+  /** Frees the channel. Reached exactly once per run, via the hold or the failure path. */
+  private release(speaker: string): void {
+    this.inFlight.delete(speaker);
+    this.active -= 1;
+    this.drain();
   }
 
   private holdChannel(ms: number): Promise<void> {
