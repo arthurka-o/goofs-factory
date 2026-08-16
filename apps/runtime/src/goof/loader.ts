@@ -10,8 +10,10 @@ import {
   BUNDLE_VIEW,
   canonicalizeBundle,
   checkBundleShape,
+  SDK_VERSION,
   type ControlDescriptor,
   type GoofBundleFiles,
+  type GoofCapability,
   type GoofStart,
 } from "@goofs/goof-sdk";
 
@@ -43,6 +45,8 @@ export interface CompiledBundle {
   initialState: unknown;
   /** Stored on the version row so the panel can render before the goof has ever run. */
   controlsManifest: ControlDescriptor[];
+  /** What the bundle declared it will reach for. Stored alongside the controls manifest. */
+  capabilities: GoofCapability[];
   /** Browser ESM chunk for the overlay host, or null for a goof with no overlay presence. */
   viewChunkPath: string | null;
 }
@@ -50,13 +54,15 @@ export interface CompiledBundle {
 /**
  * The loader synthesizes this entry rather than requiring generated code to re-export
  * things. It keeps the authored bundle exactly as the contract describes it — `state.ts`
- * exports `initialState`, `controls.ts` exports `controls`, `logic.ts` default-exports
- * `start` — while giving the platform all three from one compiled module.
+ * exports `initialState`, `controls.ts` exports `controls`, `capabilities.ts` exports
+ * `capabilities`, `logic.ts` default-exports `start` — while giving the platform all four
+ * from one compiled module.
  */
 const ENTRY_SOURCE = `
 export { default as start } from "./logic";
 export { initialState } from "./state";
 export { controls } from "./controls";
+export { capabilities } from "./capabilities";
 `;
 
 /**
@@ -104,6 +110,28 @@ export function hashBundle(files: GoofBundleFiles): string {
 }
 
 /**
+ * Identifies *how* a bundle was compiled, as opposed to what was compiled.
+ *
+ * The cache is keyed by `bundleHash`, which covers the goof's own files and nothing else — so
+ * a platform change to the synthesized entry silently reused every existing artifact. Adding
+ * the `capabilities` export is exactly that change, and it failed in the worst available way:
+ * the stale artifact has no such export, `?? []` reads that as a *valid* declaration meaning
+ * "reaches for nothing", and a correctly-declared goof then warns about everything it does.
+ *
+ * Deriving this from the entry sources themselves rather than from `SDK_VERSION` means it
+ * cannot be forgotten — a change to what the platform compiles invalidates the cache whether
+ * or not anyone remembered to bump a constant.
+ */
+function compilerFingerprint(): string {
+  return createHash("sha256")
+    .update(ENTRY_SOURCE)
+    .update(VIEW_ENTRY_SOURCE)
+    .update(SDK_VERSION)
+    .digest("hex")
+    .slice(0, 12);
+}
+
+/**
  * Compile a bundle and load its logic.
  *
  * Compilation is a **precondition of storage**, not something that happens at load time: a
@@ -139,7 +167,10 @@ export async function compileBundle(
   }
 
   const bundleHash = hashBundle(files);
-  const outDir = join(options.cacheRoot, bundleHash);
+  // Fingerprint *above* the hash rather than folded into it: `bundleHash` is the dedup key,
+  // the stored version's identity and the overlay's content-addressed chunk URL, and none of
+  // those should move because the platform changed how it builds.
+  const outDir = join(options.cacheRoot, compilerFingerprint(), bundleHash);
   const logicOut = join(outDir, "logic.mjs");
   const viewOut = join(outDir, "view.mjs");
   const hasView = typeof files[BUNDLE_VIEW] === "string";
@@ -207,6 +238,7 @@ export async function compileBundle(
     start?: GoofStart<unknown>;
     initialState?: unknown;
     controls?: ControlDescriptor[];
+    capabilities?: GoofCapability[];
   };
 
   if (typeof module.start !== "function") {
@@ -220,6 +252,7 @@ export async function compileBundle(
     start: module.start,
     initialState: module.initialState ?? {},
     controlsManifest: module.controls ?? [],
+    capabilities: module.capabilities ?? [],
     viewChunkPath: hasView ? viewOut : null,
   };
 }
