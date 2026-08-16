@@ -113,7 +113,7 @@ export function OverlayClient({
 
     void (async () => {
       const chunk = (await import(
-        /* webpackIgnore: true */ `/overlay/${instanceId}/${token}/view/${bundleHash}`
+        /* webpackIgnore: true */ /* turbopackIgnore: true */ `/overlay/${instanceId}/${token}/view/${bundleHash}`
       )) as ViewChunk;
       if (disposed) return;
 
