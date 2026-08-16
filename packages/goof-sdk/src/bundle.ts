@@ -5,7 +5,7 @@ import type { ControlDescriptor } from "./controls";
  * definition version so an instance running months-old generated code is flagged as needing
  * regeneration *on load*, rather than failing in an interesting way mid-stream.
  */
-export const SDK_VERSION = "1";
+export const SDK_VERSION = "2";
 
 /** A bundle is a set of files, always read and written as one unit. `path -> contents`. */
 export type GoofBundleFiles = Record<string, string>;
@@ -14,15 +14,23 @@ export const BUNDLE_ENTRY = "logic.ts";
 export const BUNDLE_VIEW = "view.tsx";
 export const BUNDLE_STATE = "state.ts";
 export const BUNDLE_CONTROLS = "controls.ts";
+export const BUNDLE_CAPABILITIES = "capabilities.ts";
 
 /**
  * `view.tsx` is optional: a goof with no overlay presence is legitimate, and the overlay
  * host renders nothing for it.
+ *
+ * `capabilities.ts` is required rather than optional. A bundle that may omit its declaration
+ * defeats the point — "declared nothing" and "said nothing" would be indistinguishable, and
+ * the platform could never tell a goof that touches nothing from one that forgot to say. It
+ * is required now because there are two bundles in the repo and none have been generated;
+ * this is the cheapest this will ever be.
  */
 export const REQUIRED_BUNDLE_FILES = [
   BUNDLE_STATE,
   BUNDLE_CONTROLS,
   BUNDLE_ENTRY,
+  BUNDLE_CAPABILITIES,
 ] as const;
 
 /** A runaway model output shouldn't be able to fill the database. */

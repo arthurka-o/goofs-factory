@@ -1,8 +1,10 @@
 import { llmGenerateText } from "@goofs/llm";
+import { ALL_CAPABILITIES } from "@goofs/goof-sdk";
 import type {
   ChatSource,
   ControlDescriptor,
   ControlValue,
+  GoofCapability,
   GoofContext,
   LlmOptions,
   LogLevel,
@@ -44,6 +46,14 @@ export interface GoofContextDeps<TState> {
    */
   voiceBindings: () => Record<string, string>;
   ttsChannels?: number;
+  /**
+   * What the bundle declared in `capabilities.ts`.
+   *
+   * Optional, and absent means "assume everything" — that keeps every existing caller working
+   * and means a context built without a bundle behind it (a test, a REPL) never warns about
+   * something it had no way to declare. The fixtures always pass theirs.
+   */
+  capabilities?: readonly GoofCapability[];
 
   onStateChange: (next: TState) => void | Promise<void>;
   onControlsChange: (list: ControlDescriptor[]) => void;
@@ -85,6 +95,26 @@ export function createGoofContext<TState>(
   deps: GoofContextDeps<TState>
 ): GoofRuntimeHandle<TState> {
   const subscriptions: Unsubscribe[] = [];
+
+  /**
+   * Warn-only, deliberately. Nothing is withheld and nothing throws, so this change cannot
+   * break a goof mid-stream — the point of this pass is to land the *declaration*, which is
+   * the expensive thing to change once bundles are generated and stored. Withholding
+   * undeclared capabilities and typing `GoofContext` as a `Pick` over them both want the
+   * pre-M6 dry-run first, which is what reveals whether the real capability set is four
+   * namespaces or seventy.
+   *
+   * Once per instance per capability: a goof calling an undeclared `chat.onMessage` on every
+   * message would otherwise turn the panel's log into a denial of service against itself.
+   * Routing through `onLog` means the streamer sees it in the panel for free.
+   */
+  const declared = new Set(deps.capabilities ?? ALL_CAPABILITIES);
+  const warned = new Set<GoofCapability>();
+  const useCapability = (name: GoofCapability): void => {
+    if (declared.has(name) || warned.has(name)) return;
+    warned.add(name);
+    deps.onLog("warn", `Used capability "${name}" without declaring it in capabilities.ts`);
+  };
 
   const state = new GoofStateHandle<TState>(deps.initialState, deps.onStateChange);
 
@@ -140,22 +170,32 @@ export function createGoofContext<TState>(
   const context: GoofContext<TState> = {
     chat: {
       onMessage(handler) {
+        useCapability("chat");
         const unsubscribe = deps.chat.onMessage(handler);
         subscriptions.push(unsubscribe);
         return unsubscribe;
       },
       send(text) {
+        useCapability("chat");
         return deps.chat.sendMessage(text);
       },
     },
 
     pool: {
-      create: (command) => pools.create(command),
+      create: (command) => {
+        useCapability("pool");
+        return pools.create(command);
+      },
+      // `pickRandom` is not a reach: it reads a pool the goof already holds. Only `create`,
+      // which subscribes to chat, actually acquires anything.
       pickRandom: (pool) => pools.pickRandom(pool),
     },
 
     tts: {
-      speak: (text, opts) => speech.speak(text, opts),
+      speak: (text, opts) => {
+        useCapability("tts");
+        return speech.speak(text, opts);
+      },
     },
 
     state: {
@@ -180,6 +220,7 @@ export function createGoofContext<TState>(
 
     llm: {
       async complete(prompt, opts) {
+        useCapability("llm");
         deps.onMetered?.({ kind: "llm", promptChars: prompt.length });
         return complete(prompt, opts);
       },

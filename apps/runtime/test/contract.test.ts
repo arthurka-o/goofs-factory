@@ -3,6 +3,9 @@ import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
+import { and, eq } from "drizzle-orm";
+import { goofDefinitionVersions } from "@goofs/db";
+import type { GoofCapability } from "@goofs/goof-sdk";
 import type { RuntimeEvent } from "@goofs/types";
 import { createInstance } from "../src/goof/seed";
 import {
@@ -37,6 +40,27 @@ interface BingoState {
 
 const SPOTLIGHT = "def-spotlight";
 const BINGO = "def-bingo";
+
+/**
+ * What a definition declared in `capabilities.ts`, read back off the stored version row
+ * rather than off the compiled bundle in memory — the row is the thing the platform will
+ * query when it wants to reason about a goof it is not currently running.
+ */
+function declaredCapabilities(platform: TestPlatform, definitionId: string): GoofCapability[] {
+  const { version } = seededGoof(platform, definitionId);
+  const [row] = platform.db
+    .select()
+    .from(goofDefinitionVersions)
+    .where(
+      and(
+        eq(goofDefinitionVersions.definitionId, definitionId),
+        eq(goofDefinitionVersions.version, version)
+      )
+    )
+    .limit(1)
+    .all();
+  return row.capabilities;
+}
 
 describe("M2 (a) — two structurally different goofs, one platform", () => {
   let dir: string;
@@ -97,6 +121,15 @@ describe("M2 (a) — two structurally different goofs, one platform", () => {
     assert.ok(speech[0].audioUrl.startsWith("test://audio/"));
     assert.ok(!published.includes("test://audio"), "goof state must not contain audio URLs");
     assert.ok(!published.includes("audioUrl"));
+
+    // Everything it just did, it declared — and nothing warned.
+    assert.deepEqual(declaredCapabilities(platform, SPOTLIGHT).sort(), ["chat", "pool", "tts"]);
+    assert.deepEqual(
+      platform
+        .eventsFor(instanceId)
+        .filter((e) => e.type === "log" && e.message.includes("without declaring")),
+      []
+    );
   });
 
   test("the bingo goof runs on the same platform using no capabilities at all", async () => {
@@ -143,6 +176,18 @@ describe("M2 (a) — two structurally different goofs, one platform", () => {
     const bingoEvents = platform.eventsFor(instanceId);
     assert.equal(bingoEvents.filter((e) => e.type === "speech").length, 0);
     assert.deepEqual(runtime.snapshot().pool, {});
+
+    // ...and it said so up front. The three assertions above describe how this fixture
+    // happens to behave; this one is a property of the bundle, stored on the immutable
+    // version row and readable before the goof ever ran.
+    assert.deepEqual(declaredCapabilities(platform, BINGO), []);
+
+    // No capability warnings, which is the structural form of the same claim: bingo did not
+    // reach for anything it left undeclared, and it declared nothing.
+    assert.deepEqual(
+      bingoEvents.filter((e) => e.type === "log" && e.message.includes("without declaring")),
+      []
+    );
   });
 
   test("both goofs are running at once and neither is the platform's special case", async () => {

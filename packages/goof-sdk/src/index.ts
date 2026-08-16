@@ -9,4 +9,5 @@ export * from "./chat";
 export * from "./viewer";
 export * from "./controls";
 export * from "./context";
+export * from "./capabilities";
 export * from "./bundle";

@@ -6,7 +6,12 @@ import {
   sqliteTable,
   text,
 } from "drizzle-orm/sqlite-core";
-import type { ControlDescriptor, ControlValue, Viewer } from "@goofs/goof-sdk";
+import type {
+  ControlDescriptor,
+  ControlValue,
+  GoofCapability,
+  Viewer,
+} from "@goofs/goof-sdk";
 
 /**
  * The load-bearing split: **a goof's code is a separate entity from a streamer's use of
@@ -66,6 +71,16 @@ export const goofDefinitionVersions = sqliteTable(
     /** The bundle's initial control declaration, so the panel renders before the goof starts. */
     controlsManifest: text("controls_manifest", { mode: "json" })
       .$type<ControlDescriptor[]>()
+      .notNull()
+      .default([]),
+    /**
+     * What the bundle declared it reaches for. Same kind of thing as `controlsManifest` and
+     * stored the same way: read off the bundle at compile time and pinned to the immutable
+     * version, so the platform can reason about a goof — cost, least authority, what an
+     * isolate would need to marshal — before it has ever run.
+     */
+    capabilities: text("capabilities", { mode: "json" })
+      .$type<GoofCapability[]>()
       .notNull()
       .default([]),
     /** Flags an instance as needing regeneration on load if the SDK moved under it. */
