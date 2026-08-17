@@ -1,11 +1,10 @@
-import { eq } from "drizzle-orm";
-import { goofInstances, type Db, type GoofDefinitionRow, type GoofDefinitionVersionRow, type GoofInstanceRow } from "@goofs/db";
+import type { Db, GoofDefinitionRow, GoofDefinitionVersionRow, GoofInstanceRow } from "@goofs/db";
 import { createGoofContext, type GoofRuntimeHandle } from "@goofs/platform-primitives";
 import type { SynthesisResult, TtsProvider } from "@goofs/tts";
 import type { ChatSource, ControlDescriptor, ControlValue, LogLevel, Viewer } from "@goofs/goof-sdk";
 import type { GoofStateSnapshot, RuntimeEvent } from "@goofs/types";
 import type { CompiledBundle } from "./loader";
-import { StateStore } from "./stateStore";
+import { InstancePersistence } from "./persistence";
 
 /**
  * State pushes are coalesced to roughly frame rate. A goof publishing per chat message means
@@ -43,7 +42,7 @@ export interface InstanceRuntimeDeps {
 export class GoofInstanceRuntime {
   readonly instanceId: string;
 
-  private readonly store: StateStore;
+  private readonly durable: InstancePersistence;
   private handle: GoofRuntimeHandle<Record<string, unknown>> | null = null;
   private cleanup: (() => void) | null = null;
 
@@ -64,9 +63,9 @@ export class GoofInstanceRuntime {
 
   constructor(private readonly deps: InstanceRuntimeDeps) {
     this.instanceId = deps.instance.id;
-    this.store = new StateStore(deps.db, deps.instance.id, deps.coalesceMs);
+    this.durable = new InstancePersistence(deps.db, deps.instance.id, deps.coalesceMs);
 
-    const persisted = this.store.load();
+    const persisted = this.durable.loadSnapshot();
     this.stateVersion = persisted?.version ?? 0;
     // A fresh instance gets the goof's declared initial state; a restarted one gets its own
     // state back, which is what makes a mid-stream deploy recoverable rather than a repair.
@@ -103,15 +102,18 @@ export class GoofInstanceRuntime {
       estimateSpeechDurationMs: this.deps.estimateSpeechDurationMs,
       onVoiceRequested: (alias) => this.requestedVoices.add(alias),
 
+      // Every durable callback is now the same three steps in the same order — mirror into
+      // memory, hand the change to the one writer, fan out if the change is visible. Where it
+      // persists and how urgently is declared in `persistence.ts`, not decided again here.
       onStateChange: (next) => {
         this.data = next;
         this.stateVersion += 1;
-        this.store.update({ version: this.stateVersion, data: next });
+        this.durable.update({ version: this.stateVersion, data: next });
         this.queueStateBroadcast();
       },
       onControlsChange: (list) => {
         this.controls = list;
-        this.store.update({ controls: list });
+        this.durable.update({ controls: list });
         this.deps.broadcast({
           type: "controls",
           goofInstanceId: this.instanceId,
@@ -120,16 +122,15 @@ export class GoofInstanceRuntime {
       },
       onControlValuesChange: (values) => {
         this.controlValues = values;
-        this.deps.db
-          .update(goofInstances)
-          .set({ controlValues: values })
-          .where(eq(goofInstances.id, this.instanceId))
-          .run();
+        this.durable.update({ controlValues: values });
       },
       onPoolChange: (pools) => {
         this.pool = pools;
-        this.store.update({ pool: pools });
+        this.durable.update({ pool: pools });
       },
+
+      // Ephemeral: nothing to mirror and nothing to persist, so speech is pure fan-out. This
+      // shape stays a one-liner however many primitives there are.
       onSpeech: (speech) => {
         this.deps.broadcast({
           type: "speech",
@@ -205,7 +206,7 @@ export class GoofInstanceRuntime {
     }
     this.queuedState = false;
 
-    this.store.flush();
+    this.durable.flush();
   }
 
   /**
@@ -226,7 +227,7 @@ export class GoofInstanceRuntime {
     const wasRunning = this.running;
     await this.stop();
 
-    this.store.clear();
+    this.durable.clearSnapshot();
     this.stateVersion = 0;
     this.data = structuredClone(this.deps.compiled.initialState);
     this.controls = this.deps.version.controlsManifest ?? [];
@@ -263,15 +264,11 @@ export class GoofInstanceRuntime {
   /** Platform control: audio is the platform's, so voices are bound outside the goof. */
   setVoiceBindings(bindings: Record<string, string>): void {
     this.voiceBindings = bindings;
-    this.deps.db
-      .update(goofInstances)
-      .set({ voiceBindings: bindings })
-      .where(eq(goofInstances.id, this.instanceId))
-      .run();
+    this.durable.update({ voiceBindings: bindings });
   }
 
   flush(): void {
-    this.store.flush();
+    this.durable.flush();
   }
 
   private log(level: LogLevel, message: string): void {
@@ -290,11 +287,7 @@ export class GoofInstanceRuntime {
   }
 
   private persistRunning(running: boolean): void {
-    this.deps.db
-      .update(goofInstances)
-      .set({ running })
-      .where(eq(goofInstances.id, this.instanceId))
-      .run();
+    this.durable.update({ running });
   }
 
   /** Leading-edge throttle: the first push goes out at once, the rest collapse into one. */
