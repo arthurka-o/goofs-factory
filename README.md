@@ -113,7 +113,9 @@ Real: the capability-passing contract, published controls with dynamic re-declar
 opaque state with coalesced write-through, persisted instance lifecycle, the definition/instance
 split with immutable pinned versions, content-addressed bundle compilation, the TTS channel
 budget and drop policy, encrypted Twitch tokens, per-instance WS fan-out, the token-gated overlay
-host, the generic control panel, and runtime theming.
+host, the generic control panel — laid out as a desk around a live preview of the real overlay
+route, with a guide layer over it and dev-only plumbing pages behind it — and runtime theming.
+Chat filtering has a seam every instance reads through, which currently applies no policy.
 
 Not verified against the real thing: TTS has only ever run against the silent-placeholder
 fallback, so the audio-reactive path is wired end to end but has never moved to an actual voice —

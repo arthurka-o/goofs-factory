@@ -321,7 +321,10 @@ interface GoofContext<TState> {
      *  policy is applied by the platform on ingestion, per the streamer's
      *  configuration, for every goof that consumes chat rather than only the
      *  ones that speak it aloud. A goof cannot opt out and generated code
-     *  cannot forget it. */
+     *  cannot forget it.
+     *
+     *  As built, that filter passes everything through — the seam exists, the
+     *  policy does not. See [Build Notes](Build%20Notes.md). */
     onMessage(handler: (msg: ChatMessage) => void): Unsubscribe;
     send(text: string): Promise<void>;
   };
@@ -461,6 +464,8 @@ Unchanged from v1, which got this right: a `ChatSource` interface with `TwitchCh
 **This same router is the multi-platform seam**, which is worth stating because v1's framing of it as "real vs. simulated" undersells what it already is. Chat is a provider abstraction over Twitch, YouTube, Kick and whatever follows; `SimulatedChatSource` is simply one more provider rather than a special case. Adding YouTube is then a new `ChatSource` implementation and nothing else — no goof changes, no contract change, and dry-mode works for it on arrival for free. Two consequences for the near term: `ChatMessage` must stay free of Twitch's vocabulary (no `badges`, no raw IRC tags — a normalized shape only), and the filter below belongs on the router rather than inside any one provider, so every source is filtered by construction rather than each one remembering.
 
 **Filtering sits between the router and the goof.** Content policy is applied once on ingestion, configured per instance by the streamer, covering every goof that reads chat rather than only those that voice it. This is separate from the XSS escaping in the security posture section: escaping renders hostile markup harmlessly and still puts the words on stream, which is not the problem being solved here.
+
+The seam is built and applies no policy: `FilteredChatSource` wraps the source each instance's context is given, and the filter it is handed passes everything through. Placement first, rule later — the placement is what a goof cannot opt out of and generated code cannot forget, and it is the part that would be expensive to retrofit through every consumer of chat. Twitch already drops the worst of it channel-side, which makes a pass-through a tolerable first implementation; per-instance policy configuration is the missing half.
 
 The control panel's platform section gets the dry/live toggle plus simulated message and `!play` injection. Per [Main (Draft)](archive/Main%20(Draft).md) (archived), the LLM generating dry-mode chatter is given the goof's description so simulated chat is plausible for *that* goof rather than generic filler.
 

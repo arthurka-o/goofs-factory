@@ -21,11 +21,12 @@ obvious from the code alone.
 | M4 TTS + audio-reactive animation | **Next.** Mostly verification plus metering; the plumbing already exists. |
 | M5–M9 | Not started. |
 
-Git: branch **`m2-contract`**, 17 commits ahead of `main` and not yet merged.
+Git: branch **`m2-contract`**, 21 commits ahead of **`master`** (the default branch is `master`,
+not `main` — an earlier version of this line said otherwise) and not yet merged.
 `.obsidian/workspace.json` is deliberately left uncommitted — editor UI state.
 
-Gate as of the last commit: **11 packages typechecking, 50 tests passing, web build clean.**
-Measured with `--force` rather than off a cached Turbo run — the counts are runtime 22,
+Gate as of the last commit: **11 packages typechecking, 55 tests passing, web build clean.**
+Measured with `--force` rather than off a cached Turbo run — the counts are runtime 27,
 codegen 10, tts 10, platform-primitives 8, 0 failing.
 
 ## What exists now
@@ -36,6 +37,14 @@ provider-agnostic speech (`packages/tts`), the definition/instance schema (`pack
 runtime's goof execution layer (`apps/runtime/src/goof/`), and the overlay host + control panel
 (`apps/web`). Two contract goofs in `goofs/` are seeded as ordinary definitions with no
 special-casing anywhere.
+
+The control panel is laid out as a **desk**: the overlay preview is the largest thing on the
+page, the goof's published actions sit directly beneath it, and everything configured once
+moved to a rail tabbed by how often it is touched (Rehearse / Setup / Developer) rather than by
+which subsystem owns it. `GoofControls.tsx` became `ActionDeck.tsx`; `OverlayPreview.tsx` and
+`RailTabs.tsx` are new. The contract underneath did not move — the panel still renders whatever
+the instance publishes, names no goof's vocabulary, and a grid press is still an undeclared
+`<gridId>:<cellId>` id taking no special case.
 
 Two explanation layers ship alongside the product, and they are deliberately different things.
 The control panel's **guide layer** (`app/control/[instanceId]/guide/`) annotates the panel a
@@ -97,6 +106,41 @@ A grid press arrives as `"<gridId>:<cellId>"` — an id matching no declared des
 dispatch path deliberately does not require an id to have been declared; prefix handlers are how
 a goof takes delivery of a control family. If you ever find yourself adding a lookup that rejects
 undeclared ids, that is the closed-union mistake coming back.
+
+### The overlay preview is the real overlay, in an iframe, at OBS's size
+
+`OverlayPreview` loads `/overlay/{id}/{token}` — the same route OBS loads — rather than
+rendering the state itself. A preview that re-renders state can agree with the panel while
+disagreeing with the stream, which is the one failure a preview exists to prevent.
+
+It is sized to a 1280×720 canvas and scaled with a transform, never stretched to the panel's
+width. The overlay is responsive, so a frame allowed to size itself lays out to *that* width and
+composes differently from the stream — the preview then disagrees with OBS while looking
+perfectly fine.
+
+It stays blank while the goof is stopped, and that is the platform being honest rather than a
+missing feature: the manager compiles a bundle on start, so a stopped instance has no view chunk
+to serve.
+
+### The desk/rail split is one predicate and its negation
+
+`deskControls` and `settingControls` in `ActionDeck.tsx` are complements of a single `isSetting`
+test. Written instead as two hand-maintained lists of kinds, an eighth control kind lands in
+both halves and renders twice, or in neither and silently disappears. The hotkey handler and the
+rendered tiles also derive their numbering from one exported helper, or pressing `2` and clicking
+the second tile drift apart.
+
+### Chat filtering has a place to happen, and does nothing there
+
+`FilteredChatSource` wraps the source handed to each instance's context; `resolveChatFilter`
+returns a pass-through. The docs require content policy on ingestion for every goof that reads
+chat, and that requirement previously had nowhere in the code to live.
+
+A decorator rather than a method on `ChatSourceRouter`: the router is one per process, policy is
+instance config, so they cannot be the same object. Wrapping the router still buys the property
+that matters — every provider is filtered by construction, simulated chat included. `ChatFilter`
+returns `ChatMessage | null` because a real policy needs both masking and refusal, and widening
+that signature later means revisiting every filter written against it.
 
 ### Voice aliases, not vendor voice ids
 
@@ -249,11 +293,56 @@ Actually executed and observed, not merely typechecked:
 - **Azure TTS** against a real account.
 - **`docker compose build`** — still never run.
 - The codegen pipeline does not exist.
+- **The redesigned desk in a browser.** It typechecks and the web build is clean, and the routes
+  it replaced were verified before the redesign — but nothing here records the desk itself being
+  operated: the preview iframe loading a running instance, the 1–9 hotkeys firing, or the rail
+  tabs. Written, not verified, until someone adds the line.
+
+## How far the provider abstractions actually go
+
+The docs were rewritten to say chat and stats are provider abstractions rather than "Twitch".
+Chat mostly already was; stats does not exist at all. Worth stating precisely, because the two
+look like one change and are not.
+
+**Chat, at the goof boundary: real.** `ChatMessage` is normalized and carries no vendor's
+vocabulary, `ChatSource` is implemented by both the simulated and the Twitch source, and
+`GoofContext.chat` is fed by the router, so nothing generated can tell — or branch on — which
+provider is bound. The contract harness greps for vendor vocabulary outside `packages/llm` and
+`packages/tts` and finds none. Adding a provider needs no goof change and no contract change.
+
+**Chat, at the selection layer: still two-valued and Twitch-shaped.** `ChatMode` is
+`"dry" | "live"`, the panel renders that as a two-button segment, and `connectLive` in
+`apps/runtime/src/index.ts` constructs a `TwitchChatSource` specifically. So "adding YouTube is a
+new `ChatSource` implementation and nothing else" is true of the *contract* and not yet true of
+the *plumbing*: it would also mean turning that binary into a provider identity, through
+`@goofs/types`, the platform action, and the panel.
+
+Deliberately not generalized yet. A provider registry designed against exactly one real provider
+— which has itself never connected — would be guessing, and it is the same trap as the first
+build's: with one implementation, "correctly generic" and "hardcoded" are indistinguishable. The
+seam that would be expensive to retrofit (the goof-facing contract) is already right; the part
+still shaped like Twitch is a small amount of platform plumbing, and the honest trigger for
+changing it is a second real provider, not a doc sentence.
+
+**Stats: absent.** There is no `stats` on `GoofContext`, no `GoofCapability` for it
+(`chat | pool | tts | llm`), no provider interface, and no viewer-count source — a grep for
+"stats" across `packages/` and `apps/` returns nothing. This is not a leak to clean up, it is a
+capability nobody has built. The Implementation Plan already schedules it: *Only N people can
+watch this stream* is named as the first post-MVP goof precisely because it forces a second data
+source into the contract, which is the gap bingo structurally cannot reveal. The catalog now
+sharpens what it needs — a threshold with direction and hysteresis, not a raw number, since the
+same primitive with the comparison flipped is two entirely different bits.
 
 ## Known incomplete, deliberately
 
 - `onMetered` is plumbed through `platform-primitives` and carries the provider name, but the
   runtime never passes it — nothing records usage yet. M4.
+- **Chat filtering filters nothing.** The seam is wired into every instance and does the one
+  thing a pass-through does. The bet is that Twitch already drops the worst of it channel-side,
+  which is a reasonable first implementation and not a verified fact. What is missing above the
+  filter is the config: policy is meant to be per-instance and streamer-configured, and there is
+  no column, no panel surface, and no default policy to configure. `resolveChatFilter` already
+  takes the instance id, so that work lands in one function.
 - Auth is one seeded streamer from env config. The control panel is reachable by anyone who can
   reach the box. Fine for a self-dogfooded MVP, not past that.
 - **`/api/uploads` is an unauthenticated write-to-disk endpoint.** It validates content type,
