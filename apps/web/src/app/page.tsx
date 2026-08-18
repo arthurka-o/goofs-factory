@@ -2,6 +2,7 @@ import Link from "next/link";
 import { eq } from "drizzle-orm";
 import { goofDefinitions, goofInstances } from "@goofs/db";
 import { db } from "@/lib/db";
+import { devPagesEnabled } from "@/lib/dev";
 
 /**
  * Every goof instance on this box, each linking to its own panel. A streamer has many goof
@@ -28,9 +29,17 @@ export default async function Home() {
     <main className="panel">
       <header>
         <h1>Goofs Factory</h1>
-        <Link href="/api/twitch/connect" className="badge">
-          Connect Twitch
-        </Link>
+        <span className="row">
+          {/* Dev-only, and gated at the route as well — this link is convenience, not the gate. */}
+          {devPagesEnabled ? (
+            <Link href="/dev" className="badge">
+              Plumbing
+            </Link>
+          ) : null}
+          <Link href="/api/twitch/connect" className="badge">
+            Connect Twitch
+          </Link>
+        </span>
       </header>
 
       <p className="muted">

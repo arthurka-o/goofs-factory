@@ -3,7 +3,24 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ControlDescriptor, ControlValue } from "@goofs/goof-sdk";
 import type { ChatMode, InstanceSnapshot, PlatformAction, RuntimeEvent } from "@goofs/types";
-import { GoofControls } from "./GoofControls";
+import { ActionDeck, deckActions, deskControls } from "./ActionDeck";
+import { OverlayPreview } from "./OverlayPreview";
+import { RailTabs } from "./RailTabs";
+import { G, GuideDock, GuideProvider, GuideToggle } from "./guide/Guide";
+
+/**
+ * The control desk.
+ *
+ * Laid out around one question: *what is on my stream right now*. The overlay preview is the
+ * largest thing on the page and the goof's own actions sit directly beneath it, because that
+ * pair is what a streamer touches mid-broadcast. Everything configured once — the OBS link,
+ * voices, goof settings — moved to the rail, and the diagnostics that used to greet you on load
+ * moved behind a tab.
+ *
+ * The panel is still generic: it renders whatever the instance publishes and knows nothing
+ * about any particular goof. Pointing this route at a different instance changes the whole desk
+ * with no redeploy.
+ */
 
 interface LogLine {
   level: string;
@@ -15,10 +32,13 @@ export function ControlPanel({
   snapshot,
   overlayUrl,
   wsUrl,
+  plumbingHref = null,
 }: {
   snapshot: InstanceSnapshot;
   overlayUrl: string;
   wsUrl: string;
+  /** Dev-only link into the plumbing pages. Null in production, and gated at the route too. */
+  plumbingHref?: string | null;
 }) {
   const instanceId = snapshot.instance.id;
 
@@ -29,8 +49,13 @@ export function ControlPanel({
   const [running, setRunning] = useState(snapshot.running);
   const [chatMode, setChatMode] = useState<ChatMode>(snapshot.chatMode);
   const [goofState, setGoofState] = useState<unknown>(snapshot.state.data);
+  const [pool, setPool] = useState(snapshot.state.pool);
   const [logs, setLogs] = useState<LogLine[]>([]);
   const [error, setError] = useState<string | null>(null);
+  // Mirrored as state as well as a ref: the ref exists to reject out-of-order pushes without
+  // re-rendering, but the version is also the one number that makes the broadcast throttle
+  // visible, so the developer tab renders it.
+  const [version, setVersion] = useState(snapshot.state.version);
   const versionRef = useRef(snapshot.state.version);
 
   const resync = useCallback(async () => {
@@ -46,6 +71,8 @@ export function ControlPanel({
     setRunning(next.running);
     setChatMode(next.chatMode);
     setGoofState(next.state.data);
+    setPool(next.state.pool);
+    setVersion(next.state.version);
     versionRef.current = next.state.version;
   }
 
@@ -73,16 +100,22 @@ export function ControlPanel({
           case "state":
             if (message.version < versionRef.current) break;
             versionRef.current = message.version;
+            setVersion(message.version);
             setGoofState(message.data);
+            // The pool lives on the snapshot rather than the state push, so a change to it
+            // only surfaces on a resync. Cheap, and it keeps the push envelope minimal.
+            void resync();
             break;
           case "lifecycle":
             setRunning(message.running);
             break;
           case "log":
-            setLogs((prev) => [
-              { level: message.level, message: message.message, at: message.at },
-              ...prev,
-            ].slice(0, 50));
+            setLogs((prev) =>
+              [
+                { level: message.level, message: message.message, at: message.at },
+                ...prev,
+              ].slice(0, 50)
+            );
             break;
         }
       });
@@ -154,221 +187,136 @@ export function ControlPanel({
     return body.url ?? null;
   }, []);
 
+  /**
+   * Number keys fire the deck, in declaration order. A streamer is usually playing something
+   * while operating this, so the useful affordance is one that doesn't need the pointer.
+   *
+   * Image controls are skipped: they open a file picker, which is not a thing to trigger by
+   * accident with a stray keystroke.
+   */
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!running) return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (target && /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) return;
+      if (!/^[1-9]$/.test(e.key)) return;
+
+      const control = deckActions(controls)[Number(e.key) - 1];
+      if (!control || control.kind !== "button") return;
+
+      e.preventDefault();
+      void dispatchControl(control.id, null);
+    };
+
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [controls, running, dispatchControl]);
+
+  const liveSnapshot: InstanceSnapshot = {
+    ...snapshot,
+    running,
+    chatMode,
+    instance: { ...snapshot.instance, controlValues: values },
+    state: { ...snapshot.state, data: goofState, controls, pool, version },
+  };
+
   return (
-    <div className="panel">
-      <header>
-        <div>
-          <h1>{snapshot.definition.name}</h1>
-          <p className="muted">{snapshot.definition.description}</p>
-        </div>
-        <span className={running ? "badge running" : "badge"}>
-          {running ? "running" : "stopped"}
+    <GuideProvider>
+      {/* The tally pin hangs off the status group rather than the whole header: a pin anchors to
+          its wrapper's corner, so wrapping the header put it on top of the Start/Stop pin. */}
+      <header className="tally">
+        <G id="tally" as="span" className="tally-status">
+          <span className={running ? "tally-state on" : "tally-state"}>
+            <span className="tally-dot" />
+            {running ? "Running" : "Stopped"}
+          </span>
+
+          <span className="tally-name">
+            <strong>{snapshot.definition.name}</strong>
+            <span className="muted">
+              v{snapshot.instance.pinnedVersion} · {snapshot.bundleHash.slice(0, 8)}
+            </span>
+          </span>
+
+          <span className={chatMode === "dry" ? "tally-chat" : "tally-chat unproven"}>
+            {chatMode === "dry" ? "rehearsal chat" : "live chat · unproven"}
+          </span>
+        </G>
+
+        <span className="tally-actions">
+          {plumbingHref ? (
+            <a className="btn-quiet" href={plumbingHref}>
+              Plumbing
+            </a>
+          ) : null}
+          <GuideToggle />
+          <G id="startstop" as="span">
+            {running ? (
+              <button onClick={() => void platform({ type: "stop" })}>Stop</button>
+            ) : (
+              <button className="primary" onClick={() => void platform({ type: "start" })}>
+                Start goof
+              </button>
+            )}
+          </G>
         </span>
       </header>
 
       {error ? <div className="error">{error}</div> : null}
 
-      <section>
-        <h2>Goof controls</h2>
-        <GoofControls
+      <div className="desk">
+        <div className="desk-main">
+          <G id="preview">
+            <OverlayPreview
+              instanceId={instanceId}
+              overlayToken={snapshot.instance.overlayToken}
+              running={running}
+            />
+          </G>
+
+          <G id="controls" as="section" className="card">
+            <div className="card-head">
+              <h2>Controls</h2>
+              <span className="muted">published by the goof</span>
+            </div>
+            <div className="card-body">
+              <ActionDeck
+                controls={deskControls(controls)}
+                values={values}
+                disabled={!running}
+                onDispatch={(id, v) => void dispatchControl(id, v)}
+                onUpload={upload}
+              />
+              {/* `dispatch` explains what a press does, so it anchors to the line about
+                  pressing — not to the container the deck's own pin already sits in. */}
+              <G id="dispatch" as="div" className="hint-row">
+                <p className="muted hint">
+                  {running
+                    ? "Press 1–9 to fire an action without looking away."
+                    : "Start the goof to use its controls."}
+                </p>
+              </G>
+            </div>
+          </G>
+        </div>
+
+        <RailTabs
+          snapshot={liveSnapshot}
+          chatMode={chatMode}
+          running={running}
           controls={controls}
           values={values}
-          disabled={!running}
-          onDispatch={dispatchControl}
+          goofState={goofState}
+          logs={logs}
+          overlayUrl={overlayUrl}
+          onPlatform={(action) => void platform(action)}
+          onDispatch={(id, v) => void dispatchControl(id, v)}
           onUpload={upload}
         />
-        {!running ? (
-          <p className="muted">Start the goof to use its controls.</p>
-        ) : null}
-      </section>
-
-      {/*
-        Platform controls are deliberately their own section. Mixing them into the same list
-        as a goof's own controls is part of what made closing that union feel natural the
-        first time round.
-      */}
-      <section className="platform">
-        <h2>Platform</h2>
-
-        <div className="control-group">
-          {running ? (
-            <button onClick={() => void platform({ type: "stop" })}>Stop goof</button>
-          ) : (
-            <button onClick={() => void platform({ type: "start" })}>Start goof</button>
-          )}
-          <button className="danger" onClick={() => void platform({ type: "resetState" })}>
-            Reset goof state
-          </button>
-        </div>
-
-        <div className="control-group">
-          <h3>Chat source</h3>
-          <div className="row">
-            <button
-              className={chatMode === "dry" ? "active" : ""}
-              onClick={() => void platform({ type: "setChatMode", mode: "dry" })}
-            >
-              Dry-mode
-            </button>
-            <button
-              className={chatMode === "live" ? "active" : ""}
-              onClick={() => void platform({ type: "setChatMode", mode: "live" })}
-            >
-              Live Twitch
-            </button>
-          </div>
-          <InjectChat onInject={(userLogin, text) =>
-            void platform({ type: "injectChatMessage", userLogin, text })
-          } />
-        </div>
-
-        {/*
-          Voices are platform config, not a goof control. Audio is the platform's end to end,
-          so a goof names a role ("spotlight") and the streamer binds it here — which is also
-          what makes switching TTS providers a rebind rather than a break.
-        */}
-        <div className="control-group">
-          <h3>Voices</h3>
-          <p className="muted">
-            {snapshot.tts.configured
-              ? `Speech via ${snapshot.tts.provider}.`
-              : `No TTS credentials configured — speech runs silently (${snapshot.tts.provider}).`}
-          </p>
-          <VoiceBindings
-            bindings={snapshot.instance.voiceBindings}
-            requested={snapshot.requestedVoices}
-            onSave={(bindings) => void platform({ type: "setVoiceBindings", bindings })}
-          />
-        </div>
-
-        <div className="control-group">
-          <h3>OBS Browser Source</h3>
-          <input readOnly value={overlayUrl} onFocus={(e) => e.currentTarget.select()} />
-          <p className="muted">
-            Add as a Browser Source. Tick &ldquo;Control audio via OBS&rdquo; so speech plays
-            without a click.
-          </p>
-        </div>
-      </section>
-
-      <details>
-        <summary>Goof state (opaque to the platform)</summary>
-        <pre>{JSON.stringify(goofState, null, 2)}</pre>
-      </details>
-
-      {logs.length > 0 ? (
-        <details open>
-          <summary>Log</summary>
-          <ul className="logs">
-            {logs.map((line, i) => (
-              <li key={`${line.at}-${i}`} className={line.level}>
-                {line.message}
-              </li>
-            ))}
-          </ul>
-        </details>
-      ) : null}
-    </div>
-  );
-}
-
-/**
- * Alias -> provider voice id. Aliases a goof has actually asked for are offered as one-click
- * additions, because otherwise a streamer has no way to discover what a generated goof
- * decided to call its voices.
- */
-function VoiceBindings({
-  bindings,
-  requested,
-  onSave,
-}: {
-  bindings: Record<string, string>;
-  requested: string[];
-  onSave: (bindings: Record<string, string>) => void;
-}) {
-  const [rows, setRows] = useState<Array<[string, string]>>(Object.entries(bindings));
-
-  const unbound = requested.filter((alias) => !rows.some(([name]) => name === alias));
-
-  const commit = (next: Array<[string, string]>) => {
-    setRows(next);
-    onSave(Object.fromEntries(next.filter(([alias]) => alias.trim() !== "")));
-  };
-
-  return (
-    <>
-      {rows.map(([alias, voiceId], index) => (
-        <div className="row" key={index}>
-          <input
-            value={alias}
-            placeholder="alias (e.g. spotlight)"
-            style={{ maxWidth: "12rem" }}
-            onChange={(e) =>
-              setRows(rows.map((r, i) => (i === index ? [e.target.value, r[1]] : r)))
-            }
-            onBlur={() => commit(rows)}
-          />
-          <input
-            value={voiceId}
-            placeholder="provider voice id"
-            onChange={(e) =>
-              setRows(rows.map((r, i) => (i === index ? [r[0], e.target.value] : r)))
-            }
-            onBlur={() => commit(rows)}
-          />
-          <button
-            className="danger"
-            onClick={() => commit(rows.filter((_, i) => i !== index))}
-          >
-            Remove
-          </button>
-        </div>
-      ))}
-
-      <div className="row">
-        <button onClick={() => setRows([...rows, ["", ""]])}>Add voice</button>
-        {unbound.map((alias) => (
-          <button key={alias} onClick={() => setRows([...rows, [alias, ""]])}>
-            + {alias}
-          </button>
-        ))}
       </div>
 
-      {rows.length === 0 && unbound.length === 0 ? (
-        <p className="muted">
-          No voices bound. Goofs that ask for one fall back to the provider&apos;s default.
-        </p>
-      ) : null}
-    </>
-  );
-}
-
-function InjectChat({ onInject }: { onInject: (userLogin: string, text: string) => void }) {
-  const [user, setUser] = useState("pixel_pat");
-  const [text, setText] = useState("");
-
-  return (
-    <form
-      className="row"
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (!text.trim()) return;
-        onInject(user.trim() || "tester", text);
-        setText("");
-      }}
-    >
-      <input
-        value={user}
-        onChange={(e) => setUser(e.target.value)}
-        placeholder="username"
-        style={{ maxWidth: "10rem" }}
-      />
-      <input
-        value={text}
-        onChange={(e) => setText(e.target.value)}
-        placeholder="simulated chat message (try !play)"
-      />
-      <button type="submit">Send</button>
-    </form>
+      <GuideDock />
+    </GuideProvider>
   );
 }

@@ -2,6 +2,7 @@ import { notFound } from "next/navigation";
 import { eq } from "drizzle-orm";
 import { goofInstances } from "@goofs/db";
 import { db } from "@/lib/db";
+import { devPagesEnabled } from "@/lib/dev";
 import { env } from "@/lib/env";
 import { fetchSnapshot } from "@/lib/runtime";
 import { ControlPanel } from "./ControlPanel";
@@ -45,6 +46,9 @@ export default async function ControlPage({
         snapshot={snapshot}
         overlayUrl={`${env.siteUrl}/overlay/${instance.id}/${instance.overlayToken}`}
         wsUrl={env.runtimeWsUrl}
+        // The guide layer explains this panel; the plumbing pages explain the machine behind
+        // it. Dev-only, and gated at the route too — this is a shortcut, not the gate.
+        plumbingHref={devPagesEnabled ? `/dev/live/${instance.id}` : null}
       />
     </main>
   );
