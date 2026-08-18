@@ -21,10 +21,12 @@ obvious from the code alone.
 | M4 TTS + audio-reactive animation | **Next.** Mostly verification plus metering; the plumbing already exists. |
 | M5–M9 | Not started. |
 
-Git: three commits on branch **`m2-contract`** (M2, M3, TTS refactor), not yet merged to
-`master`. `.obsidian/workspace.json` is deliberately left uncommitted — editor UI state.
+Git: branch **`m2-contract`**, 17 commits ahead of `main` and not yet merged.
+`.obsidian/workspace.json` is deliberately left uncommitted — editor UI state.
 
-Gate as of the last commit: **11 packages typechecking, 23 tests passing, web build clean.**
+Gate as of the last commit: **11 packages typechecking, 50 tests passing, web build clean.**
+Measured with `--force` rather than off a cached Turbo run — the counts are runtime 22,
+codegen 10, tts 10, platform-primitives 8, 0 failing.
 
 ## What exists now
 
@@ -34,6 +36,17 @@ provider-agnostic speech (`packages/tts`), the definition/instance schema (`pack
 runtime's goof execution layer (`apps/runtime/src/goof/`), and the overlay host + control panel
 (`apps/web`). Two contract goofs in `goofs/` are seeded as ordinary definitions with no
 special-casing anywhere.
+
+Two explanation layers ship alongside the product, and they are deliberately different things.
+The control panel's **guide layer** (`app/control/[instanceId]/guide/`) annotates the panel a
+streamer is using. The **plumbing pages** (`app/dev/`) explain the machine underneath: a system
+map of six lanes and every wire between them, six hop-by-hop traces (a press, starting a goof,
+the overlay mount, chat, speech, restart), bundle/table anatomy, the ownership rules, and a live
+wire page per instance that annotates real WS frames with the call that produced them and offers
+a raw `{ controlId, value }` dispatch with no descriptor lookup in the way. Content is data
+(`app/dev/content/*.ts`) for the same reason the guide's is — explaining a new surface must not
+require touching component code. Gated by `devPagesEnabled` (`lib/dev.ts`): off in production
+unless `ENABLE_DEV_PAGES=1`, because there is no auth layer to put in front of them.
 
 `packages/codegen` holds only the static-ban half of M6's validation — `src/rules.ts`, the
 banned-API lint rules carried over from the first build, with tests asserting each ban actually
@@ -206,6 +219,11 @@ Actually executed and observed, not merely typechecked:
   Turbopack leaves a fully-dynamic import alone in dev and in build even without the hint;
   `turbopackIgnore` was added as belt-and-braces but changed no emitted output.
 
+- **The plumbing pages in a real browser** (headless Chromium over CDP, 1440px). All six traces,
+  the map, anatomy and boundaries render; the live wire page subscribes and rendered annotated
+  `state` and `controls` frames produced by a real dispatch, and the raw dispatch form returned
+  `handled: true` for `board:7` and `handled: false` for both `nonsense` and the bare declared
+  grid id `board` — declared is not the same as handled, since a grid takes delivery by prefix.
 - **Capability declarations, end to end in the running app.** Both goofs seeded new immutable
   versions when the fourth bundle file changed their hash, instances repinned with no special
   casing, and the stored declarations read back correctly. Stripping `tts` from spotlight's

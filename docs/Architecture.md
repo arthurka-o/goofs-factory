@@ -10,7 +10,7 @@ Every goof is made of three parts, and **all three are generated** — they ship
 
 The single rule the codebase has to hold: **nothing goof-specific may live in a shared package.** If adding a second goof means editing our source, the boundary has been broken.
 
-A goof owns four things: its **state shape**, its **backend logic**, its **overlay view**, and its **declared controls**. The platform owns everything else — Twitch connection, dry/live switching, realtime fan-out, state persistence, TTS queueing, the overlay host shell, the control panel shell.
+A goof owns four things: its **state shape**, its **backend logic**, its **overlay view**, and its **declared controls**. The platform owns everything else — chat and stats connections, dry/live switching, chat input filtering, realtime fan-out, state persistence, TTS queueing, the overlay host shell, the control panel shell.
 
 The platform treats goof state as **opaque**: it stores `{ version, updatedAt, data }` and never reads inside `data`. It never enumerates a goof's controls in its own types; the control wire format is `{ controlId, value }`, open by construction.
 
@@ -29,6 +29,8 @@ Not every goof needs an LLM running live:
 - **Static goofs**: the LLM generates the goof's code once, at creation time. From then on it just runs deterministically during the stream — no LLM involved live.
 - **LLM-enabled goofs**: the LLM is part of the live runtime itself (e.g. AI personas reacting to chat in real time).
 
+"Static" describes the *runtime*, not the authorship: a static goof's logic is still generated, and a lot of it should be. Board rules, scoring, elimination, turn order, win conditions — that's ordinary deterministic logic the LLM writes once, and expecting it to come from a fixed library would be the plugin system [Vision](Vision.md) rejects, just moved earlier. So static goofs need **their own primitives** — durable collection state, grids and boards, timers, counters, structured command parsing — and those are as much a part of the library as chat and speech are. It's a mistake to treat the primitive set as being mostly about external services; the free tier is built out of static goofs, and they cost us nothing but compute.
+
 Future: analyze what goofs users generate, and promote the most common ones into a permanent, tested roster — reviewed manually and optimized, rather than staying as one-off LLM output per user.
 
 ## Definitions vs instances
@@ -46,11 +48,19 @@ This also raises the stakes on the sandbox below: shared code running for many t
 
 ## Data sources & dry-mode
 
-Dry-mode isn't a separate sandboxed environment — it's the same live goof runtime, but the Twitch chat / Twitch stats data source is swapped for a simulated one. A goof shouldn't need to know or care whether its chat/stats input is real or simulated; that's an abstraction the runtime provides, not something the goof's code branches on.
+**Chat is a provider abstraction, not "Twitch".** Twitch is the first implementation; YouTube, Kick, and whatever comes next are additional ones behind the same interface. The same holds for stats (viewer count and friends) and, when we build them, polls — a goof asks for a poll on some options and never learns which platform ran it. This is the same posture as speech synthesis and LLM inference below, for the same reason: a platform's vocabulary leaking into the goof contract makes it unswappable exactly when adding a second one becomes attractive. A goof reads `chat`, not `twitch`, and one definition then runs unchanged for a streamer on any supported service.
+
+Dry-mode falls out of this rather than being a separate mechanism: **simulated chat is just another provider.** It isn't a sandboxed environment — it's the same live goof runtime with the simulated source bound instead of a real one. A goof shouldn't need to know or care whether its chat/stats input is real, simulated, or from a different platform than last stream; that's the runtime's business, not something the goof's code branches on.
+
+### Chat input is filtered by the platform
+
+Every goof that consumes chat gets filtered input — not just the ones that speak it aloud. Filtering is a property of the chat primitive, applied on ingestion, so a goof cannot opt out and generated code cannot forget it.
+
+This is deliberately broader than the TTS path, which is only the most obvious hazard: viewer text reaches a live audience through overlay rendering, LLM prompts, and speech alike, and a goof-by-goof filter would be exactly the kind of thing an LLM omits on the seventh goof. The streamer configures the policy on their instance — they know their channel and their platform's rules better than we do — and the platform enforces whatever they set. Note this is a *content* concern and entirely separate from the escaping rules in the security model below, which exist to stop markup injection; escaping a slur renders it safely and still puts it on stream.
 
 ## Primitives & hosting
 
-Primitives are the ready-to-go TS scripts/types we build and maintain (Twitch, speech synthesis, LLMs, others). LLMs combine them to produce a goof; they're the only way a goof's code touches the outside world. Where a primitive fronts a commodity service with several vendors — speech synthesis, LLM inference — the vendor sits behind a provider interface in its own package, and **no vendor's name or vocabulary appears anywhere else**. That spend is metered and marked up ([Business Model](Business%20Model.md)), so being able to shop cost and quality per vendor is a business capability; and a vendor's vocabulary leaking into the goof contract would make it unswappable exactly when leaving becomes attractive. They come in two halves: **server-side primitives**, reached through the context object passed into a goof's backend logic, and **overlay primitives**, the client-side components a goof's view composes.
+Primitives are the ready-to-go TS scripts/types we build and maintain (chat, stats, speech synthesis, LLMs, others). LLMs combine them to produce a goof; they're the only way a goof's code touches the outside world. Where a primitive fronts a commodity service with several vendors or platforms — chat and stats (Twitch, YouTube, Kick), speech synthesis, LLM inference — that vendor sits behind a provider interface in its own package, and **no vendor's name or vocabulary appears anywhere else**. That spend is metered and marked up ([Business Model](Business%20Model.md)), so being able to shop cost and quality per vendor is a business capability; and a vendor's vocabulary leaking into the goof contract would make it unswappable exactly when leaving becomes attractive. They come in two halves: **server-side primitives**, reached through the context object passed into a goof's backend logic, and **overlay primitives**, the client-side components a goof's view composes.
 
 Primitives should stay high-level (not thin `fetch` wrappers): the narrower the surface, the less the LLM has room to reinvent.
 

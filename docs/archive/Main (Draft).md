@@ -1,3 +1,27 @@
+> **Archived — superseded, kept for provenance.**
+>
+> This was the original brain-dump the other docs grew out of. Everything in it has since been
+> absorbed and refined elsewhere, and where the two disagree, **the other docs win**:
+>
+> | Section here | Now lives in |
+> |---|---|
+> | Vision, Plumbing, LLMs and Primitives | [Vision](../Vision.md), [Architecture](../Architecture.md) |
+> | Business Model | [Business Model](../Business%20Model.md) |
+> | Goof Structure | [Architecture](../Architecture.md) |
+> | List of goofs | [Goof Catalog](../Goof%20Catalog.md) |
+> | MVP | [MVP](../MVP.md), [Implementation Plan](../Implementation%20Plan.md) |
+>
+> Two specifics worth knowing, since this file was the last place either survived:
+>
+> - The "filters for every instance where TTS powers are given to viewers" requirement had been
+>   dropped from every other doc. It is now in [Architecture](../Architecture.md) in stronger
+>   form — filtering applies to *all* chat input on ingestion, not just what gets spoken.
+> - **The list of goofs below is wrong** and is the reason the catalog was rewritten. It calls
+>   Bingo "pretty straightforward" when chat filling the board is its entire premise, and
+>   describes the 8,000-viewer goof as a curtain until people leave when the real mechanic was
+>   the game breaking *above* the threshold. Read the [Goof Catalog](../Goof%20Catalog.md)
+>   instead; every entry there is pinned to a verified video.
+
 # Goofs Factory
 
 ## Vision

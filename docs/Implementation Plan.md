@@ -313,6 +313,15 @@ Hand-written and tested by us (per [Vision](Vision.md)'s "make a lot of testing 
 ```ts
 interface GoofContext<TState> {
   chat: {
+    /** Platform-agnostic. Twitch is the first provider; YouTube, Kick and the
+     *  simulated dry-mode source sit behind the same interface, and a goof can
+     *  never tell which is bound. `ChatMessage` carries no vendor's vocabulary.
+     *
+     *  Messages are **already filtered** when they reach a handler — content
+     *  policy is applied by the platform on ingestion, per the streamer's
+     *  configuration, for every goof that consumes chat rather than only the
+     *  ones that speak it aloud. A goof cannot opt out and generated code
+     *  cannot forget it. */
     onMessage(handler: (msg: ChatMessage) => void): Unsubscribe;
     send(text: string): Promise<void>;
   };
@@ -449,7 +458,11 @@ It's worth keeping because three later things need it: M7's debugging UX (showin
 
 Unchanged from v1, which got this right: a `ChatSource` interface with `TwitchChatSource` (real EventSub) and `SimulatedChatSource`, behind a `ChatSourceRouter` that is what's actually bound into the session. Mode switching calls `router.setActive(newSource)`, so a goof's handler registrations — made once at startup against the router — never move and the goof never restarts. Generated code cannot tell which source is live, per [Architecture](Architecture.md).
 
-The control panel's platform section gets the dry/live toggle plus simulated message and `!play` injection. Per [Main (Draft)](Main%20(Draft).md), the LLM generating dry-mode chatter is given the goof's description so simulated chat is plausible for *that* goof rather than generic filler.
+**This same router is the multi-platform seam**, which is worth stating because v1's framing of it as "real vs. simulated" undersells what it already is. Chat is a provider abstraction over Twitch, YouTube, Kick and whatever follows; `SimulatedChatSource` is simply one more provider rather than a special case. Adding YouTube is then a new `ChatSource` implementation and nothing else — no goof changes, no contract change, and dry-mode works for it on arrival for free. Two consequences for the near term: `ChatMessage` must stay free of Twitch's vocabulary (no `badges`, no raw IRC tags — a normalized shape only), and the filter below belongs on the router rather than inside any one provider, so every source is filtered by construction rather than each one remembering.
+
+**Filtering sits between the router and the goof.** Content policy is applied once on ingestion, configured per instance by the streamer, covering every goof that reads chat rather than only those that voice it. This is separate from the XSS escaping in the security posture section: escaping renders hostile markup harmlessly and still puts the words on stream, which is not the problem being solved here.
+
+The control panel's platform section gets the dry/live toggle plus simulated message and `!play` injection. Per [Main (Draft)](archive/Main%20(Draft).md) (archived), the LLM generating dry-mode chatter is given the goof's description so simulated chat is plausible for *that* goof rather than generic filler.
 
 ## Twitch integration
 
@@ -484,7 +497,9 @@ Bingo differs from the spotlight goof on all four goof-owned parts, and each dif
 
 And it is nearly free to run: no LLM tokens, no ElevenLabs characters, no Twitch connection, no live viewers, **no credentials**. That is what makes it a test rather than a ceremony — it runs in CI on every commit, forever. A contract test requiring a live Twitch stream with real viewers gets run twice and then never again. Given that the first build could exercise neither Twitch nor codegen for lack of credentials, "runs in any environment including a fresh checkout" is worth a great deal here.
 
-It is also not throwaway: it's a real catalog entry ("Needs: Nothing (static goof)"), and per [Business Model](Business%20Model.md) it is precisely the free-tier shape — server compute only, no metered spend. The fixture ships as product.
+It is also not throwaway. Per [Business Model](Business%20Model.md) it is precisely the free-tier shape — server compute only, no metered spend — and the fixture ships as product.
+
+One clarification, since the [Goof Catalog](Goof%20Catalog.md) entry was later corrected: Doug's actual Bingo goof has *chat fill the board*, so the real catalog entry needs chat and optionally an LLM. The contract fixture is a deliberately **reduced, static** variant — the board, the marking, the win lines, and nothing external. That reduction is the point rather than a compromise: a goof declaring `[]` capabilities is the strongest available evidence the platform assumes nothing about what a goof consumes, and it is what keeps the test runnable in CI with no credentials. It also exercises the half of the primitive set that has nothing to do with external services — durable collection state, grid controls, board rendering — which the free tier is built out of and which a spotlight-shaped platform would leave untested. Adding the chat-submission layer later upgrades the fixture into the full catalog goof without invalidating anything below.
 
 Alternatives lose on cost, not merit. *Only N people can watch this stream* is arguably a better stressor — it needs Twitch viewer-count stats, a capability `GoofContext` lacks, so it would force a second data source into the abstraction — but exercising it needs live Twitch and real viewers, so it can't be the continuous test. *Chess* would confound "the contract is wrong" with "chess is hard." *Chat vs Anyone* burns LLM tokens per run.
 
