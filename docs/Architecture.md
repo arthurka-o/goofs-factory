@@ -52,6 +52,14 @@ This also raises the stakes on the sandbox below: shared code running for many t
 
 Dry-mode falls out of this rather than being a separate mechanism: **simulated chat is just another provider.** It isn't a sandboxed environment — it's the same live goof runtime with the simulated source bound instead of a real one. A goof shouldn't need to know or care whether its chat/stats input is real, simulated, or from a different platform than last stream; that's the runtime's business, not something the goof's code branches on.
 
+### Which connection a message came from is not the same question
+
+A streamer broadcasting to two places at once makes "one chat versus the other" a goof worth building — and origin is the *content* of that bit, so hiding it would make the goof impossible rather than portable. So a message carries the identity of the connection that delivered it: an opaque id to group by, and a label to render.
+
+The distinction that keeps this from undoing the abstraction: a goof may learn **which** source a message came from, never **what kind** of thing that source is. It groups by an id it never spells out and displays the label the platform supplies, which makes the goof "whichever sources are connected, in competition" — working for two platforms, or two channels on one, with the streamer's connections as the only configuration. A goof that instead matches the id against a platform's name is unswappable in exactly the way this section exists to prevent, and silently does nothing the moment a streamer connects something else.
+
+Dry-mode stays undetectable under this: the simulated source reports the identity of whatever it stands in for, rather than announcing itself. Rehearsing a versus goof is then two simulated sources with two identities, which is also the only practical way to test one — nobody multi-streams to two live platforms to try a bit out.
+
 ### Chat input is filtered by the platform
 
 Every goof that consumes chat gets filtered input — not just the ones that speak it aloud. Filtering is a property of the chat primitive, applied on ingestion, so a goof cannot opt out and generated code cannot forget it.

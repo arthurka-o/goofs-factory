@@ -21,12 +21,12 @@ obvious from the code alone.
 | M4 TTS + audio-reactive animation | **Next.** Mostly verification plus metering; the plumbing already exists. |
 | M5–M9 | Not started. |
 
-Git: branch **`m2-contract`**, 21 commits ahead of **`master`** (the default branch is `master`,
+Git: branch **`m2-contract`**, 22 commits ahead of **`master`** (the default branch is `master`,
 not `main` — an earlier version of this line said otherwise) and not yet merged.
 `.obsidian/workspace.json` is deliberately left uncommitted — editor UI state.
 
-Gate as of the last commit: **11 packages typechecking, 55 tests passing, web build clean.**
-Measured with `--force` rather than off a cached Turbo run — the counts are runtime 27,
+Gate as of the last commit: **11 packages typechecking, 59 tests passing, web build clean.**
+Measured with `--force` rather than off a cached Turbo run — the counts are runtime 31,
 codegen 10, tts 10, platform-primitives 8, 0 failing.
 
 ## What exists now
@@ -306,16 +306,44 @@ look like one change and are not.
 
 **Chat, at the goof boundary: real.** `ChatMessage` is normalized and carries no vendor's
 vocabulary, `ChatSource` is implemented by both the simulated and the Twitch source, and
-`GoofContext.chat` is fed by the router, so nothing generated can tell — or branch on — which
-provider is bound. The contract harness greps for vendor vocabulary outside `packages/llm` and
-`packages/tts` and finds none. Adding a provider needs no goof change and no contract change.
+`GoofContext.chat` is fed by the router, so nothing generated can tell — or branch on — what
+*kind* of provider is bound. The contract harness greps for vendor vocabulary outside
+`packages/llm` and `packages/tts` and finds none. Adding a provider needs no goof change and no
+contract change.
 
-**Chat, at the selection layer: still two-valued and Twitch-shaped.** `ChatMode` is
-`"dry" | "live"`, the panel renders that as a two-button segment, and `connectLive` in
-`apps/runtime/src/index.ts` constructs a `TwitchChatSource` specifically. So "adding YouTube is a
-new `ChatSource` implementation and nothing else" is true of the *contract* and not yet true of
-the *plumbing*: it would also mean turning that binary into a provider identity, through
-`@goofs/types`, the platform action, and the panel.
+**A message now says which connection delivered it**, because a streamer live on two platforms
+makes "one chat versus the other" worth building and origin is the content of that bit.
+`ChatMessage.source` is `{ id, label }`: an opaque id to group by, a label to render. The split
+is the point — a goof that matches the id against `"twitch"` is unswappable in exactly the way
+the abstraction exists to prevent, while one that groups by whatever ids arrive is
+"whichever sources are connected, in competition" and works for any pair.
+
+Two things fall out of that and are easy to get backwards:
+
+- **The simulator wears the identity of what it replaces.** `SimulatedChatSource` takes an
+  identity; `index.ts` hands it `TWITCH_SOURCE`. A simulator that announced itself would hand
+  generated code a way to detect it is being rehearsed, which is the one thing dry-mode may not
+  do. `REHEARSAL_SOURCE` is only the fallback for standing in for nothing.
+- **Rehearsing a versus goof means two simulated sources**, not two live platforms. Nobody
+  multi-streams to two services to try a bit out, which is why the identity is a constructor
+  argument rather than a constant.
+
+The field landed now, ahead of any multi-source plumbing, for the same reason the capability
+declaration did: the goof-facing contract is the expensive thing to change once bundles are
+generated and stored, and this is the cheapest it will ever be.
+
+**Chat, at the selection layer: still one source at a time, and Twitch-shaped.** The router
+binds one active source; `ChatMode` is `"dry" | "live"`; the panel renders that as a two-button
+segment; `connectLive` in `apps/runtime/src/index.ts` constructs a `TwitchChatSource`
+specifically. So "adding YouTube is a new `ChatSource` implementation and nothing else" is true
+of the *contract* and not yet true of the *plumbing*, and a goof can carry a source identity
+today but can only ever receive one of them.
+
+Multi-source turns the router from a switch into a fan-in over N bound sources, replaces the
+mode binary with a set of connections each of which is real or simulated, and grows per-
+connection panel controls. Two smaller things to remember when it lands: the viewer pool is
+keyed by `userId`, which is only unique *within* a source, and the chat filter is per instance
+where it may want to be per connection, since platforms differ in what they require.
 
 Deliberately not generalized yet. A provider registry designed against exactly one real provider
 — which has itself never connected — would be guessing, and it is the same trap as the first

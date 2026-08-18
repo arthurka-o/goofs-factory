@@ -412,9 +412,9 @@ export const EDGES: MapEdge[] = [
   {
     from: "chat",
     to: "context",
-    transport: "onMessage fan-out",
-    payload: "ChatMessage — id, userId, userLogin, displayName, text, timestamp",
-    why: "The goof holds the router, not a concrete source, so dry and live are indistinguishable to it.",
+    transport: "onMessage fan-out, through the instance's content filter",
+    payload: "ChatMessage — id, userId, userLogin, displayName, text, timestamp, source",
+    why: "The goof holds the router, not a concrete source, so dry and live are indistinguishable to it — `source` says which connection delivered a message, never what kind of thing it is. The filter is wired in and passes everything through.",
   },
   {
     from: "twitch",

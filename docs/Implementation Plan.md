@@ -315,7 +315,15 @@ interface GoofContext<TState> {
   chat: {
     /** Platform-agnostic. Twitch is the first provider; YouTube, Kick and the
      *  simulated dry-mode source sit behind the same interface, and a goof can
-     *  never tell which is bound. `ChatMessage` carries no vendor's vocabulary.
+     *  never tell what *kind* of source is bound. `ChatMessage` carries no
+     *  vendor's vocabulary.
+     *
+     *  It does carry `source` — the identity of the connection that delivered
+     *  it, as an opaque id plus a display label — so a multi-streaming
+     *  streamer can run "one chat versus the other". Group by the id, render
+     *  the label, never match the id against a literal: a goof that names a
+     *  platform in its own source stops working on every other one, and
+     *  dry-mode reports the identity of whatever it stands in for.
      *
      *  Messages are **already filtered** when they reach a handler — content
      *  policy is applied by the platform on ingestion, per the streamer's
@@ -460,6 +468,8 @@ It's worth keeping because three later things need it: M7's debugging UX (showin
 ## Dry-mode
 
 Unchanged from v1, which got this right: a `ChatSource` interface with `TwitchChatSource` (real EventSub) and `SimulatedChatSource`, behind a `ChatSourceRouter` that is what's actually bound into the session. Mode switching calls `router.setActive(newSource)`, so a goof's handler registrations — made once at startup against the router — never move and the goof never restarts. Generated code cannot tell which source is live, per [Architecture](Architecture.md).
+
+**One source at a time is a limit, not the design.** The router binds exactly one active source, which is right for "Twitch or the simulator" and wrong for a streamer live on two platforms at once — and "one chat versus the other" is a goof worth having, which is why `ChatMessage` carries its origin from now on. Getting there means the router becomes a fan-in over N bound sources rather than a switch between two, `ChatMode`'s `"dry" | "live"` binary becomes a set of connections each of which is real or simulated, and the panel grows per-connection controls instead of one toggle. Two smaller consequences worth remembering when it lands: the viewer pool is keyed by `userId` alone, which is only unique *within* a source, and content policy is per instance where it may want to be per connection, since platforms differ in what they require. The contract half is done now because it is the half that would be expensive to retrofit through generated goofs; the plumbing waits for a second real provider.
 
 **This same router is the multi-platform seam**, which is worth stating because v1's framing of it as "real vs. simulated" undersells what it already is. Chat is a provider abstraction over Twitch, YouTube, Kick and whatever follows; `SimulatedChatSource` is simply one more provider rather than a special case. Adding YouTube is then a new `ChatSource` implementation and nothing else — no goof changes, no contract change, and dry-mode works for it on arrival for free. Two consequences for the near term: `ChatMessage` must stay free of Twitch's vocabulary (no `badges`, no raw IRC tags — a normalized shape only), and the filter below belongs on the router rather than inside any one provider, so every source is filtered by construction rather than each one remembering.
 
