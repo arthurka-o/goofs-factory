@@ -8,6 +8,7 @@ import {
 import { SDK_VERSION, type ChatSource } from "@goofs/goof-sdk";
 import type { SynthesisResult, TtsProvider } from "@goofs/tts";
 import type { ChatMode, InstanceSnapshot, RuntimeEvent } from "@goofs/types";
+import { FilteredChatSource, resolveChatFilter } from "../chatSource/filter";
 import { compileBundle, type CompiledBundle } from "./loader";
 import { GoofInstanceRuntime } from "./instance";
 
@@ -98,7 +99,10 @@ export class GoofManager {
       definition,
       version,
       compiled,
-      chat: this.deps.chat,
+      // Every instance reads chat through its own filter, so filtering is structural rather
+      // than something each goof — or each future chat provider — has to remember. It passes
+      // everything through today; see `chatSource/filter.ts`.
+      chat: new FilteredChatSource(this.deps.chat, resolveChatFilter(instanceId)),
       broadcast: this.deps.broadcast,
       ttsProvider: this.deps.ttsProvider,
       coalesceMs: this.deps.coalesceMs,

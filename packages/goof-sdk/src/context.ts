@@ -44,6 +44,16 @@ export type LogLevel = "info" | "warn" | "error";
  */
 export interface GoofContext<TState = unknown> {
   chat: {
+    /**
+     * Messages cross the platform's content filter before reaching a handler — applied on
+     * ingestion for every goof that reads chat, not only those that speak it aloud, so a
+     * goof cannot opt out and generated code cannot forget. A goof therefore never filters
+     * chat itself.
+     *
+     * That filter currently passes everything through: the seam is built, the policy is
+     * not. It is stated here anyway because this comment is part of what a goof is written
+     * against, and "filter your own input" is the wrong instruction to have ever given.
+     */
     onMessage(handler: (msg: ChatMessage) => void): Unsubscribe;
     send(text: string): Promise<void>;
   };
