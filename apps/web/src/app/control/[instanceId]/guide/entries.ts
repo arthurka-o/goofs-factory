@@ -1,0 +1,244 @@
+/**
+ * The guide layer's content.
+ *
+ * Every entry annotates one thing in the control panel: what a streamer gets from it, what
+ * the platform is actually doing underneath, and — the part that matters while the product is
+ * half-built — whether that path has genuinely run or only compiled.
+ *
+ * This is data, deliberately. The panel is generic by contract, so the guide must not require
+ * touching component code to explain a new surface, and nothing in here may name a *goof*:
+ * annotations describe the platform, not spotlight or bingo.
+ */
+
+/**
+ * `verified` is reserved for paths that have actually executed and been observed. `written`
+ * means it typechecks and has never run against the real thing, which is a different and much
+ * weaker claim — conflating the two is how the first build passed every milestone while being
+ * wrong.
+ */
+export type GuideStatus = "verified" | "partial" | "written" | "absent" | "redesign";
+
+export interface GuideEntry {
+  title: string;
+  status: GuideStatus;
+  /** Product-side: what the streamer gets. Written from their side of the screen. */
+  what: string;
+  /** Platform-side: the mechanism, and the reasoning that isn't obvious from the code. */
+  how: string;
+  /** Where to look. Line numbers are omitted on purpose — they rot. */
+  where?: string;
+  code?: string;
+}
+
+export const STATUS_LABEL: Record<GuideStatus, string> = {
+  verified: "Runs today",
+  partial: "Partly built",
+  written: "Never run for real",
+  absent: "Not built",
+  redesign: "Redesigned surface",
+};
+
+export const GUIDE: Record<string, GuideEntry> = {
+  tally: {
+    title: "Status bar",
+    status: "redesign",
+    what:
+      "Whether the goof is on your stream, and whether the chat driving it is real or rehearsed. Those are the two things to check before touching anything else.",
+    how:
+      "They are independent facts and the old panel conflated them — a small badge in the header, and the dry/live switch buried three sections below next to the inject form. But 'is this running' and 'is this reaching real viewers' are different questions, and getting the second one wrong means testing in front of an audience. Running is persisted rather than derived from process uptime, so a deploy mid-stream resumes instead of silently stopping everything.",
+    where: "goof_instances.running · ChatSourceRouter.mode()",
+    code: "// Lifecycle is a persisted property, not a fact about uptime.\nconst rows = db.select({ id: goofInstances.id })\n  .from(goofInstances)\n  .where(eq(goofInstances.running, true)).all();",
+  },
+
+  preview: {
+    title: "Overlay preview",
+    status: "redesign",
+    what:
+      "The real overlay, in an iframe, exactly as OBS renders it. Press a control and watch what your audience sees change.",
+    how:
+      "The old panel had no preview at all, so every action meant alt-tabbing into OBS to find out what happened. This is the same token-gated route OBS loads, not a reimplementation — which means if it looks right here it is right there. Note it stays blank while the goof is stopped, and that is not a bug in this component: the runtime only compiles a bundle on start, so the view chunk genuinely does not exist to serve yet.",
+    where: "app/overlay/[instanceId]/[token]/",
+    code: "// The chunk 404s unless the instance is running — the manager\n// compiles on start and viewChunkPath reads that map.\nviewChunkPath(bundleHash: string): string | null {\n  return this.compiled.get(bundleHash)?.viewChunkPath ?? null;\n}",
+  },
+
+  deck: {
+    title: "Action deck",
+    status: "redesign",
+    what:
+      "The goof's own actions as large targets with number keys. Press 1–9 without looking away from your game.",
+    how:
+      "Streamers operate this while playing, often through a Stream Deck. Small inline form buttons are the wrong shape for that. Hotkeys are assigned in declaration order and skip the board, which is directly manipulable and would need twenty-five of them. What has not changed is the part that matters: this still renders whatever the goof declared and still knows only the seven control kinds.",
+    where: "ActionDeck.tsx",
+    code: "// Presentation changed. The contract underneath did not:\n// the renderer knows kinds, and has never heard of a goof.\nswitch (control.kind) {\n  case \"button\": case \"image\": case \"grid\":\n  case \"toggle\": case \"select\": case \"number\": case \"text\":\n}",
+  },
+
+  controls: {
+    title: "Controls come from the goof",
+    status: "verified",
+    what:
+      "These buttons are published by the goof itself, which is why they are completely different for each one.",
+    how:
+      "This renderer knows the seven control kinds and nothing else. The first build's panel was JSX with one goof's buttons hardcoded into it — the same mistake as a closed action union, one layer up. A goof may re-declare its controls at any moment and the panel re-renders to whatever the current list is, because a fixed list could express neither 'one control per cell' nor 'the labels changed'.",
+    where: "ActionDeck.tsx · platform-primitives/src/controls.ts",
+    code: "declare(list: ControlDescriptor[]): void {\n  this.descriptors = list;\n  // ...seed defaults for newly declared valued controls\n  this.deps.onDeclare(list);\n}",
+  },
+
+  board: {
+    title: "A board is one control",
+    status: "verified",
+    what: "Twenty-five squares, but a single published control. Press one and it marks.",
+    how:
+      "This is the sharpest test in the system. A press dispatches `<gridId>:<cellId>` — an id matching no declared descriptor. The dispatch path deliberately does not require an id to have been declared; the goof takes delivery of the whole family with one prefix handler. Parameterized controls are the most likely place a 'generic' control system turns out not to be, so if you ever find yourself adding a lookup that rejects undeclared ids, that is the closed-union mistake coming back.",
+    where: "platform-primitives/src/controls.ts",
+    code: "const descriptor = this.descriptors.find(d => d.id === controlId);\n// undefined for \"board:7\" — intended\n\nfor (const [prefix, handlers] of this.prefixes) {\n  if (!controlId.startsWith(prefix)) continue;\n  for (const h of handlers) { h(controlId, value); handled = true; }\n}",
+  },
+
+  dispatch: {
+    title: "What a press actually does",
+    status: "verified",
+    what: "Presses reach the goof through the runtime, and a press that nothing is listening for tells you so.",
+    how:
+      "The browser never talks to the runtime directly for anything privileged — the internal token is attached server-side in the API route, which keeps the gate in one place. Dispatch returns whether anything was listening, so a press on a control the goof has since stopped handling surfaces as a no-op instead of vanishing silently.",
+    where: "app/api/instances/[id]/control/route.ts · httpServer.ts",
+    code: "const handled = runtime.dispatchControl(body.controlId, body.value ?? null);\nres.json({ ok: true, handled });",
+  },
+
+  fields: {
+    title: "Settings the goof declared",
+    status: "verified",
+    what: "Values this goof wants you to set. They stick around and come back next time it starts.",
+    how:
+      "Valued controls persist on the instance row, and that is also the per-instance config mechanism — it is how two streamers run the same library goof with different board sizes or viewer caps with no separate settings system. They commit on blur or Enter rather than per keystroke, because every dispatch is a round trip that persists a value and can wake a goof handler.",
+    where: "goof_instances.controlValues",
+    code: "controlValues: text(\"control_values\", { mode: \"json\" })\n  .$type<Record<string, ControlValue>>()\n  .notNull().default({}),",
+  },
+
+  startstop: {
+    title: "Start and stop",
+    status: "verified",
+    what: "Runs or halts the goof. Stopping keeps its state — a marked board stays marked.",
+    how:
+      "Stopping persists `running = false`, so boot will not resume it. Process shutdown does something different on purpose: it suspends, tearing down in memory while leaving the flag alone. Getting those two backwards means a deploy looks like the streamer stopping every goof, and the runtime comes back up with nothing running.",
+    where: "runtime/src/goof/instance.ts · manager.ts",
+    code: "async shutdown(): Promise<void> {\n  for (const runtime of this.runtimes.values()) {\n    await runtime.suspend();   // NOT stop()\n  }\n}",
+  },
+
+  reset: {
+    title: "Reset goof state",
+    status: "verified",
+    what: "Throws away everything this goof has accumulated and puts it back to its starting state. Your settings are kept.",
+    how:
+      "Platform-level, so no generated code has to remember to provide it and every goof gets it for free. Since nothing about a goof's state auto-clears, this is the only way back. It clones the declared initial state rather than assigning it — that constant is shared by every instance of the definition, so the moment generated code mutates it in place, two streamers would be writing into one object.",
+    where: "runtime/src/goof/instance.ts",
+    code: "this.durable.clearSnapshot();\nthis.data = structuredClone(this.deps.compiled.initialState);",
+  },
+
+  chatmode: {
+    title: "Rehearsal and live chat",
+    status: "partial",
+    what: "Test a goof against fake chat before pointing it at your real audience.",
+    how:
+      "Rehearsal is not a separate environment — it is the same live runtime with the chat data source swapped underneath, so a goof cannot tell the difference and nothing generated ever branches on it. The rehearsal path is verified end to end. The live path has never once connected to a real Twitch app, so treat it as unproven.",
+    where: "runtime/src/chatSource/router.ts · twitch.ts",
+    code: "const simulated = new SimulatedChatSource();\nconst router = new ChatSourceRouter(simulated, \"dry\");\n// live: twitch ??= new TwitchChatSource(db, streamerId);\n//       await twitch.connect();   <- never executed",
+  },
+
+  inject: {
+    title: "Send a fake message",
+    status: "verified",
+    what: "Chat as anyone you like. Join commands work, so you can fill a viewer pool and run the whole thing solo.",
+    how:
+      "This is the full rehearsal loop, and it is the one verified end to end: a join command fills the pool, a selection publishes state, a message from the selected viewer dispatches speech, the push lands over the socket, and the REST snapshot agrees with it.",
+    where: "runtime/src/chatSource/simulated.ts",
+    code: "case \"injectChatMessage\":\n  deps.simulated.inject(action.userLogin, action.text);\n  break;",
+  },
+
+  pool: {
+    title: "Viewer pool",
+    status: "verified",
+    what: "Everyone who opted in by typing the join command. It survives restarts.",
+    how:
+      "Persisted deliberately: losing this mid-stream would mean asking every viewer to type the command again, which nobody does twice. It comes back alongside state and controls on restart — verified against a genuinely killed process, not a mocked one.",
+    where: "goof_state_snapshots.pool",
+    code: "pool: text(\"pool\", { mode: \"json\" })\n  .$type<Record<string, Viewer[]>>()\n  .notNull().default({}),",
+  },
+
+  voices: {
+    title: "Voices",
+    status: "partial",
+    what:
+      "Goofs ask for a voice by role — a narrator, a villain. You decide which real voice each role gets.",
+    how:
+      "A goof naming a vendor's voice id would bake that vendor's vocabulary into generated code forever. Instead it names an alias and you bind it here, so switching speech providers rebinds one column instead of invalidating every goof that ever asked for a voice. An unbound alias falls back to the provider's default rather than failing — a config gap must not silence a live stream. The roles offered are observed from calls the goof actually made, not guessed. Binding works; no real voice has ever spoken.",
+    where: "goof_instances.voiceBindings · platform-primitives/src/context.ts",
+    code: "// Read live rather than captured, so rebinding takes effect on\n// the next line spoken without restarting mid-segment.\nconst resolveVoice = (alias) =>\n  alias === undefined ? undefined : deps.voiceBindings()[alias];",
+  },
+
+  obs: {
+    title: "OBS Browser Source",
+    status: "verified",
+    what: "Paste this into OBS and the goof appears on your stream.",
+    how:
+      "The token is per instance — not per streamer and not per definition. Revoking one goof's URL therefore does not invalidate every other one you have configured, and two streamers running the same library goof never share a URL. A wrong token 404s both the page and the view chunk.",
+    where: "goof_instances.overlayToken",
+    code: "overlayToken: text(\"overlay_token\").notNull(),",
+  },
+
+  speech: {
+    title: "Speech and the talking avatar",
+    status: "written",
+    what: "The platform speaks a goof's lines and animates whatever component is bound to that speaker.",
+    how:
+      "The goof never sees an audio URL and never sets a speaking flag — it asks for text to be spoken as a named speaker and everything after that is the platform's. The audio graph is confirmed correct in a browser: audio is fetched, the element reaches playing, the context is running, and the animation loop reads the analyser. But every sample comes back as digital silence, because the placeholder provider zeroes its sample data. So the avatar has never actually moved. That is honest behaviour from the placeholder, not a broken graph, and it is the first thing M4 fixes.",
+    where: "packages/tts/src/silent.ts · overlay-primitives/src/components.tsx",
+    code: "// Resolves when speech is dispatched to a channel, not when\n// playback ends. A fixed number of channels, dropping rather\n// than queueing without bound — late TTS is worse than none.",
+  },
+
+  events: {
+    title: "Runtime events",
+    status: "verified",
+    what: "Everything the runtime is pushing to this page, live.",
+    how:
+      "State pushes are throttled to roughly frame rate on a leading edge, so the first push after a press is instant and the rest collapse. An OBS Browser Source re-renders on the same machine encoding the video, so a goof publishing per chat message would surface as the streamer's dropped frames — and they would blame their encoder. Generated code will never think about this, so it cannot be the goof's job.",
+    where: "runtime/src/goof/instance.ts",
+    code: "private queueStateBroadcast(): void {\n  if (this.broadcastTimer) { this.queuedState = true; return; }\n  this.broadcastState();          // leading edge\n  this.broadcastTimer = setTimeout(/* ... */, 33);\n}",
+  },
+
+  log: {
+    title: "Log",
+    status: "verified",
+    what: "Anything the goof reports, plus warnings about it.",
+    how:
+      "Capability warnings land here. A goof declares what it reaches for, and using something undeclared warns once per instance without withholding it — once, because a goof calling an undeclared chat handler on every message would turn this panel into a denial of service against itself. Warn-only is deliberate for now: the point of this pass was landing the declaration, which is the expensive thing to change once bundles are generated and stored.",
+    where: "platform-primitives/src/context.ts",
+    code: "const useCapability = (name) => {\n  if (declared.has(name) || warned.has(name)) return;\n  warned.add(name);\n  deps.onLog(\"warn\", `Used capability \"${name}\" without declaring it`);\n};",
+  },
+
+  state: {
+    title: "Goof state",
+    status: "verified",
+    what: "Everything this goof is keeping track of, exactly as stored.",
+    how:
+      "The platform stores this blob and never parses it — it has no idea what any field means, and that is the point. Publishing does a shallow top-level merge, so a published array replaces the array rather than being index-merged into it. A deep merge would turn two boards into one that is neither the old nor the new, which is precisely the bug a collection-shaped goof exists to catch and a flat-scalar one could never surface.",
+    where: "goof_state_snapshots.data",
+    code: "// The platform's entire view of a goof's state.\ndata: text(\"data\", { mode: \"json\" }).$type<unknown>(),",
+  },
+
+  devtab: {
+    title: "Developer drawer",
+    status: "redesign",
+    what: "Raw events, the log, and stored state — kept, but out of the way.",
+    how:
+      "All three were in the streamer's face in the old panel; the log was even open by default. A JSON dump is developer output, not product UX. It stays reachable rather than removed, because until the generation pipeline exists this is the fastest way to see whether a goof is doing what it claims.",
+    where: "RailTabs.tsx",
+  },
+
+  setuptab: {
+    title: "Setup",
+    status: "redesign",
+    what: "The things you set once: the OBS link, voices, and any values the goof wants.",
+    how:
+      "Split from the deck because these are configured once and the deck is used constantly. Mixing them put a read-only URL field and a pair of raw text inputs directly in the path of every mid-stream action. Note what stayed on the platform side rather than becoming a goof control: voices are bound here because audio is the platform's end to end.",
+    where: "RailTabs.tsx",
+  },
+};

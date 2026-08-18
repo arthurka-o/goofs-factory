@@ -1,0 +1,399 @@
+"use client";
+
+import { useState, type ReactNode } from "react";
+import type { ControlDescriptor, ControlValue } from "@goofs/goof-sdk";
+import type { ChatMode, InstanceSnapshot, PlatformAction } from "@goofs/types";
+import { ActionDeck, settingControls } from "./ActionDeck";
+import { G } from "./guide/Guide";
+
+/**
+ * The side rail, split by *how often you touch it* rather than by which subsystem owns it.
+ *
+ * Rehearse is used constantly before going live, Setup is configured once, and the developer
+ * output is neither — it is diagnostics that happened to be the easiest thing to render. The
+ * previous panel stacked all three in one column with the raw state dump and the log open by
+ * default, which put a JSON blob in a streamer's face and buried the thing they actually came
+ * for.
+ */
+
+type Tab = "rehearse" | "setup" | "dev";
+
+interface LogLine {
+  level: string;
+  message: string;
+  at: string;
+}
+
+export function RailTabs(props: {
+  snapshot: InstanceSnapshot;
+  chatMode: ChatMode;
+  running: boolean;
+  controls: ControlDescriptor[];
+  values: Record<string, ControlValue>;
+  goofState: unknown;
+  logs: LogLine[];
+  overlayUrl: string;
+  onPlatform: (action: PlatformAction) => void;
+  onDispatch: (controlId: string, value: ControlValue) => void;
+  onUpload: (file: File) => Promise<string | null>;
+}) {
+  const [tab, setTab] = useState<Tab>("rehearse");
+
+  return (
+    <div className="rail">
+      <div className="rail-tabs" role="tablist">
+        <TabButton id="rehearse" tab={tab} setTab={setTab}>
+          Rehearse
+        </TabButton>
+        {/* The two tabs whose *existence* is the design decision get their pins here, on the
+            tab itself, rather than inside the pane — a pin you can only reach by first opening
+            the thing cannot explain why the thing is separate. */}
+        <G id="setuptab" as="span" className="tab-wrap">
+          <TabButton id="setup" tab={tab} setTab={setTab}>
+            Setup
+          </TabButton>
+        </G>
+        <G id="devtab" as="span" className="tab-wrap">
+          <TabButton id="dev" tab={tab} setTab={setTab}>
+            Developer
+          </TabButton>
+        </G>
+      </div>
+
+      <div className="rail-pane">
+        {tab === "rehearse" ? <RehearsePane {...props} /> : null}
+        {tab === "setup" ? <SetupPane {...props} /> : null}
+        {tab === "dev" ? <DevPane {...props} /> : null}
+      </div>
+    </div>
+  );
+}
+
+function TabButton({
+  id,
+  tab,
+  setTab,
+  children,
+}: {
+  id: Tab;
+  tab: Tab;
+  setTab: (t: Tab) => void;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      role="tab"
+      aria-selected={tab === id}
+      className={tab === id ? "rail-tab rail-tab-on" : "rail-tab"}
+      onClick={() => setTab(id)}
+    >
+      {children}
+    </button>
+  );
+}
+
+/* ------------------------------------------------------------------------------------- */
+
+function RehearsePane({
+  snapshot,
+  chatMode,
+  onPlatform,
+}: {
+  snapshot: InstanceSnapshot;
+  chatMode: ChatMode;
+  onPlatform: (action: PlatformAction) => void;
+}) {
+  const pools = Object.entries(snapshot.state.pool);
+
+  return (
+    <>
+      <G id="chatmode" as="section" className="rail-sec">
+        <h3>Chat source</h3>
+        <div className="seg">
+          <button
+            className={chatMode === "dry" ? "seg-on" : ""}
+            onClick={() => onPlatform({ type: "setChatMode", mode: "dry" })}
+          >
+            Rehearsal
+          </button>
+          <button
+            className={chatMode === "live" ? "seg-on" : ""}
+            onClick={() => onPlatform({ type: "setChatMode", mode: "live" })}
+          >
+            Live chat
+          </button>
+        </div>
+        <p className="muted">
+          {chatMode === "dry"
+            ? "Same runtime, fake chat. The goof cannot tell the difference."
+            : "Live Twitch has never been exercised against a real app. Treat it as unproven."}
+        </p>
+      </G>
+
+      <G id="inject" as="section" className="rail-sec">
+        <h3>Send a message</h3>
+        <InjectChat
+          onInject={(userLogin, text) =>
+            onPlatform({ type: "injectChatMessage", userLogin, text })
+          }
+        />
+      </G>
+
+      <G id="pool" as="section" className="rail-sec">
+        <h3>Viewer pool</h3>
+        {pools.length === 0 ? (
+          <p className="muted">This goof runs no viewer pool.</p>
+        ) : (
+          pools.map(([command, viewers]) => (
+            <div key={command} className="pool">
+              <div className="pool-head">
+                <code>{command}</code>
+                <span className="muted">{viewers.length} joined</span>
+              </div>
+              {viewers.length === 0 ? (
+                <p className="muted">
+                  Empty. Send <code>{command}</code> above to join.
+                </p>
+              ) : (
+                <div className="chips">
+                  {viewers.map((v) => (
+                    <span className="chip" key={v.userId}>
+                      {v.displayName}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          ))
+        )}
+      </G>
+    </>
+  );
+}
+
+function SetupPane({
+  snapshot,
+  overlayUrl,
+  controls,
+  values,
+  running,
+  onPlatform,
+  onDispatch,
+  onUpload,
+}: {
+  snapshot: InstanceSnapshot;
+  overlayUrl: string;
+  controls: ControlDescriptor[];
+  values: Record<string, ControlValue>;
+  running: boolean;
+  onPlatform: (action: PlatformAction) => void;
+  onDispatch: (controlId: string, value: ControlValue) => void;
+  onUpload: (file: File) => Promise<string | null>;
+}) {
+  // Only the valued kinds belong in setup — actions and boards live on the deck.
+  const settings = settingControls(controls);
+
+  return (
+    <>
+      <G id="obs" as="section" className="rail-sec">
+        <h3>OBS Browser Source</h3>
+        <input readOnly value={overlayUrl} onFocus={(e) => e.currentTarget.select()} />
+        <p className="muted">
+          Add as a Browser Source. Tick &ldquo;Control audio via OBS&rdquo; so speech plays
+          without a click.
+        </p>
+      </G>
+
+      {/* Split from Voices on purpose: "can this platform speak at all" and "which role gets
+          which voice" fail independently, and the first one currently does. */}
+      <G id="speech" as="section" className="rail-sec">
+        <h3>Speech</h3>
+        <p className="muted">
+          {snapshot.tts.configured
+            ? `Speech via ${snapshot.tts.provider}.`
+            : `No speech credentials configured — lines run silently (${snapshot.tts.provider}).`}
+        </p>
+      </G>
+
+      <G id="voices" as="section" className="rail-sec">
+        <h3>Voices</h3>
+        <VoiceBindings
+          bindings={snapshot.instance.voiceBindings}
+          requested={snapshot.requestedVoices}
+          onSave={(bindings) => onPlatform({ type: "setVoiceBindings", bindings })}
+        />
+      </G>
+
+      {settings.length > 0 ? (
+        <section className="rail-sec">
+          <h3>Goof settings</h3>
+          <ActionDeck
+            controls={settings}
+            values={values}
+            disabled={!running}
+            onDispatch={onDispatch}
+            onUpload={onUpload}
+          />
+        </section>
+      ) : null}
+
+      <G id="reset" as="section" className="rail-sec">
+        <h3>Danger zone</h3>
+        <button className="danger wide" onClick={() => onPlatform({ type: "resetState" })}>
+          Reset goof state
+        </button>
+        <p className="muted">
+          Clears everything this goof has accumulated. Your settings are kept.
+        </p>
+      </G>
+    </>
+  );
+}
+
+function DevPane({
+  snapshot,
+  goofState,
+  logs,
+}: {
+  snapshot: InstanceSnapshot;
+  goofState: unknown;
+  logs: LogLine[];
+}) {
+  return (
+    <>
+      {/* The version is the throttle made visible: hold a control down and it climbs in steps,
+          not per event. */}
+      <G id="events" as="section" className="rail-sec">
+        <h3>Live updates</h3>
+        <p className="muted">
+          State version <strong>{snapshot.state.version}</strong> · pushed over the socket,
+          coalesced to about frame rate.
+        </p>
+      </G>
+
+      <G id="log" as="section" className="rail-sec">
+        <h3>Log</h3>
+        {logs.length === 0 ? (
+          <p className="muted">Nothing logged yet.</p>
+        ) : (
+          <ul className="logs">
+            {logs.map((line, i) => (
+              <li key={`${line.at}-${i}`} className={line.level}>
+                {line.message}
+              </li>
+            ))}
+          </ul>
+        )}
+      </G>
+
+      <G id="state" as="section" className="rail-sec">
+        <h3>Goof state · opaque to the platform</h3>
+        <pre>{JSON.stringify(goofState, null, 2)}</pre>
+      </G>
+    </>
+  );
+}
+
+/* ------------------------------------------------------------------------------------- */
+
+/**
+ * Alias -> provider voice id. Aliases a goof has actually asked for are offered as one-click
+ * additions, because otherwise a streamer has no way to discover what a generated goof decided
+ * to call its voices.
+ */
+function VoiceBindings({
+  bindings,
+  requested,
+  onSave,
+}: {
+  bindings: Record<string, string>;
+  requested: string[];
+  onSave: (bindings: Record<string, string>) => void;
+}) {
+  const [rows, setRows] = useState<Array<[string, string]>>(Object.entries(bindings));
+
+  const unbound = requested.filter((alias) => !rows.some(([name]) => name === alias));
+
+  const commit = (next: Array<[string, string]>) => {
+    setRows(next);
+    onSave(Object.fromEntries(next.filter(([alias]) => alias.trim() !== "")));
+  };
+
+  return (
+    <>
+      {rows.map(([alias, voiceId], index) => (
+        <div className="voice-row" key={index}>
+          <input
+            value={alias}
+            placeholder="role, e.g. narrator"
+            onChange={(e) =>
+              setRows(rows.map((r, i) => (i === index ? [e.target.value, r[1]] : r)))
+            }
+            onBlur={() => commit(rows)}
+          />
+          <input
+            value={voiceId}
+            placeholder="provider voice id"
+            onChange={(e) =>
+              setRows(rows.map((r, i) => (i === index ? [r[0], e.target.value] : r)))
+            }
+            onBlur={() => commit(rows)}
+          />
+          <button
+            className="danger"
+            aria-label={`Remove ${alias || "binding"}`}
+            onClick={() => commit(rows.filter((_, i) => i !== index))}
+          >
+            ×
+          </button>
+        </div>
+      ))}
+
+      <div className="row">
+        <button onClick={() => setRows([...rows, ["", ""]])}>Add voice</button>
+        {unbound.map((alias) => (
+          <button key={alias} onClick={() => setRows([...rows, [alias, ""]])}>
+            + {alias}
+          </button>
+        ))}
+      </div>
+
+      {rows.length === 0 && unbound.length === 0 ? (
+        <p className="muted">
+          No roles requested yet. They appear here once the goof actually asks to speak.
+        </p>
+      ) : null}
+    </>
+  );
+}
+
+function InjectChat({ onInject }: { onInject: (userLogin: string, text: string) => void }) {
+  const [user, setUser] = useState("pixel_pat");
+  const [text, setText] = useState("");
+
+  return (
+    <form
+      className="inject"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!text.trim()) return;
+        onInject(user.trim() || "tester", text);
+        setText("");
+      }}
+    >
+      <input
+        value={user}
+        onChange={(e) => setUser(e.target.value)}
+        placeholder="username"
+        aria-label="Username"
+      />
+      <input
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        placeholder="message, or a join command"
+        aria-label="Message"
+      />
+      <button type="submit">Send</button>
+    </form>
+  );
+}
