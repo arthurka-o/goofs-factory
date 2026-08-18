@@ -11,6 +11,7 @@ function message(text: string): ChatMessage {
     displayName: "Pixel Pat",
     text,
     timestamp: new Date().toISOString(),
+    source: { id: "test-source", label: "Test" },
   };
 }
 

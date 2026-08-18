@@ -1,10 +1,24 @@
 import { RefreshingAuthProvider } from "@twurple/auth";
 import { ApiClient } from "@twurple/api";
 import { EventSubWsListener } from "@twurple/eventsub-ws";
-import type { ChatMessage, ChatSource, Unsubscribe } from "@goofs/goof-sdk";
+import type {
+  ChatMessage,
+  ChatSource,
+  ChatSourceIdentity,
+  Unsubscribe,
+} from "@goofs/goof-sdk";
 import { decryptToken, encryptToken, streamers, type Db } from "@goofs/db";
 import { eq } from "drizzle-orm";
 import { env } from "../env";
+
+/**
+ * This provider's identity, stamped on every message it delivers.
+ *
+ * The one place the string "twitch" is allowed to be a *value* a goof can see. It is data, not
+ * vocabulary in the contract: a goof groups by it and renders the label, and the moment it
+ * matches it against a literal it stops working on every other platform.
+ */
+export const TWITCH_SOURCE: ChatSourceIdentity = { id: "twitch", label: "Twitch" };
 
 /**
  * Real Twitch chat via Twurple's EventSub WebSocket (Implementation Plan: "IRC/tmi.js is
@@ -77,6 +91,7 @@ export class TwitchChatSource implements ChatSource {
           displayName: event.chatterDisplayName,
           text: event.messageText,
           timestamp: new Date().toISOString(),
+          source: TWITCH_SOURCE,
         };
         for (const handler of this.handlers) handler(msg);
       }

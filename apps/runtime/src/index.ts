@@ -4,7 +4,7 @@ import { env } from "./env";
 import { db } from "./db";
 import { ChatSourceRouter } from "./chatSource/router";
 import { SimulatedChatSource } from "./chatSource/simulated";
-import { TwitchChatSource } from "./chatSource/twitch";
+import { TWITCH_SOURCE, TwitchChatSource } from "./chatSource/twitch";
 import { GoofManager } from "./goof/manager";
 import { seedContractGoofs } from "./goof/seed";
 import { createHttpServer } from "./httpServer";
@@ -14,7 +14,11 @@ async function main(): Promise<void> {
   // Dry-mode is the default, and it is not a separate environment: it is the same live goof
   // runtime with the chat data source swapped. A goof cannot tell the difference, which is
   // the whole point — nothing generated ever branches on it.
-  const simulated = new SimulatedChatSource();
+  // The simulator wears the identity of the source it replaces, so a goof reading
+  // `msg.source` in rehearsal sees exactly what it will see live. Announcing itself as a
+  // simulator would hand generated code a way to detect that it is being rehearsed, which is
+  // the one thing dry-mode may not do.
+  const simulated = new SimulatedChatSource(TWITCH_SOURCE);
   const router = new ChatSourceRouter(simulated, "dry");
   let twitch: TwitchChatSource | null = null;
 
