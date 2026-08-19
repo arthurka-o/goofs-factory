@@ -56,6 +56,15 @@ export class OverlayAudio implements AudioBridge {
     // Required for the analyser to see samples from another origin rather than zeros.
     element.crossOrigin = "anonymous";
     element.src = audioUrl;
+    // Detached media elements are collectable while their `play()` is still pending, and Chrome
+    // rejects that promise with "the media was removed from the document" — which the catch
+    // below then mistakes for a refused autoplay and drops the line. Silent, and invisible for
+    // as long as the only TTS provider was itself silent. Keeping the element in the document
+    // is what makes playback survive; it is hidden because the overlay is a video source and
+    // must never show a transport control.
+    element.hidden = true;
+    element.style.display = "none";
+    document.body.appendChild(element);
 
     const source = context.createMediaElementSource(element);
     const analyser = context.createAnalyser();
@@ -150,6 +159,7 @@ class Channel {
     this.stopped = true;
     cancelAnimationFrame(this.raf);
     this.element.pause();
+    this.element.remove();
     // Snap back rather than letting the decay trail off after the audio is already gone.
     this.emit({ amplitude: 0, speaking: false });
     this.onDone();
