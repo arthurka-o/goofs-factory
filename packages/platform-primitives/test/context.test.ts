@@ -130,3 +130,69 @@ test("an absent declaration warns about nothing", async () => {
   assert.deepEqual(goof.undeclared(), []);
   goof.dispose();
 });
+
+/**
+ * `controls.set` is the goof writing a valued control's value. It exists because a control can
+ * *edit* something the goof also changes by other means — bingo's board is editable as text and
+ * shuffleable — and without it the field keeps showing what was last typed while the goof's own
+ * state has moved on.
+ */
+test("a goof can write a valued control's value, and it persists like a press", () => {
+  const changes: Record<string, unknown>[] = [];
+  const handle = createGoofContext<Record<string, unknown>>({
+    chat,
+    initialState: {},
+    controlValues: {},
+    restoredPool: {},
+    ttsProvider,
+    voiceBindings: () => ({}),
+    onStateChange: () => {},
+    onControlsChange: () => {},
+    onControlValuesChange: (values) => changes.push(values),
+    onPoolChange: () => {},
+    onSpeech: () => {},
+    onLog: () => {},
+  });
+
+  handle.context.controls.declare([{ id: "notes", kind: "text", label: "Notes" }]);
+  handle.context.controls.set("notes", "written by the goof");
+
+  assert.equal(handle.context.controls.value("notes"), "written by the goof");
+  assert.deepEqual(changes.at(-1), { notes: "written by the goof" });
+  assert.deepEqual(handle.currentControlValues(), { notes: "written by the goof" });
+
+  handle.dispose();
+});
+
+test("setting a control does not invoke its handler", () => {
+  const handle = createGoofContext<Record<string, unknown>>({
+    chat,
+    initialState: {},
+    controlValues: {},
+    restoredPool: {},
+    ttsProvider,
+    voiceBindings: () => ({}),
+    onStateChange: () => {},
+    onControlsChange: () => {},
+    onControlValuesChange: () => {},
+    onPoolChange: () => {},
+    onSpeech: () => {},
+    onLog: () => {},
+  });
+
+  // A handler that normalizes its own control is the ordinary shape — bingo's textarea does
+  // exactly this — so dispatching on `set` would recurse forever.
+  let calls = 0;
+  handle.context.controls.declare([{ id: "notes", kind: "text", label: "Notes" }]);
+  handle.context.controls.on("notes", () => {
+    calls++;
+    handle.context.controls.set("notes", "normalized");
+  });
+
+  handle.dispatchControl("notes", "raw");
+
+  assert.equal(calls, 1);
+  assert.equal(handle.context.controls.value("notes"), "normalized");
+
+  handle.dispose();
+});

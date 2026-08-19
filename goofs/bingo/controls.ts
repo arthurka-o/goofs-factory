@@ -1,4 +1,4 @@
-import type { ControlDescriptor, ControlValue } from "@goofs/goof-sdk";
+import type { ControlDescriptor } from "@goofs/goof-sdk";
 import { initialState, type State } from "./state";
 
 export const BOARD_ID = "board";
@@ -6,50 +6,45 @@ export const BOARD_ID = "board";
 export const CELL_PREFIX = `${BOARD_ID}:`;
 
 /**
- * Editing squares is *operating* the board, not configuring the instance — so these are
- * declared as a group, which is what puts them on the desk beside the board instead of in the
- * rail with the OBS URL. Without it the panel places by kind and a text field reads as config.
+ * Editing the board is *operating* it, not configuring the instance — so these are declared as
+ * a group, which is what puts them on the desk beside the board instead of in the rail with the
+ * OBS URL. Without it the panel places by kind and a text field reads as config.
  */
 export const EDITOR_GROUP = "Edit squares";
 
-export const SQUARE_PICK_ID = "editSquare";
-export const SQUARE_TEXT_ID = "squareText";
+export const CELLS_TEXT_ID = "cellsText";
+export const SIZE_ID = "size";
 
-/**
- * Which square the streamer is editing, from the picker's persisted value.
- *
- * Returns null rather than guessing when the value is missing or out of range — the board can
- * shrink under a stored value, and renaming whatever happens to be at index 0 instead would be
- * a quiet way to ruin a board.
- */
-export function pickedSquare(state: State, value: ControlValue | undefined): number | null {
-  const index = typeof value === "string" ? Number(value) : Number.NaN;
-  if (!Number.isInteger(index)) return null;
-  if (index < 0 || index >= state.cells.length) return null;
-  return index;
+export const MIN_SIZE = 3;
+export const MAX_SIZE = 8;
+
+/** The board as text, one square per line — the whole board editable in one place. */
+export function cellsToText(cells: string[]): string {
+  return cells.join("\n");
 }
 
 /**
- * The board is a control, not 25 loose buttons — and it is rebuilt from state and
- * re-declared every time a square is marked or renamed, so the panel shows what is actually
- * on the board.
+ * Text back to squares, normalized to exactly `count` of them.
+ *
+ * Lines are taken as written, including blanks: an empty square is a legitimate thing to want
+ * on a board being filled in live. Too few lines pad, too many truncate, so the board and the
+ * size control can never disagree about how many squares exist.
+ */
+export function textToCells(text: string, count: number, fallback: string[]): string[] {
+  const lines = text.split("\n").map((line) => line.trim());
+  return Array.from({ length: count }, (_, i) => lines[i] ?? fallback[i % fallback.length] ?? "");
+}
+
+/**
+ * The board is a control, not 25 loose buttons — and it is rebuilt from state and re-declared
+ * every time a square is marked, renamed or the board resized, so the panel shows what is
+ * actually on the board.
  *
  * This is why controls are published rather than statically declared. A fixed list could
- * express neither "one control per cell" nor "the labels changed"; a goof has to be able to
- * invent controls for whatever the streamer described.
- *
- * Editing a square's text is a picker plus a text field rather than click-the-square-then-type.
- * A grid press already means "mark", and a cell's presentational `state` is the only thing that
- * could show which square was selected — the panel styles `"marked"` and nothing else, so a
- * selection would be invisible. The picker also survives a reload for free, because a valued
- * control's value is persisted on the instance.
+ * express neither "one control per cell" nor "the labels changed" nor "there are 64 of them
+ * now"; a goof has to be able to invent controls for whatever the streamer described.
  */
-export function buildControls(
-  state: State,
-  picked: ControlValue | undefined = undefined
-): ControlDescriptor[] {
-  const index = pickedSquare(state, picked);
-
+export function buildControls(state: State): ControlDescriptor[] {
   return [
     {
       id: BOARD_ID,
@@ -66,22 +61,23 @@ export function buildControls(
     { id: "shuffle", kind: "button", label: "Shuffle squares" },
     { id: "clearBoard", kind: "button", label: "Clear marks", variant: "danger" },
     {
-      id: SQUARE_PICK_ID,
-      kind: "select",
-      label: "Square to edit",
+      id: SIZE_ID,
+      kind: "number",
+      label: `Board size (${MIN_SIZE}–${MAX_SIZE} per side)`,
       group: EDITOR_GROUP,
-      // Numbered from 1 because the panel shows a board, not an array.
-      options: state.cells.map((label, i) => ({ value: String(i), label: `${i + 1} · ${label}` })),
-      defaultValue: "0",
+      min: MIN_SIZE,
+      max: MAX_SIZE,
+      step: 1,
+      defaultValue: initialState.size,
     },
     {
-      id: SQUARE_TEXT_ID,
+      id: CELLS_TEXT_ID,
       kind: "text",
-      label: "Square text",
+      label: "Squares, one per line",
       group: EDITOR_GROUP,
-      // The goof cannot write a control's value — only the streamer's input sets it — so the
-      // current text is shown as a placeholder rather than pre-filled.
-      placeholder: index === null ? "Pick a square first" : state.cells[index],
+      multiline: true,
+      placeholder: "One square per line",
+      defaultValue: cellsToText(initialState.cells),
     },
     {
       id: "restoreSquares",

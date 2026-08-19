@@ -77,6 +77,18 @@ export class ControlRegistry {
     return this.values[id];
   }
 
+  /**
+   * The goof writing a valued control's value.
+   *
+   * Same persistence path as a press, no handler dispatch: a handler that wrote back to its
+   * own control would recurse, and there is nothing to react to — the goof already knows.
+   */
+  set(id: string, value: ControlValue): void {
+    if (this.values[id] === value) return;
+    this.values[id] = value;
+    this.deps.onValueChange({ ...this.values });
+  }
+
   currentDescriptors(): ControlDescriptor[] {
     return this.descriptors;
   }
