@@ -8,4 +8,6 @@ apps/runtime/generated/
 apps/runtime/.codegen-tmp/
 .env
 *.log
+.obsidian/
+.trash/
 apps/runtime/.goof-cache/

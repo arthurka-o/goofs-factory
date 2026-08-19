@@ -21,9 +21,8 @@ obvious from the code alone.
 | M4 TTS + audio-reactive animation | **In progress.** Real speech (Azure) and one speaker animating are both verified in a browser. Left: two simultaneous speakers, and the metering hooks. |
 | M5–M9 | Not started. |
 
-Git: branch **`m2-contract`**, 28 commits ahead of **`master`** (the default branch is `master`,
+Git: branch **`m2-contract`**, 33 commits ahead of **`master`** (the default branch is `master`,
 not `main` — an earlier version of this line said otherwise) and not yet merged.
-`.obsidian/workspace.json` is deliberately left uncommitted — editor UI state.
 
 Gate as of the last commit: **11 packages typechecking, 68 tests passing, web build clean.**
 Measured with `--force` rather than off a cached Turbo run — the counts are runtime 35,
