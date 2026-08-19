@@ -3,6 +3,7 @@ import { afterEach, describe, test } from "node:test";
 import {
   createAzureProvider,
   createElevenLabsProvider,
+  createFixtureProvider,
   createSilentProvider,
   readTtsProviderName,
   resolveTtsProvider,
@@ -94,6 +95,36 @@ describe("the silent provider", () => {
     assert.equal(header.slice(8, 12), "WAVE");
     // Length tracks the text, so timing-dependent behaviour matches the real thing.
     assert.ok(audio.length > 44, "must carry sample data, not just a header");
+  });
+});
+
+describe("the fixture provider", () => {
+  test("returns audible speech with no credentials configured", async () => {
+    const provider = createFixtureProvider();
+    assert.equal(provider.audible, true);
+
+    const { audio, contentType } = await provider.synthesize({ text: "hello chat" });
+    assert.equal(contentType, "audio/mpeg");
+    // An MP3 frame sync, or an ID3 tag ahead of one. Guards against the fixture being
+    // replaced by something the browser cannot decode, which would fail silently in OBS.
+    const head = Buffer.from(audio.subarray(0, 3));
+    const isMp3 = (head[0] === 0xff && (head[1] & 0xe0) === 0xe0) || head.toString("ascii") === "ID3";
+    assert.ok(isMp3, "fixture must be decodable MP3");
+    assert.ok(audio.length > 10_000, "must be real speech, not a stub");
+  });
+
+  test("is selectable by name, since nothing infers it from credentials", () => {
+    process.env.TTS_PROVIDER = "fixture";
+    assert.equal(readTtsProviderName(), "fixture");
+    assert.equal(resolveTtsProvider().name, "fixture");
+    assert.equal(isTtsRequested(), true);
+  });
+
+  test("ignores the text, which is the whole reason it is not a simulator", async () => {
+    const provider = createFixtureProvider();
+    const short = await provider.synthesize({ text: "hi" });
+    const long = await provider.synthesize({ text: "hi".repeat(500) });
+    assert.equal(short.audio.length, long.audio.length);
   });
 });
 

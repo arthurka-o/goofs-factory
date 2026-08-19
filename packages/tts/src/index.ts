@@ -1,11 +1,13 @@
 import { createAzureProvider } from "./azure";
 import { createElevenLabsProvider } from "./elevenlabs";
+import { createFixtureProvider } from "./fixture";
 import { createSilentProvider } from "./silent";
 import { TtsNotConfiguredError, type TtsProvider } from "./types";
 
 export * from "./types";
 export { createElevenLabsProvider } from "./elevenlabs";
 export { createAzureProvider } from "./azure";
+export { createFixtureProvider } from "./fixture";
 export { createSilentProvider } from "./silent";
 
 /**
@@ -16,11 +18,12 @@ export { createSilentProvider } from "./silent";
  * capability rather than a nicety — and the alternative is discovering the vendor's
  * vocabulary has leaked through the whole system at the moment you most want to leave.
  */
-export type TtsProviderName = "elevenlabs" | "azure" | "silent";
+export type TtsProviderName = "elevenlabs" | "azure" | "fixture" | "silent";
 
 const FACTORIES: Record<TtsProviderName, () => TtsProvider> = {
   elevenlabs: createElevenLabsProvider,
   azure: createAzureProvider,
+  fixture: createFixtureProvider,
   silent: createSilentProvider,
 };
 

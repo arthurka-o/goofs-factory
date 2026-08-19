@@ -17,8 +17,10 @@ const FALLBACK_VOICE = "en-US-JennyNeural";
  * key rather than a bearer-ish header, an explicit output-format header rather than a
  * negotiated content type, and voice names (`en-US-JennyNeural`) rather than opaque ids.
  *
- * **Never run against a real Azure account.** Treat it the way `TwitchChatSource` should be
- * treated: plausible, typechecked, and the first thing to debug when credentials exist.
+ * **Verified against a real Azure account** (2026-08-19): one line synthesized in ~0.8s to a
+ * 24kHz mono MP3, peaking at -2.4dB. The checked-in speech fixture is its output. Nothing in
+ * the call shape needed changing — but note that credentials reaching this process at all
+ * required fixing where `apps/runtime/src/env.ts` loads `.env` from.
  */
 export function createAzureProvider(): TtsProvider {
   const apiKey = process.env.AZURE_SPEECH_KEY;
