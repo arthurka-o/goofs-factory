@@ -1,9 +1,43 @@
-import "dotenv/config";
+import { config as loadDotenv } from "dotenv";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const RUNTIME_PKG_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const REPO_ROOT = resolve(RUNTIME_PKG_DIR, "..", "..");
+
+// The `.env` lives at the repo root and is shared with `apps/web` and `docker compose`, but
+// dotenv reads `process.cwd()` and turbo runs each task from its own package directory — so
+// the bare `dotenv/config` import this replaced silently found nothing under `pnpm dev`, and
+// every local run quietly used the fallbacks below. That is why real credentials appeared not
+// to work: `TTS_PROVIDER=azure` in the root file never reached this process, and TTS resolved
+// to silence. Anchor the path to the repo instead of the working directory.
+loadDotenv({ path: resolve(REPO_ROOT, ".env"), quiet: true });
+
+/**
+ * Anchors a configured relative path to the repo root rather than to `process.cwd()`.
+ *
+ * The root `.env` says `DATABASE_PATH=./data/goofs.db`, which is only meaningful from the repo
+ * root — and both processes run from their own package directory. Without this, the runtime
+ * opens `apps/runtime/data/goofs.db` while the web app opens `data/goofs.db`, and the two
+ * halves of one system quietly stop sharing a database: the runtime seeds instances the web
+ * app cannot see, so every overlay and panel route 404s on an instance that demonstrably
+ * exists. `docker compose` never hit this because each container's WORKDIR is its own app.
+ */
+function fromRepoRoot(path: string): string {
+  return resolve(REPO_ROOT, path);
+}
+
+/**
+ * Normalized in place, rather than exported, because two independent readers derive it: this
+ * process's `/tts/:file` route and `@goofs/platform-primitives`, which owns audio storage and
+ * reads the variable itself. Rewriting it once here is what keeps them agreeing — the root
+ * `.env` sets `./data/tts`, and a relative path reaches `res.sendFile` as a 500 ("path must be
+ * absolute") rather than as a wrong-but-working directory, so the failure lands on the streamer
+ * as audio that never arrives.
+ */
+if (process.env.TTS_AUDIO_DIR) {
+  process.env.TTS_AUDIO_DIR = fromRepoRoot(process.env.TTS_AUDIO_DIR);
+}
 
 function required(name: string, fallback?: string): string {
   const value = process.env[name] ?? fallback;
@@ -14,7 +48,7 @@ function required(name: string, fallback?: string): string {
 }
 
 export const env = {
-  databasePath: required("DATABASE_PATH", "../../data/goofs.db"),
+  databasePath: fromRepoRoot(required("DATABASE_PATH", "data/goofs.db")),
   internalApiToken: required("INTERNAL_API_TOKEN", "dev-internal-token"),
   httpPort: Number(process.env.RUNTIME_HTTP_PORT ?? 4001),
   publicUrl: required("RUNTIME_PUBLIC_URL", "http://localhost:4001"),
