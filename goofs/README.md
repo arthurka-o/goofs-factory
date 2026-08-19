@@ -30,7 +30,10 @@ Reaching for something undeclared logs a warning, once per instance, into the pa
 section. It does not withhold the capability and does not throw.
 
 The board is editable from the panel: a `number` sets the size (3×3 to 8×8) and a textarea
-holds the squares, one per line. Worth knowing as evidence rather than as a feature — a new
+holds the squares, one per line. It ships **empty**, deliberately — stock squares would be us
+writing the streamer's board for them, and on a bingo board the squares are the entire joke.
+What the platform owes them is not content but memory: squares are instance state, so whatever
+they write survives a reload, a restart, and the gap between two streams. Worth knowing as evidence rather than as a feature — a new
 streamer-facing capability that needed no platform change, because a goof inventing controls for
 whatever it needs is what the published-control contract is for.
 

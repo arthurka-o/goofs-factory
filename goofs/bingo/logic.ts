@@ -9,7 +9,7 @@ import {
   SIZE_ID,
   textToCells,
 } from "./controls";
-import { DEFAULT_CELLS, type State } from "./state";
+import { EMPTY_CELL, type State } from "./state";
 
 /**
  * Uses **no capabilities at all** — no chat, no viewer pool, no TTS, no LLM. That is the
@@ -60,7 +60,7 @@ export default function start(goof: GoofContext<State>) {
     if (typeof value !== "string") return;
 
     const state = goof.state.get();
-    const cells = textToCells(value, state.cells.length, DEFAULT_CELLS);
+    const cells = textToCells(value, state.cells.length);
 
     void goof.state.publish({ cells });
     republish({ ...state, cells });
@@ -78,9 +78,9 @@ export default function start(goof: GoofContext<State>) {
     const state = goof.state.get();
     if (size === state.size) return;
 
-    // Existing squares keep their text; new ones come from the defaults, cycling for boards
-    // bigger than the default list rather than leaving a wall of blanks to fill in by hand.
-    const cells = textToCells(cellsToText(state.cells), size * size, DEFAULT_CELLS);
+    // Existing squares keep their text; growing the board adds empties for the streamer to
+    // fill, and shrinking it drops the tail.
+    const cells = textToCells(cellsToText(state.cells), size * size);
     const next: State = { ...state, size, cells, marked: [], lines: [] };
 
     void goof.state.publish({ size, cells, marked: [], lines: [] });
@@ -97,9 +97,9 @@ export default function start(goof: GoofContext<State>) {
     republish(next);
   });
 
-  goof.controls.on("restoreSquares", () => {
+  goof.controls.on("clearSquares", () => {
     const state = goof.state.get();
-    const cells = textToCells(cellsToText(DEFAULT_CELLS), state.cells.length, DEFAULT_CELLS);
+    const cells = state.cells.map(() => EMPTY_CELL);
     const next: State = { ...state, cells, marked: [], lines: [] };
     void goof.state.publish({ cells, marked: [], lines: [] });
     republish(next);

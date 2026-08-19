@@ -10,6 +10,7 @@ import {
   type Db,
 } from "@goofs/db";
 import { SDK_VERSION, type GoofBundleFiles } from "@goofs/goof-sdk";
+import { asDescriptors, pruneControlValues } from "./controlValues";
 import { compileBundle } from "./loader";
 
 /**
@@ -31,7 +32,7 @@ export const CONTRACT_GOOFS = [
     definitionId: "def-bingo",
     name: "Bingo Board",
     description:
-      "A 5x5 board of things that might happen on stream. The streamer marks squares from the control panel as they happen.",
+      "A bingo board the streamer writes themselves, then marks from the control panel as the squares happen. Sized 3x3 to 8x8.",
     kind: "static" as const,
   },
 ];
@@ -187,8 +188,33 @@ export async function seedContractGoofs(options: SeedOptions): Promise<SeededGoo
       console.log(
         `[seed] repinning ${instanceId} from version ${existing.pinnedVersion} to ${version}`
       );
+
+      // A control the old code declared and the new code doesn't is gone, so its stored value
+      // is too. Version change is the only point this can be decided — see `pruneControlValues`
+      // for why "whatever the goof last declared" is the wrong test.
+      const [previousVersion] = db
+        .select({ controlsManifest: goofDefinitionVersions.controlsManifest })
+        .from(goofDefinitionVersions)
+        .where(
+          and(
+            eq(goofDefinitionVersions.definitionId, fixture.definitionId),
+            eq(goofDefinitionVersions.version, existing.pinnedVersion)
+          )
+        )
+        .limit(1)
+        .all();
+
+      const { values, dropped } = pruneControlValues(
+        existing.controlValues,
+        asDescriptors(previousVersion?.controlsManifest),
+        asDescriptors(compiled.controlsManifest)
+      );
+      if (dropped.length > 0) {
+        console.log(`[seed] dropping values for removed controls: ${dropped.join(", ")}`);
+      }
+
       db.update(goofInstances)
-        .set({ pinnedVersion: version })
+        .set({ pinnedVersion: version, controlValues: values })
         .where(eq(goofInstances.id, instanceId))
         .run();
     }

@@ -1,5 +1,5 @@
 import type { ControlDescriptor } from "@goofs/goof-sdk";
-import { initialState, type State } from "./state";
+import { EMPTY_CELL, initialState, type State } from "./state";
 
 export const BOARD_ID = "board";
 /** A grid press arrives as `<gridId>:<cellId>`, so this is what `onPrefix` listens for. */
@@ -26,13 +26,14 @@ export function cellsToText(cells: string[]): string {
 /**
  * Text back to squares, normalized to exactly `count` of them.
  *
- * Lines are taken as written, including blanks: an empty square is a legitimate thing to want
- * on a board being filled in live. Too few lines pad, too many truncate, so the board and the
- * size control can never disagree about how many squares exist.
+ * Lines are taken as written, including blanks: a half-filled board is the normal state of one
+ * being written live, and dropping blank lines would renumber every square below the gap while
+ * the streamer was typing. Too few lines pad with empties, too many truncate, so the board and
+ * the size control can never disagree about how many squares exist.
  */
-export function textToCells(text: string, count: number, fallback: string[]): string[] {
+export function textToCells(text: string, count: number): string[] {
   const lines = text.split("\n").map((line) => line.trim());
-  return Array.from({ length: count }, (_, i) => lines[i] ?? fallback[i % fallback.length] ?? "");
+  return Array.from({ length: count }, (_, i) => lines[i] ?? EMPTY_CELL);
 }
 
 /**
@@ -77,13 +78,13 @@ export function buildControls(state: State): ControlDescriptor[] {
       group: EDITOR_GROUP,
       multiline: true,
       placeholder: "One square per line",
-      defaultValue: cellsToText(initialState.cells),
     },
     {
-      id: "restoreSquares",
+      id: "clearSquares",
       kind: "button",
-      label: "Restore default squares",
+      label: "Clear all squares",
       group: EDITOR_GROUP,
+      variant: "danger",
     },
   ];
 }
