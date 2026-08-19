@@ -21,12 +21,12 @@ obvious from the code alone.
 | M4 TTS + audio-reactive animation | **Next.** Mostly verification plus metering; the plumbing already exists. |
 | M5–M9 | Not started. |
 
-Git: branch **`m2-contract`**, 26 commits ahead of **`master`** (the default branch is `master`,
+Git: branch **`m2-contract`**, 27 commits ahead of **`master`** (the default branch is `master`,
 not `main` — an earlier version of this line said otherwise) and not yet merged.
 `.obsidian/workspace.json` is deliberately left uncommitted — editor UI state.
 
-Gate as of the last commit: **11 packages typechecking, 61 tests passing, web build clean.**
-Measured with `--force` rather than off a cached Turbo run — the counts are runtime 31,
+Gate as of the last commit: **11 packages typechecking, 65 tests passing, web build clean.**
+Measured with `--force` rather than off a cached Turbo run — the counts are runtime 35,
 codegen 10, tts 10, platform-primitives 10, 0 failing.
 
 ## What exists now
@@ -167,6 +167,31 @@ board's size and writes the result back — and dispatching on `set` would recur
 
 The panel side needed one change to match: a committed field is keyed by its persisted value, so
 a value the goof wrote lands in the box. Safe mid-typing, because the value only moves on commit.
+
+### Stale control values are dropped on a version change, and only then
+
+A valued control's value persists on the instance — that is the point, since a streamer's board
+or threshold has to survive a restart and the gap between two streams. The cost is that a value
+outlives its control: remove or rename one in a new bundle version and the value sits in the row
+forever, invisible in the panel.
+
+`pruneControlValues` drops exactly what the *previous* version declared and the new one does not,
+at the moment an instance repins. Two exclusions are load-bearing:
+
+- **Values from no manifest at all are left alone.** A goof may declare valued controls at
+  runtime that appear in no manifest — a field per persona, a threshold per team — and those are
+  the values a streamer would most resent losing. The platform cannot tell a runtime-invented id
+  from a stale one, so it only acts on what two manifests disagree about.
+- **Not pruned against whatever the goof last declared.** That looks equivalent and is not: a
+  goof that declares a control conditionally, present in one mode and absent in another, would
+  have the streamer's setting deleted by a mode switch.
+
+Values left behind by versions that predate this rule are not reachable by it — both manifests
+already agree they are gone. Two such keys on the bingo fixture were cleared by hand, against a
+*stopped* instance: `teardown()` no-ops when an instance isn't running, so a stopped one cannot
+flush its in-memory copy back over the edit. A running instance will, and `load()` reuses a
+cached runtime object across stop/start, so the process has to come back up for a hand-edited
+row to be read at all.
 
 ### Voice aliases, not vendor voice ids
 

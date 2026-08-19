@@ -17,7 +17,11 @@ import {
   type GoofStart,
 } from "@goofs/goof-sdk";
 
-const RUNTIME_PKG_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
+const RUNTIME_PKG_DIR = resolve(
+  dirname(fileURLToPath(import.meta.url)),
+  "..",
+  "..",
+);
 
 /**
  * Node module resolution for generated code. Bundle sources are written under a cache
@@ -32,7 +36,7 @@ const NODE_PATHS = [
 export class BundleCompileError extends Error {
   constructor(
     message: string,
-    readonly problems: string[]
+    readonly problems: string[],
   ) {
     super(message);
   }
@@ -147,13 +151,15 @@ function compilerFingerprint(): string {
  */
 export async function compileBundle(
   files: GoofBundleFiles,
-  options: CompileOptions
+  options: CompileOptions,
 ): Promise<CompiledBundle> {
   const shapeProblems = checkBundleShape(files);
   if (shapeProblems.length > 0) {
     throw new BundleCompileError(
       "Bundle is not a valid shape",
-      shapeProblems.map((p) => (p.file ? `${p.file}: ${p.message}` : p.message))
+      shapeProblems.map((p) =>
+        p.file ? `${p.file}: ${p.message}` : p.message,
+      ),
     );
   }
 
@@ -163,7 +169,10 @@ export async function compileBundle(
   // that opens its own door to the network or the filesystem must never reach that point.
   const lintProblems = lintBundle(files);
   if (lintProblems.length > 0) {
-    throw new BundleCompileError("Bundle uses a banned API", formatProblems(lintProblems));
+    throw new BundleCompileError(
+      "Bundle uses a banned API",
+      formatProblems(lintProblems),
+    );
   }
 
   const bundleHash = hashBundle(files);
@@ -189,7 +198,11 @@ export async function compileBundle(
     }
     await writeFile(join(srcDir, "__entry.ts"), ENTRY_SOURCE, "utf8");
     if (hasView) {
-      await writeFile(join(srcDir, "__view-entry.jsx"), VIEW_ENTRY_SOURCE, "utf8");
+      await writeFile(
+        join(srcDir, "__view-entry.jsx"),
+        VIEW_ENTRY_SOURCE,
+        "utf8",
+      );
     }
 
     try {
@@ -233,7 +246,8 @@ export async function compileBundle(
 
   // Cache-bust the ESM module registry: a rebuilt bundle at the same hash is the same code,
   // but `force` exists precisely to load changed code without restarting the process.
-  const specifier = pathToFileURL(logicOut).href + (options.force ? `?t=${Date.now()}` : "");
+  const specifier =
+    pathToFileURL(logicOut).href + (options.force ? `?t=${Date.now()}` : "");
   const module = (await import(specifier)) as {
     start?: GoofStart<unknown>;
     initialState?: unknown;
