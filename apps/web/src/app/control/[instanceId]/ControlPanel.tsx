@@ -52,6 +52,10 @@ export function ControlPanel({
   const [pool, setPool] = useState(snapshot.state.pool);
   const [logs, setLogs] = useState<LogLine[]>([]);
   const [error, setError] = useState<string | null>(null);
+  // A desk detached from the runtime is worse than an obviously broken one: presses still
+  // reach the server, so the goof changes and the panel goes on showing the old board. The
+  // streamer has to be able to see that, mid-stream, without opening a console.
+  const [connected, setConnected] = useState(false);
   // Mirrored as state as well as a ref: the ref exists to reject out-of-order pushes without
   // re-rendering, but the version is also the one number that makes the broadcast throttle
   // visible, so the developer tab renders it.
@@ -84,8 +88,12 @@ export function ControlPanel({
       if (disposed) return;
       socket = new WebSocket(`${wsUrl}/goof/${instanceId}`);
 
-      socket.addEventListener("open", () => void resync());
+      socket.addEventListener("open", () => {
+        setConnected(true);
+        void resync();
+      });
       socket.addEventListener("close", () => {
+        setConnected(false);
         if (!disposed) setTimeout(connect, 1000);
       });
       socket.addEventListener("message", (event) => {
@@ -149,6 +157,17 @@ export function ControlPanel({
       if (body.handled === false) {
         setError(`Nothing is listening for "${controlId}".`);
       }
+
+      /**
+       * Pull the result of the press rather than waiting to be told about it.
+       *
+       * A goof's answer to a control is usually a *re-declaration* — bingo rebuilds its board
+       * so the marks live in the descriptor list — and that only reaches the panel by push. So
+       * with a dead socket a press worked, the goof changed, and the board sat there unmoved,
+       * which reads exactly like a broken control. One GET per press is cheap next to a
+       * streamer mid-segment believing their panel is dead.
+       */
+      void resync();
     },
     [instanceId, resync]
   );
@@ -242,6 +261,10 @@ export function ControlPanel({
           <span className={chatMode === "dry" ? "tally-chat" : "tally-chat unproven"}>
             {chatMode === "dry" ? "rehearsal chat" : "live chat · unproven"}
           </span>
+
+          {connected ? null : (
+            <span className="tally-chat unproven">reconnecting · panel may be stale</span>
+          )}
         </G>
 
         <span className="tally-actions">
