@@ -329,6 +329,11 @@ function Field({
     case "number":
       return (
         <CommittedField
+          // Keyed by the persisted value so a value the *goof* wrote lands in the field. A
+          // goof rewrites its own controls (bingo pushes the board back into the textarea
+          // after a shuffle), and an uncontrolled draft would otherwise sit there stale.
+          // Safe mid-typing: the value only moves on commit, never per keystroke.
+          key={String(value)}
           label={control.label}
           disabled={disabled}
           initial={typeof value === "number" ? String(value) : ""}
@@ -343,6 +348,7 @@ function Field({
     case "text":
       return (
         <CommittedField
+          key={String(value)}
           label={control.label}
           disabled={disabled}
           initial={typeof value === "string" ? value : ""}
@@ -396,7 +402,9 @@ function CommittedField({
       <span>{label}</span>
       {multiline ? (
         <textarea
-          rows={3}
+          // Sized to what it holds: a bingo board is 25 lines and can be 64, and a 3-row box
+          // makes editing it a scrolling exercise. Capped so it cannot swallow the desk.
+          rows={Math.min(Math.max(draft.split("\n").length, 3), 18)}
           value={draft}
           disabled={disabled}
           placeholder={placeholder}

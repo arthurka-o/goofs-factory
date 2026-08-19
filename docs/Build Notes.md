@@ -21,13 +21,13 @@ obvious from the code alone.
 | M4 TTS + audio-reactive animation | **Next.** Mostly verification plus metering; the plumbing already exists. |
 | M5–M9 | Not started. |
 
-Git: branch **`m2-contract`**, 23 commits ahead of **`master`** (the default branch is `master`,
+Git: branch **`m2-contract`**, 26 commits ahead of **`master`** (the default branch is `master`,
 not `main` — an earlier version of this line said otherwise) and not yet merged.
 `.obsidian/workspace.json` is deliberately left uncommitted — editor UI state.
 
-Gate as of the last commit: **11 packages typechecking, 59 tests passing, web build clean.**
+Gate as of the last commit: **11 packages typechecking, 61 tests passing, web build clean.**
 Measured with `--force` rather than off a cached Turbo run — the counts are runtime 31,
-codegen 10, tts 10, platform-primitives 8, 0 failing.
+codegen 10, tts 10, platform-primitives 10, 0 failing.
 
 ## What exists now
 
@@ -149,6 +149,24 @@ instance config, so they cannot be the same object. Wrapping the router still bu
 that matters — every provider is filtered by construction, simulated chat included. `ChatFilter`
 returns `ChatMessage | null` because a real policy needs both masking and refusal, and widening
 that signature later means revisiting every filter written against it.
+
+### A goof can write its own control values, not only read them
+
+`controls.set(id, value)` persists a valued control exactly as a press does, and deliberately
+does not dispatch that control's handler.
+
+It exists because a control can *edit* something the goof also changes by other means. Bingo's
+board is a textarea of one square per line, and it is also shuffled, resized and restored — with
+values write-only from the streamer's side, the field would go on showing what was last typed
+while the board said something else. The goof holds the truth, so the goof has to be able to
+push it back.
+
+Not dispatching is the load-bearing half: a handler that normalizes its own control is the
+ordinary case rather than an exotic one — bingo's textarea handler pads or truncates to the
+board's size and writes the result back — and dispatching on `set` would recurse forever.
+
+The panel side needed one change to match: a committed field is keyed by its persisted value, so
+a value the goof wrote lands in the box. Safe mid-typing, because the value only moves on commit.
 
 ### Voice aliases, not vendor voice ids
 

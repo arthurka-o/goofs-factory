@@ -216,6 +216,7 @@ export function createGoofContext<TState>(
         return unsubscribe;
       },
       value: (id) => controls.value(id),
+      set: (id, value) => controls.set(id, value),
     },
 
     llm: {

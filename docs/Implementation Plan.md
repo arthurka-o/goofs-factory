@@ -363,6 +363,13 @@ interface GoofContext<TState> {
     on(id: string, handler: (value: ControlValue) => void): Unsubscribe;
     onPrefix(prefix: string, handler: (id: string, value: ControlValue) => void): Unsubscribe;
     value(id: string): ControlValue | undefined;   // persisted per instance
+    /** The goof writing a value back — for controls that *edit* something the goof
+     *  also changes by other means. Bingo's board is editable as a block of text and
+     *  is also shuffled and resized; without this the field would keep showing what
+     *  was last typed while the board said something else. Persists like a press,
+     *  never dispatches the handler (a handler normalizing its own control is the
+     *  ordinary case, and dispatching would recurse). */
+    set(id: string, value: ControlValue): void;
   };
   llm: {                                     // llm-enabled goofs only
     complete(prompt: string, opts?: LlmOpts): Promise<string>;

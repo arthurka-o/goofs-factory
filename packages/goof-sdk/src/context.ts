@@ -101,6 +101,19 @@ export interface GoofContext<TState = unknown> {
     ): Unsubscribe;
     /** The persisted value of a valued control, restored across restarts. */
     value(id: string): ControlValue | undefined;
+    /**
+     * Writes a valued control's value, as if the streamer had set it.
+     *
+     * Needed whenever a control *edits* something the goof also changes by other means: a
+     * board's squares can be edited as text and shuffled, and without this the field would
+     * go on showing what the streamer last typed while the board said something else. The
+     * goof holds the truth, so the goof must be able to push it back into the field.
+     *
+     * Persists on the instance exactly like a press does, and deliberately does **not**
+     * invoke the control's own handler — this is the goof writing, not a press to react to,
+     * and dispatching would let a handler that calls `set` recurse forever.
+     */
+    set(id: string, value: ControlValue): void;
   };
 
   /** LLM-enabled goofs only. Static goofs never call this. */

@@ -1,10 +1,13 @@
 import type { GoofContext } from "@goofs/goof-sdk";
 import {
   buildControls,
+  CELLS_TEXT_ID,
   CELL_PREFIX,
-  pickedSquare,
-  SQUARE_PICK_ID,
-  SQUARE_TEXT_ID,
+  cellsToText,
+  MAX_SIZE,
+  MIN_SIZE,
+  SIZE_ID,
+  textToCells,
 } from "./controls";
 import { DEFAULT_CELLS, type State } from "./state";
 
@@ -18,8 +21,14 @@ export default function start(goof: GoofContext<State>) {
   const republish = (next: State) => {
     // Re-declaring on every change is normal, not exceptional: the panel renders whatever
     // the current declaration is, so the board's marks and labels live in the declaration
-    // itself — and the editor's picker and placeholder are rebuilt from the same call.
-    goof.controls.declare(buildControls(next, goof.controls.value(SQUARE_PICK_ID)));
+    // itself.
+    goof.controls.declare(buildControls(next));
+
+    // The board is the truth and the editor is a view of it, so every path that changes the
+    // board writes the text back. Without this, shuffling or resizing would leave the textarea
+    // showing whatever was last typed while the board said something else.
+    goof.controls.set(CELLS_TEXT_ID, cellsToText(next.cells));
+    goof.controls.set(SIZE_ID, next.size);
   };
 
   republish(goof.state.get());
@@ -40,23 +49,43 @@ export default function start(goof: GoofContext<State>) {
     republish(next);
   });
 
-  /** Renaming a square is the streamer writing their own board, so it must not disturb marks. */
-  goof.controls.on(SQUARE_TEXT_ID, (value) => {
-    const text = typeof value === "string" ? value.trim() : "";
-    if (text === "") return;
+  /**
+   * The whole board as text, one square per line.
+   *
+   * Rewriting the squares must not disturb the marks: a square keeps its position, so what is
+   * marked stays marked even when it now says something else. Normalizing to the current count
+   * is what keeps the board and the size control from ever disagreeing.
+   */
+  goof.controls.on(CELLS_TEXT_ID, (value) => {
+    if (typeof value !== "string") return;
 
     const state = goof.state.get();
-    const index = pickedSquare(state, goof.controls.value(SQUARE_PICK_ID));
-    if (index === null) return;
+    const cells = textToCells(value, state.cells.length, DEFAULT_CELLS);
 
-    const cells = state.cells.map((cell, i) => (i === index ? text : cell));
     void goof.state.publish({ cells });
     republish({ ...state, cells });
   });
 
-  // Picking a different square changes nothing on the board — it re-declares so the text
-  // field's placeholder shows what that square currently says.
-  goof.controls.on(SQUARE_PICK_ID, () => republish(goof.state.get()));
+  /**
+   * Resizing clears the marks, unlike renaming: a mark is an index, and at a different width
+   * index 7 is a different square. Keeping them would silently move every mark on the board.
+   */
+  goof.controls.on(SIZE_ID, (value) => {
+    const requested = typeof value === "number" ? Math.round(value) : Number.NaN;
+    if (!Number.isInteger(requested)) return;
+
+    const size = Math.min(MAX_SIZE, Math.max(MIN_SIZE, requested));
+    const state = goof.state.get();
+    if (size === state.size) return;
+
+    // Existing squares keep their text; new ones come from the defaults, cycling for boards
+    // bigger than the default list rather than leaving a wall of blanks to fill in by hand.
+    const cells = textToCells(cellsToText(state.cells), size * size, DEFAULT_CELLS);
+    const next: State = { ...state, size, cells, marked: [], lines: [] };
+
+    void goof.state.publish({ size, cells, marked: [], lines: [] });
+    republish(next);
+  });
 
   goof.controls.on("shuffle", () => {
     const state = goof.state.get();
@@ -70,8 +99,9 @@ export default function start(goof: GoofContext<State>) {
 
   goof.controls.on("restoreSquares", () => {
     const state = goof.state.get();
-    const next: State = { ...state, cells: DEFAULT_CELLS, marked: [], lines: [] };
-    void goof.state.publish({ cells: DEFAULT_CELLS, marked: [], lines: [] });
+    const cells = textToCells(cellsToText(DEFAULT_CELLS), state.cells.length, DEFAULT_CELLS);
+    const next: State = { ...state, cells, marked: [], lines: [] };
+    void goof.state.publish({ cells, marked: [], lines: [] });
     republish(next);
   });
 
