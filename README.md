@@ -2,7 +2,7 @@ SaaS that lets Twitch streamers produce interactive stream segments ("goofs") wi
 them from scratch — LLMs combine tested primitives into the goof a streamer describes. See
 [docs/Vision.md](docs/Vision.md).
 
-## Status: M3 done — the contract, plus the overlay host and control panel
+## Status: M3 done, M4 in progress — the contract, the overlay host and control panel
 
 A first MVP was built end to end and then deleted. It worked, but it encoded one specific goof
 into the shared type packages, so a second goof would have required editing our own source — the
@@ -21,8 +21,12 @@ The tree builds, typechecks, and its contract harness passes. What exists now:
   column with no bundle regenerated.
 - **TTS provider abstraction — done** (out of band, after M3). `packages/tts` fronts ElevenLabs,
   Azure, and a silent local provider; swapping vendor is a config change.
-- **M4 onward** — not started. Real speech delivery against a live vendor, metering, dry-mode
-  chatter, then the codegen pipeline.
+- **M4 — in progress.** Real speech (Azure) is verified against a live account, and the
+  audio-reactive half is now automated: [`test/browser`](test/browser/README.md) drives both
+  overlays in Chromium and asserts one speaker animating and two speakers animating
+  independently. What remains is the metering hooks — `onMetered` is plumbed through
+  `platform-primitives` and the runtime still never passes it.
+- **M5 onward** — not started. Dry-mode chatter, then the codegen pipeline.
 
 [docs/Build Notes.md](docs/Build%20Notes.md) is the handoff document: what is genuinely verified,
 what is only written, and the decisions worth not re-deriving.
@@ -57,6 +61,8 @@ packages/
 goofs/
   spotlight/                Contract goof: chat + pool + TTS, flat scalar state
   bingo/                    Contract goof: collection state, grid controls, zero capabilities
+test/
+  browser/                  Playwright harness: the overlay's audio-reactive path, in Chromium
 ```
 
 `packages/types` is under a hard rule: if a type in it names a concept from one specific goof, it
@@ -85,6 +91,8 @@ side exactly as they are on the backend side.
 - `pnpm build` — turbo build across the monorepo
 - `pnpm typecheck` — `tsc --noEmit` across all packages
 - `pnpm test` — the contract harness (no credentials, no metered spend, no network)
+- `pnpm test:browser` — the overlay's audio-reactive path in a real browser (~13s; needs
+  Playwright's Chromium, and likewise no credentials and no metered spend)
 - `pnpm --filter @goofs/db generate` — regenerate migrations after editing `schema.ts`
 
 Local setup: `pnpm install`, `cp .env.example .env`, then generate a real
@@ -107,6 +115,20 @@ It needs no Twitch connection, no TTS key, no LLM key, and no live viewers — s
 at the platform seam and bingo touches nothing external — so it runs on a fresh checkout and can
 stay in CI forever rather than being run twice and abandoned.
 
+## The browser harness
+
+[`test/browser`](test/browser/README.md) is the same argument one layer out. Everything above
+this line can be checked from Node; the overlay's audio-reactive path cannot, because it is
+bytes over HTTP into a media element into an `AnalyserNode` into a transform, and every failure
+it has actually had was invisible from Node. The worst of them produced no console error, no
+failed request, and an `AudioContext` in `running` — nothing distinguished it from working.
+
+It boots both real servers against a scratch database with `TTS_PROVIDER=fixture`, which returns
+checked-in real speech for any text, so it needs no credentials and spends nothing metered. Two
+assertions: a spoken chat message visibly animates the selected viewer's avatar, and two speakers
+voiced at once animate independently. The second is M4's "done when", and it needs a bundle that
+voices two speakers — `test/browser/fixtures/duet`, seeded only by the harness.
+
 ## What's real vs. not yet
 
 Real: the capability-passing contract, published controls with dynamic re-declaration, durable
@@ -117,10 +139,11 @@ host, the generic control panel — laid out as a desk around a live preview of 
 route, with a guide layer over it and dev-only plumbing pages behind it — and runtime theming.
 Chat filtering has a seam every instance reads through, which currently applies no policy.
 
-Not verified against the real thing: TTS has only ever run against the silent-placeholder
-fallback, so the audio-reactive path is wired end to end but has never moved to an actual voice —
-that is M4. `TwitchChatSource` has still never run against a live Twitch app, and
-`docker compose build` has still never been run.
+The audio-reactive path is verified in a real browser on every run of `pnpm test:browser`: one
+speaker animating to a real spoken line, and two speakers voiced at once animating independently.
+
+Not verified against the real thing: `TwitchChatSource` has still never run against a live Twitch
+app, and `docker compose build` has still never been run.
 
 Not yet built: dry-mode chatter UI (M5) and the codegen pipeline (M6). Deliberately out of MVP
 scope: sandboxing of generated code, billing, and any auth layer beyond one seeded streamer —
