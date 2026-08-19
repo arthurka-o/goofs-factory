@@ -23,32 +23,70 @@ function isAction(control: ControlDescriptor): boolean {
   return control.kind === "button" || control.kind === "image";
 }
 
-/** Kinds that hold a value you set and leave alone. Everything else operates the goof. */
-function isSetting(control: ControlDescriptor): boolean {
-  return !isAction(control) && control.kind !== "grid";
+/**
+ * A goof saying "keep these together" — the only placement signal in the contract.
+ *
+ * Placement used to be derived from kind alone: valued controls were assumed to be config and
+ * went to the rail. That is wrong for controls that *operate* the goof, and bingo's square
+ * editor is the case that proved it — a text field that renames a square is not a setting, and
+ * it ended up a tab away from the board it edits. Only the goof knows which of its valued
+ * controls are config, so the goof is what says. A named group is that statement, and it lands
+ * on the desk next to whatever else it was declared with.
+ */
+function isGrouped(control: ControlDescriptor): boolean {
+  return typeof control.group === "string" && control.group !== "";
+}
+
+/**
+ * The rail half, defined once. Everything else is the desk.
+ *
+ * Stated as one predicate and its negation on purpose: written as two hand-maintained lists, an
+ * eighth control kind lands in both halves and renders twice — or in neither and silently
+ * disappears. Here it can only ever land on one side.
+ */
+function belongsInRail(control: ControlDescriptor): boolean {
+  return !isGrouped(control) && !isAction(control) && control.kind !== "grid";
+}
+
+export function deskControls(controls: ControlDescriptor[]): ControlDescriptor[] {
+  return controls.filter((c) => !belongsInRail(c));
+}
+
+export function settingControls(controls: ControlDescriptor[]): ControlDescriptor[] {
+  return controls.filter(belongsInRail);
 }
 
 /**
  * Exported so the panel's hotkey handler and the rendered tiles derive their numbering from
- * one place — otherwise pressing `2` and clicking the second tile could drift apart.
+ * one place — otherwise pressing `2` and clicking the second tile could drift apart. Numbering
+ * follows declaration order across every group, so moving a control into a group does not
+ * renumber the deck.
  */
 export function deckActions(controls: ControlDescriptor[]): ControlDescriptor[] {
   return controls.filter(isAction);
 }
 
-/**
- * The desk/rail split, defined once as complements.
- *
- * Stated as one predicate and its negation on purpose: written as two hand-maintained kind
- * lists, an eighth control kind lands in both halves and renders twice — or in neither and
- * silently disappears. Here it can only ever land on one side.
- */
-export function deskControls(controls: ControlDescriptor[]): ControlDescriptor[] {
-  return controls.filter((c) => !isSetting(c));
+interface ControlBlock {
+  /** Null for the ungrouped block, which carries no heading. */
+  name: string | null;
+  items: ControlDescriptor[];
 }
 
-export function settingControls(controls: ControlDescriptor[]): ControlDescriptor[] {
-  return controls.filter(isSetting);
+/** Groups in first-declared order, with the ungrouped block first. */
+function blocksOf(controls: ControlDescriptor[]): ControlBlock[] {
+  const blocks: ControlBlock[] = [{ name: null, items: [] }];
+
+  for (const control of controls) {
+    const name = isGrouped(control) ? (control.group as string) : null;
+    let block = blocks.find((b) => b.name === name);
+    if (!block) {
+      block = { name, items: [] };
+      blocks.push(block);
+    }
+    block.items.push(control);
+  }
+
+  return blocks.filter((b) => b.items.length > 0);
 }
 
 export function ActionDeck({
@@ -72,19 +110,56 @@ export function ActionDeck({
     );
   }
 
-  const actions = deckActions(controls);
+  const hotkeys = new Map(deckActions(controls).map((c, i) => [c.id, i + 1]));
+
+  return (
+    <>
+      {blocksOf(controls).map((block) => (
+        <div className="deck-block" key={block.name ?? "__ungrouped"}>
+          {block.name ? <h3 className="deck-group">{block.name}</h3> : null}
+          <Block
+            controls={block.items}
+            hotkeys={hotkeys}
+            values={values}
+            disabled={disabled}
+            onDispatch={onDispatch}
+            onUpload={onUpload}
+          />
+        </div>
+      ))}
+    </>
+  );
+}
+
+/** One block's controls, in the deck's three shapes: tiles, boards, then fields. */
+function Block({
+  controls,
+  hotkeys,
+  values,
+  disabled,
+  onDispatch,
+  onUpload,
+}: {
+  controls: ControlDescriptor[];
+  hotkeys: Map<string, number>;
+  values: Record<string, ControlValue>;
+  disabled: boolean;
+  onDispatch: (controlId: string, value: ControlValue) => void;
+  onUpload: (file: File) => Promise<string | null>;
+}) {
+  const actions = controls.filter(isAction);
   const boards = controls.filter((c) => c.kind === "grid");
-  const fields = settingControls(controls);
+  const fields = controls.filter((c) => !isAction(c) && c.kind !== "grid");
 
   return (
     <>
       {actions.length > 0 ? (
         <G id="deck" className="deck">
-          {actions.map((control, index) => (
+          {actions.map((control) => (
             <ActionTile
               key={control.id}
               control={control}
-              hotkey={index + 1}
+              hotkey={hotkeys.get(control.id) ?? 0}
               value={values[control.id]}
               disabled={disabled}
               onDispatch={onDispatch}
@@ -164,7 +239,7 @@ function ActionTile({
       disabled={disabled}
       onClick={() => onDispatch(control.id, null)}
     >
-      {hotkey <= 9 ? <span className="tile-key">{hotkey}</span> : null}
+      {hotkey >= 1 && hotkey <= 9 ? <span className="tile-key">{hotkey}</span> : null}
       <span className="tile-label">{control.label}</span>
     </button>
   );

@@ -190,7 +190,8 @@ function SetupPane({
   onDispatch: (controlId: string, value: ControlValue) => void;
   onUpload: (file: File) => Promise<string | null>;
 }) {
-  // Only the valued kinds belong in setup — actions and boards live on the deck.
+  // What the goof did not claim for the desk: valued controls it left ungrouped. Anything
+  // it grouped is an operating surface and belongs beside the board, not in here.
   const settings = settingControls(controls);
 
   return (
