@@ -424,6 +424,22 @@ p {
   cursor: not-allowed;
 }
 
+/* A goof-declared group. Set apart just enough to read as "these belong together" without
+   looking like a second card — the card is the goof's controls, a group is a part of them. */
+.deck-block + .deck-block {
+  margin-top: 1.1rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--border);
+}
+.deck-group {
+  margin: 0 0 0.7rem;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
 /* Shrink-wrapped so the guide pin lands against the board rather than out at the card edge,
    which read as annotating the empty space beside it. */
 .board-wrap {

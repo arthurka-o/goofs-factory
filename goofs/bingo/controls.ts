@@ -5,6 +5,13 @@ export const BOARD_ID = "board";
 /** A grid press arrives as `<gridId>:<cellId>`, so this is what `onPrefix` listens for. */
 export const CELL_PREFIX = `${BOARD_ID}:`;
 
+/**
+ * Editing squares is *operating* the board, not configuring the instance — so these are
+ * declared as a group, which is what puts them on the desk beside the board instead of in the
+ * rail with the OBS URL. Without it the panel places by kind and a text field reads as config.
+ */
+export const EDITOR_GROUP = "Edit squares";
+
 export const SQUARE_PICK_ID = "editSquare";
 export const SQUARE_TEXT_ID = "squareText";
 
@@ -62,6 +69,7 @@ export function buildControls(
       id: SQUARE_PICK_ID,
       kind: "select",
       label: "Square to edit",
+      group: EDITOR_GROUP,
       // Numbered from 1 because the panel shows a board, not an array.
       options: state.cells.map((label, i) => ({ value: String(i), label: `${i + 1} · ${label}` })),
       defaultValue: "0",
@@ -70,11 +78,17 @@ export function buildControls(
       id: SQUARE_TEXT_ID,
       kind: "text",
       label: "Square text",
+      group: EDITOR_GROUP,
       // The goof cannot write a control's value — only the streamer's input sets it — so the
       // current text is shown as a placeholder rather than pre-filled.
       placeholder: index === null ? "Pick a square first" : state.cells[index],
     },
-    { id: "restoreSquares", kind: "button", label: "Restore default squares" },
+    {
+      id: "restoreSquares",
+      kind: "button",
+      label: "Restore default squares",
+      group: EDITOR_GROUP,
+    },
   ];
 }
 

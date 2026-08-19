@@ -122,13 +122,21 @@ It stays blank while the goof is stopped, and that is the platform being honest 
 missing feature: the manager compiles a bundle on start, so a stopped instance has no view chunk
 to serve.
 
-### The desk/rail split is one predicate and its negation
+### The desk/rail split is one predicate, and the goof gets a say in it
 
-`deskControls` and `settingControls` in `ActionDeck.tsx` are complements of a single `isSetting`
-test. Written instead as two hand-maintained lists of kinds, an eighth control kind lands in
-both halves and renders twice, or in neither and silently disappears. The hotkey handler and the
-rendered tiles also derive their numbering from one exported helper, or pressing `2` and clicking
-the second tile drift apart.
+`deskControls` and `settingControls` in `ActionDeck.tsx` are complements of a single
+`belongsInRail` test. Written instead as two hand-maintained lists of kinds, an eighth control
+kind lands in both halves and renders twice, or in neither and silently disappears. The hotkey
+handler and the rendered tiles also derive their numbering from one exported helper, or pressing
+`2` and clicking the second tile drift apart.
+
+Placement was originally derived from kind alone — valued controls were assumed to be config and
+sent to the rail. That is wrong for controls that *operate* a goof, and bingo's square editor is
+what proved it: a text field renaming a square is not a setting, and it landed a tab away from
+the board it edits. A kind cannot distinguish the two cases and only the goof knows, so the goof
+says: a control carrying `group` renders on the desk in a titled block. `ControlBase.group` was
+already in the contract as a "grouping hint for the panel" and had never been read by anything;
+this is what it is for. Ungrouped controls keep the kind-based split.
 
 ### Chat filtering has a place to happen, and does nothing there
 
