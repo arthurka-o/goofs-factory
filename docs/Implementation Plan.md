@@ -384,7 +384,7 @@ Note what is *not* here: no `streamerId` argument anywhere, no overlay-shape-spe
 
 ## LLM codegen pipeline
 
-1. **Prompt**: goof description (plain language) + the `@goofs/goof-sdk` type surface + `@goofs/overlay-primitives` component signatures + one complete worked example bundle, as context.
+1. **Prompt**: goof description (plain language) + the `@goofs/goof-sdk` type surface + `@goofs/overlay-primitives` component signatures + one complete worked example bundle + [Goof Authoring](Goof%20Authoring.md), as context. That last one is the judgement the types cannot carry — when to re-declare, when a control belongs on the desk, why the board ships empty — and it is written to be pasted into this prompt rather than summarised for it.
 2. **Generate**: through `packages/llm`'s abstraction (never a vendor SDK directly). Output is a **bundle**, not a file: `state.ts`, `logic.ts`, `view.tsx`, `controls.ts`.
 3. **Validate**:
    - `tsc --noEmit` over the whole bundle together against the SDK types (this is what makes the goof's own `State` type meaningfully checked across logic and view);

@@ -21,7 +21,7 @@ obvious from the code alone.
 | M4 TTS + audio-reactive animation | **Next.** Mostly verification plus metering; the plumbing already exists. |
 | M5–M9 | Not started. |
 
-Git: branch **`m2-contract`**, 27 commits ahead of **`master`** (the default branch is `master`,
+Git: branch **`m2-contract`**, 28 commits ahead of **`master`** (the default branch is `master`,
 not `main` — an earlier version of this line said otherwise) and not yet merged.
 `.obsidian/workspace.json` is deliberately left uncommitted — editor UI state.
 
@@ -56,6 +56,12 @@ a raw `{ controlId, value }` dispatch with no descriptor lookup in the way. Cont
 (`app/dev/content/*.ts`) for the same reason the guide's is — explaining a new surface must not
 require touching component code. Gated by `devPagesEnabled` (`lib/dev.ts`): off in production
 unless `ENABLE_DEV_PAGES=1`, because there is no auth layer to put in front of them.
+
+[Goof Authoring](Goof%20Authoring.md) is new: the rules for writing a bundle well, each one a
+mistake we made and fixed rather than a principle we assumed. It exists to be pasted into M6's
+codegen prompt, which is why it argues its cases instead of listing them — a model needs the
+reason to generalise from. Add to it whenever a goof turns out badly for a reason the types
+could not have caught.
 
 `packages/codegen` holds only the static-ban half of M6's validation — `src/rules.ts`, the
 banned-API lint rules carried over from the first build, with tests asserting each ban actually
