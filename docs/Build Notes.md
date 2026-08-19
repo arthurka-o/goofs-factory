@@ -21,7 +21,7 @@ obvious from the code alone.
 | M4 TTS + audio-reactive animation | **Next.** Mostly verification plus metering; the plumbing already exists. |
 | M5–M9 | Not started. |
 
-Git: branch **`m2-contract`**, 22 commits ahead of **`master`** (the default branch is `master`,
+Git: branch **`m2-contract`**, 23 commits ahead of **`master`** (the default branch is `master`,
 not `main` — an earlier version of this line said otherwise) and not yet merged.
 `.obsidian/workspace.json` is deliberately left uncommitted — editor UI state.
 
@@ -214,6 +214,14 @@ needs to ship as a lean image.
   disagree with a fresh compile, compared by value rather than gated on an `sdkVersion` bump,
   since making the repair depend on someone remembering to bump a constant reintroduces exactly
   the failure it exists to fix.
+- **A goof's answer to a control is usually a re-declaration, so the panel cannot rely on push
+  alone.** Bingo rebuilds its board and re-declares it, which means the marks live in the
+  descriptor list rather than in anything the press returns. With the socket down, a press still
+  reaches the runtime and still marks the square — and the panel sits there unmoved with no
+  error, which reads as a broken control rather than a stale one. Two fixes, both needed: the
+  panel resyncs after every successful dispatch, and a dead socket is now visible in the header
+  instead of being something you find out about mid-segment. Worth remembering when adding any
+  surface that renders declared state: push is the live channel, not the only one.
 - **`tsx watch` only watches `apps/runtime/src`.** Editing a bundle under `goofs/` does not
   restart the runtime, so a changed goof appears to have no effect. Touch a runtime source file.
 - **CORS on `/tts/*` is load-bearing.** The overlay is served by Next on a different origin than
@@ -268,6 +276,15 @@ Actually executed and observed, not merely typechecked:
   `state` and `controls` frames produced by a real dispatch, and the raw dispatch form returned
   `handled: true` for `board:7` and `handled: false` for both `nonsense` and the bare declared
   grid id `board` — declared is not the same as handled, since a grid takes delivery by prefix.
+- **The desk in a real browser** (headless Chromium over CDP, 1440px, against the dev servers).
+  Bingo's 25 cells render and mark, pressing `1` fired Shuffle and the labels reordered, all
+  three rail tabs render their own pane, and the preview iframe carries the token-gated overlay
+  route at 1280×720 scaled to fit. No console errors and no page exceptions.
+- **A control press with the runtime socket dead**, which is how the panel's worst failure was
+  found — see the trap below. Stubbing only the `:4001` socket (Next's own HMR socket left
+  alone, or hydration dies and the test proves nothing) reproduced it exactly: the press reached
+  the runtime and marked the square, the panel showed nothing, and no error appeared anywhere.
+  With the fix, the same probe marks the cell and shows the reconnecting banner.
 - **Capability declarations, end to end in the running app.** Both goofs seeded new immutable
   versions when the fourth bundle file changed their hash, instances repinned with no special
   casing, and the stored declarations read back correctly. Stripping `tts` from spotlight's
@@ -293,10 +310,6 @@ Actually executed and observed, not merely typechecked:
 - **Azure TTS** against a real account.
 - **`docker compose build`** — still never run.
 - The codegen pipeline does not exist.
-- **The redesigned desk in a browser.** It typechecks and the web build is clean, and the routes
-  it replaced were verified before the redesign — but nothing here records the desk itself being
-  operated: the preview iframe loading a running instance, the 1–9 hotkeys firing, or the rail
-  tabs. Written, not verified, until someone adds the line.
 
 ## How far the provider abstractions actually go
 
