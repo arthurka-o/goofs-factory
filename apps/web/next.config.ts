@@ -10,6 +10,16 @@ loadDotenv({ path: resolve(process.cwd(), "..", "..", ".env"), quiet: true });
 
 const nextConfig: NextConfig = {
   output: "standalone",
+  /**
+   * Overridable so the browser harness can run its own Next server while a `pnpm dev` is up.
+   * Not a nicety: Next keeps a dev-server lock inside this directory and refuses to start a
+   * second one against it — *"Another next dev server is already running"* — so a harness
+   * sharing `.next` cannot run at all on a working machine.
+   *
+   * Must stay a relative path. Next resolves it inside the app directory rather than as an
+   * absolute one, so pointing it at a temp dir silently creates `apps/web/tmp/...` instead.
+   */
+  distDir: process.env.NEXT_DIST_DIR ?? ".next",
   // Workspace packages ship TS source (no prebuild step) — Next needs to transpile them itself.
   transpilePackages: [
     "@goofs/types",

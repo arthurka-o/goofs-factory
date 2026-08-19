@@ -2,6 +2,7 @@ node_modules
 **/node_modules
 **/dist
 **/.next
+**/.next-harness
 **/.turbo
 data/
 apps/runtime/generated/

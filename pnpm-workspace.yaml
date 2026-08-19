@@ -2,6 +2,7 @@ packages:
   - "apps/*"
   - "packages/*"
   - "goofs"
+  - "test/browser"
 allowBuilds:
   better-sqlite3: true
   esbuild: true

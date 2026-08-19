@@ -18,15 +18,17 @@ obvious from the code alone.
 | M2 The contract | **Done.** All three "done when" conditions automated and passing. |
 | M3 Overlay host + panel + graphics library | **Done.** All three "done when" conditions verified against both goofs on real processes. |
 | TTS provider abstraction | **Done, and now verified against a real account** — Azure. A `fixture` provider returns checked-in real speech with no credentials, so the overlay's analyser is exercisable for free. |
-| M4 TTS + audio-reactive animation | **In progress.** Real speech (Azure) and one speaker animating are both verified in a browser. Left: two simultaneous speakers, and the metering hooks. |
+| M4 TTS + audio-reactive animation | **In progress.** Real speech (Azure) verified against a live account; one speaker animating and two speakers animating independently are now both asserted by an automated browser harness. Left: the metering hooks. |
 | M5–M9 | Not started. |
 
 Git: branch **`m2-contract`**, 33 commits ahead of **`master`** (the default branch is `master`,
 not `main` — an earlier version of this line said otherwise) and not yet merged.
 
-Gate as of the last commit: **11 packages typechecking, 68 tests passing, web build clean.**
-Measured with `--force` rather than off a cached Turbo run — the counts are runtime 35,
-codegen 10, tts 13, platform-primitives 10, 0 failing.
+Gate as of the last commit: **12 packages typechecking, 68 tests passing, web build clean, plus
+2 browser tests.** Measured with `--force` rather than off a cached Turbo run — the counts are
+runtime 35, codegen 10, tts 13, platform-primitives 10, 0 failing. The browser tests are a
+separate command (`pnpm test:browser`, ~13s) because they need Playwright's Chromium on the
+machine, which `pnpm test`'s "runs on a fresh checkout" promise cannot cover.
 
 ## What exists now
 
@@ -201,6 +203,28 @@ speech vendors a rebind rather than a break.
 
 Resolution happens at synthesis time, not queue time, so rebinding affects anything still pending.
 
+### The browser harness owns a third goof, and it is not a third contract goof
+
+`test/browser/fixtures/duet` voices two speakers at once. It is seeded *only* by the harness,
+through the runtime's own `seedGoofBundle` rather than a lookalike, so a passing run cannot be
+testing a seeding path the product does not use.
+
+It exists because M4's second "done when" — two speakers voiced simultaneously animating
+independently — had nothing in `goofs/` that could produce the condition. Spotlight speaks as one
+speaker and mounts one avatar; bingo does not speak. The per-speaker analyser demux in
+`OverlayAudio` was real code with no caller.
+
+It does not weaken the two-goof rule and is not a candidate for joining it. That rule is about
+the *platform* not being shaped like any one goof, and it is enforced by the contract harness
+against spotlight and bingo. This is a fixture for one specific claim, and it lives with the test
+that makes the claim.
+
+**The load-bearing assertion is the one where a speaker stays still.** "Both avatars moved" is
+satisfied by a single global amplitude fanned out to every subscriber — precisely the design the
+per-speaker analysers replace — so the test voices alpha alone first and asserts bravo never
+leaves rest. Confirmed by breaking it: collapsing `emit` into a fan-out over every listener set
+makes bravo peak at 1.27 instead of 1.000, and the test says so by name.
+
 ### `tokens.ts` must stay DOM-free
 
 `@goofs/overlay-primitives/tokens` is imported by the Node runtime and by server components. The
@@ -314,6 +338,35 @@ needs to ship as a lean image.
   panel resyncs after every successful dispatch, and a dead socket is now visible in the header
   instead of being something you find out about mid-segment. Worth remembering when adding any
   surface that renders declared state: push is the live channel, not the only one.
+- **Next's dev server 403s `/_next/*` for any host it doesn't recognise, and `127.0.0.1` is
+  one of them.** The harness originally addressed both servers by IP. The overlay page served
+  200, rendered its server HTML, and then never hydrated — the blocked chunk is the client
+  runtime — so the view chunk, which mounts from an effect, never loaded and the overlay was
+  permanently empty. The only evidence was a 403 on a filename nobody was looking at. Use
+  `localhost`; `allowedDevOrigins` is the other fix and needs a production config change to
+  suit a test.
+- **Next refuses to run two dev servers against one `distDir`, and getting the harness its own
+  is three traps in a row.** *"Another next dev server is already running"* — the lock lives
+  inside `.next`, so the browser harness cannot run at all on a machine with `pnpm dev` up
+  unless it builds elsewhere. `distDir` must then be a **relative** path: Next resolves it
+  inside the app directory, so pointing it at a temp dir quietly produces `apps/web/tmp/...`
+  instead. And Next rewrites the tracked `next-env.d.ts` to name whichever `distDir` last ran,
+  so a harness run leaves a checked-in file pointing at a directory only the tests build, and
+  the next `pnpm typecheck` reads its types from there. The harness captures that file before
+  starting and restores it in `stop()`.
+- **esbuild's `keepNames` helper leaks into `page.evaluate`.** Playwright serializes the
+  function to source, but it is *this repo's* source, already transpiled by `tsx` — and esbuild
+  rewrites any function whose name would be lost into a call to its own `__name` helper, which
+  stays behind in Node. The page dies with `ReferenceError: __name is not defined`, naming
+  nothing in this codebase. Named function expressions do not dodge it. `test/browser` installs
+  `globalThis.__name = (fn) => fn` per page via `addInitScript({ content })` — as a literal
+  string, or it would need the helper it is defining.
+- **The compiled view chunk inlines `@goofs/overlay-primitives`, and the cache key does not
+  cover it.** `bundleHash` covers the goof's files; the compiler fingerprint covers the
+  synthesized entries and `SDK_VERSION`. Editing a component in the graphics library invalidates
+  neither, so `.goof-cache` serves a chunk built from the old component. The browser harness
+  never hits this — it gets a fresh temp cache per run — but a dev iterating on
+  `overlay-primitives` will, and it is the same failure shape as the fingerprint bug below.
 - **`tsx watch` only watches `apps/runtime/src`.** Editing a bundle under `goofs/` does not
   restart the runtime, so a changed goof appears to have no effect. Touch a runtime source file.
 - **CORS on `/tts/*` is load-bearing.** The overlay is served by Next on a different origin than
@@ -364,6 +417,27 @@ Actually executed and observed, not merely typechecked:
   the SSML body, the subscription-key header and the explicit output format were all right on
   the first real request, which is a better outcome than the file's own docstring predicted.
   `apps/runtime/scripts/tts-probe.ts` is what made the call and is kept for the next provider.
+- **The audio-reactive path, automated and repeatable** — `pnpm test:browser`, ~13s, no
+  credentials and no metered spend. Both real servers on OS-assigned ports against a scratch
+  database with `TTS_PROVIDER=fixture`; two Playwright tests sampling avatar transforms every
+  animation frame for two seconds a press.
+
+  Spotlight, one line: 122 frames, peak scale 1.251, 118 distinct transforms. Duet with alpha
+  voiced alone: alpha 1.250, **bravo 1.000** — still, on the same frames. Duet with both voiced
+  at once: alpha 1.300, bravo 1.239, 118 and 117 distinct, not frame-for-frame identical. That
+  last one is M4's second "done when", met.
+
+  **Verified by breaking things, which is the part worth trusting.** Collapsing `OverlayAudio.emit`
+  into a fan-out over every listener set → the two-speaker test fails with bravo at 1.27.
+  Removing the CORS grant from `/tts/*` → both tests fail at peak scale 1.000, which is the
+  documented trap that presents as audible speech with a motionless avatar and no error anywhere.
+
+  **And one it does not catch deterministically, stated plainly:** reverting the
+  detached-media-element fix leaves both tests green. Whether Chrome collects the element while
+  `play()` is pending is a GC race, and headless Chromium did not lose it here. The tests assert
+  the observable end state, so they fail whenever that bug actually fires — they are not a
+  deterministic guard against the race itself. Anyone tempted to treat the harness as coverage
+  for that specific bug should read this line first.
 - **A real browser has now rendered both overlays** (headless Chromium via Playwright, 1280x720).
   Bingo's 25-square board and spotlight's avatar, name tag and subtitle all mount and paint; a
   square marked from the panel repaints the overlay over WS; no console errors, no page errors, no
@@ -492,17 +566,20 @@ same primitive with the comparison flipped is two entirely different bits.
 
 ## Suggested next steps
 
-1. **Automate the avatar check.** It has now been run by hand and it found a real bug, which is
-   the argument for it existing permanently — but there is still no browser harness in the repo,
-   so it costs a bespoke CDP script every time. With `TTS_PROVIDER=fixture` it needs no
-   credentials and no spend, so it is the one browser test that can run on every commit.
-2. **Finish M4** — Azure works and one speaker animates, so what remains is two speakers voiced
-   simultaneously animating independently, and the metering hooks; `onMetered` is plumbed but the
-   runtime still never passes it.
-3. **Real Twitch credentials**, then exercise `TwitchChatSource`.
-4. `docker compose build` once, before assuming the deploy path works.
-5. M5 (dry-mode chatter) is small — `SimulatedChatSource` already has description-aware
+1. **Finish M4: the metering hooks.** The only piece left. `onMetered` exists on
+   `SpeechDirectorOptions` and on the context deps and carries the provider name, but
+   `apps/runtime/src/goof/instance.ts` never passes it, and there is no usage table in
+   `packages/db/src/schema.ts` for it to land in — so nothing records usage at all. Wants a
+   table, the wire-up, and attribution per instance carrying the provider, since rates differ.
+2. **Real Twitch credentials**, then exercise `TwitchChatSource` — still the least-trustworthy
+   file in the repo, and the one gap that cannot be closed by writing code.
+3. `docker compose build` once, before assuming the deploy path works.
+4. M5 (dry-mode chatter) is small — `SimulatedChatSource` already has description-aware
    auto-chatter written, it just has no UI.
+
+The avatar check that used to head this list is done: it is `pnpm test:browser` now, it found
+nothing new on the way in, and it is verified to catch two real regressions. See the entry in
+"Verified for real" for what it does and does not guard.
 
 ## The rule, restated
 

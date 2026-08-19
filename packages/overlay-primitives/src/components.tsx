@@ -127,6 +127,12 @@ export function SpeakingAvatar({
     <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: tokens.space[3] }}>
       <div
         ref={ref}
+        // Which channel this element is bound to, readable from the DOM. The binding is
+        // otherwise invisible — the transform is written imperatively and nothing about the
+        // rendered markup says whose voice moves it — so a wrong or missing subscription looks
+        // exactly like silence. The browser harness asserts per-speaker routing through this,
+        // and it is the same attribute to reach for when an overlay is motionless in OBS.
+        data-goof-speaker={speaker}
         style={{
           transform: "scale(1) translateY(0)",
           transformOrigin: "center bottom",
