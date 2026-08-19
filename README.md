@@ -133,8 +133,6 @@ the control panel is reachable by anyone who can reach the box.
 - [MVP](docs/MVP.md) — scope of the first shippable thing
 - [Implementation Plan](docs/Implementation%20Plan.md) — the contract, stack, storage, build sequence
 - [Goof Catalog](docs/Goof%20Catalog.md) — concrete goofs shaping what primitives we need
-- [Goof Authoring](docs/Goof%20Authoring.md) — how to write a good bundle, and the authoring half
-  of the eventual codegen prompt
 - [Business Model](docs/Business%20Model.md) — tiers, metering, open pricing questions
 - [Build Notes](docs/Build%20Notes.md) — **start here to pick the work up**: current state,
   non-obvious decisions, what's verified vs. only written, next steps

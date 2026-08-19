@@ -17,17 +17,17 @@ obvious from the code alone.
 | M1 Twitch auth + chat | **Partial.** Code exists and typechecks. `TwitchChatSource` has never run against a live Twitch app, so M1's "done when" is unmet. |
 | M2 The contract | **Done.** All three "done when" conditions automated and passing. |
 | M3 Overlay host + panel + graphics library | **Done.** All three "done when" conditions verified against both goofs on real processes. |
-| TTS provider abstraction | **Done.** Not a numbered milestone — done out of band after M3, see below. |
-| M4 TTS + audio-reactive animation | **Next.** Mostly verification plus metering; the plumbing already exists. |
+| TTS provider abstraction | **Done, and now verified against a real account** — Azure. A `fixture` provider returns checked-in real speech with no credentials, so the overlay's analyser is exercisable for free. |
+| M4 TTS + audio-reactive animation | **In progress.** Real speech (Azure) and one speaker animating are both verified in a browser. Left: two simultaneous speakers, and the metering hooks. |
 | M5–M9 | Not started. |
 
 Git: branch **`m2-contract`**, 28 commits ahead of **`master`** (the default branch is `master`,
 not `main` — an earlier version of this line said otherwise) and not yet merged.
 `.obsidian/workspace.json` is deliberately left uncommitted — editor UI state.
 
-Gate as of the last commit: **11 packages typechecking, 65 tests passing, web build clean.**
+Gate as of the last commit: **11 packages typechecking, 68 tests passing, web build clean.**
 Measured with `--force` rather than off a cached Turbo run — the counts are runtime 35,
-codegen 10, tts 10, platform-primitives 10, 0 failing.
+codegen 10, tts 13, platform-primitives 10, 0 failing.
 
 ## What exists now
 
@@ -56,12 +56,6 @@ a raw `{ controlId, value }` dispatch with no descriptor lookup in the way. Cont
 (`app/dev/content/*.ts`) for the same reason the guide's is — explaining a new surface must not
 require touching component code. Gated by `devPagesEnabled` (`lib/dev.ts`): off in production
 unless `ENABLE_DEV_PAGES=1`, because there is no auth layer to put in front of them.
-
-[Goof Authoring](Goof%20Authoring.md) is new: the rules for writing a bundle well, each one a
-mistake we made and fixed rather than a principle we assumed. It exists to be pasted into M6's
-codegen prompt, which is why it argues its cases instead of listing them — a model needs the
-reason to generalise from. Add to it whenever a goof turns out badly for a reason the types
-could not have caught.
 
 `packages/codegen` holds only the static-ban half of M6's validation — `src/rules.ts`, the
 banned-API lint rules carried over from the first build, with tests asserting each ban actually
@@ -256,6 +250,48 @@ needs to ship as a lean image.
 
 ## Traps that cost time here
 
+- **The overlay's audio element was never in the document, and every line was silently
+  dropped.** `OverlayAudio.play` built a detached `new Audio()`, and Chrome collects a detached
+  media element while its `play()` promise is still pending — the promise rejects with
+  *"The play() request was interrupted because the media was removed from the document"*. The
+  `catch` around it reads every rejection as a refused autoplay and drops the line by design, so
+  the failure had no symptom at all: no console error, no network failure, `AudioContext` in
+  `running`, the audio file fetched and served correctly. Nothing distinguished it from working.
+  The element is now appended to `document.body` (hidden, and removed again in `Channel.stop`).
+
+  Two things kept this invisible for as long as it existed. The only TTS provider that had ever
+  run was the silent one, so "no motion" was already the expected outcome and had a standing
+  explanation. And the `catch` is deliberately quiet, which is right for autoplay refusal and
+  wrong for everything else — worth remembering that it still cannot tell the two apart, so a
+  future playback failure will look exactly like this one did.
+- **The root `.env` was never loaded in local dev, by either app.** `apps/runtime/src/env.ts`
+  imported `dotenv/config`, which reads `process.cwd()`, and turbo runs every task from its own
+  package directory — so `pnpm dev` looked for `apps/runtime/.env`, found nothing, and fell
+  through to the defaults in that file. Nothing reported it, because every var there has a
+  fallback and the one that does not (`TTS_PROVIDER`) degrades to silence by design. That is the
+  real reason TTS "had never run against a real account": credentials in the root file were
+  invisible to the process that needed them, so setting `TTS_PROVIDER=azure` changed nothing.
+  Docker was unaffected — `docker-compose.yml` passes `env_file: .env` — which is exactly what
+  made it survive this long. Both apps now load `resolve(REPO_ROOT, ".env")` explicitly. For
+  `apps/web` that has to happen in `next.config.ts` rather than in `src/lib/env.ts`: the env
+  module is reached from Server Components and Turbopack will not resolve `dotenv` into that
+  graph, while the config file is plain Node evaluated before the app starts.
+
+  **Loading the file was only half of it, and the second half bites harder.** The root `.env`
+  holds *relative* paths — `DATABASE_PATH=./data/goofs.db`, `TTS_AUDIO_DIR=./data/tts` — which
+  are only meaningful from the repo root, and each process runs from its own package directory.
+  Resolved against `process.cwd()`, the runtime opened `apps/runtime/data/goofs.db` while the
+  web app opened `data/goofs.db`: two halves of one system, silently not sharing a database. The
+  symptom is deeply misleading — the runtime logs that it seeded `inst-spotlight`, the API serves
+  it, and every overlay and panel route 404s on it. Both apps now anchor relative config paths to
+  the repo root. `TTS_AUDIO_DIR` is normalized in place in the runtime's `env.ts` because two
+  independent readers derive it, one of them inside `@goofs/platform-primitives`; left relative
+  it reaches `res.sendFile` as a 500 rather than as a wrong directory.
+
+  The general shape, worth keeping: **fixing where config is read exposes every place that
+  config was never actually applied.** All three of these were dormant behind the same bug, and
+  each one surfaced only once the previous was fixed.
+
 - **The compiled-bundle cache was keyed only by bundle hash**, which covers the goof's own files
   and nothing about how the platform compiles them. Adding the `capabilities` export to the
   synthesized entry silently reused every existing artifact, and the failure mode was the worst
@@ -313,6 +349,22 @@ Actually executed and observed, not merely typechecked:
 - View chunks compile, serve with the right content type, and import cleanly as ESM exporting
   `mount`.
 - TTS provider selection: `TTS_PROVIDER=azure` changes the resolved provider with no code change.
+- **`SpeakingAvatar` actually animating, in a real browser.** Headless Chromium over CDP against
+  the dev servers with `TTS_PROVIDER=fixture`: one spoken line drove 180 samples of the avatar's
+  inline transform, all 180 distinct, `scale` rising from 1.000 to 1.337 and lift from 0 to
+  ~9px, with the audio element mid-playback at 9.0s of a 15.9s file. Bingo's board renders
+  alongside with no errors, so the overlay host is still not TTS-shaped. The only console noise
+  is `favicon.ico` 404ing and Chrome extension "disconnected port object" errors from the
+  browser profile — neither is ours.
+
+  This is the last thing M3 built that had never been observed working, and it did not work: see
+  the detached-media-element trap below. It is now the cheapest check in the repo — no
+  credentials, no spend — which is the whole reason the fixture provider exists.
+- **Azure AI Speech against a real account.** One line synthesized in ~0.8s to a 24kHz mono MP3,
+  15.9s long, mean -22.2dB and peaking at -2.4dB. Nothing in the call shape needed changing —
+  the SSML body, the subscription-key header and the explicit output format were all right on
+  the first real request, which is a better outcome than the file's own docstring predicted.
+  `apps/runtime/scripts/tts-probe.ts` is what made the call and is kept for the next provider.
 - **A real browser has now rendered both overlays** (headless Chromium via Playwright, 1280x720).
   Bingo's 25-square board and spotlight's avatar, name tag and subtitle all mount and paint; a
   square marked from the panel repaints the overlay over WS; no console errors, no page errors, no
@@ -352,19 +404,7 @@ Actually executed and observed, not merely typechecked:
 
 **Never run, and the honest gaps:**
 
-- **Real TTS audio, and with it `SpeakingAvatar`'s motion.** Only the silent provider has ever run.
-  The audio graph is confirmed correct in a browser: the WAV is fetched (206, `access-control-
-  allow-origin: *`), the element reaches `playing`, the `AudioContext` is `running`, and the rAF
-  loop read the analyser 299 times across one line. Every sample came back exactly 128 — digital
-  silence — so amplitude stays 0 and the avatar never leaves `scale(1) translateY(0)`.
-
-  That is the silent provider being honest, not a bug in the graph: `silent.ts` zeroes its sample
-  data outright. Note the provider's own docstring claims it makes "the overlay's analyser graph"
-  exercisable without credentials — **it does not**, and cannot while the samples are zeroed.
-  Either give it a low-amplitude waveform or stop claiming that; the animation is unverifiable
-  until one of the two happens.
 - **`TwitchChatSource`** against a live Twitch app — still the least-trustworthy file in the repo.
-- **Azure TTS** against a real account.
 - **`docker compose build`** — still never run.
 - The codegen pipeline does not exist.
 
@@ -453,11 +493,13 @@ same primitive with the comparison flipped is two entirely different bits.
 
 ## Suggested next steps
 
-1. **Decide what the silent provider owes the analyser** (see the TTS gap above) — a low-amplitude
-   waveform makes `SpeakingAvatar` verifiable with no credentials and no spend, which is the only
-   part of the overlay a browser still cannot exercise.
-2. **Get an ElevenLabs key in and run M4 for real** — real speech, two simultaneous speakers
-   animating independently, bingo still rendering alongside. Then wire the metering hooks.
+1. **Automate the avatar check.** It has now been run by hand and it found a real bug, which is
+   the argument for it existing permanently — but there is still no browser harness in the repo,
+   so it costs a bespoke CDP script every time. With `TTS_PROVIDER=fixture` it needs no
+   credentials and no spend, so it is the one browser test that can run on every commit.
+2. **Finish M4** — Azure works and one speaker animates, so what remains is two speakers voiced
+   simultaneously animating independently, and the metering hooks; `onMetered` is plumbed but the
+   runtime still never passes it.
 3. **Real Twitch credentials**, then exercise `TwitchChatSource`.
 4. `docker compose build` once, before assuming the deploy path works.
 5. M5 (dry-mode chatter) is small — `SimulatedChatSource` already has description-aware
