@@ -14,7 +14,7 @@ They differ on all four goof-owned parts:
 | | `spotlight` | `bingo` |
 |---|---|---|
 | State | flat scalars | collections (`cells[]`, `marked[]`) |
-| Controls | fixed, unparameterized | a 25-cell grid, re-declared as the board changes |
+| Controls | fixed, unparameterized | a 25-cell grid plus a square editor, re-declared as the board changes |
 | Capabilities | declares `["chat", "pool", "tts"]` | declares `[]` |
 | View | one avatar | a grid |
 
@@ -28,6 +28,15 @@ credentials, no LLM tokens, no TTS spend, no live viewers.
 
 Reaching for something undeclared logs a warning, once per instance, into the panel's log
 section. It does not withhold the capability and does not throw.
+
+The board's squares are editable from the panel: a `select` picks a square and a `text` field
+renames it, and the picker's options, the grid's labels and the field's placeholder are all
+rebuilt by the same `declare` call. Worth knowing as evidence rather than as a feature — it is a
+new streamer-facing capability that needed no platform change at all, because a goof inventing
+controls for whatever it needs is what the published-control contract is for. Editing by picker
+rather than by clicking a square is not a preference: a grid press already means "mark", and the
+only thing that could show a selected cell is its presentational `state`, which the panel styles
+for `"marked"` and nothing else.
 
 Neither is throwaway. Both are real entries in [the Goof Catalog](../docs/Goof%20Catalog.md), and
 bingo is precisely the free-tier shape: server compute only, no metered spend.
