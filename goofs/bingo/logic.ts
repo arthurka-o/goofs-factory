@@ -1,5 +1,11 @@
 import type { GoofContext } from "@goofs/goof-sdk";
-import { buildControls, CELL_PREFIX } from "./controls";
+import {
+  buildControls,
+  CELL_PREFIX,
+  pickedSquare,
+  SQUARE_PICK_ID,
+  SQUARE_TEXT_ID,
+} from "./controls";
 import { DEFAULT_CELLS, type State } from "./state";
 
 /**
@@ -11,8 +17,9 @@ import { DEFAULT_CELLS, type State } from "./state";
 export default function start(goof: GoofContext<State>) {
   const republish = (next: State) => {
     // Re-declaring on every change is normal, not exceptional: the panel renders whatever
-    // the current declaration is, so the board's marks live in the declaration itself.
-    goof.controls.declare(buildControls(next));
+    // the current declaration is, so the board's marks and labels live in the declaration
+    // itself — and the editor's picker and placeholder are rebuilt from the same call.
+    goof.controls.declare(buildControls(next, goof.controls.value(SQUARE_PICK_ID)));
   };
 
   republish(goof.state.get());
@@ -33,11 +40,38 @@ export default function start(goof: GoofContext<State>) {
     republish(next);
   });
 
+  /** Renaming a square is the streamer writing their own board, so it must not disturb marks. */
+  goof.controls.on(SQUARE_TEXT_ID, (value) => {
+    const text = typeof value === "string" ? value.trim() : "";
+    if (text === "") return;
+
+    const state = goof.state.get();
+    const index = pickedSquare(state, goof.controls.value(SQUARE_PICK_ID));
+    if (index === null) return;
+
+    const cells = state.cells.map((cell, i) => (i === index ? text : cell));
+    void goof.state.publish({ cells });
+    republish({ ...state, cells });
+  });
+
+  // Picking a different square changes nothing on the board — it re-declares so the text
+  // field's placeholder shows what that square currently says.
+  goof.controls.on(SQUARE_PICK_ID, () => republish(goof.state.get()));
+
   goof.controls.on("shuffle", () => {
     const state = goof.state.get();
-    const cells = shuffle(DEFAULT_CELLS);
+    // The *current* cells, not the defaults: a shuffle that silently discarded the squares
+    // the streamer wrote would make the editor useless.
+    const cells = shuffle(state.cells);
     const next: State = { ...state, cells, marked: [], lines: [] };
     void goof.state.publish({ cells, marked: [], lines: [] });
+    republish(next);
+  });
+
+  goof.controls.on("restoreSquares", () => {
+    const state = goof.state.get();
+    const next: State = { ...state, cells: DEFAULT_CELLS, marked: [], lines: [] };
+    void goof.state.publish({ cells: DEFAULT_CELLS, marked: [], lines: [] });
     republish(next);
   });
 
