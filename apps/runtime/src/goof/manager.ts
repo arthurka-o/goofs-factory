@@ -11,6 +11,7 @@ import type { ChatMode, InstanceSnapshot, RuntimeEvent } from "@goofs/types";
 import { FilteredChatSource, resolveChatFilter } from "../chatSource/filter";
 import { compileBundle, type CompiledBundle } from "./loader";
 import { GoofInstanceRuntime } from "./instance";
+import { usageTotals } from "./usage";
 
 export interface GoofManagerDeps {
   db: Db;
@@ -206,6 +207,10 @@ export class GoofManager {
         configured: this.deps.ttsProvider.audible,
       },
       requestedVoices: runtime.currentRequestedVoices(),
+      // Read from the table rather than from a counter on the runtime object: spend is the
+      // one thing that must survive a restart *and* be correct after one, and an in-memory
+      // tally would silently reset to zero every deploy.
+      usage: usageTotals(this.deps.db, instanceId),
     };
   }
 

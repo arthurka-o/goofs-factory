@@ -118,6 +118,22 @@ export type PlatformAction =
 
 export type ChatMode = "dry" | "live";
 
+/**
+ * What one instance has spent, in the quantities vendors actually bill on.
+ *
+ * Raw metered quantities, never money and never goof tokens: the rates are an open question
+ * and will change independently of anything here, so applying one at this layer would mean
+ * un-applying it to reprice history. `providers` is what makes the numbers priceable — the
+ * same character count costs differently per vendor, which is the whole reason the provider
+ * is recorded per call.
+ */
+export interface InstanceUsage {
+  tts: { calls: number; characters: number };
+  llm: { calls: number; inputTokens: number; outputTokens: number };
+  /** Every vendor this instance has actually reached, sorted. */
+  providers: string[];
+}
+
 /** REST snapshot both the overlay and the panel fetch on mount, before subscribing. */
 export interface InstanceSnapshot {
   instance: GoofInstance;
@@ -130,4 +146,10 @@ export interface InstanceSnapshot {
   tts: { provider: string; configured: boolean };
   /** Voice aliases this goof has actually asked for, so the panel can offer bindings. */
   requestedVoices: string[];
+  /**
+   * Metered spend for this instance. On the snapshot rather than pushed over the socket
+   * because it changes at the rate external calls happen, not at frame rate, and the panel
+   * already resyncs after every dispatch.
+   */
+  usage: InstanceUsage;
 }

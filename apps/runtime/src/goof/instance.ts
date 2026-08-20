@@ -5,6 +5,7 @@ import type { ChatSource, ControlDescriptor, ControlValue, LogLevel, Viewer } fr
 import type { GoofStateSnapshot, RuntimeEvent } from "@goofs/types";
 import type { CompiledBundle } from "./loader";
 import { InstancePersistence } from "./persistence";
+import { recordUsage, type UsageAttribution } from "./usage";
 
 /**
  * State pushes are coalesced to roughly frame rate. A goof publishing per chat message means
@@ -141,6 +142,28 @@ export class GoofInstanceRuntime {
         });
       },
       onLog: (level, message) => this.log(level, message),
+
+      // Written straight through, and wrapped, for two different reasons.
+      //
+      // Straight through because a metered call is already rate-limited by the speech channel
+      // budget — there is no chat-frequency burst here to coalesce away, and a billing row is
+      // the one thing worth a synchronous write.
+      //
+      // Wrapped because of *where* this callback runs: inside `SpeechDirector.run`, before the
+      // line is delivered and inside the try that reports synthesis failures. An exception
+      // escaping here would drop the speech, and report the drop as "TTS failed" — a metering
+      // fault silencing the stream and then lying about the cause. Usage we could not record
+      // is worth a log line and nothing more.
+      onMetered: (usage) => {
+        try {
+          recordUsage(this.deps.db, this.attribution(), usage);
+        } catch (err) {
+          this.log(
+            "error",
+            `Failed to record usage: ${err instanceof Error ? err.message : String(err)}`
+          );
+        }
+      },
     });
 
     this.handle = handle;
@@ -245,6 +268,19 @@ export class GoofInstanceRuntime {
       data: this.data,
       controls: this.controls,
       pool: this.pool,
+    };
+  }
+
+  /**
+   * Attribution for a metered call. Read off the rows rather than captured at construction
+   * so it cannot drift, and carrying all three ids because a usage row keeps no foreign keys
+   * — a bill has to survive the goof it was for being deleted.
+   */
+  private attribution(): UsageAttribution {
+    return {
+      streamerId: this.deps.instance.streamerId,
+      goofInstanceId: this.instanceId,
+      goofDefinitionId: this.deps.definition.id,
     };
   }
 

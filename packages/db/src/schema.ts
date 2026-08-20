@@ -24,6 +24,9 @@ import type {
 
 const now = sql`(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`;
 
+/** What kind of metered call a usage row records. Matches `MeteredUsage.kind`. */
+export type UsageKind = "tts" | "llm";
+
 export const streamers = sqliteTable("streamers", {
   id: text("id").primaryKey(),
   twitchUserId: text("twitch_user_id"),
@@ -168,6 +171,60 @@ export const goofStateSnapshots = sqliteTable("goof_state_snapshots", {
 });
 
 /**
+ * One row per metered external call, attributed to the instance that caused it.
+ *
+ * `provider` is on every row because **rates differ per vendor**, so a count that only knew
+ * "characters" would silently misprice the moment the provider changed — and switching TTS
+ * vendor is a rebind here by design, so that moment is expected rather than hypothetical.
+ * `model` is the provider-side SKU the rate actually hangs off: an LLM model id, or the
+ * concrete voice id for speech, since a provider's premium voices are not priced like its
+ * ordinary ones.
+ *
+ * **Deliberately not a foreign key to anything.** Every other table cascades from the
+ * streamer or the instance, which is right for state and wrong for a financial record:
+ * deleting a goof would erase the evidence of what it already spent, and re-adding it would
+ * come back with a clean slate. The ids are recorded as plain columns so a row outlives
+ * everything it refers to.
+ *
+ * Written straight through rather than coalesced like state, and the asymmetry is the point.
+ * State publishes at chat frequency; metered calls are gated by the speech channel budget, so
+ * there is nothing here worth batching — and a coalesced billing row lost to a crash is worse
+ * than the write it saved.
+ *
+ * Grows without bound, like generation attempts, and is prunable the same way: aggregate to a
+ * period and drop the detail once a period is billed.
+ */
+export const goofUsageEvents = sqliteTable(
+  "goof_usage_events",
+  {
+    id: text("id").primaryKey(),
+    /** Denormalized, not a reference — see above. Who gets billed. */
+    streamerId: text("streamer_id").notNull(),
+    /** Attribution is per instance, so two streamers running one goof are billed separately. */
+    goofInstanceId: text("goof_instance_id").notNull(),
+    /** The axis for "what does this goof cost to run", which is what prices a library goof. */
+    goofDefinitionId: text("goof_definition_id").notNull(),
+    kind: text("kind").$type<UsageKind>().notNull(),
+    /** The vendor actually called. Rates differ, so a usage row without one is unpriceable. */
+    provider: text("provider").notNull(),
+    /** LLM model id, or the resolved voice id. Null means the provider's own default. */
+    model: text("model"),
+    /** The role the goof asked to speak as, so spend is answerable per voice, not just per goof. */
+    voiceAlias: text("voice_alias"),
+    /** TTS's billed unit. */
+    characters: integer("characters").notNull().default(0),
+    /** LLM's billed units, kept apart because input and output are not priced the same. */
+    inputTokens: integer("input_tokens").notNull().default(0),
+    outputTokens: integer("output_tokens").notNull().default(0),
+    createdAt: text("created_at").notNull().default(now),
+  },
+  (table) => [
+    index("goof_usage_events_instance_idx").on(table.goofInstanceId, table.createdAt),
+    index("goof_usage_events_streamer_idx").on(table.streamerId, table.createdAt),
+  ]
+);
+
+/**
  * Failed and successful generation rounds alike. Deliberately *not* in the definition
  * tables, so code that failed validation can never be loaded by any path.
  *
@@ -200,4 +257,5 @@ export type GoofDefinitionRow = typeof goofDefinitions.$inferSelect;
 export type GoofDefinitionVersionRow = typeof goofDefinitionVersions.$inferSelect;
 export type GoofInstanceRow = typeof goofInstances.$inferSelect;
 export type GoofStateSnapshotRow = typeof goofStateSnapshots.$inferSelect;
+export type GoofUsageEventRow = typeof goofUsageEvents.$inferSelect;
 export type GoofGenerationAttemptRow = typeof goofGenerationAttempts.$inferSelect;

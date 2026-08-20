@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ChatSource, GoofCapability, LogLevel } from "@goofs/goof-sdk";
 import type { TtsProvider } from "@goofs/tts";
-import { createGoofContext } from "../src/context";
+import { createGoofContext, type GoofContextDeps, type MeteredUsage } from "../src/context";
 
 const chat: ChatSource = {
   onMessage: () => () => {},
@@ -16,8 +16,12 @@ const ttsProvider: TtsProvider = {
   synthesize: async () => ({ audio: new Uint8Array([1]), contentType: "audio/wav" }),
 };
 
-function build(capabilities?: GoofCapability[]) {
+function build(
+  capabilities?: GoofCapability[],
+  overrides: Partial<GoofContextDeps<Record<string, unknown>>> = {}
+) {
   const logs: { level: LogLevel; message: string }[] = [];
+  const metered: MeteredUsage[] = [];
   const handle = createGoofContext<Record<string, unknown>>({
     chat,
     capabilities,
@@ -28,16 +32,21 @@ function build(capabilities?: GoofCapability[]) {
     voiceBindings: () => ({}),
     storeAudio: async () => "test://audio",
     estimateSpeechDurationMs: () => 0,
-    complete: async () => "",
+    complete: async () => ({
+      text: "",
+      usage: { provider: "anthropic" as const, model: "test-model", inputTokens: 0, outputTokens: 0 },
+    }),
     onStateChange: () => {},
     onControlsChange: () => {},
     onControlValuesChange: () => {},
     onPoolChange: () => {},
     onSpeech: () => {},
     onLog: (level, message) => logs.push({ level, message }),
+    onMetered: (usage) => metered.push(usage),
+    ...overrides,
   });
   const undeclared = () => logs.filter((l) => l.message.includes("without declaring"));
-  return { ...handle, logs, undeclared };
+  return { ...handle, logs, metered, undeclared };
 }
 
 test("declared capabilities are used without complaint", async () => {
@@ -99,7 +108,10 @@ test("warning does not withhold the capability", async () => {
     voiceBindings: () => ({}),
     storeAudio: async () => "test://audio",
     estimateSpeechDurationMs: () => 0,
-    complete: async () => "",
+    complete: async () => ({
+      text: "",
+      usage: { provider: "anthropic" as const, model: "test-model", inputTokens: 0, outputTokens: 0 },
+    }),
     onStateChange: () => {},
     onControlsChange: () => {},
     onControlValuesChange: () => {},
@@ -195,4 +207,107 @@ test("setting a control does not invoke its handler", () => {
   assert.equal(handle.context.controls.value("notes"), "normalized");
 
   handle.dispose();
+});
+
+/* --------------------------------------------------------------------------------------- */
+/* Metering                                                                                  */
+/* --------------------------------------------------------------------------------------- */
+
+/**
+ * Attribution is what makes a usage row priceable, and the vendor is the load-bearing half:
+ * the same character count costs differently per provider, and switching provider here is a
+ * config rebind by design — so a metered call that did not say who served it would misprice
+ * silently the first time a streamer changed vendor.
+ */
+test("a spoken line is metered with the vendor that served it and the billed characters", async () => {
+  const goof = build(["tts"]);
+
+  await goof.context.tts.speak("twelve chars", { as: "narrator", voice: "narrator" });
+
+  assert.equal(goof.metered.length, 1);
+  assert.deepEqual(goof.metered[0], {
+    kind: "tts",
+    provider: "fake",
+    // The provider's own default, *not* undefined. An unbound alias is a config gap and the
+    // provider falls back — but the vendor still billed a specific voice, and vendors do not
+    // price their voice tiers alike, so a row that said "the default" could not be priced.
+    model: "default",
+    voiceAlias: "narrator",
+    characters: 12,
+  });
+
+  goof.dispose();
+});
+
+test("the metered voice is the one actually resolved, not the alias the goof named", async () => {
+  const goof = build(["tts"], { voiceBindings: () => ({ narrator: "provider-voice-7" }) });
+
+  await goof.context.tts.speak("hi", { as: "narrator", voice: "narrator" });
+
+  assert.equal(goof.metered[0].model, "provider-voice-7");
+  assert.equal(goof.metered[0].voiceAlias, "narrator");
+
+  goof.dispose();
+});
+
+/**
+ * The regression this pair exists for. Metering used to happen *before* the call and record
+ * `prompt.length` — which charged for calls that never happened, and charged them in a unit
+ * nobody bills on: prompt characters miss the system message entirely and are blind to the
+ * completion, which is the expensive half.
+ */
+test("an LLM call is metered from what the vendor reported, not from the prompt", async () => {
+  const goof = build(["llm"], {
+    complete: async () => ({
+      text: "an answer",
+      usage: {
+        provider: "anthropic" as const,
+        model: "claude-sonnet-5",
+        inputTokens: 41,
+        outputTokens: 7,
+      },
+    }),
+  });
+
+  const answer = await goof.context.llm.complete("a prompt far longer than 41 characters, in fact");
+
+  assert.equal(answer, "an answer", "the goof still gets a plain string; usage is ours");
+  assert.deepEqual(goof.metered, [
+    {
+      kind: "llm",
+      provider: "anthropic",
+      model: "claude-sonnet-5",
+      inputTokens: 41,
+      outputTokens: 7,
+    },
+  ]);
+
+  goof.dispose();
+});
+
+test("an LLM call that fails is not metered", async () => {
+  const goof = build(["llm"], {
+    complete: async () => {
+      throw new Error("vendor down");
+    },
+  });
+
+  await assert.rejects(() => goof.context.llm.complete("a prompt"), /vendor down/);
+  assert.deepEqual(goof.metered, [], "a call that never happened must not be billed");
+
+  goof.dispose();
+});
+
+test("an unbound alias still meters the concrete voice the vendor billed for", async () => {
+  const goof = build(["tts"], { voiceBindings: () => ({}) });
+
+  await goof.context.tts.speak("unbound", { as: "narrator", voice: "nobody-bound-this" });
+
+  assert.equal(
+    goof.metered[0].model,
+    ttsProvider.defaultVoiceId,
+    "the platform resolved nothing, but the provider charged for something"
+  );
+
+  goof.dispose();
 });

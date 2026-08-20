@@ -45,8 +45,16 @@ export async function storeSpeechAudio(result: SynthesisResult): Promise<string>
 export interface SpeechUsage {
   characters: number;
   provider: string;
-  /** The provider-specific voice actually used, or undefined if the provider's default. */
-  voiceId: string | undefined;
+  /**
+   * The provider-specific voice actually used — **always concrete, never undefined.**
+   *
+   * An unbound alias resolves to no voice and the provider falls back to its own default,
+   * which is right for synthesis and wrong for a usage record: the vendor still billed a
+   * specific voice, and vendors do not price their voice tiers alike. Recording "the default"
+   * would leave the row unpriceable, and resolving it later cannot work either, since the
+   * default is configuration that moves.
+   */
+  voiceId: string;
   /** The alias the goof asked for, if any. */
   alias: string | undefined;
 }
@@ -138,7 +146,10 @@ export class SpeechDirector {
       this.options.onMetered?.({
         characters: text.length,
         provider: this.options.provider.name,
-        voiceId,
+        // Not `voiceId` — that is undefined whenever the alias is unbound, and the provider
+        // then bills for its own default. Metering has to name the voice the vendor actually
+        // charged for, not the one the platform managed to resolve.
+        voiceId: voiceId ?? this.options.provider.defaultVoiceId,
         alias,
       });
 

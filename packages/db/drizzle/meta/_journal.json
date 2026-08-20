@@ -22,6 +22,13 @@
       "when": 1786923278188,
       "tag": "0002_busy_professor_monster",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1787182902987,
+      "tag": "0003_violet_the_hunter",
+      "breakpoints": true
     }
   ]
 }
