@@ -19,16 +19,48 @@ obvious from the code alone.
 | M3 Overlay host + panel + graphics library | **Done.** All three "done when" conditions verified against both goofs on real processes. |
 | TTS provider abstraction | **Done, and now verified against a real account** — Azure. A `fixture` provider returns checked-in real speech with no credentials, so the overlay's analyser is exercisable for free. |
 | M4 TTS + audio-reactive animation | **Done.** All three "done when" conditions met. Real speech (Azure) verified against a live account; one speaker animating and two speakers animating independently are both asserted by an automated browser harness; metering now records every TTS and LLM call per instance, and the panel shows the spend. |
-| M5–M9 | Not started. |
+| LLM provider abstraction | **Done.** `@goofs/llm` is a registry shaped like `@goofs/tts`, resolved once at boot and passed down. A deterministic `fixture` provider answers with no credentials, which is what makes rehearsal and CI credential-free. |
+| M5 Dry-mode | **Done.** All of the "done when" verified against a real runtime process and asserted in `apps/runtime/test/rehearsal.test.ts`. A fabricated cast fills a goof's pool unprompted and drives the whole speech path with no real viewer and no API key. |
+| M6–M9 | Not started. |
 
 Git: branch **`m2-contract`**, 33 commits ahead of **`master`** (the default branch is `master`,
 not `main` — an earlier version of this line said otherwise) and not yet merged.
 
-Gate as of the last commit: **12 packages typechecking, 86 tests passing, web build clean, plus
+Gate as of the last commit: **12 packages typechecking, 103 tests passing, web build clean, plus
 2 browser tests.** Measured with `--force` rather than off a cached Turbo run — the counts are
-runtime 42, codegen 10, tts 19, platform-primitives 15, 0 failing. The browser tests are a
+runtime 50, codegen 10, tts 19, platform-primitives 15, llm 9, 0 failing. The browser tests are a
 separate command (`pnpm test:browser`, ~13s) because they need Playwright's Chromium on the
 machine, which `pnpm test`'s "runs on a fresh checkout" promise cannot cover.
+
+## Deployment status: none, and what that buys us
+
+**This project is not deployed. It runs on one laptop, it is not on GitHub, it has no users, no
+streamers, and no data anyone would miss.** Deployment is coming, but it has not happened.
+
+The consequence is worth stating plainly, because several sections of these docs and of
+[Implementation Plan](Implementation%20Plan.md) reason about change being expensive:
+
+- **Breaking changes are free right now.** Goof-facing contract changes, `GoofContext` additions
+  and removals, schema migrations, renames across every package — take them now rather than
+  designing around them. There is nobody to break.
+- **The database is disposable**, on one condition: everything in it must be reproducible from
+  seed. `seedContractGoofs` rebuilds both contract goofs from `goofs/` on boot, so wiping
+  `data/` and starting over is a normal move, not a recovery event. The moment something exists
+  that seed cannot reproduce, that stops being true — and that is the thing to notice, not the
+  wipe itself.
+- **The "point of no return" reasoning is sound but not yet binding.** "The goof-facing contract
+  is the expensive thing to change once bundles are generated and stored" stays true as written.
+  It simply does not apply yet: no bundles have been generated, nothing is stored that matters,
+  and M6 is where it starts to bite. Until then, prefer the correct change over the compatible
+  one.
+
+**What this does not license.** `.env` holds real credentials against real accounts, and TTS and
+LLM calls are real money. Free to break is not free to spend — a rehearsal loop left running
+against a paid vendor costs exactly as much as a live one.
+
+**This ends on an explicit say-so.** Arthur will state when the project moves to staging or
+production. Until that sentence has been said, assume everything above holds. After it, assume
+none of it does.
 
 ## What exists now
 
@@ -483,6 +515,15 @@ Actually executed and observed, not merely typechecked:
 
 - Full dry-mode loop: `!play` → pool → reroll → viewer selected → chat message → speech dispatched
   → WS push → REST snapshot agrees.
+- **The same loop with nobody typing anything.** Against a real runtime process on a scratch
+  database: `startAutoChatter` filled the spotlight goof's `!play` pool with all twelve cast
+  members in four seconds, a reroll selected `sim-sir_yaps_a_lot`, and their generated line was
+  spoken through Azure — no real viewer, no hand-typed message, no LLM key. A 200-message
+  commanded burst put exactly twelve people in the pool, which is the pool's `userId` dedupe
+  behaving under a stampede rather than a coincidence.
+- **The LLM fallback chain, observed at boot:** with no `ANTHROPIC_API_KEY`, the runtime logs
+  `anthropic is not configured — falling back to fixture` and reports `real: false` on the
+  snapshot, which is what the panel renders rather than implying a model answered.
 - Both goofs running concurrently on one platform; stopping one leaves the other untouched.
 - Two instances of one definition with fully independent state.
 - **A genuinely killed process** restarted and resumed only what was running, board still marked.
@@ -602,6 +643,38 @@ The docs were rewritten to say chat and stats are provider abstractions rather t
 Chat mostly already was; stats does not exist at all. Worth stating precisely, because the two
 look like one change and are not.
 
+**The audit, as of M5.** Chat, TTS and LLM are all provider abstractions with a credential-free
+stand-in each; pool is derived from chat and correctly not a provider; stats, polls and channel
+points do not exist; and neither the clock nor randomness is abstracted at all. That last pair
+is not a stylistic gap — `goofs/bingo/logic.ts` calls `Math.random()` and nothing bans it, so
+goofs are non-deterministic by construction and a replayable rehearsal is impossible until
+`random()` and `now()` are context methods with a lint rule behind them.
+
+**Dry-mode is a property, not a feature, and that is the useful way to hold it.** Any capability
+behind a provider abstraction gets rehearsal for free — bind the stand-in instead of the vendor
+and nothing above notices. The corollary is the part worth remembering: *wherever rehearsal is
+hard to build, an abstraction is missing*. Building M5 is what surfaced the LLM asymmetry below,
+because dry-mode's own chatter was the caller that could not swap its provider.
+
+**LLM: now real, and it was the last exception.** `platform-primitives/context.ts` imported
+`llmGenerateText` at module scope while chat and TTS were both injected, so the LLM was the one
+capability that could not be faked, swapped, or reasoned about from outside — and the one that
+could not have survived the sandbox boundary the pass-it-in shape exists to make possible. It is
+now `LlmProvider`, resolved once at boot and passed down like `TtsRegistry`, with a
+deterministic `fixture` that ships as product. Every caller's `isLlmConfigured()` branch and its
+private bank of canned fallbacks went away with it — a vendor check had no business in a chat
+source. It stops one step short of `@goofs/tts`: a single provider rather than a registry,
+because a *voice alias binds to a vendor* and nothing binds an LLM call to one yet. When
+something does, it becomes `resolveLlmRegistry` and looks identical.
+
+**Stats and polls were deliberately not faked.** The obvious move during M5 was "do for stats
+what we did for chat", and it was declined: stats has no real provider either, so the fake would
+have been the only implementation of an interface designed against nothing — which is exactly
+how the first build shipped `selectedViewer`. Chat and TTS earned their abstractions by having
+two real implementations each. Stats arrives with *Only N people can watch this stream*, which
+forces the shape honestly, and the catalog already constrains it: a threshold with direction and
+hysteresis, not a raw number.
+
 **Chat, at the goof boundary: real.** `ChatMessage` is normalized and carries no vendor's
 vocabulary, `ChatSource` is implemented by both the simulated and the Twitch source, and
 `GoofContext.chat` is fed by the router, so nothing generated can tell — or branch on — what
@@ -661,11 +734,21 @@ same primitive with the comparison flipped is two entirely different bits.
 
 ## Known incomplete, deliberately
 
-- **Dry-mode's generated chatter is real LLM spend attributed to nobody.** The call belongs to
-  the rehearsal harness rather than to any one goof, so there is no instance to bill it to, and
-  charging it to whichever goof happens to be open would overstate that goof's cost. The usage
-  is returned by `llmGenerateObject` and deliberately dropped. Platform-level spend wants its
-  own attribution; M5 owns dry-mode.
+- **Dry-mode's generated chatter is still attributed to nobody**, but it is no longer silently
+  expensive. The call belongs to the rehearsal harness rather than to any one goof, so there is
+  no instance to bill it to, and charging it to whichever goof happens to be open would
+  overstate that goof's cost — so the usage is returned by `generateObject` and dropped. Three
+  things now bound the damage that reasoning used to leave open: with no key configured the
+  provider is the fixture, so the default case costs nothing at all; lines are generated one
+  batch of eight per call rather than one per message; and the panel names the provider and
+  says whether it is real, so a streamer rehearsing against a paid vendor can see that they
+  are. Platform-level spend still wants its own attribution.
+- **Rehearsal speech is real speech, and that is deliberate.** With Azure credentials present,
+  running the cast against the spotlight goof calls Azure — the probe that verified M5 spent 62
+  characters. Faking TTS in rehearsal would mean the one thing a streamer most wants to
+  rehearse, *how the voice sounds*, is the one thing rehearsal cannot show. The cost is visible
+  in the panel's usage tally like any other, and `TTS_PROVIDER=fixture` is there for anyone who
+  wants motion without spend.
 - **Nothing prices a usage row.** The table records raw quantities and the panel shows them as
   raw quantities, because the token conversion rates are an open question in
   [Business Model](Business%20Model.md) — a placeholder currency figure on a streamer's screen
@@ -694,13 +777,20 @@ same primitive with the comparison flipped is two entirely different bits.
 1. **Real Twitch credentials**, then exercise `TwitchChatSource` — still the least-trustworthy
    file in the repo, and the one gap that cannot be closed by writing code.
 2. `docker compose build` once, before assuming the deploy path works.
-3. M5 (dry-mode chatter) is small — `SimulatedChatSource` already has description-aware
-   auto-chatter written, it just has no UI.
+3. **The pre-M6 contract decision.** M6 is where generated bundles start being stored against
+   whatever `GoofContext` looks like, so the question of which namespaces exist — `stats`,
+   `polls`, `channelPoints`, and whether `random()` and `now()` should be context methods
+   rather than globals a goof reaches for — is cheapest to answer before it, and the
+   [Deployment status](#deployment-status-none-and-what-that-buys-us) section says it is free
+   right now. Note that `goofs/bingo/logic.ts` already calls `Math.random()` and
+   `codegen/src/rules.ts` does not ban it, so goofs are non-deterministic by construction and
+   replayable rehearsal is impossible until that changes. Reserving a namespace costs almost
+   nothing today.
 
 The avatar check that used to head this list is done: it is `pnpm test:browser` now, it found
 nothing new on the way in, and it is verified to catch two real regressions. See the entry in
 "Verified for real" for what it does and does not guard. The metering hooks that headed it after
-that are done too — M4 is closed.
+that are done too — M4 is closed, and so is M5.
 
 ## The rule, restated
 
