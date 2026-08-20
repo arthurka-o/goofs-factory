@@ -14,7 +14,7 @@ pnpm --filter @goofs/browser-tests exec playwright install chromium
 ```
 
 It needs no credentials and spends nothing metered — `TTS_PROVIDER=fixture` returns checked-in
-real speech for any text, which is the whole reason that provider exists. Runs in about 13
+real speech for any text, which is the whole reason that provider exists. Runs in about 20
 seconds against a scratch database in a temp directory, on ports the OS hands out, so it never
 touches `data/` and never claims a port something else is on.
 
@@ -31,6 +31,16 @@ last ran, so the harness captures that file before starting and restores it on t
    end: `!play` → reroll → the viewer's next message is voiced → the avatar's transform is
    sampled every animation frame for two seconds.
 2. **Each avatar moves to its own voice, and both move at once.** M4's second "done when".
+3. **The overlay reports a line's end back up the instance socket.** The browser half of
+   `tts.speak(text, { await: true })`, and the only place in the product where the page tells
+   the runtime something. In-process tests drive the director's side of it and cannot prove a
+   media element's `ended` ever reaches a socket; this asserts the frame is actually sent.
+
+   It works by *supersession* rather than by waiting for a line to finish. The checked-in
+   speech fixture is sixteen seconds long whatever the text, so playing one out would cost
+   more than every other assertion here combined — but a second line for the same speaker
+   stops the first where it stands, and the overlay reports that ending identically. Verified
+   to fail when the send is removed.
 
 ## Why there is a third goof in here
 

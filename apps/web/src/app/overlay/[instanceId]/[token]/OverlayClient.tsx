@@ -105,7 +105,19 @@ export function OverlayClient({
         }
         if (message.type === "speech") {
           // The goof asked for text to be spoken as a speaker; everything from here is ours.
-          void audio.play(message.speaker, message.audioUrl);
+          //
+          // The report back up the socket is the only thing this page ever sends. It exists
+          // because the runtime cannot know when a line stopped — it hands out audio and
+          // hears nothing — so a goof sequencing a cast had to guess at a duration. The
+          // socket may be gone by the time a line ends (OBS reloads its source mid-sentence),
+          // which is why the runtime treats a missing report as ordinary and falls back to
+          // its own estimate rather than waiting.
+          const { speechId } = message;
+          void audio.play(message.speaker, message.audioUrl, () => {
+            if (socket?.readyState === WebSocket.OPEN) {
+              socket.send(JSON.stringify({ type: "speechEnded", speechId }));
+            }
+          });
           setBlocked(audio.isBlocked());
         }
       });

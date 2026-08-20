@@ -9,6 +9,7 @@ import {
   pageProblems,
   peakScale,
   sampleSpeakers,
+  sentFrames,
   waitForSpeakers,
 } from "../src/overlay";
 
@@ -114,6 +115,51 @@ describe("two speakers", () => {
       both.alpha.join("|"),
       both.bravo.join("|"),
       "alpha and bravo produced identical frame-for-frame transforms, which means one analyser"
+    );
+    assert.deepEqual(pageProblems(page), []);
+    await page.close();
+  });
+});
+
+describe("speech completion", () => {
+  /**
+   * The half of `tts.speak(text, { await: true })` that lives in the browser.
+   *
+   * Only the page knows when a line stopped, so the runtime's sequencing is worth exactly as
+   * much as this frame being sent — and in-process tests can drive the director's side of it
+   * but cannot prove the media element's `ended` ever reaches a socket. That seam is the one
+   * this harness exists for.
+   *
+   * Supersession is what makes this cheap. The checked-in speech fixture is sixteen seconds
+   * long whatever the text, so waiting for a line to play out would cost the whole harness
+   * more than every other assertion in it combined. A second line for the same speaker stops
+   * the first one where it stands, which is an ending the overlay reports identically.
+   */
+  test("the overlay reports a line's end back up the socket", { timeout: 120_000 }, async () => {
+    await platform.start("inst-duet");
+    const page = await openOverlay(browser, platform.overlayUrl("inst-duet"));
+    await waitForSpeakers(page, ["alpha", "bravo"]);
+
+    assert.equal((await platform.press("inst-duet", "speakAlpha")).handled, true);
+    await sampleSpeakers(page, ["alpha"], 500);
+    assert.deepEqual(sentFrames(page), [], "nothing has ended yet, so nothing was reported");
+
+    // The channel frees on the length estimate, well before the fixture's audio runs out —
+    // so this second press is delivered while the first line is still playing, and displaces
+    // it in the page.
+    await new Promise((resolve) => setTimeout(resolve, 4500));
+    assert.equal((await platform.press("inst-duet", "speakAlpha")).handled, true);
+
+    await page.waitForFunction(() => true);
+    const deadline = Date.now() + 10_000;
+    while (sentFrames(page).length === 0 && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+
+    const reported = sentFrames(page).map((frame) => JSON.parse(frame) as Record<string, unknown>);
+    assert.ok(
+      reported.some((frame) => frame.type === "speechEnded" && typeof frame.speechId === "string"),
+      `the displaced line was never reported as ended — frames sent: ${JSON.stringify(reported)}`
     );
     assert.deepEqual(pageProblems(page), []);
     await page.close();
