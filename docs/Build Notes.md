@@ -777,20 +777,23 @@ same primitive with the comparison flipped is two entirely different bits.
 1. **Real Twitch credentials**, then exercise `TwitchChatSource` — still the least-trustworthy
    file in the repo, and the one gap that cannot be closed by writing code.
 2. `docker compose build` once, before assuming the deploy path works.
-3. **The pre-M6 contract decision.** M6 is where generated bundles start being stored against
-   whatever `GoofContext` looks like, so the question of which namespaces exist — `stats`,
-   `polls`, `channelPoints`, and whether `random()` and `now()` should be context methods
-   rather than globals a goof reaches for — is cheapest to answer before it, and the
-   [Deployment status](#deployment-status-none-and-what-that-buys-us) section says it is free
-   right now. Note that `goofs/bingo/logic.ts` already calls `Math.random()` and
-   `codegen/src/rules.ts` does not ban it, so goofs are non-deterministic by construction and
-   replayable rehearsal is impossible until that changes. Reserving a namespace costs almost
-   nothing today.
+3. **The four gaps the [contract dry-run](Contract%20Dry-Run.md) found**, in its order. Only
+   the first blocks M6: `tts.speak` resolves on dispatch and the overlay never reports
+   playback-ended, so the *cast + script player* shape the catalog confirms across four
+   entries cannot sequence its lines — every generated goof of that shape will contain a
+   hand-tuned sleep. Then: `stats` reserved in the capability union (the namespace itself
+   waits for a real provider, per M5's precedent); `llm.generateObject` exposed to goofs in
+   some shape that isn't a Zod schema; and `goof.random()`/`goof.now()` with the globals
+   banned in `rules.ts`, which is two methods and two lint rules for replayable rehearsal.
+   All of it is free right now — see
+   [Deployment status](#deployment-status-none-and-what-that-buys-us).
 
 The avatar check that used to head this list is done: it is `pnpm test:browser` now, it found
 nothing new on the way in, and it is verified to catch two real regressions. See the entry in
 "Verified for real" for what it does and does not guard. The metering hooks that headed it after
-that are done too — M4 is closed, and so is M5.
+that are done too — M4 is closed, and so is M5. The contract decision that used to be item 3 is
+answered rather than done: [Contract Dry-Run](Contract%20Dry-Run.md) is the answer, and the four
+items above are what it asks for.
 
 ## The rule, restated
 
