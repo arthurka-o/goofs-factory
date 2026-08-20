@@ -68,7 +68,7 @@ apps/
   web/                      Next.js — control panel, overlay host, API routes
   runtime/                  Persistent Node process — chat sources, WS server, goof execution
 packages/
-  goof-sdk/                 GoofContext + bundle/control/state contracts (types only, no state)
+  goof-sdk/                 GoofContext + bundle/control/state/shape contracts (types only, no deps)
   platform-primitives/      Our implementations behind GoofContext
   overlay-primitives/       Graphics library: tokens, anchors, components, motion
   codegen/                  Generate -> validate -> repair -> compile -> store (M6)
@@ -94,8 +94,8 @@ A bundle is four required files plus an optional view: `state.ts` exports `initi
 `controls.ts` exports `controls`, `capabilities.ts` exports `capabilities`, `logic.ts`
 default-exports `start`, and `view.tsx` is optional because a goof with no overlay presence is
 legitimate. The capability declaration names only what reaches outside or costs money — `chat`,
-`pool`, `tts`, `llm` — and reaching for something undeclared warns once per instance without
-withholding it.
+`pool`, `tts`, `llm`, plus `stats`, which is a reserved name with no namespace behind it yet —
+and reaching for something undeclared warns once per instance without withholding it.
 
 A compiled view chunk bundles its own React and exports a `mount()` synthesized by the runtime's
 loader, rather than being rendered by the host's React — a view whose components use hooks cannot
@@ -109,7 +109,7 @@ side exactly as they are on the backend side.
 - `pnpm build` — turbo build across the monorepo
 - `pnpm typecheck` — `tsc --noEmit` across all packages
 - `pnpm test` — the contract harness (no credentials, no metered spend, no network)
-- `pnpm test:browser` — the overlay's audio-reactive path in a real browser (~13s; needs
+- `pnpm test:browser` — the overlay's audio-reactive path in a real browser (~20s; needs
   Playwright's Chromium, and likewise no credentials and no metered spend)
 - `pnpm --filter @goofs/db generate` — regenerate migrations after editing `schema.ts`
 

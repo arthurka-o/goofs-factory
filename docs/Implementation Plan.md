@@ -76,7 +76,7 @@ import type { GoofCapabilityManifest } from "@goofs/goof-sdk";
 export const capabilities: GoofCapabilityManifest = ["chat", "pool", "tts"];
 ```
 
-Only capabilities with **external reach or metered cost** are declarable — `chat`, `pool`, `tts`, `llm`. `state`, `controls` and `log` are universal, free and always present; declaring them would be ceremony every bundle repeats and nobody reads. Bingo declares `[]`, which is a meaningful declaration rather than a missing one, and turns its sharpest property from a comment into something the platform can read.
+Only capabilities with **external reach or metered cost** are declarable — `chat`, `pool`, `tts`, `llm`, and `stats`, which is a reserved name with no namespace behind it yet (see [the context surface](#the-goofcontext-surface)). `state`, `controls` and `log` are universal, free and always present; declaring them would be ceremony every bundle repeats and nobody reads. Bingo declares `[]`, which is a meaningful declaration rather than a missing one, and turns its sharpest property from a comment into something the platform can read.
 
 Required rather than optional, because a bundle that may omit its declaration defeats the purpose: "declared nothing" and "said nothing" would be indistinguishable. It is required now, while there are two hand-written bundles and none have been generated, because this is the cheapest it will ever be — the bundle contract is the expensive thing to change once bundles are generated and stored.
 

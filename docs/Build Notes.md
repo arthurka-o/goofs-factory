@@ -29,7 +29,7 @@ not `main` — an earlier version of this line said otherwise) and not yet merge
 Gate as of the last commit: **12 packages typechecking, 103 tests passing, web build clean, plus
 2 browser tests.** Measured with `--force` rather than off a cached Turbo run — the counts are
 runtime 50, codegen 10, tts 19, platform-primitives 15, llm 9, 0 failing. The browser tests are a
-separate command (`pnpm test:browser`, ~13s) because they need Playwright's Chromium on the
+separate command (`pnpm test:browser`, ~20s) because they need Playwright's Chromium on the
 machine, which `pnpm test`'s "runs on a fresh checkout" promise cannot cover.
 
 ## Deployment status: none, and what that buys us
@@ -665,10 +665,11 @@ Actually executed and observed, not merely typechecked:
   the SSML body, the subscription-key header and the explicit output format were all right on
   the first real request, which is a better outcome than the file's own docstring predicted.
   `apps/runtime/scripts/tts-probe.ts` is what made the call and is kept for the next provider.
-- **The audio-reactive path, automated and repeatable** — `pnpm test:browser`, ~13s, no
+- **The audio-reactive path, automated and repeatable** — `pnpm test:browser`, ~20s, no
   credentials and no metered spend. Both real servers on OS-assigned ports against a scratch
-  database with `TTS_PROVIDER=fixture`; two Playwright tests sampling avatar transforms every
-  animation frame for two seconds a press.
+  database with `TTS_PROVIDER=fixture`; three Playwright tests — two sampling avatar transforms
+  every animation frame for two seconds a press, and one watching the frames the overlay sends
+  back up its socket.
 
   Spotlight, one line: 122 frames, peak scale 1.251, 118 distinct transforms. Duet with alpha
   voiced alone: alpha 1.250, **bravo 1.000** — still, on the same frames. Duet with both voiced
@@ -679,6 +680,7 @@ Actually executed and observed, not merely typechecked:
   into a fan-out over every listener set → the two-speaker test fails with bravo at 1.27.
   Removing the CORS grant from `/tts/*` → both tests fail at peak scale 1.000, which is the
   documented trap that presents as audible speech with a motionless avatar and no error anywhere.
+  Removing the overlay's `speechEnded` send → the third test fails with no frames sent.
 
   **And one it does not catch deterministically, stated plainly:** reverting the
   detached-media-element fix leaves both tests green. Whether Chrome collects the element while

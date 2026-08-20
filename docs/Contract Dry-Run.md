@@ -80,7 +80,7 @@ The sharpest finding, and the one that is not in the catalog's own gap list.
 deliberately, and for a good reason: awaiting playback would block the goof's handler for the
 length of the line and serialise every request, so the newest-first drop policy could never
 engage. The channel is then held for an estimate, `text.length / 14 chars-per-second`, and
-`platform-primitives/src/tts.ts` says plainly why it is an estimate: *the overlay does not report
+`platform-primitives/src/tts.ts` said plainly why it was an estimate: *the overlay does not report
 playback-ended back to the runtime.*
 
 So a goof that wants line B to start when line A ends cannot ask. In the D&D bundle the only
