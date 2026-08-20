@@ -1,4 +1,5 @@
 import { createServer } from "node:http";
+import { resolveLlmProvider } from "@goofs/llm";
 import { resolveTtsRegistry } from "@goofs/tts";
 import { env } from "./env";
 import { db } from "./db";
@@ -11,6 +12,28 @@ import { createHttpServer } from "./httpServer";
 import { attachWsServer, broadcast } from "./wsServer";
 
 async function main(): Promise<void> {
+  // Resolved once, here, and passed down from this point. Everything downstream sees a
+  // TtsProvider and an LlmProvider and never learns which vendor either is. With no
+  // credentials configured they are the local stand-ins, so the whole speech and generation
+  // path still runs on a fresh checkout.
+  const ttsRegistry = resolveTtsRegistry();
+  console.log(
+    `[runtime] TTS providers: ${ttsRegistry.available.map((p) => p.name).join(", ")} ` +
+      `(default ${ttsRegistry.default.name})`
+  );
+
+  const llm = resolveLlmProvider();
+  console.log(
+    `[runtime] LLM provider: ${llm.name} (${llm.model})` +
+      (llm.real ? "" : " — scripted output, not a real model")
+  );
+
+  // Declared here and assigned below, because the manager and the rehearsal source genuinely
+  // need each other: the manager runs on the router the simulator sits behind, and the
+  // simulator asks the manager which pool commands exist. The cycle is a declaration-order
+  // one only — nothing calls `poolCommands()` until a goof is running, long after both exist.
+  let manager: GoofManager | undefined;
+
   // Dry-mode is the default, and it is not a separate environment: it is the same live goof
   // runtime with the chat data source swapped. A goof cannot tell the difference, which is
   // the whole point — nothing generated ever branches on it.
@@ -18,26 +41,30 @@ async function main(): Promise<void> {
   // `msg.source` in rehearsal sees exactly what it will see live. Announcing itself as a
   // simulator would hand generated code a way to detect that it is being rehearsed, which is
   // the one thing dry-mode may not do.
-  const simulated = new SimulatedChatSource(TWITCH_SOURCE);
+  const simulated = new SimulatedChatSource({
+    source: TWITCH_SOURCE,
+    llm,
+    // Every pool registered by every running goof. One rehearsal channel feeds every
+    // instance, exactly as one Twitch channel does — a rehearsal with a different fan-out
+    // shape than the live path would be rehearsing something we never run.
+    poolCommands: () => manager?.poolCommands() ?? [],
+  });
   const router = new ChatSourceRouter(simulated, "dry");
   let twitch: TwitchChatSource | null = null;
 
-  // Resolved once, here. Everything downstream sees a TtsProvider and never learns which
-  // vendor it is; with no credentials configured this is the silent provider, so the whole
-  // speech path still runs.
-  const ttsRegistry = resolveTtsRegistry();
-  console.log(
-    `[runtime] TTS providers: ${ttsRegistry.available.map((p) => p.name).join(", ")} ` +
-      `(default ${ttsRegistry.default.name})`
-  );
-
-  const manager = new GoofManager({
+  manager = new GoofManager({
     db,
     chat: router,
     broadcast: (event) => broadcast(event.goofInstanceId, event),
     cacheRoot: env.goofCacheDir,
     ttsRegistry,
+    llm,
     chatMode: () => router.mode(),
+    rehearsal: () => ({
+      autoChatter: simulated.isAutoChattering(),
+      castSize: simulated.cast().length,
+      generation: { provider: llm.name, real: llm.real },
+    }),
   });
 
   const seeded = await seedContractGoofs({

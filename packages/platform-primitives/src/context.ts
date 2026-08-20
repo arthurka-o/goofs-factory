@@ -1,4 +1,4 @@
-import { llmGenerateText, type LlmCompletion } from "@goofs/llm";
+import type { LlmProvider } from "@goofs/llm";
 import { ALL_CAPABILITIES } from "@goofs/goof-sdk";
 import type {
   ChatSource,
@@ -6,7 +6,6 @@ import type {
   ControlValue,
   GoofCapability,
   GoofContext,
-  LlmOptions,
   LogLevel,
   Unsubscribe,
   Viewer,
@@ -54,6 +53,19 @@ export interface MeteredUsage {
 
 export interface GoofContextDeps<TState> {
   chat: ChatSource;
+  /**
+   * The model behind `goof.llm.complete`, **passed in** rather than imported.
+   *
+   * This was the one place the capability-passing rule was broken: `llmGenerateText` was
+   * called as a module-level function while chat and TTS were both injected, which meant the
+   * LLM was the only capability that could not be swapped, faked, or reasoned about from
+   * outside. It also could not have survived the sandbox boundary that the whole
+   * pass-it-in shape exists to make possible.
+   *
+   * Resolving to `@goofs/llm`'s fixture when no key is set is what keeps this credential-free
+   * on a fresh checkout, on the same terms as the TTS registry directly above.
+   */
+  llm: LlmProvider;
   /** Already rehydrated by the caller — the goof's declared initial state if fresh. */
   initialState: TState;
   controlValues: Record<string, ControlValue>;
@@ -90,7 +102,6 @@ export interface GoofContextDeps<TState> {
   /** Test seams. Production leaves these unset. */
   storeAudio?: (result: SynthesisResult) => Promise<string>;
   estimateSpeechDurationMs?: (text: string) => number;
-  complete?: (prompt: string, opts?: LlmOptions) => Promise<LlmCompletion>;
 }
 
 /** What the runtime keeps after handing the context to a goof. */
@@ -179,15 +190,6 @@ export function createGoofContext<TState>(
       deps.onLog("error", `TTS failed: ${err instanceof Error ? err.message : String(err)}`),
   });
 
-  const complete =
-    deps.complete ??
-    ((prompt: string, opts?: LlmOptions) =>
-      llmGenerateText({
-        prompt,
-        system: opts?.system,
-        maxOutputTokens: opts?.maxOutputTokens,
-      }));
-
   const context: GoofContext<TState> = {
     chat: {
       onMessage(handler) {
@@ -251,7 +253,11 @@ export function createGoofContext<TState>(
         //
         // The goof still gets a string back. Usage is the platform's business and naming it in
         // the SDK would invite generated code to reason about its own cost.
-        const result = await complete(prompt, opts);
+        const result = await deps.llm.generateText({
+          prompt,
+          system: opts?.system,
+          maxOutputTokens: opts?.maxOutputTokens,
+        });
         deps.onMetered?.({
           kind: "llm",
           provider: result.usage.provider,

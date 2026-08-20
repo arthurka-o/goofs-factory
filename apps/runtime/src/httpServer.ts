@@ -103,6 +103,29 @@ export function createHttpServer(deps: HttpServerDeps) {
       case "injectChatMessage":
         deps.simulated.inject(action.userLogin, action.text);
         break;
+      /**
+       * Description-aware, and the description comes from the definition rather than from the
+       * browser: the panel would only be echoing back what it was shown, and the runtime
+       * already holds the authoritative row.
+       *
+       * The cast is process-wide — one rehearsal channel feeding every running goof, mirroring
+       * the one live channel — so this reads as "rehearse *for* this goof", not "rehearse this
+       * goof alone".
+       */
+      case "startAutoChatter": {
+        const { definition } = await deps.manager.snapshot(instanceId);
+        deps.simulated.startAutoChatter({
+          description: `${definition.name}: ${definition.description}`,
+          messagesPerMinute: action.messagesPerMinute,
+        });
+        break;
+      }
+      case "stopAutoChatter":
+        deps.simulated.stopAutoChatter();
+        break;
+      case "burstChat":
+        deps.simulated.burst(action.count, { command: action.command });
+        break;
       case "setVoiceBindings": {
         const runtime = await deps.manager.load(instanceId);
         runtime.setVoiceBindings(action.bindings);

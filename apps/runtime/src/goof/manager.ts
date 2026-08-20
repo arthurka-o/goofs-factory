@@ -6,6 +6,7 @@ import {
   type Db,
 } from "@goofs/db";
 import { SDK_VERSION, type ChatSource } from "@goofs/goof-sdk";
+import type { LlmProvider } from "@goofs/llm";
 import type { SynthesisResult, TtsRegistry } from "@goofs/tts";
 import type { ChatMode, InstanceSnapshot, RuntimeEvent } from "@goofs/types";
 import { FilteredChatSource, resolveChatFilter } from "../chatSource/filter";
@@ -20,8 +21,16 @@ export interface GoofManagerDeps {
   cacheRoot: string;
   /** Resolved once at boot from config. Nothing above this line names a vendor. */
   ttsRegistry: TtsRegistry;
+  llm: LlmProvider;
   /** Read at snapshot time; the router owns the actual mode, this just reports it. */
   chatMode: () => ChatMode;
+  /**
+   * Read at snapshot time, exactly like `chatMode`, and for the same reason: the rehearsal
+   * source owns this state and the manager only reports it. Passed as a thunk rather than
+   * taking the source itself, so the manager never gains a way to *drive* rehearsal — that
+   * belongs to the platform-action channel, not to the thing that runs goofs.
+   */
+  rehearsal: () => InstanceSnapshot["rehearsal"];
 
   /** Test seams. Production leaves these unset. */
   coalesceMs?: number;
@@ -106,6 +115,7 @@ export class GoofManager {
       chat: new FilteredChatSource(this.deps.chat, resolveChatFilter(instanceId)),
       broadcast: this.deps.broadcast,
       ttsRegistry: this.deps.ttsRegistry,
+      llm: this.deps.llm,
       coalesceMs: this.deps.coalesceMs,
       broadcastIntervalMs: this.deps.broadcastIntervalMs,
       storeAudio: this.deps.storeAudio,
@@ -138,6 +148,21 @@ export class GoofManager {
 
   get(instanceId: string): GoofInstanceRuntime | undefined {
     return this.runtimes.get(instanceId);
+  }
+
+  /**
+   * Every pool command registered across every running instance, deduped.
+   *
+   * A union rather than a per-instance lookup, because there is one chat channel and every
+   * running goof hears all of it. Rehearsal has to match that shape or it would be rehearsing
+   * a fan-out the live path does not have.
+   */
+  poolCommands(): string[] {
+    const commands = new Set<string>();
+    for (const runtime of this.runtimes.values()) {
+      for (const command of runtime.poolCommands()) commands.add(command);
+    }
+    return [...commands];
   }
 
   async startInstance(instanceId: string): Promise<void> {
@@ -213,6 +238,7 @@ export class GoofManager {
         configured: this.deps.ttsRegistry.default.audible,
       },
       requestedVoices: runtime.currentRequestedVoices(),
+      rehearsal: this.deps.rehearsal(),
       // Read from the table rather than from a counter on the runtime object: spend is the
       // one thing that must survive a restart *and* be correct after one, and an in-memory
       // tally would silently reset to zero every deploy.
