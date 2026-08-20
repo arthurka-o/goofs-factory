@@ -159,6 +159,9 @@ the shape you freeze isn't actively wrong" is the right one.
 
 ### 3. `llm.complete` returns a string, and the goofs that need it need objects
 
+**Fixed.** `llm.generateObject(prompt, shape)` takes the shape as a plain data literal and
+returns it typed. The finding as it stood:
+
 The D&D turn loop's whole shape, per the catalog, is *updates stats from the structured result*.
 The contract offers `complete(prompt): Promise<string>`, so the bundle prompts for JSON, parses it
 in a `try`, validates each field by hand, and falls back to treating the raw text as the line:
@@ -180,6 +183,11 @@ the model has to write schema code correctly. A plain descriptor the platform co
 the better shape for generated code — more writable by a model, and it keeps a third-party
 vocabulary out of the goof contract, which is the same rule `@goofs/llm` and `@goofs/tts` are
 already under one axis over.
+
+That is the way it was built. The descriptor also has to *infer* — a shape that returned
+`unknown` would move the hand-written validation rather than remove it — so `InferObject` turns
+the literal into the result type, and M6's `tsc --noEmit` can relate what the model was asked for
+to what the logic does with it. See [Build Notes](Build%20Notes.md).
 
 ### 4. Goofs are non-deterministic by construction
 

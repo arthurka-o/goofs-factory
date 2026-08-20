@@ -348,6 +348,75 @@ reloading mid-line — in all three the signal never comes, and a channel held o
 permanently quiet. The real signal is used where a stall is survivable (an awaiting caller,
 which has the estimate plus a grace period as its backstop) and not where it isn't.
 
+### A goof declares the shape it wants as data, not as a schema object
+
+The dry-run's third gap. `llm.complete` returns a string, and most of what the catalog's
+model-driven goofs want from a model is not a string — the D&D cast needs a line *and* a damage
+number, because the number drives durable state.
+
+What that cost, precisely, is worth writing down because it is the argument for every primitive
+on the context being high-level. A bundle had to prompt for JSON in prose, `JSON.parse` in a
+`try`, hand-check each field, and invent a fallback — **once per call site**, with the same
+shape stated three times inside each one: in the prompt string, in the `as` cast, and in the
+`typeof` checks. Nothing relates those three. A repair round that adds a field to the prompt and
+not to the checks compiles, lints, passes cross-file coherence — that check reads `controls.ts`
+against `logic.ts` and `view.tsx` against `State`, and this is three claims inside one
+expression in one file — and silently ignores the field forever.
+
+`goof.llm.generateObject(prompt, shape)` takes the shape as a data literal:
+
+```ts
+const turn = await goof.llm.generateObject("What does Noodle do?", {
+  line: "string", hpDelta: "number", mood: "smug|panicked|bored", note: "string?",
+});
+```
+
+**Why a descriptor rather than the Zod schema the provider already takes.** Handing goofs a
+`z.object({...})` would put a library's vocabulary inside the goof contract — the rule
+`@goofs/llm` and `@goofs/tts` are under, one axis over — and would mean every generated bundle
+imports zod and the model writes it correctly. `@goofs/goof-sdk` also has to stay
+dependency-free, because browser view code imports it. A descriptor is a data literal, which is
+what a model is best at emitting, and the conversion stops in `platform-primitives`.
+
+Three things about how it landed:
+
+**Inference is the load-bearing half.** `InferObject` turns the descriptor into the result type,
+so `turn.hpDelta` is a `number` and `turn.mood` is the union of what was declared. A descriptor
+that inferred `unknown` would have *moved* the hand-written validation rather than removed it,
+and would leave M6's `tsc --noEmit` unable to relate what the model was asked for to what the
+logic does with it. The type-level assertions in `test/schema.test.ts` are checked by
+`pnpm typecheck` rather than at runtime, which is why that file has a function nothing calls.
+
+**A pipe is mandatory in an enum.** `"smug|bored"` is an enum; `"strng"` is a compile error.
+Allowing single-alternative enums would make a misspelled scalar into a schema that accepts only
+the literal text `"strng"` — a goof that fails on every call for a reason nothing reports.
+
+**One retry, then throw.** A model that answers off-shape usually answers in shape the second
+time; absorbing that is the point, since the alternative is every goof inventing a fallback.
+Two failures means a prompt that cannot be satisfied, and there is no value worth inventing —
+a fabricated default is exactly what the old `catch` branch produced, and what put raw JSON on
+stream. The retry is logged rather than silent.
+
+The one thing this does not do is meter a failed call. A generation that threw still cost
+tokens, and `LlmProvider` only reports usage on success — true of `complete` since M4, not
+introduced here. Fixing it means the provider interface reporting usage on the error path.
+
+### A goof's handler cannot take the process down any more
+
+Found while building the above, and older than it. `GoofContext` handed goof callbacks straight
+to the chat source and the control registry, so a handler that threw escaped into whatever was
+calling it — and an `async` one that rejected became an unhandled rejection. Nothing anywhere
+installs a process-level handler for those, and Node exits by default, so one goof's bad turn
+would have taken down every goof for every streamer on the box.
+
+It had never been stood on because no goof calls `goof.llm` at all, and every other primitive
+either cannot fail or reports failures rather than throwing (`tts.speak` catches and calls
+`onError`). `generateObject` throwing *by contract* is what made it urgent.
+
+Goof callbacks are now wrapped where they cross into the platform — in `createGoofContext`,
+which is the boundary itself, rather than at each call site. Contained, not swallowed: the
+failure lands in the instance's log, which is the panel's error surface and M7's raw material.
+
 ### `stats` is a reserved name with nothing behind it
 
 The same dry-run found that the viewer-count goofs cannot *declare* themselves: their whole
@@ -814,6 +883,16 @@ same primitive with the comparison flipped is two entirely different bits.
   directory passes 500MB. That ceiling bounds the damage; it does not close the hole. Anyone who
   can reach the box can still fill 500MB, and the real fix is the auth layer above, not a tighter
   cap here.
+- **`llm.generateObject` has no caller in a shipped bundle.** Neither contract goof uses a model
+  at all — spotlight is static by design and bingo declares `[]` — so the primitive is exercised
+  only by tests. They do drive it through the real context against the real fixture provider,
+  which is more than the per-speaker analyser demux had before `duet` existed, but it is not a
+  goof. The first bundle to use it will be a generated one at M6, which is the wrong time to
+  find out something is off.
+- **A failed generation is not metered.** It cost tokens and no row records it, because
+  `LlmProvider` reports usage only on success. Pre-existing — `complete` has had this since M4 —
+  and now slightly likelier, since `generateObject` retries once. The fix is usage on the error
+  path in the provider interface.
 - No sandboxing of generated code. Explicitly out of MVP scope; the capability-passing contract is
   what keeps it a swap rather than a rewrite.
 
@@ -822,20 +901,22 @@ same primitive with the comparison flipped is two entirely different bits.
 1. **Real Twitch credentials**, then exercise `TwitchChatSource` — still the least-trustworthy
    file in the repo, and the one gap that cannot be closed by writing code.
 2. `docker compose build` once, before assuming the deploy path works.
-3. **The two [contract dry-run](Contract%20Dry-Run.md) gaps still open.** Its two blocking
-   ones are done — speech has a completion signal, `stats` is reserved. What remains:
-   `llm.generateObject` exposed to goofs in some shape that isn't a Zod schema, so persona
-   goofs stop hand-rolling prompt-for-JSON; and `goof.random()`/`goof.now()` with the globals
-   banned in `rules.ts`, which is two methods and two lint rules in exchange for rehearsals
-   that replay and repair rounds that can reproduce the bug they are fixing. Both are free
-   right now — see [Deployment status](#deployment-status-none-and-what-that-buys-us).
+3. **The last [contract dry-run](Contract%20Dry-Run.md) gap.** Three of its four are done —
+   speech has a completion signal, `stats` is reserved, structured LLM output is a descriptor.
+   What remains is determinism: `goof.random()` and `goof.now()` on the context with the
+   globals banned in `rules.ts`. Two methods and two lint rules, in exchange for rehearsals
+   that replay and repair rounds that can reproduce the bug they are fixing — which is the
+   risk M6 is most exposed to. Free right now; see
+   [Deployment status](#deployment-status-none-and-what-that-buys-us). Note it means editing
+   `goofs/bingo/logic.ts`, which shuffles with `Math.random()`; that is the point rather than
+   a snag, since a rule the contract goofs do not obey is not a rule.
 
 The avatar check that used to head this list is done: it is `pnpm test:browser` now, it found
 nothing new on the way in, and it is verified to catch two real regressions. See the entry in
 "Verified for real" for what it does and does not guard. The metering hooks that headed it after
 that are done too — M4 is closed, and so is M5. The contract decision that used to be item 3 is
-answered: [Contract Dry-Run](Contract%20Dry-Run.md) found four gaps, the two that would have been
-expensive to retrofit through generated goofs are closed, and item 3 is now the remaining two.
+answered: [Contract Dry-Run](Contract%20Dry-Run.md) found four gaps, three are closed, and item 3
+is now the fourth.
 
 ## The rule, restated
 

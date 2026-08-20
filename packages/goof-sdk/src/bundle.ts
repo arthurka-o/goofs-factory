@@ -5,7 +5,7 @@ import type { ControlDescriptor } from "./controls";
  * definition version so an instance running months-old generated code is flagged as needing
  * regeneration *on load*, rather than failing in an interesting way mid-stream.
  */
-export const SDK_VERSION = "3";
+export const SDK_VERSION = "4";
 
 /** A bundle is a set of files, always read and written as one unit. `path -> contents`. */
 export type GoofBundleFiles = Record<string, string>;
