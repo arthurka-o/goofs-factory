@@ -2,7 +2,7 @@ SaaS that lets Twitch streamers produce interactive stream segments ("goofs") wi
 them from scratch — LLMs combine tested primitives into the goof a streamer describes. See
 [docs/Vision.md](docs/Vision.md).
 
-## Status: M3 done, M4 in progress — the contract, the overlay host and control panel
+## Status: M4 done — the contract, the overlay host, the control panel, and speech
 
 A first MVP was built end to end and then deleted. It worked, but it encoded one specific goof
 into the shared type packages, so a second goof would have required editing our own source — the
@@ -21,11 +21,11 @@ The tree builds, typechecks, and its contract harness passes. What exists now:
   column with no bundle regenerated.
 - **TTS provider abstraction — done** (out of band, after M3). `packages/tts` fronts ElevenLabs,
   Azure, and a silent local provider; swapping vendor is a config change.
-- **M4 — in progress.** Real speech (Azure) is verified against a live account, and the
-  audio-reactive half is now automated: [`test/browser`](test/browser/README.md) drives both
-  overlays in Chromium and asserts one speaker animating and two speakers animating
-  independently. What remains is the metering hooks — `onMetered` is plumbed through
-  `platform-primitives` and the runtime still never passes it.
+- **M4 — done.** Real speech (Azure) is verified against a live account, and the audio-reactive
+  half is automated: [`test/browser`](test/browser/README.md) drives both overlays in Chromium
+  and asserts one speaker animating and two speakers animating independently. Every TTS and LLM
+  call is now metered per instance and carries the vendor that served it, and the control panel
+  shows a streamer what they have spent.
 - **M5 onward** — not started. Dry-mode chatter, then the codegen pipeline.
 
 [docs/Build Notes.md](docs/Build%20Notes.md) is the handoff document: what is genuinely verified,
@@ -134,13 +134,22 @@ voices two speakers — `test/browser/fixtures/duet`, seeded only by the harness
 Real: the capability-passing contract, published controls with dynamic re-declaration, durable
 opaque state with coalesced write-through, persisted instance lifecycle, the definition/instance
 split with immutable pinned versions, content-addressed bundle compilation, the TTS channel
-budget and drop policy, encrypted Twitch tokens, per-instance WS fan-out, the token-gated overlay
+budget and drop policy, per-instance usage metering, encrypted Twitch tokens, per-instance WS
+fan-out, the token-gated overlay
 host, the generic control panel — laid out as a desk around a live preview of the real overlay
 route, with a guide layer over it and dev-only plumbing pages behind it — and runtime theming.
 Chat filtering has a seam every instance reads through, which currently applies no policy.
 
 The audio-reactive path is verified in a real browser on every run of `pnpm test:browser`: one
 speaker animating to a real spoken line, and two speakers voiced at once animating independently.
+
+Metered spend is real and attributed: one row per external call, carrying the instance, the
+vendor and the provider-side SKU, with the panel reading the totals back off the table so a
+restart cannot forget them. What is *not* real is pricing — the rows hold raw characters and
+tokens, because the goof-token conversion rates are still an open question and a placeholder
+currency figure on a streamer's screen would be believed. Dry-mode's generated chatter is real
+LLM spend that belongs to the rehearsal harness rather than to any goof, so it is deliberately
+attributed to nobody.
 
 Not verified against the real thing: `TwitchChatSource` has still never run against a live Twitch
 app, and `docker compose build` has still never been run.
