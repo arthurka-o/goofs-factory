@@ -5,6 +5,7 @@ import type { SynthesisRequest, TtsProvider, TtsRegistry } from "@goofs/tts";
 import type { RuntimeEvent } from "@goofs/types";
 import { ChatSourceRouter } from "../src/chatSource/router";
 import { SimulatedChatSource } from "../src/chatSource/simulated";
+import { createFixtureProvider } from "@goofs/llm";
 import { GoofManager } from "../src/goof/manager";
 import { seedContractGoofs, type SeededGoof } from "../src/goof/seed";
 
@@ -47,7 +48,14 @@ export async function createTestPlatform(dir: string): Promise<TestPlatform> {
   const db = createDb(join(dir, "test.db"));
   const cacheRoot = join(dir, "goof-cache");
 
-  const simulated = new SimulatedChatSource();
+  let manager: GoofManager | undefined;
+
+  const llm = createFixtureProvider();
+
+  const simulated = new SimulatedChatSource({
+    llm,
+    poolCommands: () => manager?.poolCommands() ?? [],
+  });
   const router = new ChatSourceRouter(simulated, "dry");
   const events: RuntimeEvent[] = [];
 
@@ -80,13 +88,22 @@ export async function createTestPlatform(dir: string): Promise<TestPlatform> {
       name === undefined ? providers[0] : providers.find((p) => p.name === name) ?? providers[0],
   };
 
-  const manager = new GoofManager({
+  manager = new GoofManager({
     db,
     chat: router,
     broadcast: (event) => events.push(event),
     cacheRoot,
     ttsRegistry,
+    // The fixture rather than a stub: it needs no credentials, so the harness keeps its
+    // promise of running on a fresh checkout, and it is the same provider the runtime
+    // itself falls back to.
+    llm,
     chatMode: () => router.mode(),
+    rehearsal: () => ({
+      autoChatter: simulated.isAutoChattering(),
+      castSize: simulated.cast().length,
+      generation: { provider: llm.name, real: llm.real },
+    }),
 
     // Never touch disk, and never wait on a real channel-occupancy estimate.
     storeAudio: async () => `test://audio/${spoken.length}`,

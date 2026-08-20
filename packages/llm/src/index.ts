@@ -1,146 +1,65 @@
-import { generateText as aiGenerateText, generateObject as aiGenerateObject } from "ai";
-import { createAnthropic } from "@ai-sdk/anthropic";
-import { createOpenAI } from "@ai-sdk/openai";
-import type { z } from "zod";
+import { createFixtureProvider } from "./fixture";
+import { createAnthropicProvider, createOpenAiProvider } from "./vendor";
+import { LlmNotConfiguredError, type LlmProvider } from "./types";
 
-/**
- * The ONLY place in this codebase allowed to import a vendor AI SDK package.
- * Codegen, primitives, and dry-mode chatter generation all go through the
- * functions below so swapping providers is an env var change, not a rewrite.
- */
+export * from "./types";
+export { createFixtureProvider } from "./fixture";
+export { createAnthropicProvider, createOpenAiProvider } from "./vendor";
 
-export type LlmProvider = "anthropic" | "openai";
+export type LlmProviderName = "anthropic" | "openai" | "fixture";
 
-export interface LlmConfig {
-  provider: LlmProvider;
-  model: string;
+interface ProviderSpec {
+  create: () => LlmProvider;
+  /** Whether this is a paid vendor that exists only when its credentials do. */
+  credentialed: boolean;
 }
 
-function readConfig(): LlmConfig {
-  const provider = (process.env.LLM_PROVIDER as LlmProvider) || "anthropic";
-  const model =
-    process.env.LLM_MODEL ||
-    (provider === "anthropic" ? "claude-sonnet-5" : "gpt-5");
-  return { provider, model };
-}
+const PROVIDERS: Record<LlmProviderName, ProviderSpec> = {
+  anthropic: { create: createAnthropicProvider, credentialed: true },
+  openai: { create: createOpenAiProvider, credentialed: true },
+  fixture: { create: createFixtureProvider, credentialed: false },
+};
 
-function resolveModel(config: LlmConfig) {
-  if (config.provider === "anthropic") {
-    const apiKey = process.env.ANTHROPIC_API_KEY;
-    if (!apiKey) {
-      throw new LlmNotConfiguredError("ANTHROPIC_API_KEY is not set");
-    }
-    return createAnthropic({ apiKey })(config.model);
+export function readLlmProviderName(): LlmProviderName {
+  const configured = process.env.LLM_PROVIDER as LlmProviderName | undefined;
+  if (configured && configured in PROVIDERS) return configured;
+  if (configured) {
+    throw new Error(
+      `Unknown LLM_PROVIDER "${configured}". Expected one of: ${Object.keys(PROVIDERS).join(", ")}`
+    );
   }
-  if (config.provider === "openai") {
-    const apiKey = process.env.OPENAI_API_KEY;
-    if (!apiKey) {
-      throw new LlmNotConfiguredError("OPENAI_API_KEY is not set");
-    }
-    return createOpenAI({ apiKey })(config.model);
-  }
-  throw new Error(`Unknown LLM_PROVIDER: ${config.provider}`);
-}
-
-export class LlmNotConfiguredError extends Error {}
-
-export interface GenerateTextOptions {
-  system?: string;
-  prompt: string;
-  maxOutputTokens?: number;
+  // Infer from whichever credentials exist, so the common case needs no extra config.
+  if (process.env.ANTHROPIC_API_KEY) return "anthropic";
+  if (process.env.OPENAI_API_KEY) return "openai";
+  return "fixture";
 }
 
 /**
- * What the call actually cost, as the vendor counted it.
+ * The one provider this deployment generates with.
  *
- * Reported rather than estimated, because the two disagree in ways that matter: a character
- * count taken from the prompt misses the system prompt, misses the completion entirely, and
- * is not what anyone bills on. `model` is the model that *answered* — which is not always the
- * one asked for, since a provider may resolve an alias — and it is the field the rate hangs
- * off, so a usage record without it is unpriceable.
+ * A single provider rather than a registry, which is where this deliberately stops short of
+ * `@goofs/tts`. That package needs a registry because a *voice alias binds to a vendor* — one
+ * goof legitimately wants a cheap voice for filler and an expensive one for the line that
+ * lands. Nothing binds an LLM call to a vendor per call today: there is no alias, no per-role
+ * choice, and no caller that would use one. Building the registry anyway would be designing
+ * an abstraction against zero demand for it. When something does bind — a goof choosing a
+ * cheap model for classification and a strong one for the punchline — this becomes
+ * `resolveLlmRegistry` and looks exactly like the TTS one.
+ *
+ * Falls back to the fixture rather than throwing, so a fresh checkout runs the whole
+ * generation path with no keys. `real` on the returned provider is how a caller tells the
+ * difference, and the panel is expected to say so rather than implying generation works.
  */
-export interface LlmUsage {
-  provider: LlmProvider;
-  model: string;
-  inputTokens: number;
-  outputTokens: number;
-}
-
-export interface LlmCompletion {
-  text: string;
-  usage: LlmUsage;
-}
-
-/**
- * Returns usage alongside the text rather than just the text: spend is metered and marked up
- * ([Business Model](../../../docs/Business%20Model.md)), and the only place the real token
- * counts exist is the vendor's response — which is inside this package, the one file allowed
- * to see it. A caller that had to estimate would be estimating from the wrong quantity.
- */
-export async function llmGenerateText(
-  opts: GenerateTextOptions
-): Promise<LlmCompletion> {
-  const config = readConfig();
-  const model = resolveModel(config);
-  const result = await aiGenerateText({
-    model,
-    system: opts.system,
-    prompt: opts.prompt,
-    maxOutputTokens: opts.maxOutputTokens ?? 4096,
-  });
-  return { text: result.text, usage: usageOf(config, result) };
-}
-
-/**
- * A provider may report no counts at all. Zero rather than undefined: an unpriced call is
- * still a call that happened, and a row of zeroes is visibly wrong in a way a missing row is
- * not — which is the failure worth being able to see.
- */
-function usageOf(
-  config: LlmConfig,
-  result: {
-    usage: { inputTokens?: number; outputTokens?: number };
-    response: { modelId: string };
-  }
-): LlmUsage {
-  return {
-    provider: config.provider,
-    model: result.response.modelId || config.model,
-    inputTokens: result.usage.inputTokens ?? 0,
-    outputTokens: result.usage.outputTokens ?? 0,
-  };
-}
-
-export interface GenerateObjectOptions<T> {
-  system?: string;
-  prompt: string;
-  schema: z.ZodType<T>;
-}
-
-export interface LlmObjectCompletion<T> {
-  object: T;
-  usage: LlmUsage;
-}
-
-export async function llmGenerateObject<T>(
-  opts: GenerateObjectOptions<T>
-): Promise<LlmObjectCompletion<T>> {
-  const config = readConfig();
-  const model = resolveModel(config);
-  const result = await aiGenerateObject({
-    model,
-    system: opts.system,
-    prompt: opts.prompt,
-    schema: opts.schema,
-  });
-  return { object: result.object, usage: usageOf(config, result) };
-}
-
-export function isLlmConfigured(): boolean {
+export function resolveLlmProvider(): LlmProvider {
+  const name = readLlmProviderName();
+  const spec = PROVIDERS[name];
   try {
-    resolveModel(readConfig());
-    return true;
-  } catch {
-    return false;
+    return spec.create();
+  } catch (err) {
+    if (err instanceof LlmNotConfiguredError && spec.credentialed) {
+      console.warn(`[llm] ${name} is not configured (${err.message}) — falling back to fixture`);
+      return createFixtureProvider();
+    }
+    throw err;
   }
 }

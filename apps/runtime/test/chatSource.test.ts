@@ -4,6 +4,10 @@ import type { ChatMessage } from "@goofs/goof-sdk";
 import { REHEARSAL_SOURCE, SimulatedChatSource } from "../src/chatSource/simulated";
 import { ChatSourceRouter } from "../src/chatSource/router";
 import { TWITCH_SOURCE } from "../src/chatSource/twitch";
+import { createFixtureProvider } from "@goofs/llm";
+
+/** No credentials, no spend: these tests are about identity, not about generation. */
+const llm = createFixtureProvider();
 
 /**
  * A message carries where it came from, so a goof can partition chatters by origin — which is
@@ -14,7 +18,7 @@ import { TWITCH_SOURCE } from "../src/chatSource/twitch";
  */
 describe("chat messages carry the source that delivered them", () => {
   test("a simulated source stamps the identity it was given", () => {
-    const source = new SimulatedChatSource(TWITCH_SOURCE);
+    const source = new SimulatedChatSource({ source: TWITCH_SOURCE, llm });
 
     const seen: ChatMessage[] = [];
     source.onMessage((msg) => seen.push(msg));
@@ -30,14 +34,14 @@ describe("chat messages carry the source that delivered them", () => {
    * rehearsal identity is only the fallback for standing in for nothing.
    */
   test("the fallback identity applies only when none was given", () => {
-    const source = new SimulatedChatSource();
+    const source = new SimulatedChatSource({ llm });
     assert.deepEqual(source.identity(), REHEARSAL_SOURCE);
     assert.notEqual(REHEARSAL_SOURCE.id, TWITCH_SOURCE.id);
   });
 
   test("a goof can group chatters by origin without naming a platform", () => {
-    const twitch = new SimulatedChatSource({ id: "a", label: "Side A" });
-    const other = new SimulatedChatSource({ id: "b", label: "Side B" });
+    const twitch = new SimulatedChatSource({ source: { id: "a", label: "Side A" }, llm });
+    const other = new SimulatedChatSource({ source: { id: "b", label: "Side B" }, llm });
 
     // One router per source is what multi-source will replace with a fan-in; until then this
     // is the shape a versus goof needs, exercised directly.
@@ -59,8 +63,8 @@ describe("chat messages carry the source that delivered them", () => {
   });
 
   test("the router forwards the identity unchanged when the active source swaps", () => {
-    const first = new SimulatedChatSource({ id: "first", label: "First" });
-    const second = new SimulatedChatSource({ id: "second", label: "Second" });
+    const first = new SimulatedChatSource({ source: { id: "first", label: "First" }, llm });
+    const second = new SimulatedChatSource({ source: { id: "second", label: "Second" }, llm });
     const router = new ChatSourceRouter(first, "dry");
 
     const labels: string[] = [];

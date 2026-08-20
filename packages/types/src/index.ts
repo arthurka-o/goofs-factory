@@ -143,6 +143,24 @@ export type PlatformAction =
   | { type: "resetState" }
   | { type: "setChatMode"; mode: ChatMode }
   | { type: "injectChatMessage"; userLogin: string; text: string }
+  /**
+   * Rehearsal's fabricated audience: a cast of viewers who chat on their own and opt into
+   * whatever pool commands the running goofs have registered.
+   *
+   * Platform, not goof, for the same reason dry/live is: the goof must not be able to tell it
+   * is being rehearsed, so nothing about this may reach its control surface.
+   */
+  | { type: "startAutoChatter"; messagesPerMinute?: number }
+  | { type: "stopAutoChatter" }
+  /**
+   * Many messages at once.
+   *
+   * The load shape this product deliberately causes — `!play` in front of ten thousand people
+   * — and the only thing that exercises the three mitigations built for it: frame-rate
+   * coalescing, the TTS channel budget, and newest-first drop. `command` sends that text from
+   * everyone instead of generated chatter, which is what a join stampede actually looks like.
+   */
+  | { type: "burstChat"; count: number; command?: string }
   /** Audio is the platform's, so binding voices — and vendors — is a platform control. */
   | { type: "setVoiceBindings"; bindings: Record<string, VoiceBinding> };
 
@@ -184,6 +202,20 @@ export interface InstanceSnapshot {
   };
   /** Voice aliases this goof has actually asked for, so the panel can offer bindings. */
   requestedVoices: string[];
+  /**
+   * Rehearsal's state. Reported so the panel shows what is actually happening rather than
+   * what it last asked for — the cast is process-wide, so another tab could have started it.
+   *
+   * `generation` names the provider writing the chatter's lines and whether it is a real
+   * model, on the same terms as `tts.providers`: a panel that implied a real model was
+   * answering when the fixture was would be lying about where the words came from, and about
+   * whether they cost anything.
+   */
+  rehearsal: {
+    autoChatter: boolean;
+    castSize: number;
+    generation: { provider: string; real: boolean };
+  };
   /**
    * Metered spend for this instance. On the snapshot rather than pushed over the socket
    * because it changes at the rate external calls happen, not at frame rate, and the panel

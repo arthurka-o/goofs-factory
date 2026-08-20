@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ChatSource, GoofCapability, LogLevel } from "@goofs/goof-sdk";
 import type { TtsProvider, TtsRegistry } from "@goofs/tts";
+import { createFixtureProvider, type LlmProvider } from "@goofs/llm";
 import { createGoofContext, type GoofContextDeps, type MeteredUsage } from "../src/context";
 
 const chat: ChatSource = {
@@ -22,6 +23,23 @@ const ttsRegistry: TtsRegistry = {
   get: () => ttsProvider,
 };
 
+/**
+ * A provider whose `generateText` a test controls. Replaces the old `complete?` dep, which
+ * was a seam that only tests could reach — with the provider injected like every other
+ * capability, a stub is just another implementation of the same interface the runtime uses.
+ */
+function stubLlm(generateText: LlmProvider["generateText"]): LlmProvider {
+  return {
+    name: "stub",
+    real: false,
+    model: "test-model",
+    generateText,
+    generateObject: async () => {
+      throw new Error("generateObject is not exercised through GoofContext");
+    },
+  };
+}
+
 function build(
   capabilities?: GoofCapability[],
   overrides: Partial<GoofContextDeps<Record<string, unknown>>> = {}
@@ -38,10 +56,10 @@ function build(
     voiceBindings: () => ({}),
     storeAudio: async () => "test://audio",
     estimateSpeechDurationMs: () => 0,
-    complete: async () => ({
+    llm: stubLlm(async () => ({
       text: "",
-      usage: { provider: "anthropic" as const, model: "test-model", inputTokens: 0, outputTokens: 0 },
-    }),
+      usage: { provider: "anthropic", model: "test-model", inputTokens: 0, outputTokens: 0 },
+    })),
     onStateChange: () => {},
     onControlsChange: () => {},
     onControlValuesChange: () => {},
@@ -114,10 +132,10 @@ test("warning does not withhold the capability", async () => {
     voiceBindings: () => ({}),
     storeAudio: async () => "test://audio",
     estimateSpeechDurationMs: () => 0,
-    complete: async () => ({
+    llm: stubLlm(async () => ({
       text: "",
-      usage: { provider: "anthropic" as const, model: "test-model", inputTokens: 0, outputTokens: 0 },
-    }),
+      usage: { provider: "anthropic", model: "test-model", inputTokens: 0, outputTokens: 0 },
+    })),
     onStateChange: () => {},
     onControlsChange: () => {},
     onControlValuesChange: () => {},
@@ -163,6 +181,7 @@ test("a goof can write a valued control's value, and it persists like a press", 
     controlValues: {},
     restoredPool: {},
     ttsRegistry,
+    llm: createFixtureProvider(),
     voiceBindings: () => ({}),
     onStateChange: () => {},
     onControlsChange: () => {},
@@ -189,6 +208,7 @@ test("setting a control does not invoke its handler", () => {
     controlValues: {},
     restoredPool: {},
     ttsRegistry,
+    llm: createFixtureProvider(),
     voiceBindings: () => ({}),
     onStateChange: () => {},
     onControlsChange: () => {},
@@ -264,15 +284,15 @@ test("the metered voice is the one actually resolved, not the alias the goof nam
  */
 test("an LLM call is metered from what the vendor reported, not from the prompt", async () => {
   const goof = build(["llm"], {
-    complete: async () => ({
+    llm: stubLlm(async () => ({
       text: "an answer",
       usage: {
-        provider: "anthropic" as const,
+        provider: "anthropic",
         model: "claude-sonnet-5",
         inputTokens: 41,
         outputTokens: 7,
       },
-    }),
+    })),
   });
 
   const answer = await goof.context.llm.complete("a prompt far longer than 41 characters, in fact");
@@ -293,9 +313,9 @@ test("an LLM call is metered from what the vendor reported, not from the prompt"
 
 test("an LLM call that fails is not metered", async () => {
   const goof = build(["llm"], {
-    complete: async () => {
+    llm: stubLlm(async () => {
       throw new Error("vendor down");
-    },
+    }),
   });
 
   await assert.rejects(() => goof.context.llm.complete("a prompt"), /vendor down/);

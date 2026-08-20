@@ -4,6 +4,7 @@ import {
   normalizeVoiceBindings,
   type GoofRuntimeHandle,
 } from "@goofs/platform-primitives";
+import type { LlmProvider } from "@goofs/llm";
 import type { SynthesisResult, TtsRegistry } from "@goofs/tts";
 import type { ChatSource, ControlDescriptor, ControlValue, LogLevel, Viewer } from "@goofs/goof-sdk";
 import type { GoofStateSnapshot, RuntimeEvent, VoiceBinding } from "@goofs/types";
@@ -29,6 +30,7 @@ export interface InstanceRuntimeDeps {
   chat: ChatSource;
   broadcast: (event: RuntimeEvent) => void;
   ttsRegistry: TtsRegistry;
+  llm: LlmProvider;
 
   /** Test seams. Production leaves these unset. */
   coalesceMs?: number;
@@ -94,6 +96,19 @@ export class GoofInstanceRuntime {
     return this.running;
   }
 
+  /**
+   * The pool commands this goof has registered, live from the running context.
+   *
+   * Read from the handle rather than from `this.pool`, and the difference matters: `this.pool`
+   * is the *persisted* snapshot, which only gains a command once somebody has joined it. The
+   * registry knows the command the moment `pool.create()` runs. Rehearsal needs the earlier
+   * one — its whole job is to produce the first join, so waiting for one would deadlock.
+   */
+  poolCommands(): string[] {
+    if (!this.handle) return [];
+    return Object.keys(this.handle.currentPool());
+  }
+
   async start(): Promise<void> {
     if (this.running) return;
 
@@ -107,6 +122,7 @@ export class GoofInstanceRuntime {
       controlValues: this.controlValues,
       restoredPool: this.pool,
       ttsRegistry: this.deps.ttsRegistry,
+      llm: this.deps.llm,
       voiceBindings: () => this.voiceBindings,
       storeAudio: this.deps.storeAudio,
       estimateSpeechDurationMs: this.deps.estimateSpeechDurationMs,
