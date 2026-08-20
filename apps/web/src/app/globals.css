@@ -525,6 +525,23 @@ p {
   border-bottom: 0;
 }
 
+/* Metered spend. A label column wide enough for the longest term, so the quantities line up
+   and two kinds of usage can be compared down the column rather than read one at a time. */
+.spend {
+  display: grid;
+  grid-template-columns: 4.5rem minmax(0, 1fr);
+  gap: 0.3rem 0.6rem;
+  margin: 0 0 0.5rem;
+  font-size: 0.85rem;
+}
+.spend dt {
+  color: var(--muted);
+}
+.spend dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
 .seg {
   display: flex;
   gap: 2px;

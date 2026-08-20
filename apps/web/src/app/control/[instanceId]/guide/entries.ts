@@ -186,12 +186,22 @@ export const GUIDE: Record<string, GuideEntry> = {
 
   speech: {
     title: "Speech and the talking avatar",
-    status: "written",
+    status: "verified",
     what: "The platform speaks a goof's lines and animates whatever component is bound to that speaker.",
     how:
-      "The goof never sees an audio URL and never sets a speaking flag — it asks for text to be spoken as a named speaker and everything after that is the platform's. The audio graph is confirmed correct in a browser: audio is fetched, the element reaches playing, the context is running, and the animation loop reads the analyser. But every sample comes back as digital silence, because the placeholder provider zeroes its sample data. So the avatar has never actually moved. That is honest behaviour from the placeholder, not a broken graph, and it is the first thing M4 fixes.",
-    where: "packages/tts/src/silent.ts · overlay-primitives/src/components.tsx",
+      "The goof never sees an audio URL and never sets a speaking flag — it asks for text to be spoken as a named speaker and everything after that is the platform's. The whole path now runs for real: speech synthesized against a live vendor account, and the avatar's motion asserted frame by frame in a browser by an automated harness. Two speakers voiced at once animate independently, and — the assertion that actually proves it — voicing one alone leaves the other perfectly still, which a single global amplitude fanned out to every avatar could not do. Playback ending is still not reported back to the runtime, so the channel budget releases on an estimate from text length rather than on the real duration.",
+    where: "packages/platform-primitives/src/tts.ts · overlay-primitives/src/components.tsx",
     code: "// Resolves when speech is dispatched to a channel, not when\n// playback ends. A fixed number of channels, dropping rather\n// than queueing without bound — late TTS is worse than none.",
+  },
+
+  spend: {
+    title: "What this goof has spent",
+    status: "verified",
+    what: "Every speech and LLM call this instance made, counted in the units vendors bill on.",
+    how:
+      "One row per metered call, attributed to this instance and carrying the vendor that served it — because rates differ per vendor, and switching TTS vendor here is a config rebind by design, so a count that only knew 'characters' would misprice the moment it happened. Shown as raw quantities rather than money: the token conversion rates are genuinely undecided, and a placeholder currency figure would be believed. Usage rows keep no foreign keys, so deleting a goof cannot erase what it already spent. Not yet counted: the LLM spend of dry-mode's generated chatter, which belongs to the rehearsal harness rather than to any one goof and has nowhere to be attributed.",
+    where: "apps/runtime/src/goof/usage.ts · packages/db/src/schema.ts",
+    code: "// Written straight through, not coalesced like state: a metered\n// call is already rate-limited by the channel budget, and a\n// billing row lost to a crash costs more than the write it saved.",
   },
 
   events: {

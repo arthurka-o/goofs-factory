@@ -2,7 +2,7 @@
 
 import { useState, type ReactNode } from "react";
 import type { ControlDescriptor, ControlValue } from "@goofs/goof-sdk";
-import type { ChatMode, InstanceSnapshot, PlatformAction } from "@goofs/types";
+import type { ChatMode, InstanceSnapshot, InstanceUsage, PlatformAction } from "@goofs/types";
 import { ActionDeck, settingControls } from "./ActionDeck";
 import { G } from "./guide/Guide";
 
@@ -216,6 +216,15 @@ function SetupPane({
         </p>
       </G>
 
+      {/* Transparency is a stated product requirement, not a diagnostic — a streamer paying
+          per character has to be able to see what they are paying for without opening the
+          developer tab. Raw quantities, because the token rates do not exist yet and a made-up
+          number here would be worse than an honest one. */}
+      <G id="spend" as="section" className="rail-sec">
+        <h3>Spend</h3>
+        <Spend usage={snapshot.usage} />
+      </G>
+
       <G id="voices" as="section" className="rail-sec">
         <h3>Voices</h3>
         <VoiceBindings
@@ -296,6 +305,57 @@ function DevPane({
 }
 
 /* ------------------------------------------------------------------------------------- */
+
+/**
+ * What this instance has actually spent, in the units vendors bill on.
+ *
+ * Deliberately not money and not goof tokens. The conversion rates are an open question, and
+ * a placeholder currency figure on a streamer's screen would be believed — an unpriced
+ * character count is visibly a raw quantity and cannot be mistaken for a bill.
+ *
+ * The provider is named because it is what makes the numbers mean anything: the same character
+ * count costs differently per vendor, and switching vendor is a config change here.
+ */
+function plural(n: number, noun: string): string {
+  return `${n.toLocaleString()} ${noun}${n === 1 ? "" : "s"}`;
+}
+
+function Spend({ usage }: { usage: InstanceUsage }) {
+  const nothing = usage.tts.calls === 0 && usage.llm.calls === 0;
+
+  if (nothing) {
+    return <p className="muted">Nothing metered yet. Speech and LLM calls are counted here.</p>;
+  }
+
+  return (
+    <>
+      <dl className="spend">
+        {usage.tts.calls > 0 ? (
+          <>
+            <dt>Speech</dt>
+            <dd>
+              {usage.tts.characters.toLocaleString()} characters over{" "}
+              {plural(usage.tts.calls, "line")}
+            </dd>
+          </>
+        ) : null}
+        {usage.llm.calls > 0 ? (
+          <>
+            <dt>LLM</dt>
+            <dd>
+              {usage.llm.inputTokens.toLocaleString()} in ·{" "}
+              {usage.llm.outputTokens.toLocaleString()} out over{" "}
+              {plural(usage.llm.calls, "call")}
+            </dd>
+          </>
+        ) : null}
+      </dl>
+      <p className="muted">
+        Via {usage.providers.join(", ")}. Counted per call since this goof was installed.
+      </p>
+    </>
+  );
+}
 
 /**
  * Alias -> provider voice id. Aliases a goof has actually asked for are offered as one-click
