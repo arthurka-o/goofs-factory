@@ -2,7 +2,7 @@ SaaS that lets Twitch streamers produce interactive stream segments ("goofs") wi
 them from scratch — LLMs combine tested primitives into the goof a streamer describes. See
 [docs/Vision.md](docs/Vision.md).
 
-## Status: M4 done — the contract, the overlay host, the control panel, and speech
+## Status: M5 done — the contract, the overlay host, the control panel, speech, and rehearsal
 
 A first MVP was built end to end and then deleted. It worked, but it encoded one specific goof
 into the shared type packages, so a second goof would have required editing our own source — the
@@ -28,7 +28,16 @@ The tree builds, typechecks, and its contract harness passes. What exists now:
   and asserts one speaker animating and two speakers animating independently. Every TTS and LLM
   call is now metered per instance and carries the vendor that served it, and the control panel
   shows a streamer what they have spent.
-- **M5 onward** — not started. Dry-mode chatter, then the codegen pipeline.
+- **M5 — done.** Rehearsal fills the spotlight goof's pool with a fabricated cast of twelve
+  viewers who opt in unprompted, a reroll selects one, and that viewer's generated chatter is
+  spoken — no real viewer, no hand-typed message, no API key. `@goofs/llm` became a provider
+  registry shaped like `@goofs/tts` along the way, which is the last place the
+  capability-passing rule was still broken.
+- **Pre-M6 contract dry-run — done.** Three more catalog goofs (chess, the D&D cast, the
+  viewer-count curtain) written as real bundles and typechecked against the SDK, to find what
+  the contract cannot express before codegen is tuned against it. Four gaps, one of them
+  blocking. See [docs/Contract Dry-Run.md](docs/Contract%20Dry-Run.md).
+- **M6 onward** — not started. The codegen pipeline.
 
 [docs/Build Notes.md](docs/Build%20Notes.md) is the handoff document: what is genuinely verified,
 what is only written, and the decisions worth not re-deriving.
@@ -156,7 +165,7 @@ attributed to nobody.
 Not verified against the real thing: `TwitchChatSource` has still never run against a live Twitch
 app, and `docker compose build` has still never been run.
 
-Not yet built: dry-mode chatter UI (M5) and the codegen pipeline (M6). Deliberately out of MVP
+Not yet built: the codegen pipeline (M6), and the four contract gaps the dry-run turned up. Deliberately out of MVP
 scope: sandboxing of generated code, billing, and any auth layer beyond one seeded streamer —
 the control panel is reachable by anyone who can reach the box.
 
@@ -167,6 +176,7 @@ the control panel is reachable by anyone who can reach the box.
 - [MVP](docs/MVP.md) — scope of the first shippable thing
 - [Implementation Plan](docs/Implementation%20Plan.md) — the contract, stack, storage, build sequence
 - [Goof Catalog](docs/Goof%20Catalog.md) — concrete goofs shaping what primitives we need
+- [Contract Dry-Run](docs/Contract%20Dry-Run.md) — three catalog goofs walked through the contract, and what broke
 - [Business Model](docs/Business%20Model.md) — tiers, metering, open pricing questions
 - [Build Notes](docs/Build%20Notes.md) — **start here to pick the work up**: current state,
   non-obvious decisions, what's verified vs. only written, next steps
