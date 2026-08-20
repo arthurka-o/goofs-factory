@@ -18,15 +18,15 @@ obvious from the code alone.
 | M2 The contract | **Done.** All three "done when" conditions automated and passing. |
 | M3 Overlay host + panel + graphics library | **Done.** All three "done when" conditions verified against both goofs on real processes. |
 | TTS provider abstraction | **Done, and now verified against a real account** — Azure. A `fixture` provider returns checked-in real speech with no credentials, so the overlay's analyser is exercisable for free. |
-| M4 TTS + audio-reactive animation | **In progress.** Real speech (Azure) verified against a live account; one speaker animating and two speakers animating independently are now both asserted by an automated browser harness. Left: the metering hooks. |
+| M4 TTS + audio-reactive animation | **Done.** All three "done when" conditions met. Real speech (Azure) verified against a live account; one speaker animating and two speakers animating independently are both asserted by an automated browser harness; metering now records every TTS and LLM call per instance, and the panel shows the spend. |
 | M5–M9 | Not started. |
 
 Git: branch **`m2-contract`**, 33 commits ahead of **`master`** (the default branch is `master`,
 not `main` — an earlier version of this line said otherwise) and not yet merged.
 
-Gate as of the last commit: **12 packages typechecking, 68 tests passing, web build clean, plus
+Gate as of the last commit: **12 packages typechecking, 78 tests passing, web build clean, plus
 2 browser tests.** Measured with `--force` rather than off a cached Turbo run — the counts are
-runtime 35, codegen 10, tts 13, platform-primitives 10, 0 failing. The browser tests are a
+runtime 40, codegen 10, tts 13, platform-primitives 15, 0 failing. The browser tests are a
 separate command (`pnpm test:browser`, ~13s) because they need Playwright's Chromium on the
 machine, which `pnpm test`'s "runs on a fresh checkout" promise cannot cover.
 
@@ -224,6 +224,66 @@ satisfied by a single global amplitude fanned out to every subscriber — precis
 per-speaker analysers replace — so the test voices alpha alone first and asserts bravo never
 leaves rest. Confirmed by breaking it: collapsing `emit` into a fan-out over every listener set
 makes bravo peak at 1.27 instead of 1.000, and the test says so by name.
+
+### Usage rows carry no foreign keys, and that is the whole design
+
+`goof_usage_events` records the streamer, the instance and the definition as **plain columns**.
+Every other table in the schema cascades from the streamer or the instance, which is right for
+state and wrong for a financial record: deleting a goof would erase the evidence of what it
+already spent, and re-adding it would come back with a clean slate. So the row carries every id
+a bill could need at the moment it is written and outlives all three.
+
+Three more choices in the same table are easy to get backwards:
+
+- **`provider` is on every row and is not optional.** Rates differ per vendor, and switching TTS
+  vendor here is a config rebind by design — so the moment a count that only knew "characters"
+  starts mispricing is an expected event, not a hypothetical one. `model` is the provider-side
+  SKU the rate actually hangs off: an LLM model id, or the concrete voice id for speech, since
+  a vendor's premium voices are not priced like its ordinary ones.
+- **The billed units stay apart** rather than collapsing into one `units` number. TTS bills
+  characters; an LLM bills input and output at different rates, and a single total cannot be
+  priced back out into them.
+- **Written straight through, not coalesced like state.** The asymmetry is deliberate and is the
+  mirror image of `persistence.ts`'s rule: state publishes at chat frequency and must be
+  coalesced, while a metered call is already rate-limited by the speech channel budget and by
+  how fast a vendor answers. There is nothing here worth batching, and a billing row lost to a
+  crash costs more than the write it saved.
+
+The totals the panel shows are read back from the table on every snapshot rather than tallied on
+the runtime object. An in-memory counter passes every other test and silently resets to zero on
+each deploy, which is the one failure mode a billing number may not have — there is a test that
+restarts the platform and asserts exactly that.
+
+### A usage row names the voice the vendor billed, not the one we resolved
+
+An unbound voice alias resolves to `undefined`, and the provider falls back to its own default.
+That is correct for synthesis — a config gap must not silence a stream — and it is wrong for a
+usage row, because the vendor still charged for a specific voice and vendors do not price their
+voice tiers alike. `SpeechDirector` therefore meters `voiceId ?? provider.defaultVoiceId`.
+
+Worth stating because the first version of this shipped the other way and looked fine: with no
+bindings set — which is the default state of every instance — every Azure row recorded a null
+model while Azure billed `en-US-AndrewMultilingualNeural`. Resolving it afterwards cannot work
+either: the provider's default is configuration and moves, so a row priced later would be priced
+against whatever the env var says then.
+
+### Metering happens after the call, and it is wrapped
+
+Two bugs are designed out here, and neither is obvious from the code.
+
+**After, not before.** The LLM path used to meter `prompt.length` *before* dispatching, which
+charged for calls that never happened and charged them in a unit nobody bills on: prompt
+characters miss the system message entirely and are blind to the completion, which is the
+expensive half. `@goofs/llm` now returns the vendor's own reported usage alongside the text —
+that package is the only file allowed to see a vendor response, so it is the only place the real
+counts exist. The goof still gets a plain string back; naming usage in the SDK would invite
+generated code to reason about its own cost.
+
+**Wrapped, because of where the callback runs.** `onMetered` fires inside `SpeechDirector.run`,
+*before* the line is delivered and inside the try that reports synthesis failures. An exception
+escaping there would drop the speech and then report the drop as "TTS failed" — a metering fault
+silencing the stream and lying about the cause. Usage we could not record is worth a log line and
+nothing more.
 
 ### `tokens.ts` must stay DOM-free
 
@@ -438,6 +498,19 @@ Actually executed and observed, not merely typechecked:
   the observable end state, so they fail whenever that bug actually fires — they are not a
   deterministic guard against the race itself. Anyone tempted to treat the harness as coverage
   for that specific bug should read this line first.
+- **Metering, end to end through both real servers.** Spotlight driven to one spoken line with
+  `TTS_PROVIDER=fixture`, then the control panel opened in headless Chromium at 1440px: the
+  Setup rail's Spend section reads *"Speech — 29 characters over 1 line · Via fixture"*, which
+  is exactly the length of the line that was spoken, and the snapshot the API served agrees
+  (`{"tts":{"calls":1,"characters":29},"providers":["fixture"]}`). No console errors, no page
+  errors, no failed requests.
+
+  **Verified by breaking it, which is the part worth trusting.** Attributing a row to the
+  definition instead of the instance fails 4 tests by name; attributing every row to one
+  streamer fails the "two instances of one definition are billed separately" test; moving the
+  LLM meter back *before* the call fails both LLM metering tests, one of which exists precisely
+  because the old code billed for calls that never happened.
+
 - **A real browser has now rendered both overlays** (headless Chromium via Playwright, 1280x720).
   Bingo's 25-square board and spotlight's avatar, name tag and subtitle all mount and paint; a
   square marked from the panel repaints the overlay over WS; no console errors, no page errors, no
@@ -546,8 +619,18 @@ same primitive with the comparison flipped is two entirely different bits.
 
 ## Known incomplete, deliberately
 
-- `onMetered` is plumbed through `platform-primitives` and carries the provider name, but the
-  runtime never passes it — nothing records usage yet. M4.
+- **Dry-mode's generated chatter is real LLM spend attributed to nobody.** The call belongs to
+  the rehearsal harness rather than to any one goof, so there is no instance to bill it to, and
+  charging it to whichever goof happens to be open would overstate that goof's cost. The usage
+  is returned by `llmGenerateObject` and deliberately dropped. Platform-level spend wants its
+  own attribution; M5 owns dry-mode.
+- **Nothing prices a usage row.** The table records raw quantities and the panel shows them as
+  raw quantities, because the token conversion rates are an open question in
+  [Business Model](Business%20Model.md) — a placeholder currency figure on a streamer's screen
+  would be believed. Pricing is a layer above this, and it can read history because the vendor
+  and the SKU are on every row.
+- **`goof_usage_events` grows without bound**, like generation attempts, and is prunable the
+  same way: aggregate to a period and drop the detail once that period is billed.
 - **Chat filtering filters nothing.** The seam is wired into every instance and does the one
   thing a pass-through does. The bet is that Twitch already drops the worst of it channel-side,
   which is a reasonable first implementation and not a verified fact. What is missing above the
@@ -566,20 +649,16 @@ same primitive with the comparison flipped is two entirely different bits.
 
 ## Suggested next steps
 
-1. **Finish M4: the metering hooks.** The only piece left. `onMetered` exists on
-   `SpeechDirectorOptions` and on the context deps and carries the provider name, but
-   `apps/runtime/src/goof/instance.ts` never passes it, and there is no usage table in
-   `packages/db/src/schema.ts` for it to land in — so nothing records usage at all. Wants a
-   table, the wire-up, and attribution per instance carrying the provider, since rates differ.
-2. **Real Twitch credentials**, then exercise `TwitchChatSource` — still the least-trustworthy
+1. **Real Twitch credentials**, then exercise `TwitchChatSource` — still the least-trustworthy
    file in the repo, and the one gap that cannot be closed by writing code.
-3. `docker compose build` once, before assuming the deploy path works.
-4. M5 (dry-mode chatter) is small — `SimulatedChatSource` already has description-aware
+2. `docker compose build` once, before assuming the deploy path works.
+3. M5 (dry-mode chatter) is small — `SimulatedChatSource` already has description-aware
    auto-chatter written, it just has no UI.
 
 The avatar check that used to head this list is done: it is `pnpm test:browser` now, it found
 nothing new on the way in, and it is verified to catch two real regressions. See the entry in
-"Verified for real" for what it does and does not guard.
+"Verified for real" for what it does and does not guard. The metering hooks that headed it after
+that are done too — M4 is closed.
 
 ## The rule, restated
 
