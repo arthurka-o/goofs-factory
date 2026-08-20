@@ -200,9 +200,9 @@ export const GUIDE: Record<string, GuideEntry> = {
     status: "verified",
     what: "The platform speaks a goof's lines and animates whatever component is bound to that speaker.",
     how:
-      "The goof never sees an audio URL and never sets a speaking flag — it asks for text to be spoken as a named speaker and everything after that is the platform's. The whole path now runs for real: speech synthesized against a live vendor account, and the avatar's motion asserted frame by frame in a browser by an automated harness. Two speakers voiced at once animate independently, and — the assertion that actually proves it — voicing one alone leaves the other perfectly still, which a single global amplitude fanned out to every avatar could not do. Playback ending is still not reported back to the runtime, so the channel budget releases on an estimate from text length rather than on the real duration.",
+      "The goof never sees an audio URL and never sets a speaking flag — it asks for text to be spoken as a named speaker and everything after that is the platform's. The whole path now runs for real: speech synthesized against a live vendor account, and the avatar's motion asserted frame by frame in a browser by an automated harness. Two speakers voiced at once animate independently, and — the assertion that actually proves it — voicing one alone leaves the other perfectly still, which a single global amplitude fanned out to every avatar could not do. The overlay now reports a line's ending back to the runtime, which is what lets a goof voicing a cast start the next line exactly as the last one finishes instead of guessing at a duration. The channel budget still releases on an estimate from text length, deliberately: a channel held open waiting for a signal that never comes — no Browser Source running — would go quiet for good.",
     where: "packages/platform-primitives/src/tts.ts · overlay-primitives/src/components.tsx",
-    code: "// Resolves when speech is dispatched to a channel, not when\n// playback ends. A fixed number of channels, dropping rather\n// than queueing without bound — late TTS is worse than none.",
+    code: "// Resolves when speech is dispatched to a channel — unless the\n// goof asked to be told when it *ends*. A fixed number of\n// channels, dropping rather than queueing without bound.",
   },
 
   spend: {
@@ -230,7 +230,7 @@ export const GUIDE: Record<string, GuideEntry> = {
     status: "verified",
     what: "Anything the goof reports, plus warnings about it.",
     how:
-      "Capability warnings land here. A goof declares what it reaches for, and using something undeclared warns once per instance without withholding it — once, because a goof calling an undeclared chat handler on every message would turn this panel into a denial of service against itself. Warn-only is deliberate for now: the point of this pass was landing the declaration, which is the expensive thing to change once bundles are generated and stored.",
+      "Capability warnings land here. A goof declares what it reaches for, and using something undeclared warns once per instance without withholding it — once, because a goof calling an undeclared chat handler on every message would turn this panel into a denial of service against itself. Warn-only is deliberate for now: the point of this pass was landing the declaration, which is the expensive thing to change once bundles are generated and stored. A goof whose own handler fails lands here too, as an error naming which control or handler it was — contained rather than swallowed, because an error escaping a handler used to be able to take the whole runtime down.",
     where: "platform-primitives/src/context.ts",
     code: "const useCapability = (name) => {\n  if (declared.has(name) || warned.has(name)) return;\n  warned.add(name);\n  deps.onLog(\"warn\", `Used capability \"${name}\" without declaring it`);\n};",
   },

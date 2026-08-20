@@ -254,7 +254,7 @@ export const TRACES: Trace[] = [
         lane: "runtime",
         title: "createGoofContext builds the one object the goof gets",
         detail:
-          "Chat, pool, tts, state, controls, llm, log — plus the declared capability set, read off the compiled bundle rather than the version row, because the code about to run is the authority on what it declared. Undeclared use warns once per instance and withholds nothing.",
+          "Chat, pool, tts, state, controls, llm, log — plus the declared capability set, read off the compiled bundle rather than the version row, because the code about to run is the authority on what it declared. Undeclared use warns once per instance and withholds nothing. `stats` is declarable here with nothing behind it yet, so a viewer-count goof can say what it reaches for before the provider exists. Every callback the goof registers is wrapped on the way in: a handler that throws, or an async one that rejects, is logged against the instance instead of escaping into the process.",
         via: "in-process construction",
         where: "platform-primitives/src/context.ts",
         code: "const declared = new Set(deps.capabilities ?? ALL_CAPABILITIES);\nconst useCapability = (name) => {\n  if (declared.has(name) || warned.has(name)) return;\n  warned.add(name);\n  deps.onLog(\"warn\", `Used capability \"${name}\" without declaring it`);\n};",
@@ -488,9 +488,9 @@ export const TRACES: Trace[] = [
     steps: [
       {
         lane: "goof",
-        title: "goof.tts.speak(text, { as, voice })",
+        title: "goof.tts.speak(text, { as, voice, await })",
         detail:
-          "`as` names a speaker channel; `voice` names an alias for a role, never a vendor's voice id. A goof naming a vendor's id would bake that vendor's vocabulary into generated code forever.",
+          "`as` names a speaker channel; `voice` names an alias for a role, never a vendor's voice id. A goof naming a vendor's id would bake that vendor's vocabulary into generated code forever. `await` is for a cast reading a script — off by default, because a goof voicing chat wants each line dispatched and dropped when the channels are full.",
         where: "goofs/<name>/logic.ts",
         code: "await goof.tts.speak(msg.text, { as: \"spotlight\", voice: \"spotlight\" });",
         status: "verified",
@@ -535,7 +535,7 @@ export const TRACES: Trace[] = [
         lane: "runtime",
         title: "Delivery is pure fan-out — nothing is persisted",
         detail:
-          "Speech is ephemeral: there is nothing to mirror into memory and nothing to write, so the callback is a one-liner. Note also that `speak()` resolves on *dispatch*, not on playback ending — awaiting playback would block the goof's handler for the length of the line and serialise everything.",
+          "Speech is ephemeral: there is nothing to mirror into memory and nothing to write, so the callback is a one-liner. `speak()` resolves here, on *dispatch* — awaiting playback for every caller would block the goof's handler for the length of each line and serialise everything, so the drop policy could never engage. A caller that passed `await: true` waits for the last step below instead.",
         via: "onSpeech → broadcast",
         where: "goof/instance.ts",
         status: "verified",
@@ -566,12 +566,21 @@ export const TRACES: Trace[] = [
           "The view subscribes by speaker name and receives an amplitude per animation frame, decay-smoothed by a motion token so how speech looks is themeable rather than baked in. The goof never sets a speaking flag and never sees a URL.",
         via: "subscribeToSpeaker(speaker)",
         where: "overlay-primitives/components.tsx · SpeakingAvatar",
-        status: "written",
-        trap: "The graph is confirmed correct in a real browser — audio fetched, element playing, context running, analyser read hundreds of times — but every sample comes back as digital silence because the placeholder provider zeroes its sample data. So the avatar has never actually moved.",
+        status: "verified",
+        trap: "This was the last thing here to become true. The graph was confirmed correct in a real browser long before the avatar ever moved — audio fetched, element playing, context running, analyser read hundreds of times — while every sample came back as digital silence, because the placeholder provider zeroed its own sample data. Nothing anywhere reported a fault. It is asserted frame by frame now, against checked-in real speech.",
+      },
+      {
+        lane: "browser",
+        title: "The page reports the ending back up the socket",
+        detail:
+          "The one thing that travels browser to runtime. Only the page knows when a line stopped, so before this the runtime approximated playback from character count and a goof sequencing a cast could only sleep and hope. It fires for every kind of ending — played out, superseded, refused by autoplay, failed to load — because a caller waiting on `await: true` has to be released by all of them. The channel budget still frees on the estimate rather than on this: a channel held on a signal that may never arrive would go permanently quiet.",
+        via: "OverlayEvent speechEnded → SpeechDirector.speechEnded",
+        where: "OverlayClient.tsx · wsServer.ts",
+        status: "verified",
       },
     ],
     takeaways: [
-      "A goof hands over text and a role. It never touches a URL, a vendor, a channel, or a playback state.",
+      "A goof hands over text and a role. It never touches a URL, a vendor, a channel, or a playback state — and when it needs the next line to start as this one ends, it asks to be told rather than timing it.",
       "Aliases are what make switching speech vendors a rebind of one column instead of a break in every goof that ever asked for a voice.",
       "This is the least-proven trace in the system: everything runs, nothing has been heard.",
     ],
