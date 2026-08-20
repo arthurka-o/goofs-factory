@@ -186,6 +186,9 @@ importers:
       '@goofs/goof-sdk':
         specifier: workspace:*
         version: link:../goof-sdk
+      '@goofs/types':
+        specifier: workspace:*
+        version: link:../types
       better-sqlite3:
         specifier: ^13.0.3
         version: 13.0.3
@@ -257,6 +260,9 @@ importers:
       '@goofs/tts':
         specifier: workspace:*
         version: link:../tts
+      '@goofs/types':
+        specifier: workspace:*
+        version: link:../types
     devDependencies:
       '@types/node':
         specifier: ^22.10.0

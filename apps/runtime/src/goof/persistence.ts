@@ -1,6 +1,7 @@
 import { eq } from "drizzle-orm";
 import { goofInstances, goofStateSnapshots, type Db } from "@goofs/db";
 import type { ControlDescriptor, ControlValue, Viewer } from "@goofs/goof-sdk";
+import type { VoiceBinding } from "@goofs/types";
 
 export interface PersistedGoofState {
   version: number;
@@ -20,7 +21,7 @@ export interface DurablePatch {
   controls?: ControlDescriptor[];
   pool?: Record<string, Viewer[]>;
   controlValues?: Record<string, ControlValue>;
-  voiceBindings?: Record<string, string>;
+  voiceBindings?: Record<string, VoiceBinding>;
   running?: boolean;
 }
 

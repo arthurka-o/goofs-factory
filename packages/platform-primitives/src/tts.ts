@@ -4,8 +4,9 @@ import { join } from "node:path";
 import {
   extensionForContentType,
   type SynthesisResult,
-  type TtsProvider,
+  type TtsRegistry,
 } from "@goofs/tts";
+import type { VoiceBinding } from "@goofs/types";
 
 export interface Speech {
   speaker: string;
@@ -14,12 +15,39 @@ export interface Speech {
 }
 
 /**
- * Maps a goof's voice **alias** to whatever the configured provider calls that voice.
- * Returning undefined means "no binding" — the provider's default is used rather than the
- * call failing, because a goof naming a voice nobody has bound yet is a configuration gap,
- * not an error worth silencing a stream over.
+ * Maps a goof's voice **alias** to the vendor and voice bound to that role.
+ *
+ * Returning undefined means "no binding" — the default provider's default voice is used
+ * rather than the call failing, because a goof naming a voice nobody has bound yet is a
+ * configuration gap, not an error worth silencing a stream over.
+ *
+ * It resolves a *vendor* as well as a voice because that is the unit of the judgement: which
+ * provider is worth paying for differs per role, not per deployment.
  */
-export type VoiceResolver = (alias: string | undefined) => string | undefined;
+export type VoiceResolver = (alias: string | undefined) => VoiceBinding | undefined;
+
+/**
+ * Reads both the current binding shape and the bare voice id strings written before a binding
+ * carried its vendor. A legacy string meant "the deployment's provider, this voice", and the
+ * deployment's provider is exactly what `defaultProvider` still is — so the old meaning is
+ * preserved rather than guessed at.
+ *
+ * At the read boundary rather than in a data migration because the column is JSON: the shape
+ * changed with no DDL, and bindings rewrite themselves the first time a streamer saves.
+ */
+export function normalizeVoiceBindings(
+  stored: Record<string, VoiceBinding | string> | null | undefined,
+  defaultProvider: string
+): Record<string, VoiceBinding> {
+  const out: Record<string, VoiceBinding> = {};
+  for (const [alias, value] of Object.entries(stored ?? {})) {
+    out[alias] =
+      typeof value === "string"
+        ? { provider: defaultProvider, voiceId: value }
+        : { provider: value.provider, voiceId: value.voiceId };
+  }
+  return out;
+}
 
 function audioDir(): string {
   return process.env.TTS_AUDIO_DIR ?? join(process.cwd(), "data", "tts");
@@ -65,7 +93,11 @@ export interface SpeechDirectorOptions {
    * talking over each other, multiple pieces reacting — so this is not 1.
    */
   channels?: number;
-  provider: TtsProvider;
+  /**
+   * Every vendor reachable here. A registry rather than one provider, because the vendor is
+   * chosen per spoken line from the voice binding — see `VoiceResolver`.
+   */
+  registry: TtsRegistry;
   resolveVoice: VoiceResolver;
   deliver: (speech: Speech) => void;
   /** Injectable so tests never touch the filesystem. */
@@ -137,19 +169,27 @@ export class SpeechDirector {
     let holding = false;
 
     try {
-      // Resolved here rather than at queue time, so rebinding a voice takes effect for
-      // anything still waiting.
-      const voiceId = this.options.resolveVoice(alias);
-      const result = await this.options.provider.synthesize({ text, voiceId });
+      // Both the vendor and the voice are resolved here rather than at queue time, so
+      // rebinding either takes effect for anything still waiting.
+      const binding = this.options.resolveVoice(alias);
+      // An unreachable vendor resolves to the default rather than throwing: a binding outlives
+      // the credentials it was made against, and a revoked key must cost a different-sounding
+      // voice, not a silent stream.
+      const provider = this.options.registry.get(binding?.provider);
+      const voiceId = binding?.voiceId || undefined;
+
+      const result = await provider.synthesize({ text, voiceId });
       const audioUrl = await this.storeAudio(result);
 
       this.options.onMetered?.({
         characters: text.length,
-        provider: this.options.provider.name,
+        // The vendor that actually served this line, which two speakers in one goof may well
+        // disagree about — the whole reason this is read per call.
+        provider: provider.name,
         // Not `voiceId` — that is undefined whenever the alias is unbound, and the provider
         // then bills for its own default. Metering has to name the voice the vendor actually
         // charged for, not the one the platform managed to resolve.
-        voiceId: voiceId ?? this.options.provider.defaultVoiceId,
+        voiceId: voiceId ?? provider.defaultVoiceId,
         alias,
       });
 

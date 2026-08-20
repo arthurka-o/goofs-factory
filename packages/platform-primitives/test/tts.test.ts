@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { SynthesisResult, TtsProvider } from "@goofs/tts";
+import type { SynthesisResult, TtsProvider, TtsRegistry } from "@goofs/tts";
 import { SpeechDirector, type Speech } from "../src/tts";
 
 const provider: TtsProvider = {
@@ -10,12 +10,17 @@ const provider: TtsProvider = {
   synthesize: async () => ({ audio: new Uint8Array([1]), contentType: "audio/wav" }),
 };
 
+/** One vendor is enough here: this file tests the queue and the drop policy, not routing. */
+function registryOf(p: TtsProvider): TtsRegistry {
+  return { default: p, available: [p], get: () => p };
+}
+
 const HOLD_MS = 500;
 
 function director(overrides: Partial<ConstructorParameters<typeof SpeechDirector>[0]> = {}) {
   const delivered: Speech[] = [];
   const instance = new SpeechDirector({
-    provider,
+    registry: registryOf(provider),
     resolveVoice: () => undefined,
     deliver: (speech) => delivered.push(speech),
     storeAudio: async (_result: SynthesisResult) => "http://test/audio.wav",
@@ -72,12 +77,12 @@ test("the channel stays occupied for the hold, so a second speaker is queued not
 test("a failed synthesis frees the channel exactly once", async () => {
   const errors: unknown[] = [];
   const { instance, delivered } = director({
-    provider: {
+    registry: registryOf({
       ...provider,
       synthesize: async () => {
         throw new Error("provider down");
       },
-    },
+    }),
     channels: 1,
     onError: (err) => errors.push(err),
   });

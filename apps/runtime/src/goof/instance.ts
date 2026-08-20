@@ -1,8 +1,12 @@
 import type { Db, GoofDefinitionRow, GoofDefinitionVersionRow, GoofInstanceRow } from "@goofs/db";
-import { createGoofContext, type GoofRuntimeHandle } from "@goofs/platform-primitives";
-import type { SynthesisResult, TtsProvider } from "@goofs/tts";
+import {
+  createGoofContext,
+  normalizeVoiceBindings,
+  type GoofRuntimeHandle,
+} from "@goofs/platform-primitives";
+import type { SynthesisResult, TtsRegistry } from "@goofs/tts";
 import type { ChatSource, ControlDescriptor, ControlValue, LogLevel, Viewer } from "@goofs/goof-sdk";
-import type { GoofStateSnapshot, RuntimeEvent } from "@goofs/types";
+import type { GoofStateSnapshot, RuntimeEvent, VoiceBinding } from "@goofs/types";
 import type { CompiledBundle } from "./loader";
 import { InstancePersistence } from "./persistence";
 import { recordUsage, type UsageAttribution } from "./usage";
@@ -24,7 +28,7 @@ export interface InstanceRuntimeDeps {
   compiled: CompiledBundle;
   chat: ChatSource;
   broadcast: (event: RuntimeEvent) => void;
-  ttsProvider: TtsProvider;
+  ttsRegistry: TtsRegistry;
 
   /** Test seams. Production leaves these unset. */
   coalesceMs?: number;
@@ -52,7 +56,7 @@ export class GoofInstanceRuntime {
   private controls: ControlDescriptor[];
   private pool: Record<string, Viewer[]>;
   private controlValues: Record<string, ControlValue>;
-  private voiceBindings: Record<string, string>;
+  private voiceBindings: Record<string, VoiceBinding>;
   /** Aliases the goof has actually asked to speak as — observed, not declared, so it can't drift. */
   private requestedVoices = new Set<string>();
   private running = false;
@@ -78,7 +82,12 @@ export class GoofInstanceRuntime {
     this.controls = persisted?.controls ?? deps.version.controlsManifest ?? [];
     this.pool = persisted?.pool ?? {};
     this.controlValues = deps.instance.controlValues ?? {};
-    this.voiceBindings = deps.instance.voiceBindings ?? {};
+    // Normalized on the way in, so a row written before bindings carried a vendor is read as
+    // "the default vendor, this voice" — which is exactly what it meant when it was written.
+    this.voiceBindings = normalizeVoiceBindings(
+      deps.instance.voiceBindings,
+      deps.ttsRegistry.default.name
+    );
   }
 
   isRunning(): boolean {
@@ -97,7 +106,7 @@ export class GoofInstanceRuntime {
       initialState: (this.data ?? {}) as Record<string, unknown>,
       controlValues: this.controlValues,
       restoredPool: this.pool,
-      ttsProvider: this.deps.ttsProvider,
+      ttsRegistry: this.deps.ttsRegistry,
       voiceBindings: () => this.voiceBindings,
       storeAudio: this.deps.storeAudio,
       estimateSpeechDurationMs: this.deps.estimateSpeechDurationMs,
@@ -288,7 +297,7 @@ export class GoofInstanceRuntime {
     return this.controlValues;
   }
 
-  currentVoiceBindings(): Record<string, string> {
+  currentVoiceBindings(): Record<string, VoiceBinding> {
     return this.voiceBindings;
   }
 
@@ -298,7 +307,7 @@ export class GoofInstanceRuntime {
   }
 
   /** Platform control: audio is the platform's, so voices are bound outside the goof. */
-  setVoiceBindings(bindings: Record<string, string>): void {
+  setVoiceBindings(bindings: Record<string, VoiceBinding>): void {
     this.voiceBindings = bindings;
     this.durable.update({ voiceBindings: bindings });
   }

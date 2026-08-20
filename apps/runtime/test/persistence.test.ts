@@ -68,8 +68,9 @@ describe("durable instance state routes through one writer", () => {
       "no flush should be needed for a value another process reads"
     );
 
-    durable.update({ voiceBindings: { spotlight: "voice-a" } });
-    assert.deepEqual(instanceRow().voiceBindings, { spotlight: "voice-a" });
+    const binding = { provider: "test", voiceId: "voice-a" };
+    durable.update({ voiceBindings: { spotlight: binding } });
+    assert.deepEqual(instanceRow().voiceBindings, { spotlight: binding });
 
     durable.update({ running: true });
     assert.equal(instanceRow().running, true);

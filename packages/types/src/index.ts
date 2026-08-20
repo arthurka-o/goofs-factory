@@ -43,9 +43,39 @@ export interface GoofInstance {
   /** Persisted, so a runtime restart resumes exactly what was live. */
   running: boolean;
   controlValues: Record<string, ControlValue>;
-  /** Voice alias -> the configured TTS provider's voice id. */
-  voiceBindings: Record<string, string>;
+  /** Voice alias -> the vendor and voice bound to that role. */
+  voiceBindings: Record<string, VoiceBinding>;
   overlayToken: string;
+}
+
+/**
+ * One role's voice: which vendor, and that vendor's own id for the voice.
+ *
+ * **The vendor is part of the binding, not a property of the deployment.** One goof
+ * legitimately wants two speakers on two vendors — a cheap voice for filler and an expensive
+ * one for the line that lands — and which vendor is worth paying for is a judgement per role.
+ * A process-wide provider made that unexpressible, and made the `provider` recorded on every
+ * usage row nearly redundant, since every row in a deploy carried the same value.
+ *
+ * `provider` is a plain string rather than a union of vendor names, deliberately: this type is
+ * stored on an instance and read by the panel, and a closed union here would mean a schema
+ * change every time a vendor is added — the exact shape of mistake the first build made with
+ * its closed control union. The registry validates the name at synthesis time and falls back
+ * rather than failing.
+ */
+export interface VoiceBinding {
+  provider: string;
+  /** The vendor's own voice id. Empty means "that vendor's default voice". */
+  voiceId: string;
+}
+
+/** One vendor this deployment can actually reach, as the panel needs to render it. */
+export interface TtsProviderInfo {
+  name: string;
+  /** Whether speech from this vendor is audible at all — `silent` is not. */
+  audible: boolean;
+  /** What a binding to this vendor gets when it names no voice. */
+  defaultVoiceId: string;
 }
 
 /**
@@ -113,8 +143,8 @@ export type PlatformAction =
   | { type: "resetState" }
   | { type: "setChatMode"; mode: ChatMode }
   | { type: "injectChatMessage"; userLogin: string; text: string }
-  /** Audio is the platform's, so binding voices is a platform control, not a goof's. */
-  | { type: "setVoiceBindings"; bindings: Record<string, string> };
+  /** Audio is the platform's, so binding voices — and vendors — is a platform control. */
+  | { type: "setVoiceBindings"; bindings: Record<string, VoiceBinding> };
 
 export type ChatMode = "dry" | "live";
 
@@ -142,8 +172,16 @@ export interface InstanceSnapshot {
   running: boolean;
   chatMode: ChatMode;
   bundleHash: string;
-  /** Which TTS vendor is configured, and whether speech will be audible at all. */
-  tts: { provider: string; configured: boolean };
+  /**
+   * Every vendor a voice may be bound to here, which one an unbound voice falls back to, and
+   * whether that fallback is audible at all. A list rather than one name, because a voice
+   * binds to a vendor and the panel has to offer the choice.
+   */
+  tts: {
+    providers: TtsProviderInfo[];
+    defaultProvider: string;
+    configured: boolean;
+  };
   /** Voice aliases this goof has actually asked for, so the panel can offer bindings. */
   requestedVoices: string[];
   /**

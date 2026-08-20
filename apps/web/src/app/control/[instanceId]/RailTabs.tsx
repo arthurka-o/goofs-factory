@@ -2,7 +2,14 @@
 
 import { useState, type ReactNode } from "react";
 import type { ControlDescriptor, ControlValue } from "@goofs/goof-sdk";
-import type { ChatMode, InstanceSnapshot, InstanceUsage, PlatformAction } from "@goofs/types";
+import type {
+  ChatMode,
+  InstanceSnapshot,
+  InstanceUsage,
+  PlatformAction,
+  TtsProviderInfo,
+  VoiceBinding,
+} from "@goofs/types";
 import { ActionDeck, settingControls } from "./ActionDeck";
 import { G } from "./guide/Guide";
 
@@ -211,8 +218,11 @@ function SetupPane({
         <h3>Speech</h3>
         <p className="muted">
           {snapshot.tts.configured
-            ? `Speech via ${snapshot.tts.provider}.`
-            : `No speech credentials configured — lines run silently (${snapshot.tts.provider}).`}
+            ? `${snapshot.tts.providers.length} vendor${
+                snapshot.tts.providers.length === 1 ? "" : "s"
+              } reachable: ${snapshot.tts.providers.map((p) => p.name).join(", ")}. A voice with
+               no vendor of its own uses ${snapshot.tts.defaultProvider}.`
+            : `No speech credentials configured — lines run silently (${snapshot.tts.defaultProvider}).`}
         </p>
       </G>
 
@@ -230,6 +240,8 @@ function SetupPane({
         <VoiceBindings
           bindings={snapshot.instance.voiceBindings}
           requested={snapshot.requestedVoices}
+          providers={snapshot.tts.providers}
+          defaultProvider={snapshot.tts.defaultProvider}
           onSave={(bindings) => onPlatform({ type: "setVoiceBindings", bindings })}
         />
       </G>
@@ -365,39 +377,81 @@ function Spend({ usage }: { usage: InstanceUsage }) {
 function VoiceBindings({
   bindings,
   requested,
+  providers,
+  defaultProvider,
   onSave,
 }: {
-  bindings: Record<string, string>;
+  bindings: Record<string, VoiceBinding>;
   requested: string[];
-  onSave: (bindings: Record<string, string>) => void;
+  providers: TtsProviderInfo[];
+  defaultProvider: string;
+  onSave: (bindings: Record<string, VoiceBinding>) => void;
 }) {
-  const [rows, setRows] = useState<Array<[string, string]>>(Object.entries(bindings));
+  type Row = [string, VoiceBinding];
+  const [rows, setRows] = useState<Row[]>(Object.entries(bindings));
 
   const unbound = requested.filter((alias) => !rows.some(([name]) => name === alias));
 
-  const commit = (next: Array<[string, string]>) => {
+  const commit = (next: Row[]) => {
     setRows(next);
     onSave(Object.fromEntries(next.filter(([alias]) => alias.trim() !== "")));
   };
 
+  const edit = (index: number, patch: Partial<VoiceBinding> | { alias: string }) =>
+    setRows(
+      rows.map((row, i) => {
+        if (i !== index) return row;
+        const [alias, binding] = row;
+        return "alias" in patch
+          ? [patch.alias, binding]
+          : [alias, { ...binding, ...patch }];
+      })
+    );
+
+  const blank = (alias: string): Row => [alias, { provider: defaultProvider, voiceId: "" }];
+
   return (
     <>
-      {rows.map(([alias, voiceId], index) => (
+      {rows.map(([alias, binding], index) => (
         <div className="voice-row" key={index}>
           <input
             value={alias}
             placeholder="role, e.g. narrator"
-            onChange={(e) =>
-              setRows(rows.map((r, i) => (i === index ? [e.target.value, r[1]] : r)))
-            }
+            onChange={(e) => edit(index, { alias: e.target.value })}
             onBlur={() => commit(rows)}
           />
+          {/* The vendor sits on the binding, not on the deployment: a cheap voice for filler
+              and an expensive one for the punchline is a judgement per role, and it is the
+              only place a streamer can make it. */}
+          <select
+            value={binding.provider}
+            aria-label={`Vendor for ${alias || "this role"}`}
+            onChange={(e) => {
+              // Voice ids are vendor-specific, so carrying one across a vendor change would
+              // send a name the new vendor has never heard of. Cleared to its default instead.
+              const next = rows.map((row, i): Row =>
+                i === index ? [row[0], { provider: e.target.value, voiceId: "" }] : row
+              );
+              commit(next);
+            }}
+          >
+            {providers.map((p) => (
+              <option key={p.name} value={p.name}>
+                {p.name}
+              </option>
+            ))}
+            {/* A vendor whose credentials went away still has to be visible, or the row would
+                silently redraw as some other vendor the streamer never chose. */}
+            {providers.some((p) => p.name === binding.provider) ? null : (
+              <option value={binding.provider}>{binding.provider} (unreachable)</option>
+            )}
+          </select>
           <input
-            value={voiceId}
-            placeholder="provider voice id"
-            onChange={(e) =>
-              setRows(rows.map((r, i) => (i === index ? [r[0], e.target.value] : r)))
+            value={binding.voiceId}
+            placeholder={
+              providers.find((p) => p.name === binding.provider)?.defaultVoiceId ?? "voice id"
             }
+            onChange={(e) => edit(index, { voiceId: e.target.value })}
             onBlur={() => commit(rows)}
           />
           <button
@@ -411,9 +465,9 @@ function VoiceBindings({
       ))}
 
       <div className="row">
-        <button onClick={() => setRows([...rows, ["", ""]])}>Add voice</button>
+        <button onClick={() => setRows([...rows, blank("")])}>Add voice</button>
         {unbound.map((alias) => (
-          <button key={alias} onClick={() => setRows([...rows, [alias, ""]])}>
+          <button key={alias} onClick={() => setRows([...rows, blank(alias)])}>
             + {alias}
           </button>
         ))}
@@ -423,7 +477,11 @@ function VoiceBindings({
         <p className="muted">
           No roles requested yet. They appear here once the goof actually asks to speak.
         </p>
-      ) : null}
+      ) : (
+        <p className="muted">
+          Leave a voice id empty to use that vendor&rsquo;s default voice.
+        </p>
+      )}
     </>
   );
 }

@@ -1,7 +1,7 @@
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createDb, type Db } from "@goofs/db";
-import type { SynthesisRequest, TtsProvider } from "@goofs/tts";
+import type { SynthesisRequest, TtsProvider, TtsRegistry } from "@goofs/tts";
 import type { RuntimeEvent } from "@goofs/types";
 import { ChatSourceRouter } from "../src/chatSource/router";
 import { SimulatedChatSource } from "../src/chatSource/simulated";
@@ -12,6 +12,11 @@ const TEST_DIR = dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = resolve(TEST_DIR, "..", "..", "..");
 export const GOOFS_DIR = join(REPO_ROOT, "goofs");
 
+/** A synthesis request plus the vendor it was routed to, which is what voice binding decides. */
+export interface SpokenRequest extends SynthesisRequest {
+  provider: string;
+}
+
 export interface TestPlatform {
   db: Db;
   manager: GoofManager;
@@ -20,8 +25,8 @@ export interface TestPlatform {
   seeded: SeededGoof[];
   events: RuntimeEvent[];
   eventsFor(instanceId: string): RuntimeEvent[];
-  /** Every synthesis request the platform made, for asserting voice resolution. */
-  spoken: SynthesisRequest[];
+  /** Every synthesis request the platform made, and which vendor got it. */
+  spoken: SpokenRequest[];
   /** Mirrors process shutdown: suspend in memory, leave `running` persisted. */
   shutdown(): Promise<void>;
 }
@@ -51,15 +56,28 @@ export async function createTestPlatform(dir: string): Promise<TestPlatform> {
    * filesystem, no URL minting, no queueing — is itself the check that provider concerns and
    * platform concerns actually separated.
    */
-  const spoken: SynthesisRequest[] = [];
-  const ttsProvider: TtsProvider = {
-    name: "test",
+  const spoken: SpokenRequest[] = [];
+  const fakeVendor = (name: string, defaultVoiceId: string): TtsProvider => ({
+    name,
     audible: true,
-    defaultVoiceId: "test-default-voice",
+    defaultVoiceId,
     async synthesize(request) {
-      spoken.push(request);
+      spoken.push({ ...request, provider: name });
       return { audio: new Uint8Array([0]), contentType: "audio/wav" };
     },
+  });
+
+  /**
+   * Two fake vendors, not one. A registry with a single provider cannot tell "resolves the
+   * bound vendor" from "always uses the only vendor there is" — the same argument the two
+   * contract goofs exist for, one layer down.
+   */
+  const providers = [fakeVendor("test", "test-default-voice"), fakeVendor("other", "other-default-voice")];
+  const ttsRegistry: TtsRegistry = {
+    default: providers[0],
+    available: providers,
+    get: (name) =>
+      name === undefined ? providers[0] : providers.find((p) => p.name === name) ?? providers[0],
   };
 
   const manager = new GoofManager({
@@ -67,7 +85,7 @@ export async function createTestPlatform(dir: string): Promise<TestPlatform> {
     chat: router,
     broadcast: (event) => events.push(event),
     cacheRoot,
-    ttsProvider,
+    ttsRegistry,
     chatMode: () => router.mode(),
 
     // Never touch disk, and never wait on a real channel-occupancy estimate.

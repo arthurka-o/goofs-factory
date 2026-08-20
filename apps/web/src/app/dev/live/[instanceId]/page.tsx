@@ -67,7 +67,8 @@ export default async function LiveWirePage({
           <span>
             <em>tts</em>
             <code>
-              {snapshot.tts.provider}
+              {snapshot.tts.providers.map((p) => p.name).join(", ") || "none"}
+              {` · default ${snapshot.tts.defaultProvider}`}
               {snapshot.tts.configured ? "" : " · silent"}
             </code>
           </span>

@@ -12,7 +12,8 @@
   "dependencies": {
     "@goofs/goof-sdk": "workspace:*",
     "@goofs/llm": "workspace:*",
-    "@goofs/tts": "workspace:*"
+    "@goofs/tts": "workspace:*",
+    "@goofs/types": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
