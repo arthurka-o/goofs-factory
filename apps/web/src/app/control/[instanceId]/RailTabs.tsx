@@ -146,6 +146,15 @@ function RehearsePane({
         />
       </G>
 
+      <G id="cast" as="section" className="rail-sec">
+        <h3>Fabricated audience</h3>
+        <AudienceControls
+          rehearsal={snapshot.rehearsal}
+          poolCommands={Object.keys(snapshot.state.pool)}
+          onPlatform={onPlatform}
+        />
+      </G>
+
       <G id="pool" as="section" className="rail-sec">
         <h3>Viewer pool</h3>
         {pools.length === 0 ? (
@@ -482,6 +491,118 @@ function VoiceBindings({
           Leave a voice id empty to use that vendor&rsquo;s default voice.
         </p>
       )}
+    </>
+  );
+}
+
+
+/**
+ * The rehearsal cast, and the burst.
+ *
+ * Separate from "Send a message" because they answer different questions. Injection is for
+ * saying one specific thing — the emoji-only message, the exact command. The cast is for
+ * getting a goof into a *state* worth looking at, which for anything pool-based means twelve
+ * people opting in, and typing that by hand is how rehearsal stops getting done.
+ */
+function AudienceControls({
+  rehearsal,
+  poolCommands,
+  onPlatform,
+}: {
+  rehearsal: InstanceSnapshot["rehearsal"];
+  poolCommands: string[];
+  onPlatform: (action: PlatformAction) => void;
+}) {
+  const [rate, setRate] = useState(12);
+  const [burst, setBurst] = useState(50);
+
+  return (
+    <>
+      <div className="seg">
+        <button
+          className={rehearsal.autoChatter ? "seg-on" : ""}
+          onClick={() =>
+            onPlatform({ type: "startAutoChatter", messagesPerMinute: rate })
+          }
+        >
+          Chatting
+        </button>
+        <button
+          className={rehearsal.autoChatter ? "" : "seg-on"}
+          onClick={() => onPlatform({ type: "stopAutoChatter" })}
+        >
+          Quiet
+        </button>
+      </div>
+
+      <label className="field">
+        <span>Messages per minute</span>
+        <input
+          type="number"
+          min={1}
+          max={600}
+          value={rate}
+          onChange={(e) => setRate(Number(e.target.value) || 1)}
+        />
+      </label>
+
+      <p className="muted">
+        {rehearsal.castSize} fabricated viewers with stable names. They opt into whatever
+        commands the goof registered
+        {poolCommands.length > 0 ? (
+          <>
+            {" — right now "}
+            {poolCommands.map((command, i) => (
+              <span key={command}>
+                {i > 0 ? ", " : ""}
+                <code>{command}</code>
+              </span>
+            ))}
+          </>
+        ) : (
+          <> — this goof registers none</>
+        )}
+        .
+      </p>
+
+      <div className="burst">
+        <input
+          type="number"
+          min={1}
+          max={500}
+          value={burst}
+          onChange={(e) => setBurst(Number(e.target.value) || 1)}
+          aria-label="Burst size"
+        />
+        <button onClick={() => onPlatform({ type: "burstChat", count: burst })}>
+          Burst
+        </button>
+        {poolCommands.map((command) => (
+          <button
+            key={command}
+            onClick={() => onPlatform({ type: "burstChat", count: burst, command })}
+          >
+            Burst {command}
+          </button>
+        ))}
+      </div>
+
+      <p className="muted">
+        A burst is the only thing here that exercises the drop policy, the channel budget, and
+        the coalesced state pushes — none of them engage at a conversational rate.
+      </p>
+
+      {/*
+        Named rather than implied. If the fixture is writing these lines, the streamer should
+        know the words are scripted and cost nothing — and if a real vendor is, they should
+        know a rehearsal left running is spending money.
+      */}
+      <p className="muted">
+        Lines written by <code>{rehearsal.generation.provider}</code>
+        {rehearsal.generation.real
+          ? " — a real model, so this costs what it costs."
+          : " — scripted, no credentials and no spend."}
+      </p>
     </>
   );
 }

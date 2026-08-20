@@ -140,7 +140,7 @@ export const GUIDE: Record<string, GuideEntry> = {
     how:
       "Rehearsal is not a separate environment — it is the same live runtime with the chat data source swapped underneath, so a goof cannot tell the difference and nothing generated ever branches on it. The rehearsal path is verified end to end. The live path has never once connected to a real Twitch app, so treat it as unproven.",
     where: "runtime/src/chatSource/router.ts · twitch.ts",
-    code: "const simulated = new SimulatedChatSource();\nconst router = new ChatSourceRouter(simulated, \"dry\");\n// live: twitch ??= new TwitchChatSource(db, streamerId);\n//       await twitch.connect();   <- never executed",
+    code: "const simulated = new SimulatedChatSource({\n  source: TWITCH_SOURCE,\n  llm,\n  poolCommands: () => manager?.poolCommands() ?? [],\n});\nconst router = new ChatSourceRouter(simulated, \"dry\");\n// live: twitch ??= new TwitchChatSource(db, streamerId);\n//       await twitch.connect();   <- never executed",
   },
 
   inject: {
@@ -151,6 +151,17 @@ export const GUIDE: Record<string, GuideEntry> = {
       "This is the full rehearsal loop, and it is the one verified end to end: a join command fills the pool, a selection publishes state, a message from the selected viewer dispatches speech, the push lands over the socket, and the REST snapshot agrees with it.",
     where: "runtime/src/chatSource/simulated.ts",
     code: "case \"injectChatMessage\":\n  deps.simulated.inject(action.userLogin, action.text);\n  break;",
+  },
+
+  cast: {
+    title: "Fabricated audience",
+    status: "verified",
+    what:
+      "Twelve simulated viewers with stable names who chat on their own, opt into whatever commands the goof registered, and can be made to all type at once.",
+    how:
+      "Stable identity is the point: pools dedupe by user id, and the spotlight goof picks one viewer and keeps talking about them, so a rehearsal whose viewers are a different person every message tests none of that. The cast reads the goof's registered pool commands straight off the running context and opts in on its own, which is what makes a pool-based goof reach a testable state without anyone typing a join command twelve times. Lines are generated one batch per call rather than one per message, so leaving it running costs cents rather than a call per line — and with no API key configured the LLM fixture writes them for free.",
+    where: "runtime/src/chatSource/simulated.ts · packages/llm/src/fixture.ts",
+    code: "case \"startAutoChatter\": {\n  const { definition } = await deps.manager.snapshot(instanceId);\n  deps.simulated.startAutoChatter({\n    description: `${definition.name}: ${definition.description}`,\n    messagesPerMinute: action.messagesPerMinute,\n  });\n  break;\n}",
   },
 
   pool: {

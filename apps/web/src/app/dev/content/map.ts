@@ -440,7 +440,7 @@ export const EDGES: MapEdge[] = [
   {
     from: "context",
     to: "llmvendor",
-    transport: "llmGenerateText / llmGenerateObject",
+    transport: "LlmProvider.generateText / .generateObject",
     payload: "prompt, system, max output tokens",
     why: "Metered per instance. The goof never names a model.",
   },
