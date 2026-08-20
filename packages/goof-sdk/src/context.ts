@@ -1,6 +1,7 @@
 import type { ChatMessage, Unsubscribe } from "./chat";
 import type { Pool, Viewer } from "./viewer";
 import type { ControlDescriptor, ControlValue } from "./controls";
+import type { InferObject, ObjectSpec } from "./schema";
 
 export interface LlmOptions {
   system?: string;
@@ -138,6 +139,24 @@ export interface GoofContext<TState = unknown> {
   /** LLM-enabled goofs only. Static goofs never call this. */
   llm: {
     complete(prompt: string, opts?: LlmOptions): Promise<string>;
+    /**
+     * Asks for a value of a declared shape instead of prose, and returns it typed.
+     *
+     * Use this for anything whose answer is *used* rather than spoken — a stat change, a
+     * ruling, a list of picks. `complete` is for the case where the text itself is the
+     * product. The shape is a plain descriptor rather than a schema object; see
+     * {@link ObjectSpec}.
+     *
+     * The platform states the shape to the model, enforces it on the way back, and retries
+     * once if the model answers with something that does not fit. A second failure throws:
+     * there is no meaningful value to invent, and a goof quietly proceeding on a fabricated
+     * default is the failure this replaced.
+     */
+    generateObject<const TShape extends ObjectSpec>(
+      prompt: string,
+      shape: TShape,
+      opts?: LlmOptions
+    ): Promise<InferObject<TShape>>;
   };
 
   log(level: LogLevel, message: string): void;

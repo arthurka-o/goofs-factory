@@ -36,11 +36,13 @@ The tree builds, typechecks, and its contract harness passes. What exists now:
 - **Pre-M6 contract dry-run — done, and its blocking gaps closed.** Three more catalog goofs
   (chess, the D&D cast, the viewer-count curtain) written as real bundles and typechecked
   against the SDK, to find what the contract cannot express before codegen is tuned against
-  it. Four gaps. Two are fixed: `tts.speak(text, { await: true })` resolves on playback end,
+  it. Four gaps, three now fixed. `tts.speak(text, { await: true })` resolves on playback end,
   so a cast can read a script instead of guessing at durations — the overlay reports the end
-  back up its socket, which is the only thing in the product the browser tells the runtime —
-  and `stats` is a reserved capability name so a viewer-count goof can declare itself
-  honestly. Two remain, both inside M6. See
+  back up its socket, which is the only thing in the product the browser tells the runtime.
+  `stats` is a reserved capability name, so a viewer-count goof can declare itself honestly.
+  And `llm.generateObject(prompt, shape)` takes the shape as a data literal and returns it
+  typed, so a goof that needs a number back from a model stops hand-rolling prompt-for-JSON.
+  One remains, inside M6: `goof.random()`/`goof.now()`, so a rehearsal can be replayed. See
   [docs/Contract Dry-Run.md](docs/Contract%20Dry-Run.md).
 - **M6 onward** — not started. The codegen pipeline.
 
@@ -173,7 +175,7 @@ attributed to nobody.
 Not verified against the real thing: `TwitchChatSource` has still never run against a live Twitch
 app, and `docker compose build` has still never been run.
 
-Not yet built: the codegen pipeline (M6), and the two contract gaps the dry-run turned up that are still open — structured LLM output for goofs, and `goof.random()`/`goof.now()`. Deliberately out of MVP
+Not yet built: the codegen pipeline (M6), and the one contract gap the dry-run turned up that is still open — `goof.random()`/`goof.now()`, with the globals banned, so a rehearsal replays. Deliberately out of MVP
 scope: sandboxing of generated code, billing, and any auth layer beyond one seeded streamer —
 the control panel is reachable by anyone who can reach the box.
 

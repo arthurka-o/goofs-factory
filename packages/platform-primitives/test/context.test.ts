@@ -28,15 +28,20 @@ const ttsRegistry: TtsRegistry = {
  * was a seam that only tests could reach — with the provider injected like every other
  * capability, a stub is just another implementation of the same interface the runtime uses.
  */
-function stubLlm(generateText: LlmProvider["generateText"]): LlmProvider {
+function stubLlm(
+  generateText: LlmProvider["generateText"],
+  generateObject?: LlmProvider["generateObject"]
+): LlmProvider {
   return {
     name: "stub",
     real: false,
     model: "test-model",
     generateText,
-    generateObject: async () => {
-      throw new Error("generateObject is not exercised through GoofContext");
-    },
+    generateObject:
+      generateObject ??
+      (async () => {
+        throw new Error("this test did not expect a structured call");
+      }),
   };
 }
 
@@ -335,5 +340,214 @@ test("an unbound alias still meters the concrete voice the vendor billed for", a
     "the platform resolved nothing, but the provider charged for something"
   );
 
+  goof.dispose();
+});
+
+/* --------------------------------------------------------------------------------------- */
+/* Structured output                                                                         */
+/* --------------------------------------------------------------------------------------- */
+
+test("a structured call returns the declared shape, and is metered like any other", async () => {
+  const prompts: string[] = [];
+  const goof = build(["llm"], {
+    llm: stubLlm(
+      async () => ({
+        text: "",
+        usage: { provider: "anthropic", model: "test-model", inputTokens: 0, outputTokens: 0 },
+      }),
+      async (opts) => {
+        prompts.push(opts.prompt);
+        return {
+          object: opts.schema.parse({ line: "I roll to disbelieve.", hpDelta: -3 }),
+          usage: {
+            provider: "anthropic",
+            model: "test-model",
+            inputTokens: 12,
+            outputTokens: 7,
+          },
+        };
+      }
+    ),
+  });
+
+  const turn = await goof.context.llm.generateObject("What does Noodle do?", {
+    line: "string",
+    hpDelta: "number",
+  });
+
+  assert.equal(turn.line, "I roll to disbelieve.");
+  assert.equal(turn.hpDelta, -3);
+
+  // The shape reaches the model in the prompt as well as in the schema, generated from the
+  // one descriptor — the drift the hand-written version could not rule out.
+  assert.match(prompts[0], /What does Noodle do\?/);
+  assert.match(prompts[0], /hpDelta/);
+
+  assert.deepEqual(goof.metered, [
+    { kind: "llm", provider: "anthropic", model: "test-model", inputTokens: 12, outputTokens: 7 },
+  ]);
+  goof.dispose();
+});
+
+test("a model answering off-shape is asked exactly once more", async () => {
+  let calls = 0;
+  const goof = build(["llm"], {
+    llm: stubLlm(
+      async () => ({
+        text: "",
+        usage: { provider: "anthropic", model: "test-model", inputTokens: 0, outputTokens: 0 },
+      }),
+      async (opts) => {
+        calls += 1;
+        if (calls === 1) throw new Error("no object generated");
+        return {
+          object: opts.schema.parse({ line: "second time lucky" }),
+          usage: { provider: "anthropic", model: "test-model", inputTokens: 1, outputTokens: 1 },
+        };
+      }
+    ),
+  });
+
+  const result = await goof.context.llm.generateObject("go", { line: "string" });
+
+  assert.equal(calls, 2);
+  assert.equal(result.line, "second time lucky");
+  assert.equal(
+    goof.logs.filter((l) => l.level === "warn" && /shape/.test(l.message)).length,
+    1,
+    "the retry is visible in the log rather than silent"
+  );
+  goof.dispose();
+});
+
+test("a second failure throws rather than inventing a value", async () => {
+  let calls = 0;
+  const goof = build(["llm"], {
+    llm: stubLlm(
+      async () => ({
+        text: "",
+        usage: { provider: "anthropic", model: "test-model", inputTokens: 0, outputTokens: 0 },
+      }),
+      async () => {
+        calls += 1;
+        throw new Error("no object generated");
+      }
+    ),
+  });
+
+  // A fabricated default is precisely what the hand-rolled `JSON.parse` fallback did, and it
+  // is what put raw JSON on stream. Failing is the better answer.
+  await assert.rejects(
+    () => goof.context.llm.generateObject("go", { line: "string" }),
+    /no object generated/
+  );
+  assert.equal(calls, 2, "two attempts, and no third");
+  goof.dispose();
+});
+
+test("a malformed descriptor fails before any model is called", async () => {
+  let called = false;
+  const goof = build(["llm"], {
+    llm: stubLlm(
+      async () => ({
+        text: "",
+        usage: { provider: "anthropic", model: "test-model", inputTokens: 0, outputTokens: 0 },
+      }),
+      async () => {
+        called = true;
+        throw new Error("should never be reached");
+      }
+    ),
+  });
+
+  await assert.rejects(
+    () => goof.context.llm.generateObject("go", { mood: "smg" as "a|b" }),
+    /not a field type/
+  );
+  assert.equal(called, false, "a typo in a descriptor must not cost a call");
+  assert.deepEqual(goof.metered, []);
+  goof.dispose();
+});
+
+/* --------------------------------------------------------------------------------------- */
+/* Handler containment                                                                       */
+/* --------------------------------------------------------------------------------------- */
+
+/**
+ * A goof's callbacks are called *by* the platform, so what escapes one is the platform's
+ * problem. An async handler that rejects is the sharp case: nothing installs a process-level
+ * `unhandledRejection` handler, so Node exits — one goof's bad turn taking down every goof for
+ * every streamer on the box. `llm.generateObject` throwing by contract is what made this
+ * urgent, but `llm.complete` could always do it.
+ */
+test("a control handler that throws is contained and logged", () => {
+  const goof = build([]);
+  goof.context.controls.on("boom", () => {
+    throw new Error("the goof is wrong");
+  });
+
+  assert.doesNotThrow(() => goof.dispatchControl("boom", null));
+  assert.equal(
+    goof.logs.filter((l) => l.level === "error" && /the goof is wrong/.test(l.message)).length,
+    1
+  );
+  goof.dispose();
+});
+
+test("an async handler that rejects is contained too", async () => {
+  const goof = build([]);
+  goof.context.controls.on("boom", async () => {
+    throw new Error("rejected later");
+  });
+
+  goof.dispatchControl("boom", null);
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.equal(
+    goof.logs.filter((l) => l.level === "error" && /rejected later/.test(l.message)).length,
+    1,
+    "an unhandled rejection here would take the runtime process down"
+  );
+  goof.dispose();
+});
+
+test("containment names which handler failed", () => {
+  const goof = build([]);
+  goof.context.controls.onPrefix("cell:", () => {
+    throw new Error("bad cell");
+  });
+
+  goof.dispatchControl("cell:7", null);
+
+  const [entry] = goof.logs.filter((l) => l.level === "error");
+  assert.match(entry.message, /cell:/);
+  assert.match(entry.message, /bad cell/);
+  goof.dispose();
+});
+
+/**
+ * The default configuration, and the reason this primitive is worth more than the block of
+ * hand-written parsing it replaces.
+ *
+ * With no API key the resolved provider is the fixture, and the fixture answers a *schema*
+ * rather than a canned line — so a goof's structured path is exercised in rehearsal. The
+ * hand-rolled version could not be: `generateText` returns prose, so `JSON.parse` threw on
+ * every rehearsed call and only the fallback branch ever ran.
+ */
+test("the credential-free fixture answers a structured call in shape", async () => {
+  const goof = build(["llm"], { llm: createFixtureProvider() });
+
+  const turn = await goof.context.llm.generateObject("What happens next?", {
+    line: "string",
+    hpDelta: "number",
+    mood: "smug|panicked|bored",
+    panels: [{ speaker: "string" }],
+  });
+
+  assert.equal(typeof turn.line, "string");
+  assert.equal(typeof turn.hpDelta, "number");
+  assert.ok(["smug", "panicked", "bored"].includes(turn.mood));
+  assert.ok(Array.isArray(turn.panels));
+  assert.equal(goof.metered.length, 1, "rehearsed generation is still metered");
   goof.dispose();
 });

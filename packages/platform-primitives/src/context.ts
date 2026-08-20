@@ -6,13 +6,17 @@ import type {
   ControlValue,
   GoofCapability,
   GoofContext,
+  InferObject,
+  LlmOptions,
   LogLevel,
+  ObjectSpec,
   Unsubscribe,
   Viewer,
 } from "@goofs/goof-sdk";
 import type { SynthesisResult, TtsRegistry } from "@goofs/tts";
 import type { VoiceBinding } from "@goofs/types";
 import { ControlRegistry } from "./controls";
+import { describeSpec, objectToZod } from "./schema";
 import { PoolRegistry } from "./pool";
 import { GoofStateHandle } from "./state";
 import {
@@ -196,11 +200,99 @@ export function createGoofContext<TState>(
       deps.onLog("error", `TTS failed: ${err instanceof Error ? err.message : String(err)}`),
   });
 
+  /**
+   * Written as a named generic rather than inline on the context object so the descriptor's
+   * type parameter survives: the provider hands back a value typed by the Zod schema we
+   * built, and this is the one place that value is re-stated as the type the *goof* declared.
+   */
+  async function generateObject<const TShape extends ObjectSpec>(
+    prompt: string,
+    shape: TShape,
+    opts?: LlmOptions
+  ): Promise<InferObject<TShape>> {
+    useCapability("llm");
+
+    const schema = objectToZod(shape);
+    // Restated in the prompt as well as enforced on the way back. Both are generated from the
+    // one descriptor, which is the property the hand-written version could not have: there,
+    // the shape lived in a prompt string *and* in the parsing code, and nothing related the
+    // two, so a repair round could edit one and silently leave the other behind.
+    const withShape = `${prompt}\n\nAnswer with an object of exactly this shape:\n${describeSpec(shape)}`;
+
+    // One retry, and only one. A model that answers off-shape usually answers on-shape the
+    // second time, and absorbing that is the point of the primitive — the alternative is every
+    // goof inventing its own fallback, which is what this replaced. Two failures means a
+    // prompt that cannot be satisfied, and a third call would just be spend.
+    let lastError: unknown;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const result = await deps.llm.generateObject({
+          prompt: withShape,
+          system: opts?.system,
+          schema,
+        });
+        deps.onMetered?.({
+          kind: "llm",
+          provider: result.usage.provider,
+          model: result.usage.model,
+          inputTokens: result.usage.inputTokens,
+          outputTokens: result.usage.outputTokens,
+        });
+        return result.object as InferObject<TShape>;
+      } catch (err) {
+        lastError = err;
+        if (attempt === 0) {
+          deps.onLog(
+            "warn",
+            "The model did not answer in the requested shape; asking once more. " +
+              `(${err instanceof Error ? err.message : String(err)})`
+          );
+        }
+      }
+    }
+    throw lastError;
+  }
+
+  /**
+   * Wraps a callback the *goof* wrote and the *platform* calls.
+   *
+   * Without this, a handler that throws — or an async one whose promise rejects — escapes into
+   * whatever happened to be calling it. For a chat handler that is the chat source's emit
+   * loop; for an async one it is an unhandled rejection, and nothing above installs a process
+   * handler for those, so Node exits. One goof's bad turn would take down every goof for every
+   * streamer on the box.
+   *
+   * It became urgent with `llm.generateObject`, whose whole contract is that it throws when a
+   * model will not answer in shape — but `llm.complete` could always do the same, and no goof
+   * had called it yet, so the hole had never been stood on. Contained here rather than at each
+   * call site because the context *is* the boundary between platform and goof: anything
+   * crossing it in this direction is untrusted by construction.
+   *
+   * Contained, not swallowed: it lands in the instance's log, which is the panel's error
+   * surface and M7's raw material.
+   */
+  function guard<TArgs extends unknown[]>(
+    what: string,
+    handler: (...args: TArgs) => unknown
+  ): (...args: TArgs) => void {
+    const report = (err: unknown) =>
+      deps.onLog("error", `${what} failed: ${err instanceof Error ? err.message : String(err)}`);
+
+    return (...args: TArgs) => {
+      try {
+        const result = handler(...args);
+        if (result instanceof Promise) void result.catch(report);
+      } catch (err) {
+        report(err);
+      }
+    };
+  }
+
   const context: GoofContext<TState> = {
     chat: {
       onMessage(handler) {
         useCapability("chat");
-        const unsubscribe = deps.chat.onMessage(handler);
+        const unsubscribe = deps.chat.onMessage(guard("A chat handler", handler));
         subscriptions.push(unsubscribe);
         return unsubscribe;
       },
@@ -235,12 +327,15 @@ export function createGoofContext<TState>(
     controls: {
       declare: (list) => controls.declare(list),
       on: (id, handler) => {
-        const unsubscribe = controls.on(id, handler);
+        const unsubscribe = controls.on(id, guard(`The handler for control "${id}"`, handler));
         subscriptions.push(unsubscribe);
         return unsubscribe;
       },
       onPrefix: (prefix, handler) => {
-        const unsubscribe = controls.onPrefix(prefix, handler);
+        const unsubscribe = controls.onPrefix(
+          prefix,
+          guard(`The handler for controls matching "${prefix}"`, handler)
+        );
         subscriptions.push(unsubscribe);
         return unsubscribe;
       },
@@ -273,6 +368,8 @@ export function createGoofContext<TState>(
         });
         return result.text;
       },
+
+      generateObject,
     },
 
     log: (level, message) => deps.onLog(level, message),

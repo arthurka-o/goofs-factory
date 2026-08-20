@@ -13,7 +13,8 @@
     "@goofs/goof-sdk": "workspace:*",
     "@goofs/llm": "workspace:*",
     "@goofs/tts": "workspace:*",
-    "@goofs/types": "workspace:*"
+    "@goofs/types": "workspace:*",
+    "zod": "^4.4.3"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
