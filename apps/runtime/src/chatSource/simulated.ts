@@ -114,13 +114,17 @@ export class SimulatedChatSource implements ChatSource {
     }
 
     try {
-      const { message } = await llmGenerateObject({
+      // Usage is returned and deliberately dropped here: this call belongs to the
+      // *rehearsal harness*, not to any one goof, so there is no instance to attribute it to
+      // and metering it against whichever goof happens to be open would overstate that goof's
+      // cost. Platform-level spend wants its own attribution; M5 owns dry-mode.
+      const { object } = await llmGenerateObject({
         system:
           "You generate one plausible, short Twitch chat message for dry-mode testing of a streamer's interactive goof. Keep it under 12 words, casual chat tone.",
         prompt: `The goof being tested: ${goofDescription}\n\nGenerate one chat message a real viewer might send while this goof is running.`,
         schema: z.object({ message: z.string() }),
       });
-      this.inject(chatter, message);
+      this.inject(chatter, object.message);
     } catch (err) {
       console.warn("[dry-mode chat] auto-chatter LLM call failed, using canned line:", err);
       const line =

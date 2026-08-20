@@ -1,4 +1,4 @@
-import { llmGenerateText } from "@goofs/llm";
+import { llmGenerateText, type LlmCompletion } from "@goofs/llm";
 import { ALL_CAPABILITIES } from "@goofs/goof-sdk";
 import type {
   ChatSource,
@@ -19,16 +19,31 @@ import { SpeechDirector, type Speech, type VoiceResolver } from "./tts";
 
 /**
  * Every metered call routes through one shape, attributed to one instance. `provider` is
- * part of it because rates differ per vendor — token accounting that only counted characters
- * would silently misprice the moment the provider changed.
+ * part of it — and required — because rates differ per vendor: accounting that only counted
+ * characters would silently misprice the moment the provider changed, and switching TTS
+ * vendor is a config rebind here by design, so that moment is expected.
+ *
+ * The billed units are per-kind and stay apart rather than collapsing into one `units`
+ * number. TTS bills characters; an LLM bills input and output at different rates, so a single
+ * total could not be priced back out.
  */
 export interface MeteredUsage {
   kind: "tts" | "llm";
-  provider?: string;
-  characters?: number;
-  voiceId?: string;
+  /** The vendor actually called. */
+  provider: string;
+  /**
+   * The provider-side SKU the rate hangs off: an LLM model id, or the concrete voice id for
+   * speech. Always the thing the vendor actually billed — for speech that means the
+   * provider's default when no alias was bound, not undefined, or the row cannot be priced.
+   */
+  model?: string;
+  /** The role the goof asked to speak as, so spend is answerable per voice, not just per goof. */
   voiceAlias?: string;
-  promptChars?: number;
+  /** TTS's billed unit. */
+  characters?: number;
+  /** An LLM's billed units. */
+  inputTokens?: number;
+  outputTokens?: number;
 }
 
 export interface GoofContextDeps<TState> {
@@ -69,7 +84,7 @@ export interface GoofContextDeps<TState> {
   /** Test seams. Production leaves these unset. */
   storeAudio?: (result: SynthesisResult) => Promise<string>;
   estimateSpeechDurationMs?: (text: string) => number;
-  complete?: (prompt: string, opts?: LlmOptions) => Promise<string>;
+  complete?: (prompt: string, opts?: LlmOptions) => Promise<LlmCompletion>;
 }
 
 /** What the runtime keeps after handing the context to a goof. */
@@ -150,9 +165,9 @@ export function createGoofContext<TState>(
       deps.onMetered?.({
         kind: "tts",
         provider: usage.provider,
-        characters: usage.characters,
-        voiceId: usage.voiceId,
+        model: usage.voiceId,
         voiceAlias: usage.alias,
+        characters: usage.characters,
       }),
     onError: (err) =>
       deps.onLog("error", `TTS failed: ${err instanceof Error ? err.message : String(err)}`),
@@ -222,8 +237,23 @@ export function createGoofContext<TState>(
     llm: {
       async complete(prompt, opts) {
         useCapability("llm");
-        deps.onMetered?.({ kind: "llm", promptChars: prompt.length });
-        return complete(prompt, opts);
+
+        // Metered *after* the call, from what the vendor reported. Metering before it — which
+        // is what this did — charged for calls that never happened, and charged them in prompt
+        // characters: not the billed quantity, not the whole prompt (the system message is
+        // absent), and blind to the completion, which is the expensive half.
+        //
+        // The goof still gets a string back. Usage is the platform's business and naming it in
+        // the SDK would invite generated code to reason about its own cost.
+        const result = await complete(prompt, opts);
+        deps.onMetered?.({
+          kind: "llm",
+          provider: result.usage.provider,
+          model: result.usage.model,
+          inputTokens: result.usage.inputTokens,
+          outputTokens: result.usage.outputTokens,
+        });
+        return result.text;
       },
     },
 
