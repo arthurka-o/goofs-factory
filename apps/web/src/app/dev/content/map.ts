@@ -444,6 +444,13 @@ export const EDGES: MapEdge[] = [
     payload: "prompt, system, max output tokens",
     why: "Metered per instance. The goof never names a model.",
   },
+  {
+    from: "instance",
+    to: "sqlite",
+    transport: "onMetered -> recordUsage",
+    payload: "one goof_usage_events row per metered call: kind, vendor, model, characters or tokens",
+    why: "Written straight through rather than coalesced like state — a metered call is already rate-limited by the channel budget, and a billing row lost to a crash costs more than the write it saved. The row keeps no foreign keys, so deleting a goof cannot erase what it spent.",
+  },
 ];
 
 export function nodesInLane(lane: Lane): MapNode[] {

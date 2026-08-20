@@ -134,9 +134,22 @@ export const TABLES: StoreTable[] = [
     ],
   },
   {
+    name: "goof_usage_events",
+    holds: "One row per metered external call — every TTS and LLM call a goof caused.",
+    mutability: "Append-only, written straight through rather than coalesced: a metered call is already rate-limited by the channel budget, and a billing row lost to a crash costs more than the write it saved.",
+    writtenBy: "GoofInstanceRuntime, via the context's onMetered hook.",
+    readBy: "The panel snapshot, rolled up per instance.",
+    columns: [
+      { name: "streamerId / goofInstanceId / goofDefinitionId", note: "Plain columns, not references. Every other table cascades from the streamer or the instance, which is right for state and wrong for a financial record — deleting a goof must not erase what it already spent." },
+      { name: "provider", note: "The vendor that actually served the call. Never optional: rates differ per vendor, and switching TTS vendor here is a config rebind by design." },
+      { name: "model", note: "The provider-side SKU the rate hangs off — an LLM model id, or the concrete voice id for speech, since premium voices are not priced like ordinary ones." },
+      { name: "characters / inputTokens / outputTokens", note: "The billed units, kept apart rather than collapsed into one total: an LLM prices input and output differently, so a single number could not be priced back out." },
+    ],
+  },
+  {
     name: "goof_generation_attempts",
     holds: "Every generation round, failed and successful alike.",
-    mutability: "Append-only. The one table that grows without bound.",
+    mutability: "Append-only. Grows without bound, as goof_usage_events does; both are prunable on a retention window.",
     writtenBy: "Nothing yet — the generation pipeline does not exist.",
     readBy: "Nothing yet.",
     columns: [
