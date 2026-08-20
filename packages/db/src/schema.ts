@@ -12,6 +12,7 @@ import type {
   GoofCapability,
   Viewer,
 } from "@goofs/goof-sdk";
+import type { VoiceBinding } from "@goofs/types";
 
 /**
  * The load-bearing split: **a goof's code is a separate entity from a streamer's use of
@@ -124,13 +125,18 @@ export const goofInstances = sqliteTable(
       .notNull()
       .default({}),
     /**
-     * Voice alias -> the configured provider's voice id. Instance-level for the same reason
-     * a voice was never allowed in the bundle: two streamers running one definition want
-     * different voices. Provider-level for a second reason — switching TTS vendors rebinds
-     * this column instead of invalidating every goof that ever named a voice.
+     * Voice alias -> `{ provider, voiceId }`. Instance-level for the same reason a voice was
+     * never allowed in the bundle: two streamers running one definition want different
+     * voices. **Vendor-bearing** for a second reason — which vendor is worth paying for is a
+     * judgement per role, so one goof can voice a cheap filler line and an expensive punchline
+     * on two different providers.
+     *
+     * Rows written before the vendor was part of a binding hold a bare voice id string.
+     * `normalizeVoiceBindings` reads both shapes; the JSON column meant no DDL change, so the
+     * migration is entirely at the read boundary.
      */
     voiceBindings: text("voice_bindings", { mode: "json" })
-      .$type<Record<string, string>>()
+      .$type<Record<string, VoiceBinding | string>>()
       .notNull()
       .default({}),
     anchor: text("anchor").notNull().default("bottom-center"),

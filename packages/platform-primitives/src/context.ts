@@ -11,11 +11,17 @@ import type {
   Unsubscribe,
   Viewer,
 } from "@goofs/goof-sdk";
-import type { SynthesisResult, TtsProvider } from "@goofs/tts";
+import type { SynthesisResult, TtsRegistry } from "@goofs/tts";
+import type { VoiceBinding } from "@goofs/types";
 import { ControlRegistry } from "./controls";
 import { PoolRegistry } from "./pool";
 import { GoofStateHandle } from "./state";
-import { SpeechDirector, type Speech, type VoiceResolver } from "./tts";
+import {
+  normalizeVoiceBindings,
+  SpeechDirector,
+  type Speech,
+  type VoiceResolver,
+} from "./tts";
 
 /**
  * Every metered call routes through one shape, attributed to one instance. `provider` is
@@ -52,14 +58,14 @@ export interface GoofContextDeps<TState> {
   initialState: TState;
   controlValues: Record<string, ControlValue>;
   restoredPool: Record<string, Viewer[]>;
-  /** The configured TTS vendor. Nothing above this line knows which one it is. */
-  ttsProvider: TtsProvider;
+  /** Every TTS vendor reachable here. Nothing above this line knows which ones they are. */
+  ttsRegistry: TtsRegistry;
   /**
-   * Instance config: voice alias -> provider voice id. Read live rather than captured, so
-   * rebinding a voice from the panel takes effect on the next line spoken without the
-   * streamer restarting a goof mid-segment.
+   * Instance config: voice alias -> the vendor and voice bound to that role. Read live rather
+   * than captured, so rebinding from the panel takes effect on the next line spoken without
+   * the streamer restarting a goof mid-segment.
    */
-  voiceBindings: () => Record<string, string>;
+  voiceBindings: () => Record<string, VoiceBinding>;
   ttsChannels?: number;
   /**
    * What the bundle declared in `capabilities.ts`.
@@ -146,16 +152,16 @@ export function createGoofContext<TState>(
   });
 
   /**
-   * Alias -> provider voice id, from instance config. An unbound alias resolves to
-   * undefined, which the provider reads as "use your default" — so switching providers
-   * degrades to a different-sounding voice rather than to a runtime failure.
+   * Alias -> `{ provider, voiceId }`, from instance config. An unbound alias resolves to
+   * undefined, which the director reads as "the default vendor's default voice" — so a
+   * config gap degrades to a different-sounding voice rather than to a runtime failure.
    */
   const resolveVoice: VoiceResolver = (alias) =>
     alias === undefined ? undefined : deps.voiceBindings()[alias];
 
   const speech = new SpeechDirector({
     channels: deps.ttsChannels,
-    provider: deps.ttsProvider,
+    registry: deps.ttsRegistry,
     resolveVoice,
     deliver: deps.onSpeech,
     storeAudio: deps.storeAudio,

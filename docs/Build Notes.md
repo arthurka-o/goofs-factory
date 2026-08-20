@@ -24,9 +24,9 @@ obvious from the code alone.
 Git: branch **`m2-contract`**, 33 commits ahead of **`master`** (the default branch is `master`,
 not `main` — an earlier version of this line said otherwise) and not yet merged.
 
-Gate as of the last commit: **12 packages typechecking, 78 tests passing, web build clean, plus
+Gate as of the last commit: **12 packages typechecking, 86 tests passing, web build clean, plus
 2 browser tests.** Measured with `--force` rather than off a cached Turbo run — the counts are
-runtime 40, codegen 10, tts 13, platform-primitives 15, 0 failing. The browser tests are a
+runtime 42, codegen 10, tts 19, platform-primitives 15, 0 failing. The browser tests are a
 separate command (`pnpm test:browser`, ~13s) because they need Playwright's Chromium on the
 machine, which `pnpm test`'s "runs on a fresh checkout" promise cannot cover.
 
@@ -224,6 +224,39 @@ satisfied by a single global amplitude fanned out to every subscriber — precis
 per-speaker analysers replace — so the test voices alpha alone first and asserts bravo never
 leaves rest. Confirmed by breaking it: collapsing `emit` into a fan-out over every listener set
 makes bravo peak at 1.27 instead of 1.000, and the test says so by name.
+
+### A voice binds to a vendor, not just to a voice id
+
+`TTS_PROVIDER` used to select **one vendor for the whole process**, resolved once at boot and
+handed to every instance of every goof. That was wrong, and the metering built just before it is
+what made the wrongness legible: `provider` is recorded on every usage row and justified by
+"rates differ per vendor" — but under a process-global provider every row in a deploy carried the
+same value, so the column could not earn its place.
+
+A `voiceBindings` entry is now `{ provider, voiceId }`. One goof can voice a cheap filler line on
+one vendor and the punchline on another, because **which vendor is worth paying for is a
+judgement per role**, not per deployment. Four things fall out that are worth knowing:
+
+- **`TTS_PROVIDER` narrowed rather than died.** It is now the vendor an *unbound* voice falls
+  back to. Nothing in an existing deployment has to change.
+- **Failure isolation is free.** One vendor being down costs the roles bound to it, not every
+  spoken line on the platform.
+- **An unreachable vendor falls back rather than throwing.** A binding outlives the credentials
+  it was made against; revoking a key must cost a different-sounding voice, not a silent stream.
+  Same choice already made for an unbound alias, same reason.
+- **`provider` on the binding is a plain string, not a union of vendor names.** It is stored on
+  an instance and read by the panel, so a closed union would mean a schema change per vendor —
+  the shape of mistake the first build made with its closed control union. The registry validates
+  at synthesis time and degrades.
+
+**No DDL migration**, because the column is JSON: the shape changed with no SQL change, and
+`normalizeVoiceBindings` reads a bare string as "the default vendor, this voice" — which is
+exactly what it meant when it was written. Bindings rewrite themselves the first time a streamer
+saves one.
+
+**The test harness now fakes two vendors, not one**, for precisely the reason the two contract
+goofs exist: with a single provider in the registry, "resolves the bound vendor" and "uses the
+only vendor there is" are observationally identical.
 
 ### Usage rows carry no foreign keys, and that is the whole design
 
@@ -498,6 +531,15 @@ Actually executed and observed, not merely typechecked:
   the observable end state, so they fail whenever that bug actually fires — they are not a
   deterministic guard against the race itself. Anyone tempted to treat the harness as coverage
   for that specific bug should read this line first.
+- **Two vendors offered and routed, in a real browser.** The harness run with `fixture` as the
+  default and an Azure key present reports
+  `providers: [azure, fixture], defaultProvider: fixture`; the Voices rail renders a vendor
+  dropdown whose options read exactly `["azure", "fixture"]`; selecting one persists
+  `{"spotlight":{"provider":"fixture","voiceId":""}}` and the next spoken line is metered against
+  that vendor. No console or page errors. In-process, the contract harness additionally asserts
+  a line routed to the *non-default* vendor with the usage row agreeing, and a binding naming a
+  vendor that no longer resolves falling back instead of failing.
+
 - **Metering, end to end through both real servers.** Spotlight driven to one spoken line with
   `TTS_PROVIDER=fixture`, then the control panel opened in headless Chromium at 1440px: the
   Setup rail's Spend section reads *"Speech — 29 characters over 1 line · Via fixture"*, which

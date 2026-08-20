@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ChatSource, GoofCapability, LogLevel } from "@goofs/goof-sdk";
-import type { TtsProvider } from "@goofs/tts";
+import type { TtsProvider, TtsRegistry } from "@goofs/tts";
 import { createGoofContext, type GoofContextDeps, type MeteredUsage } from "../src/context";
 
 const chat: ChatSource = {
@@ -16,6 +16,12 @@ const ttsProvider: TtsProvider = {
   synthesize: async () => ({ audio: new Uint8Array([1]), contentType: "audio/wav" }),
 };
 
+const ttsRegistry: TtsRegistry = {
+  default: ttsProvider,
+  available: [ttsProvider],
+  get: () => ttsProvider,
+};
+
 function build(
   capabilities?: GoofCapability[],
   overrides: Partial<GoofContextDeps<Record<string, unknown>>> = {}
@@ -28,7 +34,7 @@ function build(
     initialState: {},
     controlValues: {},
     restoredPool: {},
-    ttsProvider,
+    ttsRegistry,
     voiceBindings: () => ({}),
     storeAudio: async () => "test://audio",
     estimateSpeechDurationMs: () => 0,
@@ -104,7 +110,7 @@ test("warning does not withhold the capability", async () => {
     initialState: {},
     controlValues: {},
     restoredPool: {},
-    ttsProvider,
+    ttsRegistry,
     voiceBindings: () => ({}),
     storeAudio: async () => "test://audio",
     estimateSpeechDurationMs: () => 0,
@@ -156,7 +162,7 @@ test("a goof can write a valued control's value, and it persists like a press", 
     initialState: {},
     controlValues: {},
     restoredPool: {},
-    ttsProvider,
+    ttsRegistry,
     voiceBindings: () => ({}),
     onStateChange: () => {},
     onControlsChange: () => {},
@@ -182,7 +188,7 @@ test("setting a control does not invoke its handler", () => {
     initialState: {},
     controlValues: {},
     restoredPool: {},
-    ttsProvider,
+    ttsRegistry,
     voiceBindings: () => ({}),
     onStateChange: () => {},
     onControlsChange: () => {},
@@ -240,7 +246,7 @@ test("a spoken line is metered with the vendor that served it and the billed cha
 });
 
 test("the metered voice is the one actually resolved, not the alias the goof named", async () => {
-  const goof = build(["tts"], { voiceBindings: () => ({ narrator: "provider-voice-7" }) });
+  const goof = build(["tts"], { voiceBindings: () => ({ narrator: { provider: "fake", voiceId: "provider-voice-7" } }) });
 
   await goof.context.tts.speak("hi", { as: "narrator", voice: "narrator" });
 

@@ -597,11 +597,18 @@ p {
   font-size: 0.75rem;
   font-weight: 550;
 }
+/* role · vendor · voice id · remove. The vendor column is sized to its content rather than
+   sharing evenly: it holds one short word, and an even split starves the two free-text
+   fields that actually need the room. */
 .voice-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto;
   gap: 0.4rem;
   margin-bottom: 0.4rem;
+  align-items: center;
+}
+.voice-row select {
+  min-width: 0;
 }
 .wide {
   width: 100%;

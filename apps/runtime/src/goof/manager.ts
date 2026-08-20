@@ -6,7 +6,7 @@ import {
   type Db,
 } from "@goofs/db";
 import { SDK_VERSION, type ChatSource } from "@goofs/goof-sdk";
-import type { SynthesisResult, TtsProvider } from "@goofs/tts";
+import type { SynthesisResult, TtsRegistry } from "@goofs/tts";
 import type { ChatMode, InstanceSnapshot, RuntimeEvent } from "@goofs/types";
 import { FilteredChatSource, resolveChatFilter } from "../chatSource/filter";
 import { compileBundle, type CompiledBundle } from "./loader";
@@ -19,7 +19,7 @@ export interface GoofManagerDeps {
   broadcast: (event: RuntimeEvent) => void;
   cacheRoot: string;
   /** Resolved once at boot from config. Nothing above this line names a vendor. */
-  ttsProvider: TtsProvider;
+  ttsRegistry: TtsRegistry;
   /** Read at snapshot time; the router owns the actual mode, this just reports it. */
   chatMode: () => ChatMode;
 
@@ -105,7 +105,7 @@ export class GoofManager {
       // everything through today; see `chatSource/filter.ts`.
       chat: new FilteredChatSource(this.deps.chat, resolveChatFilter(instanceId)),
       broadcast: this.deps.broadcast,
-      ttsProvider: this.deps.ttsProvider,
+      ttsRegistry: this.deps.ttsRegistry,
       coalesceMs: this.deps.coalesceMs,
       broadcastIntervalMs: this.deps.broadcastIntervalMs,
       storeAudio: this.deps.storeAudio,
@@ -201,10 +201,16 @@ export class GoofManager {
       running: runtime.isRunning(),
       chatMode: this.deps.chatMode(),
       bundleHash: version!.bundleHash,
-      // The resolved provider, so the panel reports what will actually be heard.
+      // Every vendor a voice may be bound to, so the panel can offer the choice, plus the
+      // one an unbound voice falls back to — which is what "will speech work at all" means.
       tts: {
-        provider: this.deps.ttsProvider.name,
-        configured: this.deps.ttsProvider.audible,
+        providers: this.deps.ttsRegistry.available.map((p) => ({
+          name: p.name,
+          audible: p.audible,
+          defaultVoiceId: p.defaultVoiceId,
+        })),
+        defaultProvider: this.deps.ttsRegistry.default.name,
+        configured: this.deps.ttsRegistry.default.audible,
       },
       requestedVoices: runtime.currentRequestedVoices(),
       // Read from the table rather than from a counter on the runtime object: spend is the

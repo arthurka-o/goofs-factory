@@ -7,6 +7,7 @@ import {
   createSilentProvider,
   readTtsProviderName,
   resolveTtsProvider,
+  resolveTtsRegistry,
   isTtsRequested,
 } from "../src/index";
 
@@ -191,5 +192,75 @@ describe("provider request shapes", () => {
     assert.ok("Ocp-Apim-Subscription-Key" in (azure[0].init.headers as object));
     assert.match(String(eleven[0].init.body), /^\{/);
     assert.match(String(azure[0].init.body), /^<speak/);
+  });
+});
+
+/**
+ * The registry is what makes "shop cost and quality per vendor" a thing a streamer can
+ * actually do rather than a property of the deployment. Every assertion here is about a
+ * decision that used to be made once at boot for the whole platform.
+ */
+describe("the provider registry", () => {
+  test("offers every credentialed vendor whose keys are present", () => {
+    process.env.ELEVENLABS_API_KEY = "el-key";
+    process.env.AZURE_SPEECH_KEY = "az-key";
+    process.env.AZURE_SPEECH_REGION = "westeurope";
+
+    const registry = resolveTtsRegistry();
+    assert.deepEqual(
+      registry.available.map((p) => p.name).sort(),
+      ["azure", "elevenlabs"],
+      "a voice can only be bound to a vendor the registry names"
+    );
+  });
+
+  test("a vendor with no credentials is absent rather than an error", () => {
+    process.env.AZURE_SPEECH_KEY = "az-key";
+    process.env.AZURE_SPEECH_REGION = "westeurope";
+
+    const registry = resolveTtsRegistry();
+    assert.deepEqual(registry.available.map((p) => p.name), ["azure"]);
+    assert.equal(registry.default.name, "azure", "inferred from the one key that exists");
+  });
+
+  test("the default provider is always reachable, even when it is not a credentialed vendor", () => {
+    process.env.TTS_PROVIDER = "fixture";
+
+    const registry = resolveTtsRegistry();
+    assert.equal(registry.default.name, "fixture");
+    assert.ok(
+      registry.available.some((p) => p.name === "fixture"),
+      "the fallback has to be bindable, or the panel cannot show what an unbound voice uses"
+    );
+  });
+
+  test("local providers stay out of the picker unless they are the default", () => {
+    process.env.AZURE_SPEECH_KEY = "az-key";
+    process.env.AZURE_SPEECH_REGION = "westeurope";
+
+    const names = resolveTtsRegistry().available.map((p) => p.name);
+    assert.ok(!names.includes("fixture"), "checked-in speech is not a vendor to bill against");
+  });
+
+  /**
+   * A binding outlives the credentials it was made against. Revoking a key must cost a
+   * different-sounding voice, not a silent stream — the same choice already made for a voice
+   * alias nobody has bound.
+   */
+  test("a vendor this deployment cannot reach falls back to the default", () => {
+    process.env.AZURE_SPEECH_KEY = "az-key";
+    process.env.AZURE_SPEECH_REGION = "westeurope";
+
+    const registry = resolveTtsRegistry();
+    assert.equal(registry.get("elevenlabs").name, "azure", "the key is gone; the stream is not");
+    assert.equal(registry.get(undefined).name, "azure");
+    assert.equal(registry.get("azure").name, "azure");
+  });
+
+  test("with no credentials at all, everything resolves to silence", () => {
+    const registry = resolveTtsRegistry();
+    assert.equal(registry.default.name, "silent");
+    assert.equal(registry.get("elevenlabs").name, "silent");
+    assert.equal(resolveTtsProvider().audible, false);
   });
 });

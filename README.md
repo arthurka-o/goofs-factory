@@ -20,7 +20,9 @@ The tree builds, typechecks, and its contract harness passes. What exists now:
   renders whatever a goof publishes. Both goofs have views; a theme change restyles both from one
   column with no bundle regenerated.
 - **TTS provider abstraction — done** (out of band, after M3). `packages/tts` fronts ElevenLabs,
-  Azure, and a silent local provider; swapping vendor is a config change.
+  Azure, and local fixture/silent providers. A **voice binds to a vendor**, so one goof can voice
+  two speakers on two vendors — which vendor is worth paying for is a judgement per role, not per
+  deployment. `TTS_PROVIDER` is now just the fallback for a voice that names none.
 - **M4 — done.** Real speech (Azure) is verified against a live account, and the audio-reactive
   half is automated: [`test/browser`](test/browser/README.md) drives both overlays in Chromium
   and asserts one speaker animating and two speakers animating independently. Every TTS and LLM
