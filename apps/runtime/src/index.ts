@@ -9,7 +9,7 @@ import { TWITCH_SOURCE, TwitchChatSource } from "./chatSource/twitch";
 import { GoofManager } from "./goof/manager";
 import { seedContractGoofs } from "./goof/seed";
 import { createHttpServer } from "./httpServer";
-import { attachWsServer, broadcast } from "./wsServer";
+import { attachWsServer, broadcast, setOverlayEventHandler } from "./wsServer";
 
 async function main(): Promise<void> {
   // Resolved once, here, and passed down from this point. Everything downstream sees a
@@ -97,6 +97,12 @@ async function main(): Promise<void> {
 
   const server = createServer(app);
   attachWsServer(server);
+
+  // The one thing the browser tells the runtime: a line stopped playing. Routed to the
+  // instance the socket belongs to, so an overlay can only ever report on its own speech.
+  setOverlayEventHandler((goofInstanceId, event) => {
+    if (event.type === "speechEnded") manager?.get(goofInstanceId)?.speechEnded(event.speechId);
+  });
 
   server.listen(env.httpPort, () => {
     console.log(`[runtime] http + ws listening on :${env.httpPort}`);

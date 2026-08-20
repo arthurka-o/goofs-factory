@@ -319,6 +319,47 @@ the runtime object. An in-memory counter passes every other test and silently re
 each deploy, which is the one failure mode a billing number may not have — there is a test that
 restarts the platform and asserts exactly that.
 
+### Only the browser knows when a line ends, so it is the browser that says so
+
+The [contract dry-run](Contract%20Dry-Run.md)'s one blocking finding. `tts.speak` resolved on
+dispatch and nothing anywhere knew when playback stopped — the channel hold was
+`text.length / 14 chars-per-second`, an estimate whose own comment said why it was one. A goof
+sequencing a cast could only sleep and hope, which is four catalog goofs (D&D, Endless Debate,
+Garfield, Jokebot) that could not be built correctly.
+
+`speak(text, { await: true })` resolves on playback end. Three things about how it landed:
+
+**The socket became two-way, narrowly.** `OverlayEvent` is its own union rather than a member
+of `RuntimeEvent`, because the direction is the point: it is untrusted browser input arriving
+at a process that trusts its own events, and the two must not be confusable at a glance. It
+carries one message type, validated by hand rather than cast. It also grants no authority —
+the worst a forged `speechEnded` does is let a goof's next scripted line start early.
+
+**It is a completion signal, not a success signal.** The promise settles on every path a line
+can take: played out, superseded by a newer line for the same speaker, dropped from the queue,
+refused by autoplay policy, failed at the vendor, or interrupted by the instance stopping. A
+walker that hangs is worse than one that speaks over itself, and most of the test file is about
+the unhappy paths for that reason. `await speak()` means *this line is over*, and says nothing
+about whether anyone heard it.
+
+**The estimate stayed.** The channel budget still frees on length, not on the real signal,
+because the budget is a liveness mechanism: no Browser Source open, OBS closed, a page
+reloading mid-line — in all three the signal never comes, and a channel held on it would go
+permanently quiet. The real signal is used where a stall is survivable (an awaiting caller,
+which has the estimate plus a grace period as its backstop) and not where it isn't.
+
+### `stats` is a reserved name with nothing behind it
+
+The same dry-run found that the viewer-count goofs cannot *declare* themselves: their whole
+input is external and the only expressible declaration was `[]`, which is what bingo uses to
+mean the opposite. So `"stats"` is now in `GoofCapability` — and `GoofContext` has no `stats`
+namespace, deliberately. There is still no viewer-count provider to design against, and an
+interface whose only implementation is a fake is how the first build shipped `selectedViewer`.
+
+The name is worth reserving on its own because it is stored on every definition version: a
+union that grows later means every bundle generated before then predates it. The namespace
+arrives with *Only N people can watch this stream*, which forces its shape against a real API.
+
 ### A usage row names the voice the vendor billed, not the one we resolved
 
 An unbound voice alias resolves to `undefined`, and the provider falls back to its own default.
@@ -528,6 +569,10 @@ Actually executed and observed, not merely typechecked:
 - Two instances of one definition with fully independent state.
 - **A genuinely killed process** restarted and resumed only what was running, board still marked.
 - Control dispatch and WS push over real HTTP against real processes.
+- **The overlay reporting a line's end back up its socket**, in Chromium, asserted on every run
+  of `pnpm test:browser` and verified to fail when the send is removed. The runtime's side of
+  `{ await: true }` — including all five ways a line can end without playing out — is covered
+  in-process by `apps/runtime/test/speech.test.ts`.
 - One panel route and one overlay route serving entirely different goofs; wrong overlay token
   → 404 on both page and chunk.
 - Bingo re-declaring its board pushed an updated 25-cell grid over WS.
@@ -777,23 +822,20 @@ same primitive with the comparison flipped is two entirely different bits.
 1. **Real Twitch credentials**, then exercise `TwitchChatSource` — still the least-trustworthy
    file in the repo, and the one gap that cannot be closed by writing code.
 2. `docker compose build` once, before assuming the deploy path works.
-3. **The four gaps the [contract dry-run](Contract%20Dry-Run.md) found**, in its order. Only
-   the first blocks M6: `tts.speak` resolves on dispatch and the overlay never reports
-   playback-ended, so the *cast + script player* shape the catalog confirms across four
-   entries cannot sequence its lines — every generated goof of that shape will contain a
-   hand-tuned sleep. Then: `stats` reserved in the capability union (the namespace itself
-   waits for a real provider, per M5's precedent); `llm.generateObject` exposed to goofs in
-   some shape that isn't a Zod schema; and `goof.random()`/`goof.now()` with the globals
-   banned in `rules.ts`, which is two methods and two lint rules for replayable rehearsal.
-   All of it is free right now — see
-   [Deployment status](#deployment-status-none-and-what-that-buys-us).
+3. **The two [contract dry-run](Contract%20Dry-Run.md) gaps still open.** Its two blocking
+   ones are done — speech has a completion signal, `stats` is reserved. What remains:
+   `llm.generateObject` exposed to goofs in some shape that isn't a Zod schema, so persona
+   goofs stop hand-rolling prompt-for-JSON; and `goof.random()`/`goof.now()` with the globals
+   banned in `rules.ts`, which is two methods and two lint rules in exchange for rehearsals
+   that replay and repair rounds that can reproduce the bug they are fixing. Both are free
+   right now — see [Deployment status](#deployment-status-none-and-what-that-buys-us).
 
 The avatar check that used to head this list is done: it is `pnpm test:browser` now, it found
 nothing new on the way in, and it is verified to catch two real regressions. See the entry in
 "Verified for real" for what it does and does not guard. The metering hooks that headed it after
 that are done too — M4 is closed, and so is M5. The contract decision that used to be item 3 is
-answered rather than done: [Contract Dry-Run](Contract%20Dry-Run.md) is the answer, and the four
-items above are what it asks for.
+answered: [Contract Dry-Run](Contract%20Dry-Run.md) found four gaps, the two that would have been
+expensive to retrofit through generated goofs are closed, and item 3 is now the remaining two.
 
 ## The rule, restated
 

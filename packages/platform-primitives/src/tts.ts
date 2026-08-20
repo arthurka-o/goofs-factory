@@ -12,6 +12,12 @@ export interface Speech {
   speaker: string;
   audioUrl: string;
   text: string;
+  /**
+   * Correlates this line with the `speechEnded` the overlay sends back. Generated per
+   * dispatch rather than per `speak()` call, so a line that is superseded before it is ever
+   * synthesized never had an id to report.
+   */
+  id: string;
 }
 
 /**
@@ -103,10 +109,21 @@ export interface SpeechDirectorOptions {
   /** Injectable so tests never touch the filesystem. */
   storeAudio?: (result: SynthesisResult) => Promise<string>;
   /**
-   * How long a channel stays occupied after delivery. An estimate for now: the overlay does
-   * not report playback-ended back to the runtime, so we approximate from length.
+   * How long a channel stays occupied after delivery, estimated from length.
+   *
+   * Still an estimate even though the overlay now reports playback-ended, and deliberately
+   * so: the channel budget is a *liveness* mechanism, and holding a channel on a signal that
+   * may never arrive — no Browser Source open, OBS not running, the page reloading — would
+   * let a stream go permanently quiet. The real signal is used where a stall is safe (an
+   * awaiting caller, which also has this estimate as its fallback) and not where it isn't.
    */
   estimateDurationMs?: (text: string) => number;
+  /**
+   * How long past the estimate an awaiting caller waits for a playback-ended that never
+   * comes. Generous, because it is a backstop and not a schedule — being late by a few
+   * seconds is survivable, resolving early cuts the previous speaker off mid-word.
+   */
+  awaitGraceMs?: number;
   /** Metering hook, attributed per instance. Carries the provider, since rates differ. */
   onMetered?: (usage: SpeechUsage) => void;
   /** Lets the panel offer bindings for aliases a goof actually uses. */
@@ -117,6 +134,9 @@ export interface SpeechDirectorOptions {
 const DEFAULT_CHANNELS = 5;
 /** Rough speaking pace. Only used for the channel-occupancy estimate above. */
 const CHARS_PER_SECOND = 14;
+
+/** How long past the estimate an awaiting caller waits for an end signal that never comes. */
+const DEFAULT_AWAIT_GRACE_MS = 5_000;
 
 /**
  * Owns speech end to end, so no generated goof ever handles an audio URL — or knows which
@@ -133,37 +153,86 @@ export class SpeechDirector {
   private readonly channels: number;
   private readonly storeAudio: (result: SynthesisResult) => Promise<string>;
   private readonly estimateDurationMs: (text: string) => number;
+  private readonly awaitGraceMs: number;
 
   private active = 0;
   private inFlight = new Set<string>();
   /** At most one pending item per speaker — a newer request replaces the older one. */
-  private pending = new Map<string, { text: string; alias?: string; seq: number }>();
+  private pending = new Map<
+    string,
+    { text: string; alias?: string; seq: number; settle?: () => void }
+  >();
   private seq = 0;
   private timers = new Set<NodeJS.Timeout>();
+  /**
+   * Dispatched lines someone is waiting on the end of, by speech id. Present only for
+   * `{ await: true }` callers — the common path allocates nothing here.
+   */
+  private awaiting = new Map<string, () => void>();
   private disposed = false;
 
   constructor(private readonly options: SpeechDirectorOptions) {
     this.channels = options.channels ?? DEFAULT_CHANNELS;
     this.storeAudio = options.storeAudio ?? storeSpeechAudio;
+    this.awaitGraceMs = options.awaitGraceMs ?? DEFAULT_AWAIT_GRACE_MS;
     this.estimateDurationMs =
       options.estimateDurationMs ??
       ((text) => Math.ceil((text.length / CHARS_PER_SECOND) * 1000));
   }
 
-  async speak(text: string, opts?: { as?: string; voice?: string }): Promise<void> {
+  async speak(
+    text: string,
+    opts?: { as?: string; voice?: string; await?: boolean }
+  ): Promise<void> {
     if (this.disposed) return;
     const speaker = opts?.as ?? "default";
     if (opts?.voice) this.options.onVoiceRequested?.(opts.voice);
 
+    // An awaiting caller gets one promise that outlives every path this request can take:
+    // queued, superseded, dispatched and played out, or failed. Settling on all of them is
+    // the difference between a completion signal and a way to hang a goof forever.
+    let settle: (() => void) | undefined;
+    const done = opts?.await
+      ? new Promise<void>((resolve) => {
+          settle = resolve;
+        })
+      : undefined;
+
     if (this.inFlight.has(speaker) || this.active >= this.channels) {
-      this.pending.set(speaker, { text, alias: opts?.voice, seq: ++this.seq });
-      return;
+      // Newest-first means whatever this displaces is never going to be spoken. Release
+      // whoever was waiting on it here rather than leaving them holding a dropped line.
+      this.pending.get(speaker)?.settle?.();
+      this.pending.set(speaker, { text, alias: opts?.voice, seq: ++this.seq, settle });
+      return done;
     }
 
-    await this.run(speaker, text, opts?.voice);
+    const dispatched = this.run(speaker, text, opts?.voice, settle);
+    if (done) {
+      await dispatched;
+      return done;
+    }
+    await dispatched;
   }
 
-  private async run(speaker: string, text: string, alias?: string): Promise<void> {
+  /**
+   * The overlay reporting that a line stopped playing. Nothing else can know it — the runtime
+   * hands out audio and hears nothing back — which is why this travels back up the instance
+   * socket rather than being inferred here.
+   *
+   * Unknown ids are ignored rather than logged: an id can legitimately arrive after its
+   * fallback timer already fired, after a restart, or from a second Browser Source pointed at
+   * the same instance.
+   */
+  speechEnded(speechId: string): void {
+    this.awaiting.get(speechId)?.();
+  }
+
+  private async run(
+    speaker: string,
+    text: string,
+    alias?: string,
+    settle?: () => void
+  ): Promise<void> {
     this.inFlight.add(speaker);
     this.active += 1;
     let holding = false;
@@ -193,19 +262,55 @@ export class SpeechDirector {
         alias,
       });
 
-      if (!this.disposed) this.options.deliver({ speaker, audioUrl, text });
+      const id = randomUUID();
+      if (this.disposed) {
+        settle?.();
+      } else {
+        this.options.deliver({ speaker, audioUrl, text, id });
+        if (settle) this.armAwait(id, text, settle);
+      }
 
-      // The channel stays occupied for the estimated playback duration, but the caller does
-      // not wait for it: speak() resolves on dispatch, per the SDK contract. Awaiting the
-      // hold here would block the goof's handler for the length of the line — and would also
-      // serialise every request, so the drop policy below could never engage.
+      // The channel stays occupied for the estimated playback duration, but the ordinary
+      // caller does not wait for it: speak() resolves on dispatch unless it asked otherwise.
+      // Awaiting the hold here for everyone would block the goof's handler for the length of
+      // the line — and would serialise every request, so the drop policy below could never
+      // engage. That is also why an awaiting caller waits on `armAwait` and not on this: the
+      // channel frees on the estimate, and only the caller that asked to be sequenced pays
+      // for accuracy.
       holding = true;
       void this.holdChannel(this.estimateDurationMs(text)).then(() => this.release(speaker));
     } catch (err) {
       this.options.onError?.(err);
+      // A vendor that failed, a key that was revoked, a disk that was full — none of them are
+      // reasons to strand a script walker mid-cast. Nothing was spoken; the line is over.
+      settle?.();
     } finally {
       if (!holding) this.release(speaker);
     }
+  }
+
+  /**
+   * Waits for the overlay's end signal, with the length estimate plus a grace period as the
+   * backstop. The backstop is the load-bearing half: a goof must keep going with no Browser
+   * Source open, with OBS closed, and across an overlay reload, and in all three cases the
+   * signal simply never arrives.
+   */
+  private armAwait(id: string, text: string, settle: () => void): void {
+    const fallback = this.estimateDurationMs(text) + this.awaitGraceMs;
+    const timer = setTimeout(() => {
+      this.timers.delete(timer);
+      this.awaiting.delete(id);
+      settle();
+    }, fallback);
+    timer.unref?.();
+    this.timers.add(timer);
+
+    this.awaiting.set(id, () => {
+      clearTimeout(timer);
+      this.timers.delete(timer);
+      this.awaiting.delete(id);
+      settle();
+    });
   }
 
   /** Frees the channel. Reached exactly once per run, via the hold or the failure path. */
@@ -242,7 +347,7 @@ export class SpeechDirector {
       if (bestSpeaker === null) return;
       const item = this.pending.get(bestSpeaker)!;
       this.pending.delete(bestSpeaker);
-      void this.run(bestSpeaker, item.text, item.alias);
+      void this.run(bestSpeaker, item.text, item.alias, item.settle);
     }
   }
 
@@ -250,6 +355,13 @@ export class SpeechDirector {
     this.disposed = true;
     for (const timer of this.timers) clearTimeout(timer);
     this.timers.clear();
+
+    // Everyone still waiting is released before the maps go. A goof being torn down may be
+    // parked on `await speak(..., { await: true })` inside its own turn loop, and an
+    // unresolved promise there would keep the instance's cleanup from ever running.
+    for (const item of this.pending.values()) item.settle?.();
     this.pending.clear();
+    for (const release of this.awaiting.values()) release();
+    this.awaiting.clear();
   }
 }

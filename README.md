@@ -33,10 +33,15 @@ The tree builds, typechecks, and its contract harness passes. What exists now:
   spoken — no real viewer, no hand-typed message, no API key. `@goofs/llm` became a provider
   registry shaped like `@goofs/tts` along the way, which is the last place the
   capability-passing rule was still broken.
-- **Pre-M6 contract dry-run — done.** Three more catalog goofs (chess, the D&D cast, the
-  viewer-count curtain) written as real bundles and typechecked against the SDK, to find what
-  the contract cannot express before codegen is tuned against it. Four gaps, one of them
-  blocking. See [docs/Contract Dry-Run.md](docs/Contract%20Dry-Run.md).
+- **Pre-M6 contract dry-run — done, and its blocking gaps closed.** Three more catalog goofs
+  (chess, the D&D cast, the viewer-count curtain) written as real bundles and typechecked
+  against the SDK, to find what the contract cannot express before codegen is tuned against
+  it. Four gaps. Two are fixed: `tts.speak(text, { await: true })` resolves on playback end,
+  so a cast can read a script instead of guessing at durations — the overlay reports the end
+  back up its socket, which is the only thing in the product the browser tells the runtime —
+  and `stats` is a reserved capability name so a viewer-count goof can declare itself
+  honestly. Two remain, both inside M6. See
+  [docs/Contract Dry-Run.md](docs/Contract%20Dry-Run.md).
 - **M6 onward** — not started. The codegen pipeline.
 
 [docs/Build Notes.md](docs/Build%20Notes.md) is the handoff document: what is genuinely verified,
@@ -135,10 +140,13 @@ it has actually had was invisible from Node. The worst of them produced no conso
 failed request, and an `AudioContext` in `running` — nothing distinguished it from working.
 
 It boots both real servers against a scratch database with `TTS_PROVIDER=fixture`, which returns
-checked-in real speech for any text, so it needs no credentials and spends nothing metered. Two
-assertions: a spoken chat message visibly animates the selected viewer's avatar, and two speakers
-voiced at once animate independently. The second is M4's "done when", and it needs a bundle that
-voices two speakers — `test/browser/fixtures/duet`, seeded only by the harness.
+checked-in real speech for any text, so it needs no credentials and spends nothing metered. Three
+assertions: a spoken chat message visibly animates the selected viewer's avatar; two speakers
+voiced at once animate independently; and the overlay reports a line's end back up its socket.
+The second is M4's "done when", and it needs a bundle that voices two speakers —
+`test/browser/fixtures/duet`, seeded only by the harness. The third is the browser half of
+`tts.speak(text, { await: true })`, and it is the only place the page tells the runtime
+anything — which is precisely why no in-process test can stand in for it.
 
 ## What's real vs. not yet
 
@@ -165,7 +173,7 @@ attributed to nobody.
 Not verified against the real thing: `TwitchChatSource` has still never run against a live Twitch
 app, and `docker compose build` has still never been run.
 
-Not yet built: the codegen pipeline (M6), and the four contract gaps the dry-run turned up. Deliberately out of MVP
+Not yet built: the codegen pipeline (M6), and the two contract gaps the dry-run turned up that are still open — structured LLM output for goofs, and `goof.random()`/`goof.now()`. Deliberately out of MVP
 scope: sandboxing of generated code, billing, and any auth layer beyond one seeded streamer —
 the control panel is reachable by anyone who can reach the box.
 

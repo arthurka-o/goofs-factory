@@ -164,6 +164,7 @@ export class GoofInstanceRuntime {
           speaker: speech.speaker,
           audioUrl: speech.audioUrl,
           text: speech.text,
+          speechId: speech.id,
         });
       },
       onLog: (level, message) => this.log(level, message),
@@ -264,6 +265,15 @@ export class GoofInstanceRuntime {
   dispatchControl(controlId: string, value: ControlValue): boolean {
     if (!this.handle) return false;
     return this.handle.dispatchControl(controlId, value);
+  }
+
+  /**
+   * The overlay telling us a line stopped playing. Silently ignored when nothing is running:
+   * a Browser Source can outlive the instance it was watching, and an end signal arriving
+   * after a stop is ordinary rather than an error.
+   */
+  speechEnded(speechId: string): void {
+    this.handle?.speechEnded(speechId);
   }
 
   /**

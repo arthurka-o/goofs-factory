@@ -109,6 +109,12 @@ export interface GoofRuntimeHandle<TState> {
   context: GoofContext<TState>;
   state: GoofStateHandle<TState>;
   dispatchControl(controlId: string, value: ControlValue): boolean;
+  /**
+   * The overlay reporting that a line stopped playing, forwarded to the speech director.
+   * On the handle rather than on the context because it is the platform talking to itself —
+   * a goof asks to be sequenced and is never told how the platform knows.
+   */
+  speechEnded(speechId: string): void;
   currentControls(): ControlDescriptor[];
   currentControlValues(): Record<string, ControlValue>;
   currentPool(): Record<string, Viewer[]>;
@@ -276,6 +282,7 @@ export function createGoofContext<TState>(
     context,
     state,
     dispatchControl: (controlId, value) => controls.dispatch(controlId, value),
+    speechEnded: (speechId) => speech.speechEnded(speechId),
     currentControls: () => controls.currentDescriptors(),
     currentControlValues: () => controls.currentValues(),
     currentPool: () => pools.snapshot(),

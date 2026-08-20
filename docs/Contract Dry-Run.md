@@ -71,6 +71,9 @@ Four things, in the order they should be dealt with.
 
 ### 1. Speech has no completion signal, and four catalog goofs need one
 
+**Fixed.** `tts.speak(text, { await: true })` now resolves on playback end. What follows is the
+finding as it stood; see [Build Notes](Build%20Notes.md) for how it landed.
+
 The sharpest finding, and the one that is not in the catalog's own gap list.
 
 `tts.speak()` resolves when a line is **dispatched to a channel**, not when it finishes playing —
@@ -111,8 +114,13 @@ Options, cheapest first:
   first place.
 
 Recommended: the flag now, the `script` primitive when a second goof of that shape is built.
+That is what was done — `opts.await`, resolving on the overlay's report with the length
+estimate plus a grace period as the backstop.
 
 ### 2. There is no `stats`, and the curtain goof cannot be written at all
+
+**Half fixed:** the capability name is reserved so a goof of this shape can declare itself
+honestly; the namespace is not built, for the reason given at the end of this section.
 
 Not "awkward" — the goof's entire input is a number nothing on the context can produce. Grepping
 `stats`, `viewerCount` and `poll(` across `goof-sdk`, `platform-primitives` and `apps/runtime`

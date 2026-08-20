@@ -359,8 +359,16 @@ interface GoofContext<TState> {
      *  aliases to concrete voices on their instance, so one definition runs with
      *  different voices per streamer and changing provider rebinds config instead of
      *  invalidating every goof that ever named a voice. An unbound alias falls back to
-     *  the provider's default rather than failing. */
-    speak(text: string, opts?: { as?: string; voice?: string }): Promise<void>;
+     *  the provider's default rather than failing.
+     *
+     *  `await` resolves on playback end instead of on dispatch, for a cast reading a script.
+     *  Off by default: a goof voicing chat wants each line dispatched and dropped when the
+     *  channels are full, and awaiting there would rebuild the unbounded queue the drop
+     *  policy exists to prevent. It is a *completion* signal — a line that was superseded,
+     *  dropped or failed settles it too, because a walker that hangs is worse than one that
+     *  speaks over itself. Added after the pre-M6 dry-run; see
+     *  [Contract Dry-Run](Contract%20Dry-Run.md). */
+    speak(text: string, opts?: { as?: string; voice?: string; await?: boolean }): Promise<void>;
   };
   state: {
     get(): TState;                            // rehydrated from storage on restart
@@ -389,6 +397,8 @@ interface GoofContext<TState> {
 Keeping these high-level (not thin `fetch` wrappers) is deliberate — it narrows what the LLM has room to reinvent. `tts.speak` queues per streamer internally; a TTS vendor's real ceiling for live-chat volume is concurrency rather than per-message rate, and a goof should not have to know that — or know which vendor it is.
 
 Note what is *not* here: no `streamerId` argument anywhere, no overlay-shape-specific method (`publishOverlayState` became generic `state.publish`), no way to enumerate other sessions.
+
+Also not here, and reserved rather than absent: **`stats`**. It is a declarable `GoofCapability` with no namespace behind it, so a viewer-count goof can state what it reaches for without the platform pretending to offer it yet. The [dry-run](Contract%20Dry-Run.md) has the reasoning; the short version is that the declaration is stored on every definition version and is therefore expensive to add later, while the namespace wants a real provider to be designed against and does not have one.
 
 ## LLM codegen pipeline
 
@@ -548,7 +558,7 @@ Status as of the M5 build: **M0 partial, M1 partial, M2 done, M3 done, M4 done, 
   Three things about how it landed. **Dry-mode turned out to be a property, not a feature**: any capability behind a provider abstraction gets rehearsal for free by swapping the implementation, so wherever rehearsal was hard to build, that was a missing abstraction reporting itself. That is what surfaced the one place the capability-passing rule was still broken — `platform-primitives` *imported* `llmGenerateText` while chat and TTS were both injected — and `@goofs/llm` is now a provider registry shaped like `@goofs/tts`, with a deterministic `fixture` that ships as product rather than as a test hack. Second, **rehearsal fabricates an audience rather than a message**: a cast of twelve viewers with stable ids who read the goof's own registered pool commands and opt in unprompted, because a pool-based goof does nothing until its pool is populated and the old inject form meant typing `!play` twelve times by hand. Third, **bursts exist because nothing else exercises the load path** — frame-rate coalescing, the TTS channel budget and newest-first drop never engage at a conversational rate, so they had never been exercised by anything.
 
   Deliberately *not* built: stats and polls. Both were candidates for "fake it the same way", and both were declined — neither has a real provider either, so the fake would have been the only implementation of an interface designed against nothing, which is precisely how the first build shipped `selectedViewer`. Chat and TTS earned their abstractions by having two real implementations each. Stats arrives with *Only N people can watch this stream*, which forces its shape honestly.
-- **M6 — LLM codegen pipeline.** *(Gated on the [contract dry-run](Contract%20Dry-Run.md), which is done.)* Prompting, bundle generation, validation incl. cross-file coherence, repair loop, storage, esbuild compilation of both halves. The dry-run's one blocking finding lands first — speech needs a completion signal, or every generated cast goof ships a hand-tuned sleep — and its determinism finding (`goof.random()`/`goof.now()`, with the globals banned in `rules.ts`) belongs here too, since a repair loop that cannot reproduce the bug it is fixing is the risk this milestone is most exposed to. *Done when*: **deleting both hand-written bundles and describing each goof in plain language regenerates them both** — spotlight *and* bingo — end to end. Two goofs, not one; a pipeline that only reproduces the goof it was tuned on has proven nothing.
+- **M6 — LLM codegen pipeline.** *(Gated on the [contract dry-run](Contract%20Dry-Run.md), which is done, as is its one blocking finding — speech now has a completion signal.)* Prompting, bundle generation, validation incl. cross-file coherence, repair loop, storage, esbuild compilation of both halves. Two dry-run leftovers belong inside this milestone rather than before it: exposing structured LLM output to goofs, so persona bundles stop hand-rolling prompt-for-JSON, and the determinism fix (`goof.random()`/`goof.now()`, with the globals banned in `rules.ts`) — a repair loop that cannot reproduce the bug it is fixing is the risk this milestone is most exposed to. *Done when*: **deleting both hand-written bundles and describing each goof in plain language regenerates them both** — spotlight *and* bingo — end to end. Two goofs, not one; a pipeline that only reproduces the goof it was tuned on has proven nothing.
 - **M7 — Debugging UX.** Plain-language error surfacing, symptom → repair round as a distinct flow (not just re-submitting the same generate form). *Done when*: a deliberately broken description produces a visible actionable error and a follow-up round fixes it.
 - **M8 — Dogfood.** Arthur (or a friend) runs the spotlight goof live — dry-mode tested first, then real. *Done when*: [MVP](MVP.md)'s success criteria is met.
 - **M9 — Remaining tests.** Unit tests on platform-primitives (pool selection, state merging, coalesced writes) and codegen (validation + repair loop against a mocked LLM). The first build found both of its real bugs by manually walking the dry-mode flow, which is the argument for automating it.

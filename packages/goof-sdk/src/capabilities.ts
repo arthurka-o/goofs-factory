@@ -11,10 +11,30 @@
  * Only capabilities with **external reach or metered cost** are declarable. `state`,
  * `controls` and `log` are universal, free, and always present; declaring them would be
  * ceremony that every bundle repeats and nobody reads.
+ *
+ * **`stats` is reserved and has no namespace on `GoofContext` yet.** The pre-M6
+ * [contract dry-run](../../../docs/Contract%20Dry-Run.md) found that the viewer-count goofs
+ * cannot state what they are: their whole input is the stream's own state, and the only
+ * declaration available to them was `[]` — the empty array bingo uses to mean *I touch
+ * nothing external*. A declaration that can assert the exact opposite of the truth is worse
+ * than no declaration, which is why `capabilities.ts` is required in the first place.
+ *
+ * The name is reserved rather than implemented because there is still no viewer-count
+ * provider to design against, and an interface whose only implementation is a fake is how the
+ * first build shipped `selectedViewer`. Reserving costs nothing and is worth doing now
+ * specifically because this value is stored on every definition version: a union that grows
+ * later means every bundle generated before then predates it. The namespace arrives with
+ * *Only N people can watch this stream*, which forces its shape honestly.
  */
-export type GoofCapability = "chat" | "pool" | "tts" | "llm";
+export type GoofCapability = "chat" | "pool" | "tts" | "llm" | "stats";
 
-export const ALL_CAPABILITIES: readonly GoofCapability[] = ["chat", "pool", "tts", "llm"];
+export const ALL_CAPABILITIES: readonly GoofCapability[] = [
+  "chat",
+  "pool",
+  "tts",
+  "llm",
+  "stats",
+];
 
 /**
  * A bundle's `capabilities.ts` export, matching the shape of the other bundle files —

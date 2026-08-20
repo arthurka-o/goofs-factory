@@ -99,8 +99,11 @@ export interface GoofStateSnapshot {
 /* --------------------------------------------------------------------------------------- */
 
 /**
- * Runtime -> browser, over the per-instance WebSocket. The runtime is the only publisher;
- * the overlay and the control panel are read-only subscribers.
+ * Runtime -> browser, over the per-instance WebSocket.
+ *
+ * Very nearly one-way: the runtime publishes and the panel is a read-only subscriber. The
+ * overlay sends exactly one thing back — see `OverlayEvent` — because it is the only party
+ * that knows when a line stopped playing.
  */
 export type RuntimeEvent =
   | { type: "state"; goofInstanceId: string; version: number; data: unknown }
@@ -112,6 +115,8 @@ export type RuntimeEvent =
       speaker: string;
       audioUrl: string;
       text: string;
+      /** Correlates this line with the `speechEnded` the overlay sends back when it stops. */
+      speechId: string;
     }
   | { type: "lifecycle"; goofInstanceId: string; running: boolean }
   | {
@@ -121,6 +126,27 @@ export type RuntimeEvent =
       message: string;
       at: string;
     };
+
+/**
+ * Overlay -> runtime, back up the same per-instance WebSocket.
+ *
+ * The one thing that travels this direction, and the reason it has to exist: **only the
+ * overlay knows when a line finished playing.** The runtime dispatches audio and hears
+ * nothing back, so before this it approximated playback duration from character count, and a
+ * goof sequencing a cast could only sleep and hope. `tts.speak(text, { await: true })` is
+ * what this event makes honest.
+ *
+ * Kept as its own union rather than folded into `RuntimeEvent` because the direction is the
+ * point: anything here is *untrusted browser input* reaching a process that trusts its own
+ * events, and the two must not be confusable at a glance. The runtime validates the shape and
+ * ignores anything it does not recognise — a Browser Source is reachable by anyone holding
+ * the overlay URL.
+ */
+export type OverlayEvent = {
+  type: "speechEnded";
+  /** The id from the `speech` event this is reporting the end of. */
+  speechId: string;
+};
 
 /**
  * Browser -> runtime (via the web app's API route). Open by construction: `controlId` is a

@@ -45,7 +45,13 @@ export class OverlayAudio implements AudioBridge {
     return this.context?.state === "suspended";
   }
 
-  async play(speaker: string, audioUrl: string): Promise<void> {
+  /**
+   * `onEnded` fires exactly once, whenever this line stops for any reason: played out,
+   * superseded by a newer line for the same speaker, refused by autoplay policy, or failed to
+   * load. The runtime treats all four the same — the line is over — and a caller sequencing a
+   * cast must be released by every one of them, not only the happy path.
+   */
+  async play(speaker: string, audioUrl: string, onEnded?: () => void): Promise<void> {
     const context = this.ensureContext();
 
     // One in flight per speaker, matching the runtime's own drop policy: a newer line
@@ -77,7 +83,13 @@ export class OverlayAudio implements AudioBridge {
       analyser,
       this.smoothing,
       (frame) => this.emit(speaker, frame),
-      () => this.channels.delete(speaker)
+      () => {
+        // Only clear the map when this channel is still the current one: a superseding line
+        // stops its predecessor *before* taking the slot, and deleting unconditionally would
+        // evict the new channel the moment the old one finished tearing down.
+        if (this.channels.get(speaker) === channel) this.channels.delete(speaker);
+        onEnded?.();
+      }
     );
     this.channels.set(speaker, channel);
 

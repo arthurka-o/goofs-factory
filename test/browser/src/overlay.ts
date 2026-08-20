@@ -49,6 +49,22 @@ export async function openOverlay(browser: Browser, url: string): Promise<Page> 
   });
   Object.defineProperty(page, "problems", { value: problems });
 
+  /**
+   * Everything the page sends *up* the instance socket. There is exactly one such message —
+   * a line reporting that it stopped playing — and it is the only part of the product where
+   * the browser tells the runtime something rather than the other way around. Collected here
+   * rather than in the test because the socket is opened by the view chunk after mount, so a
+   * listener attached later races the connection.
+   */
+  const sent: string[] = [];
+  page.on("websocket", (ws) => {
+    // The instance socket only. Next's dev server holds an HMR socket open on the same page
+    // and chatters constantly on it, which would drown the one frame this is here to see.
+    if (!/\/goof\//.test(ws.url())) return;
+    ws.on("framesent", (frame) => sent.push(frame.payload.toString()));
+  });
+  Object.defineProperty(page, "sentFrames", { value: sent });
+
   await page.goto(url, { waitUntil: "domcontentloaded" });
   return page;
 }
@@ -59,6 +75,11 @@ export function pageProblems(page: Page): string[] {
   return problems.filter(
     (p) => !p.includes("favicon.ico") && !p.includes("disconnected port object")
   );
+}
+
+/** Every frame the overlay sent back up its instance socket, newest last. */
+export function sentFrames(page: Page): string[] {
+  return (page as unknown as { sentFrames: string[] }).sentFrames ?? [];
 }
 
 /** Waits for every named speaker's element to be mounted by the view chunk. */

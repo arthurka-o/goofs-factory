@@ -24,6 +24,25 @@ export interface SpeakOptions {
    * binding falls back to the instance's default voice rather than failing.
    */
   voice?: string;
+  /**
+   * Resolve when this line has finished *playing*, rather than when it has been dispatched.
+   *
+   * Exists for one shape the catalog keeps returning to: a cast reading a script, where the
+   * next line must start when the last one ends. Without it a goof can only guess at a
+   * duration and sleep, and the guess drifts out of sync with the audio — invisible in review,
+   * obvious on stream. Four catalog goofs are built on that shape (D&D, Endless Debate,
+   * Garfield, Jokebot) and none of them could sequence before this existed.
+   *
+   * Off by default, because it is the wrong behaviour for the common case: a goof voicing
+   * chat wants each message dispatched and dropped if the channels are full, and awaiting
+   * playback in that handler would serialise it into a queue that grows without bound.
+   *
+   * Resolves when the line is done **one way or another** — played out, superseded by a newer
+   * line for the same speaker, dropped, or failed. A walker that awaits must never be left
+   * hanging by a closed overlay or an unreachable vendor, so this is a completion signal, not
+   * a success signal. It says nothing about whether anyone heard it.
+   */
+  await?: boolean;
 }
 
 export type LogLevel = "info" | "warn" | "error";
@@ -71,10 +90,10 @@ export interface GoofContext<TState = unknown> {
      * and drives the audio-reactive animation. The goof never sees an audio URL and never
      * sets a `speaking` flag.
      *
-     * Resolves when the speech has been dispatched to a channel, not when playback ends.
-     * The platform runs a fixed number of channels and drops rather than queues without
-     * bound — late TTS is worse than no TTS on a live stream — so a call may legitimately
-     * result in nothing being spoken.
+     * Resolves when the speech has been dispatched to a channel, not when playback ends —
+     * unless `opts.await` asks otherwise. The platform runs a fixed number of channels and
+     * drops rather than queues without bound — late TTS is worse than no TTS on a live
+     * stream — so a call may legitimately result in nothing being spoken.
      */
     speak(text: string, opts?: SpeakOptions): Promise<void>;
   };
