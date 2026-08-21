@@ -11,9 +11,10 @@ diagnosis and the replacement contract; that document is the thing to read first
 
 The tree builds, typechecks, and its contract harness passes. What exists now:
 
-- **M0/M1 (partial)** — monorepo scaffold, SQLite + token crypto, Twitch OAuth routes, EventSub
-  chat source. `TwitchChatSource` has still never run against a live Twitch app, and
-  `docker compose build` has still never been run.
+- **M0 — done, M1 — done.** Monorepo scaffold, SQLite + token crypto, Twitch OAuth routes, and
+  an EventSub chat source that has now connected to a real Twitch app and received a real
+  message. `docker compose build` has still never been run. `sendMessage` is the one part of M1
+  still unexercised — it posts into a live channel, so it is opt-in behind `twitch-probe --send`.
 - **M2 — done.** The goof↔platform contract, both hand-written contract goofs running on it, and
   the automated harness for all three of M2's "done when" conditions.
 - **M3 — done.** The graphics library, the generic overlay host, and the control panel that
@@ -93,9 +94,11 @@ invalidating every goof that ever asked for a voice.
 A bundle is four required files plus an optional view: `state.ts` exports `initialState`,
 `controls.ts` exports `controls`, `capabilities.ts` exports `capabilities`, `logic.ts`
 default-exports `start`, and `view.tsx` is optional because a goof with no overlay presence is
-legitimate. The capability declaration names only what reaches outside or costs money — `chat`,
-`pool`, `tts`, `llm`, plus `stats`, which is a reserved name with no namespace behind it yet —
-and reaching for something undeclared warns once per instance without withholding it.
+legitimate. The capability declaration names only what reaches outside or costs money — `chat:read`,
+`chat:send`, `pool`, `tts`, `llm`, plus `stats`, which is a reserved name with no namespace
+behind it yet — and reaching for something undeclared warns once per instance without
+withholding it. Reading chat and posting to it are separate declarations because they are
+separate acts: `chat:send` writes into the streamer's channel under the streamer's own name.
 
 A compiled view chunk bundles its own React and exports a `mount()` synthesized by the runtime's
 loader, rather than being rendered by the host's React — a view whose components use hooks cannot
@@ -117,6 +120,11 @@ side exactly as they are on the backend side.
   the fixture, which is the only way to tell a working key from a missing one: resolution
   degrades silently by design. Runs credential-free against `LLM_PROVIDER=fixture` too.
 - `pnpm --filter @goofs/runtime tts-probe -- <out-dir> [text]` — the same check for speech
+- `pnpm --filter @goofs/runtime twitch-probe -- [seconds] [--send]` — connect to real Twitch
+  chat with the stored credentials, confirm Twitch *accepted* the subscription, and print the
+  messages that arrive. It exists because Twitch's failure mode is worse than the other two
+  vendors': they degrade to a fixture, Twitch degrades to silence that looks exactly like an
+  idle channel. Read-only unless `--send` is passed, which posts one line into the real channel.
 
 Local setup: `pnpm install`, `cp .env.example .env`, then generate a real
 `TOKEN_ENCRYPTION_KEY` with `openssl rand -base64 32`. Migrations apply automatically when the
@@ -177,8 +185,15 @@ currency figure on a streamer's screen would be believed. Dry-mode's generated c
 LLM spend that belongs to the rehearsal harness rather than to any goof, so it is deliberately
 attributed to nobody.
 
-Not verified against the real thing: `TwitchChatSource` has still never run against a live Twitch
-app, and `docker compose build` has still never been run. The LLM path *is* now real — DeepSeek
+Live Twitch chat is now real. `TwitchChatSource` has run against a real Twitch app: OAuth
+completed, Twitch confirmed the EventSub subscription in 1231ms, and a message typed in the
+channel arrived stamped with the Twitch source identity. Getting there fixed three defects a
+first live run would have hit — a token Twurple would never have refreshed, a double-connect
+that delivered every message twice, and a `connect()` that resolved before Twitch had accepted
+the subscription. What is still unexercised is the *write* path: `sendMessage` posts into a real
+channel, so it sits behind `twitch-probe --send` and nobody has opted in yet.
+
+Not verified against the real thing: `docker compose build` has still never been run. The LLM path *is* now real — DeepSeek
 has answered both `generateText` and `generateObject` through `llm-probe` — but Anthropic and
 OpenAI have not been called, and structured output is the axis the three vendors differ on, so
 `llm-probe` is worth a run per vendor rather than once overall.
@@ -195,6 +210,9 @@ the control panel is reachable by anyone who can reach the box.
 - [Implementation Plan](docs/Implementation%20Plan.md) — the contract, stack, storage, build sequence
 - [Goof Catalog](docs/Goof%20Catalog.md) — concrete goofs shaping what primitives we need
 - [Contract Dry-Run](docs/Contract%20Dry-Run.md) — three catalog goofs walked through the contract, and what broke
+- [Goof Creation Flow](docs/Goof%20Creation%20Flow.md) — the end-to-end user flow: describe →
+  clarify → approve scenarios → generate tests and bundle → validate → repair → install →
+  rehearse → live → fix. The design M6 builds against
 - [Business Model](docs/Business%20Model.md) — tiers, metering, open pricing questions
 - [Build Notes](docs/Build%20Notes.md) — **start here to pick the work up**: current state,
   non-obvious decisions, what's verified vs. only written, next steps

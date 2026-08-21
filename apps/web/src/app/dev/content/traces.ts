@@ -420,11 +420,11 @@ export const TRACES: Trace[] = [
       },
       {
         lane: "outside",
-        title: "Live: Twitch IRC produces the same shape",
+        title: "Live: Twitch EventSub produces the same shape",
         detail:
-          "The only difference downstream is which object the router points at. This is the least-trustworthy file in the repo — it typechecks and has never connected to a real Twitch app, so treat everything about the live path as unproven.",
+          "The only difference downstream is which object the router points at. Verified against a real Twitch app: OAuth completed, Twitch confirmed the subscription, and a message typed in the channel arrived stamped with the Twitch source. The write path (sendMessage) is still unexercised, since it posts into a live channel.",
         where: "chatSource/twitch.ts",
-        status: "written",
+        status: "partial",
       },
       {
         lane: "runtime",
