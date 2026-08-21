@@ -71,11 +71,6 @@ describe("the compiled-bundle cache", () => {
     const spotlight = await compileBundle(await readBundle("spotlight"), { cacheRoot });
 
     assert.deepEqual(bingo.capabilities, []);
-    assert.deepEqual([...spotlight.capabilities].sort(), [
-      "chat:read",
-      "chat:send",
-      "pool",
-      "tts",
-    ]);
+    assert.deepEqual([...spotlight.capabilities].sort(), ["chat:read", "pool", "tts"]);
   });
 });

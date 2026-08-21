@@ -1,20 +1,19 @@
 import type { GoofCapabilityManifest } from "@goofs/goof-sdk";
 
 /**
- * Reads chat, runs an opt-in viewer pool, speaks the selected viewer's messages, and announces
- * each pick in the channel.
+ * Reads chat, runs an opt-in viewer pool, and speaks the selected viewer's messages.
  *
- * `chat:send` is the announcement on reroll, and it is listed separately from `chat:read`
- * because it posts under the streamer's own account rather than merely observing. A streamer
- * who does not want a goof talking for them can see that here — and in the scenarios generated
- * from it — instead of discovering it live.
+ * **No `chat:send`, deliberately.** Spotlight used to announce each pick in the channel, which
+ * meant posting under the streamer's own account — and the streamer it was running for did not
+ * want a goof talking for them. The announcement is gone rather than made optional: everything
+ * it conveyed is already on the overlay, where the picked viewer's name and picture appear, so
+ * the line was telling chat something the stream had already shown them.
+ *
+ * The capability split outlived the line that motivated it, which is the right way round.
+ * Spotlight now declares that it only observes chat, and a future goof that genuinely needs to
+ * post has a way to say so.
  *
  * No `llm` — spotlight is a static goof, and every line it speaks is a viewer's own text
  * passed straight through.
  */
-export const capabilities: GoofCapabilityManifest = [
-  "chat:read",
-  "chat:send",
-  "pool",
-  "tts",
-];
+export const capabilities: GoofCapabilityManifest = ["chat:read", "pool", "tts"];

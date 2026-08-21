@@ -201,24 +201,32 @@ About five sentences, concrete and readable by someone who does not program:
 
 > - Viewers type `!play` to join. Typing it twice does not add them twice.
 > - Pressing **Reroll** picks one at random and puts their name and picture on screen.
-> - **It posts "<name> is on the spotlight! Say something." in your chat, as you.**
 > - When that viewer types in chat, their message is spoken aloud.
 > - Rerolling before anyone has joined does nothing — no error, and it does not clear who is on screen.
 > - Restarting mid-stream keeps the selected viewer and everyone who joined.
 
-The third one was missing from this list for as long as this document has existed, and the goof
-it describes has been posting that line the whole time. It surfaced the first time a real
-streamer ran spotlight on a real channel and asked why it was talking for them. That is the
-failure this step exists to prevent, found in the worked example of the step — which is worth
-keeping visible rather than quietly correcting, because it shows the shape: **the omitted
-scenario was the one where the goof acts outward.** Every scenario here except that one
-describes something happening on the streamer's own screen, and those are the ones a model
-writing scenarios has the easiest time noticing.
+This list is worth reading as the record of a near miss. For as long as this document existed it
+had exactly these five sentences — and the goof it describes did a sixth thing: it posted
+*"<name> is on the spotlight! Say something."* into the channel on every reroll, under the
+streamer's own account. Nobody noticed until spotlight ran on a real channel and its streamer
+asked why it was talking for them.
+
+The shape of the omission is the part to keep. **The missing scenario was the only one where the
+goof acted outward.** Every sentence that did get written describes something happening on the
+streamer's own screen, and those are the ones anyone writing scenarios — model or human — has
+the easiest time noticing. Outward acts are both the easiest to forget and the only ones the
+streamer cannot take back.
+
+The line is gone now: everything it announced was already on the overlay, so it was telling chat
+what the stream had just shown them. That is the ordinary resolution, and it is why the list
+above is five sentences again rather than six. The rule it produced outlives it:
 
 **Anything the goof does under the streamer's identity gets a sentence of its own**, phrased so
 deleting it is an obvious option. `chat:send` is the capability that makes this checkable rather
 than a matter of the model's taste: a bundle declaring it and producing no such scenario is a
-generation bug that [Step 7](#step-7--validate) can catch mechanically.
+generation bug that [Step 7](#step-7--validate) can catch mechanically. Spotlight no longer
+declares it, so nothing in the contract set exercises that check — the first generated goof that
+wants to post is also the first real test of it.
 
 Five, not fifteen. **The risk is a streamer clicking through a list they did not read**, and the mitigation is brevity, not a confirmation dialog. Fifteen scenarios is a license agreement.
 
@@ -302,7 +310,7 @@ Deliberately not designed here. The creation flow's obligation is narrower: **tr
 
 ## Step 12 — Live
 
-**Done.** Twitch OAuth and the chat source are verified against a real Twitch app — [the live run](Build%20Notes.md#the-first-live-twitch-run) closed what had been the project's oldest gap. Posting *to* chat (`chat:send`) is the one part still unexercised.
+**Done.** Twitch OAuth and the chat source are verified against a real Twitch app — [the live run](Build%20Notes.md#the-first-live-twitch-run) closed what had been the project's oldest gap. Posting *to* chat (`chat:send`) is the one part still unexercised, and now doubly so: `sendMessage` has never run against Twitch, and since spotlight dropped its announcement no goof in the contract set declares the capability either.
 
 ## Step 13 — It is wrong, on stream
 

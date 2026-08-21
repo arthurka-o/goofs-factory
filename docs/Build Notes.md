@@ -548,8 +548,8 @@ the subscription can. That is the probe's actual job — the message printing is
 
 ### Splitting `chat` into `chat:read` and `chat:send`
 
-Found by a streamer, not by us, and that is the interesting part. Spotlight announces each pick
-in the channel — `goofs/spotlight/logic.ts` calls `goof.chat.send` on reroll — and the first
+Found by a streamer, not by us, and that is the interesting part. Spotlight announced each pick
+in the channel — `goofs/spotlight/logic.ts` called `goof.chat.send` on reroll — and the first
 time it ran on a real channel the reaction was *why is it talking as me*. Nothing was
 malfunctioning. The goof had always done it, the code was plainly visible, and the streamer had
 no way to have known.
@@ -577,6 +577,14 @@ first:
    the real fix and is not built: it needs somewhere for a grant to live, a panel surface, and
    a decision about what a withheld capability does at the call site — a no-op is a lie to the
    goof, and a throw is a mid-stream crash.
+
+**The announcement itself was then deleted**, which is worth separating from the split. The
+streamer's answer to "should a goof be able to do this" was "not this goof, not this line" —
+everything it announced was already on the overlay, so it was telling chat what the stream had
+just shown them. The capability outlived the line that motivated it, which is the right way
+round: spotlight now declares `["chat:read", "pool", "tts"]` and states in its own manifest why
+`chat:send` is absent. The cost is that nothing in the contract set exercises `chat:send` any
+more, so the Step 7 check it enables is itself unexercised until a goof genuinely wants to post.
 
 `packages/platform-primitives/test/context.test.ts` gained "reading chat does not imply
 permission to post as the streamer", which is the property the split exists for. The two

@@ -17,7 +17,6 @@ export default function start(goof: GoofContext<State>) {
       selected: { userId: viewer.userId, displayName: viewer.displayName },
       lastSpoken: null,
     });
-    void goof.chat.send(`${viewer.displayName} is on the spotlight! Say something.`);
   });
 
   goof.controls.on("clear", () => {

@@ -73,7 +73,7 @@ So a bundle carries a fourth required file:
 ```ts
 // capabilities.ts
 import type { GoofCapabilityManifest } from "@goofs/goof-sdk";
-export const capabilities: GoofCapabilityManifest = ["chat:read", "chat:send", "pool", "tts"];
+export const capabilities: GoofCapabilityManifest = ["chat:read", "pool", "tts"];
 ```
 
 Only capabilities with **external reach or metered cost** are declarable — `chat:read`, `chat:send`, `pool`, `tts`, `llm`, and `stats`, which is a reserved name with no namespace behind it yet (see [the context surface](#the-goofcontext-surface)). `state`, `controls` and `log` are universal, free and always present; declaring them would be ceremony every bundle repeats and nobody reads. Bingo declares `[]`, which is a meaningful declaration rather than a missing one, and turns its sharpest property from a comment into something the platform can read.
