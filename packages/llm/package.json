@@ -10,14 +10,15 @@
     "test": "node --import tsx --test test/*.test.ts"
   },
   "dependencies": {
-    "ai": "^7.0.66",
     "@ai-sdk/anthropic": "^4.0.39",
+    "@ai-sdk/deepseek": "^3.0.29",
     "@ai-sdk/openai": "^4.0.42",
+    "ai": "^7.0.66",
     "zod": "^4.4.3"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
-    "typescript": "^5.9.2",
-    "tsx": "^4.23.12"
+    "tsx": "^4.23.12",
+    "typescript": "^5.9.2"
   }
 }

@@ -112,6 +112,11 @@ side exactly as they are on the backend side.
 - `pnpm test:browser` — the overlay's audio-reactive path in a real browser (~20s; needs
   Playwright's Chromium, and likewise no credentials and no metered spend)
 - `pnpm --filter @goofs/db generate` — regenerate migrations after editing `schema.ts`
+- `pnpm --filter @goofs/runtime llm-probe` — send one prompt and one schema through the
+  *configured* LLM vendor and print what came back. Exits non-zero if the provider fell back to
+  the fixture, which is the only way to tell a working key from a missing one: resolution
+  degrades silently by design. Runs credential-free against `LLM_PROVIDER=fixture` too.
+- `pnpm --filter @goofs/runtime tts-probe -- <out-dir> [text]` — the same check for speech
 
 Local setup: `pnpm install`, `cp .env.example .env`, then generate a real
 `TOKEN_ENCRYPTION_KEY` with `openssl rand -base64 32`. Migrations apply automatically when the
@@ -173,7 +178,10 @@ LLM spend that belongs to the rehearsal harness rather than to any goof, so it i
 attributed to nobody.
 
 Not verified against the real thing: `TwitchChatSource` has still never run against a live Twitch
-app, and `docker compose build` has still never been run.
+app, and `docker compose build` has still never been run. The LLM path *is* now real — DeepSeek
+has answered both `generateText` and `generateObject` through `llm-probe` — but Anthropic and
+OpenAI have not been called, and structured output is the axis the three vendors differ on, so
+`llm-probe` is worth a run per vendor rather than once overall.
 
 Not yet built: the codegen pipeline (M6), and the one contract gap the dry-run turned up that is still open — `goof.random()`/`goof.now()`, with the globals banned, so a rehearsal replays. Deliberately out of MVP
 scope: sandboxing of generated code, billing, and any auth layer beyond one seeded streamer —
