@@ -234,7 +234,7 @@ export const NODES: MapNode[] = [
     id: "twitch",
     lane: "outside",
     title: "Twitch",
-    role: "Chat and auth. The least-trustworthy path in the repo — never run for real.",
+    role: "Chat and auth, over EventSub. Verified against a real Twitch app; sendMessage is the one part still unexercised.",
     files: ["chatSource/twitch.ts", "app/api/twitch/*"],
   },
   {
@@ -419,9 +419,9 @@ export const EDGES: MapEdge[] = [
   {
     from: "twitch",
     to: "chat",
-    transport: "IRC over WebSocket",
-    payload: "PRIVMSG, parsed into ChatMessage",
-    why: "Written, never run. Everything downstream is exercised by the simulated source instead.",
+    transport: "EventSub over WebSocket",
+    payload: "channel.chat.message, parsed into ChatMessage",
+    why: "Run against a real Twitch app: subscription confirmed, real messages received. IRC is on Twitch's deprecation path, which is why this is EventSub and not tmi.js.",
   },
   {
     from: "speech",

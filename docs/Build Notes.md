@@ -14,7 +14,7 @@ obvious from the code alone.
 | Milestone | State |
 |---|---|
 | M0 Foundations | **Partial.** Scaffold, SQLite, secrets, both processes run. No `litestream`, nothing deployed to a box, `docker compose build` still never run. |
-| M1 Twitch auth + chat | **Partial.** Code exists and typechecks. `TwitchChatSource` has never run against a live Twitch app, so M1's "done when" is unmet. |
+| M1 Twitch auth + chat | **Done.** OAuth completed against a real Twitch app and `TwitchChatSource` received a real chat message from a real channel. See [the live run](#the-first-live-twitch-run). |
 | M2 The contract | **Done.** All three "done when" conditions automated and passing. |
 | M3 Overlay host + panel + graphics library | **Done.** All three "done when" conditions verified against both goofs on real processes. |
 | TTS provider abstraction | **Done, and now verified against a real account** — Azure. A `fixture` provider returns checked-in real speech with no credentials, so the overlay's analyser is exercisable for free. |
@@ -512,6 +512,81 @@ a documented trap rather than fixed with config nobody needs: a per-vendor overr
 solving a case that does not exist yet. `packages/llm/test/providers.test.ts` asserts the
 behaviour so the day it changes, it changes on purpose.
 
+### Three defects in `TwitchChatSource`, found by reading rather than by running
+
+The Twitch source was written early, typechecked, and never executed. Wiring it for a real
+connection meant reading it against Twurple's actual source, which turned up three faults that
+a first live run would have hit in order of increasing subtlety. Recorded here because all
+three are invisible in a diff and none would have produced an error message.
+
+**The token would never have refreshed.** The stored pair was handed to Twurple as
+`expiresIn: null`, which reads as "this token does not expire" — `accessTokenIsExpired` returns
+`false` when the expiry is unknown, so nothing would ever have triggered a refresh. A Twitch
+user token lives about four hours. Chat would have worked through setup, through the first
+segment, and gone silent mid-stream with nothing logged. It is now `expiresIn: 0`: already
+expired, so the refresh happens at connect, and the rotated pair is persisted by the existing
+`onRefresh` hook. That rotation is the other half of it — Twitch invalidates the old refresh
+token on use, so a refresh whose result is not stored makes the *stored* credential invalid.
+
+**Connecting twice delivered every message twice.** `connectLive` memoises the source with
+`twitch ??=` and calls `connect()` on it; the old code built a second `EventSubWsListener`
+without stopping the first. Both stayed subscribed, and each message reached each goof twice —
+not as an obvious duplicate, but as two viewers saying the same thing, which is precisely what
+a vote or a pool counts rather than de-duplicates. `connect()` now tears down first.
+
+**`connect()` resolved before Twitch had agreed to anything.** It opened a socket, registered a
+subscription and returned — so a missing scope or a revoked authorization failed *after* the
+router had already swapped to live. The panel would show live chat and the goof would receive
+nothing for the rest of the stream. `connect()` now waits for Twitch to confirm the
+subscription and rejects with the reason if it does not.
+
+The third one generalises past Twitch, and is why `twitch-probe` exists at all. LLM and TTS
+degrade to a fixture, which is detectable by asking what answered. Chat degrades to *silence*,
+and silence is what an idle channel looks like too. No amount of care in the source can
+distinguish them from the inside; only connecting for real and checking that Twitch accepted
+the subscription can. That is the probe's actual job — the message printing is secondary.
+
+### Splitting `chat` into `chat:read` and `chat:send`
+
+Found by a streamer, not by us, and that is the interesting part. Spotlight announces each pick
+in the channel — `goofs/spotlight/logic.ts` calls `goof.chat.send` on reroll — and the first
+time it ran on a real channel the reaction was *why is it talking as me*. Nothing was
+malfunctioning. The goof had always done it, the code was plainly visible, and the streamer had
+no way to have known.
+
+Three things had to be true at once for that to be invisible, and the split only fixes the
+first:
+
+1. **One `chat` capability covered both acts.** A goof that reads chat and a goof that posts
+   under the streamer's account declared themselves identically, so the manifest could not
+   express "reads, never speaks" and the panel could not show the difference. Now `chat:read`
+   and `chat:send` are separate entries, and `context.ts` gates them separately.
+2. **The Step 4 worked example omitted it.** The scenario list in
+   [Goof Creation Flow](Goof%20Creation%20Flow.md#step-4--scenarios-in-the-streamers-language)
+   is written for this exact goof, and the announcement was not among its five sentences — in
+   the document whose entire purpose is showing a streamer what a goof will do before it does
+   it. The omission has a shape worth remembering: every scenario that *was* listed describes
+   something happening on the streamer's own screen, and the one that went missing is the only
+   one where the goof acts outward. Corrected in place rather than quietly, with the rule that
+   anything done under the streamer's identity gets its own sentence.
+3. **`useCapability` warns; it does not block** — and the manifest is the bundle's own
+   declaration, not a grant the streamer issues. This is unchanged and deliberate
+   (`context.ts`, and the test named "warning does not withhold the capability"), but it means
+   the split buys *honesty* rather than *consent*. A goof that declares `chat:send` still
+   posts; a goof that declares nothing still posts, with a warning. The streamer-side grant is
+   the real fix and is not built: it needs somewhere for a grant to live, a panel surface, and
+   a decision about what a withheld capability does at the call site — a no-op is a lie to the
+   goof, and a throw is a mid-stream crash.
+
+`packages/platform-primitives/test/context.test.ts` gained "reading chat does not imply
+permission to post as the streamer", which is the property the split exists for. The two
+existing capability tests failed on the change, correctly — one declared `chat` and called
+`send`, the other matched capability names with `\w+` and a colon is not a word character.
+
+Worth stating plainly: this was a two-token type change that cost an afternoon of doc edits,
+and the type change is the least valuable part. What mattered is that a streamer looked at
+their own chat and asked a question the architecture had no answer to.
+
 ## Two constraints inherited from the first build
 
 Both were re-verified against the current tree. They look like things a tidy-minded person would
@@ -808,9 +883,45 @@ Actually executed and observed, not merely typechecked:
   version rather than minting a new one, since the bytes — and so the hash — were identical
   again.
 
+### The first live Twitch run
+
+M1 had been open since the first build. It closed in one run, and the details are worth keeping
+because they confirm two of the three defects above were real rather than theoretical.
+
+```
+token ok: login=arthurka_o expires_in=15764s scopes=[user:read:chat, user:write:chat]
+[twitch] socket connected for arthurka_o
+subscription confirmed by Twitch in 1231ms
+  [twitch] Arthurka_O: test
+ok: received 1 message(s) — the live read path works end to end
+```
+
+**`expires_in=15764s` is the defect-1 window, measured.** Four hours and twenty-two minutes.
+Under the old `expiresIn: null` that is exactly how long live chat would have worked before
+going silent with nothing logged — long enough to set up, start a stream, and lose chat partway
+through the first segment. The number is not a guess about Twitch's token lifetime any more.
+
+**The subscription took 1231ms to confirm.** That is time `connect()` previously returned
+*during*, which is what made the old "resolved before Twitch agreed" defect reachable rather
+than a race nobody would hit — over a second of window on every single connect.
+
+**What the panel showing nothing turned out to mean.** Chat was arriving the whole time; the
+message was `test`, and `goofs/spotlight/logic.ts` builds its pool from `!play` alone, so the
+goof correctly ignored it. Worth recording as the shape of the confusion rather than the
+incident: with a live source, "the goof did nothing" has one more candidate explanation than it
+does in dry-mode, where the rehearsal cast only ever sends commands the goof reacts to. The
+probe is what separated "chat is broken" from "chat is fine and the goof wasn't addressed" —
+and it did so without touching the goof at all.
+
+**Still unexercised: the write path.** `sendMessage` has never run against Twitch. It is behind
+the probe's `--send` because it posts into a real channel that real viewers can read, and the
+dropped-message branch (`ChatMessageDroppedError`, AutoMod and friends) is therefore also
+unproven. Same standard as everything else in this section: written is not verified.
+
 **Never run, and the honest gaps:**
 
-- **`TwitchChatSource`** against a live Twitch app — still the least-trustworthy file in the repo.
+- ~~**`TwitchChatSource`** against a live Twitch app~~ — **done**, see
+  [the live run](#the-first-live-twitch-run). This was the oldest entry in this section.
 - **`docker compose build`** — still never run.
 - The codegen pipeline does not exist.
 
@@ -900,15 +1011,18 @@ keyed by `userId`, which is only unique *within* a source, and the chat filter i
 where it may want to be per connection, since platforms differ in what they require.
 
 Deliberately not generalized yet. A provider registry designed against exactly one real provider
-— which has itself never connected — would be guessing, and it is the same trap as the first
-build's: with one implementation, "correctly generic" and "hardcoded" are indistinguishable. The
+would be guessing, and it is the same trap as the first build's: with one implementation,
+"correctly generic" and "hardcoded" are indistinguishable. That one provider has now actually
+connected, which strengthens rather than weakens the argument — what a second provider would
+need is still unknown, and now there is a working first one to design the second against when
+it arrives. The
 seam that would be expensive to retrofit (the goof-facing contract) is already right; the part
 still shaped like Twitch is a small amount of platform plumbing, and the honest trigger for
 changing it is a second real provider, not a doc sentence.
 
-**Stats: absent.** There is no `stats` on `GoofContext`, no `GoofCapability` for it
-(`chat | pool | tts | llm`), no provider interface, and no viewer-count source — a grep for
-"stats" across `packages/` and `apps/` returns nothing. This is not a leak to clean up, it is a
+**Stats: absent.** `stats` is in `GoofCapability` (`chat:read | chat:send | pool | tts | llm |
+stats`) as a reserved name only — there is no `stats` namespace on `GoofContext`, no provider
+interface, and no viewer-count source behind it. This is not a leak to clean up, it is a
 capability nobody has built. The Implementation Plan already schedules it: *Only N people can
 watch this stream* is named as the first post-MVP goof precisely because it forces a second data
 source into the contract, which is the gap bingo structurally cannot reveal. The catalog now
@@ -989,18 +1103,21 @@ same primitive with the comparison flipped is two entirely different bits.
    which is the half M6's validation and every model-driven goof depend on and the half that
    differs most between vendors. Cheap, and the alternative is finding out inside a repair loop.
    Clear `LLM_MODEL` when changing `LLM_PROVIDER`; it is vendor-blind on purpose.
-2. **Real Twitch credentials**, then exercise `TwitchChatSource` — still the least-trustworthy
-   file in the repo, and the one gap that cannot be closed by writing code.
+2. ~~**Real Twitch credentials**, then exercise `TwitchChatSource`~~ — **done**. The write path
+   (`sendMessage`) is still unexercised: the probe's `--send` posts into a real channel, so it
+   is opt-in and nobody has opted in yet.
 3. `docker compose build` once, before assuming the deploy path works.
-4. **The last [contract dry-run](Contract%20Dry-Run.md) gap.** Three of its four are done —
-   speech has a completion signal, `stats` is reserved, structured LLM output is a descriptor.
-   What remains is determinism: `goof.random()` and `goof.now()` on the context with the
-   globals banned in `rules.ts`. Two methods and two lint rules, in exchange for rehearsals
-   that replay and repair rounds that can reproduce the bug they are fixing — which is the
-   risk M6 is most exposed to. Free right now; see
-   [Deployment status](#deployment-status-none-and-what-that-buys-us). Note it means editing
-   `goofs/bingo/logic.ts`, which shuffles with `Math.random()`; that is the point rather than
-   a snag, since a rule the contract goofs do not obey is not a rule.
+4. **The last [contract dry-run](Contract%20Dry-Run.md) gap — downgraded, not closed.** Three
+   of its four are done: speech has a completion signal, `stats` is reserved, structured LLM
+   output is a descriptor. The fourth is determinism — `goof.random()`/`goof.now()` with the
+   ambient equivalents banned in `rules.ts` — and an earlier version of this list called it
+   "the risk M6 is most exposed to". That was inherited from the dry-run and is overstated.
+   M6's static validation is already deterministic, and its behavioural half is answered by
+   [generated tests](Goof%20Creation%20Flow.md), which catch the class this was built on and
+   much more; seeded randomness catches nothing by itself. Its remaining honest job is keeping
+   generated tests from being flaky inside a capped repair loop. Still cheap, still free right
+   now, and still means editing `goofs/bingo/logic.ts` — do it when a repair round is seen
+   chasing a flaky suite, with the case in hand.
 
 The avatar check that used to head this list is done: it is `pnpm test:browser` now, it found
 nothing new on the way in, and it is verified to catch two real regressions. See the entry in

@@ -143,7 +143,9 @@ identical in every goof of the shape.
 What not to do is build it now. M5 declined to fake stats for exactly the right reason — *neither
 has a real provider either, so the fake would have been the only implementation of an interface
 designed against nothing, which is precisely how the first build shipped `selectedViewer`* — and
-nothing since has changed that. There is still no Twitch credential to design against.
+nothing since has changed that. Twitch credentials now exist and chat is verified live, but that
+buys nothing here: a viewer-count provider is a different endpoint from chat, and `stats` still
+has nothing real behind it.
 
 What is cheap and worth doing now is reserving the **name** in the `GoofCapability` union, because
 that value is stored on every definition version and a union that has to grow later means every
@@ -202,9 +204,22 @@ self-repair loop is the thing the plan's risks section says to watch most closel
 whose whole premise is a streamer describing a symptom someone then has to reproduce.
 
 The fix is small and entirely within reach today: `goof.random()` and `goof.now()` on the context,
-seeded per instance per run, plus two `no-restricted-globals` entries in `rules.ts`. Two methods
-and two lint rules buy replayable rehearsal, and the lint rules are what make it true of generated
-code rather than aspirational.
+seeded per instance per run, plus lint rules in `rules.ts` banning the ambient equivalents. (Not
+`no-restricted-globals` as originally written here — that rule matches *identifiers*, and the
+globals are `Math` and `Date`, which bingo also uses two lines away for `Math.floor`. It needs
+`no-restricted-syntax` selectors, the mechanism `rules.ts` already uses for `require` and node
+imports, and it needs a third for `new Date()`.)
+
+**Amended after M6 was designed: this finding is real but was overstated, and it is not a
+blocker.** "A repair loop cannot reproduce the bug it is fixing" reads as though M6 depends on
+determinism. It does not. M6's static validation is already deterministic, and the behavioural
+half is answered by [generated tests](Goof%20Creation%20Flow.md#step-6--generate-tests-and-bundle)
+— which catch the class of error this finding was built on, and a great deal more besides, while
+seeded randomness catches nothing on its own. What determinism still genuinely buys is keeping
+those generated tests from being *flaky*: a model asked to test a shuffle that calls
+`Math.random()` writes either a weak assertion or an intermittent one, and an intermittent test
+inside a capped repair loop lets the loop converge by luck. Worth doing when that is observed,
+with the failing case in hand — not before.
 
 ## The deferred capability-typing work, now answerable
 
@@ -214,7 +229,7 @@ context as `GoofContext<TState, TCaps>` as a `Pick` over what was declared — a
 that all of them want this dry-run first, because *that exercise is what reveals whether the real
 capability set is four namespaces or seventy*.
 
-It is six, not seventy: `chat`, `pool`, `tts`, `llm`, `stats`, and a polls/channel-points pair
+It is seven, not seventy: `chat:read`, `chat:send`, `pool`, `tts`, `llm`, `stats`, and a polls/channel-points pair
 that is one abstraction wearing two names. Nothing in three structurally unlike catalog goofs
 suggested a seventh, and the two that were missing were both already predicted by the catalog.
 
