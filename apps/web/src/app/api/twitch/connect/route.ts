@@ -2,6 +2,13 @@ import { NextResponse } from "next/server";
 import { randomUUID } from "node:crypto";
 import { env } from "@/lib/env";
 
+/**
+ * Twitch only grants what was asked for here, so this list is what the runtime's chat source
+ * is later stuck with. It is duplicated from `TWITCH_SCOPES` in `apps/runtime` because the two
+ * apps deploy separately and neither can import the other; `pnpm --filter @goofs/runtime
+ * twitch-probe` diffs the granted scopes against that list, which is what catches a drift
+ * between these two copies before a stream does.
+ */
 const SCOPES = ["user:read:chat", "user:write:chat"];
 
 export async function GET() {
