@@ -79,7 +79,7 @@ function build(
 }
 
 test("declared capabilities are used without complaint", async () => {
-  const goof = build(["chat", "tts"]);
+  const goof = build(["chat:read", "chat:send", "tts"]);
 
   goof.context.chat.onMessage(() => {});
   await goof.context.chat.send("hello");
@@ -102,6 +102,26 @@ test("an undeclared capability warns exactly once, not once per call", async () 
   goof.dispose();
 });
 
+/**
+ * The reason the `chat` capability was split. Reading chat and posting to it under the
+ * streamer's own account are different acts, and a goof that declared only the first used to be
+ * able to do the second in silence — which is how a real streamer first found out a goof was
+ * announcing picks in their channel for them.
+ */
+test("reading chat does not imply permission to post as the streamer", async () => {
+  const goof = build(["chat:read"]);
+
+  goof.context.chat.onMessage(() => {});
+  assert.deepEqual(goof.undeclared(), [], "reading was declared");
+
+  await goof.context.chat.send("posted in the streamer's name");
+
+  const warnings = goof.undeclared();
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0].message, /"chat:send"/);
+  goof.dispose();
+});
+
 test("each undeclared capability warns on its own", async () => {
   const goof = build([]);
 
@@ -112,8 +132,8 @@ test("each undeclared capability warns on its own", async () => {
   await goof.context.llm.complete("a prompt");
 
   assert.deepEqual(
-    goof.undeclared().map((l) => l.message.match(/"(\w+)"/)?.[1]).sort(),
-    ["chat", "llm", "pool", "tts"]
+    goof.undeclared().map((l) => l.message.match(/"([\w:]+)"/)?.[1]).sort(),
+    ["chat:read", "chat:send", "llm", "pool", "tts"]
   );
   goof.dispose();
 });

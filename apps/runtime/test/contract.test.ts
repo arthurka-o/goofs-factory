@@ -123,7 +123,12 @@ describe("M2 (a) — two structurally different goofs, one platform", () => {
     assert.ok(!published.includes("audioUrl"));
 
     // Everything it just did, it declared — and nothing warned.
-    assert.deepEqual(declaredCapabilities(platform, SPOTLIGHT).sort(), ["chat", "pool", "tts"]);
+    assert.deepEqual(declaredCapabilities(platform, SPOTLIGHT).sort(), [
+      "chat:read",
+      "chat:send",
+      "pool",
+      "tts",
+    ]);
     assert.deepEqual(
       platform
         .eventsFor(instanceId)
