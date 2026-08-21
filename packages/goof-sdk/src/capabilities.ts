@@ -25,11 +25,36 @@
  * specifically because this value is stored on every definition version: a union that grows
  * later means every bundle generated before then predates it. The namespace arrives with
  * *Only N people can watch this stream*, which forces its shape honestly.
+ *
+ * **Reading chat and writing to it are separate capabilities**, and the asymmetry is the point.
+ * `chat:read` observes; `chat:send` posts into the streamer's channel *under the streamer's own
+ * account*, where viewers cannot tell it from something the streamer typed. Those are different
+ * kinds of act, and a single `chat` token said only "this goof is chat-shaped" — a passive
+ * reader and a goof that talks in your name declared themselves identically.
+ *
+ * It came up the first time a real streamer watched a real goof announce a pick in their own
+ * chat and asked why it was speaking for them. The honest answer was that nothing had ever
+ * asked them, and nothing could have: the declaration had no way to say it. Splitting the token
+ * is what lets [Step 4 of the creation flow](../../../docs/Goof%20Creation%20Flow.md) put
+ * "it will post in your chat" in front of a streamer as a sentence they can delete.
+ *
+ * Note what this does *not* yet do. `useCapability` warns; it does not block, and the manifest
+ * is the bundle's own declaration rather than a grant the streamer issues. So the split buys
+ * honesty — a goof that posts must now say so — not enforcement. A streamer-side grant is the
+ * follow-up, and it is a bigger change than this one: it needs somewhere for the grant to live
+ * and a decision about what a withheld capability does at the call site.
  */
-export type GoofCapability = "chat" | "pool" | "tts" | "llm" | "stats";
+export type GoofCapability =
+  | "chat:read"
+  | "chat:send"
+  | "pool"
+  | "tts"
+  | "llm"
+  | "stats";
 
 export const ALL_CAPABILITIES: readonly GoofCapability[] = [
-  "chat",
+  "chat:read",
+  "chat:send",
   "pool",
   "tts",
   "llm",

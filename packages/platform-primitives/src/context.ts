@@ -291,13 +291,16 @@ export function createGoofContext<TState>(
   const context: GoofContext<TState> = {
     chat: {
       onMessage(handler) {
-        useCapability("chat");
+        useCapability("chat:read");
         const unsubscribe = deps.chat.onMessage(guard("A chat handler", handler));
         subscriptions.push(unsubscribe);
         return unsubscribe;
       },
+      // Deliberately not the same capability as reading. This posts under the streamer's own
+      // account, indistinguishable to viewers from something they typed themselves, which is a
+      // different kind of act from observing — see `GoofCapability`.
       send(text) {
-        useCapability("chat");
+        useCapability("chat:send");
         return deps.chat.sendMessage(text);
       },
     },
