@@ -1,12 +1,20 @@
 import { createFixtureProvider } from "./fixture";
-import { createAnthropicProvider, createOpenAiProvider } from "./vendor";
+import {
+  createAnthropicProvider,
+  createDeepSeekProvider,
+  createOpenAiProvider,
+} from "./vendor";
 import { LlmNotConfiguredError, type LlmProvider } from "./types";
 
 export * from "./types";
 export { createFixtureProvider } from "./fixture";
-export { createAnthropicProvider, createOpenAiProvider } from "./vendor";
+export {
+  createAnthropicProvider,
+  createDeepSeekProvider,
+  createOpenAiProvider,
+} from "./vendor";
 
-export type LlmProviderName = "anthropic" | "openai" | "fixture";
+export type LlmProviderName = "anthropic" | "openai" | "deepseek" | "fixture";
 
 interface ProviderSpec {
   create: () => LlmProvider;
@@ -17,6 +25,7 @@ interface ProviderSpec {
 const PROVIDERS: Record<LlmProviderName, ProviderSpec> = {
   anthropic: { create: createAnthropicProvider, credentialed: true },
   openai: { create: createOpenAiProvider, credentialed: true },
+  deepseek: { create: createDeepSeekProvider, credentialed: true },
   fixture: { create: createFixtureProvider, credentialed: false },
 };
 
@@ -29,8 +38,14 @@ export function readLlmProviderName(): LlmProviderName {
     );
   }
   // Infer from whichever credentials exist, so the common case needs no extra config.
+  //
+  // The order is arbitrary and only decides which vendor wins when several keys are present,
+  // which is a configuration nobody should rely on inference to resolve — set `LLM_PROVIDER`.
+  // New vendors append rather than insert, so adding one never changes what an existing `.env`
+  // resolves to.
   if (process.env.ANTHROPIC_API_KEY) return "anthropic";
   if (process.env.OPENAI_API_KEY) return "openai";
+  if (process.env.DEEPSEEK_API_KEY) return "deepseek";
   return "fixture";
 }
 

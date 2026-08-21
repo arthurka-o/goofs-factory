@@ -7,7 +7,13 @@ import {
   resolveLlmProvider,
 } from "../src/index";
 
-const LLM_ENV = ["LLM_PROVIDER", "LLM_MODEL", "ANTHROPIC_API_KEY", "OPENAI_API_KEY"];
+const LLM_ENV = [
+  "LLM_PROVIDER",
+  "LLM_MODEL",
+  "ANTHROPIC_API_KEY",
+  "OPENAI_API_KEY",
+  "DEEPSEEK_API_KEY",
+];
 
 const saved = new Map<string, string | undefined>();
 for (const key of LLM_ENV) saved.set(key, process.env[key]);
@@ -62,6 +68,50 @@ describe("provider resolution", () => {
     assert.equal(provider.name, "fixture");
     assert.equal(provider.real, false);
   });
+
+  test("infers deepseek from its key, and resolves it as a real vendor", () => {
+    clearEnv();
+    process.env.DEEPSEEK_API_KEY = "test-key";
+    assert.equal(readLlmProviderName(), "deepseek");
+
+    const provider = resolveLlmProvider();
+    assert.equal(provider.name, "deepseek");
+    assert.equal(provider.real, true);
+    assert.equal(provider.model, "deepseek-chat", "the vendor's own default, not another's");
+  });
+
+  test("deepseek with no key degrades to the fixture like any other paid vendor", () => {
+    clearEnv();
+    process.env.LLM_PROVIDER = "deepseek";
+    const provider = resolveLlmProvider();
+    assert.equal(provider.name, "fixture");
+    assert.equal(provider.real, false);
+  });
+
+  /**
+   * Adding a vendor must not change what an existing `.env` already resolves to — inference
+   * appends rather than inserts. Someone who has been running on Anthropic keeps running on
+   * Anthropic the day a DeepSeek key lands next to it.
+   */
+  test("a new vendor does not outrank one that was already inferred", () => {
+    clearEnv();
+    process.env.ANTHROPIC_API_KEY = "test-key";
+    process.env.DEEPSEEK_API_KEY = "test-key";
+    assert.equal(readLlmProviderName(), "anthropic");
+  });
+
+  /**
+   * `LLM_MODEL` is vendor-blind, so a leftover value is sent to whichever vendor is resolved.
+   * Asserted rather than left implicit because it is the trap of switching vendors: the model
+   * id below is not a DeepSeek model, and nothing here rejects it — the vendor does, at the
+   * first call. Locking the behaviour in means the day it changes, it changes on purpose.
+   */
+  test("LLM_MODEL overrides the default whether or not it belongs to the vendor", () => {
+    clearEnv();
+    process.env.DEEPSEEK_API_KEY = "test-key";
+    process.env.LLM_MODEL = "claude-sonnet-5";
+    assert.equal(resolveLlmProvider().model, "claude-sonnet-5");
+  });
 });
 
 describe("the fixture provider", () => {
@@ -112,6 +162,44 @@ describe("the fixture provider", () => {
     assert.ok(object.score >= 3, "declared constraints are respected, not just the types");
     assert.ok(["a", "b"].includes(object.mode));
     assert.ok(object.maybe !== undefined, "optional fields are filled, so they stay tested");
+  });
+
+  /**
+   * Upper bounds, not just lower ones. This was a real gap: `minimum` was honoured and
+   * `maximum` was not, so the fixture threw on any schema with a ceiling — which every
+   * "pick between 2 and 8 players" goof schema has. It surfaced from `llm-probe`, whose whole
+   * job is to run the same shapes a goof declares, and it is the kind of gap that would
+   * otherwise be found by a generated bundle at M6 failing against the *free* provider.
+   */
+  test("satisfies bounded numbers, arrays, and strings", async () => {
+    const provider = createFixtureProvider();
+    const schema = z.object({
+      players: z.number().int().min(2).max(8),
+      ratio: z.number().gt(0).lt(1),
+      exactlyTwo: z.array(z.string()).min(2).max(2),
+      short: z.string().max(4),
+      padded: z.string().min(40),
+    });
+
+    const { object } = await provider.generateObject({ prompt: "bounded", schema });
+
+    assert.equal(schema.safeParse(object).success, true);
+    assert.ok(Number.isInteger(object.players));
+    assert.equal(object.exactlyTwo.length, 2);
+  });
+
+  /**
+   * A bound the fixture cannot meet must throw here rather than return something the caller
+   * then rejects — the same contract the schema-satisfaction test asserts from the other side.
+   */
+  test("refuses loudly when a schema cannot be satisfied at all", async () => {
+    const provider = createFixtureProvider();
+    const impossible = z.object({ n: z.number().min(10).max(5) });
+
+    await assert.rejects(
+      () => provider.generateObject({ prompt: "impossible", schema: impossible }),
+      /could not build a value matching the requested schema/
+    );
   });
 
   test("reports itself as not real, so nothing can claim generation works", () => {

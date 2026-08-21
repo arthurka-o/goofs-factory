@@ -19,16 +19,18 @@ obvious from the code alone.
 | M3 Overlay host + panel + graphics library | **Done.** All three "done when" conditions verified against both goofs on real processes. |
 | TTS provider abstraction | **Done, and now verified against a real account** — Azure. A `fixture` provider returns checked-in real speech with no credentials, so the overlay's analyser is exercisable for free. |
 | M4 TTS + audio-reactive animation | **Done.** All three "done when" conditions met. Real speech (Azure) verified against a live account; one speaker animating and two speakers animating independently are both asserted by an automated browser harness; metering now records every TTS and LLM call per instance, and the panel shows the spend. |
-| LLM provider abstraction | **Done.** `@goofs/llm` is a registry shaped like `@goofs/tts`, resolved once at boot and passed down. A deterministic `fixture` provider answers with no credentials, which is what makes rehearsal and CI credential-free. |
+| LLM provider abstraction | **Done, and now verified against a real account** — DeepSeek. `@goofs/llm` is a registry shaped like `@goofs/tts`, resolved once at boot and passed down. A deterministic `fixture` provider answers with no credentials, which is what makes rehearsal and CI credential-free. Three vendors: DeepSeek has answered real `generateText` and `generateObject` calls through `llm-probe`; Anthropic and OpenAI still typecheck and resolve without ever having been called. |
 | M5 Dry-mode | **Done.** All of the "done when" verified against a real runtime process and asserted in `apps/runtime/test/rehearsal.test.ts`. A fabricated cast fills a goof's pool unprompted and drives the whole speech path with no real viewer and no API key. |
 | M6–M9 | Not started. |
 
 Git: branch **`m2-contract`**, 33 commits ahead of **`master`** (the default branch is `master`,
 not `main` — an earlier version of this line said otherwise) and not yet merged.
 
-Gate as of the last commit: **12 packages typechecking, 103 tests passing, web build clean, plus
+Gate as of the last commit: **12 packages typechecking, 132 tests passing, web build clean, plus
 2 browser tests.** Measured with `--force` rather than off a cached Turbo run — the counts are
-runtime 50, codegen 10, tts 19, platform-primitives 15, llm 9, 0 failing. The browser tests are a
+runtime 56, codegen 10, tts 19, platform-primitives 32, llm 15, 0 failing. (The previous figure
+here read 103, with runtime 50 and platform-primitives 15; it had gone stale against the tree
+some commits before DeepSeek landed, so re-measure rather than trusting this line.) The browser tests are a
 separate command (`pnpm test:browser`, ~20s) because they need Playwright's Chromium on the
 machine, which `pnpm test`'s "runs on a fresh checkout" promise cannot cover.
 
@@ -472,6 +474,44 @@ The barrel (`.`) pulls in hook-using components and will break a server componen
 `createDb()` runs the drizzle migrator by default. After editing `schema.ts`, run
 `pnpm --filter @goofs/db generate`; there is no separate setup step before `pnpm dev`.
 
+### DeepSeek uses its own SDK package even though it is an OpenAI-compatible API
+
+`createOpenAI({ baseURL: "https://api.deepseek.com" })` would have connected, and it is the
+obvious move. `@ai-sdk/deepseek` is used instead, because the value of a vendor package is not
+that it *connects* — it is that it knows where the compatibility stops:
+
+- **Structured output.** `@ai-sdk/openai` sends `response_format: json_schema` and constrains
+  decoding to the schema. DeepSeek does not honour that, so the DeepSeek package sends plain
+  `json_object` and injects the schema into the system prompt instead. Pointed at the OpenAI
+  client, `generateObject` would either be rejected or — worse — quietly ignored.
+- **Cache accounting.** DeepSeek reports `prompt_cache_hit_tokens`, which the OpenAI usage
+  mapping has no field for and drops. Since a usage row is a financial record that outlives the
+  code, silently discarding the field that distinguishes a cached prompt from a fresh one is the
+  kind of loss there is no going back and fixing.
+
+The consequence worth carrying: **`generateObject` is not equally enforced across vendors.**
+On Anthropic and OpenAI the schema constrains decoding, so a shape violation is nearly
+impossible. On DeepSeek the schema is a request in a prompt, so well-formed JSON of the wrong
+shape is a normal outcome and validation failure is a case callers must expect. Nothing is
+retried inside `packages/llm` — retry and repair are platform policy per that package's contract
+— but M6's repair loop should assume it will see this, and any goof reaching for
+`llm.generateObject` on DeepSeek is one bad parse from an error it would never see on Anthropic.
+
+The three parallel `Record<VendorName, …>` maps in `vendor.ts` collapsed into one `VENDORS`
+table with this change. Three maps keyed by the same union is a shape that drifts the moment a
+fourth vendor lands and only two of them get edited.
+
+### `LLM_MODEL` is vendor-blind, deliberately, and that is a trap worth knowing
+
+One deployment generates with one provider, so there is no `ANTHROPIC_MODEL`/`DEEPSEEK_MODEL`
+split — `LLM_MODEL` overrides the default for whichever provider resolves, and it is not checked
+against that vendor's catalogue. Switching `LLM_PROVIDER` therefore means clearing or changing
+`LLM_MODEL` in the same edit, or the old vendor's model id is sent verbatim to the new one and
+rejected at the first call. That failure is loud and names the model, which is why it is left as
+a documented trap rather than fixed with config nobody needs: a per-vendor override would be
+solving a case that does not exist yet. `packages/llm/test/providers.test.ts` asserts the
+behaviour so the day it changes, it changes on purpose.
+
 ## Two constraints inherited from the first build
 
 Both were re-verified against the current tree. They look like things a tidy-minded person would
@@ -634,6 +674,27 @@ Actually executed and observed, not merely typechecked:
 - **The LLM fallback chain, observed at boot:** with no `ANTHROPIC_API_KEY`, the runtime logs
   `anthropic is not configured — falling back to fixture` and reports `real: false` on the
   snapshot, which is what the panel renders rather than implying a model answered.
+- **A real LLM vendor answering, through `llm-probe`** — DeepSeek, `real=true`, both call shapes
+  in one run. `generateText` returned in 1.6s for 24 in / 29 out; `generateObject` returned in
+  2.7s for 195 in / 139 out and satisfied a schema carrying a bounded integer, an enum, a
+  `min(2)` array and a nested object. Two findings came out of it that reading the SDK source
+  had only predicted:
+
+  **The vendor resolved the model alias, and the usage row caught it.** We asked for
+  `deepseek-chat` and were billed as `deepseek-v4-flash`. `usageOf` records
+  `result.response.modelId` rather than the requested id for exactly this reason, and this is
+  the first time that distinction has been anything but theoretical. Note the visible seam:
+  `LlmProvider.model` — which the panel shows — says `deepseek-chat`, while the usage rows say
+  `deepseek-v4-flash`. That is correct, since the two answer different questions ("what did you
+  ask for" vs "what is billable"), but a panel that shows one and a bill computed from the other
+  will look inconsistent to a streamer, and pricing is the layer that has to reconcile them.
+
+  **The compatibility-mode warning fires, confirming the structured-output gap is real** and not
+  an inference from reading the provider source: `AI SDK Warning (deepseek.chat /
+  deepseek-chat): The feature "responseFormat JSON schema" is used in a compatibility mode. JSON
+  response schema is injected into the system message.` It fires per call, so an M6 repair loop
+  will emit it repeatedly; it is left on because the thing it warns about is a real difference in
+  guarantee, not noise.
 - Both goofs running concurrently on one platform; stopping one leaves the other untouched.
 - Two instances of one definition with fully independent state.
 - **A genuinely killed process** restarted and resumed only what was running, board still marked.
@@ -783,6 +844,12 @@ source. It stops one step short of `@goofs/tts`: a single provider rather than a
 because a *voice alias binds to a vendor* and nothing binds an LLM call to one yet. When
 something does, it becomes `resolveLlmRegistry` and looks identical.
 
+Three vendors now, not two: DeepSeek was added as the first test of whether "adding a provider
+is a small file" was true, and it was — one entry in a table, one factory, five tests, no change
+above `packages/llm` and none at the goof boundary. It also produced the first case where the
+providers are *not* interchangeable to a caller: see the DeepSeek entry under decisions for why
+`generateObject`'s schema is enforced on two of them and merely requested on the third.
+
 **Stats and polls were deliberately not faked.** The obvious move during M5 was "do for stats
 what we did for chat", and it was declined: stats has no real provider either, so the fake would
 have been the only implementation of an interface designed against nothing — which is exactly
@@ -885,6 +952,21 @@ same primitive with the comparison flipped is two entirely different bits.
   directory passes 500MB. That ceiling bounds the damage; it does not close the hole. Anyone who
   can reach the box can still fill 500MB, and the real fix is the auth layer above, not a tighter
   cap here.
+- **Two of the three LLM vendors have still never answered a real call.** DeepSeek has, and the
+  path it exercised is shared — resolution, both call shapes, usage mapping, metering — so what
+  is left unproven for Anthropic and OpenAI is narrower than it was: their own auth, their own
+  model ids, and their own structured-output behaviour, which is precisely the axis the three
+  differ on. `pnpm --filter @goofs/runtime llm-probe` closes each one the same way it closed
+  DeepSeek.
+- **The fixture's schema coverage is bounded and now known to be so.** It honours `minimum`,
+  `maximum`, exclusive bounds on both integers and floats, `minItems`/`maxItems`, and
+  `minLength`/`maxLength`. It does *not* honour string formats — `z.string().email()` or
+  `.uuid()` gets a chat line and throws on `safeParse`. Left unbuilt because no caller declares
+  one, but it is the next hole of the same kind. Worth knowing that `maximum` was silently
+  unhandled until `llm-probe` asked for the shape a real goof would declare (`min(2).max(8)`),
+  which is an argument for the probe existing rather than a footnote: a fixture that fails on
+  ordinary schemas fails in CI, on the free path, at M6, for reasons that look like the model's
+  fault.
 - **`llm.generateObject` has no caller in a shipped bundle.** Neither contract goof uses a model
   at all — spotlight is static by design and bingo declares `[]` — so the primitive is exercised
   only by tests. They do drive it through the real context against the real fixture provider,
@@ -900,10 +982,17 @@ same primitive with the comparison flipped is two entirely different bits.
 
 ## Suggested next steps
 
-1. **Real Twitch credentials**, then exercise `TwitchChatSource` — still the least-trustworthy
+1. **An LLM key in `.env`, then `pnpm --filter @goofs/runtime llm-probe`.** M6 is the next
+   milestone and it rests entirely on a vendor path no call has ever gone down. One probe run
+   settles whether the key authenticates, whether the model id is right for the vendor, and —
+   the part that is not obvious — whether `generateObject` comes back in the requested shape,
+   which is the half M6's validation and every model-driven goof depend on and the half that
+   differs most between vendors. Cheap, and the alternative is finding out inside a repair loop.
+   Clear `LLM_MODEL` when changing `LLM_PROVIDER`; it is vendor-blind on purpose.
+2. **Real Twitch credentials**, then exercise `TwitchChatSource` — still the least-trustworthy
    file in the repo, and the one gap that cannot be closed by writing code.
-2. `docker compose build` once, before assuming the deploy path works.
-3. **The last [contract dry-run](Contract%20Dry-Run.md) gap.** Three of its four are done —
+3. `docker compose build` once, before assuming the deploy path works.
+4. **The last [contract dry-run](Contract%20Dry-Run.md) gap.** Three of its four are done —
    speech has a completion signal, `stats` is reserved, structured LLM output is a descriptor.
    What remains is determinism: `goof.random()` and `goof.now()` on the context with the
    globals banned in `rules.ts`. Two methods and two lint rules, in exchange for rehearsals

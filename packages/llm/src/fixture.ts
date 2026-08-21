@@ -116,7 +116,13 @@ interface JsonSchema {
   oneOf?: JsonSchema[];
   allOf?: JsonSchema[];
   minimum?: number;
+  maximum?: number;
+  exclusiveMinimum?: number;
+  exclusiveMaximum?: number;
   minItems?: number;
+  maxItems?: number;
+  minLength?: number;
+  maxLength?: number;
 }
 
 /**
@@ -143,11 +149,43 @@ function fill(schema: JsonSchema, seed: number, depth: number): unknown {
   const type = Array.isArray(schema.type) ? schema.type[0] : schema.type;
 
   switch (type) {
-    case "string":
-      return pick(LINES, seed);
+    case "string": {
+      const line = pick(LINES, seed);
+      const capped = schema.maxLength === undefined ? line : line.slice(0, schema.maxLength);
+      // Padded rather than picked-again: no bank of canned lines can be guaranteed to contain
+      // one of a given length, and a fixture that sometimes satisfies a schema is worse than
+      // one that always does.
+      return capped.length < (schema.minLength ?? 0)
+        ? capped.padEnd(schema.minLength!, "…")
+        : capped;
+    }
     case "number":
-    case "integer":
-      return Math.max(schema.minimum ?? 0, seed % 100);
+    case "integer": {
+      const integral = type === "integer";
+      const rawMin = schema.minimum ?? schema.exclusiveMinimum;
+      const rawMax = schema.maximum ?? schema.exclusiveMaximum;
+      const minOpen = schema.minimum === undefined && schema.exclusiveMinimum !== undefined;
+      const maxOpen = schema.maximum === undefined && schema.exclusiveMaximum !== undefined;
+
+      // A fraction strictly inside the range clears both ends whether or not they are open,
+      // and it is the one case stepping by whole numbers cannot serve: `gt(0)` with `lt(1)`
+      // leaves no integer between the bounds at all.
+      if (!integral && rawMin !== undefined && rawMax !== undefined) {
+        return rawMin + (rawMax - rawMin) * (((seed % 100) + 1) / 101);
+      }
+
+      let lower = rawMin === undefined ? 0 : minOpen ? rawMin + 1 : rawMin;
+      let upper = rawMax === undefined ? undefined : maxOpen ? rawMax - 1 : rawMax;
+      if (integral) {
+        lower = Math.ceil(lower);
+        if (upper !== undefined) upper = Math.floor(upper);
+      }
+      // Spread across the whole permitted range rather than always returning the lower bound,
+      // so a caller that only ever sees the minimum does not mistake it for a real value. An
+      // upper below the lower is an unsatisfiable schema; `safeParse` above is what says so.
+      const spread = upper === undefined ? 100 : Math.floor(upper - lower) + 1;
+      return spread <= 0 ? lower : lower + (seed % spread);
+    }
     case "boolean":
       return seed % 2 === 0;
     case "null":
@@ -155,7 +193,13 @@ function fill(schema: JsonSchema, seed: number, depth: number): unknown {
     case "array": {
       // Depth-capped, because a self-referential schema would otherwise recurse forever and
       // a stack overflow inside a test fixture is a miserable thing to debug.
-      const count = depth > 4 ? 0 : Math.max(schema.minItems ?? 0, 2);
+      // Two items by default — one would leave "handles more than a single element" untested —
+      // but never more than the schema allows. The depth cap wins over `minItems`, because a
+      // self-referential schema with a non-zero minimum cannot be built at any depth, and
+      // failing `safeParse` beats recursing until the stack goes.
+      const minItems = schema.minItems ?? 0;
+      const wanted = Math.max(minItems, 2);
+      const count = depth > 4 ? 0 : Math.min(wanted, schema.maxItems ?? wanted);
       const items = schema.items ?? { type: "string" };
       return Array.from({ length: count }, (_, i) => fill(items, seed + i, depth + 1));
     }
