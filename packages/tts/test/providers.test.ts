@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { afterEach, describe, test } from "node:test";
+import { after, afterEach, describe, test } from "node:test";
 import {
   createAzureProvider,
   createElevenLabsProvider,
@@ -22,6 +22,27 @@ const TTS_ENV = [
 ];
 
 const realFetch = globalThis.fetch;
+
+/**
+ * Saved and restored rather than deleted, and cleared once before anything runs.
+ *
+ * Deleting alone would leave every test after the first reading an env this file emptied,
+ * which happens to be what these tests want — but only by accident of the first test setting
+ * what it reads. A test added at the top that reads ambient env would then pass or fail on
+ * whether the developer running it has a real `ELEVENLABS_API_KEY` in their `.env`.
+ */
+const saved = new Map<string, string | undefined>();
+for (const key of TTS_ENV) {
+  saved.set(key, process.env[key]);
+  delete process.env[key];
+}
+
+after(() => {
+  for (const [key, value] of saved) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+});
 
 afterEach(() => {
   for (const key of TTS_ENV) delete process.env[key];

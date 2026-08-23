@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import type { SynthesisRequest, SynthesisResult, TtsProvider, TtsRegistry } from "@goofs/tts";
-import { SpeechDirector, type Speech } from "@goofs/platform-primitives";
+import { SpeechDirector, type Speech } from "../src/tts";
 
 const provider: TtsProvider = {
   name: "test",
@@ -50,6 +50,10 @@ async function tick(): Promise<void> {
  * The sequencing contract, which the pre-M6 dry-run found missing: a goof walking a cast
  * through a script needs the next line to start when the last one ends, and only the overlay
  * knows when that is.
+ *
+ * Split from `tts.test.ts`, which covers the same director's queue and drop policy. The two
+ * read the same object through different questions — "who is holding a channel" there, "who
+ * is still waiting on a promise" here — and the fixtures they need barely overlap.
  *
  * Every test here is about a *completion* signal rather than a success one. A script walker
  * that hangs is worse than one that speaks over itself, so the promise has to settle on the

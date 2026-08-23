@@ -1,9 +1,6 @@
 import assert from "node:assert/strict";
-import { readdir, readFile } from "node:fs/promises";
-import { join } from "node:path";
 import { describe, test } from "node:test";
-import type { GoofBundleFiles } from "@goofs/goof-sdk";
-import { GOOFS_DIR } from "./harness";
+import { readBundle } from "./harness";
 import { runBundleTests } from "../src/goof/testRunner";
 
 /**
@@ -17,15 +14,6 @@ import { runBundleTests } from "../src/goof/testRunner";
  * The last test here is the one that matters most. A runner that reported every bundle as
  * passing would look exactly like a working one from the other two.
  */
-
-async function readBundle(slug: string): Promise<GoofBundleFiles> {
-  const dir = join(GOOFS_DIR, slug);
-  const files: GoofBundleFiles = {};
-  for (const entry of await readdir(dir, { withFileTypes: true })) {
-    if (entry.isFile()) files[entry.name] = await readFile(join(dir, entry.name), "utf8");
-  }
-  return files;
-}
 
 describe("a bundle's own tests", () => {
   for (const slug of ["spotlight", "bingo"]) {

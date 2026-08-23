@@ -1,6 +1,8 @@
+import { readdir, readFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createDb, type Db } from "@goofs/db";
+import type { GoofBundleFiles } from "@goofs/goof-sdk";
 import type { SynthesisRequest, TtsProvider, TtsRegistry } from "@goofs/tts";
 import type { RuntimeEvent } from "@goofs/types";
 import { ChatSourceRouter } from "../src/chatSource/router";
@@ -12,6 +14,26 @@ import { seedContractGoofs, type SeededGoof } from "../src/goof/seed";
 const TEST_DIR = dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = resolve(TEST_DIR, "..", "..", "..");
 export const GOOFS_DIR = join(REPO_ROOT, "goofs");
+
+/**
+ * A checked-in bundle, exactly as the loader would receive it.
+ *
+ * Every file in the directory, not only the ones a test happens to care about — the loader's
+ * job is to compile whatever a bundle contains, and a reader that filtered by extension would
+ * quietly stop handing it the cases it exists to handle.
+ *
+ * `@goofs/contract-goofs` is a devDependency of this app for the build graph rather than the
+ * import graph: nothing here imports it, but turbo hashes a package's dependencies, and
+ * without that edge a changed goof leaves these tests cached and green.
+ */
+export async function readBundle(slug: string): Promise<GoofBundleFiles> {
+  const dir = join(GOOFS_DIR, slug);
+  const files: GoofBundleFiles = {};
+  for (const entry of await readdir(dir, { withFileTypes: true })) {
+    if (entry.isFile()) files[entry.name] = await readFile(join(dir, entry.name), "utf8");
+  }
+  return files;
+}
 
 /** A synthesis request plus the vendor it was routed to, which is what voice binding decides. */
 export interface SpokenRequest extends SynthesisRequest {

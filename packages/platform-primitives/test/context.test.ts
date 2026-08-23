@@ -144,36 +144,14 @@ test("each undeclared capability warns on its own", async () => {
  * should log, not break.
  */
 test("warning does not withhold the capability", async () => {
-  const goof = build([]);
   const spoken: string[] = [];
+  const goof = build([], { onSpeech: (speech) => spoken.push(speech.text) });
 
-  const handle = createGoofContext<Record<string, unknown>>({
-    chat,
-    capabilities: [],
-    initialState: {},
-    controlValues: {},
-    restoredPool: {},
-    ttsRegistry,
-    voiceBindings: () => ({}),
-    storeAudio: async () => "test://audio",
-    estimateSpeechDurationMs: () => 0,
-    llm: stubLlm(async () => ({
-      text: "",
-      usage: { provider: "anthropic", model: "test-model", inputTokens: 0, outputTokens: 0 },
-    })),
-    onStateChange: () => {},
-    onControlsChange: () => {},
-    onControlValuesChange: () => {},
-    onPoolChange: () => {},
-    onSpeech: (speech) => spoken.push(speech.text),
-    onLog: () => {},
-  });
-
-  await handle.context.tts.speak("this still gets spoken");
+  await goof.context.tts.speak("this still gets spoken");
   await new Promise((r) => setTimeout(r, 50));
 
-  assert.deepEqual(spoken, ["this still gets spoken"]);
-  handle.dispose();
+  assert.equal(goof.undeclared().length, 1, "it did warn");
+  assert.deepEqual(spoken, ["this still gets spoken"], "and it spoke anyway");
   goof.dispose();
 });
 
@@ -200,64 +178,39 @@ test("an absent declaration warns about nothing", async () => {
  */
 test("a goof can write a valued control's value, and it persists like a press", () => {
   const changes: Record<string, unknown>[] = [];
-  const handle = createGoofContext<Record<string, unknown>>({
-    chat,
-    initialState: {},
-    controlValues: {},
-    restoredPool: {},
-    ttsRegistry,
+  const goof = build(undefined, {
     llm: createFixtureProvider(),
-    voiceBindings: () => ({}),
-    onStateChange: () => {},
-    onControlsChange: () => {},
     onControlValuesChange: (values) => changes.push(values),
-    onPoolChange: () => {},
-    onSpeech: () => {},
-    onLog: () => {},
   });
 
-  handle.context.controls.declare([{ id: "notes", kind: "text", label: "Notes" }]);
-  handle.context.controls.set("notes", "written by the goof");
+  goof.context.controls.declare([{ id: "notes", kind: "text", label: "Notes" }]);
+  goof.context.controls.set("notes", "written by the goof");
 
-  assert.equal(handle.context.controls.value("notes"), "written by the goof");
+  assert.equal(goof.context.controls.value("notes"), "written by the goof");
   assert.deepEqual(changes.at(-1), { notes: "written by the goof" });
-  assert.deepEqual(handle.currentControlValues(), { notes: "written by the goof" });
+  assert.deepEqual(goof.currentControlValues(), { notes: "written by the goof" });
 
-  handle.dispose();
+  goof.dispose();
 });
 
 test("setting a control does not invoke its handler", () => {
-  const handle = createGoofContext<Record<string, unknown>>({
-    chat,
-    initialState: {},
-    controlValues: {},
-    restoredPool: {},
-    ttsRegistry,
-    llm: createFixtureProvider(),
-    voiceBindings: () => ({}),
-    onStateChange: () => {},
-    onControlsChange: () => {},
-    onControlValuesChange: () => {},
-    onPoolChange: () => {},
-    onSpeech: () => {},
-    onLog: () => {},
-  });
+  const goof = build(undefined, { llm: createFixtureProvider() });
 
   // A handler that normalizes its own control is the ordinary shape — bingo's textarea does
   // exactly this — so dispatching on `set` would recurse forever.
   let calls = 0;
-  handle.context.controls.declare([{ id: "notes", kind: "text", label: "Notes" }]);
-  handle.context.controls.on("notes", () => {
+  goof.context.controls.declare([{ id: "notes", kind: "text", label: "Notes" }]);
+  goof.context.controls.on("notes", () => {
     calls++;
-    handle.context.controls.set("notes", "normalized");
+    goof.context.controls.set("notes", "normalized");
   });
 
-  handle.dispatchControl("notes", "raw");
+  goof.dispatchControl("notes", "raw");
 
   assert.equal(calls, 1);
-  assert.equal(handle.context.controls.value("notes"), "normalized");
+  assert.equal(goof.context.controls.value("notes"), "normalized");
 
-  handle.dispose();
+  goof.dispose();
 });
 
 /* --------------------------------------------------------------------------------------- */
