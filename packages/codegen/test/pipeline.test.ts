@@ -1,7 +1,4 @@
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { describe, test } from "node:test";
 import type {
   GenerateObjectOptions,
@@ -9,9 +6,11 @@ import type {
   LlmObjectCompletion,
   LlmProvider,
 } from "@goofs/llm";
-import type { GoofBundleFiles } from "@goofs/goof-sdk";
+import { BUNDLE_TEST, type GoofBundleFiles } from "@goofs/goof-sdk";
 import { generateGoof } from "../src/pipeline";
 import { buildSystemPrompt, type WorkedExample } from "../src/prompt";
+import type { ValidationProblem } from "../src/validate";
+import { readBundle } from "./bundles";
 
 /**
  * The loop, against a provider that answers from a script.
@@ -23,24 +22,21 @@ import { buildSystemPrompt, type WorkedExample } from "../src/prompt";
  * runs on a fresh checkout with no credentials.
  */
 
-const GOOFS_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "goofs");
-
-function readBundle(slug: string): GoofBundleFiles {
-  const dir = join(GOOFS_DIR, slug);
-  const files: GoofBundleFiles = {};
-  for (const name of readdirSync(dir)) {
-    if (/\.(ts|tsx)$/.test(name)) files[name] = readFileSync(join(dir, name), "utf8");
-  }
-  return files;
-}
-
 const spotlight = readBundle("spotlight");
 const example: WorkedExample = {
   description: "A randomly chosen viewer gets their name on stream and their messages spoken.",
   files: spotlight,
 };
 
-/** The answer shape `generateBundle` asks for, built from a bundle on disk. */
+/**
+ * The answer shape `generateBundle` asks for, built from a bundle on disk.
+ *
+ * Every optional file of the bundle is carried through, which is load-bearing rather than
+ * tidy: a field missing here mirrors a field missing from the schema, and a field missing
+ * from the schema is a file the model cannot return however loudly the prompt asks for it.
+ * That is exactly how `logic.test.ts` was asked for, wired into the pipeline, and silently
+ * never produced.
+ */
 function answerFor(files: GoofBundleFiles) {
   return {
     name: "Viewer Spotlight",
@@ -50,6 +46,7 @@ function answerFor(files: GoofBundleFiles) {
     logic: files["logic.ts"],
     capabilities: files["capabilities.ts"],
     view: files["view.tsx"] ?? "",
+    tests: files[BUNDLE_TEST] ?? "",
   };
 }
 
@@ -94,12 +91,17 @@ function scriptedProvider(answers: object[]): Scripted {
   return { provider, prompts, systems };
 }
 
-const run = (scripted: Scripted, maxAttempts = 4) =>
+const run = (
+  scripted: Scripted,
+  maxAttempts = 4,
+  runTests?: (files: GoofBundleFiles) => Promise<ValidationProblem[]>
+) =>
   generateGoof({
     provider: scripted.provider,
     example,
     description: "A randomly chosen viewer gets the mic.",
     maxAttempts,
+    runTests,
   });
 
 describe("the repair loop", () => {
@@ -173,6 +175,93 @@ describe("the repair loop", () => {
   });
 });
 
+/**
+ * The dynamic half of the gate.
+ *
+ * `runTests` is injected rather than imported — running a bundle means compiling it, and this
+ * package executes nothing it generates — so a stub is the whole surface, and these are the
+ * only tests that can say whether the pipeline actually consults it. Without them the branch
+ * shipped unexercised, which is how a `tests` field absent from the answer schema went
+ * unnoticed: every bundle reaching the runner had no tests, and a bundle with no tests is
+ * reported clean.
+ */
+describe("a bundle's own tests are part of converging", () => {
+  const failure: ValidationProblem[] = [
+    { file: BUNDLE_TEST, line: 1, message: "the board cannot be marked" },
+  ];
+
+  test("a bundle the model returns carries its test file", async () => {
+    const scripted = scriptedProvider([working]);
+    const result = await run(scripted);
+
+    assert.equal(
+      result.files[BUNDLE_TEST],
+      spotlight[BUNDLE_TEST].trim(),
+      "the answer schema must have a channel for the file the prompt asks for"
+    );
+  });
+
+  test("a bundle that typechecks but misbehaves is sent back for repair", async () => {
+    const scripted = scriptedProvider([working, working]);
+    let call = 0;
+    const result = await run(scripted, 4, async () => (++call === 1 ? failure : []));
+
+    assert.equal(result.ok, true);
+    assert.equal(result.attempts.length, 2, "the first bundle was valid and still not accepted");
+    assert.deepEqual(result.attempts[0].problems, failure);
+    assert.deepEqual(result.problems, []);
+  });
+
+  test("what the tests reported is what the repair round is shown", async () => {
+    const scripted = scriptedProvider([working, working]);
+    let call = 0;
+    await run(scripted, 4, async () => (++call === 1 ? failure : []));
+
+    assert.match(scripted.prompts[1], /the board cannot be marked/);
+  });
+
+  /**
+   * Reporting "your tests did not run" next to the type error that stopped them is noise in
+   * front of the thing to fix — and compiling a bundle that does not typecheck is not a thing
+   * the runner can do anyway.
+   */
+  test("tests do not run while the static checks are still failing", async () => {
+    const scripted = scriptedProvider([broken, working]);
+    const seen: GoofBundleFiles[] = [];
+    const result = await run(scripted, 4, async (files) => {
+      seen.push(files);
+      return [];
+    });
+
+    assert.equal(result.ok, true);
+    assert.equal(result.attempts.length, 2);
+    assert.equal(seen.length, 1, "only the round that typechecked was run");
+  });
+
+  /** A goof that never passes its own tests is a failed run, not an accepted one. */
+  test("tests that never pass stop at the cap like any other failure", async () => {
+    const scripted = scriptedProvider([working]);
+    const result = await run(scripted, 3, async () => failure);
+
+    assert.equal(result.ok, false);
+    assert.equal(result.attempts.length, 3, "a failing test costs a round, same as a type error");
+    assert.equal(result.usage.calls, 3);
+    assert.deepEqual(result.problems, failure);
+  });
+
+  /**
+   * The honest default, and the reason it is worth asserting: a caller with no way to run a
+   * bundle gets the static checks alone rather than a silent claim that the goof works.
+   */
+  test("a caller that cannot run bundles still gets the static checks", async () => {
+    const scripted = scriptedProvider([broken, working]);
+    const result = await run(scripted);
+
+    assert.equal(result.ok, true);
+    assert.equal(result.attempts.length, 2);
+  });
+});
+
 describe("the prompt", () => {
   const system = buildSystemPrompt(example);
 
@@ -192,6 +281,18 @@ describe("the prompt", () => {
   test("shows one bundle that works, with the words that would have asked for it", () => {
     assert.match(system, /A randomly chosen viewer gets their name on stream/);
     assert.ok(system.includes(spotlight["logic.ts"].trim()));
+  });
+
+  /**
+   * Asking for a file is only half of it — the other half is the answer schema having
+   * somewhere to put it, which `answerFor` above holds to the same shape.
+   */
+  test("asks for the tests it shows an example of", () => {
+    assert.match(system, new RegExp(`\\| \`${BUNDLE_TEST.replace(".", "\\.")}\``));
+    assert.ok(
+      system.includes(spotlight[BUNDLE_TEST].trim()),
+      "the worked example's own test file is the model's only sample of the shape"
+    );
   });
 
   test("is byte-identical for the same inputs", () => {
