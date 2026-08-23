@@ -7,7 +7,7 @@ Last verified: 2026-08-23 on `master`, which is the working branch — all work 
 
 ## Gate
 
-`pnpm typecheck` — 12 tasks, clean. `pnpm test` — **162 passing, 0 failing** (runtime 56,
+`pnpm typecheck` — 12 tasks, clean. `pnpm test` — **166 passing, 0 failing** (runtime 60,
 codegen 39, platform-primitives 33, tts 19, llm 15). `pnpm test:browser` — 3 passing, separate
 because it needs Playwright's Chromium on the machine, which `pnpm test`'s "runs on a fresh
 checkout" promise cannot cover.
@@ -43,9 +43,34 @@ That is the argument for generated tests being next rather than another prompt r
 observed failure is whack-a-mole against a surface with no edge, and each patch is a rule written
 from one sample.
 
-**Not met:** spotlight is untried and is the worked example, so regenerating it proves little, and
-**nothing generated has ever been run** — not started, not rehearsed, not one assertion about
-whether it marks a square. No storage, no attribution, no triage, no screens.
+A bundle may now carry `logic.test.ts`, and the pipeline runs it before accepting a round —
+see "Generated tests" below. That closes the hole this section describes; it has not yet been
+pointed at a real generation.
+
+**Not met:** spotlight is untried and is the worked example, so regenerating it proves little.
+No storage, no attribution, no triage, no screens.
+
+## Generated tests
+
+A bundle's optional `logic.test.ts` default-exports `GoofTestCase[]` and drives the goof from
+outside — press a control, post a message, read published state. Both hand-written goofs carry
+one, and `apps/runtime/test/bundleTests.test.ts` runs them, including against a deliberately
+broken bingo to prove the runner reports failures rather than passing everything.
+
+The driver is `runGoofTests` in `@goofs/platform-primitives`; it builds the *real* context, with
+chat, TTS and the LLM stubbed at the far end, so nothing a test does reaches a vendor or costs
+money. `generateGoof` takes the runner as an injected `runTests`, because `@goofs/codegen`
+executes nothing it generates — `apps/runtime` owns the compile step and hands the capability in.
+
+Three limits, all deliberate:
+
+- **No timeout, no sandbox.** Generated code runs in the pipeline's own process. The lint bans
+  are what make that defensible; they do not stop `while (true)`, which hangs the run. Fine while
+  generation is a CLI a person watches, and the first thing to change when it is not.
+- **`test.advance()` moves `goof.now()` only** — a `setTimeout` the goof set does not fire early.
+  A goof whose behaviour is on a real timer cannot be tested on that axis yet.
+- **Nothing requires a bundle to have tests.** A model that writes none is not failed for it, so
+  "validated" still means "well-formed, plus whatever it chose to assert".
 
 ## Deployment: none, and what that buys
 
@@ -83,7 +108,8 @@ production. Until then assume all of the above holds; after, assume none of it d
   yet), making it the largest unmetered spender in the system.
 - **A failed generation is not metered.** It cost tokens; `LlmProvider` reports usage only on
   success. Pre-existing, and slightly likelier now that `generateObject` retries once.
-- **Validation says a bundle is well-formed, never that it is right.**
+- **Validation says a bundle is well-formed, never that it is right** — beyond whatever its own
+  `logic.test.ts` asserts, which nothing requires it to have.
 - **`llm.generateObject` has no caller in a shipped bundle** — exercised only by tests.
 - **Two of three LLM vendors have never answered a real call.** DeepSeek has. Anthropic and OpenAI
   are unproven on exactly the axis the three differ on: structured output.
@@ -97,10 +123,10 @@ production. Until then assume all of the above holds; after, assume none of it d
 
 ## Next, in dependency order
 
-1. **Generated tests, and a runner.** The class of defect M6 actually produces is invisible to
-   every check that exists. `logic.test.ts` as an optional bundle file is what catches it. Its
-   prerequisite is done: `goof.random()` / `goof.now()` exist and `rules.ts` now rejects the
-   ambient ones, so a generated test cannot be flaky inside the capped repair loop.
+1. **Point it at a real generation.** The mechanism is built and proven against hand-written
+   bundles; what it has never done is catch a model's mistake. One `generate-goof` run against
+   bingo's seed description says whether generated tests assert anything worth having — and that
+   run costs money, so it is a decision rather than a step.
 2. **Pre-install usage attribution.** `goofInstanceId` nullable, rows gain a definition and keep
    the streamer, usage reported on the error path. Until this lands the repair loop spends
    unbilled.

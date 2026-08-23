@@ -66,6 +66,20 @@ export interface PipelineOptions {
   maxAttempts?: number;
   /** Called as each round finishes, so a caller can report progress as it happens. */
   onAttempt?: (attempt: GenerationAttempt) => void;
+  /**
+   * Runs the bundle's own `logic.test.ts` and reports what failed, as problems the repair
+   * round can act on.
+   *
+   * **Passed in rather than imported**, because running a bundle means compiling it and
+   * importing the result, and this package deliberately executes nothing it generates —
+   * everything else here is a static read. The runtime already owns that machinery in its
+   * loader; handing it over as a function keeps the one place that esbuilds generated code
+   * as the one place that esbuilds generated code.
+   *
+   * Optional, and a caller that omits it gets the static checks alone. That is the honest
+   * default: without this, "validated" means well-formed, never right.
+   */
+  runTests?: (files: GoofBundleFiles) => Promise<ValidationProblem[]>;
 }
 
 export const DEFAULT_MAX_ATTEMPTS = 4;
@@ -83,6 +97,14 @@ export async function generateGoof(options: PipelineOptions): Promise<Generation
         : await repairBundle({ ...options, files: latest.files, problems });
 
     problems = validateBundle(latest.files).problems;
+
+    // Only once the static checks pass: a bundle that does not typecheck cannot be compiled,
+    // and reporting "your tests did not run" alongside the type error that stopped them is
+    // noise in front of the thing to fix.
+    if (problems.length === 0 && options.runTests) {
+      problems = await options.runTests(latest.files);
+    }
+
     const attempt: GenerationAttempt = {
       round,
       files: latest.files,

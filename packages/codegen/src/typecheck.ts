@@ -2,7 +2,7 @@ import { createRequire } from "node:module";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
-import { BUNDLE_VIEW, type GoofBundleFiles } from "@goofs/goof-sdk";
+import { BUNDLE_TEST, BUNDLE_VIEW, type GoofBundleFiles } from "@goofs/goof-sdk";
 
 /**
  * `tsc --noEmit` over a generated bundle, without the bundle ever touching a disk.
@@ -49,7 +49,15 @@ const VIRTUAL_DIR = join(dirname(fileURLToPath(import.meta.url)), "__bundle__");
  * Cross-file coherence, in other words, is not a separate pass here. It is what happens when
  * the four files are checked as the one module the platform actually assembles.
  */
-function contractSource(hasView: boolean): string {
+function contractSource(hasView: boolean, hasTests: boolean): string {
+  const tests = `
+import cases from "./logic.test";
+
+/* Tests drive this goof's own state, or they are testing something else. */
+const _tests: GoofTestCase<typeof initialState>[] = cases;
+void _tests;
+`;
+
   const view = `
 import type { ComponentType } from "react";
 import View from "./view";
@@ -64,6 +72,7 @@ import type {
   ControlDescriptor,
   GoofCapabilityManifest,
   GoofStart,
+  GoofTestCase,
   GoofViewProps,
 } from "@goofs/goof-sdk";
 import start from "./logic";
@@ -78,15 +87,21 @@ const _capabilities: GoofCapabilityManifest = capabilities;
 void _start;
 void _controls;
 void _capabilities;
-${hasView ? view : ""}`.trimStart();
+${hasView ? view : ""}${hasTests ? tests : ""}`.trimStart();
 }
 
 /** The synthesized module's name, as it appears in a problem the model is asked to fix. */
 export const CONTRACT_FILE = "__platform-contract.ts";
 
-/** The text of that module, so a repair prompt can show what the bundle failed against. */
-export function contractModuleSource(hasView = true): string {
-  return contractSource(hasView);
+/**
+ * The text of that module, so a repair prompt can show what the bundle failed against.
+ *
+ * Defaults to the fullest form — view and tests both present — because the prompt shows this
+ * before the model has decided whether to write either, and the optional halves are exactly
+ * the ones it needs to see the shape of.
+ */
+export function contractModuleSource(hasView = true, hasTests = true): string {
+  return contractSource(hasView, hasTests);
 }
 
 export interface TypeProblem {
@@ -122,11 +137,12 @@ const OPTIONS: ts.CompilerOptions = {
  */
 export function typecheckBundle(files: GoofBundleFiles): TypeProblem[] {
   const hasView = typeof files[BUNDLE_VIEW] === "string";
+  const hasTests = typeof files[BUNDLE_TEST] === "string";
   const virtual = new Map<string, string>();
   for (const [path, contents] of Object.entries(files)) {
     virtual.set(join(VIRTUAL_DIR, path), contents);
   }
-  virtual.set(join(VIRTUAL_DIR, CONTRACT_FILE), contractSource(hasView));
+  virtual.set(join(VIRTUAL_DIR, CONTRACT_FILE), contractSource(hasView, hasTests));
 
   const host = ts.createCompilerHost(OPTIONS, true);
   const readRealFile = host.readFile.bind(host);

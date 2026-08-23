@@ -1,0 +1,310 @@
+import { createFixtureProvider, type LlmProvider } from "@goofs/llm";
+import type {
+  ChatMessage,
+  ChatSource,
+  ControlValue,
+  GoofStart,
+  GoofTest,
+  GoofTestCase,
+  Unsubscribe,
+} from "@goofs/goof-sdk";
+import type { TtsProvider, TtsRegistry } from "@goofs/tts";
+import { createGoofContext } from "./context";
+
+/**
+ * Runs a bundle's `logic.test.ts` against the goof it belongs to.
+ *
+ * The goof under test runs on the **real** `createGoofContext` — the same object construction
+ * the runtime performs, with the same registries and the same capability warnings. Only the
+ * far ends are stand-ins: chat is a list this file appends to, TTS records instead of
+ * synthesizing, and the model answers from the fixture. A harness that reimplemented the
+ * context would be testing itself.
+ *
+ * Nothing here reaches a vendor, so a generated test costs nothing to run and can run in the
+ * repair loop as often as the cap allows.
+ */
+
+/** The clock every test starts at: 2030-01-01T00:00:00Z, chosen only for being unmistakable. */
+export const TEST_EPOCH = 1_893_456_000_000;
+
+export interface GoofTestResult {
+  name: string;
+  passed: boolean;
+  /** Present when it failed: the assertion message, or the error the goof threw. */
+  error?: string;
+}
+
+export interface RunGoofTestsOptions<TState> {
+  /** The compiled bundle's `logic.ts` default export. */
+  start: GoofStart<TState>;
+  /** Its `state.ts` initial state. Each case starts from a fresh copy. */
+  initialState: TState;
+  cases: GoofTestCase<TState>[];
+}
+
+class AssertionFailed extends Error {}
+
+/**
+ * Deep structural equality, written here rather than imported.
+ *
+ * `node:assert` would do it, but this package is imported by the runtime and by browser view
+ * code alike and reaches for no Node built-in anywhere else. The cases a goof's test actually
+ * compares are JSON-shaped — state is, by contract — so this handles exactly that.
+ */
+function deepEqual(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+
+  const aKeys = Object.keys(a as object);
+  const bKeys = Object.keys(b as object);
+  if (aKeys.length !== bKeys.length) return false;
+  return aKeys.every(
+    (key) =>
+      Object.prototype.hasOwnProperty.call(b, key) &&
+      deepEqual((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key])
+  );
+}
+
+function show(value: unknown): string {
+  const text = JSON.stringify(value) ?? String(value);
+  return text.length > 200 ? `${text.slice(0, 200)}…` : text;
+}
+
+/**
+ * mulberry32. Small, seeded, and good enough for deciding which viewer gets spotlighted —
+ * which is the whole of what a goof asks randomness for.
+ */
+function seededRandom(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+const recordingTtsProvider: TtsProvider = {
+  name: "test",
+  audible: false,
+  defaultVoiceId: "test-voice",
+  synthesize: async () => ({ audio: new Uint8Array([0]), contentType: "audio/wav" }),
+};
+
+const ttsRegistry: TtsRegistry = {
+  default: recordingTtsProvider,
+  available: [recordingTtsProvider],
+  get: () => recordingTtsProvider,
+};
+
+/**
+ * A provider that answers from what the test pinned, and falls back to the fixture.
+ *
+ * The fallback matters more than the pinning: a goof that calls a model in a path the test
+ * did not think about must still get an answer, or the test fails for a reason that has
+ * nothing to do with what it was asserting. It must also never, under any circumstance, reach
+ * a real vendor — a repair loop running generated tests would be spending on every round.
+ */
+function stubLlm(queue: (string | object)[]): LlmProvider {
+  const fixture = createFixtureProvider();
+
+  return {
+    name: "test",
+    real: false,
+    model: "test",
+
+    async generateText(opts) {
+      const next = queue.shift();
+      if (typeof next === "string") {
+        return {
+          text: next,
+          usage: { provider: "test", model: "test", inputTokens: 0, outputTokens: 0 },
+        };
+      }
+      if (next !== undefined) queue.unshift(next);
+      return fixture.generateText(opts);
+    },
+
+    async generateObject(opts) {
+      const next = queue.shift();
+      if (next !== undefined && typeof next !== "string") {
+        // Parsed against the goof's own declared shape, so a test that pins an answer the
+        // goof could never have received fails here rather than three layers into the goof.
+        const parsed = opts.schema.safeParse(next);
+        if (!parsed.success) {
+          throw new AssertionFailed(
+            `Pinned llm answer does not fit the shape the goof asked for: ${show(next)}`
+          );
+        }
+        return {
+          object: parsed.data,
+          usage: { provider: "test", model: "test", inputTokens: 0, outputTokens: 0 },
+        };
+      }
+      if (next !== undefined) queue.unshift(next);
+      return fixture.generateObject(opts);
+    },
+  };
+}
+
+/** One viewer per name, stable across every message they send, as a real chat source is. */
+function chatMessage(from: string, text: string, at: number, sequence: number): ChatMessage {
+  return {
+    id: `test-msg-${sequence}`,
+    userId: `test-user-${from}`,
+    userLogin: from,
+    displayName: from,
+    text,
+    timestamp: new Date(at).toISOString(),
+    source: { id: "test", label: "Test" },
+  };
+}
+
+export async function runGoofTests<TState>(
+  options: RunGoofTestsOptions<TState>
+): Promise<GoofTestResult[]> {
+  const results: GoofTestResult[] = [];
+
+  for (const testCase of options.cases) {
+    results.push(await runOne(testCase, options));
+  }
+
+  return results;
+}
+
+async function runOne<TState>(
+  testCase: GoofTestCase<TState>,
+  options: RunGoofTestsOptions<TState>
+): Promise<GoofTestResult> {
+  const pending: Promise<unknown>[] = [];
+  const logs: { level: string; message: string }[] = [];
+  const spoken: { text: string; as: string }[] = [];
+  const llmQueue: (string | object)[] = [];
+  const chatHandlers = new Set<(msg: ChatMessage) => void>();
+
+  let clock = TEST_EPOCH;
+  let draws: number[] = [];
+  let drawIndex = 0;
+  const fallbackRandom = seededRandom(0x60f5);
+  let state = structuredClone(options.initialState);
+  let sequence = 0;
+
+  const chat: ChatSource = {
+    onMessage(handler): Unsubscribe {
+      chatHandlers.add(handler);
+      return () => chatHandlers.delete(handler);
+    },
+    // A goof talking back is observable through `logs()` only if it logs. Sending is a real
+    // capability with no test-visible effect, which is correct: the point of asserting on a
+    // goof is what the platform can see, and chat egress leaves the platform.
+    sendMessage: async () => {},
+  };
+
+  const handle = createGoofContext<TState>({
+    chat,
+    llm: stubLlm(llmQueue),
+    initialState: state,
+    controlValues: {},
+    restoredPool: {},
+    ttsRegistry,
+    voiceBindings: () => ({}),
+    random: () => {
+      if (draws.length === 0) return fallbackRandom();
+      const value = draws[drawIndex % draws.length];
+      drawIndex++;
+      return value;
+    },
+    now: () => clock,
+    storeAudio: async () => "test://audio",
+    estimateSpeechDurationMs: () => 0,
+    onPending: (work) => pending.push(work),
+    onStateChange: (next) => {
+      state = next;
+    },
+    onControlsChange: () => {},
+    onControlValuesChange: () => {},
+    onPoolChange: () => {},
+    onSpeech: (speech) => spoken.push({ text: speech.text, as: speech.speaker }),
+    onLog: (level, message) => logs.push({ level, message }),
+  });
+
+  /**
+   * Waits until the goof has stopped working, rather than for a fixed number of turns.
+   *
+   * A handler can start more work — publish, which resolves, which lets a `speak` continue —
+   * so draining once is not enough. The cap is a guard against a goof that schedules itself
+   * forever, and hitting it is not an error: a test asserting on a busy goof should see what
+   * it published, not a failure about how it got there.
+   */
+  async function settle(): Promise<void> {
+    for (let round = 0; round < 50; round++) {
+      const inflight = pending.splice(0);
+      await Promise.all(inflight);
+      await new Promise((resolve) => setImmediate(resolve));
+      if (inflight.length === 0 && pending.length === 0) return;
+    }
+  }
+
+  const test: GoofTest<TState> = {
+    state: () => state,
+    controls: () => handle.currentControls(),
+    logs: () => logs.map((entry) => ({ ...entry })),
+    spoken: () => spoken.map((line) => ({ ...line })),
+    pool: () => handle.currentPool(),
+
+    async press(controlId: string, value: ControlValue = null) {
+      const handled = handle.dispatchControl(controlId, value);
+      await settle();
+      return handled;
+    },
+
+    async say(text: string, from = "test_viewer") {
+      const message = chatMessage(from, text, clock, sequence++);
+      for (const handler of chatHandlers) handler(message);
+      await settle();
+    },
+
+    random(values: number[]) {
+      draws = [...values];
+      drawIndex = 0;
+    },
+
+    llm(answers: (string | object)[]) {
+      llmQueue.length = 0;
+      llmQueue.push(...answers);
+    },
+
+    async advance(ms: number) {
+      clock += ms;
+      await settle();
+    },
+
+    assert(condition: boolean, message: string) {
+      if (!condition) throw new AssertionFailed(message);
+    },
+
+    assertEqual(actual: unknown, expected: unknown, message?: string) {
+      if (deepEqual(actual, expected)) return;
+      throw new AssertionFailed(
+        `${message ?? "not equal"}\n  actual:   ${show(actual)}\n  expected: ${show(expected)}`
+      );
+    },
+  };
+
+  try {
+    const cleanup = await options.start(handle.context);
+    await settle();
+    await testCase.run(test);
+    if (typeof cleanup === "function") cleanup();
+    return { name: testCase.name, passed: true };
+  } catch (err) {
+    return {
+      name: testCase.name,
+      passed: false,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  } finally {
+    handle.dispose();
+  }
+}

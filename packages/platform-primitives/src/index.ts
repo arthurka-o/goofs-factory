@@ -8,3 +8,4 @@ export * from "./controls";
 export * from "./pool";
 export * from "./state";
 export * from "./tts";
+export * from "./testing";
