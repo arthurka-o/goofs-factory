@@ -5,6 +5,16 @@ export interface PoolRegistryDeps {
   /** Pools restored from the state snapshot, keyed by command. */
   restored: Record<string, Viewer[]>;
   onChange: (pools: Record<string, Viewer[]>) => void;
+  /**
+   * The same source of randomness the goof gets as `goof.random`.
+   *
+   * Passed in rather than reached for, because `pickRandom` is the one platform primitive
+   * whose *result* a goof's test asserts on: "rerolling picks somebody in the pool" is
+   * checkable either way, but "rerolling twice in a row picks the same person" needs the
+   * platform's own draw to be reproducible too. A pool that ignored the seed would make the
+   * seed a half-measure.
+   */
+  random: () => number;
 }
 
 /**
@@ -73,7 +83,7 @@ export class PoolRegistry {
   pickRandom(pool: Pool): Viewer | null {
     const entries = pool.entries();
     if (entries.length === 0) return null;
-    return entries[Math.floor(Math.random() * entries.length)];
+    return entries[Math.floor(this.deps.random() * entries.length)];
   }
 
   snapshot(): Record<string, Viewer[]> {
