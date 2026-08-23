@@ -100,6 +100,11 @@ a token reference — a raw hex value or a pixel literal is how a design system 
 rejected at validation. Return \`null\` when there is nothing to show; the overlay is
 transparent and sits on top of the streamer's scene.
 
+**Dice and clocks come from \`goof\`.** \`goof.random()\` and \`goof.now()\` replace
+\`Math.random\`, \`Date.now\` and \`new Date()\`, so that the tests you write can seed the
+sequence and hold the clock still instead of asserting something that only usually holds. A view
+has neither: it renders what its state carries. All three are rejected at validation.
+
 **Chat is filtered before you see it.** Do not filter it again.
 `.trim();
 

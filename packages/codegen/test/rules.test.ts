@@ -35,6 +35,37 @@ describe("banned APIs in generated logic", () => {
     assert.match(messagesFor("logic.ts", `const m = require("node:fs");`), /require\(\)/);
   });
 
+  test("ambient randomness and clock reads are blocked", () => {
+    assert.match(messagesFor("logic.ts", `const x = Math.random();`), /Math\.random is banned/);
+    assert.match(messagesFor("logic.ts", `const t = Date.now();`), /Date\.now is banned/);
+    assert.match(messagesFor("logic.ts", `const d = new Date();`), /ambient clock/);
+    assert.match(messagesFor("logic.ts", `const t = performance.now();`), /performance\.now/);
+    assert.match(messagesFor("logic.ts", `const id = crypto.randomUUID();`), /randomUUID/);
+    assert.match(
+      messagesFor("logic.ts", `crypto.getRandomValues(new Uint8Array(4));`),
+      /getRandomValues/
+    );
+  });
+
+  /** Formatting a time the goof was handed reads no clock, so it stays legal. */
+  test("new Date(goof.now()) is allowed", () => {
+    assert.deepEqual(
+      lintGeneratedFile("logic.ts", `const d = new Date(goof.now()).toISOString();`),
+      []
+    );
+  });
+
+  test("the sanctioned sources pass clean", () => {
+    const source = `
+      export default function start(goof) {
+        const pick = Math.floor(goof.random() * 10);
+        const at = goof.now();
+        return () => [pick, at];
+      }
+    `;
+    assert.deepEqual(lintGeneratedFile("logic.ts", source), []);
+  });
+
   test("a well-behaved goof passes clean", () => {
     const source = `
       import type { GoofContext } from "@goofs/goof-sdk";
@@ -74,6 +105,24 @@ describe("extra bans in view code", () => {
 
   test("the universal bans still apply to views", () => {
     assert.match(messagesFor("view.tsx", `const m = require("node:fs");`), /require\(\)/);
+    // Regression: overriding no-restricted-syntax for views used to drop no-restricted-globals
+    // along with it, leaving the one attacker-facing file free to call fetch.
+    assert.match(messagesFor("view.tsx", `const r = fetch("https://x.com");`), /fetch/);
+  });
+
+  /**
+   * In a view these are a purity ban rather than a testability one — a view has no `goof` to
+   * draw from, and anything ambient read during render jitters on unrelated re-renders.
+   */
+  test("ambient randomness and clock reads are blocked in views too", () => {
+    assert.match(
+      messagesFor("view.tsx", `export default () => <div>{Math.random()}</div>;`),
+      /Math\.random is banned/
+    );
+    assert.match(
+      messagesFor("view.tsx", `export default () => <div>{Date.now()}</div>;`),
+      /Date\.now is banned/
+    );
   });
 
   test("a view built from primitives passes clean", () => {

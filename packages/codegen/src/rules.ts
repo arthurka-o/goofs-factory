@@ -17,37 +17,94 @@ import { BUNDLE_VIEW } from "@goofs/goof-sdk";
  * Carried over from the first build, which is the only part of its validation worth keeping.
  */
 
+/**
+ * Ambient randomness and clock reads.
+ *
+ * The only ban here that is not about security. A goof draws from `goof.random()` and
+ * `goof.now()` so that the platform owns the sequence and a run can be replayed — see the doc
+ * comments on `GoofContext.random`, which state the reason and are shipped to the model. The
+ * reason is generated *tests*: a test written against `Math.random` either asserts something
+ * too weak to catch a broken shuffle or fails one run in twenty, and inside a capped repair
+ * loop an intermittent test is worse than no test, because the loop can converge by luck and
+ * ship a broken bundle behind a green suite.
+ *
+ * Enforced rather than merely prompted for the usual reason: the model's own test is the only
+ * signal the loop has about whether generated code works, so the one thing that must not be
+ * left to a habit is the thing that makes that signal lie in the direction of "accept".
+ *
+ * `view.tsx` gets these too, where they are a purity ban instead. A view receives `state` and
+ * `controls` "and the entirety of it" (`GoofViewProps`), so it has no `goof` to draw
+ * from and nothing legitimate to draw for: a re-render can happen at any time, so anything
+ * ambient read during render jitters on frames that have nothing to do with it.
+ */
+const NONDETERMINISM_SYNTAX = [
+  {
+    selector: "MemberExpression[object.name='Math'][property.name='random']",
+    message:
+      "Math.random is banned — call goof.random(). A view has no goof: derive per-item variation from state.",
+  },
+  {
+    selector: "MemberExpression[object.name='Date'][property.name='now']",
+    message:
+      "Date.now is banned — call goof.now(). A view renders whatever time its state carries.",
+  },
+  {
+    // Argument-taking `new Date(goof.now())` is fine: formatting a timestamp the goof was
+    // given reads no clock. It is the zero-argument form that reaches for the ambient one.
+    selector: "NewExpression[callee.name='Date'][arguments.length=0]",
+    message:
+      "new Date() reads the ambient clock — pass the time in, as new Date(goof.now()).",
+  },
+  {
+    selector: "MemberExpression[object.name='performance'][property.name='now']",
+    message:
+      "performance.now is banned — logic reads goof.now(), and a view animates through the motion primitives rather than hand-rolling.",
+  },
+  {
+    selector:
+      "MemberExpression[object.name='crypto'][property.name=/^(randomUUID|getRandomValues)$/]",
+    message:
+      "crypto.randomUUID/getRandomValues are banned — an id a goof invents should come from goof.random().",
+  },
+];
+
 /** Applies to every file in a bundle. */
+const UNIVERSAL_SYNTAX = [
+  {
+    selector: "ImportExpression",
+    message: "Dynamic import() is banned — only static imports from the goof SDK are allowed.",
+  },
+  {
+    selector: "ImportDeclaration[source.value=/^(node:)?(http|https|fs|child_process|net|dns)$/]",
+    message: "Direct network/filesystem/process access is banned — use the goof context instead.",
+  },
+  {
+    selector: "CallExpression[callee.name='require']",
+    message: "require() is banned — only static imports from the goof SDK are allowed.",
+  },
+  ...NONDETERMINISM_SYNTAX,
+];
+
 const UNIVERSAL_RULES: Linter.RulesRecord = {
   "no-restricted-globals": ["error", "fetch", "XMLHttpRequest"],
-  "no-restricted-syntax": [
-    "error",
-    {
-      selector: "ImportExpression",
-      message: "Dynamic import() is banned — only static imports from the goof SDK are allowed.",
-    },
-    {
-      selector:
-        "ImportDeclaration[source.value=/^(node:)?(http|https|fs|child_process|net|dns)$/]",
-      message:
-        "Direct network/filesystem/process access is banned — use the goof context instead.",
-    },
-    {
-      selector: "CallExpression[callee.name='require']",
-      message: "require() is banned — only static imports from the goof SDK are allowed.",
-    },
-  ],
+  "no-restricted-syntax": ["error", ...UNIVERSAL_SYNTAX],
 };
 
 /**
  * Additional bans for `view.tsx`. React escapes interpolated text by default, which is most of
  * the "sanitize anything chat-derived" requirement met structurally — these close the escape
  * hatches around it.
+ *
+ * Spreads `UNIVERSAL_RULES` rather than restating one of its entries. Overriding a single rule
+ * used to drop the rest of the record, which quietly exempted views from `no-restricted-globals`
+ * — so the file whose whole reason for extra scrutiny is that it renders attacker-controlled
+ * text was the one file allowed to call `fetch`.
  */
 const VIEW_RULES: Linter.RulesRecord = {
+  ...UNIVERSAL_RULES,
   "no-restricted-syntax": [
     "error",
-    ...(UNIVERSAL_RULES["no-restricted-syntax"] as unknown[]).slice(1),
+    ...UNIVERSAL_SYNTAX,
     {
       selector: "JSXAttribute[name.name='dangerouslySetInnerHTML']",
       message:
