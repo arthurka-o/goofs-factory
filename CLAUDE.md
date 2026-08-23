@@ -61,6 +61,10 @@ Most gotchas are commented where they live. These have no code home:
   restart the runtime, so a changed goof appears to have no effect. Touch a runtime source file.
 - **`pkill -f "index.ts"` matches the agent's own shell** and kills the session. Kill by captured
   PID. This has bitten twice.
+- **`pnpm typecheck` can leave `apps/web/next-env.d.ts` dirty.** Next regenerates that tracked
+  file to name whichever mode ran last, flipping its imports between `./.next/types/` and
+  `./.next/dev/types/`. It is generated output, so revert it rather than committing the flip —
+  it will flip back. The browser harness already captures and restores it; nothing else does.
 - **Check for a stale listener before trusting a port.** A leftover process produced a boot log
   and an HTTP response from two *different* runtimes, which looked exactly like a config bug that
   did not exist.
