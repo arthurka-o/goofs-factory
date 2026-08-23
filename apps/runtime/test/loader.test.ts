@@ -1,21 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { after, before, describe, test } from "node:test";
-import { readdir } from "node:fs/promises";
-import { GOOFS_DIR } from "./harness";
+import { readBundle } from "./harness";
 import { compileBundle, hashBundle } from "../src/goof/loader";
-import type { GoofBundleFiles } from "@goofs/goof-sdk";
-
-async function readBundle(slug: string): Promise<GoofBundleFiles> {
-  const dir = join(GOOFS_DIR, slug);
-  const files: GoofBundleFiles = {};
-  for (const entry of await readdir(dir, { withFileTypes: true })) {
-    if (entry.isFile()) files[entry.name] = await readFile(join(dir, entry.name), "utf8");
-  }
-  return files;
-}
 
 describe("the compiled-bundle cache", () => {
   let cacheRoot: string;

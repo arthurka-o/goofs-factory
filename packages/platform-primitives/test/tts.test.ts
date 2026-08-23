@@ -10,7 +10,10 @@ const provider: TtsProvider = {
   synthesize: async () => ({ audio: new Uint8Array([1]), contentType: "audio/wav" }),
 };
 
-/** One vendor is enough here: this file tests the queue and the drop policy, not routing. */
+/**
+ * One vendor is enough here: this file tests the queue and the drop policy, not routing.
+ * Completion signalling — what settles an awaiting caller — is `speech.test.ts`.
+ */
 function registryOf(p: TtsProvider): TtsRegistry {
   return { default: p, available: [p], get: () => p };
 }

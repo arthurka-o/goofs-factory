@@ -194,6 +194,17 @@ describe("M2 (a) — two structurally different goofs, one platform", () => {
     );
   });
 
+  /**
+   * Reads the two instances the tests above started, and the state they left behind.
+   *
+   * Deliberate, and the reason the whole block shares one platform: "both goofs are running
+   * at once" is only a claim worth making about goofs that were started independently and
+   * have been doing their own thing since. Rebuilding them here would assert two goofs can be
+   * started, which is what the two tests above already say one at a time.
+   *
+   * The cost is that this block is order-dependent and cannot be run a test at a time. Any
+   * new test placed between these must leave both instances running.
+   */
   test("both goofs are running at once and neither is the platform's special case", async () => {
     const spotlight = platform.manager.get(seededGoof(platform, SPOTLIGHT).instanceId)!;
     const bingo = platform.manager.get(seededGoof(platform, BINGO).instanceId)!;

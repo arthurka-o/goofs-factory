@@ -32,6 +32,16 @@ import {
 const MOVED = 1.05;
 const RESTING = 1;
 
+/**
+ * Long enough for alpha's channel to free, short enough that its audio is still playing.
+ *
+ * The director holds a channel for an estimate computed from the text's length, and the duet
+ * fixture's alpha line is 55 characters — just under four seconds at the SDK's 14 chars per
+ * second. The checked-in speech fixture is sixteen seconds whatever the text. Supersession
+ * needs a press inside that gap, and this sits in the middle of it.
+ */
+const ALPHA_CHANNEL_FREES_MS = 4500;
+
 let platform: Platform;
 let browser: Browser;
 
@@ -147,10 +157,11 @@ describe("speech completion", () => {
     // The channel frees on the length estimate, well before the fixture's audio runs out —
     // so this second press is delivered while the first line is still playing, and displaces
     // it in the page.
-    await new Promise((resolve) => setTimeout(resolve, 4500));
+    await new Promise((resolve) => setTimeout(resolve, ALPHA_CHANNEL_FREES_MS));
     assert.equal((await platform.press("inst-duet", "speakAlpha")).handled, true);
 
-    await page.waitForFunction(() => true);
+    // `sentFrames` reads an array this harness accumulates in Node as the socket writes go
+    // by, so there is nothing in the page to wait on — only the frame itself to poll for.
     const deadline = Date.now() + 10_000;
     while (sentFrames(page).length === 0 && Date.now() < deadline) {
       await new Promise((resolve) => setTimeout(resolve, 100));
