@@ -57,8 +57,12 @@ fix, and both fixes break the repo.
 
 Most gotchas are commented where they live. These have no code home:
 
-- **`tsx watch` only watches `apps/runtime/src`.** Editing a bundle under `goofs/` does not
-  restart the runtime, so a changed goof appears to have no effect. Touch a runtime source file.
+- **`tsx watch` watches the module graph it loads, not a directory.** Editing a bundle under
+  `goofs/` does not restart the runtime, so a changed goof appears to have no effect — touch a
+  runtime source file. But the converse bit harder: it also watches files it `import()`s from
+  *anywhere*, including a temp directory, so `runBundleTests` compiling a goof under `/tmp` and
+  then cleaning up restarted the runtime on every generation. Hence `--ignore` in the `dev`
+  script; see `goof/testRunner.ts` for why the pattern must be absolute.
 - **`pkill -f "index.ts"` matches the agent's own shell** and kills the session. Kill by captured
   PID. This has bitten twice.
 - **`pnpm typecheck` can leave `apps/web/next-env.d.ts` dirty.** Next regenerates that tracked
