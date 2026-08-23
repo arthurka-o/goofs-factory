@@ -6,6 +6,7 @@ import { devPagesEnabled } from "@/lib/dev";
 import { env } from "@/lib/env";
 import { fetchSnapshot } from "@/lib/runtime";
 import { ControlPanel } from "./ControlPanel";
+import { RuntimeWaiting } from "./RuntimeWaiting";
 
 /**
  * The control panel shell. Like the overlay host, it is generic: it fetches whatever the
@@ -27,15 +28,23 @@ export default async function ControlPage({
     .all();
   if (!instance) notFound();
 
-  const snapshot = await fetchSnapshot(instanceId).catch(() => null);
+  /**
+   * Retried rather than fetched once, because the common reason this fails is a runtime that
+   * is *coming back* rather than one that is absent: `tsx watch` restarts it on every edit to
+   * `apps/runtime/src`, and it takes a second or two. Landing here directly from a generation
+   * makes that overlap likely rather than rare, and one failed fetch used to turn it into a
+   * dead end that stayed dead after the runtime had recovered.
+   */
+  const snapshot = await fetchSnapshotWithRetry(instanceId);
   if (!snapshot) {
     return (
       <main className="panel">
         <h1>Runtime unreachable</h1>
         <p className="muted">
-          The goof runtime isn&apos;t responding at {env.runtimeUrl}. Start it with{" "}
-          <code>pnpm dev</code>.
+          The goof runtime isn&apos;t responding at {env.runtimeUrl}. If it is restarting this
+          will clear on its own; otherwise start it with <code>pnpm dev</code>.
         </p>
+        <RuntimeWaiting />
       </main>
     );
   }
@@ -52,4 +61,15 @@ export default async function ControlPage({
       />
     </main>
   );
+}
+
+/** Four tries over about three seconds — long enough to outlast a restart, short enough that a
+ * genuinely absent runtime still says so promptly. */
+async function fetchSnapshotWithRetry(instanceId: string) {
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const snapshot = await fetchSnapshot(instanceId).catch(() => null);
+    if (snapshot) return snapshot;
+    await new Promise((resolve) => setTimeout(resolve, 750));
+  }
+  return null;
 }
