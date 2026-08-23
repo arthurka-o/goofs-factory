@@ -3,7 +3,7 @@
 **The only place milestone status lives.** README and [Implementation Plan](Implementation%20Plan.md)
 link here rather than restating it. If you update state, update it here and nowhere else.
 
-Last verified: 2026-08-23, branch `m2-contract`, 52 commits ahead of `master`.
+Last verified: 2026-08-23 on `master`, which is the working branch — all work lands there directly.
 
 ## Gate
 
