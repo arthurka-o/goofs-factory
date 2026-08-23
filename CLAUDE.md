@@ -73,7 +73,8 @@ Most gotchas are commented where they live. These have no code home:
 
 - `pnpm dev` — web (:3000) and runtime (:4001) via turbo
 - `pnpm typecheck` — `tsc --noEmit` across the monorepo (12 tasks)
-- `pnpm test` — the contract harness: no credentials, no metered spend, no network (158 tests)
+- `pnpm test` — the contract harness: no credentials, no metered spend, no network. Count lives
+  in `docs/STATUS.md`, not here.
 - `pnpm test:browser` — the overlay's audio-reactive path in real Chromium (~20s, needs
   Playwright's Chromium; likewise no credentials and no spend)
 - `pnpm --filter @goofs/db generate` — regenerate migrations after editing `schema.ts`.
