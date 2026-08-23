@@ -89,6 +89,18 @@ export function Avatar({
  * Amplitude is written straight to the element's transform rather than through React state.
  * At 60fps into an OBS Browser Source, re-rendering a component tree per frame competes with
  * video encoding on the streamer's own machine.
+ *
+ * **Every prop is optional, `imageUrl` included.** With no picture this is a named circle that
+ * still moves to its speaker, which is the point: a goof that speaks does not need an image
+ * control, an upload, or anything from the streamer to show *who is talking right now*. Reach
+ * for it whenever a goof voices something.
+ *
+ * That is spelled out because the alternative is what actually happened. The first generated
+ * goof that read chat aloud named its speaker correctly and then rendered a static panel, so
+ * the line played with nothing on screen moving — the model had only ever been shown this
+ * component with a picture, and read the picture as a requirement. **Speech with no bound
+ * component is silent to the eye:** the amplitude is published to a channel nobody is
+ * listening on, and the overlay looks broken while the audio is fine.
  */
 export function SpeakingAvatar({
   speaker = "default",
