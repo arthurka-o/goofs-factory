@@ -7,7 +7,8 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "node --conditions=react-server --import tsx --test test/*.test.ts"
   },
   "dependencies": {
     "@goofs/db": "workspace:*",
@@ -25,6 +26,7 @@
     "@types/node": "^22.10.0",
     "@types/react": "^19.2.18",
     "@types/react-dom": "^19.2.4",
+    "tsx": "^4.23.12",
     "typescript": "^5.9.2"
   }
 }
