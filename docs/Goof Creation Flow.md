@@ -1,6 +1,6 @@
 How a goof gets made, from a streamer typing a sentence to a bundle running on stream — and how it gets fixed when it is wrong.
 
-This is a **design**, not a record. Nothing below is built. [Decisions](Decisions.md) is what actually happened; [Implementation Plan](Implementation%20Plan.md) is the platform under this flow, and the [contract](Implementation%20Plan.md#the-contract-platform-vs-goof) constrains every step.
+This is mostly a **design**. Steps 1 and 6–12 now run; steps 2–5 and 13 — triage, questions, scenarios, the approval gate, and the repair round as its own flow — do not exist at all, and each section says which it is. [Decisions](Decisions.md) is what actually happened; [Implementation Plan](Implementation%20Plan.md) is the platform under this flow, and the [contract](Implementation%20Plan.md#the-contract-platform-vs-goof) constrains every step.
 
 It exists because the flow spans generation (M6), the debugging round (M7), installing an instance, and rehearsal. As separate milestones they look like separate features; as one flow they are obviously one, and the seams are where steps go missing.
 
@@ -24,11 +24,13 @@ It exists because the flow spans generation (M6), the debugging round (M7), inst
 
 Step 5 is load-bearing. **A streamer cannot review `logic.ts`. A streamer can review "if nobody has typed `!play` yet, rerolling does nothing."** Every choice below follows from putting the gate on sentences rather than code.
 
-## Where this starts today: nowhere
+## Where this starts today
 
-**There is no creation surface at all.** `apps/web/src/app/page.tsx` lists instances and, when there are none, says *"Start the runtime with `pnpm dev` — it seeds the contract goofs on boot."* Instances exist because `seedContractGoofs` reads `goofs/` off disk. No "new goof" button, no description field, no path from sentence to bundle.
+**One screen, and it goes straight to the model.** `/create` is the describe surface — the affordance list, the placeholder as a real description with "start from this", the collapsed hints, and a confirmation naming the vendor before anything is spent. Submitting starts a generation job the runtime owns and the screen polls; on success it validates, repairs, compiles, stores an immutable version, creates an instance, and lands the streamer on its panel.
 
-Step 9 onward **already works**: instances, immutable pinned versions, overlay token and Browser Source URL, voice bindings, rehearsal cast, bursts, per-instance metering. This document is mostly steps 1–8.
+Step 9 onward already worked and now has something upstream of it: instances, immutable pinned versions, overlay token and Browser Source URL, voice bindings, rehearsal cast, bursts, per-instance metering.
+
+**What is missing sits between the field and the model.** Nothing triages the description, nothing asks a clarifying question, and nothing shows the streamer what the goof will do before it is built. A description goes from the box to four paid rounds with no gate in between — which is what steps 2–5 are for, and why they are the next thing.
 
 ---
 
@@ -50,7 +52,9 @@ A plain-language statement of the available reach: chat messages, speech aloud i
 
 Stream terms, never the SDK's nouns — `pool` is not a word a streamer should meet; *"viewers opt in by typing a command"* is the same fact. The risk is anchoring: a list of five primitives produces descriptions that are five primitives recombined.
 
-It must state what is *wired*, not what is designed. TTS and Twitch chat are both verified against real accounts now, so the specific promise this paragraph was written about has been kept — the gap closed rather than the list being qualified. The rule survives its example: `stats` is in the capability union with nothing behind it, and anything reaching the list in that state makes the same promise on the streamer, who finds out at step 12. Either the list marks verified vs. written, or the gap closes before this ships.
+It must state what is *wired*, not what is designed. TTS and Twitch chat are both verified against real accounts now, so the specific promise this paragraph was written about has been kept — the gap closed rather than the list being qualified. The rule survives its example: `stats` is in the capability union with nothing behind it, and anything reaching the list in that state makes the same promise on the streamer, who finds out at step 12.
+
+**Settled by omission.** The built list names five things and `stats` is not among them; a short line under it says what is not possible — own sounds or clips, viewer counts — so a description that needs one gets an accurate no at step 2 rather than a bundle that cannot do it. Posting in the streamer's own chat is named as untested, because `sendMessage` has never run against Twitch.
 
 ### The placeholder is a real description
 
@@ -138,9 +142,9 @@ Refusal is the exception: *we will not build this* blocks at step 5 exactly as a
 
 Cheapest model, one call, structured output, no tools. It runs on every description including the ones going nowhere, so it is the most frequent call in the flow.
 
-Which makes a pre-existing gap concrete. **Metering is per-instance, and nothing in steps 1–9 has an instance.** `goofUsageEvents.goofInstanceId` is `notNull` and the table attributes every call to the instance that caused it — but triage, generation, and repair rounds all precede step 10. That spend has nowhere to land, on top of step 8's gap where failed generations are not metered at all.
+**The place for that spend now exists.** `goofUsageEvents.goofInstanceId` and `goofDefinitionId` are nullable, `recordPreInstallUsage` writes rows carrying the streamer alone, and generation bills per round as each finishes rather than once at the end — so an abandoned run still costs what it spent. Every existing reader now means *runtime spend* rather than *all spend*, `usageTotals` included, which is the intended reading: what a goof costs to run is a different question from what it cost to make.
 
-**Closing this is part of building triage.** Both want the same fix: attribution across the pre-install stretch, keyed to the definition where there is one and the streamer where there is not — a refusal has neither. `goofUsageEvents` is deliberately not a foreign key to anything, so widening it is small; the cost is `goofInstanceId` going nullable and every existing reader meaning *runtime spend* rather than *all spend*. Do it before creation ships; rows written in between are unattributable forever.
+Triage inherits this rather than having to build it. What is still open is the other half of step 8's gap: a round that *throws* reports no usage at all, because `LlmProvider` only reports it on success.
 
 ## Step 3 — Clarify, with a hard budget, and often not at all
 
@@ -269,7 +273,7 @@ Failures feed back prescriptively — "call X instead of Y", not "type error at 
 
 On non-convergence, **escalate in step 4's vocabulary, not the compiler's.** The streamer sees which scenario could not be satisfied and restates it; the restatement is a new scenario re-entering at step 6. That is all of M7's "symptom → repair round", falling out of having scenarios.
 
-**Every attempt is recorded** in `GoofGenerationAttempt` — round, files, errors, model, token counts — failed and successful alike, never on a load path.
+**Every attempt is recorded** in `GoofGenerationAttempt` — round, files, errors, model, token counts — failed and successful alike, never on a load path. Built for the web path: rows are written as each round finishes, grouped by a run id and carrying the description, so a generation that never converged is still readable afterwards. `generate-goof` does not write them; it writes the bundle to disk instead.
 
 ## Step 9 — Compile, then store
 
@@ -279,11 +283,13 @@ A version row carries the **spec it was generated from** — description, triage
 
 The *editable* spec belongs on the definition. Version gets the frozen copy, definition the living one.
 
-**Tests gate storage.** Same precedent as compilation being a precondition rather than a load-time step: a stored bundle is one an instance can pin, and a bundle failing its own acceptance criteria is not something to hand a streamer and let them find live. The escape hatch is the streamer's at step 8 — accepting a failing scenario should be a decision someone made, not a default.
+**Tests gate storage** — built, and by construction rather than by a check: a round whose tests fail is a round with problems, so the pipeline never returns `ok` and storage is never reached. The escape hatch is the streamer's at step 8 — accepting a failing scenario should be a decision someone made, not a default — and it does not exist yet, so today a failing bundle is simply not stored.
+
+The **spec on the version row is not built.** The definition keeps the streamer's description, which is the living half; the frozen copy — description, verdict, answered questions, approved scenarios — waits on there being scenarios to freeze.
 
 ## Step 10 — Install
 
-**Exists.** Creating an instance, pinning a version, generating an overlay token. Step 9 needs to end by doing it automatically — a goof generated but not installed is a state with no purpose.
+**Done, and automatic.** Storing a bundle creates the definition, the pinned version and the instance in one path — `storeGoofBundle`, the same one the contract goofs are seeded through, so the generated path is exercised on every boot rather than only when someone generates something. A goof generated but not installed was a state with no purpose, and is no longer reachable.
 
 ## Step 11 — Configure and rehearse
 
@@ -320,22 +326,23 @@ Instances **pin a version**, so the repair produces a new version and the stream
 
 ## What this flow needs that does not exist
 
-Roughly in dependency order:
+Roughly in dependency order. Everything here is genuinely absent — the list went stale twice by
+being written before the thing it described landed, so items move out of it in the same commit as
+the code:
 
-- A **create surface**: description field, question step, scenario review. Three screens.
-- **The describe surface's surroundings**: affordance list, placeholder as a checked-in fixture with "start from this", collapsed hints. Cheap, and the highest-leverage item here for whether a first description is any good.
-- **Ambiguity detection by divergence** — sample the scenario draft, ask only where the samples disagree. Also the thing that lets step 3 ask nothing.
 - **Triage**: the three-verdict call, capability list generated from the SDK — plus the asset kinds, so "play my airhorn" gets a no rather than a bundle — plus partial-yes and override. **Runs twice** — description, then streamer-written scenarios at steps 5 and 13, scoped to what changed.
-- **Pre-install usage attribution.** `goofInstanceId` nullable, rows gain a definition and keep the streamer, error path reports usage. Without it every call in steps 1–9 is unbilled.
+- **The question step and the scenario review** — two of the three screens. The describe screen exists; these do not, so a description goes straight to the model unreviewed.
+- **Ambiguity detection by divergence** — sample the scenario draft, ask only where the samples disagree. Also the thing that lets step 3 ask nothing.
+- **Scenario generation** and storage for approved scenarios (definition: living; version: frozen). The definition already keeps the streamer's description; the frozen copy on the version needs a column.
 - **The request log** — every description with verdict, missing capability, definition, and outcome. Plus retention and a delete path.
-- **Scenario generation** and storage for approved scenarios (definition: living; version: frozen).
-- The **prompt**: SDK type surface, overlay-primitives signatures, one worked example, and the authoring judgement types cannot carry. Spotlight is the example; **bingo deliberately is not**.
-- `logic.test.ts` as an optional bundle file, plus **a runner for generated tests**.
-- **Cross-file coherence checks.**
+- **Cross-file coherence checks.** `validateBundle` is shape, lint bans and `tsc` — step 7's item 4 was never built.
 - **Per-thing reset** replacing the single danger-zone button: one per pool, one per top-level state key, settings untouched. Not creation-flow work, but it is what lets step 3 stop asking about persistence.
-- **The repair loop**, billed by the attribution item above.
-- **Escalation UI** — the failing scenario, restatable.
-- Auto-creating an instance on success and landing on rehearsal.
+- **Escalation UI** — the failing scenario, restatable. Today a failed generation shows validation problems, which is the compiler's vocabulary in front of someone who cannot act on it.
+- **Binding a test to its sentence.** `GoofTestCase.name` is free text and nothing relates it to an approved scenario, because scenarios do not exist.
+
+Built since this was written, and no longer listed above: the describe surface and its
+surroundings, the prompt, `logic.test.ts` and its runner, the repair loop, pre-install
+attribution, storage, auto-creating an instance, and persisting generation rounds.
 
 Reused unchanged: `checkBundleShape`, `rules.ts`, `compileBundle` and its content-addressed cache, the definition/instance split, immutable pinned versions, `@goofs/llm`, the whole panel and overlay path.
 

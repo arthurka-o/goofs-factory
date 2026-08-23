@@ -7,7 +7,7 @@ Last verified: 2026-08-23 on `master`, which is the working branch — all work 
 
 ## Gate
 
-`pnpm typecheck` — 12 tasks, clean. `pnpm test` — **181 passing, 0 failing** (runtime 54,
+`pnpm typecheck` — 12 tasks, clean. `pnpm test` — **187 passing, 0 failing** (runtime 60,
 codegen 46, platform-primitives 39, tts 19, llm 15, web 8). `pnpm test:browser` — 3 passing,
 separate because it needs Playwright's Chromium on the machine, which `pnpm test`'s "runs on a
 fresh checkout" promise cannot cover.
@@ -50,8 +50,32 @@ A bundle may now carry `logic.test.ts`, and the pipeline runs it before acceptin
 see "Generated tests" below. That closes the hole this section describes; it has not yet been
 pointed at a real generation.
 
+A described goof now reaches a control panel: `POST /goofs` runs the pipeline as a polled job,
+stores the result through the same `storeGoofBundle` the contract goofs are seeded with, creates
+an instance, and lands the streamer on it. `/create` is the screen in front of that.
+
+**One real generation has run from the screen.** "Every 10 messages in chat one is picked
+randomly and played on stream" produced a working goof on the first round with no repair, for
+16k in / 9k out — stored, installed, and correct on stream. It composed the overlay entirely
+from `@goofs/overlay-primitives`, split `as` from `voice` correctly, and declared exactly the
+capabilities its code uses.
+
+What it got wrong is the useful part, and none of it is caught by any check that exists:
+
+- It named a speaker with `as` and **bound no component to that name**, so the line played with
+  a motionless overlay. The prompt says to bind one; what the model lacked was that
+  `SpeakingAvatar` needs no image. Both doc comments now say so — see the components file.
+- It declared **no controls at all** and the widget never clears, so a pick sits on screen until
+  the next one replaces it. Nobody was asked; the step 3 fork was defaulted in silence.
+- Its own tests cover the empty and repeat cases and **not restart**, which is the third case
+  acceptance criteria are supposed to cover.
+
+All three are what steps 2–5 exist to catch before a token is spent, and the last two are what
+step 13 exists to fix afterwards.
+
 **Not met:** spotlight is untried and is the worked example, so regenerating it proves little.
-No storage, no attribution, no triage, no screens.
+No triage, no scenarios, so nothing gates a description before it is paid for; no feedback pass,
+so a goof that is 90% right stays that way.
 
 ## Generated tests
 
@@ -80,6 +104,19 @@ Three limits, all deliberate:
 - **Nothing requires a bundle to have tests.** A model that answers the `tests` field with an
   empty string is not failed for it, so "validated" still means "well-formed, plus whatever it
   chose to assert".
+
+## What a generation leaves behind
+
+Every round of a web-path generation is written to `goof_generation_attempts` as it finishes —
+files, formatted errors, model, token counts, grouped by a `run_id` and carrying the description
+that was asked for. Rows are written for runs that **never converged**, which is the case they
+exist for: the bundle that missed by one type error is the most useful artifact a generation
+produces, and it used to be discarded. A run that succeeds back-fills `definition_id` across its
+rounds, so "converged on round three" stays answerable after the fact.
+
+Two things it still does not catch. A round that **throws** — a vendor error mid-call — reports
+neither usage nor a row, because there is no attempt to report. And nothing prunes the table;
+it grows with every generation, files and all.
 
 ## Deployment: none, and what that buys
 
@@ -112,11 +149,13 @@ production. Until then assume all of the above holds; after, assume none of it d
   are an open question in [Business Model](Business%20Model.md), and a placeholder currency figure
   on a streamer's screen would be believed. Pricing can read history — vendor and SKU are on every
   row.
-- **The generation pipeline has no attribution, no storage, and no way in but a CLI.** Every call
-  `generate-goof` makes is unbilled (`goofInstanceId` is not nullable and there is no instance
-  yet), making it the largest unmetered spender in the system.
-- **A failed generation is not metered.** It cost tokens; `LlmProvider` reports usage only on
-  success. Pre-existing, and slightly likelier now that `generateObject` retries once.
+- **`generate-goof` still spends unattributed, and keeps no rounds.** The CLI calls
+  `generateGoof` directly rather than going through `GenerationJobs`, so metering and
+  `goof_generation_attempts` are both web-path only. It does still write the bundle to disk,
+  which is the reviewability the rows now give the web path.
+- **A round that throws is still not metered.** Rounds that *complete* are now billed as they
+  finish, including on a failed generation, but `LlmProvider` reports usage only on success — so
+  a vendor error mid-round costs tokens that no row records.
 - **Validation says a bundle is well-formed, never that it is right** — beyond whatever its own
   `logic.test.ts` asserts, which nothing requires it to have.
 - **`llm.generateObject` has no caller in a shipped bundle** — exercised only by tests.
@@ -132,17 +171,17 @@ production. Until then assume all of the above holds; after, assume none of it d
 
 ## Next, in dependency order
 
-1. **Point it at a real generation.** The mechanism is built and proven against hand-written
-   bundles; what it has never done is catch a model's mistake. One `generate-goof` run against
-   bingo's seed description says whether generated tests assert anything worth having — and that
-   run costs money, so it is a decision rather than a step.
-2. **Pre-install usage attribution.** `goofInstanceId` nullable, rows gain a definition and keep
-   the streamer, usage reported on the error path. Until this lands the repair loop spends
-   unbilled.
-3. **Storage.** Write a validated bundle as a definition version and auto-create an instance.
-   `seedGoofBundle` already does every part except being reachable.
-4. **The three screens** — describe, scenarios, escalation — and triage in front of them.
-5. **The request log.** Every description with its verdict and outcome. The only thing that will
+1. **Point it at a real generation**, now from `/create` rather than the CLI. The whole spine is
+   built and proven against hand-written bundles; what it has never done is catch a model's
+   mistake or produce a goof someone can watch. That run costs money, so it is a decision rather
+   than a step.
+2. **Triage**, in front of the describe screen. It is the only thing that makes a refusal cheap:
+   without it "we can't build that" arrives as four paid rounds and a failure.
+3. **Scenarios** — generate about five, let the streamer approve or edit, and store them.
+   The gate that catches a misread description before code exists to freeze the misreading.
+4. **The request log.** Every description with its verdict and outcome. The only thing that will
    ever say whether a prompt change helped.
+5. **Escalation UI**, so a non-converging generation restates its failing scenario instead of
+   showing validation problems to someone who cannot act on them.
 
 Still open, unchanged: `docker compose build` has never run. The Twitch write path is unexercised.
