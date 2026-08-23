@@ -1,6 +1,6 @@
 How a goof gets made, from a streamer typing a sentence to a bundle running on stream — and how it gets fixed when it is wrong.
 
-This is a **design**, not a record. Nothing below is built. [Build Notes](Build%20Notes.md) is what actually happened; [Implementation Plan](Implementation%20Plan.md) is the platform under this flow, and the [contract](Implementation%20Plan.md#the-contract-platform-vs-goof) constrains every step.
+This is a **design**, not a record. Nothing below is built. [Decisions](Decisions.md) is what actually happened; [Implementation Plan](Implementation%20Plan.md) is the platform under this flow, and the [contract](Implementation%20Plan.md#the-contract-platform-vs-goof) constrains every step.
 
 It exists because the flow spans generation (M6), the debugging round (M7), installing an instance, and rehearsal. As separate milestones they look like separate features; as one flow they are obviously one, and the seams are where steps go missing.
 
@@ -205,21 +205,12 @@ About five sentences, concrete and readable by someone who does not program:
 > - Rerolling before anyone has joined does nothing — no error, and it does not clear who is on screen.
 > - Restarting mid-stream keeps the selected viewer and everyone who joined.
 
-This list is worth reading as the record of a near miss. For as long as this document existed it
-had exactly these five sentences — and the goof it describes did a sixth thing: it posted
-*"<name> is on the spotlight! Say something."* into the channel on every reroll, under the
-streamer's own account. Nobody noticed until spotlight ran on a real channel and its streamer
-asked why it was talking for them.
-
-The shape of the omission is the part to keep. **The missing scenario was the only one where the
-goof acted outward.** Every sentence that did get written describes something happening on the
-streamer's own screen, and those are the ones anyone writing scenarios — model or human — has
-the easiest time noticing. Outward acts are both the easiest to forget and the only ones the
-streamer cannot take back.
-
-The line is gone now: everything it announced was already on the overlay, so it was telling chat
-what the stream had just shown them. That is the ordinary resolution, and it is why the list
-above is five sentences again rather than six. The rule it produced outlives it:
+This list is the record of a near miss. For as long as this document existed it had exactly
+these five sentences — and the goof did a sixth thing: it posted into the channel under the
+streamer's own account on every reroll. Nobody noticed until it ran on a real channel and its
+streamer asked why it was talking for them. **The missing scenario was the only one where the
+goof acted outward** — every sentence that did get written describes something happening on the
+streamer's own screen. Full story: [Decisions](Decisions.md). The rule it produced outlives it:
 
 **Anything the goof does under the streamer's identity gets a sentence of its own**, phrased so
 deleting it is an obvious option. `chat:send` is the capability that makes this checkable rather
@@ -310,7 +301,10 @@ Deliberately not designed here. The creation flow's obligation is narrower: **tr
 
 ## Step 12 — Live
 
-**Done.** Twitch OAuth and the chat source are verified against a real Twitch app — [the live run](Build%20Notes.md#the-first-live-twitch-run) closed what had been the project's oldest gap. Posting *to* chat (`chat:send`) is the one part still unexercised, and now doubly so: `sendMessage` has never run against Twitch, and since spotlight dropped its announcement no goof in the contract set declares the capability either.
+**Done.** Twitch OAuth and the chat source are verified against a real Twitch app. Posting *to*
+chat is the one part still unexercised, and doubly so: `sendMessage` has never run against
+Twitch, and since spotlight dropped its announcement no goof in the contract set declares
+`chat:send` either. See [Status](STATUS.md).
 
 ## Step 13 — It is wrong, on stream
 
@@ -355,4 +349,9 @@ Reused unchanged: `checkBundleShape`, `rules.ts`, `compileBundle` and its conten
 
 **Catalog retrieval is a later milestone, not this one.** "Bingo but chat fills the board" has a [Goof Catalog](Goof%20Catalog.md) entry with real structure behind it, and feeding those to the model should raise quality. It is additive — retrieval on top of a prompt that already works — and the request log is what makes it testable, since by then there are real descriptions to measure a hit against. Build the flow first.
 
-**Determinism drops off the critical path.** [Contract Dry-Run](Contract%20Dry-Run.md#4-goofs-are-non-deterministic-by-construction) called `goof.random()`/`goof.now()` an M6 blocker because a repair loop cannot reproduce the bug it is fixing, and [Build Notes](Build%20Notes.md) repeated it. Overstated: generated tests catch that class and much more, while seeded randomness catches nothing by itself. Its honest remaining job is keeping generated tests from being *flaky* — a model testing a shuffle that calls `Math.random()` writes either a weak assertion or an intermittent one, and an intermittent test inside a capped loop lets it converge by luck. Real, small, and not a blocker: it comes out of M6 and rides along with the generated-test runner, which is the only thing that cares.
+**Determinism drops off the critical path.** Called an M6 blocker by the dry-run; overstated.
+Generated tests catch that class and more, while seeded randomness catches nothing by itself.
+Its honest remaining job is keeping generated tests from being *flaky* — an intermittent test
+inside a capped repair loop lets the loop converge by luck. It rides along with the generated-test
+runner, which is the only thing that cares. `goof.random()`/`goof.now()` now exist; see
+[Status](STATUS.md#in-flight-uncommitted).

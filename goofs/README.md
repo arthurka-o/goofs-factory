@@ -15,8 +15,12 @@ They differ on all four goof-owned parts:
 |---|---|---|
 | State | flat scalars | collections (`cells[]`, `marked[]`) |
 | Controls | fixed, unparameterized | a 25-cell grid plus a square editor, re-declared as the board changes |
-| Capabilities | declares `["chat", "pool", "tts"]` | declares `[]` |
+| Capabilities | declares `["chat:read", "pool", "tts"]` | declares `[]` |
 | View | one avatar | a grid |
+
+Spotlight declares `chat:read` and **not** `chat:send`: it observes chat and never posts under
+the streamer's account. That split exists because a goof that posts as the streamer and one that
+only listens used to declare themselves identically — see [Decisions](../docs/Decisions.md).
 
 The capabilities row is the sharpest, and it is now a **declaration rather than a description**:
 each bundle carries a `capabilities.ts`, read off the bundle at compile time and stored on the

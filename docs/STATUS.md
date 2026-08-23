@@ -1,0 +1,122 @@
+# Status
+
+**The only place milestone status lives.** README and [Implementation Plan](Implementation%20Plan.md)
+link here rather than restating it. If you update state, update it here and nowhere else.
+
+Last verified: 2026-08-23, branch `m2-contract`, 52 commits ahead of `master`.
+
+## Gate
+
+`pnpm typecheck` — 12 tasks, clean. `pnpm test` — **158 passing, 0 failing** (runtime 56,
+codegen 35, platform-primitives 33, tts 19, llm 15). `pnpm test:browser` — 3 passing, separate
+because it needs Playwright's Chromium on the machine, which `pnpm test`'s "runs on a fresh
+checkout" promise cannot cover.
+
+Re-measure with `--force` rather than trusting a cached Turbo run, and rather than trusting this
+line.
+
+## Milestones
+
+| | State |
+|---|---|
+| M0 Foundations | **Partial.** Scaffold, SQLite, secrets, both processes run. No `litestream`, nothing deployed, `docker compose build` still never run. |
+| M1 Twitch auth + chat | **Done.** OAuth against a real Twitch app; a real message from a real channel arrived. `sendMessage` is the one part unexercised — it posts into a live channel, so it sits behind `twitch-probe --send`. |
+| M2 The contract | **Done.** All three "done when" conditions automated in `apps/runtime/test/contract.test.ts`. |
+| M3 Overlay host + panel + graphics library | **Done.** All three verified against both goofs on real processes. |
+| M4 TTS + audio-reactive animation | **Done.** Real speech via Azure; one speaker and two independent speakers both asserted by the browser harness. Every TTS and LLM call is metered per instance. |
+| M5 Dry-mode | **Done.** A fabricated cast fills a goof's pool unprompted and drives the whole speech path with no real viewer and no API key. |
+| M6 LLM codegen pipeline | **Partial.** See below. |
+| M7–M9 | Not started. |
+
+## M6, precisely
+
+Describe → generate → validate → repair → compile runs headless against a real vendor.
+`generate-goof` drives it end to end and compiles the result through the real loader.
+
+Given bingo's own seed description — bingo being deliberately *not* the worked example —
+`deepseek-v4-pro` produced a plausibly usable bingo on the first round with no repair;
+`deepseek-v4-flash` needed two rounds and produced one whose board cannot be written on. Both of
+flash's defects and the one pro showed instead are **invisible to every static check that
+exists**: they typecheck, they lint, they load, and the goof does the wrong thing correctly.
+
+That is the argument for generated tests being next rather than another prompt rule. Patching per
+observed failure is whack-a-mole against a surface with no edge, and each patch is a rule written
+from one sample.
+
+**Not met:** spotlight is untried and is the worked example, so regenerating it proves little, and
+**nothing generated has ever been run** — not started, not rehearsed, not one assertion about
+whether it marks a square. No storage, no attribution, no triage, no screens.
+
+## Deployment: none, and what that buys
+
+**Not deployed. One laptop, not on GitHub, no users, no streamers, no data anyone would miss.**
+
+- **Breaking changes are free.** Contract changes, `GoofContext` additions and removals, schema
+  migrations, renames across every package — take them now. There is nobody to break.
+- **The database is disposable**, on one condition: everything in it must be reproducible from
+  seed. `seedContractGoofs` rebuilds both contract goofs from `goofs/` on boot. The moment
+  something exists that seed cannot reproduce, that stops being true — and *that* is the thing to
+  notice, not the wipe.
+- **The "point of no return" reasoning is sound but not yet binding.** The goof-facing contract is
+  genuinely the expensive thing to change once bundles are generated and stored; no bundles are
+  stored yet. Until then, prefer the correct change over the compatible one.
+
+Free to break is **not** free to spend — `.env` holds real credentials and TTS/LLM calls are real
+money.
+
+**This ends on an explicit say-so.** Arthur will state when the project moves to staging or
+production. Until then assume all of the above holds; after, assume none of it does.
+
+## In flight, uncommitted
+
+`goof.random()` / `goof.now()` — the determinism fix. **Half done and not committed.** The SDK
+declares both, `platform-primitives` implements them, `pool.pickRandom` draws from the injected
+source, and bingo uses them. **The lint ban is missing**: `packages/codegen/src/rules.ts` does not
+yet ban `Math.random` / `new Date()`, so a generated bundle can still be non-deterministic.
+
+Several docs still describe this as entirely unbuilt. They are wrong; this section is right.
+
+## Known incomplete, deliberately
+
+- **Chat filtering filters nothing.** The seam is wired into every instance
+  (`FilteredChatSource`) and passes everything through. What is missing above it is config:
+  policy is meant to be per-instance and streamer-configured, and there is no column, no panel
+  surface, and no default policy. `resolveChatFilter` already takes the instance id, so the work
+  lands in one function.
+- **Nothing prices a usage row.** Rows hold raw characters and tokens because the conversion rates
+  are an open question in [Business Model](Business%20Model.md), and a placeholder currency figure
+  on a streamer's screen would be believed. Pricing can read history — vendor and SKU are on every
+  row.
+- **The generation pipeline has no attribution, no storage, and no way in but a CLI.** Every call
+  `generate-goof` makes is unbilled (`goofInstanceId` is not nullable and there is no instance
+  yet), making it the largest unmetered spender in the system.
+- **A failed generation is not metered.** It cost tokens; `LlmProvider` reports usage only on
+  success. Pre-existing, and slightly likelier now that `generateObject` retries once.
+- **Validation says a bundle is well-formed, never that it is right.**
+- **`llm.generateObject` has no caller in a shipped bundle** — exercised only by tests.
+- **Two of three LLM vendors have never answered a real call.** DeepSeek has. Anthropic and OpenAI
+  are unproven on exactly the axis the three differ on: structured output.
+- **`goof_usage_events` grows without bound**, like generation attempts.
+- **Auth is one seeded streamer from env config.** The control panel is reachable by anyone who
+  can reach the box.
+- **`/api/uploads` is an unauthenticated write-to-disk endpoint.** Content-type validated, 8MB per
+  file, random filenames, 507 past 500MB. That bounds the damage; it does not close the hole.
+- **No sandboxing of generated code.** Explicitly out of MVP scope; the capability-passing
+  contract is what keeps it a swap rather than a rewrite.
+
+## Next, in dependency order
+
+1. **Generated tests, and a runner.** The class of defect M6 actually produces is invisible to
+   every check that exists. `logic.test.ts` as an optional bundle file is what catches it. Drags
+   along the determinism lint ban above, which is the only thing that keeps a generated test from
+   being flaky inside a capped repair loop.
+2. **Pre-install usage attribution.** `goofInstanceId` nullable, rows gain a definition and keep
+   the streamer, usage reported on the error path. Until this lands the repair loop spends
+   unbilled.
+3. **Storage.** Write a validated bundle as a definition version and auto-create an instance.
+   `seedGoofBundle` already does every part except being reachable.
+4. **The three screens** — describe, scenarios, escalation — and triage in front of them.
+5. **The request log.** Every description with its verdict and outcome. The only thing that will
+   ever say whether a prompt change helped.
+
+Still open, unchanged: `docker compose build` has never run. The Twitch write path is unexercised.

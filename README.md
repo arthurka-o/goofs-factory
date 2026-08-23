@@ -2,66 +2,15 @@ SaaS that lets Twitch streamers produce interactive stream segments ("goofs") wi
 them from scratch — LLMs combine tested primitives into the goof a streamer describes. See
 [docs/Vision.md](docs/Vision.md).
 
-## Status: M5 done — the contract, the overlay host, the control panel, speech, and rehearsal
+## Status
 
-A first MVP was built end to end and then deleted. It worked, but it encoded one specific goof
-into the shared type packages, so a second goof would have required editing our own source — the
-opposite of the product. [docs/Implementation Plan.md](docs/Implementation%20Plan.md) has the
-diagnosis and the replacement contract; that document is the thing to read first.
+**M0 partial · M1–M5 done · M6 partial · M7 onward not started.** The contract, the overlay
+host, the control panel, speech, rehearsal and a headless codegen pipeline all work; nothing is
+deployed and nothing generated has ever been run.
 
-The tree builds, typechecks, and its contract harness passes. What exists now:
-
-- **M0 — done, M1 — done.** Monorepo scaffold, SQLite + token crypto, Twitch OAuth routes, and
-  an EventSub chat source that has now connected to a real Twitch app and received a real
-  message. `docker compose build` has still never been run. `sendMessage` is the one part of M1
-  still unexercised — it posts into a live channel, so it is opt-in behind `twitch-probe --send`.
-- **M2 — done.** The goof↔platform contract, both hand-written contract goofs running on it, and
-  the automated harness for all three of M2's "done when" conditions.
-- **M3 — done.** The graphics library, the generic overlay host, and the control panel that
-  renders whatever a goof publishes. Both goofs have views; a theme change restyles both from one
-  column with no bundle regenerated.
-- **TTS provider abstraction — done** (out of band, after M3). `packages/tts` fronts ElevenLabs,
-  Azure, and local fixture/silent providers. A **voice binds to a vendor**, so one goof can voice
-  two speakers on two vendors — which vendor is worth paying for is a judgement per role, not per
-  deployment. `TTS_PROVIDER` is now just the fallback for a voice that names none.
-- **M4 — done.** Real speech (Azure) is verified against a live account, and the audio-reactive
-  half is automated: [`test/browser`](test/browser/README.md) drives both overlays in Chromium
-  and asserts one speaker animating and two speakers animating independently. Every TTS and LLM
-  call is now metered per instance and carries the vendor that served it, and the control panel
-  shows a streamer what they have spent.
-- **M5 — done.** Rehearsal fills the spotlight goof's pool with a fabricated cast of twelve
-  viewers who opt in unprompted, a reroll selects one, and that viewer's generated chatter is
-  spoken — no real viewer, no hand-typed message, no API key. `@goofs/llm` became a provider
-  registry shaped like `@goofs/tts` along the way, which is the last place the
-  capability-passing rule was still broken.
-- **Pre-M6 contract dry-run — done, and its blocking gaps closed.** Three more catalog goofs
-  (chess, the D&D cast, the viewer-count curtain) written as real bundles and typechecked
-  against the SDK, to find what the contract cannot express before codegen is tuned against
-  it. Four gaps, three now fixed. `tts.speak(text, { await: true })` resolves on playback end,
-  so a cast can read a script instead of guessing at durations — the overlay reports the end
-  back up its socket, which is the only thing in the product the browser tells the runtime.
-  `stats` is a reserved capability name, so a viewer-count goof can declare itself honestly.
-  And `llm.generateObject(prompt, shape)` takes the shape as a data literal and returns it
-  typed, so a goof that needs a number back from a model stops hand-rolling prompt-for-JSON.
-  One remains, inside M6: `goof.random()`/`goof.now()`, so a rehearsal can be replayed. See
-  [docs/Contract Dry-Run.md](docs/Contract%20Dry-Run.md).
-- **M6 — partial.** The codegen pipeline runs headless: describe a goof in plain language,
-  `@goofs/codegen` generates a bundle, validates it (shape, banned APIs, and a `tsc --noEmit`
-  that compiles the bundle together with the entry module the loader synthesizes around it),
-  repairs it inside a capped loop, and `generate-goof` compiles the result through the real
-  loader. Given bingo's own one-sentence description — bingo being deliberately not the worked
-  example in the prompt — `deepseek-v4-pro` produces a plausibly usable bingo on the first
-  round, while `deepseek-v4-flash` needs two rounds and produces one you cannot write squares
-  on. Both faults flash showed, and the one pro shows instead, are invisible to every static
-  check there is, which is why generated tests are next rather than another prompt rule. The
-  milestone's "done when" is not met: spotlight is untried and is the worked example, and
-  nothing generated has ever been run. No storage, no attribution, no screens.
-  [docs/The Generation Prompt.md](docs/The%20Generation%20Prompt.md) covers what the model is
-  sent; `generate-goof --print-prompt` dumps it for free.
-- **M7 onward** — not started.
-
-[docs/Build Notes.md](docs/Build%20Notes.md) is the handoff document: what is genuinely verified,
-what is only written, and the decisions worth not re-deriving.
+[docs/STATUS.md](docs/STATUS.md) is the single source of truth — milestones, what is genuinely
+verified versus only written, what is deliberately incomplete, and what comes next. It is not
+restated here or in the Implementation Plan, so it can only be stale in one place.
 
 ## The rule this codebase exists to hold
 
@@ -183,56 +132,28 @@ anything — which is precisely why no in-process test can stand in for it.
 
 ## What's real vs. not yet
 
-Real: the capability-passing contract, published controls with dynamic re-declaration, durable
-opaque state with coalesced write-through, persisted instance lifecycle, the definition/instance
-split with immutable pinned versions, content-addressed bundle compilation, the TTS channel
-budget and drop policy, per-instance usage metering, encrypted Twitch tokens, per-instance WS
-fan-out, the token-gated overlay
-host, the generic control panel — laid out as a desk around a live preview of the real overlay
-route, with a guide layer over it and dev-only plumbing pages behind it — and runtime theming.
-Chat filtering has a seam every instance reads through, which currently applies no policy.
+See [docs/STATUS.md](docs/STATUS.md). Kept there rather than here because it changes every
+session, and a claim about what works is the one thing that must not be duplicated.
 
-The audio-reactive path is verified in a real browser on every run of `pnpm test:browser`: one
-speaker animating to a real spoken line, and two speakers voiced at once animating independently.
-
-Metered spend is real and attributed: one row per external call, carrying the instance, the
-vendor and the provider-side SKU, with the panel reading the totals back off the table so a
-restart cannot forget them. What is *not* real is pricing — the rows hold raw characters and
-tokens, because the goof-token conversion rates are still an open question and a placeholder
-currency figure on a streamer's screen would be believed. Dry-mode's generated chatter is real
-LLM spend that belongs to the rehearsal harness rather than to any goof, so it is deliberately
-attributed to nobody.
-
-Live Twitch chat is now real. `TwitchChatSource` has run against a real Twitch app: OAuth
-completed, Twitch confirmed the EventSub subscription in 1231ms, and a message typed in the
-channel arrived stamped with the Twitch source identity. Getting there fixed three defects a
-first live run would have hit — a token Twurple would never have refreshed, a double-connect
-that delivered every message twice, and a `connect()` that resolved before Twitch had accepted
-the subscription. What is still unexercised is the *write* path: `sendMessage` posts into a real
-channel, so it sits behind `twitch-probe --send` and nobody has opted in yet.
-
-Not verified against the real thing: `docker compose build` has still never been run. The LLM path *is* now real — DeepSeek
-has answered both `generateText` and `generateObject` through `llm-probe` — but Anthropic and
-OpenAI have not been called, and structured output is the axis the three vendors differ on, so
-`llm-probe` is worth a run per vendor rather than once overall.
-
-Not yet built: the creation flow's screens, triage, generated tests and storage around the codegen pipeline (M6), and the one contract gap the dry-run turned up that is still open — `goof.random()`/`goof.now()`, with the globals banned, so a rehearsal replays. Deliberately out of MVP
-scope: sandboxing of generated code, billing, and any auth layer beyond one seeded streamer —
-the control panel is reachable by anyone who can reach the box.
+The short version: the capability-passing contract, the generic overlay host and control panel,
+durable opaque state, per-instance metering, live Twitch chat, and real speech are all verified
+against real processes or real accounts. Pricing, chat-filter policy, generated-goof storage and
+any auth layer beyond one seeded streamer are not built.
 
 ## Docs
 
+- [Status](docs/STATUS.md) — **start here.** Milestones, what is verified, what is next.
+- [Decisions](docs/Decisions.md) — an index into where each design decision is documented *in
+  the code*, plus the arguments that span too many files to live in one.
+- [CLAUDE.md](CLAUDE.md) — the rule, repo constraints that look like bugs, workflow traps.
 - [Vision](docs/Vision.md) — problem, solution, audience
 - [Architecture](docs/Architecture.md) — components, the platform/goof boundary, security model
 - [MVP](docs/MVP.md) — scope of the first shippable thing
 - [Implementation Plan](docs/Implementation%20Plan.md) — the contract, stack, storage, build sequence
 - [Goof Catalog](docs/Goof%20Catalog.md) — concrete goofs shaping what primitives we need
-- [Contract Dry-Run](docs/Contract%20Dry-Run.md) — three catalog goofs walked through the contract, and what broke
-- [Goof Creation Flow](docs/Goof%20Creation%20Flow.md) — the end-to-end user flow: describe →
-  clarify → approve scenarios → generate tests and bundle → validate → repair → install →
-  rehearse → live → fix. The design M6 builds against
-- [The Generation Prompt](docs/The%20Generation%20Prompt.md) — what the model is sent when a
-  goof is generated, what is derived vs. authored, and which file to edit to change it
+- [Contract Dry-Run](docs/Contract%20Dry-Run.md) — what three catalog goofs found missing in the contract
+- [Goof Creation Flow](docs/Goof%20Creation%20Flow.md) — the end-to-end user flow M6 builds against
+- [The Generation Prompt](docs/The%20Generation%20Prompt.md) — what the model is sent
 - [Business Model](docs/Business%20Model.md) — tiers, metering, open pricing questions
-- [Build Notes](docs/Build%20Notes.md) — **start here to pick the work up**: current state,
-  non-obvious decisions, what's verified vs. only written, next steps
+
+Design rationale lives in code comments, not here — see [Decisions](docs/Decisions.md) for why.
