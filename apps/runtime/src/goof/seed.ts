@@ -37,12 +37,22 @@ export const CONTRACT_GOOFS = [
   },
 ];
 
-export interface SeedOptions {
+/**
+ * What storing a bundle needs, with no opinion about where the bundle came from.
+ *
+ * Split out from {@link SeedOptions} because a generated bundle never touches `goofs/` — it
+ * arrives as files in memory from the pipeline, and requiring a directory would mean writing
+ * it to disk purely to read it back.
+ */
+export interface StoreOptions {
   db: Db;
-  /** Repo-root `goofs/` directory. */
-  goofsDir: string;
   streamerId: string;
   cacheRoot: string;
+}
+
+export interface SeedOptions extends StoreOptions {
+  /** Repo-root `goofs/` directory. */
+  goofsDir: string;
 }
 
 /**
@@ -89,6 +99,32 @@ export interface GoofFixture {
 }
 
 /**
+ * Everything about a bundle that the bundle itself does not say.
+ *
+ * `origin` and `visibility` are the two the fixtures and generated goofs actually disagree
+ * about: the contract goofs are `library`/`library` because they are ours and every streamer
+ * gets them, and a goof a streamer described is `generated`/`private` because it is theirs.
+ * Nothing downstream infers either from the code, so they are stated here or not at all.
+ */
+export interface StoredGoofIdentity {
+  definitionId: string;
+  instanceId: string;
+  name: string;
+  description: string;
+  /**
+   * Omit to derive it from what the bundle declared.
+   *
+   * A generated goof has no one to ask — nobody has read the code, and the streamer described
+   * a bit rather than an architecture — but the answer is sitting in `capabilities.ts`, which
+   * is required precisely so questions like this stop being guesses. The fixtures state theirs
+   * because they were written before the declaration existed and it costs nothing to keep.
+   */
+  kind?: "static" | "llm-enabled";
+  origin: "generated" | "library";
+  visibility: "private" | "library";
+}
+
+/**
  * Seeds one bundle directory as a definition, an immutable version, and an instance.
  *
  * Split out of `seedContractGoofs` so a caller with its own fixture can reach it without the
@@ -101,21 +137,51 @@ export async function seedGoofBundle(
   options: SeedOptions,
   fixture: GoofFixture
 ): Promise<SeededGoof> {
+  const files = await readBundle(join(options.goofsDir, fixture.slug));
+  return storeGoofBundle(options, files, {
+    definitionId: fixture.definitionId,
+    instanceId: `inst-${fixture.slug}`,
+    name: fixture.name,
+    description: fixture.description,
+    kind: fixture.kind,
+    origin: "library",
+    visibility: "library",
+  });
+}
+
+/**
+ * Compiles a bundle and writes it as a definition, an immutable version, and an instance.
+ *
+ * **The only path from files to a goof a streamer can open**, and it is deliberately the same
+ * one for both producers. The contract goofs go through it from disk on every boot; a
+ * generated bundle goes through it from memory once. If the generated path had its own copy,
+ * the thing seeding proves every single boot — that compiling, versioning, pinning and
+ * instancing all still work — would stop being evidence about the path that matters.
+ *
+ * Compile first, store second — always. A definition version that exists in the database is
+ * compilable by construction, which is what moves "it didn't build" off the stream and into
+ * generation time where it belongs. Nothing here is reached unless `compileBundle` returned.
+ */
+export async function storeGoofBundle(
+  options: StoreOptions,
+  files: GoofBundleFiles,
+  identity: StoredGoofIdentity
+): Promise<SeededGoof> {
   const { db, streamerId } = options;
 
   db.insert(streamers).values({ id: streamerId }).onConflictDoNothing().run();
 
-  const files = await readBundle(join(options.goofsDir, fixture.slug));
   const compiled = await compileBundle(files, { cacheRoot: options.cacheRoot });
 
   db.insert(goofDefinitions)
     .values({
-      id: fixture.definitionId,
-      name: fixture.name,
-      description: fixture.description,
-      kind: fixture.kind,
-      origin: "library",
-      visibility: "library",
+      id: identity.definitionId,
+      name: identity.name,
+      description: identity.description,
+      kind: identity.kind ?? (compiled.capabilities.includes("llm") ? "llm-enabled" : "static"),
+      origin: identity.origin,
+      visibility: identity.visibility,
+      authorStreamerId: identity.origin === "generated" ? streamerId : null,
     })
     .onConflictDoNothing()
     .run();
@@ -123,7 +189,7 @@ export async function seedGoofBundle(
   const versions = db
     .select()
     .from(goofDefinitionVersions)
-    .where(eq(goofDefinitionVersions.definitionId, fixture.definitionId))
+    .where(eq(goofDefinitionVersions.definitionId, identity.definitionId))
     .all();
 
   const match = versions.find((v) => v.bundleHash === compiled.bundleHash);
@@ -134,7 +200,7 @@ export async function seedGoofBundle(
     version = versions.reduce((max, v) => Math.max(max, v.version), 0) + 1;
     db.insert(goofDefinitionVersions)
       .values({
-        definitionId: fixture.definitionId,
+        definitionId: identity.definitionId,
         version,
         files,
         bundleHash: compiled.bundleHash,
@@ -166,14 +232,14 @@ export async function seedGoofBundle(
       })
       .where(
         and(
-          eq(goofDefinitionVersions.definitionId, fixture.definitionId),
+          eq(goofDefinitionVersions.definitionId, identity.definitionId),
           eq(goofDefinitionVersions.version, version)
         )
       )
       .run();
   }
 
-  const instanceId = `inst-${fixture.slug}`;
+  const instanceId = identity.instanceId;
   const [existing] = db
     .select()
     .from(goofInstances)
@@ -186,16 +252,18 @@ export async function seedGoofBundle(
       .values({
         id: instanceId,
         streamerId,
-        goofDefinitionId: fixture.definitionId,
+        goofDefinitionId: identity.definitionId,
         pinnedVersion: version,
         running: false,
         overlayToken: randomUUID(),
       })
       .run();
   } else if (existing.pinnedVersion !== version) {
-    // Fixture-only behaviour. A real instance pins its version precisely so a shared goof
-    // can't change under a live stream; everything seeded through here is our own source,
-    // edited by us, and leaving it pinned to stale code would just be confusing.
+    // Reachable only by re-seeding a fixture, and that is a property of the ids rather than a
+    // check here: a generated goof gets a fresh definition and a fresh instance every time, so
+    // it never finds an `existing` to repin. A real instance pins its version precisely so a
+    // shared goof can't change under a live stream; the contract goofs are our own source,
+    // edited by us, and leaving them pinned to stale code would just be confusing.
     console.log(
       `[seed] repinning ${instanceId} from version ${existing.pinnedVersion} to ${version}`
     );
@@ -208,7 +276,7 @@ export async function seedGoofBundle(
       .from(goofDefinitionVersions)
       .where(
         and(
-          eq(goofDefinitionVersions.definitionId, fixture.definitionId),
+          eq(goofDefinitionVersions.definitionId, identity.definitionId),
           eq(goofDefinitionVersions.version, existing.pinnedVersion)
         )
       )
@@ -231,7 +299,7 @@ export async function seedGoofBundle(
   }
 
   return {
-    definitionId: fixture.definitionId,
+    definitionId: identity.definitionId,
     instanceId,
     version,
     bundleHash: compiled.bundleHash,
@@ -239,9 +307,7 @@ export async function seedGoofBundle(
 }
 
 /**
- * Compile first, store second — always. A definition version that exists in the database is
- * compilable by construction, which is what moves "it didn't build" off the stream and into
- * generation time where it belongs.
+ * Both contract goofs, on every boot, through the same store path a generated goof takes.
  */
 export async function seedContractGoofs(options: SeedOptions): Promise<SeededGoof[]> {
   const seeded: SeededGoof[] = [];
