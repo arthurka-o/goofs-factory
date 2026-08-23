@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
+import type { GoofBundleFiles } from "@goofs/goof-sdk";
 import { readBundle } from "./harness";
 import { runBundleTests } from "../src/goof/testRunner";
 
@@ -47,5 +48,79 @@ describe("a bundle's own tests", () => {
       "failures are attributed to the test file the repair round will read"
     );
     assert.match(problems[0].message, /marked and unmarked/);
+  });
+});
+
+/**
+ * What the child process is for.
+ *
+ * Each of these is a bundle that, run in the runtime's own process, would take the runtime
+ * with it — a hang, an exit, a read of the environment the runtime was started with. They are
+ * written by replacing bingo's `logic.test.ts` wholesale, because the defect has to live in
+ * generated code that the platform agreed to run, which is exactly what a bundle's own tests
+ * are.
+ *
+ * `globalThis.process` rather than `process`: the lint ban is written against the bare
+ * identifier, and reaching it through the global object walks straight past it. That is a real
+ * gap in a static check and it is the argument for the process boundary underneath — a bundle
+ * only has to be caught by one of the two.
+ */
+function bingoWithTest(source: string): Promise<GoofBundleFiles> {
+  return readBundle("bingo").then((files) => ({ ...files, "logic.test.ts": source }));
+}
+
+const singleCase = (name: string, body: string) => `
+import type { GoofTestCase } from "@goofs/goof-sdk";
+import type { State } from "./state";
+
+const tests: GoofTestCase<State>[] = [
+  { name: ${JSON.stringify(name)}, async run(test) { ${body} } },
+];
+
+export default tests;
+`;
+
+describe("generated code runs where it can be killed", () => {
+  test("a test that never returns is a failed round, not a hung runtime", async () => {
+    const files = await bingoWithTest(
+      singleCase("spins forever", "while (true) {} test.assert(true, 'unreachable');")
+    );
+
+    const started = Date.now();
+    const problems = await runBundleTests(files, { timeoutMs: 3000 });
+
+    assert.equal(problems.length, 1);
+    assert.match(problems[0].message, /did not finish within 3s/);
+    // The case that was in flight, which only the child's own progress report can supply.
+    assert.match(problems[0].message, /spins forever/);
+    assert.ok(Date.now() - started < 12_000, "it was killed rather than waited out");
+  });
+
+  test("a bundle cannot read the credentials the runtime was started with", async () => {
+    process.env.GOOFS_TEST_FAKE_SECRET = "must-not-be-readable";
+    try {
+      const files = await bingoWithTest(
+        singleCase(
+          "reads the environment",
+          "test.assertEqual(globalThis.process.env.GOOFS_TEST_FAKE_SECRET, undefined, 'leaked');"
+        )
+      );
+
+      assert.deepEqual(await runBundleTests(files), []);
+    } finally {
+      delete process.env.GOOFS_TEST_FAKE_SECRET;
+    }
+  });
+
+  test("a bundle that kills its own process is reported, not silently passed", async () => {
+    const files = await bingoWithTest(
+      singleCase("exits", "globalThis.process.exit(0); test.assert(true, 'unreachable');")
+    );
+
+    const problems = await runBundleTests(files);
+
+    assert.equal(problems.length, 1);
+    assert.match(problems[0].message, /stopped without a result/);
+    assert.equal(problems[0].file, "logic.test.ts");
   });
 });

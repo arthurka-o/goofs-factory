@@ -30,6 +30,14 @@ describe("banned APIs in generated logic", () => {
     }
   });
 
+  test("reading the runtime's own process is blocked", () => {
+    // `process.env` is the one that matters: the runtime loads real vendor credentials into
+    // its environment, and publishing one into state exfiltrates it without any network call.
+    assert.match(messagesFor("logic.ts", `const k = process.env.AZURE_TTS_KEY;`), /process is banned/);
+    assert.match(messagesFor("logic.ts", `process.exit(0);`), /process is banned/);
+    assert.match(messagesFor("view.tsx", `const k = process.env.HOME;`), /process is banned/);
+  });
+
   test("dynamic import and require are blocked", () => {
     assert.match(messagesFor("logic.ts", `const m = await import("node:fs");`), /Dynamic import/);
     assert.match(messagesFor("logic.ts", `const m = require("node:fs");`), /require\(\)/);

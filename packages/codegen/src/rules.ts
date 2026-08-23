@@ -82,6 +82,21 @@ const UNIVERSAL_SYNTAX = [
     selector: "CallExpression[callee.name='require']",
     message: "require() is banned — only static imports from the goof SDK are allowed.",
   },
+  {
+    /**
+     * `process.env` is the reason this is here. The runtime loads `.env` — real vendor
+     * credentials — into its own environment, and a goof that reads one and publishes it into
+     * state has exfiltrated it to the overlay without touching the network. The test runner
+     * hands generated code a scrubbed environment for the same reason; this is the half that
+     * applies to a goof running for real, where the environment is the runtime's own.
+     *
+     * `process.exit` and the rest come along with it, and none of them have a legitimate use:
+     * a goof's entire access to the world outside itself is the context it is handed.
+     */
+    selector: "MemberExpression[object.name='process']",
+    message:
+      "process is banned — a goof reaches everything outside itself through the goof context.",
+  },
   ...NONDETERMINISM_SYNTAX,
 ];
 
