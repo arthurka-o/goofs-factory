@@ -7,8 +7,8 @@ Last verified: 2026-08-23 on `master`, which is the working branch — all work 
 
 ## Gate
 
-`pnpm typecheck` — 12 tasks, clean. `pnpm test` — **187 passing, 0 failing** (runtime 60,
-codegen 46, platform-primitives 39, tts 19, llm 15, web 8). `pnpm test:browser` — 3 passing,
+`pnpm typecheck` — 12 tasks, clean. `pnpm test` — **191 passing, 0 failing** (runtime 63,
+codegen 47, platform-primitives 39, tts 19, llm 15, web 8). `pnpm test:browser` — 3 passing,
 separate because it needs Playwright's Chromium on the machine, which `pnpm test`'s "runs on a
 fresh checkout" promise cannot cover.
 
@@ -94,14 +94,17 @@ in `generate.ts` had no field to carry it, so every generated bundle reached `ru
 tests, and a bundle with no tests is reported clean. Fixed, and `packages/codegen/test/pipeline.test.ts`
 now drives `runTests` directly — it had no coverage at all, which is why nothing noticed.
 
-Three limits, all deliberate:
+Where it runs, and the two limits that remain:
 
-- **No timeout, no sandbox, and this is no longer CLI-only.** Generated code runs in the
-  runtime's own process, and since `/create` landed a *browser button* triggers it. The lint bans
-  are what make that defensible; they do not stop `while (true)`, which hangs the runtime rather
-  than a command someone is watching. This limit was written as "fine while generation is a CLI a
-  person watches, and the first thing to change when it is not" — it is now not, so this is that
-  first thing.
+- **Generated code runs in a child process, not the runtime's.** `runBundleTests` spawns
+  `testWorker.ts`, hands it the bundle over IPC, and kills it after 15s. A hang is a failed round
+  naming the case that was in flight; a crash or an OOM costs one round instead of the process
+  holding every live instance; and the child gets an allowlisted environment, so a bundle that
+  reads `process.env` finds no credentials there. `process` is banned by lint as well — the two
+  are independent, and reaching it as `globalThis.process` defeats only the first.
+  What this is **not** is a real sandbox: generated code still runs as this user with this
+  filesystem, kept off both by static lint bans. That stays the answer only while the person who
+  typed the description is the person running the box.
 - **`test.advance()` moves `goof.now()` only** — a `setTimeout` the goof set does not fire early.
   A goof whose behaviour is on a real timer cannot be tested on that axis yet.
 - **Nothing requires a bundle to have tests.** A model that answers the `tests` field with an
@@ -181,7 +184,10 @@ production. Until then assume all of the above holds; after, assume none of it d
   can reach the box.
 - **`/api/uploads` is an unauthenticated write-to-disk endpoint.** Content-type validated, 8MB per
   file, random filenames, 507 past 500MB. That bounds the damage; it does not close the hole.
-- **No sandboxing of generated code.** Explicitly out of MVP scope; the capability-passing
+- **No true sandboxing of generated code.** A bundle's *tests* now run in a killable child
+  with a scrubbed environment, which is what makes a browser-triggered generation safe from a
+  `while (true)`. A goof running for real still runs in the runtime's process, and neither case
+  is confined by anything but the lint bans. Explicitly out of MVP scope; the capability-passing
   contract is what keeps it a swap rather than a rewrite.
 
 ## Next, in dependency order

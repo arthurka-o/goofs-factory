@@ -40,6 +40,13 @@ export interface RunGoofTestsOptions<TState> {
   /** Its `state.ts` initial state. Each case starts from a fresh copy. */
   initialState: TState;
   cases: GoofTestCase<TState>[];
+  /**
+   * Called as each case begins, before the goof's `start` runs for it.
+   *
+   * For callers that can be killed mid-run. A case that never returns produces no result, so
+   * the only record that it was the one running is the announcement made before it started.
+   */
+  onCaseStart?: (name: string) => void;
 }
 
 class AssertionFailed extends Error {}
@@ -167,6 +174,7 @@ export async function runGoofTests<TState>(
   const results: GoofTestResult[] = [];
 
   for (const testCase of options.cases) {
+    options.onCaseStart?.(testCase.name);
     results.push(await runOne(testCase, options));
   }
 

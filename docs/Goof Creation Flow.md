@@ -263,7 +263,7 @@ Cheapest first:
 
 1–4 were always the plan. **Step 5 is what this document argues for**, and it catches what the others structurally cannot: logic that typechecks, lints clean, is coherent, and is wrong. A subtly biased shuffle passes 1–4.
 
-Running generated tests means **executing generated code before storing it** — but generated logic already runs in the runtime process and sandboxing is deferred, so no new trust boundary. And the tests are themselves generated, so they get the same lint bans; a test that calls `fetch` is not a test.
+Running generated tests means **executing generated code before storing it**. That was argued as no new trust boundary — generated logic already runs in the runtime process — and the argument held only while a person was watching a CLI. It stopped holding when `/create` put the trigger behind a browser button, so the test run is now the one part that *is* isolated: a child process with a scrubbed environment, killed after 15s, so a generated `while (true)` is a failed round rather than a hung runtime. See `apps/runtime/src/goof/testRunner.ts`. The tests are themselves generated, so they get the same lint bans on top; a test that calls `fetch` is not a test.
 
 ## Step 8 — Repair, and what happens when it does not converge
 
