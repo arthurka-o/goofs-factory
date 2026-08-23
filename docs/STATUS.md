@@ -7,13 +7,16 @@ Last verified: 2026-08-23 on `master`, which is the working branch — all work 
 
 ## Gate
 
-`pnpm typecheck` — 12 tasks, clean. `pnpm test` — **166 passing, 0 failing** (runtime 60,
-codegen 39, platform-primitives 33, tts 19, llm 15). `pnpm test:browser` — 3 passing, separate
-because it needs Playwright's Chromium on the machine, which `pnpm test`'s "runs on a fresh
-checkout" promise cannot cover.
+`pnpm typecheck` — 12 tasks, clean. `pnpm test` — **181 passing, 0 failing** (runtime 54,
+codegen 46, platform-primitives 39, tts 19, llm 15, web 8). `pnpm test:browser` — 3 passing,
+separate because it needs Playwright's Chromium on the machine, which `pnpm test`'s "runs on a
+fresh checkout" promise cannot cover.
 
 Re-measure with `--force` rather than trusting a cached Turbo run, and rather than trusting this
-line.
+line. Until recently `--force` was the *only* way to measure: `goofs/` was not a dependency of
+the packages whose tests read it, so editing a contract goof left the whole suite cached and
+green. It is a devDependency of `@goofs/runtime` and `@goofs/codegen` now, for the build graph
+rather than the import graph.
 
 ## Milestones
 
@@ -62,6 +65,11 @@ chat, TTS and the LLM stubbed at the far end, so nothing a test does reaches a v
 money. `generateGoof` takes the runner as an injected `runTests`, because `@goofs/codegen`
 executes nothing it generates — `apps/runtime` owns the compile step and hands the capability in.
 
+That path was inert when it landed: the prompt asked for `logic.test.ts` and the answer schema
+in `generate.ts` had no field to carry it, so every generated bundle reached `runTests` with no
+tests, and a bundle with no tests is reported clean. Fixed, and `packages/codegen/test/pipeline.test.ts`
+now drives `runTests` directly — it had no coverage at all, which is why nothing noticed.
+
 Three limits, all deliberate:
 
 - **No timeout, no sandbox.** Generated code runs in the pipeline's own process. The lint bans
@@ -69,8 +77,9 @@ Three limits, all deliberate:
   generation is a CLI a person watches, and the first thing to change when it is not.
 - **`test.advance()` moves `goof.now()` only** — a `setTimeout` the goof set does not fire early.
   A goof whose behaviour is on a real timer cannot be tested on that axis yet.
-- **Nothing requires a bundle to have tests.** A model that writes none is not failed for it, so
-  "validated" still means "well-formed, plus whatever it chose to assert".
+- **Nothing requires a bundle to have tests.** A model that answers the `tests` field with an
+  empty string is not failed for it, so "validated" still means "well-formed, plus whatever it
+  chose to assert".
 
 ## Deployment: none, and what that buys
 
