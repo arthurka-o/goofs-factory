@@ -771,6 +771,21 @@ textarea {
   font-size: 0.88rem;
 }
 
+/* Plain prose lists — the affordance list on the create screen, its hints, and the round
+   log during a generation. Kept unstyled beyond spacing on purpose: these are sentences a
+   streamer reads, and anything that makes them look like options invites clicking them. */
+.affordances {
+  margin: 0;
+  padding-left: 1.1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  font-size: 0.9rem;
+}
+.affordances li {
+  color: var(--text);
+}
+
 .instances {
   list-style: none;
   margin: 0;
