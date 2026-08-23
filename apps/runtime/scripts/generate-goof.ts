@@ -16,7 +16,7 @@
  */
 // Imported for its side effect: it is what anchors `.env` to the repo root.
 import "../src/env";
-import { readdir, readFile, mkdir, writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -27,11 +27,10 @@ import {
   type WorkedExample,
 } from "@goofs/codegen";
 import { resolveLlmProvider } from "@goofs/llm";
-import type { GoofBundleFiles } from "@goofs/goof-sdk";
 import { env } from "../src/env";
+import { loadWorkedExample, NoSuchExampleError } from "../src/goof/example";
 import { compileBundle, BundleCompileError } from "../src/goof/loader";
 import { runBundleTests } from "../src/goof/testRunner";
-import { CONTRACT_GOOFS } from "../src/goof/seed";
 
 interface Args {
   description: string;
@@ -92,32 +91,13 @@ async function readStdin(): Promise<string> {
   return Buffer.concat(chunks).toString("utf8").trim();
 }
 
-/** Reads a bundle directory the way the seeder does — every `.ts`/`.tsx` file, as one unit. */
-async function readBundle(dir: string): Promise<GoofBundleFiles> {
-  const files: GoofBundleFiles = {};
-  for (const entry of await readdir(dir, { withFileTypes: true })) {
-    if (entry.isFile() && /\.(ts|tsx)$/.test(entry.name)) {
-      files[entry.name] = await readFile(join(dir, entry.name), "utf8");
-    }
-  }
-  return files;
-}
-
 async function loadExample(slug: string): Promise<WorkedExample> {
-  const dir = join(env.goofsDir, slug);
-  const files = await readBundle(dir).catch(() => {
-    usage(`No bundle at ${dir}`);
-  });
-  if (Object.keys(files).length === 0) usage(`No bundle files in ${dir}`);
-
-  // The description a streamer would have typed to get this bundle, taken from where the
-  // seeder already keeps it. Inventing a second one here would mean the example teaches the
-  // model a mapping from description to code that nothing else in the system agrees with.
-  const seeded = CONTRACT_GOOFS.find((goof) => goof.slug === slug);
-  if (!seeded) {
-    usage(`No description on record for ${slug} — add it to CONTRACT_GOOFS or pick another.`);
+  try {
+    return await loadWorkedExample(env.goofsDir, slug);
+  } catch (err) {
+    if (err instanceof NoSuchExampleError) usage(err.message);
+    throw err;
   }
-  return { description: seeded.description, files };
 }
 
 function slugify(name: string): string {
