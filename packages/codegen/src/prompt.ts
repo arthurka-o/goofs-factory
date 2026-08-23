@@ -1,0 +1,212 @@
+import {
+  BUNDLE_CAPABILITIES,
+  BUNDLE_CONTROLS,
+  BUNDLE_ENTRY,
+  BUNDLE_STATE,
+  BUNDLE_VIEW,
+  type GoofBundleFiles,
+} from "@goofs/goof-sdk";
+import { contractSurface } from "./surface";
+import { CONTRACT_FILE, contractModuleSource } from "./typecheck";
+import { formatValidationProblems, type ValidationProblem } from "./validate";
+
+/**
+ * What the model is told, and why it is told in this order.
+ *
+ * The system half is byte-identical for every generation and every repair round of every
+ * goof, so a vendor's prompt cache sees the same prefix each time and only the description or
+ * the failing bundle is new. That is worth more than it looks: a repair loop runs the same
+ * ~12k tokens of contract three or four times per goof.
+ *
+ * Two of the four sections are *derived* rather than written — the platform surface comes out
+ * of the packages themselves and the worked example is a real bundle read off disk — so the
+ * prompt cannot describe a contract that no longer exists.
+ */
+
+export interface WorkedExample {
+  /** Plain language, the way a streamer would ask for it. */
+  description: string;
+  files: GoofBundleFiles;
+}
+
+/**
+ * The judgement that has no type to live in.
+ *
+ * Everything here is either mechanically enforced somewhere (and repeated so the model does
+ * not have to discover it through a failed round) or a decision recorded in the docs and the
+ * two hand-written bundles. Nothing here is speculation about what models get wrong: the
+ * Implementation Plan asks for this section to be *derived from bundles that actually went
+ * wrong*, and none have gone wrong yet because none have been generated. This is the
+ * pre-evidence version and should be rewritten against real failures once the request log
+ * has some, rather than grown by guessing.
+ */
+const AUTHORING_RULES = `
+## How a goof is written
+
+**Everything you may do arrives as \`goof\`.** The context object is passed into \`start\`.
+Never import the platform, never reach for a global, never open your own door to the network
+or the disk. The only imports allowed anywhere in a bundle are \`@goofs/goof-sdk\`,
+\`@goofs/overlay-primitives\`, and the bundle's own files by relative path with no extension.
+
+**Declare exactly what you reach for.** \`capabilities.ts\` lists the capabilities \`logic.ts\`
+actually uses, and nothing it does not. An empty array is a real declaration and the right one
+for a goof that touches nothing external. \`chat:send\` posts into the channel under the
+streamer's own account, where viewers cannot tell it from something they typed — only declare
+it when talking in the streamer's name is the point of the goof, not as a way to announce
+something the overlay already shows.
+
+**State is the whole input to the overlay.** Publish what the view renders and nothing else —
+no audio urls, no \`speaking\` flags, no derived values the view can compute. \`publish\`
+replaces each top-level key you pass, so publish a whole array to change one element of it.
+
+**Controls are published, and re-published.** Declare them at startup, then declare the whole
+list again whenever what the panel should show has changed — that is normal, not exceptional.
+A board's marks and labels live in the declaration itself.
+
+**When the goof owns the truth a control edits, write it back** with \`controls.set\`.
+A text field that edits something the goof also changes by other means goes stale otherwise:
+the field keeps showing what the streamer last typed while the goof says something else.
+
+**Give a control a \`group\` when it operates the goof rather than configures it.** The panel
+puts grouped controls on the desk next to the action; an ungrouped text field reads as config
+and lands in the rail with the OBS url.
+
+**Ship empty, and declare the pen.** If the content is the joke — the squares on a board, the
+questions in a quiz — the streamer writes it, so a control they write it *with* is part of the
+goof and not an extra. Shipping empty without one is a goof nobody can use. Do not fill the
+content in with stock text, and do not let placeholder labels stand in for the editor. What the
+platform owes them is that whatever they write survives a restart, which it does, because it is
+state.
+
+**Audio belongs to the platform.** Ask for text to be spoken as a named speaker and bind the
+matching component in the view to the same name. Voice names are roles you invent —
+\`"narrator"\`, \`"villain"\` — that the streamer binds to a real voice; never a vendor's
+voice id. A \`speak\` call resolves when the line is *dispatched* and may legitimately be
+dropped when every channel is busy, so never treat it as proof anyone heard it. Pass
+\`{ await: true }\` only where the next line must not start until this one ends, as in a cast
+reading a script.
+
+**Ask a model for a shape when the answer is used, not spoken.** \`llm.generateObject\` with a
+descriptor returns typed data; \`llm.complete\` is for when the text itself is the product.
+Never prompt for JSON in prose and parse it yourself.
+
+**Nothing is guaranteed to be there.** \`pool.pickRandom\` returns null on an empty pool, which
+is the ordinary state of a goof nobody has opted into yet — not an error. Handle it and say so
+through \`goof.log\`.
+
+**Views render through the primitives.** Compose \`Stage\`, \`Anchor\` and the component
+vocabulary. Position with anchors, never coordinates. Every colour, size, space and duration is
+a token reference — a raw hex value or a pixel literal is how a design system dies, and it is
+rejected at validation. Return \`null\` when there is nothing to show; the overlay is
+transparent and sits on top of the streamer's scene.
+
+**Chat is filtered before you see it.** Do not filter it again.
+`.trim();
+
+const FILE_CONTRACT = `
+## What you produce
+
+A bundle of files. Exact names, exact exports:
+
+| file | exports |
+|---|---|
+| \`${BUNDLE_STATE}\` | \`State\` (a type) and \`initialState: State\` |
+| \`${BUNDLE_CONTROLS}\` | \`controls: ControlDescriptor[]\` — the first declaration, before the goof runs |
+| \`${BUNDLE_ENTRY}\` | a **default** export \`start(goof: GoofContext<State>)\`, optionally returning a cleanup function |
+| \`${BUNDLE_CAPABILITIES}\` | \`capabilities: GoofCapabilityManifest\` |
+| \`${BUNDLE_VIEW}\` | a **default** export \`View({ state, controls }: GoofViewProps<State>)\` — optional |
+
+\`${BUNDLE_VIEW}\` is the only optional one, and leaving it out is a real choice: a goof with
+no overlay presence is legitimate, and the overlay renders nothing for it. Omit it by
+answering with an empty string.
+
+The platform compiles this module against your bundle. You do not write it and cannot change
+it, but every error it reports is yours to fix:
+
+\`\`\`ts
+// ${CONTRACT_FILE}
+${contractModuleSource().trim()}
+\`\`\`
+`.trim();
+
+function renderBundle(files: GoofBundleFiles): string {
+  return Object.entries(files)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([path, contents]) => `\`\`\`ts\n// ${path}\n${contents.trim()}\n\`\`\``)
+    .join("\n\n");
+}
+
+/**
+ * The system prompt: role, rules, the platform's real type surface, and one bundle that
+ * works.
+ *
+ * The worked example is an argument passed in rather than a constant read off disk, because
+ * *which* example is shown is a real decision with a real cost — it is the strongest signal in
+ * the prompt, and a goof generated beside spotlight will look like spotlight. It also has to
+ * stay a decision: once definitions live in a library, the example worth showing is one near
+ * what was asked for, not whichever bundle happened to be checked into the repo.
+ */
+export function buildSystemPrompt(example: WorkedExample): string {
+  return `
+You write **goofs**: small interactive bits that run on a live Twitch stream. A streamer
+describes what they want in their own words and you produce the code for it.
+
+A goof is not an app. It runs beside a stream the streamer is already busy running, so it is
+operated from a control panel with a few controls on it, it shows what it needs to on a
+transparent overlay, and it keeps whatever it knows across a restart without being asked.
+
+${FILE_CONTRACT}
+
+${AUTHORING_RULES}
+
+## The platform
+
+Everything below is the real type surface of the two packages a bundle may import. It is
+generated from those packages, so it is what is actually there.
+
+\`\`\`ts
+${contractSurface()}
+\`\`\`
+
+## A complete bundle
+
+Asked for: "${example.description}"
+
+${renderBundle(example.files)}
+`.trim();
+}
+
+/** The user turn for a first attempt: the description, and nothing else. */
+export function buildGenerationPrompt(description: string): string {
+  return `Write the bundle for this goof.\n\n"${description.trim()}"`;
+}
+
+/**
+ * The user turn for a repair round.
+ *
+ * The whole bundle goes back rather than a diff or the failing file alone: the files are one
+ * unit and most real failures are a disagreement *between* two of them, so a model shown only
+ * `logic.ts` will fix the symptom there rather than the state type that caused it.
+ */
+export function buildRepairPrompt(
+  description: string,
+  files: GoofBundleFiles,
+  problems: ValidationProblem[]
+): string {
+  return `
+The bundle you wrote for this goof does not pass validation.
+
+"${description.trim()}"
+
+${renderBundle(files)}
+
+## Problems
+
+${formatValidationProblems(problems)
+  .map((line) => `- ${line}`)
+  .join("\n")}
+
+Fix the cause rather than the symptom, and answer with the complete bundle again — every
+file, including the ones you did not change.
+`.trim();
+}
