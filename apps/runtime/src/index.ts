@@ -7,6 +7,7 @@ import { ChatSourceRouter } from "./chatSource/router";
 import { SimulatedChatSource } from "./chatSource/simulated";
 import { TWITCH_SOURCE, TwitchChatSource } from "./chatSource/twitch";
 import { GoofManager } from "./goof/manager";
+import { GenerationJobs } from "./goof/generation";
 import { seedContractGoofs } from "./goof/seed";
 import { createHttpServer } from "./httpServer";
 import { attachWsServer, broadcast, setOverlayEventHandler } from "./wsServer";
@@ -88,6 +89,12 @@ async function main(): Promise<void> {
     manager,
     router,
     simulated,
+    generation: new GenerationJobs({
+      db,
+      goofsDir: env.goofsDir,
+      cacheRoot: env.goofCacheDir,
+      streamerId: env.streamerId,
+    }),
     connectLive: async () => {
       twitch ??= new TwitchChatSource(db, env.streamerId);
       await twitch.connect();

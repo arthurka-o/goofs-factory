@@ -2,8 +2,15 @@ import express, { type NextFunction, type Request, type Response } from "express
 import { existsSync } from "node:fs";
 import { basename, join } from "node:path";
 import { goofInstances, type Db } from "@goofs/db";
+import { resolveLlmProvider } from "@goofs/llm";
 import type { ControlDispatch, PlatformAction } from "@goofs/types";
 import { env } from "./env";
+import { placeholderDescription } from "./goof/example";
+import {
+  GenerationUnavailableError,
+  toJobView,
+  type GenerationJobs,
+} from "./goof/generation";
 import type { GoofManager } from "./goof/manager";
 import type { ChatSourceRouter } from "./chatSource/router";
 import type { SimulatedChatSource } from "./chatSource/simulated";
@@ -15,6 +22,7 @@ export interface HttpServerDeps {
   simulated: SimulatedChatSource;
   /** Swapping to live chat needs credentials, so it's injected rather than built here. */
   connectLive: () => Promise<void>;
+  generation: GenerationJobs;
 }
 
 /**
@@ -52,6 +60,60 @@ export function createHttpServer(deps: HttpServerDeps) {
   app.get("/instances", (_req, res) => {
     const rows = deps.db.select().from(goofInstances).all();
     res.json({ ok: true, instances: rows });
+  });
+
+  /**
+   * Everything the describe screen needs before a streamer types anything, in one call.
+   *
+   * The provider is on it because spending is about to be confirmed and the confirmation has
+   * to name what it is confirming — "this calls deepseek-v4-pro" is the fact that makes the
+   * second click meaningful rather than ceremony. The placeholder is on it because the
+   * description that produced the worked example lives in the runtime's `CONTRACT_GOOFS`, and
+   * the alternative is a second copy in the web app that can silently stop being the one the
+   * model is taught from.
+   */
+  app.get("/goofs/new", (_req, res) => {
+    const provider = resolveLlmProvider();
+    res.json({
+      ok: true,
+      provider: { name: provider.name, model: provider.model, real: provider.real },
+      placeholder: placeholderDescription(),
+    });
+  });
+
+  /**
+   * Starts a generation and answers immediately with the job to poll. Four rounds against a
+   * real vendor outlasts every proxy in the path, so the work cannot happen inside the request.
+   */
+  app.post("/goofs", (req, res) => {
+    const description = String((req.body as { description?: unknown }).description ?? "").trim();
+    if (!description) {
+      res.status(400).json({ ok: false, error: "Describe the goof you want." });
+      return;
+    }
+
+    try {
+      res.json({ ok: true, job: toJobView(deps.generation.start(description)) });
+    } catch (err) {
+      // 409 rather than 500: nothing is broken, the request is just not one we will serve —
+      // no vendor configured, or a generation already running for this streamer.
+      if (err instanceof GenerationUnavailableError) {
+        res.status(409).json({ ok: false, error: err.message });
+        return;
+      }
+      throw err;
+    }
+  });
+
+  app.get("/goofs/jobs/:id", (req, res) => {
+    const job = deps.generation.get(req.params.id);
+    if (!job) {
+      // Also what a restart looks like: jobs live in memory, so "gone" and "never existed"
+      // are the same answer here, and the screen treats both as start again.
+      res.status(404).json({ ok: false, error: "No such generation job" });
+      return;
+    }
+    res.json({ ok: true, job: toJobView(job) });
   });
 
   app.get("/instances/:id/snapshot", async (req, res) => {

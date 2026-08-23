@@ -249,3 +249,69 @@ export interface InstanceSnapshot {
    */
   usage: InstanceUsage;
 }
+
+/**
+ * A generation in flight, as the create screen sees it.
+ *
+ * Here rather than in the runtime because it crosses a process boundary: the runtime writes
+ * it, a Next route proxies it, and a client component renders it. Retyping it in the web app
+ * would make the two halves of one flow free to disagree about what "failed" carries.
+ *
+ * Nothing on it is goof-specific — a round, a token count and an outcome describe generating
+ * anything, and the goof's own vocabulary never appears.
+ */
+export type GenerationStatus = "running" | "done" | "failed";
+
+export interface GenerationRound {
+  round: number;
+  /** Empty when the round produced a valid bundle. Already formatted for reading. */
+  problems: string[];
+  inputTokens: number;
+  outputTokens: number;
+}
+
+/**
+ * What a generation is doing right now, in the words someone waiting would use.
+ *
+ * Deliberately a copy of `@goofs/codegen`'s union rather than an import of it: this package is
+ * the wire vocabulary and depends on nothing, and the two are structurally identical so the
+ * runtime assigns one to the other without a cast. `compiling` is the one phase only reported
+ * here, because it happens after the pipeline has handed the bundle back.
+ */
+export type GenerationPhase = "writing" | "fixing" | "checking" | "testing" | "compiling";
+
+export interface GenerationJob {
+  id: string;
+  /** The streamer's own words, kept so a failed screen can offer them back for editing. */
+  description: string;
+  status: GenerationStatus;
+  /** What it is doing now, so a minute inside one round is not a minute of silence. */
+  phase?: GenerationPhase;
+  /** Which round that phase belongs to, and the cap it is counting against. */
+  round: number;
+  maxRounds: number;
+  rounds: GenerationRound[];
+  /** Set once the bundle is stored and installed — where the streamer is sent next. */
+  instanceId?: string;
+  definitionId?: string;
+  /** What the model called the goof, and its one-line summary of what it wrote. */
+  name?: string;
+  summary?: string;
+  /** Why it could not be accepted, in the same vocabulary the rounds report. */
+  problems?: string[];
+  error?: string;
+  startedAt: number;
+  finishedAt?: number;
+}
+
+/**
+ * What the describe screen needs before a streamer types anything.
+ *
+ * `provider.real` is the one field the screen must not omit: generation against a configured
+ * vendor costs money, and the confirmation that says so has to name what it is about to call.
+ */
+export interface CreateContext {
+  provider: { name: string; model: string; real: boolean };
+  /** A description known to produce a working goof, shown as the placeholder. */
+  placeholder: string;
+}

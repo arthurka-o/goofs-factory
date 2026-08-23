@@ -22,6 +22,15 @@ import { validateBundle, type ValidationProblem } from "./validate";
  * and is therefore the part that can be tested with nothing but a scripted provider.
  */
 
+/**
+ * What a round is doing right now.
+ *
+ * Named for what a person watching would say is happening, not for the function being called:
+ * the audience for this is a streamer waiting on a screen, and "typechecking" is the same fact
+ * as "checking it" in a language nobody has to translate.
+ */
+export type GenerationPhase = "writing" | "fixing" | "checking" | "testing";
+
 export interface GenerationAttempt {
   /** 1 is the first generation; every round after it is a repair. */
   round: number;
@@ -67,6 +76,14 @@ export interface PipelineOptions {
   /** Called as each round finishes, so a caller can report progress as it happens. */
   onAttempt?: (attempt: GenerationAttempt) => void;
   /**
+   * Called as each round *starts* a step, so a caller can report progress inside a round.
+   *
+   * A round is where the time goes — a model call is tens of seconds, and `onAttempt` fires
+   * only once it is over. Without this, everything between "started" and "round 1 finished" is
+   * one undifferentiated wait, which is indistinguishable on screen from nothing happening.
+   */
+  onPhase?: (phase: GenerationPhase, round: number) => void;
+  /**
    * Runs the bundle's own `logic.test.ts` and reports what failed, as problems the repair
    * round can act on.
    *
@@ -91,17 +108,20 @@ export async function generateGoof(options: PipelineOptions): Promise<Generation
   let problems: ValidationProblem[] = [];
 
   for (let round = 1; round <= maxAttempts; round++) {
+    options.onPhase?.(latest === undefined ? "writing" : "fixing", round);
     latest =
       latest === undefined
         ? await generateBundle(options)
         : await repairBundle({ ...options, files: latest.files, problems });
 
+    options.onPhase?.("checking", round);
     problems = validateBundle(latest.files).problems;
 
     // Only once the static checks pass: a bundle that does not typecheck cannot be compiled,
     // and reporting "your tests did not run" alongside the type error that stopped them is
     // noise in front of the thing to fix.
     if (problems.length === 0 && options.runTests) {
+      options.onPhase?.("testing", round);
       problems = await options.runTests(latest.files);
     }
 
