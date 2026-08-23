@@ -110,8 +110,13 @@ export function formatProblems(problems: LintProblem[]): string[] {
 }
 
 /**
- * Still to add in M6, and deliberately not half-built here: bans on raw color and dimension
- * literals in `view.tsx` (token references only), which need custom rules rather than core
- * ESLint selectors, plus the cross-file coherence checks — every declared control has a
- * handler and vice versa, every field the view reads exists on `State`.
+ * Still missing: bans on raw color and dimension literals in `view.tsx` (token references
+ * only), which need custom rules rather than core ESLint selectors. The prompt states the
+ * rule and nothing enforces it, so a view with a hex value in it validates today.
+ *
+ * The cross-file coherence checks that used to be listed here are done, and not as lint rules
+ * — `typecheck.ts` compiles a bundle together with the entry module the loader synthesizes
+ * around it, which turns "the view reads a field `State` does not have" into an ordinary type
+ * error. Rules that would have walked the AST to rediscover what the compiler already knows
+ * are not worth writing.
  */
