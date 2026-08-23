@@ -13,6 +13,14 @@ export interface SpeakOptions {
   /**
    * Names a speaker. The view binds a component to the same name, so each avatar animates
    * to *its own* voice rather than to a global amplitude. Defaults to `"default"`.
+   *
+   * **Naming a speaker here and binding it in the view are two halves of one thing.** A name
+   * nothing binds is inert: the platform publishes amplitude to a channel with no listener, the
+   * line plays, and the overlay sits perfectly still through it. Nothing errors, which is what
+   * makes it easy to ship — the audio is right and only the screen is wrong.
+   *
+   * So if this goof has a view at all, something in it should be bound to this name —
+   * `SpeakingAvatar` needs no image to do it.
    */
   as?: string;
   /**
