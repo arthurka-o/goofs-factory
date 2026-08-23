@@ -7,8 +7,8 @@ Last verified: 2026-08-23 on `master`, which is the working branch — all work 
 
 ## Gate
 
-`pnpm typecheck` — 12 tasks, clean. `pnpm test` — **158 passing, 0 failing** (runtime 56,
-codegen 35, platform-primitives 33, tts 19, llm 15). `pnpm test:browser` — 3 passing, separate
+`pnpm typecheck` — 12 tasks, clean. `pnpm test` — **162 passing, 0 failing** (runtime 56,
+codegen 39, platform-primitives 33, tts 19, llm 15). `pnpm test:browser` — 3 passing, separate
 because it needs Playwright's Chromium on the machine, which `pnpm test`'s "runs on a fresh
 checkout" promise cannot cover.
 
@@ -67,15 +67,6 @@ money.
 **This ends on an explicit say-so.** Arthur will state when the project moves to staging or
 production. Until then assume all of the above holds; after, assume none of it does.
 
-## In flight, uncommitted
-
-`goof.random()` / `goof.now()` — the determinism fix. **Half done and not committed.** The SDK
-declares both, `platform-primitives` implements them, `pool.pickRandom` draws from the injected
-source, and bingo uses them. **The lint ban is missing**: `packages/codegen/src/rules.ts` does not
-yet ban `Math.random` / `new Date()`, so a generated bundle can still be non-deterministic.
-
-Several docs still describe this as entirely unbuilt. They are wrong; this section is right.
-
 ## Known incomplete, deliberately
 
 - **Chat filtering filters nothing.** The seam is wired into every instance
@@ -107,9 +98,9 @@ Several docs still describe this as entirely unbuilt. They are wrong; this secti
 ## Next, in dependency order
 
 1. **Generated tests, and a runner.** The class of defect M6 actually produces is invisible to
-   every check that exists. `logic.test.ts` as an optional bundle file is what catches it. Drags
-   along the determinism lint ban above, which is the only thing that keeps a generated test from
-   being flaky inside a capped repair loop.
+   every check that exists. `logic.test.ts` as an optional bundle file is what catches it. Its
+   prerequisite is done: `goof.random()` / `goof.now()` exist and `rules.ts` now rejects the
+   ambient ones, so a generated test cannot be flaky inside the capped repair loop.
 2. **Pre-install usage attribution.** `goofInstanceId` nullable, rows gain a definition and keep
    the streamer, usage reported on the error path. Until this lands the repair loop spends
    unbilled.
