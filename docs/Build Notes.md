@@ -21,16 +21,16 @@ obvious from the code alone.
 | M4 TTS + audio-reactive animation | **Done.** All three "done when" conditions met. Real speech (Azure) verified against a live account; one speaker animating and two speakers animating independently are both asserted by an automated browser harness; metering now records every TTS and LLM call per instance, and the panel shows the spend. |
 | LLM provider abstraction | **Done, and now verified against a real account** — DeepSeek. `@goofs/llm` is a registry shaped like `@goofs/tts`, resolved once at boot and passed down. A deterministic `fixture` provider answers with no credentials, which is what makes rehearsal and CI credential-free. Three vendors: DeepSeek has answered real `generateText` and `generateObject` calls through `llm-probe`; Anthropic and OpenAI still typecheck and resolve without ever having been called. |
 | M5 Dry-mode | **Done.** All of the "done when" verified against a real runtime process and asserted in `apps/runtime/test/rehearsal.test.ts`. A fabricated cast fills a goof's pool unprompted and drives the whole speech path with no real viewer and no API key. |
-| M6–M9 | Not started. |
+| M6 LLM codegen pipeline | **Partial.** Describe → generate → validate → repair → compile runs headless against a real vendor. On `deepseek-v4-pro` bingo's description produces a plausibly usable bingo first try; on `deepseek-v4-flash` it does not. The "done when" is still not met — spotlight is untried and is the worked example, so regenerating it would prove little, and nothing generated has ever been run. No storage, no triage, no generated tests, no screens. |
+| M7–M9 | Not started. |
 
 Git: branch **`m2-contract`**, 33 commits ahead of **`master`** (the default branch is `master`,
 not `main` — an earlier version of this line said otherwise) and not yet merged.
 
-Gate as of the last commit: **12 packages typechecking, 132 tests passing, web build clean, plus
+Gate as of the last commit: **12 packages typechecking, 158 tests passing, web build clean, plus
 2 browser tests.** Measured with `--force` rather than off a cached Turbo run — the counts are
-runtime 56, codegen 10, tts 19, platform-primitives 32, llm 15, 0 failing. (The previous figure
-here read 103, with runtime 50 and platform-primitives 15; it had gone stale against the tree
-some commits before DeepSeek landed, so re-measure rather than trusting this line.) The browser tests are a
+runtime 56, codegen 35, tts 19, platform-primitives 33, llm 15, 0 failing. (This line has gone
+stale twice; re-measure rather than trusting it.) The browser tests are a
 separate command (`pnpm test:browser`, ~20s) because they need Playwright's Chromium on the
 machine, which `pnpm test`'s "runs on a fresh checkout" promise cannot cover.
 
@@ -92,9 +92,17 @@ a raw `{ controlId, value }` dispatch with no descriptor lookup in the way. Cont
 require touching component code. Gated by `devPagesEnabled` (`lib/dev.ts`): off in production
 unless `ENABLE_DEV_PAGES=1`, because there is no auth layer to put in front of them.
 
-`packages/codegen` holds only the static-ban half of M6's validation — `src/rules.ts`, the
-banned-API lint rules carried over from the first build, with tests asserting each ban actually
-fires. The generate/repair/compile pipeline around it does not exist yet.
+`packages/codegen` is now the M6 pipeline rather than only its static bans: `rules.ts` (the
+banned-API lint carried over from the first build), `surface.ts` (the platform's type surface,
+emitted from the packages themselves), `prompt.ts`, `typecheck.ts` (an in-memory `tsc --noEmit`
+over a bundle), `validate.ts`, `generate.ts` and `pipeline.ts` (the capped repair loop). It
+stops at "these files are valid" — compilation and storage belong to whoever is about to store
+the result — which is what lets the whole loop be tested against a scripted provider with no
+credentials. `apps/runtime/scripts/generate-goof.ts` drives it end to end from a description,
+and compiles the result through the real loader. What the model is actually sent, and which
+file to edit to change it, is [The Generation Prompt](The%20Generation%20Prompt.md) — and
+`generate-goof --print-prompt` dumps the real text for free, since four fifths of it is
+generated from the packages and a bundle on disk.
 
 ## Decisions whose reasoning isn't obvious from the code
 
@@ -595,6 +603,67 @@ Worth stating plainly: this was a two-token type change that cost an afternoon o
 and the type change is the least valuable part. What mattered is that a streamer looked at
 their own chat and asked a question the architecture had no answer to.
 
+### The prompt is derived from the packages, not transcribed from them
+
+`surface.ts` runs the TypeScript compiler over `@goofs/goof-sdk` and
+`@goofs/overlay-primitives`, emits their declarations, and pastes those into the system prompt.
+It never holds a copy of the contract.
+
+A hand-written copy would be a second source of truth, and the failure it produces is the worst
+kind available here: a model prompted with a stale surface writes bundles that are wrong in
+exactly the way the prompt taught it to be, and the repair loop then spends its whole budget
+arguing with `tsc` about a method the prompt promised exists. The prompt is the one artifact
+that cannot be allowed to drift from the contract, because it is the only one nobody reads.
+
+Declarations rather than source, because bodies are noise paid for by the token — but the
+**doc comments come along**, and that is the point rather than a side effect. Most of what a
+goof author has to get right is unstateable in a type: that `pickRandom` returning null is
+ordinary rather than exceptional, that `publish` replaces an array instead of merging it, that
+a voice name is a role the streamer binds and not a vendor's id. All of it is already written
+next to the types it constrains, because a human reading those packages needed it too.
+
+`@goofs/overlay-primitives` is therefore a dependency of `@goofs/codegen` — a React library
+depended on by a Node package that never imports it. It is there to be located and read, and a
+dependency edge is a more honest way to say that than joining a path from the repo root.
+
+### Cross-file coherence is a module the compiler checks, not a pass that walks the AST
+
+The plan called for "cross-file coherence checks — every declared control has a handler, every
+field the view reads exists on `State`". `typecheck.ts` gets most of that class for free by
+typechecking the bundle *together with the entry module the loader synthesizes around it*:
+
+```ts
+const _start: GoofStart<typeof initialState> = start;
+const _controls: ControlDescriptor[] = controls;
+const _capabilities: GoofCapabilityManifest = capabilities;
+const _view: ComponentType<GoofViewProps<typeof initialState>> = View;
+```
+
+Four lines, and four failure modes become ordinary type errors: a missing or misnamed export,
+controls that are not descriptors, logic written against a different state than `state.ts`
+declares, and a view whose props disagree with that same state. The last one is "every field
+the view reads exists on `State`", obtained structurally.
+
+The first is the one worth the trouble. The loader reads `initialState ?? {}` and
+`capabilities ?? []`, so a bundle that forgot its capability declaration loads *successfully*
+and reads as "reaches for nothing" — the exact inversion the declaration exists to prevent.
+Nothing else in the system would have said a word.
+
+Two things follow. Whatever the loader synthesizes and this file synthesizes must stay the same
+module, or validation stops describing what actually gets compiled. And errors reported against
+`__platform-contract.ts` name a file the model did not write, so the prompt shows it and says
+so: not yours to edit, still yours to fix.
+
+### The pipeline stops at "valid", and that is where the package boundary is
+
+`@goofs/codegen` generates, validates and repairs. It does not compile and does not store.
+`compileBundle` imports code into the running process and is the precondition of storage, so it
+belongs to whoever is about to store the thing — and keeping it out means the entire loop needs
+no database, no cache directory, no credentials, and can therefore be tested on every commit
+against a scripted provider. The generation pipeline is the part of this system most expensive
+to test by running it for real, which is the argument for making everything around the model
+free to test.
+
 ## Two constraints inherited from the first build
 
 Both were re-verified against the current tree. They look like things a tidy-minded person would
@@ -778,6 +847,78 @@ Actually executed and observed, not merely typechecked:
   response schema is injected into the system message.` It fires per call, so an M6 repair loop
   will emit it repeatedly; it is left on because the thing it warns about is a real difference in
   guarantee, not noise.
+- **A goof generated from a sentence, against a real vendor — three runs, two models.** `generate-goof` was given bingo's own seed description, bingo being
+  deliberately *not* the worked example in the prompt, with spotlight as the only example
+  shown. Both runs converged in two rounds for about two cents each: round 1 failed on
+  three missing-import errors the first time and on a `capabilities.ts` holding only a comment
+  the second, round 2 validated both times, and both results compiled through the runtime's
+  own `compileBundle`.
+
+  Everything structural landed unprompted, both times: `capabilities: []`, controls re-declared
+  on every change, `onPrefix` for the board, tokens-only in the view, content shipped empty.
+  Those are the properties the contract exists to force and the ones the first build got wrong.
+
+  **Neither bundle is a usable bingo, and the second is unusable for a different reason than
+  the first.** Run 1 had no way to write the squares at all — the panel offered a size, a grid
+  and a reset, with cells labelled `Cell 1`…`Cell 25` forever. That traced to a real hole in
+  the prompt: the authoring rules said a goof should ship empty and never said it must declare
+  the control the streamer fills it *with*, and the only worked example, spotlight, never
+  demonstrates a control that edits goof-owned content. So the rule gained its missing half and
+  run 2 changed exactly one variable.
+
+  It worked, in the narrow sense. Run 2 declares an editor — pick a square, type text, apply —
+  correctly `group`ed so the panel puts it on the desk. It is also worse in a new way: the
+  grid it declares hardcodes `label: "Square N"` and never shows the streamer what they typed,
+  so text goes into state and onto the overlay while the panel's board denies it exists. Run 1,
+  for all its faults, at least rendered `cells[i] || "Cell N"`. Neither run writes the applied
+  text back with `controls.set`, and both keep marks by index across a resize, which the
+  hand-written bundle deliberately does not do because at a different width index 7 is a
+  different square.
+
+  **The lesson is not "the prompt needs another rule".** The hypothesis was right and the fix
+  was causal — three controls became five, the affordance appeared — and the same area broke
+  somewhere else immediately. Patching per observed failure is whack-a-mole against a surface
+  with no edge, and each patch is a rule written from one sample. Nothing static can see any of
+  these: they are the goof doing the wrong thing correctly, they typecheck, they lint, they
+  load. This is the first-build failure restated in the new build — *it passed every check the
+  system has while being unusable* — and it is the concrete case for
+  [Goof Creation Flow](Goof%20Creation%20Flow.md)'s scenarios and generated tests being
+  load-bearing rather than nice to have. The prompt's authoring-judgement section should grow
+  from *failures a test caught*, which is what the Implementation Plan already says and what
+  these two runs are the argument for.
+
+  One thing the runs did fix outright: a repair round was being handed
+  `File '/abs/path/to/packages/codegen/src/__bundle__/capabilities.ts' is not a module`,
+  because the diagnostic scrubber only rewrote paths wrapped in `import(...)`. A bundle whose
+  `capabilities.ts` holds only a comment is now reported against `./capabilities.ts`, and a
+  test asserts no quoted absolute path reaches the model.
+
+  **Run 3 changed the model, not the prompt, and the answer changed.** `deepseek-v4-pro` on
+  the same description and the same fixed prompt came back **valid on the first round, no
+  repair**, with both of flash's defects absent: one text control per square so the board is
+  writable, `label: cell.label` on the grid so the panel shows what was typed, `controls.set`
+  write-back in a `syncControls` helper, and a resize that clears the board rather than letting
+  marks drift onto different squares. It also restructured the state from parallel
+  `cells[]`/`marked[]` arrays into `board: { id, label, marked }[]`, which makes the desync it
+  avoided structurally impossible. 13,450 in / 13,787 out — most of the output is reasoning
+  tokens — and 272s against flash's ~30s.
+
+  It has two faults of its own. **Resizing destroys every square the streamer wrote**, because
+  it publishes a fresh `emptyBoard(size)`; the hand-written bundle deliberately keeps the text
+  and clears only the marks, and going 5×5 → 6×6 here wipes twenty-five hand-written jokes.
+  And `controls.ts` and `logic.ts` each carry their own copy of the control builder and of
+  `SIZES`, where the hand-written bundle imports one from the other. Neither is visible to any
+  check the pipeline has.
+
+  So the question run 2 raised — prompt gap or model capability — is answerable: **both, and
+  mostly the model.** The prompt fix was necessary, since it is what made flash grow an editor
+  at all, and it was not sufficient. A model that could hold the whole contract got it right
+  with no repair on the same words. That is worth knowing before any more effort goes into
+  prompt rules: at n=1 per model it is not a reliability claim, but it does say the ceiling is
+  not where flash put it.
+
+  Nothing was run. All three compiled; none has started, been rehearsed, or had a single
+  assertion made about whether it marks a square.
 - Both goofs running concurrently on one platform; stopping one leaves the other untouched.
 - Two instances of one definition with fully independent state.
 - **A genuinely killed process** restarted and resumed only what was running, board still marked.
@@ -1099,40 +1240,54 @@ same primitive with the comparison flipped is two entirely different bits.
   `LlmProvider` reports usage only on success. Pre-existing — `complete` has had this since M4 —
   and now slightly likelier, since `generateObject` retries once. The fix is usage on the error
   path in the provider interface.
+- **The generation pipeline has no attribution, no storage, and no way in but a CLI.** Every
+  call `generate-goof` makes is unbilled — `goofInstanceId` is not nullable, and there is no
+  instance yet when the tokens are spent — so the pipeline is the largest unmetered spender in
+  the system. The [creation flow](Goof%20Creation%20Flow.md) lists it early in dependency order
+  for that reason. A validated bundle is written to disk and nothing writes it to the database,
+  so nothing can run a generated goof yet without seeding it by hand.
+- **Validation says a bundle is well-formed, never that it is right.** It typechecks, lints and
+  loads; whether it does what the streamer asked is unchecked, and the first real run produced a
+  bingo board with no way to write the squares on it. Generated tests are the answer and they do
+  not exist yet.
+- **Nothing measures whether the prompt is any good.** One vendor, one worked example, two goofs
+  it was written against, and no record of what was asked or how it went — the request log the
+  creation flow calls for is what would turn "it worked on bingo" into something with an error
+  rate. Until then, the authoring-judgement section of the prompt is written from the two
+  hand-written bundles and the docs, not from failures, which the Implementation Plan explicitly
+  warns is the weaker source.
 - No sandboxing of generated code. Explicitly out of MVP scope; the capability-passing contract is
   what keeps it a swap rather than a rewrite.
 
 ## Suggested next steps
 
-1. **An LLM key in `.env`, then `pnpm --filter @goofs/runtime llm-probe`.** M6 is the next
-   milestone and it rests entirely on a vendor path no call has ever gone down. One probe run
-   settles whether the key authenticates, whether the model id is right for the vendor, and —
-   the part that is not obvious — whether `generateObject` comes back in the requested shape,
-   which is the half M6's validation and every model-driven goof depend on and the half that
-   differs most between vendors. Cheap, and the alternative is finding out inside a repair loop.
-   Clear `LLM_MODEL` when changing `LLM_PROVIDER`; it is vendor-blind on purpose.
-2. ~~**Real Twitch credentials**, then exercise `TwitchChatSource`~~ — **done**. The write path
-   (`sendMessage`) is still unexercised: the probe's `--send` posts into a real channel, so it
-   is opt-in and nobody has opted in yet.
-3. `docker compose build` once, before assuming the deploy path works.
-4. **The last [contract dry-run](Contract%20Dry-Run.md) gap — downgraded, not closed.** Three
-   of its four are done: speech has a completion signal, `stats` is reserved, structured LLM
-   output is a descriptor. The fourth is determinism — `goof.random()`/`goof.now()` with the
-   ambient equivalents banned in `rules.ts` — and an earlier version of this list called it
-   "the risk M6 is most exposed to". That was inherited from the dry-run and is overstated.
-   M6's static validation is already deterministic, and its behavioural half is answered by
-   [generated tests](Goof%20Creation%20Flow.md), which catch the class this was built on and
-   much more; seeded randomness catches nothing by itself. Its remaining honest job is keeping
-   generated tests from being flaky inside a capped repair loop. Still cheap, still free right
-   now, and still means editing `goofs/bingo/logic.ts` — do it when a repair round is seen
-   chasing a flaky suite, with the case in hand.
+M6 is open and the headless pipeline works. What it needs next, roughly in the order the
+[creation flow](Goof%20Creation%20Flow.md) needs it:
 
-The avatar check that used to head this list is done: it is `pnpm test:browser` now, it found
-nothing new on the way in, and it is verified to catch two real regressions. See the entry in
-"Verified for real" for what it does and does not guard. The metering hooks that headed it after
-that are done too — M4 is closed, and so is M5. The contract decision that used to be item 3 is
-answered: [Contract Dry-Run](Contract%20Dry-Run.md) found four gaps, three are closed, and item 3
-is now the fourth.
+1. **Generated tests, and a runner for them.** The first real generation produced a bingo board
+   with no way to write the squares on it — well-formed, compiling, and wrong. That class is
+   invisible to every check that exists, and `logic.test.ts` as an optional bundle file is what
+   the flow already specifies to catch it. It also drags in the determinism fix
+   (`goof.random()`/`goof.now()`), which is the one thing that keeps a generated test from
+   being flaky inside a capped repair loop, and nothing else cares about it.
+2. **Pre-install usage attribution.** `goofInstanceId` nullable, rows gain a definition and keep
+   the streamer, usage reported on the error path. Until this lands, every token the pipeline
+   spends is unbilled, and the repair loop is what makes that expensive.
+3. **Storage**: write a validated bundle as a definition version and auto-create an instance, so
+   a generated goof can be rehearsed without being seeded by hand. `seedGoofBundle` already does
+   every part of this except being reachable from anywhere but a fixture list.
+4. **The three screens** — describe, scenarios, escalation — and the triage call in front of
+   them. The pipeline is what they drive; there is nothing to design against until it works,
+   and now it does.
+5. **The request log**, cheap and worth having before volume rather than after: every
+   description with its verdict, its definition and its outcome. It is the only thing that will
+   ever say whether a prompt change helped.
+
+Still open from before, unchanged:
+
+- `docker compose build` once, before assuming the deploy path works. It has never run.
+- The Twitch write path (`sendMessage`) is unexercised; `twitch-probe --send` posts into a real
+  channel and nobody has opted in.
 
 ## The rule, restated
 

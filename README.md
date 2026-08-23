@@ -45,7 +45,20 @@ The tree builds, typechecks, and its contract harness passes. What exists now:
   typed, so a goof that needs a number back from a model stops hand-rolling prompt-for-JSON.
   One remains, inside M6: `goof.random()`/`goof.now()`, so a rehearsal can be replayed. See
   [docs/Contract Dry-Run.md](docs/Contract%20Dry-Run.md).
-- **M6 onward** — not started. The codegen pipeline.
+- **M6 — partial.** The codegen pipeline runs headless: describe a goof in plain language,
+  `@goofs/codegen` generates a bundle, validates it (shape, banned APIs, and a `tsc --noEmit`
+  that compiles the bundle together with the entry module the loader synthesizes around it),
+  repairs it inside a capped loop, and `generate-goof` compiles the result through the real
+  loader. Given bingo's own one-sentence description — bingo being deliberately not the worked
+  example in the prompt — `deepseek-v4-pro` produces a plausibly usable bingo on the first
+  round, while `deepseek-v4-flash` needs two rounds and produces one you cannot write squares
+  on. Both faults flash showed, and the one pro shows instead, are invisible to every static
+  check there is, which is why generated tests are next rather than another prompt rule. The
+  milestone's "done when" is not met: spotlight is untried and is the worked example, and
+  nothing generated has ever been run. No storage, no attribution, no screens.
+  [docs/The Generation Prompt.md](docs/The%20Generation%20Prompt.md) covers what the model is
+  sent; `generate-goof --print-prompt` dumps it for free.
+- **M7 onward** — not started.
 
 [docs/Build Notes.md](docs/Build%20Notes.md) is the handoff document: what is genuinely verified,
 what is only written, and the decisions worth not re-deriving.
@@ -72,7 +85,7 @@ packages/
   goof-sdk/                 GoofContext + bundle/control/state/shape contracts (types only, no deps)
   platform-primitives/      Our implementations behind GoofContext
   overlay-primitives/       Graphics library: tokens, anchors, components, motion
-  codegen/                  Generate -> validate -> repair -> compile -> store (M6)
+  codegen/                  Generate -> validate -> repair (M6; compile and store are the runtime's)
   llm/                      Provider-agnostic model interface (only place an LLM vendor is named)
   tts/                      Provider-agnostic speech synthesis (only place a TTS vendor is named)
   db/                       Drizzle schema, SQLite client, token encryption
@@ -119,6 +132,11 @@ side exactly as they are on the backend side.
   *configured* LLM vendor and print what came back. Exits non-zero if the provider fell back to
   the fixture, which is the only way to tell a working key from a missing one: resolution
   degrades silently by design. Runs credential-free against `LLM_PROVIDER=fixture` too.
+- `pnpm --filter @goofs/runtime generate-goof "<description>"` — the M6 pipeline, end to end
+  from a sentence: generate, validate, repair, compile, and write the bundle to
+  `apps/runtime/generated/<slug>`. `--example <slug>` picks the worked example shown to the
+  model (default `spotlight`), `--attempts <n>` sets the round budget. Refuses to run against
+  the fixture provider, which returns canned text and would only look like a failed generation.
 - `pnpm --filter @goofs/runtime tts-probe -- <out-dir> [text]` — the same check for speech
 - `pnpm --filter @goofs/runtime twitch-probe -- [seconds] [--send]` — connect to real Twitch
   chat with the stored credentials, confirm Twitch *accepted* the subscription, and print the
@@ -198,7 +216,7 @@ has answered both `generateText` and `generateObject` through `llm-probe` — bu
 OpenAI have not been called, and structured output is the axis the three vendors differ on, so
 `llm-probe` is worth a run per vendor rather than once overall.
 
-Not yet built: the codegen pipeline (M6), and the one contract gap the dry-run turned up that is still open — `goof.random()`/`goof.now()`, with the globals banned, so a rehearsal replays. Deliberately out of MVP
+Not yet built: the creation flow's screens, triage, generated tests and storage around the codegen pipeline (M6), and the one contract gap the dry-run turned up that is still open — `goof.random()`/`goof.now()`, with the globals banned, so a rehearsal replays. Deliberately out of MVP
 scope: sandboxing of generated code, billing, and any auth layer beyond one seeded streamer —
 the control panel is reachable by anyone who can reach the box.
 
@@ -213,6 +231,8 @@ the control panel is reachable by anyone who can reach the box.
 - [Goof Creation Flow](docs/Goof%20Creation%20Flow.md) — the end-to-end user flow: describe →
   clarify → approve scenarios → generate tests and bundle → validate → repair → install →
   rehearse → live → fix. The design M6 builds against
+- [The Generation Prompt](docs/The%20Generation%20Prompt.md) — what the model is sent when a
+  goof is generated, what is derived vs. authored, and which file to edit to change it
 - [Business Model](docs/Business%20Model.md) — tiers, metering, open pricing questions
 - [Build Notes](docs/Build%20Notes.md) — **start here to pick the work up**: current state,
   non-obvious decisions, what's verified vs. only written, next steps
