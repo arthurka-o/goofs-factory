@@ -1,0 +1,181 @@
+import assert from "node:assert/strict";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before, describe, test } from "node:test";
+
+/**
+ * The two one-line defences the web app rests on, and nothing else here.
+ *
+ * Both are correct today and both would go unnoticed if a refactor dropped them: the overlay
+ * URL's token is what stops a guessed instance id pulling up a streamer's private overlay,
+ * and the `basename()` in the uploads route is the only thing standing between an attacker-
+ * shaped path segment and `readFile`. Neither is exercised by the browser harness, which
+ * only ever walks the happy path with the token it was handed.
+ *
+ * Route handlers are plain functions, so this needs no Next server — just an env pointed at
+ * a scratch database and a stubbed `fetch` where a handler would call the runtime.
+ *
+ * `process.env` is written before the first import on purpose. `@/lib/env` reads it at module
+ * scope and `@/lib/db` opens the database at module scope off the back of that, so a static
+ * import here would open the developer's real `data/goofs.db`.
+ */
+
+const dir = await mkdtemp(join(tmpdir(), "goofs-web-"));
+const uploadsDir = join(dir, "uploads");
+
+process.env.DATABASE_PATH = join(dir, "test.db");
+process.env.UPLOADS_DIR = uploadsDir;
+process.env.RUNTIME_PUBLIC_URL = "http://runtime.test";
+process.env.INTERNAL_API_TOKEN = "internal-token";
+
+const { goofDefinitions, goofInstances, streamers } = await import("@goofs/db");
+const { db } = await import("@/lib/db");
+const uploads = await import("@/app/api/uploads/[file]/route");
+const viewChunk = await import("@/app/overlay/[instanceId]/[token]/view/[hash]/route");
+
+const INSTANCE = "inst-under-test";
+const TOKEN = "the-real-overlay-token";
+const HASH = "abc123";
+
+const realFetch = globalThis.fetch;
+
+before(async () => {
+  await mkdir(uploadsDir, { recursive: true });
+
+  db.insert(streamers).values({ id: "streamer-1" }).run();
+  db.insert(goofDefinitions).values({ id: "def-1", name: "Under test" }).run();
+  // No version row: the gate reads the instance and nothing else, and a bundle these tests
+  // never compile has no business existing in their fixture.
+  db.insert(goofInstances)
+    .values({
+      id: INSTANCE,
+      streamerId: "streamer-1",
+      goofDefinitionId: "def-1",
+      pinnedVersion: 1,
+      overlayToken: TOKEN,
+    })
+    .run();
+});
+
+after(async () => {
+  globalThis.fetch = realFetch;
+  await rm(dir, { recursive: true, force: true });
+});
+
+/** Records that the runtime was reached, and answers as it would. */
+function captureRuntime(body = "export const mount = () => {};", status = 200) {
+  const calls: string[] = [];
+  globalThis.fetch = (async (url: string | URL) => {
+    calls.push(String(url));
+    return new Response(body, { status });
+  }) as unknown as typeof fetch;
+  return calls;
+}
+
+describe("the uploads route serves images and nothing else", () => {
+  /**
+   * The assertion the `basename()` exists for. `secret.png` is a real, readable file with an
+   * allowed extension sitting one directory above the uploads root — so this 404 is the guard
+   * firing, not the file being absent. Drop the `basename()` and the same request returns it.
+   */
+  test("a path segment cannot climb out of the uploads directory", async () => {
+    await writeFile(join(dir, "secret.png"), "not yours");
+
+    const res = await GET_upload("../secret.png");
+
+    assert.equal(res.status, 404);
+    assert.notEqual(await res.text(), "not yours");
+  });
+
+  test("an encoded traversal fares no better", async () => {
+    const res = await GET_upload("..%2Fsecret.png");
+    assert.equal(res.status, 404);
+  });
+
+  /** The allow-list is on the extension, so anything that is not an image is not served. */
+  test("a file that is not an image is refused even when it exists", async () => {
+    await writeFile(join(uploadsDir, "notes.txt"), "plain text");
+
+    const res = await GET_upload("notes.txt");
+
+    assert.equal(res.status, 404);
+    assert.match(await res.text(), /Not an image/);
+  });
+
+  test("an uploaded image is served with the type its extension claims", async () => {
+    await writeFile(join(uploadsDir, "avatar.png"), "pretend png bytes");
+
+    const res = await GET_upload("avatar.png");
+
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get("content-type"), "image/png");
+    assert.equal(await res.text(), "pretend png bytes");
+  });
+
+  function GET_upload(file: string): Promise<Response> {
+    return uploads.GET(new Request("http://web.test/api/uploads/x"), {
+      params: Promise.resolve({ file }),
+    });
+  }
+});
+
+describe("the overlay token gates the view chunk", () => {
+  /**
+   * Not just "the response is a 404": the runtime must never have been asked. The token is
+   * checked before anything is proxied, so a wrong one costs an attacker no information about
+   * whether the instance or the chunk exists.
+   */
+  test("a wrong token is refused without the runtime hearing about it", async () => {
+    const calls = captureRuntime();
+
+    const res = await GET_chunk(INSTANCE, "not-the-token");
+
+    assert.equal(res.status, 404);
+    assert.deepEqual(calls, [], "the gate must sit in front of the proxy, not behind it");
+  });
+
+  test("an instance that does not exist is refused the same way", async () => {
+    const calls = captureRuntime();
+
+    const res = await GET_chunk("inst-invented", TOKEN);
+
+    assert.equal(res.status, 404);
+    assert.deepEqual(calls, []);
+  });
+
+  test("the right token proxies the chunk through as a module", async () => {
+    captureRuntime();
+
+    const res = await GET_chunk(INSTANCE, TOKEN);
+
+    assert.equal(res.status, 200);
+    assert.match(res.headers.get("content-type") ?? "", /javascript/);
+    assert.match(await res.text(), /mount/);
+  });
+
+  /** The token is per instance, so one instance's token must not open another's overlay. */
+  test("a token that is valid for another instance does not transfer", async () => {
+    db.insert(goofInstances)
+      .values({
+        id: "inst-someone-else",
+        streamerId: "streamer-1",
+        goofDefinitionId: "def-1",
+        pinnedVersion: 1,
+        overlayToken: "a-different-token",
+      })
+      .run();
+    const calls = captureRuntime();
+
+    const res = await GET_chunk("inst-someone-else", TOKEN);
+
+    assert.equal(res.status, 404);
+    assert.deepEqual(calls, []);
+  });
+
+  function GET_chunk(instanceId: string, token: string): Promise<Response> {
+    return viewChunk.GET(new Request("http://web.test/overlay"), {
+      params: Promise.resolve({ instanceId, token, hash: HASH }),
+    });
+  }
+});
