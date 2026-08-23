@@ -1,0 +1,99 @@
+# Goofs Factory — working notes for whoever picks this up
+
+SaaS that turns a streamer's plain-language description into an interactive stream segment (a
+"goof"): an OBS overlay, backend logic, and control-panel controls, generated together as one
+bundle. See [docs/Vision.md](docs/Vision.md).
+
+## The one rule
+
+**Nothing goof-specific may live in a shared package.** If adding a second goof requires editing
+`packages/*` or `apps/*`, the contract is wrong. A goof owns its state shape, its backend logic,
+its overlay view, and its declared controls; the platform owns everything else and treats goof
+state as opaque.
+
+**Two structurally different goofs run at all times** (`goofs/spotlight`, `goofs/bingo`), because
+with one goof "correctly generic" and "hardcoded to this goof" are observationally identical —
+which is how the first build passed every milestone while being wrong. Both are checked
+mechanically by `apps/runtime/test/contract.test.ts`.
+
+One axis over: **no TTS or LLM vendor's name or vocabulary appears outside `packages/tts` and
+`packages/llm`.** Same harness checks it.
+
+## Where the truth lives
+
+**The code is the source of truth for design rationale, not the docs.** The core files are
+deliberately comment-heavy — `packages/goof-sdk/src/context.ts` is ~64% comments — and that is
+load-bearing rather than stylistic: `packages/codegen/src/surface.ts` compiles the SDK with
+`removeComments: false` and pastes the resulting declarations into the generation prompt. **A doc
+comment in `@goofs/goof-sdk` or `@goofs/overlay-primitives` is shipped to the model.**
+
+Consequences:
+
+- To change what the model knows about the platform, **edit the package, not the prompt.**
+- Explaining *why* a boundary exists belongs next to the thing it constrains. Don't restate it in
+  `docs/` — that copy cannot be consumed and will drift out of sync.
+- `docs/STATUS.md` is the **only** place milestone status lives. Do not restate status in the
+  README or the Implementation Plan; they link to it.
+
+## Repo constraints that look like bugs
+
+Both were re-verified against the current tree. They look like things a tidy-minded person would
+fix, and both fixes break the repo.
+
+- **Module resolution is `Bundler` everywhere and relative imports are extensionless**
+  (`./schema`, not `./schema.js`). Do not switch to `NodeNext`. It breaks both ways: NodeNext
+  demands `.js` extensions that none of these packages use, and adding them breaks Next.js —
+  Turbopack transpiles the workspace packages with its own resolver, which does not apply
+  TypeScript's "`.js` resolves to `.ts`" convention and looks for a literal `schema.js`.
+  `Bundler` matches what actually executes: `tsx` (runtime) and Turbopack (web) are both lenient
+  bundler-style resolvers, and `tsc` only ever typechecks.
+- **`apps/runtime` has no build step and runs under `tsx` in production** (`"start": "tsx
+  src/index.ts"`, and the Dockerfile's `CMD` too). The runtime imports workspace packages whose
+  `main`/`exports` point straight at `.ts` files; `tsx` transpiles them transparently, identically
+  in dev and in the container. A `tsc`-compiled `dist/` importing raw TS out of `node_modules`
+  would need a build step per package. Right tradeoff at this scale; revisit for a lean image.
+
+## Traps that cost real time
+
+Most gotchas are commented where they live. These have no code home:
+
+- **`tsx watch` only watches `apps/runtime/src`.** Editing a bundle under `goofs/` does not
+  restart the runtime, so a changed goof appears to have no effect. Touch a runtime source file.
+- **`pkill -f "index.ts"` matches the agent's own shell** and kills the session. Kill by captured
+  PID. This has bitten twice.
+- **Check for a stale listener before trusting a port.** A leftover process produced a boot log
+  and an HTTP response from two *different* runtimes, which looked exactly like a config bug that
+  did not exist.
+
+## Commands
+
+- `pnpm dev` — web (:3000) and runtime (:4001) via turbo
+- `pnpm typecheck` — `tsc --noEmit` across the monorepo (12 tasks)
+- `pnpm test` — the contract harness: no credentials, no metered spend, no network (158 tests)
+- `pnpm test:browser` — the overlay's audio-reactive path in real Chromium (~20s, needs
+  Playwright's Chromium; likewise no credentials and no spend)
+- `pnpm --filter @goofs/db generate` — regenerate migrations after editing `schema.ts`.
+  Migrations apply on database open; there is no separate setup step before `pnpm dev`.
+
+Probes, which exist because a degraded provider is hard to distinguish from a working one:
+
+- `pnpm --filter @goofs/runtime llm-probe` — one prompt and one schema through the *configured*
+  vendor. Exits non-zero if it fell back to the fixture.
+- `pnpm --filter @goofs/runtime tts-probe -- <out-dir> [text]`
+- `pnpm --filter @goofs/runtime twitch-probe -- [seconds] [--send]` — read-only unless `--send`,
+  which posts into a real channel. Twitch degrades to *silence*, which looks exactly like an idle
+  channel, so confirming the subscription was accepted is the probe's actual job.
+- `pnpm --filter @goofs/runtime generate-goof "<description>"` — the M6 pipeline end to end.
+  `--print-prompt` dumps the real prompt for free.
+
+## Money and safety
+
+`.env` holds real credentials against real accounts. TTS and LLM calls are real money — a
+rehearsal loop left running against a paid vendor costs exactly as much as a live one. Nothing is
+deployed and there are no users, so **breaking changes are free** (see `docs/STATUS.md`); that is
+a licence to change shapes, not to spend.
+
+## Conventions
+
+- Conventional commits (`feat:`, `fix:`, `docs:`, `refactor:`, `chore:`).
+- No "Co-Authored-By" lines.
