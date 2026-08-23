@@ -1,32 +1,14 @@
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { describe, test } from "node:test";
 import type { GoofBundleFiles } from "@goofs/goof-sdk";
 import { formatValidationProblems, validateBundle } from "../src/validate";
+import { readBundle } from "./bundles";
 
 /**
- * The two hand-written bundles are the fixtures, which is the same argument the contract
- * harness runs on: a validator asserted only against bundles written to exercise it will
- * happily reject every real goof in the repo. These two are real, they are structurally
- * different from each other, and one of them is what M6 has to regenerate.
- *
- * Every rejection is asserted by *mutating* one of them, so each check is shown failing on a
- * bundle that was passing a moment earlier. A validator that silently matches nothing looks
- * exactly like one that works.
+ * Every rejection is asserted by *mutating* one of the two real bundles, so each check is
+ * shown failing on a bundle that was passing a moment earlier. A validator that silently
+ * matches nothing looks exactly like one that works.
  */
-
-const GOOFS_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "goofs");
-
-function readBundle(slug: string): GoofBundleFiles {
-  const dir = join(GOOFS_DIR, slug);
-  const files: GoofBundleFiles = {};
-  for (const name of readdirSync(dir)) {
-    if (/\.(ts|tsx)$/.test(name)) files[name] = readFileSync(join(dir, name), "utf8");
-  }
-  return files;
-}
 
 const spotlight = readBundle("spotlight");
 const bingo = readBundle("bingo");

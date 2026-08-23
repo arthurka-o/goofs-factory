@@ -5,6 +5,7 @@ import {
   BUNDLE_CONTROLS,
   BUNDLE_ENTRY,
   BUNDLE_STATE,
+  BUNDLE_TEST,
   BUNDLE_VIEW,
   type GoofBundleFiles,
 } from "@goofs/goof-sdk";
@@ -45,6 +46,19 @@ const bundleSchema = z.object({
     .describe(
       `The contents of ${BUNDLE_VIEW}, or an empty string for a goof with no overlay presence.`
     ),
+  /**
+   * The field that makes the dynamic gate reachable at all.
+   *
+   * Every other check in the pipeline is static, and the prompt has asked for this file since
+   * tests landed — but a field the schema does not carry is a file the model has no way to
+   * return, so `runTests` was handed bundles that never had tests and reported them clean.
+   * Which is indistinguishable from a bundle whose tests passed.
+   */
+  tests: z
+    .string()
+    .describe(
+      `The contents of ${BUNDLE_TEST}, or an empty string if this goof has no tests worth writing.`
+    ),
 });
 
 export interface GeneratedBundle {
@@ -76,6 +90,10 @@ function toBundleFiles(answer: z.infer<typeof bundleSchema>): GoofBundleFiles {
   // An empty string means "no overlay", which is a legitimate goof. Writing the file anyway
   // would give the host an empty module to mount and the streamer a blank browser source.
   if (view.length > 0) files[BUNDLE_VIEW] = view;
+  // Same rule, and the same reason: an empty `logic.test.ts` compiles to a module exporting
+  // no cases, which the runner reports as a bundle that declared tests and shipped none.
+  const tests = stripFence(answer.tests);
+  if (tests.length > 0) files[BUNDLE_TEST] = tests;
   return files;
 }
 
