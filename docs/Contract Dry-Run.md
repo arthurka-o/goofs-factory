@@ -89,9 +89,9 @@ Why a descriptor rather than the Zod schema the provider already takes:
 
 ### 4. Goofs are non-deterministic by construction
 
-**In flight — see [Status](STATUS.md#in-flight-uncommitted).** `goof.random()` and `goof.now()`
-now exist on the context and are implemented; the lint ban on the ambient equivalents is not
-written yet, so a generated bundle can still reach for `Math.random()`.
+**Settled.** `goof.random()` and `goof.now()` are the goof-facing sources, and
+`packages/codegen/src/rules.ts` rejects the ambient ones, so a generated bundle cannot reach past
+them.
 
 **This finding was overstated when first written**, and the correction matters. It read as though
 M6 depends on determinism. It does not: M6's static validation is already deterministic, and the

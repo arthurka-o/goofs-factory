@@ -53,10 +53,12 @@ mechanically — a goof names a *voice alias* like `"spotlight"`, and the stream
 to a concrete voice on their instance, so switching speech vendors rebinds one column instead of
 invalidating every goof that ever asked for a voice.
 
-A bundle is four required files plus an optional view: `state.ts` exports `initialState`,
+A bundle is four required files plus two optional ones: `state.ts` exports `initialState`,
 `controls.ts` exports `controls`, `capabilities.ts` exports `capabilities`, `logic.ts`
-default-exports `start`, and `view.tsx` is optional because a goof with no overlay presence is
-legitimate. The capability declaration names only what reaches outside or costs money — `chat:read`,
+default-exports `start`, `view.tsx` is optional because a goof with no overlay presence is
+legitimate, and `logic.test.ts` is optional because it is the goof's own acceptance criteria —
+tests that drive it from outside and are stored with the version, so a goof carries the record
+of what it was supposed to do. The capability declaration names only what reaches outside or costs money — `chat:read`,
 `chat:send`, `pool`, `tts`, `llm`, plus `stats`, which is a reserved name with no namespace
 behind it yet — and reaching for something undeclared warns once per instance without
 withholding it. Reading chat and posting to it are separate declarations because they are

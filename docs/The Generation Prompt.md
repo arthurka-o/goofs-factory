@@ -24,15 +24,18 @@ soon as either moves. That is the whole reason there is no full transcript in th
 
 ## The system prompt, by section
 
-Byte counts from a real dump; roughly 13.4k tokens, which matched the 13,450 DeepSeek billed.
+Byte counts from a real dump — 64.0k characters, so roughly 15.5k tokens at the 4.1 characters
+per token this prompt measured when a vendor last billed it. That measurement predates generated
+tests, which added about 9k characters; re-measure it on the next real generation rather than
+trusting this line.
 
 | section | share | source |
 |---|---|---|
 | Role and framing | 0.7% | authored, `prompt.ts` |
-| **What you produce** | 3.2% | authored, plus `contractModuleSource()` |
-| **How a goof is written** | 7.2% | authored — `AUTHORING_RULES` |
-| **The platform** | **79.1%** | *generated* — `contractSurface()` |
-| **A complete bundle** | 9.8% | *read off disk* — the example bundle and its description |
+| **What you produce** | 3.1% | authored, plus `contractModuleSource()` |
+| **How a goof is written** | 7.6% | authored — `AUTHORING_RULES` |
+| **The platform** | **76.2%** | *generated* — `contractSurface()` |
+| **A complete bundle** | 12.3% | *read off disk* — the example bundle and its description |
 
 **What you produce** states the file and export contract, then shows the module the loader
 synthesizes around a bundle, labelled as not the model's to edit but its to fix. The same text
@@ -43,13 +46,17 @@ enforce.
 state as the overlay's only input, controls re-declared rather than fixed, `controls.set` for
 write-back, `group` for what operates rather than configures, ship empty *and declare the pen*,
 audio owned by the platform, voice names as roles, `generateObject` for answers that are used
-rather than spoken, nulls handled, views composed from primitives with tokens only.
+rather than spoken, nulls handled, views composed from primitives with tokens only, dice and
+clocks taken from `goof` rather than the ambient ones, and a `logic.test.ts` that drives the goof
+from outside.
 
 Per the Implementation Plan this section is meant to be **derived from bundles that actually
 went wrong**. Only one rule in it is so far — "declare the pen" was added after a generated
-bingo shipped a board with no way to write on it. The rest is written from the two hand-written
-bundles and the docs, which is the weaker source, and it should be rewritten against real
-failures as the request log gets some.
+bingo shipped a board with no way to write on it. Two more restate something validation now
+rejects outright, which is the second-best source: a model that reads them saves a round it
+would otherwise lose to a lint error. The rest is written from the two hand-written bundles and
+the docs, which is the weakest source, and it should be rewritten against real failures as the
+request log gets some.
 
 **The platform** is every `.d.ts` reachable from `@goofs/goof-sdk` and
 `@goofs/overlay-primitives`, emitted by the TypeScript compiler and sorted so the text is

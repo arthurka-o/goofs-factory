@@ -241,7 +241,11 @@ The model writes `logic.test.ts` alongside `state.ts`, `logic.ts`, `controls.ts`
 
 **Each test carries its approved sentence as its name.** Plain-language → executable is lossy, and this is where the gap reopens. Binding the sentence to the test means failures report in the streamer's words — *"Rerolling before anyone has joined does nothing"* rather than an assertion diff. M7's plain-language error surfacing, as a side effect.
 
-Tests run against the real contract. Capabilities are passed in rather than imported, so `logic.ts` needs no module stubbing, and `apps/runtime/test/harness.ts` already spins a real platform against a temp directory with a fake TTS seam.
+Tests run against the real contract — `runGoofTests` builds the same `createGoofContext` the runtime does, and stubs only the far ends, so nothing a test does reaches a vendor. Capabilities being passed in rather than imported is what makes that possible with no module stubbing.
+
+A test is **handed** its driver rather than importing one: a bundle may import only the two contract packages, and the driver's implementation lives with the context. The type it is written against is in the SDK, so the model is shown it.
+
+The part still open is binding the sentence: `GoofTestCase.name` is free text today, and nothing relates it to an approved scenario, because scenarios do not exist yet.
 
 ## Step 7 — Validate
 
@@ -352,6 +356,6 @@ Reused unchanged: `checkBundleShape`, `rules.ts`, `compileBundle` and its conten
 **Determinism drops off the critical path.** Called an M6 blocker by the dry-run; overstated.
 Generated tests catch that class and more, while seeded randomness catches nothing by itself.
 Its honest remaining job is keeping generated tests from being *flaky* — an intermittent test
-inside a capped repair loop lets the loop converge by luck. It rides along with the generated-test
-runner, which is the only thing that cares. `goof.random()`/`goof.now()` now exist; see
-[Status](STATUS.md#in-flight-uncommitted).
+inside a capped repair loop lets the loop converge by luck. It rode along with the generated-test
+runner, which is the only thing that cares: `goof.random()`/`goof.now()` are the goof-facing
+sources and the ambient ones are a lint error.

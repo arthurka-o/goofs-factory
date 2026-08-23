@@ -41,6 +41,7 @@ reading inside `data`.
 | Overlay view | goof (`view.tsx`, optional) | A module the host mounts and feeds `data` into. |
 | Controls | goof (declared at runtime) | Rendered generically from the declaration. |
 | Capabilities | goof (`capabilities.ts`) | Read at compile time, pinned to the version. |
+| Acceptance criteria | goof (`logic.test.ts`, optional) | Run before a bundle is kept; stored with it. |
 
 Three properties are load-bearing and easy to get wrong on a rewrite:
 

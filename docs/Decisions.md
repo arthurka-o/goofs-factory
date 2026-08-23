@@ -53,6 +53,10 @@ touching component code.
 | Why must `tokens.ts` stay DOM-free? | `packages/overlay-primitives/src/readToken.ts:11` |
 | Why is the prompt derived from the packages? | `packages/codegen/src/surface.ts:51` |
 | Why is coherence a module the compiler checks? | `packages/codegen/src/typecheck.ts:88` |
+| Why does a goof's test get its driver rather than import one? | `packages/goof-sdk/src/testing.ts:5` |
+| Why do generated tests run on the real context? | `packages/platform-primitives/src/testing.ts:15` |
+| Why does the pipeline take `runTests` as a capability? | `packages/codegen/src/pipeline.ts:70` |
+| Why is there no timeout around a generated test? | `apps/runtime/src/goof/testRunner.ts:10` |
 | Why does DeepSeek get its own SDK package? | `packages/llm/src/vendor.ts:56` |
 | Why is `LLM_MODEL` vendor-blind? | `packages/llm/src/vendor.ts:39` |
 | Why is there a third goof in the browser harness? | [`test/browser/README.md`](../test/browser/README.md) |
