@@ -47,8 +47,8 @@ observed failure is whack-a-mole against a surface with no edge, and each patch 
 from one sample.
 
 A bundle may now carry `logic.test.ts`, and the pipeline runs it before accepting a round —
-see "Generated tests" below. That closes the hole this section describes; it has not yet been
-pointed at a real generation.
+see "Generated tests" below. That closes the hole this section describes, and it has now been
+through a real generation: the goof below wrote three of its own tests and passed them.
 
 A described goof now reaches a control panel: `POST /goofs` runs the pipeline as a polled job,
 stores the result through the same `storeGoofBundle` the contract goofs are seeded with, creates
@@ -96,9 +96,12 @@ now drives `runTests` directly — it had no coverage at all, which is why nothi
 
 Three limits, all deliberate:
 
-- **No timeout, no sandbox.** Generated code runs in the pipeline's own process. The lint bans
-  are what make that defensible; they do not stop `while (true)`, which hangs the run. Fine while
-  generation is a CLI a person watches, and the first thing to change when it is not.
+- **No timeout, no sandbox, and this is no longer CLI-only.** Generated code runs in the
+  runtime's own process, and since `/create` landed a *browser button* triggers it. The lint bans
+  are what make that defensible; they do not stop `while (true)`, which hangs the runtime rather
+  than a command someone is watching. This limit was written as "fine while generation is a CLI a
+  person watches, and the first thing to change when it is not" — it is now not, so this is that
+  first thing.
 - **`test.advance()` moves `goof.now()` only** — a `setTimeout` the goof set does not fire early.
   A goof whose behaviour is on a real timer cannot be tested on that axis yet.
 - **Nothing requires a bundle to have tests.** A model that answers the `tests` field with an
@@ -118,19 +121,31 @@ Two things it still does not catch. A round that **throws** — a vendor error m
 neither usage nor a row, because there is no attempt to report. And nothing prunes the table;
 it grows with every generation, files and all.
 
+**Reading one back** is less obvious than it should be, so: the bundle is a JSON column on
+`goof_definition_versions.files`, and the same sources are also on disk under
+`apps/runtime/.goof-cache/<prefix>/<hash>/src/`. There is no `sqlite3` binary on this machine and
+the live data sits in `goofs.db-wal` rather than the `.db` file, which looks empty and four
+kilobytes; query it with `better-sqlite3` from inside `packages/db`, where the dependency
+resolves. A failed run leaves no version row — read `goof_generation_attempts` by `run_id`
+instead.
+
 ## Deployment: none, and what that buys
 
 **Not deployed. One laptop, not on GitHub, no users, no streamers, no data anyone would miss.**
 
 - **Breaking changes are free.** Contract changes, `GoofContext` additions and removals, schema
   migrations, renames across every package — take them now. There is nobody to break.
-- **The database is disposable**, on one condition: everything in it must be reproducible from
-  seed. `seedContractGoofs` rebuilds both contract goofs from `goofs/` on boot. The moment
-  something exists that seed cannot reproduce, that stops being true — and *that* is the thing to
-  notice, not the wipe.
-- **The "point of no return" reasoning is sound but not yet binding.** The goof-facing contract is
-  genuinely the expensive thing to change once bundles are generated and stored; no bundles are
-  stored yet. Until then, prefer the correct change over the compatible one.
+- **The database is no longer disposable, as of the first generated goof.** The condition was
+  that everything in it be reproducible from seed, and `seedContractGoofs` rebuilds only the two
+  contract goofs from `goofs/`. A generated definition, its version, its instance and its
+  generation rounds exist in `data/goofs.db` and nothing on disk can rebuild them: **a wipe now
+  destroys work.** This is the moment the condition said to notice. Wiping is still fine if you
+  accept losing generated goofs — which today is the honest trade, they are experiments — but it
+  is a decision now, not a free action.
+- **The "point of no return" reasoning has started to bind.** The goof-facing contract is the
+  expensive thing to change once bundles are generated and stored, and one now is. A contract
+  change today invalidates a goof nobody would mourn, so the cost is still roughly zero — but it
+  is no longer zero by construction, and it rises with every goof generated from here.
 
 Free to break is **not** free to spend — `.env` holds real credentials and TTS/LLM calls are real
 money.
@@ -171,17 +186,14 @@ production. Until then assume all of the above holds; after, assume none of it d
 
 ## Next, in dependency order
 
-1. **Point it at a real generation**, now from `/create` rather than the CLI. The whole spine is
-   built and proven against hand-written bundles; what it has never done is catch a model's
-   mistake or produce a goof someone can watch. That run costs money, so it is a decision rather
-   than a step.
-2. **Triage**, in front of the describe screen. It is the only thing that makes a refusal cheap:
-   without it "we can't build that" arrives as four paid rounds and a failure.
-3. **Scenarios** — generate about five, let the streamer approve or edit, and store them.
+1. **Triage**, in front of the describe screen. It is the only thing that makes a refusal cheap:
+   without it "we can't build that" arrives as four paid rounds and a failure. Chat Pick is the
+   argument — two of its three defects are decisions nobody was asked about.
+2. **Scenarios** — generate about five, let the streamer approve or edit, and store them.
    The gate that catches a misread description before code exists to freeze the misreading.
-4. **The request log.** Every description with its verdict and outcome. The only thing that will
+3. **The request log.** Every description with its verdict and outcome. The only thing that will
    ever say whether a prompt change helped.
-5. **Escalation UI**, so a non-converging generation restates its failing scenario instead of
+4. **Escalation UI**, so a non-converging generation restates its failing scenario instead of
    showing validation problems to someone who cannot act on them.
 
 Still open, unchanged: `docker compose build` has never run. The Twitch write path is unexercised.

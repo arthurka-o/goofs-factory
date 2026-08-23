@@ -5,8 +5,8 @@ them from scratch — LLMs combine tested primitives into the goof a streamer de
 ## Status
 
 **M0 partial · M1–M5 done · M6 partial · M7 onward not started.** The contract, the overlay
-host, the control panel, speech, rehearsal and a headless codegen pipeline all work; nothing is
-deployed and nothing generated has ever been run.
+host, the control panel, speech, rehearsal and the codegen pipeline all work, and one goof
+described in a browser has been generated, stored and run on stream. Nothing is deployed.
 
 [docs/STATUS.md](docs/STATUS.md) is the single source of truth — milestones, what is genuinely
 verified versus only written, what is deliberately incomplete, and what comes next. It is not
@@ -83,8 +83,10 @@ side exactly as they are on the backend side.
   *configured* LLM vendor and print what came back. Exits non-zero if the provider fell back to
   the fixture, which is the only way to tell a working key from a missing one: resolution
   degrades silently by design. Runs credential-free against `LLM_PROVIDER=fixture` too.
-- `pnpm --filter @goofs/runtime generate-goof "<description>"` — the M6 pipeline, end to end
-  from a sentence: generate, validate, repair, compile, and write the bundle to
+- `pnpm --filter @goofs/runtime generate-goof "<description>"` — the M6 pipeline headless, for
+  when a browser is the wrong place to watch it. `/create` is the same pipeline with a screen and
+  storage in front of it; this one writes to disk and stores nothing. Generate, validate, repair,
+  compile, and write the bundle to
   `apps/runtime/generated/<slug>`. `--example <slug>` picks the worked example shown to the
   model (default `spotlight`), `--attempts <n>` sets the round budget. Refuses to run against
   the fixture provider, which returns canned text and would only look like a failed generation.
@@ -138,9 +140,10 @@ See [docs/STATUS.md](docs/STATUS.md). Kept there rather than here because it cha
 session, and a claim about what works is the one thing that must not be duplicated.
 
 The short version: the capability-passing contract, the generic overlay host and control panel,
-durable opaque state, per-instance metering, live Twitch chat, and real speech are all verified
-against real processes or real accounts. Pricing, chat-filter policy, generated-goof storage and
-any auth layer beyond one seeded streamer are not built.
+durable opaque state, per-instance metering, live Twitch chat, real speech, and describing a goof
+into existence are all verified against real processes or real accounts. Pricing, chat-filter
+policy, any gate in front of generation, and any auth layer beyond one seeded streamer are not
+built.
 
 ## Docs
 
