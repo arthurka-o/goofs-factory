@@ -172,13 +172,27 @@ describe("spend from before an instance exists", () => {
   });
 });
 
+/** A triage answer that waves everything through. */
+const PASSES_TRIAGE = {
+  verdict: "build",
+  reason: "ordinary",
+  missing: "",
+  dropped: "",
+  buildable: "",
+};
+
 /**
- * A provider that answers from a script, so the whole job — rounds, metering, persistence —
- * runs with no vendor and no bill. `real: true` because the runner refuses the fixture
- * provider by design, and what is under test here is everything that happens *around* the
- * model call.
+ * A provider that answers from a script, so the whole job — triage, rounds, metering,
+ * persistence — runs with no vendor and no bill. `real: true` because the runner refuses the
+ * fixture provider by design, and what is under test here is everything that happens *around*
+ * the model call.
+ *
+ * A job now makes two *shapes* of call, so the script is dispatched by which schema arrived
+ * rather than by call order. Order would work today and would silently answer the wrong
+ * question the moment a step is added in front of another — which is exactly what triage just
+ * did to this file.
  */
-function scriptedProvider(answer: object): LlmProvider {
+function scriptedProvider(answer: object, triage: object = PASSES_TRIAGE): LlmProvider {
   return {
     name: "scripted",
     real: true,
@@ -187,8 +201,9 @@ function scriptedProvider(answer: object): LlmProvider {
       throw new Error("the pipeline should never ask for prose");
     },
     async generateObject<T>(options: GenerateObjectOptions<T>): Promise<LlmObjectCompletion<T>> {
+      const triaging = options.schema.safeParse(triage);
       return {
-        object: options.schema.parse(answer),
+        object: triaging.success ? triaging.data : options.schema.parse(answer),
         usage: {
           provider: "scripted",
           model: "scripted-1",
@@ -271,8 +286,119 @@ describe("a generation that never converges", () => {
       .where(eq(goofUsageEvents.provider, "scripted"))
       .all();
 
-    assert.equal(rows.length, 4, "a run that produced nothing still cost four calls");
+    assert.equal(
+      rows.length,
+      5,
+      "four rounds, plus the triage call that let them happen — a gate that spends" +
+        " unrecorded money is the same bug as a round that does"
+    );
     assert.ok(rows.every((row) => row.goofInstanceId === null));
     assert.ok(rows.every((row) => row.streamerId === STREAMER));
+  });
+});
+
+/**
+ * Step 2, doing the only thing it exists to do: ending a run before it is paid for.
+ *
+ * The assertion that matters in every one of these is the *absence* of rounds. A refusal that
+ * still generated would be indistinguishable on screen from one that did not, and would cost
+ * exactly what the gate was added to save.
+ */
+describe("triage, in front of the money", () => {
+  const REFUSES = {
+    verdict: "cannot_build",
+    reason: "There is no way to play an uploaded sound.",
+    missing: "playing an audio file",
+    dropped: "",
+    buildable: "",
+  };
+
+  function jobsRefusing(triage: object): GenerationJobs {
+    return new GenerationJobs({
+      db,
+      goofsDir: GOOFS_DIR,
+      cacheRoot,
+      streamerId: "triage-streamer",
+      resolveProvider: () => scriptedProvider(answerFor({} as GoofBundleFiles), triage),
+    });
+  }
+
+  test("a refused description never reaches a generation round", async () => {
+    const jobs = jobsRefusing(REFUSES);
+
+    const job = jobs.start("play my airhorn when someone subs");
+    await waitFor(() => jobs.get(job.id)?.status === "blocked", "triage settled it", 10_000);
+
+    const settled = jobs.get(job.id)!;
+    assert.equal(settled.triage?.outcome, "cannot_build");
+    assert.equal(settled.triage?.missing, "playing an audio file");
+    assert.ok(settled.triage?.overridable, "a missing capability leaves the streamer a way on");
+    assert.deepEqual(settled.rounds, [], "nothing was written, so nothing was paid for");
+
+    const rounds = db
+      .select()
+      .from(goofGenerationAttempts)
+      .where(eq(goofGenerationAttempts.runId, job.id))
+      .all();
+    assert.equal(rounds.length, 0);
+  });
+
+  test("a policy refusal offers no way around itself", async () => {
+    const jobs = jobsRefusing({
+      verdict: "will_not_build",
+      reason: "This is built to point the stream at one named person.",
+      missing: "",
+      dropped: "",
+      buildable: "",
+    });
+
+    const job = jobs.start("read out everything one specific viewer says about their address");
+    await waitFor(() => jobs.get(job.id)?.status === "blocked", "triage settled it", 10_000);
+
+    const settled = jobs.get(job.id)!;
+    assert.equal(settled.triage?.outcome, "will_not_build");
+    // An override the streamer controls is not a policy.
+    assert.equal(settled.triage?.overridable, false);
+  });
+
+  test("a partial yes stops to ask rather than quietly building something smaller", async () => {
+    const jobs = jobsRefusing({
+      verdict: "build",
+      reason: "The reading-aloud part is ordinary; the viewer cap is not.",
+      missing: "",
+      dropped: "only ten people can watch",
+      buildable: "Everyone's chat messages get read aloud.",
+    });
+
+    const job = jobs.start("only ten people can watch and everyone else gets read aloud");
+    await waitFor(() => jobs.get(job.id)?.status === "blocked", "triage settled it", 10_000);
+
+    const settled = jobs.get(job.id)!;
+    assert.equal(settled.triage?.outcome, "partial");
+    assert.equal(settled.triage?.buildable, "Everyone's chat messages get read aloud.");
+    assert.deepEqual(settled.rounds, [], "the streamer decides, before anything is spent");
+  });
+
+  /**
+   * The last word is the streamer's, over *cannot build* only. A wrong no is the expensive
+   * mistake this gate can make, and it is the one nothing downstream would ever discover.
+   */
+  test("build it anyway skips the gate entirely", async () => {
+    const bingo = await readBundle("bingo");
+    const jobs = new GenerationJobs({
+      db,
+      goofsDir: GOOFS_DIR,
+      cacheRoot,
+      streamerId: "override-streamer",
+      resolveProvider: () => scriptedProvider(answerFor(bingo), REFUSES),
+    });
+
+    const job = jobs.start("play my airhorn when someone subs", { override: true });
+    await waitFor(() => jobs.get(job.id)?.status === "done", "it built anyway", 60_000);
+
+    const settled = jobs.get(job.id)!;
+    assert.equal(settled.triage, undefined, "the gate was not consulted, so it said nothing");
+    assert.ok(settled.rounds.length > 0, "it went straight to writing the goof");
+    assert.ok(settled.instanceId, "and the streamer lands on a panel like any other");
   });
 });
