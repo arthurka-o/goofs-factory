@@ -91,7 +91,7 @@ export default function start(goof: GoofContext<State>) {
     const state = goof.state.get();
     // The *current* cells, not the defaults: a shuffle that silently discarded the squares
     // the streamer wrote would make the editor useless.
-    const cells = shuffle(state.cells);
+    const cells = shuffle(state.cells, goof.random);
     const next: State = { ...state, cells, marked: [], lines: [] };
     void goof.state.publish({ cells, marked: [], lines: [] });
     republish(next);
@@ -134,10 +134,14 @@ function winningLines(size: number, marked: number[]): number[][] {
   return lines;
 }
 
-function shuffle(cells: string[]): string[] {
+/**
+ * Fisher-Yates, drawing from the platform rather than from `Math.random`, so a run of this
+ * goof can be reproduced. Nothing on stream can tell the difference; a test can.
+ */
+function shuffle(cells: string[], random: () => number): string[] {
   const out = [...cells];
   for (let i = out.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
+    const j = Math.floor(random() * (i + 1));
     [out[i], out[j]] = [out[j], out[i]];
   }
   return out;

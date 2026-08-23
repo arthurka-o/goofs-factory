@@ -103,6 +103,17 @@ export interface GoofContextDeps<TState> {
   /** Voice aliases this goof has actually asked for, so the panel can offer bindings. */
   onVoiceRequested?: (alias: string) => void;
 
+  /**
+   * What `goof.random` and `goof.now` return, and what `pool.pickRandom` draws from.
+   *
+   * Optional, defaulting to the real ones, so nothing that builds a context has to care —
+   * production never passes them. They exist so a goof's own test suite can seed the sequence
+   * and hold the clock still; see the comments on `GoofContext.random` for why a goof does not
+   * simply call `Math.random` itself.
+   */
+  random?: () => number;
+  now?: () => number;
+
   /** Test seams. Production leaves these unset. */
   storeAudio?: (result: SynthesisResult) => Promise<string>;
   estimateSpeechDurationMs?: (text: string) => number;
@@ -158,6 +169,9 @@ export function createGoofContext<TState>(
     deps.onLog("warn", `Used capability "${name}" without declaring it in capabilities.ts`);
   };
 
+  const random = deps.random ?? Math.random;
+  const now = deps.now ?? Date.now;
+
   const state = new GoofStateHandle<TState>(deps.initialState, deps.onStateChange);
 
   const controls = new ControlRegistry({
@@ -170,6 +184,7 @@ export function createGoofContext<TState>(
     chat: deps.chat,
     restored: deps.restoredPool,
     onChange: deps.onPoolChange,
+    random,
   });
 
   /**
@@ -374,6 +389,9 @@ export function createGoofContext<TState>(
 
       generateObject,
     },
+
+    random: () => random(),
+    now: () => now(),
 
     log: (level, message) => deps.onLog(level, message),
   };

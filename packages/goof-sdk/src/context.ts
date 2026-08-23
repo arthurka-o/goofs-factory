@@ -159,6 +159,30 @@ export interface GoofContext<TState = unknown> {
     ): Promise<InferObject<TShape>>;
   };
 
+  /**
+   * Randomness, from the platform rather than from `Math.random`.
+   *
+   * Same contract as `Math.random`: a float in `[0, 1)`. The difference is who owns the
+   * sequence. A goof that calls `Math.random` cannot be run twice the same way, and the one
+   * thing that needs to run twice the same way is the goof's own test suite — a generated test
+   * for a shuffle either asserts something so weak it proves nothing, or fails one run in
+   * twenty. Inside a capped repair loop, an intermittent test is worse than no test: the loop
+   * can converge by luck.
+   *
+   * Not a cryptographic source and not trying to be. Nothing a goof decides is a secret.
+   */
+  random(): number;
+
+  /**
+   * The current time in epoch milliseconds, from the platform rather than from `Date.now`.
+   *
+   * There for the same reason as {@link random}, and it covers the other half of what makes a
+   * goof unreproducible: cooldowns, timestamps, and "has it been a minute yet". A test can
+   * hold this still and step it, which is the only way to write "the second reroll inside the
+   * cooldown does nothing" as an assertion rather than a sleep.
+   */
+  now(): number;
+
   log(level: LogLevel, message: string): void;
 }
 
