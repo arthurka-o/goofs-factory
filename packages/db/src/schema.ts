@@ -204,12 +204,34 @@ export const goofUsageEvents = sqliteTable(
   "goof_usage_events",
   {
     id: text("id").primaryKey(),
-    /** Denormalized, not a reference — see above. Who gets billed. */
+    /**
+     * Denormalized, not a reference — see above. Who gets billed, and **the only id every row
+     * is guaranteed to carry.** Both ids below are absent for spend that predates an install.
+     */
     streamerId: text("streamer_id").notNull(),
-    /** Attribution is per instance, so two streamers running one goof are billed separately. */
-    goofInstanceId: text("goof_instance_id").notNull(),
-    /** The axis for "what does this goof cost to run", which is what prices a library goof. */
-    goofDefinitionId: text("goof_definition_id").notNull(),
+    /**
+     * Attribution is per instance, so two streamers running one goof are billed separately.
+     *
+     * **Null means the call had no instance to belong to yet**, which is the ordinary case for
+     * the whole of creation: triage, generation and every repair round happen before an
+     * instance exists. It was `notNull` until the create surface landed, and the effect was
+     * that the largest spender in the system wrote no rows at all — a generation that burned
+     * four rounds was free as far as the database was concerned.
+     *
+     * Consequence for readers: a query filtered by instance means **runtime spend**, not all
+     * spend. `usageTotals` is exactly that and is left alone deliberately — what a goof costs
+     * to *run* is a different question from what it cost to *make*, and the panel asks the
+     * first one.
+     */
+    goofInstanceId: text("goof_instance_id"),
+    /**
+     * The axis for "what does this goof cost to run", which is what prices a library goof.
+     *
+     * Null alongside a null instance while a goof is being generated, because the definition
+     * is written only once a bundle has compiled — the row is the cost of finding out whether
+     * there would be a definition at all. A failed generation never gets one.
+     */
+    goofDefinitionId: text("goof_definition_id"),
     kind: text("kind").$type<UsageKind>().notNull(),
     /** The vendor actually called. Rates differ, so a usage row without one is unpriceable. */
     provider: text("provider").notNull(),
@@ -243,6 +265,23 @@ export const goofGenerationAttempts = sqliteTable(
   "goof_generation_attempts",
   {
     id: text("id").primaryKey(),
+    /**
+     * The generation these rounds belong to, so four rows are one story rather than four.
+     *
+     * `definitionId` cannot do that job: a generation that never converged has no definition
+     * and never will, and those are precisely the rows worth reading. Without a run to group
+     * by, two failed generations are eight rows distinguishable only by timestamp.
+     */
+    runId: text("run_id").notNull(),
+    /**
+     * What was asked, copied onto the row rather than looked up.
+     *
+     * The definition holds the description for a goof that got built; a failed run has nowhere
+     * else to put it, and "what was this attempting" is the first question anyone reading a
+     * failed round asks.
+     */
+    description: text("description").notNull().default(""),
+    /** Null until a run produces a definition — that is, for every round of a failed one. */
     definitionId: text("definition_id").references(() => goofDefinitions.id, {
       onDelete: "cascade",
     }),
@@ -255,7 +294,10 @@ export const goofGenerationAttempts = sqliteTable(
     succeeded: integer("succeeded", { mode: "boolean" }).notNull().default(false),
     createdAt: text("created_at").notNull().default(now),
   },
-  (table) => [index("goof_generation_attempts_definition_idx").on(table.definitionId)]
+  (table) => [
+    index("goof_generation_attempts_definition_idx").on(table.definitionId),
+    index("goof_generation_attempts_run_idx").on(table.runId, table.round),
+  ]
 );
 
 export type StreamerRow = typeof streamers.$inferSelect;
