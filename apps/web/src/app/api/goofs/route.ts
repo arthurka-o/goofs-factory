@@ -10,7 +10,7 @@ import { RuntimeApiError, startGeneration } from "@/lib/runtime";
  * configured, or this streamer already has a generation running.
  */
 export async function POST(req: NextRequest) {
-  const body = (await req.json()) as { description?: unknown };
+  const body = (await req.json()) as { description?: unknown; override?: unknown };
   const description = typeof body.description === "string" ? body.description.trim() : "";
 
   if (!description) {
@@ -21,7 +21,8 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    return NextResponse.json({ ok: true, job: await startGeneration(description) });
+    const job = await startGeneration(description, body.override === true);
+    return NextResponse.json({ ok: true, job });
   } catch (err) {
     const status = err instanceof RuntimeApiError ? err.status : 500;
     return NextResponse.json(

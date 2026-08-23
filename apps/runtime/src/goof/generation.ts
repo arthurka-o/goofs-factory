@@ -4,11 +4,13 @@ import {
   DEFAULT_MAX_ATTEMPTS,
   formatValidationProblems,
   generateGoof,
+  triageDescription,
   type GenerationAttempt,
+  type TriageVerdict,
 } from "@goofs/codegen";
 import { resolveLlmProvider, type LlmProvider } from "@goofs/llm";
 import { goofGenerationAttempts, type Db } from "@goofs/db";
-import type { GenerationJob } from "@goofs/types";
+import type { GenerationJob, TriageReport } from "@goofs/types";
 import { loadWorkedExample } from "./example";
 import { BundleCompileError } from "./loader";
 import { storeGoofBundle } from "./seed";
@@ -41,10 +43,12 @@ import { recordPreInstallUsage } from "./usage";
  */
 interface TrackedJob extends GenerationJob {
   streamerId: string;
+  /** The streamer said "build it anyway" to a triage refusal. Skips the gate, spends the money. */
+  override: boolean;
 }
 
 export function toJobView(job: TrackedJob): GenerationJob {
-  const { streamerId: _streamerId, ...view } = job;
+  const { streamerId: _streamerId, override: _override, ...view } = job;
   return view;
 }
 
@@ -100,7 +104,16 @@ export class GenerationJobs {
     return undefined;
   }
 
-  start(description: string): TrackedJob {
+  /**
+   * `override` is the streamer answering a triage refusal with "build it anyway".
+   *
+   * It exists because the expensive mistake this gate can make is a wrong no. A streamer whose
+   * goof needs three repair rounds is still building something; a streamer told no is out of
+   * the flow entirely, and nothing downstream ever learns it was wrong. So the last word is
+   * theirs — but only over *cannot build*. A policy refusal the streamer can wave away is not
+   * a policy, which is why `TriageReport.overridable` is decided here and not by the screen.
+   */
+  start(description: string, options: { override?: boolean } = {}): TrackedJob {
     const streamerId = this.deps.streamerId;
     const existing = this.running(streamerId);
     if (existing) {
@@ -135,6 +148,7 @@ export class GenerationJobs {
       maxRounds: DEFAULT_MAX_ATTEMPTS,
       rounds: [],
       startedAt: Date.now(),
+      override: options.override === true,
     };
     this.jobs.set(job.id, job);
 
@@ -146,6 +160,8 @@ export class GenerationJobs {
 
   private async run(job: TrackedJob, provider: LlmProvider): Promise<void> {
     try {
+      if (!job.override && (await this.blockedByTriage(job, provider))) return;
+
       const example = await loadWorkedExample(this.deps.goofsDir);
 
       const result = await generateGoof({
@@ -239,6 +255,45 @@ export class GenerationJobs {
   }
 
   /**
+   * Step 2, in front of everything expensive: one small call that can end the job before a
+   * single generation round is paid for.
+   *
+   * Returns true when the job is finished — blocked — and the caller must not continue.
+   *
+   * The call is metered like any other. It is small, but "small" is not "free", and a gate
+   * that spends unrecorded money is the same bug as a round that does: the whole argument for
+   * this table is that a run which never produced a goof still cost something.
+   */
+  private async blockedByTriage(job: TrackedJob, provider: LlmProvider): Promise<boolean> {
+    job.phase = "triaging";
+    const verdict = await triageDescription({ provider, description: job.description });
+
+    recordPreInstallUsage(
+      this.deps.db,
+      { streamerId: job.streamerId },
+      {
+        kind: "llm",
+        provider: verdict.usage.provider,
+        model: verdict.usage.model,
+        inputTokens: verdict.usage.inputTokens,
+        outputTokens: verdict.usage.outputTokens,
+      }
+    );
+
+    const report = toTriageReport(verdict);
+    if (report === undefined) {
+      job.phase = undefined;
+      return false;
+    }
+
+    job.triage = report;
+    job.status = "blocked";
+    job.phase = undefined;
+    job.finishedAt = Date.now();
+    return true;
+  }
+
+  /**
    * A round has finished: record what it cost before anything else can go wrong.
    *
    * Written per round rather than summed at the end, for the same reason the runtime writes
@@ -310,4 +365,42 @@ export class GenerationJobs {
       if (job.finishedAt !== undefined && job.finishedAt < cutoff) this.jobs.delete(id);
     }
   }
+}
+
+/**
+ * The verdict as the screen has to present it, or `undefined` for a description that goes
+ * straight through.
+ *
+ * A **partial yes stops here rather than building the narrower goof quietly.** Triage is
+ * allowed to propose dropping a clause; it is not allowed to decide on the streamer's behalf
+ * that they did not want it. That is the exact failure the first generated goof showed — it
+ * defaulted a fork nobody was asked about, and the goof was wrong in a way no check could see.
+ * The screen puts the narrowed description back in the box, editable, so what gets built is
+ * still a sentence the streamer chose.
+ */
+function toTriageReport(verdict: TriageVerdict): TriageReport | undefined {
+  if (verdict.verdict === "cannot_build") {
+    return {
+      outcome: "cannot_build",
+      reason: verdict.reason,
+      missing: verdict.missing,
+      overridable: true,
+    };
+  }
+
+  if (verdict.verdict === "will_not_build") {
+    return { outcome: "will_not_build", reason: verdict.reason, overridable: false };
+  }
+
+  if (verdict.dropped !== undefined && verdict.buildable !== undefined) {
+    return {
+      outcome: "partial",
+      reason: verdict.reason,
+      dropped: verdict.dropped,
+      buildable: verdict.buildable,
+      overridable: true,
+    };
+  }
+
+  return undefined;
 }

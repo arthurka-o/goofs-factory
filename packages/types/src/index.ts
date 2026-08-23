@@ -260,7 +260,36 @@ export interface InstanceSnapshot {
  * Nothing on it is goof-specific — a round, a token count and an outcome describe generating
  * anything, and the goof's own vocabulary never appears.
  */
-export type GenerationStatus = "running" | "done" | "failed";
+export type GenerationStatus = "running" | "done" | "failed" | "blocked";
+
+/**
+ * A triage verdict, as the screen has to present it.
+ *
+ * Three outcomes and not two, because *we cannot* and *we will not* have to read differently:
+ * one is a missing capability that might arrive, the other is a decision. Blurring them turns
+ * a refusal into a perceived roadmap item. `partial` is the third, and the one triage is meant
+ * to prefer — one impossible clause on an otherwise ordinary goof.
+ */
+export type TriageOutcome = "cannot_build" | "will_not_build" | "partial";
+
+export interface TriageReport {
+  outcome: TriageOutcome;
+  /** Addressed to the streamer. For a refusal it is the entire message they get. */
+  reason: string;
+  /** `cannot_build`: what the platform has no way to do, in plain words. */
+  missing?: string;
+  /** `partial`: the clause set aside, and the description that would be built instead. */
+  dropped?: string;
+  buildable?: string;
+  /**
+   * Whether "build it anyway" is offered.
+   *
+   * True for a missing capability — triage is a filter and a wrong no is the expensive
+   * mistake, so the streamer keeps the last word. False for a policy refusal, where an
+   * override the streamer controls is not a policy.
+   */
+  overridable: boolean;
+}
 
 export interface GenerationRound {
   round: number;
@@ -278,7 +307,13 @@ export interface GenerationRound {
  * runtime assigns one to the other without a cast. `compiling` is the one phase only reported
  * here, because it happens after the pipeline has handed the bundle back.
  */
-export type GenerationPhase = "writing" | "fixing" | "checking" | "testing" | "compiling";
+export type GenerationPhase =
+  | "triaging"
+  | "writing"
+  | "fixing"
+  | "checking"
+  | "testing"
+  | "compiling";
 
 export interface GenerationJob {
   id: string;
@@ -300,6 +335,12 @@ export interface GenerationJob {
   /** Why it could not be accepted, in the same vocabulary the rounds report. */
   problems?: string[];
   error?: string;
+  /**
+   * Set when triage did not wave the description straight through — on a `blocked` job, and
+   * also on one that ran, since a partial yes that the streamer confirmed is the reason the
+   * goof it gets is narrower than the goof it asked for.
+   */
+  triage?: TriageReport;
   startedAt: number;
   finishedAt?: number;
 }

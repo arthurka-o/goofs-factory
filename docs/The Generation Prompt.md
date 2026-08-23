@@ -95,9 +95,15 @@ compatible.
 
 ## What is deliberately not in it
 
-No catalog retrieval, no scenarios, no triage, no streamer-specific context, no record of what
-previous generations got wrong. All of it is [Goof Creation Flow](Goof%20Creation%20Flow.md)'s,
-and retrieval in particular is additive on top of a prompt that already works.
+No catalog retrieval, no scenarios, no streamer-specific context, no record of what previous
+generations got wrong. All of it is [Goof Creation Flow](Goof%20Creation%20Flow.md)'s, and
+retrieval in particular is additive on top of a prompt that already works.
+
+Nor triage, which now exists but is a **separate call with its own prompt** — deliberately, and
+not only for cost. This prompt's whole job is to make a model write a correct bundle; triage's
+is to decide whether one should be written at all. Folding the second into the first would mean
+a model that has already been handed the entire SDK deciding whether it can build something,
+which is a great deal of context arguing one way.
 
 ## Changing it
 

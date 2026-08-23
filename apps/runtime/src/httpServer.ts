@@ -86,14 +86,18 @@ export function createHttpServer(deps: HttpServerDeps) {
    * real vendor outlasts every proxy in the path, so the work cannot happen inside the request.
    */
   app.post("/goofs", (req, res) => {
-    const description = String((req.body as { description?: unknown }).description ?? "").trim();
+    const body = req.body as { description?: unknown; override?: unknown };
+    const description = String(body.description ?? "").trim();
     if (!description) {
       res.status(400).json({ ok: false, error: "Describe the goof you want." });
       return;
     }
 
     try {
-      res.json({ ok: true, job: toJobView(deps.generation.start(description)) });
+      // `override` is the streamer resubmitting past a triage refusal. Whether that is allowed
+      // at all was decided when the refusal was written — see `TriageReport.overridable`.
+      const job = deps.generation.start(description, { override: body.override === true });
+      res.json({ ok: true, job: toJobView(job) });
     } catch (err) {
       // 409 rather than 500: nothing is broken, the request is just not one we will serve —
       // no vendor configured, or a generation already running for this streamer.

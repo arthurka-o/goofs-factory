@@ -84,10 +84,13 @@ export async function fetchCreateContext(): Promise<CreateContext> {
  * Starts a generation. Returns as soon as the job exists — the work outlives this request by
  * minutes, so the caller polls {@link fetchGenerationJob} rather than waiting on a response.
  */
-export async function startGeneration(description: string): Promise<GenerationJob> {
+export async function startGeneration(
+  description: string,
+  override = false
+): Promise<GenerationJob> {
   const { job } = await call<{ job: GenerationJob }>("/goofs", {
     method: "POST",
-    body: JSON.stringify({ description }),
+    body: JSON.stringify({ description, override }),
   });
   return job;
 }

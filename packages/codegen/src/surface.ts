@@ -1,6 +1,7 @@
 import { createRequire } from "node:module";
 import { dirname, relative } from "node:path";
 import ts from "typescript";
+import { ALL_CAPABILITIES, type GoofCapability } from "@goofs/goof-sdk";
 
 /**
  * The half of the prompt that describes the platform: every type a bundle is written
@@ -106,4 +107,85 @@ let cached: string | undefined;
 export function contractSurface(): string {
   cached ??= CONTRACT_PACKAGES.map(renderPackage).join("\n\n");
   return cached;
+}
+
+/**
+ * The member names declared on `GoofContext`, read out of the SDK's own source.
+ *
+ * Triage needs to know what the platform can actually do, and the union in `capabilities.ts`
+ * does not answer that: `stats` is in `ALL_CAPABILITIES` and has no namespace behind it. A
+ * hand-kept second list would be wrong the week after a capability lands, and it fails in the
+ * direction that costs most — refusing goofs we can now build, silently, with no test able to
+ * tell because both lists were written by the same hand on the same day.
+ *
+ * So this reads the interface. It is the same derivation the prompt already runs on, one
+ * question narrower.
+ */
+function declaredMembers(packageName: string, typeName: string): Set<string> {
+  const entry = require.resolve(packageName);
+  const program = ts.createProgram({ rootNames: [entry], options: EMIT_OPTIONS });
+  const names = new Set<string>();
+
+  for (const file of program.getSourceFiles()) {
+    if (file.isDeclarationFile) continue;
+    ts.forEachChild(file, (node) => {
+      if (ts.isInterfaceDeclaration(node) && node.name.text === typeName) {
+        for (const member of node.members) {
+          if (member.name && ts.isIdentifier(member.name)) names.add(member.name.text);
+        }
+      }
+      // A union of string literals — `ControlKind` — read as the set of its members.
+      if (
+        ts.isTypeAliasDeclaration(node) &&
+        node.name.text === typeName &&
+        ts.isUnionTypeNode(node.type)
+      ) {
+        for (const member of node.type.types) {
+          if (ts.isLiteralTypeNode(member) && ts.isStringLiteral(member.literal)) {
+            names.add(member.literal.text);
+          }
+        }
+      }
+    });
+  }
+
+  if (names.size === 0) {
+    throw new Error(`Cannot read ${typeName} out of ${packageName} — it declared nothing.`);
+  }
+  return names;
+}
+
+let cachedCapabilities: GoofCapability[] | undefined;
+
+/**
+ * The capabilities that have something behind them, as opposed to the ones that have a name.
+ *
+ * `chat:read` and `chat:send` both resolve to the `chat` namespace, which is the right
+ * granularity for this question: triage asks whether the platform can reach chat at all, and
+ * the read/write split is a declaration a bundle makes about itself, not a thing that can be
+ * missing.
+ */
+export function implementedCapabilities(): GoofCapability[] {
+  if (cachedCapabilities === undefined) {
+    const members = declaredMembers("@goofs/goof-sdk", "GoofContext");
+    cachedCapabilities = ALL_CAPABILITIES.filter((capability) =>
+      members.has(capability.split(":")[0])
+    );
+  }
+  return cachedCapabilities;
+}
+
+let cachedControlKinds: string[] | undefined;
+
+/**
+ * Every `ControlKind` the panel can render.
+ *
+ * Triage's use for this is narrower than it looks: it is how *"play my airhorn"* gets an
+ * honest no. `tts.speak` is the only sound the platform makes and `image` is the only file a
+ * streamer can hand a goof, so a description that needs a clip or a sting is unbuildable — and
+ * the day an `audio` kind lands, this stops saying so without anyone editing a prompt.
+ */
+export function controlKinds(): string[] {
+  cachedControlKinds ??= [...declaredMembers("@goofs/goof-sdk", "ControlKind")].sort();
+  return cachedControlKinds;
 }

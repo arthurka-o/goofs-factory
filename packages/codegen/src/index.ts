@@ -12,5 +12,6 @@ export * from "./surface";
 export * from "./typecheck";
 export * from "./validate";
 export * from "./prompt";
+export * from "./triage";
 export * from "./generate";
 export * from "./pipeline";

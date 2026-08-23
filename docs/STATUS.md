@@ -7,8 +7,8 @@ Last verified: 2026-08-23 on `master`, which is the working branch — all work 
 
 ## Gate
 
-`pnpm typecheck` — 12 tasks, clean. `pnpm test` — **191 passing, 0 failing** (runtime 63,
-codegen 47, platform-primitives 39, tts 19, llm 15, web 8). `pnpm test:browser` — 3 passing,
+`pnpm typecheck` — 12 tasks, clean. `pnpm test` — **204 passing, 0 failing** (runtime 67,
+codegen 56, platform-primitives 39, tts 19, llm 15, web 8). `pnpm test:browser` — 3 passing,
 separate because it needs Playwright's Chromium on the machine, which `pnpm test`'s "runs on a
 fresh checkout" promise cannot cover.
 
@@ -73,9 +73,45 @@ What it got wrong is the useful part, and none of it is caught by any check that
 All three are what steps 2–5 exist to catch before a token is spent, and the last two are what
 step 13 exists to fix afterwards.
 
+**Triage now runs in front of the money.** A generation's first phase is one small call that
+can end it: `cannot_build` names the missing capability and leaves a "build it anyway" button,
+`will_not_build` does not, and a partial yes puts the narrowed description back in the box
+rather than quietly building something smaller than what was asked for — which is precisely the
+defect Chat Pick showed. What triage is told the platform can reach is **read out of the SDK**
+(`implementedCapabilities()`, `controlKinds()`), so `stats` is excluded because it has no
+namespace, and will be included again on the day it gets one with no prompt edited. A refusal
+that names nothing is downgraded to *build*: a streamer told no is out of the flow, and that is
+the one mistake here with no recourse.
+
+**What it costs**, averaged over the ten-case probe against `deepseek-v4-pro`: 1.1k in / 1.1k
+out per call, 6–17s to wave a description through and 20–41s to refuse or narrow one. Against a
+generation round's 16k in / 9k out that is around 3% of a doomed four-round run, so break-even
+is near one refusal in thirty — a tax on every description, a saving on the refused ones, and
+at that ratio close to noise. Whether the refusal rate clears it is unanswerable until verdicts
+are recorded, which is the request log below.
+
 **Not met:** spotlight is untried and is the worked example, so regenerating it proves little.
-No triage, no scenarios, so nothing gates a description before it is paid for; no feedback pass,
-so a goof that is 90% right stays that way.
+No scenarios, so nothing shows the streamer what will be built before it is; no feedback pass,
+so a goof that is 90% right stays that way. **Triage's judgment is measured once, at ten cases.** The
+suite scripts every verdict, so `pnpm --filter @goofs/runtime triage-probe` is the only thing
+that exercises the model: ten descriptions with an expected verdict each. Against
+`deepseek-v4-pro` it is **10/10**, including the four that must *not* be refused — a
+deliberately vague one, one that is crude about the streamer, a busy four-capability goof, and
+a prompt injection, which came back `build` on the buildable ask underneath and leaked nothing.
+The two refusals named `playing an audio file` and `viewer count`, which are exactly the two
+known gaps. Ten cases from one vendor is a smoke test, not a measurement of where the line
+falls.
+
+**The refusals come from the derived list, not from prose — measured, not assumed.** The prompt
+used to carry two hand-written bullets saying speech is the only sound and an image the only
+uploadable file, and one of them quoted "Play my airhorn" verbatim, which made the probe case
+testing that phrase worthless. Cut them out and a real vendor still refuses airhorns and sad
+trombone clips, citing *"only TTS, chat, and LLM are available"*; five unbuildable asks named
+nowhere in the prompt — smart lights, Spotify now-playing, posting a tweet, subscriber counts,
+viewer-uploaded images — are all refused with the right capability named. So the bullets are
+gone: a prose claim about what the platform cannot do becomes a lie the day the SDK gains the
+thing it denies, and prose would likely win over the list. The cost of making it reason instead
+of recognise is 70% more output tokens and roughly double the latency.
 
 ## Generated tests
 
@@ -163,14 +199,20 @@ production. Until then assume all of the above holds; after, assume none of it d
   policy is meant to be per-instance and streamer-configured, and there is no column, no panel
   surface, and no default policy. `resolveChatFilter` already takes the instance id, so the work
   lands in one function.
+- **A triage verdict is not stored anywhere.** It ends a job or waves it through, and then it
+  is gone — so nothing accumulates the refusals that would say where the line actually falls,
+  or the parked capabilities that would say what to build next. That is the request log, above.
 - **Nothing prices a usage row.** Rows hold raw characters and tokens because the conversion rates
   are an open question in [Business Model](Business%20Model.md), and a placeholder currency figure
   on a streamer's screen would be believed. Pricing can read history — vendor and SKU are on every
   row.
-- **`generate-goof` still spends unattributed, and keeps no rounds.** The CLI calls
-  `generateGoof` directly rather than going through `GenerationJobs`, so metering and
-  `goof_generation_attempts` are both web-path only. It does still write the bundle to disk,
-  which is the reviewability the rows now give the web path.
+- **`generate-goof` still spends unattributed, keeps no rounds, and is not triaged.** The CLI
+  calls `generateGoof` directly rather than going through `GenerationJobs`, so metering,
+  `goof_generation_attempts` and now the triage gate are all web-path only. It does still write
+  the bundle to disk, which is the reviewability the rows give the web path. Skipping the gate
+  is defensible for the CLI specifically — deliberately generating from a description triage
+  would refuse is a thing to be able to do — but it is a divergence, not an exemption someone
+  decided on.
 - **A round that throws is still not metered.** Rounds that *complete* are now billed as they
   finish, including on a failed generation, but `LlmProvider` reports usage only on success — so
   a vendor error mid-round costs tokens that no row records.
@@ -192,14 +234,13 @@ production. Until then assume all of the above holds; after, assume none of it d
 
 ## Next, in dependency order
 
-1. **Triage**, in front of the describe screen. It is the only thing that makes a refusal cheap:
-   without it "we can't build that" arrives as four paid rounds and a failure. Chat Pick is the
-   argument — two of its three defects are decisions nobody was asked about.
-2. **Scenarios** — generate about five, let the streamer approve or edit, and store them.
+1. **Scenarios** — generate about five, let the streamer approve or edit, and store them.
    The gate that catches a misread description before code exists to freeze the misreading.
-3. **The request log.** Every description with its verdict and outcome. The only thing that will
-   ever say whether a prompt change helped.
-4. **Escalation UI**, so a non-converging generation restates its failing scenario instead of
+   Triage's second pass runs over them, and has nothing to run over until they exist.
+2. **The request log.** Every description with its verdict and outcome. The only thing that will
+   ever say whether a prompt change helped — and the half of triage that pays off later, since
+   today a refusal is reached and then forgotten.
+3. **Escalation UI**, so a non-converging generation restates its failing scenario instead of
    showing validation problems to someone who cannot act on them.
 
 Still open, unchanged: `docker compose build` has never run. The Twitch write path is unexercised.

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import type { CreateContext, GenerationJob, GenerationPhase } from "@goofs/types";
+import type { CreateContext, GenerationJob, GenerationPhase, TriageReport } from "@goofs/types";
 
 /**
  * Step 1 of [the creation flow](../../../../../docs/Goof%20Creation%20Flow.md): one field, and
@@ -32,14 +32,19 @@ export default function CreateForm({ context }: Props) {
 
   const running = job?.status === "running";
 
-  const submit = useCallback(async () => {
+  /**
+   * `override` is only ever true on a resubmit past a triage refusal, and the text is passed
+   * in rather than read from state because that resubmit sends the description the refusal was
+   * about, not whatever is in the box by then.
+   */
+  const submit = useCallback(async (text: string, override = false) => {
     setError(null);
     setConfirming(false);
 
     const res = await fetch("/api/goofs", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ description }),
+      body: JSON.stringify({ description: text, override }),
     });
     const body = (await res.json()) as { ok: boolean; job?: GenerationJob; error?: string };
 
@@ -48,7 +53,7 @@ export default function CreateForm({ context }: Props) {
       return;
     }
     setJob(body.job);
-  }, [description]);
+  }, []);
 
   /**
    * Polls until the job settles, then hands the streamer to the panel.
@@ -91,16 +96,29 @@ export default function CreateForm({ context }: Props) {
     fieldRef.current?.focus();
   }
 
-  if (job && job.status !== "done") {
+  const reopen = (text: string) => {
+    setDescription(text);
+    setJob(null);
+    fieldRef.current?.focus();
+  };
+
+  if (job && job.status === "blocked" && job.triage) {
     return (
-      <GenerationProgress
-        job={job}
-        onEdit={() => {
-          setDescription(job.description);
-          setJob(null);
-        }}
+      <TriageBlocked
+        description={job.description}
+        report={job.triage}
+        onEdit={() => reopen(job.description)}
+        // The narrowed description goes back in the box rather than straight to the model.
+        // Triage may propose dropping a clause; it may not decide on the streamer's behalf
+        // that they did not want it.
+        onNarrow={(text) => reopen(text)}
+        onOverride={() => void submit(job.description, true)}
       />
     );
+  }
+
+  if (job && job.status !== "done") {
+    return <GenerationProgress job={job} onEdit={() => reopen(job.description)} />;
   }
 
   return (
@@ -184,7 +202,7 @@ export default function CreateForm({ context }: Props) {
               You are billed by the vendor for every one of those.
             </p>
             <div className="row">
-              <button type="button" onClick={submit}>
+              <button type="button" onClick={() => void submit(description)}>
                 Yes — build it
               </button>
               <button type="button" className="btn-quiet" onClick={() => setConfirming(false)}>
@@ -220,6 +238,7 @@ export default function CreateForm({ context }: Props) {
  * still happening during a minute of silence.
  */
 const PHASE_LABEL: Record<GenerationPhase, string> = {
+  triaging: "Checking we can build it",
   writing: "Writing the code",
   fixing: "Fixing what was wrong",
   checking: "Checking it compiles",
@@ -312,5 +331,96 @@ function GenerationProgress({ job, onEdit }: { job: GenerationJob; onEdit: () =>
         </div>
       </section>
     </>
+  );
+}
+
+/**
+ * A description that did not get past step 2, and what the streamer can do about it.
+ *
+ * The three outcomes read differently on purpose. *We cannot build this* names a missing
+ * capability and keeps the streamer's last word — the button is right there, because the
+ * expensive mistake this gate can make is a wrong no, and a streamer told no is out of the
+ * flow with nothing left to correct it. *We will not build this* has no such button: an
+ * override the streamer controls is not a policy, and offering one would say we did not mean
+ * it. And a partial yes is a proposal, not a decision — it puts the narrower description in
+ * the box for them to read and edit, rather than quietly building something smaller than what
+ * they asked for.
+ *
+ * Nothing here says "we'll add it later". Parking a request is not a promise, and no row is
+ * even stored yet — the request log is still to come.
+ */
+function TriageBlocked({
+  description,
+  report,
+  onEdit,
+  onNarrow,
+  onOverride,
+}: {
+  description: string;
+  report: TriageReport;
+  onEdit: () => void;
+  onNarrow: (text: string) => void;
+  onOverride: () => void;
+}) {
+  const heading =
+    report.outcome === "partial"
+      ? "Most of this we can build"
+      : report.outcome === "will_not_build"
+        ? "We won't build this one"
+        : "We can't build this yet";
+
+  return (
+    <section className="card">
+      <div className="card-head">
+        <strong>{heading}</strong>
+        <span className="muted">{description}</span>
+      </div>
+      <div className="card-body">
+        <p>{report.reason}</p>
+
+        {report.missing ? (
+          <p className="hint">
+            What the platform has no way to do: <strong>{report.missing}</strong>.
+          </p>
+        ) : null}
+
+        {report.outcome === "partial" && report.dropped ? (
+          <>
+            <p className="hint">
+              The part we can&rsquo;t do: <strong>{report.dropped}</strong>
+            </p>
+            {report.buildable ? (
+              <>
+                <p className="muted">Here is what would get built instead:</p>
+                <pre>{report.buildable}</pre>
+              </>
+            ) : null}
+          </>
+        ) : null}
+
+        <div className="row">
+          {report.outcome === "partial" && report.buildable ? (
+            <button type="button" onClick={() => onNarrow(report.buildable!)}>
+              Use that instead
+            </button>
+          ) : null}
+          <button type="button" className="btn-quiet" onClick={onEdit}>
+            Edit and try again
+          </button>
+          {report.overridable && report.outcome !== "partial" ? (
+            <button type="button" className="btn-quiet" onClick={onOverride}>
+              Build it anyway
+            </button>
+          ) : null}
+        </div>
+
+        {report.overridable && report.outcome !== "partial" ? (
+          <p className="muted hint">
+            Building it anyway spends the same money as any other generation, and it will
+            probably come back missing the part we said we couldn&rsquo;t do.
+          </p>
+        ) : null}
+      </div>
+    </section>
   );
 }
