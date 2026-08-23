@@ -1,0 +1,109 @@
+import type { ControlDescriptor, ControlValue } from "./controls";
+import type { Viewer } from "./viewer";
+
+/**
+ * What a bundle's optional `logic.test.ts` is written against.
+ *
+ * A goof's tests exist because every check that runs before them is static: shape, lint and
+ * `tsc` all say a bundle is *well-formed*, and the defects generation actually produces are
+ * well-formed. A board that cannot be written on typechecks. The only way to catch a goof that
+ * does the wrong thing correctly is to run it and look at what it published.
+ *
+ * A test drives a goof from **outside**, exactly as the streamer and chat do — press a control,
+ * post a message, read the state the overlay would render. It never imports `logic.ts` and never
+ * calls into the goof directly; the point is to assert what the platform observes, because that
+ * is the whole of what a goof is. Reaching inside would test the implementation the repair loop
+ * is free to rewrite.
+ */
+export interface GoofTestCase<TState = unknown> {
+  /** What is being asserted, in a sentence. Shown as-is when the test fails. */
+  name: string;
+  run(test: GoofTest<TState>): void | Promise<void>;
+}
+
+/** One line the goof asked the platform to speak. */
+export interface SpokenLine {
+  text: string;
+  /** The speaker name from `SpeakOptions.as`, or `"default"` when it named none. */
+  as: string;
+}
+
+/**
+ * The handle a test case is given. Everything a streamer, a viewer, or time itself can do to a
+ * running goof, and nothing else.
+ *
+ * **Every action is async and settles before it resolves** — after `await test.say(...)`, any
+ * handler that message triggered has finished and anything it published is readable. That is
+ * why there is no separate "flush" step to forget: a test that awaits its actions cannot race
+ * the goof it is driving.
+ */
+export interface GoofTest<TState = unknown> {
+  /** The state as last published — what the overlay would render right now. */
+  state(): TState;
+
+  /** What the goof currently declares for the panel. Re-declaring at runtime is normal. */
+  controls(): ControlDescriptor[];
+
+  /**
+   * The streamer operating a control. `value` matches the control's kind: `null` for a button,
+   * the new setting for a toggle or a select, the cell id for a grid press.
+   *
+   * Returns whether anything was listening, which is itself worth asserting — a control the
+   * panel shows and nothing handles is a goof that looks fine and does nothing.
+   */
+  press(controlId: string, value?: ControlValue): Promise<boolean>;
+
+  /**
+   * A viewer posting in chat. Messages from the same `from` are one viewer: the same user id,
+   * the same display name, every time.
+   *
+   * Chat is filtered before a goof sees it, so anything said here is something the goof was
+   * always going to receive.
+   */
+  say(text: string, from?: string): Promise<void>;
+
+  /** Every line spoken so far, oldest first. A goof that says nothing returns an empty list. */
+  spoken(): SpokenLine[];
+
+  /** The opt-in pools, by the command that joins them. */
+  pool(): Record<string, Viewer[]>;
+
+  /** Anything the goof wrote through `goof.log`, including warnings the platform raised at it. */
+  logs(): { level: string; message: string }[];
+
+  /**
+   * Fixes what `goof.random()` returns, in order, cycling when the goof draws past the end.
+   *
+   * This is what makes a shuffle or a pick assertable rather than approximately assertable:
+   * with the draws pinned, there is exactly one right answer and the test can name it. Left
+   * unset, draws come from a seeded sequence that is the same on every run — reproducible, but
+   * you cannot predict it, so pin the values whenever the outcome is the thing under test.
+   */
+  random(values: number[]): void;
+
+  /**
+   * Moves `goof.now()` forward. The clock starts at a fixed instant rather than at the real
+   * time, so a test asserting "the second reroll inside the cooldown does nothing" reads the
+   * same on every run and takes no real time to say it.
+   *
+   * It moves `goof.now()` and nothing else: a `setTimeout` the goof set does **not** fire
+   * early. Assert a cooldown by acting, advancing, and acting again — not by waiting for the
+   * goof to wake itself up.
+   */
+  advance(ms: number): Promise<void>;
+
+  /**
+   * What `goof.llm.complete` and `goof.llm.generateObject` answer, in order.
+   *
+   * A test never reaches a real model — an unpinned call gets a canned answer instead. Pin
+   * them when the goof's behaviour depends on what came back, which is the only reason a test
+   * would care.
+   */
+  llm(answers: (string | object)[]): void;
+
+  /** Fails the test with `message` when `condition` is false. */
+  assert(condition: boolean, message: string): void;
+
+  /** Fails unless `actual` deep-equals `expected`. Reports both when it does. */
+  assertEqual(actual: unknown, expected: unknown, message?: string): void;
+}

@@ -3,6 +3,7 @@ import {
   BUNDLE_CONTROLS,
   BUNDLE_ENTRY,
   BUNDLE_STATE,
+  BUNDLE_TEST,
   BUNDLE_VIEW,
   type GoofBundleFiles,
 } from "@goofs/goof-sdk";
@@ -106,6 +107,16 @@ sequence and hold the clock still instead of asserting something that only usual
 has neither: it renders what its state carries. All three are rejected at validation.
 
 **Chat is filtered before you see it.** Do not filter it again.
+
+**Test the goof, not the code you wrote.** \`${BUNDLE_TEST}\` drives a goof the way the
+streamer and chat do — press a control, post a message, read the published state — and it runs
+before the goof is kept. Everything else that checks your work is static, and a goof that does
+the wrong thing correctly passes all of it: a board that cannot be marked typechecks fine.
+
+Write a case per thing the streamer asked for, name it as the sentence it asserts, and assert
+what the overlay would show. Pin the draws with \`test.random\` whenever the outcome depends
+on chance — an assertion that is only usually true is worse than none, because it can pass on
+a rerun of code that is still broken.
 `.trim();
 
 const FILE_CONTRACT = `
@@ -120,10 +131,11 @@ A bundle of files. Exact names, exact exports:
 | \`${BUNDLE_ENTRY}\` | a **default** export \`start(goof: GoofContext<State>)\`, optionally returning a cleanup function |
 | \`${BUNDLE_CAPABILITIES}\` | \`capabilities: GoofCapabilityManifest\` |
 | \`${BUNDLE_VIEW}\` | a **default** export \`View({ state, controls }: GoofViewProps<State>)\` — optional |
+| \`${BUNDLE_TEST}\` | a **default** export \`GoofTestCase<State>[]\` — optional, and always worth writing |
 
-\`${BUNDLE_VIEW}\` is the only optional one, and leaving it out is a real choice: a goof with
-no overlay presence is legitimate, and the overlay renders nothing for it. Omit it by
-answering with an empty string.
+Two are optional. Leaving out \`${BUNDLE_VIEW}\` is a real choice: a goof with no overlay
+presence is legitimate, and the overlay renders nothing for it. Omit either by answering with
+an empty string.
 
 The platform compiles this module against your bundle. You do not write it and cannot change
 it, but every error it reports is yours to fix:

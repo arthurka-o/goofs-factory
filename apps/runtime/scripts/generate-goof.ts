@@ -30,6 +30,7 @@ import { resolveLlmProvider } from "@goofs/llm";
 import type { GoofBundleFiles } from "@goofs/goof-sdk";
 import { env } from "../src/env";
 import { compileBundle, BundleCompileError } from "../src/goof/loader";
+import { runBundleTests } from "../src/goof/testRunner";
 import { CONTRACT_GOOFS } from "../src/goof/seed";
 
 interface Args {
@@ -174,6 +175,7 @@ const result = await generateGoof({
   example,
   description,
   maxAttempts: args.attempts,
+  runTests: runBundleTests,
   onAttempt: (attempt) => {
     const what = attempt.round === 1 ? "generated" : "repaired";
     const verdict =

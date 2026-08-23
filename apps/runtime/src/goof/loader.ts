@@ -7,6 +7,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { formatProblems, lintBundle } from "@goofs/codegen";
 import {
   BUNDLE_ENTRY,
+  BUNDLE_TEST,
   BUNDLE_VIEW,
   canonicalizeBundle,
   checkBundleShape,
@@ -15,6 +16,7 @@ import {
   type GoofBundleFiles,
   type GoofCapability,
   type GoofStart,
+  type GoofTestCase,
 } from "@goofs/goof-sdk";
 
 const RUNTIME_PKG_DIR = resolve(
@@ -45,6 +47,15 @@ export class BundleCompileError extends Error {
 export interface CompiledBundle {
   bundleHash: string;
   start: GoofStart<unknown>;
+  /**
+   * What `logic.test.ts` exported, or empty when the bundle has none.
+   *
+   * Compiled in unconditionally rather than behind a flag: the cache key is the bundle hash,
+   * so a build that sometimes includes the tests and sometimes does not would hand back
+   * whichever variant was cached first. The cost is some dead code inside a compiled module
+   * that no running instance ever calls.
+   */
+  tests: GoofTestCase<unknown>[];
   /** The goof's declared starting state, used when an instance has no snapshot yet. */
   initialState: unknown;
   /** Stored on the version row so the panel can render before the goof has ever run. */
@@ -68,6 +79,9 @@ export { initialState } from "./state";
 export { controls } from "./controls";
 export { capabilities } from "./capabilities";
 `;
+
+/** Appended when the bundle carries tests. `logic.test.ts` is optional; the rest are not. */
+const TEST_ENTRY_SOURCE = `export { default as tests } from "./logic.test";\n`;
 
 /**
  * The view chunk owns its own React root, and gets the audio bridge handed to it.
@@ -129,6 +143,7 @@ export function hashBundle(files: GoofBundleFiles): string {
 function compilerFingerprint(): string {
   return createHash("sha256")
     .update(ENTRY_SOURCE)
+    .update(TEST_ENTRY_SOURCE)
     .update(VIEW_ENTRY_SOURCE)
     .update(SDK_VERSION)
     .digest("hex")
@@ -196,7 +211,11 @@ export async function compileBundle(
       await mkdir(dirname(target), { recursive: true });
       await writeFile(target, contents, "utf8");
     }
-    await writeFile(join(srcDir, "__entry.ts"), ENTRY_SOURCE, "utf8");
+    const entry =
+      typeof files[BUNDLE_TEST] === "string"
+        ? ENTRY_SOURCE + TEST_ENTRY_SOURCE
+        : ENTRY_SOURCE;
+    await writeFile(join(srcDir, "__entry.ts"), entry, "utf8");
     if (hasView) {
       await writeFile(
         join(srcDir, "__view-entry.jsx"),
@@ -253,6 +272,7 @@ export async function compileBundle(
     initialState?: unknown;
     controls?: ControlDescriptor[];
     capabilities?: GoofCapability[];
+    tests?: GoofTestCase<unknown>[];
   };
 
   if (typeof module.start !== "function") {
@@ -264,6 +284,7 @@ export async function compileBundle(
   return {
     bundleHash,
     start: module.start,
+    tests: module.tests ?? [],
     initialState: module.initialState ?? {},
     controlsManifest: module.controls ?? [],
     capabilities: module.capabilities ?? [],

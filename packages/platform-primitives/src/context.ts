@@ -114,6 +114,17 @@ export interface GoofContextDeps<TState> {
   random?: () => number;
   now?: () => number;
 
+  /**
+   * Every guarded handler promise, as it is created.
+   *
+   * A goof's handlers are fire-and-forget by design — nothing above `guard` awaits them, which
+   * is what keeps one goof's slow turn from blocking the chat source's emit loop. That leaves
+   * a test with no way to know when a message it posted has been fully handled, so the test
+   * driver takes this seam and awaits what it collects. Production leaves it unset and the
+   * behaviour is unchanged.
+   */
+  onPending?: (work: Promise<unknown>) => void;
+
   /** Test seams. Production leaves these unset. */
   storeAudio?: (result: SynthesisResult) => Promise<string>;
   estimateSpeechDurationMs?: (text: string) => number;
@@ -296,7 +307,15 @@ export function createGoofContext<TState>(
     return (...args: TArgs) => {
       try {
         const result = handler(...args);
-        if (result instanceof Promise) void result.catch(report);
+        if (result instanceof Promise) {
+          // Attached before it is published, and never inside the optional call: `a?.(b)`
+          // does not evaluate `b` when `a` is nullish, so containment would silently stop
+          // happening in production — where `onPending` is always unset. `catch` is what
+          // contains the rejection, and what it returns is a promise safe to await, since
+          // that one never rejects.
+          const contained = result.catch(report);
+          deps.onPending?.(contained);
+        }
       } catch (err) {
         report(err);
       }

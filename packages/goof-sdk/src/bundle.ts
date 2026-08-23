@@ -15,6 +15,12 @@ export const BUNDLE_VIEW = "view.tsx";
 export const BUNDLE_STATE = "state.ts";
 export const BUNDLE_CONTROLS = "controls.ts";
 export const BUNDLE_CAPABILITIES = "capabilities.ts";
+/**
+ * Optional, and the one file that is never loaded into a running instance. It exports
+ * `GoofTestCase`s that the generation pipeline runs against the goof before storing it; see
+ * `./testing`.
+ */
+export const BUNDLE_TEST = "logic.test.ts";
 
 /**
  * `view.tsx` is optional: a goof with no overlay presence is legitimate, and the overlay
