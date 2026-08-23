@@ -1,6 +1,11 @@
 import "server-only";
 import type { ControlValue } from "@goofs/goof-sdk";
-import type { InstanceSnapshot, PlatformAction } from "@goofs/types";
+import type {
+  CreateContext,
+  GenerationJob,
+  InstanceSnapshot,
+  PlatformAction,
+} from "@goofs/types";
 import { env } from "./env";
 
 /**
@@ -63,6 +68,35 @@ export async function dispatchPlatformAction(
     method: "POST",
     body: JSON.stringify(action),
   });
+}
+
+/**
+ * What the describe screen shows before anything is typed: which vendor is configured, and a
+ * description known to work. One call because both come from the runtime and neither is worth
+ * a round trip of its own.
+ */
+export async function fetchCreateContext(): Promise<CreateContext> {
+  const { provider, placeholder } = await call<CreateContext & { ok: true }>("/goofs/new");
+  return { provider, placeholder };
+}
+
+/**
+ * Starts a generation. Returns as soon as the job exists — the work outlives this request by
+ * minutes, so the caller polls {@link fetchGenerationJob} rather than waiting on a response.
+ */
+export async function startGeneration(description: string): Promise<GenerationJob> {
+  const { job } = await call<{ job: GenerationJob }>("/goofs", {
+    method: "POST",
+    body: JSON.stringify({ description }),
+  });
+  return job;
+}
+
+export async function fetchGenerationJob(jobId: string): Promise<GenerationJob> {
+  const { job } = await call<{ job: GenerationJob }>(
+    `/goofs/jobs/${encodeURIComponent(jobId)}`
+  );
+  return job;
 }
 
 /** Proxied rather than fetched cross-origin, so module loading needs no CORS. */

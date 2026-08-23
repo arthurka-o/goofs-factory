@@ -39,6 +39,9 @@ export default async function Home() {
           <Link href="/api/twitch/connect" className="badge">
             Connect Twitch
           </Link>
+          <Link href="/create" className="badge">
+            New goof
+          </Link>
         </span>
       </header>
 
@@ -50,8 +53,8 @@ export default async function Home() {
         <h2>Goof instances</h2>
         {rows.length === 0 ? (
           <p className="muted">
-            None yet. Start the runtime with <code>pnpm dev</code> — it seeds the contract
-            goofs on boot.
+            None yet. <Link href="/create">Describe one</Link> and it gets built, or start the
+            runtime with <code>pnpm dev</code> — it seeds the contract goofs on boot.
           </p>
         ) : (
           <ul className="instances">
