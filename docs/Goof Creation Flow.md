@@ -1,6 +1,6 @@
 How a goof gets made, from a streamer typing a sentence to a bundle running on stream — and how it gets fixed when it is wrong.
 
-This is mostly a **design**. Steps 1, 2 and 6–12 now run; steps 3–5 and 13 — questions, scenarios, the approval gate, and the repair round as its own flow — do not exist at all, and each section says which it is. [Decisions](Decisions.md) is what actually happened; [Implementation Plan](Implementation%20Plan.md) is the platform under this flow, and the [contract](Implementation%20Plan.md#the-contract-platform-vs-goof) constrains every step.
+This is mostly a **design**. Steps 1, 2, 4, 5 and 6–12 now run; steps 3 and 13 — questions and the repair round as its own flow — do not exist at all, and each section says which it is. [Decisions](Decisions.md) is what actually happened; [Implementation Plan](Implementation%20Plan.md) is the platform under this flow, and the [contract](Implementation%20Plan.md#the-contract-platform-vs-goof) constrains every step.
 
 It exists because the flow spans generation (M6), the debugging round (M7), installing an instance, and rehearsal. As separate milestones they look like separate features; as one flow they are obviously one, and the seams are where steps go missing.
 
@@ -134,7 +134,7 @@ It does not close the gap it looks like it closes: sandboxing is [explicitly def
 
 ### It runs twice
 
-**The second pass is not built**, because steps 5 and 13 are not built — there is nothing yet for it to run over.
+**The second pass over step 5 is built**; over step 13 it is not, because that flow does not exist. `triageScenarios` judges only the sentences the streamer wrote or edited, in the context of the whole list, and also re-derives whether each of them has the goof posting in chat — an edit is what invalidates the draft's answer to that.
 
 Triage is a check, not a screen. **It runs again on the approved scenario set at step 5**, and on anything appended at step 13.
 
@@ -209,7 +209,7 @@ The number of questions asked per description is worth recording in the request 
 
 ## Step 4 — Scenarios, in the streamer's language
 
-About five sentences, concrete and readable by someone who does not program:
+**Built** — `packages/codegen/src/scenarios.ts`, one call in front of the money, with the platform's reach read out of the SDK as triage reads it. About five sentences, concrete and readable by someone who does not program:
 
 > - Viewers type `!play` to join. Typing it twice does not add them twice.
 > - Pressing **Reroll** picks one at random and puts their name and picture on screen.
@@ -228,8 +228,9 @@ streamer's own screen. Full story: [Decisions](Decisions.md). The rule it produc
 deleting it is an obvious option. `chat:send` is the capability that makes this checkable rather
 than a matter of the model's taste: a bundle declaring it and producing no such scenario is a
 generation bug that [Step 7](#step-7--validate) can catch mechanically. Spotlight no longer
-declares it, so nothing in the contract set exercises that check — the first generated goof that
-wants to post is also the first real test of it.
+declares it, so nothing in the contract set exercises that check on real generated code — but it
+is built and tested: a scenario carries `outward`, and a bundle declaring `chat:send` against a
+set with nothing outward in it is a validation problem.
 
 Five, not fifteen. **The risk is a streamer clicking through a list they did not read**, and the mitigation is brevity, not a confirmation dialog. Fifteen scenarios is a license agreement.
 
@@ -237,7 +238,9 @@ They must cover the **empty, repeat, and restart cases** — likeliest for the m
 
 ## Step 5 — The streamer approves or edits
 
-Approve all, edit, delete, add in their own words.
+**Built.** Approve all, edit, delete, add in their own words — `ScenarioReview` in `apps/web/src/app/create/CreateForm.tsx`.
+
+The pause between drafting and building lives in the **browser**, not in a parked job: a job holding a human stall is lost by every runtime restart, taking sentences that were already paid for. So a draft job ends at `scenarios`, and approving is a second `POST /goofs` carrying the list. A sentence triage set aside comes back flagged; resubmitting it untouched is what builds it anyway, which is the same last word the streamer keeps at step 2 and for the same reason.
 
 **What it fixes:** a model that misread the description writes tests encoding the misreading, writes code that passes them, and reports success. Green suite, wrong goof. Tests-first makes that *more* likely to stick, because the misunderstanding freezes before any code exists to contradict it. A human reading five sentences catches it in seconds.
 
@@ -257,7 +260,7 @@ Tests run against the real contract — `runGoofTests` builds the same `createGo
 
 A test is **handed** its driver rather than importing one: a bundle may import only the two contract packages, and the driver's implementation lives with the context. The type it is written against is in the SDK, so the model is shown it.
 
-The part still open is binding the sentence: `GoofTestCase.name` is free text today, and nothing relates it to an approved scenario, because scenarios do not exist yet.
+**Each test carries its sentence, and that is checked.** The generation prompt asks for one case per approved scenario named with the sentence verbatim, and validation fails a bundle whose `logic.test.ts` does not carry every one of them — which is also what makes tests non-optional for anything built through the web path. `GoofTestCase.name` is still free text in the type; the binding is by name and enforced at validation rather than in the SDK.
 
 ## Step 7 — Validate
 
@@ -293,7 +296,7 @@ The *editable* spec belongs on the definition. Version gets the frozen copy, def
 
 **Tests gate storage** — built, and by construction rather than by a check: a round whose tests fail is a round with problems, so the pipeline never returns `ok` and storage is never reached. The escape hatch is the streamer's at step 8 — accepting a failing scenario should be a decision someone made, not a default — and it does not exist yet, so today a failing bundle is simply not stored.
 
-The **spec on the version row is not built.** The definition keeps the streamer's description, which is the living half; the frozen copy — description, verdict, answered questions, approved scenarios — waits on there being scenarios to freeze.
+**The spec on the version row is built** — `goof_definition_versions.spec`, carrying the description, the approved scenarios, and whether the build was an override past a refusal. Written on insert only: the derived columns beside it are a cache the platform may repair, and this is a record of what a person agreed to. The definition keeps the streamer's description as the living half. Answered questions are not on it, there being no question step.
 
 ## Step 10 — Install
 
@@ -338,27 +341,28 @@ Roughly in dependency order. Everything here is genuinely absent — the list we
 being written before the thing it described landed, so items move out of it in the same commit as
 the code:
 
-- **Triage's second pass** — over streamer-written scenarios at steps 5 and 13, scoped to what changed. The first pass over the description is built; this one has nothing to run over until scenarios exist.
-- **The question step and the scenario review** — two of the three screens. The describe screen exists; these do not, so a description goes straight to the model unreviewed.
-- **Ambiguity detection by divergence** — sample the scenario draft, ask only where the samples disagree. Also the thing that lets step 3 ask nothing.
-- **Scenario generation** and storage for approved scenarios (definition: living; version: frozen). The definition already keeps the streamer's description; the frozen copy on the version needs a column.
+- **A real vendor drafting a single sentence.** All of steps 4 and 5 are tested against scripted answers; `scenario-probe` exists and has not been run. Until it has, the drafting prompt is a claim.
+- **The question step** — one of the three screens, and the one the design argues hardest against needing. A question has to justify itself against being a sentence instead, and none has yet.
+- **Ambiguity detection by divergence** — sample the scenario draft two or three times, ask only where the samples disagree. Also the thing that would let step 3 ask nothing on purpose rather than by omission.
+- **The living copy of the scenarios on the definition.** The frozen copy is on the version row; the editable one waits for step 13, which would be the first thing to append to it.
 - **The request log** — every description with verdict, missing capability, definition, and outcome. Plus retention and a delete path.
 - **Cross-file coherence checks.** `validateBundle` is shape, lint bans and `tsc` — step 7's item 4 was never built.
 - **Per-thing reset** replacing the single danger-zone button: one per pool, one per top-level state key, settings untouched. Not creation-flow work, but it is what lets step 3 stop asking about persistence.
 - **Escalation UI** — the failing scenario, restatable. Today a failed generation shows validation problems, which is the compiler's vocabulary in front of someone who cannot act on it.
-- **Binding a test to its sentence.** `GoofTestCase.name` is free text and nothing relates it to an approved scenario, because scenarios do not exist.
+- **A test bound to its sentence in the type, rather than by name.** Validation checks that every approved sentence names a case; `GoofTestCase.name` is still free text, so the binding is a string match rather than a structure.
 
 Built since this was written, and no longer listed above: the describe surface and its
 surroundings, the prompt, `logic.test.ts` and its runner, the repair loop, pre-install
-attribution, storage, auto-creating an instance, persisting generation rounds, and step 2's
-first pass.
+attribution, storage, auto-creating an instance, persisting generation rounds, step 2's first
+pass, scenario generation and review, the second pass over what the streamer edited, and the
+frozen spec on the version row.
 
 Reused unchanged: `checkBundleShape`, `rules.ts`, `compileBundle` and its content-addressed cache, the definition/instance split, immutable pinned versions, `@goofs/llm`, the whole panel and overlay path.
 
 ## Open questions
 
 - **Does the affordance list flatten what people ask for?** A screen that says "Twitch chat, TTS, a model, viewer pools" may get four goofs made of exactly those, and stop the description that would have told us what to build next. The unwritten description leaves no trace, so the only read is comparing the request log with the list shown and hidden. Worth doing early, while volume is low enough to look at every row.
-- **How many scenarios is right?** Five is asserted, not measured. Too few misses the empty/restart cases; too many gets skimmed.
+- **How many scenarios is right?** Five is asserted, not measured — the cap in `scenarios.ts` is seven, which is a guess at where a list stops being read. Too few misses the empty/restart cases; too many gets skimmed.
 - **Where does triage draw the line?** The shape is argued above; the policy is not written, and it is easier to settle against real refused descriptions. The runtime content filter on `chat.onMessage` is a built seam with no policy either — probably one decision.
 - **Does regeneration reuse the seed or start fresh?** Much less urgent — see below.
 - **Who reviews a shared goof's tests?** Out of MVP scope, but a library goof's acceptance criteria being one streamer's five sentences is worth noticing before curation exists.

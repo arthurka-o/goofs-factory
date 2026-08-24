@@ -13,6 +13,7 @@
     "@goofs/goof-sdk": "workspace:*",
     "@goofs/llm": "workspace:*",
     "@goofs/overlay-primitives": "workspace:*",
+    "@goofs/types": "workspace:*",
     "@types/react": "^19.2.18",
     "@typescript-eslint/parser": "^8.67.0",
     "eslint": "^10.8.1",

@@ -299,3 +299,85 @@ describe("the prompt", () => {
     assert.equal(buildSystemPrompt(example), system);
   });
 });
+
+/**
+ * What the approved sentences do to a round.
+ *
+ * They are the half of the input a person actually read, so they have to reach the model on
+ * every round — the first one and each repair after it. A repair prompt that dropped them
+ * would let a bundle drift back toward a reading of the description that the streamer already
+ * corrected, and nothing downstream would notice: the sentences are not in the files.
+ */
+describe("a run held to approved scenarios", () => {
+  const approved = [
+    { text: "rerolling before anyone has opted in selects nobody and says why", outward: false },
+    { text: "a viewer who typed the join command can be spotlighted", outward: false },
+  ];
+
+  const runWith = (scripted: Scripted, scenarios = approved) =>
+    generateGoof({
+      provider: scripted.provider,
+      example,
+      description: "A randomly chosen viewer gets the mic.",
+      scenarios,
+      maxAttempts: 2,
+    });
+
+  test("the sentences reach the first round, and so does the rule that binds them to tests", async () => {
+    const scripted = scriptedProvider([working]);
+    await runWith(scripted);
+
+    assert.match(scripted.prompts[0], /rerolling before anyone has opted in/);
+    assert.match(scripted.prompts[0], /name it with that sentence exactly/);
+  });
+
+  test("they reach the repair round too", async () => {
+    const scripted = scriptedProvider([broken, working]);
+    await runWith(scripted);
+
+    assert.equal(scripted.prompts.length, 2);
+    assert.match(scripted.prompts[1], /rerolling before anyone has opted in/);
+  });
+
+  /**
+   * The licence for posting under the streamer's account is a sentence they approved, so with
+   * no such sentence the prompt says so outright rather than leaving it to the model's taste.
+   */
+  test("with nothing outward approved, the prompt forbids posting in chat", async () => {
+    const scripted = scriptedProvider([working]);
+    await runWith(scripted);
+
+    assert.match(scripted.prompts[0], /must not declare `chat:send`/);
+  });
+
+  test("with an outward sentence approved, it says the sentence is the licence", async () => {
+    const scripted = scriptedProvider([working]);
+    await runWith(scripted, [{ text: "the winner is announced in chat", outward: true }]);
+
+    assert.match(scripted.prompts[0], /the sentence is the licence for it/);
+  });
+
+  test("a run with no scenarios says nothing about them at all", async () => {
+    const scripted = scriptedProvider([working]);
+    await runWith(scripted, []);
+
+    assert.doesNotMatch(scripted.prompts[0], /What it must do/);
+  });
+
+  /**
+   * The static half of the gate, reached through the pipeline rather than called directly:
+   * a bundle that validates on its own stops validating once it has sentences to answer to.
+   */
+  test("a bundle that answers none of the sentences does not converge", async () => {
+    const scripted = scriptedProvider([working]);
+    const result = await runWith(scripted, [
+      { text: "restarting keeps who was spotlighted", outward: false },
+    ]);
+
+    assert.equal(result.ok, false);
+    assert.match(
+      result.problems.map((problem) => problem.message).join(" | "),
+      /restarting keeps who was spotlighted/
+    );
+  });
+});

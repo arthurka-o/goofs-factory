@@ -99,6 +99,9 @@ Probes, which exist because a degraded provider is hard to distinguish from a wo
 - `pnpm --filter @goofs/runtime triage-probe` — ten descriptions with expected verdicts through
   the configured vendor, because nothing in `pnpm test` exercises triage's *judgment*. One
   description as an argument, or `--print-prompt` for free.
+- `pnpm --filter @goofs/runtime scenario-probe` — the same gap one step later: five buildable
+  descriptions drafted into scenarios, scored on whether the empty, repeat and restart cases
+  appear. Same argument forms.
 
 ## Money and safety
 

@@ -32,6 +32,7 @@ process.env.INTERNAL_API_TOKEN = "internal-token";
 const { goofDefinitions, goofInstances, streamers } = await import("@goofs/db");
 const { db } = await import("@/lib/db");
 const uploads = await import("@/app/api/uploads/[file]/route");
+const goofs = await import("@/app/api/goofs/route");
 const viewChunk = await import("@/app/overlay/[instanceId]/[token]/view/[hash]/route");
 
 const INSTANCE = "inst-under-test";
@@ -178,4 +179,66 @@ describe("the overlay token gates the view chunk", () => {
       params: Promise.resolve({ instanceId, token, hash: HASH }),
     });
   }
+});
+
+/**
+ * The approved sentences crossing the one hop between the browser and the runtime.
+ *
+ * Worth a test because the failure is silent in the worst way: scenarios dropped here reach
+ * the runtime as an empty list, which is the shape meaning "this is the first call, draft
+ * some" — so a lost approval reads as a fresh description and the streamer is shown the
+ * review screen again instead of a goof.
+ */
+describe("starting a generation", () => {
+  function captureBody(): { sent: string[] } {
+    const sent: string[] = [];
+    globalThis.fetch = (async (_url: string | URL, init?: RequestInit) => {
+      sent.push(String(init?.body ?? ""));
+      return new Response(JSON.stringify({ ok: true, job: { id: "job-1" } }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }) as unknown as typeof fetch;
+    return { sent };
+  }
+
+  const post = (body: unknown) =>
+    goofs.POST(
+      new Request("http://web.test/api/goofs", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      }) as never
+    );
+
+  test("an empty description is refused before the runtime is troubled", async () => {
+    const { sent } = captureBody();
+
+    const res = await post({ description: "   " });
+
+    assert.equal(res.status, 400);
+    assert.deepEqual(sent, []);
+  });
+
+  test("approved sentences reach the runtime as they were sent", async () => {
+    const { sent } = captureBody();
+    const scenarios = [{ text: "viewers type !play to join", outward: false, edited: true }];
+
+    const res = await post({ description: "a spotlight goof", scenarios });
+
+    assert.equal(res.status, 200);
+    assert.deepEqual(JSON.parse(sent[0]), {
+      description: "a spotlight goof",
+      override: false,
+      scenarios,
+    });
+  });
+
+  test("a first call carries no sentences, which is what asks for a draft", async () => {
+    const { sent } = captureBody();
+
+    await post({ description: "a spotlight goof" });
+
+    assert.deepEqual(JSON.parse(sent[0]).scenarios, []);
+  });
 });

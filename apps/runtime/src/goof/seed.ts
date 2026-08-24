@@ -10,6 +10,7 @@ import {
   type Db,
 } from "@goofs/db";
 import { SDK_VERSION, type GoofBundleFiles } from "@goofs/goof-sdk";
+import type { GoofSpec } from "@goofs/types";
 import { asDescriptors, pruneControlValues } from "./controlValues";
 import { compileBundle } from "./loader";
 
@@ -122,6 +123,15 @@ export interface StoredGoofIdentity {
   kind?: "static" | "llm-enabled";
   origin: "generated" | "library";
   visibility: "private" | "library";
+  /**
+   * What this bundle was generated from, frozen onto the version row beside the files.
+   *
+   * Omitted by everything that was not generated from a description someone approved: the
+   * contract goofs are ours, the browser harness fixture is a test, and the CLI generates
+   * without scenarios. A null column there is the honest answer — nobody approved anything —
+   * rather than a gap to be filled in later.
+   */
+  spec?: GoofSpec;
 }
 
 /**
@@ -206,6 +216,11 @@ export async function storeGoofBundle(
         bundleHash: compiled.bundleHash,
         controlsManifest: compiled.controlsManifest,
         capabilities: compiled.capabilities,
+        // Written only on insert, and never on the stale-row repair below: the derived columns
+        // are a cache of what the platform can work out from the bytes, and this is a record of
+        // what a person agreed to. Recomputing one is repair; overwriting the other would be
+        // rewriting history against a bundle that already shipped.
+        spec: identity.spec ?? null,
         sdkVersion: SDK_VERSION,
       })
       .run();

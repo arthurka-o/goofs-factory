@@ -2,15 +2,22 @@ import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import {
   DEFAULT_MAX_ATTEMPTS,
+  draftScenarios,
   formatValidationProblems,
   generateGoof,
   triageDescription,
+  triageScenarios,
   type GenerationAttempt,
   type TriageVerdict,
 } from "@goofs/codegen";
-import { resolveLlmProvider, type LlmProvider } from "@goofs/llm";
+import { resolveLlmProvider, type LlmProvider, type LlmUsage } from "@goofs/llm";
 import { goofGenerationAttempts, type Db } from "@goofs/db";
-import type { GenerationJob, TriageReport } from "@goofs/types";
+import type {
+  GenerationJob,
+  Scenario,
+  SubmittedScenario,
+  TriageReport,
+} from "@goofs/types";
 import { loadWorkedExample } from "./example";
 import { BundleCompileError } from "./loader";
 import { storeGoofBundle } from "./seed";
@@ -34,7 +41,7 @@ import { recordPreInstallUsage } from "./usage";
  */
 
 /**
- * The wire shape plus the one field the browser has no business seeing.
+ * The wire shape plus the two fields the browser has no business seeing.
  *
  * Split rather than sent whole: `streamerId` is what the concurrency guard keys on, so it has
  * to be on the job, and it is also the only field on it that identifies a person. Keeping the
@@ -43,12 +50,18 @@ import { recordPreInstallUsage } from "./usage";
  */
 interface TrackedJob extends GenerationJob {
   streamerId: string;
-  /** The streamer said "build it anyway" to a triage refusal. Skips the gate, spends the money. */
-  override: boolean;
+  /**
+   * The scenarios exactly as submitted, `edited` flags and all.
+   *
+   * `GenerationJob.scenarios` is what the screen renders and carries no flags; this is what
+   * decides which sentences the second pass judges, and it is nobody's business but this
+   * class's — a browser that could see it could also read which of its own edits were noticed.
+   */
+  submitted: SubmittedScenario[];
 }
 
 export function toJobView(job: TrackedJob): GenerationJob {
-  const { streamerId: _streamerId, override: _override, ...view } = job;
+  const { streamerId: _streamerId, submitted: _submitted, ...view } = job;
   return view;
 }
 
@@ -105,15 +118,25 @@ export class GenerationJobs {
   }
 
   /**
-   * `override` is the streamer answering a triage refusal with "build it anyway".
+   * `override` is the streamer answering a triage refusal with "build it anyway", and it
+   * lands on the job as `overridden` — public, because the browser is what carries it across
+   * the two calls and onto the spec of whatever gets built.
    *
    * It exists because the expensive mistake this gate can make is a wrong no. A streamer whose
    * goof needs three repair rounds is still building something; a streamer told no is out of
    * the flow entirely, and nothing downstream ever learns it was wrong. So the last word is
    * theirs — but only over *cannot build*. A policy refusal the streamer can wave away is not
    * a policy, which is why `TriageReport.overridable` is decided here and not by the screen.
+   *
+   * `scenarios` is which of the two phases this is. Without them the job drafts sentences and
+   * stops for the streamer to read; with them it builds what they approved. **The pause between
+   * the two lives in the browser**, not in a job here: a job holding a human stall would be
+   * lost by every `tsx watch` restart, taking sentences that were paid for with it.
    */
-  start(description: string, options: { override?: boolean } = {}): TrackedJob {
+  start(
+    description: string,
+    options: { override?: boolean; scenarios?: SubmittedScenario[] } = {}
+  ): TrackedJob {
     const streamerId = this.deps.streamerId;
     const existing = this.running(streamerId);
     if (existing) {
@@ -139,6 +162,8 @@ export class GenerationJobs {
 
     this.prune();
 
+    const submitted = options.scenarios ?? [];
+
     const job: TrackedJob = {
       id: randomUUID(),
       streamerId,
@@ -148,7 +173,8 @@ export class GenerationJobs {
       maxRounds: DEFAULT_MAX_ATTEMPTS,
       rounds: [],
       startedAt: Date.now(),
-      override: options.override === true,
+      ...(options.override === true ? { overridden: true } : {}),
+      submitted,
     };
     this.jobs.set(job.id, job);
 
@@ -160,7 +186,14 @@ export class GenerationJobs {
 
   private async run(job: TrackedJob, provider: LlmProvider): Promise<void> {
     try {
-      if (!job.override && (await this.blockedByTriage(job, provider))) return;
+      const scenarios =
+        job.submitted.length === 0
+          ? await this.draft(job, provider)
+          : await this.approve(job, provider);
+
+      // Either phase can end the job — a refusal, a draft to read, a sentence to fix. Each
+      // sets its own status and finish time; there is nothing left here but to stop.
+      if (scenarios === undefined) return;
 
       const example = await loadWorkedExample(this.deps.goofsDir);
 
@@ -168,6 +201,7 @@ export class GenerationJobs {
         provider,
         example,
         description: job.description,
+        scenarios,
         maxAttempts: DEFAULT_MAX_ATTEMPTS,
         runTests: runBundleTests,
         onAttempt: (attempt) => this.onAttempt(job, attempt),
@@ -208,6 +242,17 @@ export class GenerationJobs {
           description: job.description,
           origin: "generated",
           visibility: "private",
+          /**
+           * Frozen beside the files: what this bundle was actually built against, which the
+           * definition's description stops being the moment the streamer rewrites it. The
+           * scenarios are the half a person read and agreed to, and `overridden` is the one
+           * fact reconstructible from nothing else — that this was built past a refusal.
+           */
+          spec: {
+            description: job.description,
+            scenarios: job.scenarios ?? [],
+            ...(job.overridden ? { overridden: true } : {}),
+          },
         }
       );
 
@@ -255,42 +300,136 @@ export class GenerationJobs {
   }
 
   /**
-   * Step 2, in front of everything expensive: one small call that can end the job before a
-   * single generation round is paid for.
+   * The first phase: steps 2 and 4, both in front of the money.
    *
-   * Returns true when the job is finished — blocked — and the caller must not continue.
+   * Triage can end it here, and drafting ends it here by design — the job stops at
+   * `scenarios` with the sentences on it, and the streamer reading them is what happens next.
+   * Returns undefined in both cases, meaning the caller must not continue.
    *
-   * The call is metered like any other. It is small, but "small" is not "free", and a gate
-   * that spends unrecorded money is the same bug as a round that does: the whole argument for
-   * this table is that a run which never produced a goof still cost something.
+   * Both calls are metered. They are small, but "small" is not "free", and a gate that spends
+   * unrecorded money is the same bug as a round that does: the whole argument for these rows
+   * is that a run which never produced a goof still cost something.
    */
-  private async blockedByTriage(job: TrackedJob, provider: LlmProvider): Promise<boolean> {
-    job.phase = "triaging";
-    const verdict = await triageDescription({ provider, description: job.description });
+  private async draft(
+    job: TrackedJob,
+    provider: LlmProvider
+  ): Promise<Scenario[] | undefined> {
+    if (job.overridden !== true) {
+      job.phase = "triaging";
+      const verdict = await triageDescription({ provider, description: job.description });
+      this.meter(job, verdict.usage);
 
+      const report = toTriageReport(verdict);
+      if (report !== undefined) {
+        job.triage = report;
+        job.status = "blocked";
+        job.phase = undefined;
+        job.finishedAt = Date.now();
+        return undefined;
+      }
+    }
+
+    job.phase = "drafting";
+    const draft = await draftScenarios({ provider, description: job.description });
+    this.meter(job, draft.usage);
+
+    /**
+     * No sentences is a failed draft, not a licence to skip the gate.
+     *
+     * Generating anyway would spend four rounds on a description nobody was shown a reading
+     * of — which is the state this whole step exists to end, arrived at by accident instead of
+     * by decision. A retry costs one small call.
+     */
+    if (draft.scenarios.length === 0) {
+      job.status = "failed";
+      job.phase = undefined;
+      job.error =
+        "Nothing came back describing what this would do, so there is nothing to agree to" +
+        " yet. Try again, or say it a different way.";
+      job.finishedAt = Date.now();
+      return undefined;
+    }
+
+    job.scenarios = draft.scenarios;
+    job.status = "scenarios";
+    job.phase = undefined;
+    job.finishedAt = Date.now();
+    return undefined;
+  }
+
+  /**
+   * The second phase: step 5, over what the streamer sent back.
+   *
+   * Only the sentences they wrote or changed are judged — an untouched draft came from a
+   * description that has already been through the gate, and most approvals change nothing and
+   * so cost nothing.
+   *
+   * A **policy refusal blocks**, exactly as at step 2. A **missing capability parks the
+   * sentence** and comes back to the review screen rather than building the goof without it:
+   * triage may propose setting a sentence aside, but deciding on the streamer's behalf that
+   * they did not want it is the one thing the flow has already refused to do once, at the
+   * partial yes. Nothing has been spent past the small call at that point.
+   */
+  private async approve(
+    job: TrackedJob,
+    provider: LlmProvider
+  ): Promise<Scenario[] | undefined> {
+    const scenarios: Scenario[] = job.submitted.map(({ text, outward }) => ({ text, outward }));
+    const changed = job.submitted.flatMap((scenario, index) =>
+      scenario.edited ? [index] : []
+    );
+
+    job.scenarios = scenarios;
+    if (changed.length === 0) return scenarios;
+
+    job.phase = "triaging";
+    const verdict = await triageScenarios({
+      provider,
+      description: job.description,
+      scenarios,
+      changed,
+    });
+    this.meter(job, verdict.usage);
+    job.phase = undefined;
+
+    if (verdict.refusal !== undefined) {
+      job.triage = { outcome: "will_not_build", reason: verdict.refusal, overridable: false };
+      job.status = "blocked";
+      job.finishedAt = Date.now();
+      return undefined;
+    }
+
+    // The streamer's edit is what invalidated the draft's answer to this, so the judged
+    // sentences take the flag the pass just worked out and the rest keep theirs.
+    const approved = scenarios.map((scenario, index) => ({
+      ...scenario,
+      outward: verdict.reclassified.get(index) ?? scenario.outward,
+    }));
+    job.scenarios = approved;
+
+    if (verdict.problems.length > 0) {
+      job.scenarioProblems = verdict.problems;
+      job.status = "scenarios";
+      job.finishedAt = Date.now();
+      return undefined;
+    }
+
+    return approved;
+  }
+
+  /** Every model call this class makes, billed to the streamer as it happens. */
+  private meter(job: TrackedJob, usage: LlmUsage): void {
     recordPreInstallUsage(
       this.deps.db,
       { streamerId: job.streamerId },
       {
         kind: "llm",
-        provider: verdict.usage.provider,
-        model: verdict.usage.model,
-        inputTokens: verdict.usage.inputTokens,
-        outputTokens: verdict.usage.outputTokens,
+        provider: usage.provider,
+        model: usage.model,
+        inputTokens: usage.inputTokens,
+        outputTokens: usage.outputTokens,
       }
     );
-
-    const report = toTriageReport(verdict);
-    if (report === undefined) {
-      job.phase = undefined;
-      return false;
-    }
-
-    job.triage = report;
-    job.status = "blocked";
-    job.phase = undefined;
-    job.finishedAt = Date.now();
-    return true;
   }
 
   /**

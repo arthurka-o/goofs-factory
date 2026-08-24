@@ -7,6 +7,7 @@ import { eq, isNull } from "drizzle-orm";
 import {
   createDb,
   goofDefinitions,
+  goofDefinitionVersions,
   goofGenerationAttempts,
   goofInstances,
   goofUsageEvents,
@@ -182,17 +183,45 @@ const PASSES_TRIAGE = {
 };
 
 /**
+ * A drafted scenario set, and the sentences a bundle built from it has to be named after.
+ *
+ * Bingo's own test names, because that is the bundle every job here answers with: the
+ * sentence-to-test binding is checked at validation, so a draft of anything else would fail
+ * every round for a reason that has nothing to do with what is under test.
+ */
+const BINGO_SENTENCES = [
+  "a square can be marked and unmarked from the panel",
+  "the streamer can write the squares",
+  "writing the squares does not move the marks",
+];
+
+const DRAFTS_SCENARIOS = {
+  scenarios: BINGO_SENTENCES.map((text) => ({ text, outward: false })),
+};
+
+/** What the review screen sends back when the streamer approves the draft untouched. */
+const APPROVED = BINGO_SENTENCES.map((text) => ({ text, outward: false, edited: false }));
+
+/** Nothing is a problem, and nothing was reclassified. */
+const SCENARIOS_PASS = { problems: [], outward: [] };
+
+/**
  * A provider that answers from a script, so the whole job — triage, rounds, metering,
  * persistence — runs with no vendor and no bill. `real: true` because the runner refuses the
  * fixture provider by design, and what is under test here is everything that happens *around*
  * the model call.
  *
- * A job now makes two *shapes* of call, so the script is dispatched by which schema arrived
- * rather than by call order. Order would work today and would silently answer the wrong
- * question the moment a step is added in front of another — which is exactly what triage just
- * did to this file.
+ * A job now makes several *shapes* of call, so the script is dispatched by which schema
+ * arrived rather than by call order. Order would work today and would silently answer the
+ * wrong question the moment a step is added in front of another — which is exactly what
+ * triage, and then drafting, each did to this file.
  */
-function scriptedProvider(answer: object, triage: object = PASSES_TRIAGE): LlmProvider {
+function scriptedProvider(
+  answer: object,
+  triage: object = PASSES_TRIAGE,
+  scenarios: object = DRAFTS_SCENARIOS,
+  judgement: object = SCENARIOS_PASS
+): LlmProvider {
   return {
     name: "scripted",
     real: true,
@@ -201,9 +230,13 @@ function scriptedProvider(answer: object, triage: object = PASSES_TRIAGE): LlmPr
       throw new Error("the pipeline should never ask for prose");
     },
     async generateObject<T>(options: GenerateObjectOptions<T>): Promise<LlmObjectCompletion<T>> {
-      const triaging = options.schema.safeParse(triage);
+      const scripted =
+        first(options, triage) ??
+        first(options, judgement) ??
+        first(options, scenarios) ??
+        options.schema.parse(answer);
       return {
-        object: triaging.success ? triaging.data : options.schema.parse(answer),
+        object: scripted,
         usage: {
           provider: "scripted",
           model: "scripted-1",
@@ -213,6 +246,19 @@ function scriptedProvider(answer: object, triage: object = PASSES_TRIAGE): LlmPr
       };
     },
   };
+}
+
+/**
+ * The first script whose shape the asked-for schema accepts.
+ *
+ * Ordered narrowest first: the scenario-triage answer and the draft are both objects of
+ * arrays, and a draft parsed as a judgement would answer the wrong call with a plausible
+ * value — which is the failure mode that made dispatch-by-order unusable here in the first
+ * place.
+ */
+function first<T>(options: GenerateObjectOptions<T>, script: object): T | undefined {
+  const parsed = options.schema.safeParse(script);
+  return parsed.success ? parsed.data : undefined;
 }
 
 function answerFor(files: GoofBundleFiles) {
@@ -247,7 +293,12 @@ describe("a generation that never converges", () => {
       resolveProvider: () => scriptedProvider(answerFor(broken)),
     });
 
-    const job = jobs.start("a goof that cannot be written");
+    // Started from approved sentences, which is where a web generation begins once the
+    // streamer has read what it would do — with one of them edited, so the second triage pass
+    // runs and the row it costs is part of what this asserts below.
+    const job = jobs.start("a goof that cannot be written", {
+      scenarios: APPROVED.map((scenario, index) => ({ ...scenario, edited: index === 0 })),
+    });
     await waitFor(
       () => jobs.get(job.id)?.status === "failed",
       "the generation gave up",
@@ -289,8 +340,8 @@ describe("a generation that never converges", () => {
     assert.equal(
       rows.length,
       5,
-      "four rounds, plus the triage call that let them happen — a gate that spends" +
-        " unrecorded money is the same bug as a round that does"
+      "four rounds, plus the pass over the sentence the streamer changed — a gate that" +
+        " spends unrecorded money is the same bug as a round that does"
     );
     assert.ok(rows.every((row) => row.goofInstanceId === null));
     assert.ok(rows.every((row) => row.streamerId === STREAMER));
@@ -394,11 +445,221 @@ describe("triage, in front of the money", () => {
     });
 
     const job = jobs.start("play my airhorn when someone subs", { override: true });
-    await waitFor(() => jobs.get(job.id)?.status === "done", "it built anyway", 60_000);
+    await waitFor(
+      () => jobs.get(job.id)?.status === "scenarios",
+      "it drafted rather than refusing",
+      10_000
+    );
+
+    const drafted = jobs.get(job.id)!;
+    assert.equal(drafted.triage, undefined, "the gate was not consulted, so it said nothing");
+    assert.ok(drafted.scenarios && drafted.scenarios.length > 0);
+
+    // The override rides along on the approval, because the browser is what carries it across
+    // the two calls — and it is the only thing that will remember this was built past a no.
+    const build = jobs.start("play my airhorn when someone subs", {
+      override: true,
+      scenarios: APPROVED,
+    });
+    await waitFor(() => jobs.get(build.id)?.status === "done", "it built anyway", 60_000);
+
+    const settled = jobs.get(build.id)!;
+    assert.ok(settled.rounds.length > 0, "it went on to write the goof");
+    assert.ok(settled.instanceId, "and the streamer lands on a panel like any other");
+
+    const [version] = db
+      .select()
+      .from(goofDefinitionVersions)
+      .where(eq(goofDefinitionVersions.definitionId, settled.definitionId!))
+      .all();
+
+    assert.equal(
+      version.spec?.overridden,
+      true,
+      "a goof built past a refusal was known to be doubtful, and nothing else records that"
+    );
+  });
+});
+
+
+/**
+ * Steps 4 and 5, as two calls with the streamer in between.
+ *
+ * The pause is deliberately not held here: a job parked mid-review would be lost by every
+ * `tsx watch` restart, taking sentences that were paid for with it. A draft job **ends** at
+ * `scenarios` and the browser holds them until the streamer is done reading, which is why
+ * every test below is two `start` calls.
+ */
+describe("scenarios, in front of the code", () => {
+  const REVIEW_STREAMER = "review-streamer";
+
+  function jobsFor(
+    answer: object,
+    judgement: object = SCENARIOS_PASS,
+    scenarios: object = DRAFTS_SCENARIOS
+  ): GenerationJobs {
+    return new GenerationJobs({
+      db,
+      goofsDir: GOOFS_DIR,
+      cacheRoot,
+      streamerId: REVIEW_STREAMER,
+      resolveProvider: () => scriptedProvider(answer, PASSES_TRIAGE, scenarios, judgement),
+    });
+  }
+
+  test("a description stops at sentences to read, before a round is paid for", async () => {
+    const jobs = jobsFor(answerFor({} as GoofBundleFiles));
+
+    const job = jobs.start("a bingo board my chat can fill in");
+    await waitFor(() => jobs.get(job.id)?.status === "scenarios", "it drafted", 10_000);
+
+    const drafted = jobs.get(job.id)!;
+    assert.deepEqual(
+      drafted.scenarios?.map((scenario) => scenario.text),
+      BINGO_SENTENCES
+    );
+    assert.deepEqual(drafted.rounds, [], "nothing was written, so nothing was paid for");
+
+    const rounds = db
+      .select()
+      .from(goofGenerationAttempts)
+      .where(eq(goofGenerationAttempts.runId, job.id))
+      .all();
+    assert.equal(rounds.length, 0);
+  });
+
+  /**
+   * Generating anyway would spend four rounds on a description nobody was shown a reading of,
+   * which is the state this step exists to end — arrived at by accident rather than by
+   * decision.
+   */
+  test("a draft with no sentences in it fails rather than building unread", async () => {
+    const jobs = jobsFor(answerFor({} as GoofBundleFiles), SCENARIOS_PASS, { scenarios: [] });
+
+    const job = jobs.start("something the model had nothing to say about");
+    await waitFor(() => jobs.get(job.id)?.status === "failed", "it gave up", 10_000);
+
+    assert.match(jobs.get(job.id)!.error ?? "", /nothing to agree to/);
+    assert.deepEqual(jobs.get(job.id)!.rounds, []);
+  });
+
+  test("approving them builds the goof and freezes what it was built from", async () => {
+    const bingo = await readBundle("bingo");
+    const jobs = jobsFor(answerFor(bingo));
+
+    const job = jobs.start("a bingo board my chat can fill in", { scenarios: APPROVED });
+    await waitFor(() => jobs.get(job.id)?.status === "done", "it built", 60_000);
 
     const settled = jobs.get(job.id)!;
-    assert.equal(settled.triage, undefined, "the gate was not consulted, so it said nothing");
-    assert.ok(settled.rounds.length > 0, "it went straight to writing the goof");
-    assert.ok(settled.instanceId, "and the streamer lands on a panel like any other");
+    const [version] = db
+      .select()
+      .from(goofDefinitionVersions)
+      .where(eq(goofDefinitionVersions.definitionId, settled.definitionId!))
+      .all();
+
+    assert.deepEqual(
+      version.spec?.scenarios.map((scenario) => scenario.text),
+      BINGO_SENTENCES,
+      "the immutable row says what this code was actually built against"
+    );
+    assert.equal(version.spec?.description, "a bingo board my chat can fill in");
+    assert.equal(version.spec?.overridden, undefined);
+  });
+
+  /**
+   * Most approvals change nothing, and the ones that change nothing cost nothing: an untouched
+   * draft came from a description that has already been through the gate.
+   */
+  test("an approval that changed nothing is not re-judged", async () => {
+    const bingo = await readBundle("bingo");
+    const judged: string[] = [];
+    const jobs = new GenerationJobs({
+      db,
+      goofsDir: GOOFS_DIR,
+      cacheRoot,
+      streamerId: REVIEW_STREAMER,
+      resolveProvider: () => {
+        const provider = scriptedProvider(answerFor(bingo));
+        return {
+          ...provider,
+          async generateObject(options) {
+            if (options.prompt.includes("theirs — judge this one")) judged.push(options.prompt);
+            return provider.generateObject(options);
+          },
+        };
+      },
+    });
+
+    const job = jobs.start("a bingo board my chat can fill in", { scenarios: APPROVED });
+    await waitFor(() => jobs.get(job.id)?.status === "done", "it built", 60_000);
+
+    assert.deepEqual(judged, [], "nothing was edited, so nothing was worth a call");
+  });
+
+  test("a sentence the streamer wrote that we cannot build parks, and the rest wait", async () => {
+    const jobs = jobsFor(answerFor({} as GoofBundleFiles), {
+      problems: [
+        {
+          index: 0,
+          verdict: "cannot_build",
+          reason: "There is no way to play a sound file.",
+          missing: "playing an audio file",
+        },
+      ],
+      outward: [],
+    });
+
+    const job = jobs.start("a bingo board my chat can fill in", {
+      scenarios: [
+        { text: "an airhorn plays on a full line", outward: false, edited: true },
+        ...APPROVED,
+      ],
+    });
+    await waitFor(
+      () => jobs.get(job.id)?.status === "scenarios",
+      "it came back to the review screen",
+      10_000
+    );
+
+    const settled = jobs.get(job.id)!;
+    assert.deepEqual(settled.scenarioProblems, [
+      {
+        index: 0,
+        reason: "There is no way to play a sound file.",
+        missing: "playing an audio file",
+      },
+    ]);
+    assert.deepEqual(
+      settled.scenarios?.map((scenario) => scenario.text),
+      ["an airhorn plays on a full line", ...BINGO_SENTENCES],
+      "the whole list comes back, so the streamer edits rather than retypes"
+    );
+    assert.deepEqual(settled.rounds, [], "the screen decides, before anything is spent");
+  });
+
+  test("a sentence refused on policy grounds blocks, as it does at step 2", async () => {
+    const jobs = jobsFor(answerFor({} as GoofBundleFiles), {
+      problems: [
+        {
+          index: 0,
+          verdict: "will_not_build",
+          reason: "This points the stream at one named person.",
+          missing: "",
+        },
+      ],
+      outward: [],
+    });
+
+    const job = jobs.start("a bingo board my chat can fill in", {
+      scenarios: [
+        { text: "every square is about one viewer by name", outward: false, edited: true },
+        ...APPROVED,
+      ],
+    });
+    await waitFor(() => jobs.get(job.id)?.status === "blocked", "it stopped", 10_000);
+
+    const settled = jobs.get(job.id)!;
+    assert.equal(settled.triage?.outcome, "will_not_build");
+    assert.equal(settled.triage?.overridable, false);
   });
 });

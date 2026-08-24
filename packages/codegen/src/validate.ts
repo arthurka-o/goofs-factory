@@ -1,4 +1,10 @@
-import { checkBundleShape, type GoofBundleFiles } from "@goofs/goof-sdk";
+import {
+  BUNDLE_CAPABILITIES,
+  BUNDLE_TEST,
+  checkBundleShape,
+  type GoofBundleFiles,
+} from "@goofs/goof-sdk";
+import type { Scenario } from "@goofs/types";
 import { lintBundle } from "./rules";
 import { typecheckBundle, type TypeProblem } from "./typecheck";
 
@@ -38,7 +44,18 @@ export interface ValidationResult {
  */
 export const MAX_REPORTED_PROBLEMS = 25;
 
-export function validateBundle(files: GoofBundleFiles): ValidationResult {
+export interface ValidateOptions {
+  /**
+   * What the streamer approved, when there is anything — a bundle generated before scenarios
+   * existed, or from the CLI, is validated against the static checks alone.
+   */
+  scenarios?: Scenario[];
+}
+
+export function validateBundle(
+  files: GoofBundleFiles,
+  options: ValidateOptions = {}
+): ValidationResult {
   const shape: ValidationProblem[] = checkBundleShape(files).map((problem) => ({
     file: problem.file ?? "",
     line: 0,
@@ -49,9 +66,108 @@ export function validateBundle(files: GoofBundleFiles): ValidationResult {
   const problems: ValidationProblem[] = [
     ...lintBundle(files),
     ...typecheckBundle(files).map(toValidationProblem),
+    ...checkScenarios(files, options.scenarios ?? []),
   ];
 
   return { ok: problems.length === 0, problems };
+}
+
+/**
+ * The two things only an approved scenario set can check.
+ *
+ * Everything else here asks whether the bundle is well-formed. These two ask whether it is the
+ * bundle that was agreed to — which is a question that did not exist before there were
+ * sentences to agree to, and is the reason they exist at all.
+ *
+ * Static, and deliberately so: they run in the same free pass as the lint bans, before a
+ * process is spawned to execute anything.
+ */
+function checkScenarios(files: GoofBundleFiles, scenarios: Scenario[]): ValidationProblem[] {
+  if (scenarios.length === 0) return [];
+
+  const problems: ValidationProblem[] = [];
+  const tests = files[BUNDLE_TEST];
+
+  /**
+   * **This is what makes tests non-optional**, and only for a bundle built from scenarios.
+   * A bundle with no tests is reported clean by the runner, which is indistinguishable from
+   * one whose tests passed — tolerable when nothing had promised anything, and not tolerable
+   * once a streamer has approved five sentences describing what it does.
+   */
+  if (tests === undefined || tests.trim().length === 0) {
+    problems.push({
+      file: BUNDLE_TEST,
+      line: 0,
+      message:
+        `The streamer approved ${scenarios.length} sentences describing this goof, so this` +
+        ` file is required: one case per sentence, named with the sentence exactly.`,
+    });
+  } else {
+    const flattened = flatten(tests);
+    for (const scenario of scenarios) {
+      // A substring search over the source rather than a parse: the name is a string literal
+      // and every quoting style a model might reach for contains the sentence as written.
+      // A model that paraphrases costs one repair round against an instruction naming the
+      // exact sentence, which is the cheap direction to be wrong in.
+      if (flattened.includes(flatten(scenario.text))) continue;
+      problems.push({
+        file: BUNDLE_TEST,
+        line: 0,
+        message:
+          `No test case is named "${scenario.text}". The streamer approved that sentence, so` +
+          ` a case has to assert it under that exact name.`,
+      });
+    }
+  }
+
+  /**
+   * The near miss, made mechanical.
+   *
+   * Spotlight announced every pick in its streamer's channel, under their own account, and
+   * nobody noticed until the streamer asked why it was talking for them — the missing scenario
+   * was the only one where the goof acted outward. A declaration of `chat:send` against a set
+   * of sentences where nothing is outward is that bug exactly, and it is now a repair round.
+   *
+   * Read out of the array literal rather than off the whole file, and comments stripped from
+   * inside it. Spotlight is the reason: its manifest carries a paragraph about *why* it does
+   * not declare `chat:send`, and a substring search over the source flagged the explanation as
+   * the thing it explains.
+   */
+  if (declaresChatSend(files) && !scenarios.some((scenario) => scenario.outward)) {
+    problems.push({
+      file: BUNDLE_CAPABILITIES,
+      line: 0,
+      message:
+        "This declares `chat:send`, which posts in the streamer's channel under their own" +
+        " account, but no approved sentence says the goof posts anything. Do what the" +
+        " sentences say and drop the capability.",
+    });
+  }
+
+  return problems;
+}
+
+/** Whitespace-insensitive, so a name broken across two source lines still matches. */
+function flatten(source: string): string {
+  return source.replace(/\s+/g, " ").trim();
+}
+
+/**
+ * Whether the manifest actually lists `chat:send`, as opposed to mentioning it.
+ *
+ * The declaration is one array literal — the shape and type checks above have established
+ * that much — so the body of the literal is the only place worth looking, with comments
+ * stripped out of it. Nothing here parses TypeScript: this runs on every round of every
+ * generation, and a full parse to answer one yes/no question is a lot of machinery to keep
+ * correct for a file whose whole content is a list of strings.
+ */
+function declaresChatSend(files: GoofBundleFiles): boolean {
+  const source = files[BUNDLE_CAPABILITIES] ?? "";
+  const literal = /capabilities[^=]*=\s*\[([^\]]*)\]/s.exec(source);
+  if (literal === null) return false;
+
+  const declared = literal[1].replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
+  return declared.includes("chat:send");
 }
 
 function toValidationProblem(problem: TypeProblem): ValidationProblem {

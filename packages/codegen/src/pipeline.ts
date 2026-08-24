@@ -1,5 +1,6 @@
 import type { LlmProvider, LlmUsage } from "@goofs/llm";
 import type { GoofBundleFiles } from "@goofs/goof-sdk";
+import type { Scenario } from "@goofs/types";
 import { generateBundle, repairBundle, type GeneratedBundle } from "./generate";
 import type { WorkedExample } from "./prompt";
 import { validateBundle, type ValidationProblem } from "./validate";
@@ -71,6 +72,18 @@ export interface PipelineOptions {
   provider: LlmProvider;
   example: WorkedExample;
   description: string;
+  /**
+   * What the streamer approved at step 5, when the caller has any.
+   *
+   * The description with its ambiguity already resolved — by someone who read the resolution
+   * and corrected it. It reaches both prompts and both halves of validation, so a bundle is
+   * held to the sentences rather than to a re-reading of the paragraph they came from.
+   *
+   * Optional because the CLI generates without them and bundles written before they existed
+   * still have to validate. Empty means the static checks alone, which is what "validated"
+   * meant until now.
+   */
+  scenarios?: Scenario[];
   /** Total model calls allowed: one generation plus the repair rounds after it. */
   maxAttempts?: number;
   /** Called as each round finishes, so a caller can report progress as it happens. */
@@ -115,7 +128,7 @@ export async function generateGoof(options: PipelineOptions): Promise<Generation
         : await repairBundle({ ...options, files: latest.files, problems });
 
     options.onPhase?.("checking", round);
-    problems = validateBundle(latest.files).problems;
+    problems = validateBundle(latest.files, { scenarios: options.scenarios }).problems;
 
     // Only once the static checks pass: a bundle that does not typecheck cannot be compiled,
     // and reporting "your tests did not run" alongside the type error that stopped them is

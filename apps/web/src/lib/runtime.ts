@@ -5,6 +5,7 @@ import type {
   GenerationJob,
   InstanceSnapshot,
   PlatformAction,
+  SubmittedScenario,
 } from "@goofs/types";
 import { env } from "./env";
 
@@ -86,11 +87,12 @@ export async function fetchCreateContext(): Promise<CreateContext> {
  */
 export async function startGeneration(
   description: string,
-  override = false
+  override = false,
+  scenarios: SubmittedScenario[] = []
 ): Promise<GenerationJob> {
   const { job } = await call<{ job: GenerationJob }>("/goofs", {
     method: "POST",
-    body: JSON.stringify({ description, override }),
+    body: JSON.stringify({ description, override, scenarios }),
   });
   return job;
 }

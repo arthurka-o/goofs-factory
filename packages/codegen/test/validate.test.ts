@@ -157,3 +157,75 @@ describe("what a repair round is shown", () => {
     assert.match(lines[3], /and \d+ more/);
   });
 });
+
+/**
+ * The two checks that only exist once a person has agreed to something.
+ *
+ * Everything above asks whether a bundle is well-formed. These ask whether it is the bundle
+ * that was approved — which is a different question, and the one the whole scenario step
+ * exists to make askable.
+ */
+describe("a bundle held to the sentences the streamer approved", () => {
+  const approved = [
+    { text: "rerolling before anyone has opted in selects nobody and says why", outward: false },
+    { text: "a viewer who typed the join command can be spotlighted", outward: false },
+  ];
+
+  test("a bundle whose tests are named after the sentences passes", () => {
+    assert.deepEqual(validateBundle(spotlight, { scenarios: approved }).problems, []);
+  });
+
+  test("a sentence with no test named after it is a problem naming that sentence", () => {
+    const missing = [...approved, { text: "restarting keeps who was spotlighted", outward: false }];
+    const problems = validateBundle(spotlight, { scenarios: missing }).problems;
+
+    assert.equal(problems.length, 1);
+    assert.equal(problems[0].file, "logic.test.ts");
+    assert.match(problems[0].message, /restarting keeps who was spotlighted/);
+  });
+
+  /**
+   * Tests stop being optional the moment five sentences describe what a goof does. A bundle
+   * with none is reported clean by the runner, which is indistinguishable from one whose tests
+   * passed — tolerable while nothing had promised anything, and not tolerable after.
+   */
+  test("a bundle with no tests at all fails once there are sentences to assert", () => {
+    const { "logic.test.ts": _tests, ...untested } = spotlight;
+    const problems = validateBundle(untested, { scenarios: approved }).problems;
+
+    assert.equal(problems.length, 1);
+    assert.match(problems[0].message, /one case per sentence/);
+  });
+
+  test("with no sentences, nothing here has an opinion", () => {
+    const { "logic.test.ts": _tests, ...untested } = spotlight;
+    assert.deepEqual(validateBundle(untested).problems, []);
+  });
+
+  /**
+   * The near miss, mechanically. Spotlight announced every pick in its streamer's channel and
+   * nobody noticed until they asked why it was talking for them — the missing scenario was the
+   * only one where the goof acted outward.
+   */
+  test("posting in the streamer's chat with no sentence saying so is a problem", () => {
+    const posts = {
+      ...spotlight,
+      "capabilities.ts": spotlight["capabilities.ts"].replace('"chat:read"', '"chat:read", "chat:send"'),
+    };
+    const problems = validateBundle(posts, { scenarios: approved }).problems;
+
+    assert.equal(problems.length, 1);
+    assert.equal(problems[0].file, "capabilities.ts");
+    assert.match(problems[0].message, /no approved sentence says the goof posts/);
+  });
+
+  test("the same bundle is fine once a sentence says it posts", () => {
+    const posts = {
+      ...spotlight,
+      "capabilities.ts": spotlight["capabilities.ts"].replace('"chat:read"', '"chat:read", "chat:send"'),
+    };
+    const outward = [...approved, { text: "a viewer who typed the join command can be spotlighted", outward: true }];
+
+    assert.deepEqual(validateBundle(posts, { scenarios: outward }).problems, []);
+  });
+});

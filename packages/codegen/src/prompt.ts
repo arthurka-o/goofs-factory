@@ -7,6 +7,7 @@ import {
   BUNDLE_VIEW,
   type GoofBundleFiles,
 } from "@goofs/goof-sdk";
+import type { Scenario } from "@goofs/types";
 import { contractSurface } from "./surface";
 import { CONTRACT_FILE, contractModuleSource } from "./typecheck";
 import { formatValidationProblems, type ValidationProblem } from "./validate";
@@ -193,9 +194,49 @@ ${renderBundle(example.files)}
 `.trim();
 }
 
-/** The user turn for a first attempt: the description, and nothing else. */
-export function buildGenerationPrompt(description: string): string {
-  return `Write the bundle for this goof.\n\n"${description.trim()}"`;
+/**
+ * The sentences the streamer approved, and what a bundle owes them.
+ *
+ * This is the description with its ambiguity already resolved — by a draft the streamer read,
+ * corrected, and agreed to. Where the two disagree the sentences win, because they are the
+ * half that a person actually looked at.
+ *
+ * **Each one becomes the name of the case that asserts it**, verbatim. That is the whole of
+ * plain-language failure reporting: a failing round reports *"Rerolling before anyone has
+ * joined does nothing"* rather than an assertion diff, so the streamer can restate the
+ * sentence that broke instead of reading a compiler at someone who cannot act on it. Verbatim
+ * rather than "close enough" so the binding is checkable — see `validate.ts`.
+ */
+function renderScenarios(scenarios: Scenario[]): string {
+  const outward = scenarios.some((scenario) => scenario.outward);
+
+  return `
+## What it must do
+
+The streamer was shown these sentences and approved them. They are what this goof is, and they
+are more specific than the description above — where the two disagree, follow the sentences.
+
+${scenarios.map((scenario) => `- ${scenario.text}`).join("\n")}
+
+Write one case in \`${BUNDLE_TEST}\` per sentence, and **name it with that sentence exactly**,
+character for character. Extra cases beyond these are welcome; the named ones are the goof's
+acceptance criteria and a name that does not match its sentence is a failure nobody can read.
+
+${
+  outward
+    ? "One of those sentences has the goof posting in the streamer's own chat, so this bundle" +
+      " declares `chat:send` and the sentence is the licence for it."
+    : "None of those sentences has the goof posting in the streamer's own chat, so this bundle" +
+      " **must not declare `chat:send`**. Posting under their account is something the" +
+      " streamer agreed to sentence by sentence, and they have not agreed to it here."
+}
+`.trim();
+}
+
+/** The user turn for a first attempt: the description, and what was approved from it. */
+export function buildGenerationPrompt(description: string, scenarios: Scenario[] = []): string {
+  const asked = `Write the bundle for this goof.\n\n"${description.trim()}"`;
+  return scenarios.length === 0 ? asked : `${asked}\n\n${renderScenarios(scenarios)}`;
 }
 
 /**
@@ -208,13 +249,14 @@ export function buildGenerationPrompt(description: string): string {
 export function buildRepairPrompt(
   description: string,
   files: GoofBundleFiles,
-  problems: ValidationProblem[]
+  problems: ValidationProblem[],
+  scenarios: Scenario[] = []
 ): string {
   return `
 The bundle you wrote for this goof does not pass validation.
 
 "${description.trim()}"
-
+${scenarios.length === 0 ? "" : `\n${renderScenarios(scenarios)}\n`}
 ${renderBundle(files)}
 
 ## Problems

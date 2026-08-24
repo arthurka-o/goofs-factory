@@ -12,7 +12,7 @@ import type {
   GoofCapability,
   Viewer,
 } from "@goofs/goof-sdk";
-import type { VoiceBinding } from "@goofs/types";
+import type { GoofSpec, VoiceBinding } from "@goofs/types";
 
 /**
  * The load-bearing split: **a goof's code is a separate entity from a streamer's use of
@@ -87,6 +87,17 @@ export const goofDefinitionVersions = sqliteTable(
       .$type<GoofCapability[]>()
       .notNull()
       .default([]),
+    /**
+     * What this bundle was generated from — description, approved scenarios, and the triage
+     * verdict where there was one worth keeping.
+     *
+     * In the immutable row beside the files, so the pair stays honest: the definition's
+     * description is a living string the streamer can rewrite, and this is what the code in
+     * *this* row was actually built against. Null for the contract goofs and for anything
+     * generated before scenarios existed, which is the truth rather than a gap — nobody
+     * approved anything.
+     */
+    spec: text("spec", { mode: "json" }).$type<GoofSpec>(),
     /** Flags an instance as needing regeneration on load if the SDK moved under it. */
     sdkVersion: text("sdk_version").notNull(),
     compiledAt: text("compiled_at").notNull().default(now),
