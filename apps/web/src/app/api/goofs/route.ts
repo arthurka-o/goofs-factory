@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
+import type { SubmittedScenario } from "@goofs/types";
 import { RuntimeApiError, startGeneration } from "@/lib/runtime";
 
 /**
@@ -10,7 +11,11 @@ import { RuntimeApiError, startGeneration } from "@/lib/runtime";
  * configured, or this streamer already has a generation running.
  */
 export async function POST(req: NextRequest) {
-  const body = (await req.json()) as { description?: unknown; override?: unknown };
+  const body = (await req.json()) as {
+    description?: unknown;
+    override?: unknown;
+    scenarios?: unknown;
+  };
   const description = typeof body.description === "string" ? body.description.trim() : "";
 
   if (!description) {
@@ -21,7 +26,14 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const job = await startGeneration(description, body.override === true);
+    // The scenarios go through as they arrived: the runtime is the one that has to decide
+    // what a sentence is, since it is the one handing them to a model. Two coercions would be
+    // two answers to that question, and the one here would be the one nobody tested.
+    const job = await startGeneration(
+      description,
+      body.override === true,
+      Array.isArray(body.scenarios) ? (body.scenarios as SubmittedScenario[]) : []
+    );
     return NextResponse.json({ ok: true, job });
   } catch (err) {
     const status = err instanceof RuntimeApiError ? err.status : 500;

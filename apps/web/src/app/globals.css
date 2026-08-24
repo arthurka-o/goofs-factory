@@ -786,6 +786,36 @@ textarea {
   color: var(--text);
 }
 
+/* The review list at step 5. Each sentence is a field rather than a line of prose, because
+   the whole point of the screen is that changing one is as easy as reading it — a list that
+   looks like a summary gets skimmed and approved, which is the failure this step exists to
+   prevent. A parked sentence is tinted rather than blocked: the rest of the list still
+   submits. */
+.scenarios {
+  list-style: none;
+  margin: 0.9rem 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+.scenario {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding: 0.6rem 0.7rem;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-md);
+  background: var(--raised);
+}
+.scenario.parked {
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--border));
+  background: color-mix(in srgb, var(--danger) 8%, var(--raised));
+}
+.scenario textarea {
+  width: 100%;
+}
+
 .instances {
   list-style: none;
   margin: 0;

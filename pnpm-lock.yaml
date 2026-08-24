@@ -173,6 +173,9 @@ importers:
       '@goofs/overlay-primitives':
         specifier: workspace:*
         version: link:../overlay-primitives
+      '@goofs/types':
+        specifier: workspace:*
+        version: link:../types
       '@types/react':
         specifier: ^19.2.18
         version: 19.2.18

@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { basename, join } from "node:path";
 import { goofInstances, type Db } from "@goofs/db";
 import { resolveLlmProvider } from "@goofs/llm";
-import type { ControlDispatch, PlatformAction } from "@goofs/types";
+import type { ControlDispatch, PlatformAction, SubmittedScenario } from "@goofs/types";
 import { env } from "./env";
 import { placeholderDescription } from "./goof/example";
 import {
@@ -86,7 +86,11 @@ export function createHttpServer(deps: HttpServerDeps) {
    * real vendor outlasts every proxy in the path, so the work cannot happen inside the request.
    */
   app.post("/goofs", (req, res) => {
-    const body = req.body as { description?: unknown; override?: unknown };
+    const body = req.body as {
+      description?: unknown;
+      override?: unknown;
+      scenarios?: unknown;
+    };
     const description = String(body.description ?? "").trim();
     if (!description) {
       res.status(400).json({ ok: false, error: "Describe the goof you want." });
@@ -96,7 +100,13 @@ export function createHttpServer(deps: HttpServerDeps) {
     try {
       // `override` is the streamer resubmitting past a triage refusal. Whether that is allowed
       // at all was decided when the refusal was written — see `TriageReport.overridable`.
-      const job = deps.generation.start(description, { override: body.override === true });
+      //
+      // `scenarios` present means this is the second call: the streamer has read what would be
+      // built and approved it. Absent means the first, which drafts those sentences.
+      const job = deps.generation.start(description, {
+        override: body.override === true,
+        scenarios: toSubmittedScenarios(body.scenarios),
+      });
       res.json({ ok: true, job: toJobView(job) });
     } catch (err) {
       // 409 rather than 500: nothing is broken, the request is just not one we will serve —
@@ -228,6 +238,26 @@ export function createHttpServer(deps: HttpServerDeps) {
   app.use(errorHandler);
 
   return app;
+}
+
+/**
+ * The scenarios as they arrive over the wire — untrusted, and reaching a codegen prompt.
+ *
+ * Coerced rather than rejected: a sentence is text, and the only structural facts that matter
+ * are that it is a non-empty string and that the two booleans are booleans. `outward` from a
+ * browser is a hint that the second pass re-derives for anything the streamer touched, so a
+ * client lying about it buys nothing; `edited` only ever costs an extra small call.
+ */
+function toSubmittedScenarios(raw: unknown): SubmittedScenario[] {
+  if (!Array.isArray(raw)) return [];
+
+  return raw.flatMap((entry) => {
+    if (typeof entry !== "object" || entry === null) return [];
+    const { text, outward, edited } = entry as Record<string, unknown>;
+    const sentence = typeof text === "string" ? text.trim() : "";
+    if (sentence.length === 0) return [];
+    return [{ text: sentence, outward: outward === true, edited: edited === true }];
+  });
 }
 
 function requireInternalToken(req: Request, res: Response, next: NextFunction): void {

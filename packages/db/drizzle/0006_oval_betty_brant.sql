@@ -1,0 +1,1 @@
+ALTER TABLE `goof_definition_versions` ADD `spec` text;

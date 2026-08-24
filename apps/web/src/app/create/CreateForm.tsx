@@ -2,7 +2,15 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import type { CreateContext, GenerationJob, GenerationPhase, TriageReport } from "@goofs/types";
+import type {
+  CreateContext,
+  GenerationJob,
+  GenerationPhase,
+  Scenario,
+  ScenarioProblem,
+  SubmittedScenario,
+  TriageReport,
+} from "@goofs/types";
 
 /**
  * Step 1 of [the creation flow](../../../../../docs/Goof%20Creation%20Flow.md): one field, and
@@ -37,23 +45,26 @@ export default function CreateForm({ context }: Props) {
    * in rather than read from state because that resubmit sends the description the refusal was
    * about, not whatever is in the box by then.
    */
-  const submit = useCallback(async (text: string, override = false) => {
-    setError(null);
-    setConfirming(false);
+  const submit = useCallback(
+    async (text: string, override = false, scenarios: SubmittedScenario[] = []) => {
+      setError(null);
+      setConfirming(false);
 
-    const res = await fetch("/api/goofs", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ description: text, override }),
-    });
-    const body = (await res.json()) as { ok: boolean; job?: GenerationJob; error?: string };
+      const res = await fetch("/api/goofs", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ description: text, override, scenarios }),
+      });
+      const body = (await res.json()) as { ok: boolean; job?: GenerationJob; error?: string };
 
-    if (!res.ok || !body.job) {
-      setError(body.error ?? "Could not start generating.");
-      return;
-    }
-    setJob(body.job);
-  }, []);
+      if (!res.ok || !body.job) {
+        setError(body.error ?? "Could not start generating.");
+        return;
+      }
+      setJob(body.job);
+    },
+    []
+  );
 
   /**
    * Polls until the job settles, then hands the streamer to the panel.
@@ -113,6 +124,23 @@ export default function CreateForm({ context }: Props) {
         // that they did not want it.
         onNarrow={(text) => reopen(text)}
         onOverride={() => void submit(job.description, true)}
+      />
+    );
+  }
+
+  if (job && job.status === "scenarios" && job.scenarios) {
+    return (
+      <ScenarioReview
+        // Remounted per job, so the second pass coming back with a sentence to fix reloads
+        // the list rather than editing the one the streamer already submitted.
+        key={job.id}
+        description={job.description}
+        scenarios={job.scenarios}
+        problems={job.scenarioProblems ?? []}
+        onEdit={() => reopen(job.description)}
+        onApprove={(approved) =>
+          void submit(job.description, job.overridden === true, approved)
+        }
       />
     );
   }
@@ -239,6 +267,7 @@ export default function CreateForm({ context }: Props) {
  */
 const PHASE_LABEL: Record<GenerationPhase, string> = {
   triaging: "Checking we can build it",
+  drafting: "Working out what it would do",
   writing: "Writing the code",
   fixing: "Fixing what was wrong",
   checking: "Checking it compiles",
@@ -420,6 +449,154 @@ function TriageBlocked({
             probably come back missing the part we said we couldn&rsquo;t do.
           </p>
         ) : null}
+      </div>
+    </section>
+  );
+}
+
+/**
+ * Step 5: what would be built, before it is — the one screen a person reads instead of a
+ * machine.
+ *
+ * The failure it exists to catch is the only one nothing downstream can. A model that misread
+ * the description writes tests encoding the misreading, code that passes them, and reports
+ * success: a green suite and the wrong goof, with every check in the pipeline agreeing. Five
+ * sentences catch it in seconds — and catch it while the misreading is still one paragraph
+ * rather than five files.
+ *
+ * **Approve all is the primary button and it is one click.** A creation flow that cannot be
+ * rushed gets abandoned mid-stream, which is exactly when someone wants a new goof. The
+ * sentences are editable because that is what makes approving them mean something; nothing
+ * here forces an edit.
+ *
+ * A parked sentence shows its verdict **inline, and the rest still submit**. Losing one
+ * scenario should not lose the goof, and by this point the streamer has one in progress rather
+ * than a description in a box — which is why this is not the wall that `TriageBlocked` is.
+ */
+interface ReviewRow extends SubmittedScenario {
+  /** Stable across edits and deletions, so a verdict cannot slide onto another sentence. */
+  key: string;
+  problem?: ScenarioProblem;
+}
+
+function ScenarioReview({
+  description,
+  scenarios,
+  problems,
+  onEdit,
+  onApprove,
+}: {
+  description: string;
+  scenarios: Scenario[];
+  problems: ScenarioProblem[];
+  onEdit: () => void;
+  onApprove: (scenarios: SubmittedScenario[]) => void;
+}) {
+  const [rows, setRows] = useState<ReviewRow[]>(() =>
+    scenarios.map((scenario, index) => ({
+      ...scenario,
+      // Untouched until the streamer types in it. This is what scopes the second triage pass:
+      // a draft nobody changed came from a description that already passed the gate.
+      edited: false,
+      key: `${index}`,
+      problem: problems.find((problem) => problem.index === index),
+    }))
+  );
+
+  const update = (key: string, text: string) => {
+    setRows((current) =>
+      current.map((row) => (row.key === key ? { ...row, text, edited: true } : row))
+    );
+  };
+
+  const remove = (key: string) => {
+    setRows((current) => current.filter((row) => row.key !== key));
+  };
+
+  const add = () => {
+    setRows((current) => [
+      ...current,
+      { text: "", outward: false, edited: true, key: `new-${Date.now()}` },
+    ]);
+  };
+
+  const approved = rows
+    .filter((row) => row.text.trim().length > 0)
+    .map(({ text, outward, edited }) => ({ text: text.trim(), outward, edited }));
+
+  return (
+    <section className="card">
+      <div className="card-head">
+        <strong>Here is what it would do</strong>
+        <span className="muted">{description}</span>
+      </div>
+      <div className="card-body">
+        <p>
+          Read these before it gets built. Change anything that is not what you meant — this is
+          the last point where fixing it is free.
+        </p>
+
+        <ul className="scenarios">
+          {rows.map((row) => (
+            <li key={row.key} className={row.problem ? "scenario parked" : "scenario"}>
+              <textarea
+                rows={2}
+                value={row.text}
+                onChange={(event) => update(row.key, event.target.value)}
+                placeholder="Say what should happen, in your own words."
+              />
+              <div className="row">
+                {/*
+                  Stated rather than assumed, because the one near miss this flow has had was
+                  exactly this: a goof announced every pick in its streamer's channel and nobody
+                  noticed until they asked why it was talking for them.
+                */}
+                {row.outward ? (
+                  <span className="badge">posts in your chat</span>
+                ) : null}
+                <button type="button" className="btn-quiet" onClick={() => remove(row.key)}>
+                  Remove
+                </button>
+              </div>
+              {row.problem ? (
+                <p className="hint">
+                  {row.problem.reason}
+                  {row.problem.missing ? (
+                    <>
+                      {" "}
+                      What the platform has no way to do:{" "}
+                      <strong>{row.problem.missing}</strong>.
+                    </>
+                  ) : null}{" "}
+                  Reword it, remove it, or leave it as it is to build it anyway.
+                </p>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+
+        <div className="row">
+          <button type="button" className="btn-quiet" onClick={add}>
+            Add a sentence
+          </button>
+        </div>
+
+        <div className="row hint">
+          <button
+            type="button"
+            disabled={approved.length === 0}
+            onClick={() => onApprove(approved)}
+          >
+            Build this
+          </button>
+          <button type="button" className="btn-quiet" onClick={onEdit}>
+            Change the description
+          </button>
+        </div>
+        <p className="muted hint">
+          Each of these becomes a test the goof has to pass, named in these words — so if one
+          of them breaks later, that is what you will be told.
+        </p>
       </div>
     </section>
   );

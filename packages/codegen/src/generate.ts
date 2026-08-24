@@ -9,6 +9,7 @@ import {
   BUNDLE_VIEW,
   type GoofBundleFiles,
 } from "@goofs/goof-sdk";
+import type { Scenario } from "@goofs/types";
 import {
   buildGenerationPrompt,
   buildRepairPrompt,
@@ -101,12 +102,14 @@ export interface GenerateOptions {
   provider: LlmProvider;
   example: WorkedExample;
   description: string;
+  /** What the streamer approved, when there is anything. See `PipelineOptions.scenarios`. */
+  scenarios?: Scenario[];
 }
 
 export async function generateBundle(options: GenerateOptions): Promise<GeneratedBundle> {
   const result = await options.provider.generateObject({
     system: buildSystemPrompt(options.example),
-    prompt: buildGenerationPrompt(options.description),
+    prompt: buildGenerationPrompt(options.description, options.scenarios),
     schema: bundleSchema,
   });
 
@@ -135,7 +138,12 @@ export interface RepairOptions extends GenerateOptions {
 export async function repairBundle(options: RepairOptions): Promise<GeneratedBundle> {
   const result = await options.provider.generateObject({
     system: buildSystemPrompt(options.example),
-    prompt: buildRepairPrompt(options.description, options.files, options.problems),
+    prompt: buildRepairPrompt(
+      options.description,
+      options.files,
+      options.problems,
+      options.scenarios
+    ),
     schema: bundleSchema,
   });
 
