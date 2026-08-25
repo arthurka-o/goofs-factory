@@ -451,8 +451,32 @@ tests call has hit 16,768 in one go, so the size is reachable. Nothing here esta
 round does not, and a guess written down as a cause is how the first version of this paragraph
 went wrong.
 
-`TESTS_REASONING` is `high` on the argument that a bad test file is paid for by every round
-after it. Still reasoning rather than measurement.
+**`TESTS_REASONING` stays `high`, and that is now measured — by the one experiment here whose
+numbers all pointed the wrong way.** Four descriptions through the new `tests-probe` at each
+setting: `low` is 45% cheaper on output, twice as fast, writes *more* cases and more assertions,
+and trips no lint ban or stray import. Every mechanical column says take it.
+
+Reading the files says otherwise. Generating the bingo description both ways, both converging on
+round one, tests written at `low` produced **a control panel with 26 controls** — `cell:0`…
+`cell:24` fixed as twenty-five separate text boxes — where `high` produced the one multiline
+"one square per line" field the hand-written goof uses. And `low` **dropped a clause of the
+description**: nothing about chat, so the bundle declared no capabilities and the goof ignores
+it. Both bundles passed everything, because the code conformed to its tests exactly.
+
+That is the argument for this call being expensive, sharper than "cheaper is worse": **it fixes
+the interface every later round is held to**, so a cheaper writer does not fail, it succeeds at
+building something worse. The price is the wait — 386s against 180s — which a streamer pays
+watching a screen. Artifacts and the probe logs are in
+[`measurements/2026-08-25-tests-first/`](../measurements/2026-08-25-tests-first).
+
+**A leaner system prompt for the tests call is off the table, on both counts.** It would give
+that call a different prefix and throw away the cross-shape cache sharing just bought. And the
+money is not there anyway — the prompt is 16.5k tokens of which the *derived contract surface* is
+12.5k (76%), the worked example 1.9k and the rules 2.1k, so the only trimmable thing is the
+contract itself. At one cold payment per generation a 10% cut saves about a fifth of a cent,
+against a risk the repo has already priced: a round costs ten times that. Measured with
+`contractSurface()`, largest first — `context.d.ts` 2.5k, `tokens.d.ts` 1.4k, `testing.d.ts`
+1.3k, `schema.d.ts` 1.2k.
 
 A bundle's `logic.test.ts` default-exports `GoofTestCase[]` and drives the goof from
 outside — press a control, post a message, read published state. Both hand-written goofs carry
@@ -594,15 +618,9 @@ change rests on has never been exercised**: no repair round has yet been shown a
 is not allowed to weaken. A description with a case the first round will miss is what tests it,
 and `--attempts 3` bounds the cost at about $0.15.
 
-Two smaller things that run fell out of, in the same area:
-
-- **The web path is untried since the split.** The run was `generate-goof`, so tests were
-  written from the description alone; nothing has yet written them from *approved sentences*,
-  which is the path where each one has to come back as a case name verbatim.
-- **A leaner system prompt for the tests call** is worth about a cent a generation and is
-  therefore *not* worth it for the money (below). The argument that survives is quality: it
-  hands a test writer twelve thousand tokens about how to write implementations, and nobody has
-  asked whether that biases what it writes.
+- **The web path is untried since the split.** Every run so far was `generate-goof`, so tests
+  were written from the description alone; nothing has yet written them from *approved
+  sentences*, which is the path where each one has to come back as a case name verbatim.
 
 Then, in dependency order:
 

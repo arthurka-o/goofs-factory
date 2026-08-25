@@ -42,6 +42,7 @@ interface Args {
   out: string | null;
   printPrompt: boolean;
   reasoning: ReasoningEffort | null;
+  testsReasoning: ReasoningEffort | null;
 }
 
 function usage(message: string): never {
@@ -58,6 +59,10 @@ function usage(message: string): never {
   --reasoning <e>    none | low | high — how hard each round thinks, overriding
                      BUNDLE_REASONING. Thinking bills as output, which is most of what
                      a round costs, so this is the dial worth measuring against.
+  --tests-reasoning <e>
+                     the same dial for the call that writes the acceptance tests,
+                     overriding TESTS_REASONING. Held separate because measuring one
+                     means holding the other still.
   --print-prompt     print exactly what the model would be sent and exit, contacting
                      nothing and spending nothing
 
@@ -73,6 +78,7 @@ function parseArgs(argv: string[]): Args {
     out: null,
     printPrompt: false,
     reasoning: null,
+    testsReasoning: null,
   };
 
   for (let i = 0; i < argv.length; i++) {
@@ -80,12 +86,13 @@ function parseArgs(argv: string[]): Args {
     if (arg === "--print-prompt") args.printPrompt = true;
     else if (arg === "--example") args.example = argv[++i] ?? usage("--example needs a slug");
     else if (arg === "--out") args.out = argv[++i] ?? usage("--out needs a directory");
-    else if (arg === "--reasoning") {
+    else if (arg === "--reasoning" || arg === "--tests-reasoning") {
       const effort = argv[++i];
       if (effort !== "none" && effort !== "low" && effort !== "high") {
-        usage("--reasoning needs one of: none, low, high");
+        usage(`${arg} needs one of: none, low, high`);
       }
-      args.reasoning = effort;
+      if (arg === "--reasoning") args.reasoning = effort;
+      else args.testsReasoning = effort;
     }
     else if (arg === "--attempts") {
       args.attempts = Number(argv[++i]);
@@ -179,6 +186,7 @@ const result = await generateGoof({
   description,
   maxAttempts: args.attempts,
   ...(args.reasoning === null ? {} : { reasoning: args.reasoning }),
+  ...(args.testsReasoning === null ? {} : { testsReasoning: args.testsReasoning }),
   runTests: runBundleTests,
   onRetry: (err) => {
     console.log(`  ! ${err.message} — asking once more (that answer is still billed)`);
