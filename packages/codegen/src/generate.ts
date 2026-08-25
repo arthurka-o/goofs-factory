@@ -185,27 +185,51 @@ export interface GenerateOptions {
  * Two failures is not a hiccup. That one is left to the loop, which records it as a billed
  * round and lets the run degrade in the ordinary way rather than by exception.
  */
+/**
+ * Appended to the second attempt's prompt, never the first.
+ *
+ * The retry used to re-send a byte-identical prompt, which is asking the same question and
+ * hoping for a different answer. This says what went wrong, which is the only mitigation the
+ * vendor itself offers: DeepSeek documents that JSON mode "may occasionally return empty
+ * content", says the team is still working on it, and recommends tightening the prompt and
+ * keeping the output bounded rather than anything structural. There is no strict-schema mode to
+ * switch on — this vendor supports `json_object` only, so constrained decoding is not available
+ * to make the failure impossible.
+ *
+ * **Appended, so it lands after everything else.** The prompt's leading bytes are what the
+ * vendor's prefix cache keys on and ~98% of a round's input is served from it; a correction
+ * inserted anywhere earlier would invalidate that and make the retry cost full price on input
+ * as well as output.
+ */
+const ANSWER_AGAIN =
+  "\n\nYour previous answer could not be read as JSON. Reply with only the JSON object this" +
+  " schema describes — no prose before or after it, no code fence, and nothing in a reasoning" +
+  " field. Keep every file as short as it can be and still be correct.";
+
 async function withOneRetry(
-  call: () => Promise<GeneratedBundle>,
+  call: (correction: string) => Promise<GeneratedBundle>,
   onRetry: GenerateOptions["onRetry"]
 ): Promise<GeneratedBundle> {
   try {
-    return await call();
+    return await call("");
   } catch (err) {
     if (!(err instanceof LlmAnswerUnusableError)) throw err;
     onRetry?.(err);
-    return await call();
+    return await call(ANSWER_AGAIN);
   }
 }
 
 export async function generateBundle(options: GenerateOptions): Promise<GeneratedBundle> {
-  return withOneRetry(() => generateBundleOnce(options), options.onRetry);
+  return withOneRetry((correction) => generateBundleOnce(options, correction), options.onRetry);
 }
 
-async function generateBundleOnce(options: GenerateOptions): Promise<GeneratedBundle> {
+async function generateBundleOnce(
+  options: GenerateOptions,
+  correction: string
+): Promise<GeneratedBundle> {
   const result = await options.provider.generateObject({
     system: buildSystemPrompt(options.example),
-    prompt: buildGenerationPrompt(options.description, options.scenarios),
+    prompt: buildGenerationPrompt(options.description, options.scenarios) + correction,
     schema: bundleSchema,
     maxOutputTokens: MAX_BUNDLE_OUTPUT_TOKENS,
     reasoning: options.reasoning ?? BUNDLE_REASONING,
@@ -234,18 +258,22 @@ export interface RepairOptions extends GenerateOptions {
  * system half stays byte-identical and cacheable across every round.
  */
 export async function repairBundle(options: RepairOptions): Promise<GeneratedBundle> {
-  return withOneRetry(() => repairBundleOnce(options), options.onRetry);
+  return withOneRetry((correction) => repairBundleOnce(options, correction), options.onRetry);
 }
 
-async function repairBundleOnce(options: RepairOptions): Promise<GeneratedBundle> {
+async function repairBundleOnce(
+  options: RepairOptions,
+  correction: string
+): Promise<GeneratedBundle> {
   const result = await options.provider.generateObject({
     system: buildSystemPrompt(options.example),
-    prompt: buildRepairPrompt(
-      options.description,
-      options.files,
-      options.problems,
-      options.scenarios
-    ),
+    prompt:
+      buildRepairPrompt(
+        options.description,
+        options.files,
+        options.problems,
+        options.scenarios
+      ) + correction,
     schema: bundleSchema,
     maxOutputTokens: MAX_BUNDLE_OUTPUT_TOKENS,
     reasoning: options.reasoning ?? BUNDLE_REASONING,
