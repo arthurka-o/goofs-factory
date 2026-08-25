@@ -262,6 +262,22 @@ A test is **handed** its driver rather than importing one: a bundle may import o
 
 **Each test carries its sentence, and that is checked.** The generation prompt asks for one case per approved scenario named with the sentence verbatim, and validation fails a bundle whose `logic.test.ts` does not carry every one of them — which is also what makes tests non-optional for anything built through the web path. `GoofTestCase.name` is still free text in the type; the binding is by name and enforced at validation rather than in the SDK.
 
+### The tests and the code come from one call, and should not
+
+**Decided, unbuilt — this is the next substantial change to the flow.** `bundleSchema` in `packages/codegen/src/generate.ts` carries `state`, `controls`, `logic`, `capabilities`, `view` *and* `tests` as fields of a single answer, so the model writes an implementation and its acceptance criteria in the same breath.
+
+The flaw is the obvious one: **a model that writes tests alongside its implementation writes tests that pass its implementation.** A misread scenario is misread consistently in both files, and the test goes green on the wrong behaviour. What exists today catches less of that than it looks: validation requires every approved sentence to *appear* as a case name, but nothing checks that the case tests the sentence. The binding is a string match.
+
+The shape it should take instead:
+
+1. Approved scenarios go to **their own call**, which writes `logic.test.ts` and nothing else. No implementation exists yet to bias it.
+2. The bundle call receives those tests **as a fixed input**, and answers with the five source files only — `tests` leaves `bundleSchema`.
+3. A repair round may edit the implementation and **must not edit the tests.** This is the rule the whole change rests on: a model told "your test failed" will otherwise weaken the test, which is this exact defect arriving through a different door.
+
+What it buys, beyond the honesty of the gate: the dynamic check stops being self-graded, the sentence-to-test binding becomes structural rather than a name match (the item below), and step 13 gains an objective target — a feedback tweak appends a sentence, which appends a test, which `repairBundle` can be pointed at instead of prose.
+
+What it costs: one extra call per generation, gate-shaped rather than bundle-shaped, so small against a round. And the repair prompt has to carry the tests as context it may read but not rewrite.
+
 ## Step 7 — Validate
 
 Cheapest first:
@@ -333,6 +349,12 @@ The symptom becomes a **new scenario**, appended to the approved list, re-enteri
 
 Instances **pin a version**, so the repair produces a new version and the streamer chooses when to move. A fix must not change under a live stream.
 
+**Open: whether "re-entering at step 6" should mean regenerating or repairing.** The text above commits to a fresh generation from the description and the amended scenarios, on the reasoning that the approved sentences stay in force so a fix cannot break something already agreed. That defence is thinner than it reads, because **five sentences do not pin a bundle**: everything they do not describe is re-rolled on every regeneration, so a streamer asking for a longer timer can get a different overlay.
+
+The alternative is `repairBundle`, which already exists and already takes the current files plus what is wrong with them — a targeted edit that preserves what nobody complained about. It is also cheaper, though that is the smaller argument.
+
+This matters more than it used to. **Iteration is the main path, not the exception**: a streamer will not write a complete description in one message, and anything complex needs changing after it runs. So the cost and the churn of a tweak are the cost and churn of the product, and the first generation is a fraction of a goof's lifetime. Settle this before building step 13 rather than after.
+
 ---
 
 ## What this flow needs that does not exist
@@ -346,6 +368,8 @@ the code:
 - **Ambiguity detection by divergence** — sample the scenario draft two or three times, ask only where the samples disagree. Also the thing that would let step 3 ask nothing on purpose rather than by omission.
 - **The living copy of the scenarios on the definition.** The frozen copy is on the version row; the editable one waits for step 13, which would be the first thing to append to it.
 - **The request log** — every description with verdict, missing capability, definition, and outcome. Plus retention and a delete path.
+- **Tests generated before the implementation, from the approved sentences alone** — see step 6. The largest single weakness in what the pipeline currently promises.
+- **A feedback pass at all** — step 13 is designed and entirely unbuilt, so a goof that is 90% right stays 90% right.
 - **Cross-file coherence checks.** `validateBundle` is shape, lint bans and `tsc` — step 7's item 4 was never built.
 - **Per-thing reset** replacing the single danger-zone button: one per pool, one per top-level state key, settings untouched. Not creation-flow work, but it is what lets step 3 stop asking about persistence.
 - **Escalation UI** — the failing scenario, restatable. Today a failed generation shows validation problems, which is the compiler's vocabulary in front of someone who cannot act on it.

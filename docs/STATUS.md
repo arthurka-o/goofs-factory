@@ -3,7 +3,7 @@
 **The only place milestone status lives.** README and [Implementation Plan](Implementation%20Plan.md)
 link here rather than restating it. If you update state, update it here and nowhere else.
 
-Last verified: 2026-08-24 on `master`, which is the working branch — all work lands there directly.
+Last verified: 2026-08-25 on `master`, which is the working branch — all work lands there directly.
 
 ## Gate
 
@@ -92,8 +92,10 @@ at that ratio close to noise. Whether the refusal rate clears it is unanswerable
 are recorded, which is the request log below.
 
 **Not met:** spotlight is untried and is the worked example, so regenerating it proves little.
-No feedback pass, so a goof that is 90% right stays that way, and nothing escalates a
-non-converging run in the streamer's vocabulary. **Neither triage's judgment nor drafting's is
+No feedback pass, so a goof that is 90% right stays that way — step 13 is designed and
+entirely unbuilt, and **iteration is the main path rather than the exception**, since nobody
+writes a complete description in one message and anything complex needs changing after it runs.
+Nothing escalates a non-converging run in the streamer's vocabulary either. **Neither triage's judgment nor drafting's is
 measured beyond a smoke test.** The
 suite scripts every verdict, so `pnpm --filter @goofs/runtime triage-probe` is the only thing
 that exercises the model: ten descriptions with an expected verdict each. Against
@@ -477,6 +479,33 @@ production. Until then assume all of the above holds; after, assume none of it d
   contract is what keeps it a swap rather than a rewrite.
 
 ## Next, in dependency order
+
+**Start here: tests before code.** The next session's job, decided 2026-08-25 and deliberately
+not started, so it gets a whole context rather than the end of one.
+
+`bundleSchema` in `packages/codegen/src/generate.ts` carries `tests` as a field beside `logic`,
+`state`, `controls`, `capabilities` and `view` — so **the model writes an implementation and its
+acceptance criteria in one call.** A model doing that writes tests that pass its implementation:
+a misread scenario is misread identically in both files and the test goes green on the wrong
+behaviour. Validation only checks that each approved sentence *appears* as a case name, so the
+binding is a string match and the dynamic gate is self-graded.
+
+The change, in three parts — full version in
+[the flow, step 6](Goof%20Creation%20Flow.md#the-tests-and-the-code-come-from-one-call-and-should-not):
+
+1. A separate call turns the approved scenarios into `logic.test.ts` alone, before any
+   implementation exists to bias it.
+2. `tests` leaves `bundleSchema`; the bundle call receives them as fixed input and answers with
+   the five sources.
+3. **A repair round may not edit the tests.** The rule the whole thing rests on — a model told
+   its test failed will otherwise weaken the test, which is the same defect through another door.
+
+Read before starting: `BUNDLE_REASONING` in `generate.ts` (why a round stays on the expensive
+model), `retry.ts` (every model call goes through it), and the step 13 note in the flow doc — an
+open question about whether a feedback tweak regenerates or repairs, which this change makes
+easier either way and which should be settled before step 13 is built.
+
+Then, in dependency order:
 
 1. **Nothing stops a goof clearing its own state at startup.** The first real generation wrote
    exactly that, from a scenario that promised it. The prompt now forbids the sentence — and
