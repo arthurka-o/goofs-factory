@@ -18,7 +18,7 @@
 // Imported for its side effect: it is what anchors `.env` to the repo root.
 import "../src/env";
 import { z } from "zod";
-import { readLlmProviderName, resolveLlmProvider } from "@goofs/llm";
+import { formatUsage, readLlmProviderName, resolveLlmProvider } from "@goofs/llm";
 
 const requested = readLlmProviderName();
 const provider = resolveLlmProvider();
@@ -41,7 +41,7 @@ const text = await provider.generateText({
 });
 console.log(
   `text ok: ${Date.now() - started}ms, ` +
-    `${text.usage.inputTokens} in / ${text.usage.outputTokens} out, ` +
+    `${formatUsage(text.usage)}, ` +
     `billed as ${text.usage.provider}/${text.usage.model}`
 );
 console.log(`  ${JSON.stringify(text.text)}`);
@@ -67,7 +67,7 @@ const result = await provider.generateObject({
 });
 console.log(
   `object ok: ${Date.now() - objectStarted}ms, ` +
-    `${result.usage.inputTokens} in / ${result.usage.outputTokens} out, ` +
+    `${formatUsage(result.usage)}, ` +
     `billed as ${result.usage.provider}/${result.usage.model}`
 );
 

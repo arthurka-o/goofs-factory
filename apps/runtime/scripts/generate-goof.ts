@@ -22,11 +22,13 @@ import { fileURLToPath } from "node:url";
 import {
   buildGenerationPrompt,
   buildSystemPrompt,
+  BUNDLE_REASONING,
+  DEFAULT_MAX_ATTEMPTS,
   formatValidationProblems,
   generateGoof,
   type WorkedExample,
 } from "@goofs/codegen";
-import { resolveLlmProvider } from "@goofs/llm";
+import { formatUsage, resolveLlmProvider, type ReasoningEffort } from "@goofs/llm";
 import { env } from "../src/env";
 import { loadWorkedExample, NoSuchExampleError } from "../src/goof/example";
 import { compileBundle, BundleCompileError } from "../src/goof/loader";
@@ -38,6 +40,7 @@ interface Args {
   attempts: number;
   out: string | null;
   printPrompt: boolean;
+  reasoning: ReasoningEffort | null;
 }
 
 function usage(message: string): never {
@@ -48,8 +51,12 @@ function usage(message: string): never {
   --example <slug>   bundle under goofs/ to show the model as the worked example
                      (default: spotlight — bingo is deliberately not an example, so
                      regenerating it proves something)
-  --attempts <n>     total model calls: one generation plus repair rounds (default: 4)
+  --attempts <n>     total model calls: one generation plus repair rounds
+                     (default: ${DEFAULT_MAX_ATTEMPTS})
   --out <dir>        where to write the bundle (default: apps/runtime/generated/<slug>)
+  --reasoning <e>    none | low | high — how hard each round thinks, overriding
+                     BUNDLE_REASONING. Thinking bills as output, which is most of what
+                     a round costs, so this is the dial worth measuring against.
   --print-prompt     print exactly what the model would be sent and exit, contacting
                      nothing and spending nothing
 
@@ -61,9 +68,10 @@ function parseArgs(argv: string[]): Args {
   const args: Args = {
     description: "",
     example: "spotlight",
-    attempts: 4,
+    attempts: DEFAULT_MAX_ATTEMPTS,
     out: null,
     printPrompt: false,
+    reasoning: null,
   };
 
   for (let i = 0; i < argv.length; i++) {
@@ -71,6 +79,13 @@ function parseArgs(argv: string[]): Args {
     if (arg === "--print-prompt") args.printPrompt = true;
     else if (arg === "--example") args.example = argv[++i] ?? usage("--example needs a slug");
     else if (arg === "--out") args.out = argv[++i] ?? usage("--out needs a directory");
+    else if (arg === "--reasoning") {
+      const effort = argv[++i];
+      if (effort !== "none" && effort !== "low" && effort !== "high") {
+        usage("--reasoning needs one of: none, low, high");
+      }
+      args.reasoning = effort;
+    }
     else if (arg === "--attempts") {
       args.attempts = Number(argv[++i]);
       if (!Number.isInteger(args.attempts) || args.attempts < 1) {
@@ -146,7 +161,10 @@ if (!provider.real) {
 }
 
 const example = await loadExample(args.example);
-console.log(`example=${args.example} attempts=${args.attempts}`);
+console.log(
+  `example=${args.example} attempts=${args.attempts}` +
+    ` reasoning=${args.reasoning ?? `${BUNDLE_REASONING} (default)`}`
+);
 console.log(`describing: ${description}\n`);
 
 const started = Date.now();
@@ -155,14 +173,17 @@ const result = await generateGoof({
   example,
   description,
   maxAttempts: args.attempts,
+  ...(args.reasoning === null ? {} : { reasoning: args.reasoning }),
   runTests: runBundleTests,
+  onRetry: (err) => {
+    console.log(`  ! ${err.message} — asking once more (that answer is still billed)`);
+  },
   onAttempt: (attempt) => {
     const what = attempt.round === 1 ? "generated" : "repaired";
     const verdict =
       attempt.problems.length === 0 ? "valid" : `${attempt.problems.length} problems`;
     console.log(
-      `round ${attempt.round}: ${what}, ${verdict} ` +
-        `(${attempt.usage.inputTokens} in / ${attempt.usage.outputTokens} out)`
+      `round ${attempt.round}: ${what}, ${verdict} (${formatUsage(attempt.usage)})`
     );
     for (const line of formatValidationProblems(attempt.problems, 8)) {
       console.log(`    ${line}`);
@@ -184,8 +205,8 @@ for (const [path, contents] of Object.entries(result.files)) {
 
 console.log(
   `\n${result.name} — ${result.summary}` +
-    `\n${result.usage.calls} calls, ${result.usage.inputTokens} in / ` +
-    `${result.usage.outputTokens} out, billed as ${result.usage.provider}/${result.usage.model}` +
+    `\n${result.usage.calls} calls, ${formatUsage(result.usage)},` +
+    ` billed as ${result.usage.provider}/${result.usage.model}` +
     `, ${((Date.now() - started) / 1000).toFixed(1)}s` +
     `\nwritten to ${outDir}`
 );

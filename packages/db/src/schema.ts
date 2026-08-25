@@ -255,6 +255,16 @@ export const goofUsageEvents = sqliteTable(
     /** LLM's billed units, kept apart because input and output are not priced the same. */
     inputTokens: integer("input_tokens").notNull().default(0),
     outputTokens: integer("output_tokens").notNull().default(0),
+    /**
+     * The prefix-cached *subset* of `input_tokens` — never added to it. Nullable rather than
+     * defaulted, because a vendor that does not report caching and a call that cached nothing
+     * price differently and a zero would merge them.
+     *
+     * Codegen is built to hit this cache (`buildSystemPrompt` is byte-identical across rounds),
+     * so on a generation row this is expected to be most of `input_tokens`. Pricing that treats
+     * every input token as fresh will overstate the pipeline's input cost roughly tenfold.
+     */
+    cachedInputTokens: integer("cached_input_tokens"),
     createdAt: text("created_at").notNull().default(now),
   },
   (table) => [
@@ -302,6 +312,8 @@ export const goofGenerationAttempts = sqliteTable(
     model: text("model"),
     promptTokens: integer("prompt_tokens"),
     completionTokens: integer("completion_tokens"),
+    /** The cached subset of `prompt_tokens`. See `goof_usage_events.cached_input_tokens`. */
+    cachedPromptTokens: integer("cached_prompt_tokens"),
     succeeded: integer("succeeded", { mode: "boolean" }).notNull().default(false),
     createdAt: text("created_at").notNull().default(now),
   },

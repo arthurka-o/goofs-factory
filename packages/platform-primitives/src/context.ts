@@ -53,6 +53,11 @@ export interface MeteredUsage {
   /** An LLM's billed units. */
   inputTokens?: number;
   outputTokens?: number;
+  /**
+   * The prefix-cached subset of `inputTokens` — see `LlmUsage.cachedInputTokens`. Undefined
+   * means the vendor did not report, which is not the same as nothing having been cached.
+   */
+  cachedInputTokens?: number;
 }
 
 export interface GoofContextDeps<TState> {
@@ -263,6 +268,11 @@ export function createGoofContext<TState>(
           model: result.usage.model,
           inputTokens: result.usage.inputTokens,
           outputTokens: result.usage.outputTokens,
+          // Spread rather than assigned, so "the vendor did not report" stays *absent* rather
+          // than becoming an explicit undefined. Same distinction the column keeps.
+          ...(result.usage.cachedInputTokens === undefined
+            ? {}
+            : { cachedInputTokens: result.usage.cachedInputTokens }),
         });
         return result.object as InferObject<TShape>;
       } catch (err) {
@@ -402,6 +412,11 @@ export function createGoofContext<TState>(
           model: result.usage.model,
           inputTokens: result.usage.inputTokens,
           outputTokens: result.usage.outputTokens,
+          // Spread rather than assigned, so "the vendor did not report" stays *absent* rather
+          // than becoming an explicit undefined. Same distinction the column keeps.
+          ...(result.usage.cachedInputTokens === undefined
+            ? {}
+            : { cachedInputTokens: result.usage.cachedInputTokens }),
         });
         return result.text;
       },

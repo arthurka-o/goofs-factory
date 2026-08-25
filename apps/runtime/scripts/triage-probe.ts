@@ -21,7 +21,7 @@
 // Imported for its side effect: it is what anchors `.env` to the repo root.
 import "../src/env";
 import { buildTriagePrompt, triageDescription, type TriageVerdict } from "@goofs/codegen";
-import { readLlmProviderName, resolveLlmProvider } from "@goofs/llm";
+import { formatUsage, readLlmProviderName, resolveLlmProvider } from "@goofs/llm";
 
 interface Case {
   description: string;
@@ -139,14 +139,25 @@ console.log(
 );
 
 let mismatches = 0;
-let inputTokens = 0;
-let outputTokens = 0;
+const totals = {
+  inputTokens: 0,
+  outputTokens: 0,
+  cachedInputTokens: undefined as number | undefined,
+  reasoningTokens: undefined as number | undefined,
+};
 
 for (const probe of cases) {
   const started = Date.now();
   const verdict = await triageDescription({ provider, description: probe.description });
-  inputTokens += verdict.usage.inputTokens;
-  outputTokens += verdict.usage.outputTokens;
+  totals.inputTokens += verdict.usage.inputTokens;
+  totals.outputTokens += verdict.usage.outputTokens;
+  if (verdict.usage.cachedInputTokens !== undefined) {
+    totals.cachedInputTokens =
+      (totals.cachedInputTokens ?? 0) + verdict.usage.cachedInputTokens;
+  }
+  if (verdict.usage.reasoningTokens !== undefined) {
+    totals.reasoningTokens = (totals.reasoningTokens ?? 0) + verdict.usage.reasoningTokens;
+  }
 
   // A single description has no expectation worth failing on — you are reading it, not grading
   // it — so only the battery is scored.
@@ -166,8 +177,7 @@ for (const probe of cases) {
 }
 
 console.log(
-  `${cases.length - mismatches}/${cases.length} as expected,` +
-    ` ${inputTokens.toLocaleString()} in / ${outputTokens.toLocaleString()} out`
+  `${cases.length - mismatches}/${cases.length} as expected, ${formatUsage(totals)}`
 );
 
 /**

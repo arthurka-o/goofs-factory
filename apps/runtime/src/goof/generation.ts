@@ -204,6 +204,8 @@ export class GenerationJobs {
         scenarios,
         maxAttempts: DEFAULT_MAX_ATTEMPTS,
         runTests: runBundleTests,
+        onRetry: (err) =>
+          console.warn(`[generation] ${job.id}: ${err.message} — asking once more`),
         onAttempt: (attempt) => this.onAttempt(job, attempt),
         onPhase: (phase, round) => {
           job.phase = phase;
@@ -428,6 +430,7 @@ export class GenerationJobs {
         model: usage.model,
         inputTokens: usage.inputTokens,
         outputTokens: usage.outputTokens,
+        cachedInputTokens: usage.cachedInputTokens,
       }
     );
   }
@@ -481,6 +484,7 @@ export class GenerationJobs {
         model: attempt.usage.model,
         promptTokens: attempt.usage.inputTokens,
         completionTokens: attempt.usage.outputTokens,
+        cachedPromptTokens: attempt.usage.cachedInputTokens ?? null,
         succeeded: attempt.problems.length === 0,
       })
       .run();
@@ -494,6 +498,7 @@ export class GenerationJobs {
         model: attempt.usage.model,
         inputTokens: attempt.usage.inputTokens,
         outputTokens: attempt.usage.outputTokens,
+        cachedInputTokens: attempt.usage.cachedInputTokens,
       }
     );
   }
