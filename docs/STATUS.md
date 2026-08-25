@@ -7,7 +7,7 @@ Last verified: 2026-08-24 on `master`, which is the working branch — all work 
 
 ## Gate
 
-`pnpm typecheck` — 12 tasks, clean. `pnpm test` — **240 passing, 0 failing** (codegen 83,
+`pnpm typecheck` — 12 tasks, clean. `pnpm test` — **244 passing, 0 failing** (codegen 87,
 runtime 73, platform-primitives 39, tts 19, llm 15, web 11). `pnpm test:browser` — 3 passing,
 separate because it needs Playwright's Chromium on the machine, which `pnpm test`'s "runs on a
 fresh checkout" promise cannot cover.
@@ -115,6 +115,108 @@ gone: a prose claim about what the platform cannot do becomes a lie the day the 
 thing it denies, and prose would likely win over the list. The cost of making it reason instead
 of recognise is 70% more output tokens and roughly double the latency.
 
+## What a generation costs, and the three things that decide it
+
+Measured 2026-08-25 against `deepseek-v4-pro`. Rates live in [Business Model](Business%20Model.md#what-the-llm-side-actually-costs), not here.
+
+- **Input is ~free; output is the bill.** The system half of every prompt is byte-identical
+  across rounds and generations, and a repeated call came back **1,024 of 1,049 input tokens
+  cached** — 98%, at a thirtieth of the miss rate. Output is never cached and prices highest.
+  A whole generation is ~$0.25, roughly $0.23 of it output.
+- **Thinking is output.** V4 thinks by default at high effort and bills the reasoning as
+  completion tokens. Triage spent 326 thinking tokens against 50 of answer; drafting 1,571
+  against 223. Both ~88%.
+- **`generateObject` had no output ceiling at all** — the 4096 default lived only on
+  `generateText`, which is why a round could emit 30k. Now capped at 32k for a bundle and 8k
+  for a gate, both deliberately generous: a truncated answer is unparseable JSON and a dead
+  round, not a cheaper one.
+
+`LlmUsage` now carries `cachedInputTokens` and `reasoningTokens`, both *subsets* of the input
+and output counts rather than additions, both optional because absent means the vendor did not
+say and zero means nothing was cached or thought. Columns on `goof_usage_events` and
+`goof_generation_attempts` too, and the four probes print them.
+
+**Rounds went from four to three**, not the two that was proposed: of four real runs on record
+three converged by round two, but Burning Chatter converged on round *three*, so a cap of two
+would have failed a run that worked and billed for it. Revisit when
+`goof_generation_attempts` has enough rows to show where convergence actually falls off.
+
+**Triage runs with thinking off; drafting runs at low.** Both measured rather than chosen.
+
+Triage off: the ten-case battery went from ~11,000 output tokens to **629 and still scored
+10/10**, including the prompt injection and all four that must not be refused. It picks one of
+three verdicts off a list the prompt hands it, which is recognition rather than reasoning.
+
+Drafting was measured at all three settings, and the middle one won:
+
+| effort | output | per draft | the two rules |
+|---|---|---|---|
+| `high` (vendor default) | 16,483 | 40–71s | both held |
+| `low` | 10,187 | 25–36s | both held |
+| `none` | 1,205 | 4–5s | **both broke** |
+
+The rules are the two a draft can silently get wrong. At `none` a draft promised the overlay is
+*empty after a restart* — the forbidden sentence, the one that produced generated reset-on-start
+code — and two sentences saying the goof never posts in chat came back flagged `outward`, a
+false positive on the flag that gates `chat:send` at validation. At `low` all five drafts
+promised state survives, unprompted, and nothing was mis-flagged. `low` costs polish rather than
+correctness: more sentences that restate the description instead of deciding something. That
+trade is deliberate — a limp sentence costs one click on the review screen, a forbidden one
+costs a wrong goof. See `TRIAGE_REASONING` and `DRAFT_REASONING` in `codegen/src/triage.ts`.
+
+**A generation round keeps `high`, and that is the measurement that went the other way.** One
+description at each setting, `--attempts 3`, via `generate-goof --reasoning`:
+
+| effort | rounds | output | thinking | wall | outcome |
+|---|---|---|---|---|---|
+| `high` | **1** | 9,128 | 6,990 (77%) | 140s | valid first time |
+| `low` | 2 | 10,985 | 6,777 (62%) | 133s | valid, plus one crashed attempt |
+| `none` | 3 | 6,443 | 0 | 81s | valid on the **last allowed round** |
+
+Thinking is ~77% of a round's output and output is ~90% of a round's cost, so the saving looks
+huge until rounds are counted. **Cheaper rounds are worse rounds, and a worse round is another
+whole round** — `low` spent *more* total output than `high` for the same goof. `none` is ~30%
+cheaper but bought it by consuming the entire round budget with no headroom, trading toward the
+most expensive outcome there is: a run that burns every round and produces nothing. A gate
+answers once and is scored on the answer; a round is scored on whether it converges, and only
+one of those gets a second chance to be wrong.
+
+**Costs, now that a whole run can be priced.** This `!fight` goof at `high` was one round for
+about **$0.05** — 16,403 in (half of it cached) and 9,128 out. Burning Chatter's three rounds
+with a 30k-token first round is the other end at roughly **$0.25**. So a generated goof is
+$0.05–0.25 depending mostly on how many rounds it takes, which is one more reason the round
+count is the only lever that matters.
+
+**Two hazards this measurement surfaced, both now closed.** A vendor can complete a call, bill
+for it, and return something unparseable — seen twice, both at a reduced effort, once on triage
+at `low` (the whole answer as `reasoning_content`, `content` empty) and once on a generation
+round at `low` (1,778 text tokens that did not parse). It is transient: both converged on the
+next attempt, and DeepSeek's own JSON-mode guidance warns the API "may occasionally return empty
+content". What it used to cost was a round *and* the evidence, because the throw escaped the
+loop and `onAttempt` — where both the attempt row and the usage row are written — never ran.
+
+The fix is in three parts, one per boundary:
+
+- **`@goofs/llm` translates it.** `LlmAnswerUnusableError` carries the `LlmUsage` the vendor
+  reported on the failure, so spend survives a throw. Everything else — auth, balance,
+  transport — is rethrown untouched, because those produced no tokens and must not become rows.
+- **`generateBundle`/`repairBundle` retry once**, inside the call, so a hiccup does not consume
+  one of only three rounds. The same shape as the retry `GoofContext.llm.generateObject` has
+  always given a *goof*, now applied to a call costing perhaps thirty times as much.
+- **The pipeline records the second failure as a billed round** rather than leaving by
+  exception, and folds a discarded answer's tokens into the round that had to ask twice — a
+  round that quietly paid twice must not report the same number as one that paid once.
+
+Four tests in `packages/codegen/test/pipeline.test.ts` cover it, including that a 402 is *not*
+retried. **`generate-goof` and the web path both say when a retry happened**, because a run that
+silently pays twice per round looks exactly like one that pays once.
+
+There is a correctness argument under the triage half as well: with thinking on, this vendor
+sometimes returns the whole answer as `reasoning_content` with an empty `content`, and the
+object parser then fails as `AI_NoObjectGeneratedError` having been billed in full. Seen on
+the real triage schema; DeepSeek's own JSON-mode guidance warns of empty content. **That
+hazard still applies to drafting and to every generation round**, and nothing retries it.
+
 ## Scenarios
 
 **A description now stops at about five sentences before any code is written.** `POST /goofs`
@@ -163,17 +265,45 @@ selection are *cleared* on restart; the streamer approved it, and the goof it pr
 empty state at startup — generated reset-on-start code, which
 [the flow](Goof%20Creation%20Flow.md#nothing-clears-itself) says must not exist, because clearing
 is a control the streamer presses. The drafting prompt already stated the rule as a fact and the
-model invented a policy anyway; it now forbids the sentence outright. **Untested against a
-vendor** — see the balance note below. Two things this leaves open: nothing *checks* a bundle for
-reset-on-start code, and the goof already stored has it.
+model invented a policy anyway; it now forbids the sentence outright. **That rule now holds
+against a real vendor** — see the probe below. Two things this leaves open: nothing *checks* a
+bundle for reset-on-start code, and the goof already stored has it.
 
 `pnpm --filter @goofs/runtime scenario-probe` — five buildable descriptions, scored on whether
 empty, repeat and restart appear by a keyword sweep that is a reading aid rather than a grade —
-**has still not been run.**
+**has now run three times**: the baseline below, then twice more to settle whether drafting
+could give up thinking (it cannot — see the costs section above). Baseline, against
+`deepseek-v4-pro`: 31 sentences over five drafts, 5.4k in / 16.5k out,
+40–71s each. What it says:
 
-**The DeepSeek account is out of balance** as of 2026-08-23: calls return 402 *Insufficient
-Balance*. Generation and both gates simply fail; dry-mode's chatter degrades to canned lines,
-which is worth knowing before reading a rehearsal as broken.
+- **Nothing was promised cleared on restart.** Four of five drafts promised the opposite in the
+  streamer's own words — *"Everyone who has joined the brawl is still listed on the overlay
+  after the stream restarts"* — and the fifth promised a message counter survives one. The
+  prompt rule works; that is what this run was for.
+- **Clearing was drafted as a control, unprompted**, in both drafts that needed one: *"A 'Clear
+  votes' button on the control panel removes all votes."* The Chat Pick defect — no controls
+  declared, widget never clears — is being written out a step earlier than the fix for it was.
+- **Drafting invented a capability.** Spotlight's own description drew *"If the chosen viewer
+  leaves chat, a different viewer is picked at random"*, and `GoofChat` is `onMessage` and
+  `sendMessage` — there is no leave event, and no presence anywhere. The second pass judges
+  only edited sentences (`goof/generation.ts:363`), on the reasoning that an untouched draft
+  came from a model that was told what the platform can reach. This is that reasoning failing:
+  approve this draft untouched and an unbuildable promise becomes a test case name.
+- **One sentence no test can assert.** *"The card stays on screen for five seconds before fading
+  out"* is a real timer, and `test.advance()` moves `goof.now()` only. Verbatim as a case name
+  it names a test that cannot check the thing it says.
+- **The sweep undercounted by three.** `\brestart\b` does not match "restarts", so three drafts
+  that did cover restart were reported as missing it. Fixed — word forms only. Widening it to
+  the phrasings this run happened to use would be tuning the aid to its own sample.
+
+**This probe turned out to be the only check on the drafting prompt's rules**, and it earned
+that on the thinking-mode run: the reset-on-start sentence and the inverted `outward` flag were
+both caught here and nowhere else. Nothing in `pnpm test` can see either, because every
+scenario test scripts the model's answer.
+
+**The DeepSeek account** was out of balance on 2026-08-23 (402 *Insufficient Balance*: generation
+and both gates fail outright, dry-mode's chatter degrades to canned lines). **Funded again as of
+2026-08-24** — `llm-probe` passes on text and on structured output.
 
 Still missing from steps 3–5: the **question step**, deliberately — a question has to justify
 itself against being a sentence instead, and none has yet. **Ambiguity by divergence** (sampling
@@ -284,9 +414,12 @@ production. Until then assume all of the above holds; after, assume none of it d
   Skipping the gates is defensible for the CLI specifically — deliberately generating from a
   description triage would refuse is a thing to be able to do — but it is a divergence, not an
   exemption someone decided on.
-- **A round that throws is still not metered.** Rounds that *complete* are now billed as they
-  finish, including on a failed generation, but `LlmProvider` reports usage only on success — so
-  a vendor error mid-round costs tokens that no row records.
+- **A round that throws is metered when the vendor says what it cost.** An unusable answer now
+  arrives as `LlmAnswerUnusableError` carrying its usage, is retried once, and is recorded as a
+  billed round if the retry fails too — see the costs section. What is still uncovered is a
+  vendor that reports *no* usage on a failure: the row is written with zeroes, which is honest
+  but is not the number. And a transport error mid-call still costs whatever the vendor counted
+  before it dropped, which nothing can see.
 - **Validation says a bundle is well-formed, never that it is right** — beyond its own
   `logic.test.ts`, which is now required to carry a case per approved sentence but not to
   assert anything in particular inside it.
@@ -307,13 +440,19 @@ production. Until then assume all of the above holds; after, assume none of it d
 ## Next, in dependency order
 
 1. **Nothing stops a goof clearing its own state at startup.** The first real generation wrote
-   exactly that, from a scenario that promised it. The prompt now forbids the sentence, which
-   is one half; the other is that no check would catch the code if a model writes it anyway,
-   and `rules.ts` is where that would go. The stored Burning Chatter has it today.
-2. **The request log.** Every description with its verdict and outcome — and now its sentences,
+   exactly that, from a scenario that promised it. The prompt now forbids the sentence — and
+   the probe says the rule holds — but no check would catch the code if a model writes it
+   anyway, and `rules.ts` is where that would go. The stored Burning Chatter has it today.
+2. **Nothing checks a drafted sentence against the capability list**, and the scenario probe
+   caught drafting inventing one that does not exist ("if the chosen viewer leaves chat"). The
+   second pass deliberately skips untouched sentences, so approving a draft as written is the
+   one path with no gate on it at all. The same derived list triage already reads
+   (`implementedCapabilities()`) is what a check would read; the alternative — triaging every
+   sentence rather than the edited ones — costs a call per build to catch the same thing.
+3. **The request log.** Every description with its verdict and outcome — and now its sentences,
    which is the thing that says whether a draft the streamer edited heavily was a bad draft or
    a bad description. The only thing that will ever say whether a prompt change helped.
-3. **Escalation UI**, so a non-converging generation restates its failing scenario instead of
+4. **Escalation UI**, so a non-converging generation restates its failing scenario instead of
    showing validation problems to someone who cannot act on them. The vocabulary for it now
    exists, and has been seen working: round 1 of the first real run failed as a sentence rather
    than as an assertion.
