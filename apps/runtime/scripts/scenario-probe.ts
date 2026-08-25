@@ -74,7 +74,9 @@ if (args[0] === "--print-prompt") {
 }
 
 const requested = readLlmProviderName();
-const provider = resolveLlmProvider();
+// Drafting's own model — see `LlmRole`. A probe measuring drafting has to measure the model
+// drafting actually runs on, or it is grading something the streamer never meets.
+const provider = resolveLlmProvider("draft");
 
 // Same gap `llm-probe` exists for: a key that is missing or rejected degrades to the fixture,
 // which answers from a canned bank and would print five sentences about nothing.

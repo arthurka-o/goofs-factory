@@ -123,6 +123,36 @@ export interface LlmUsage {
 }
 
 /**
+ * Adds up what several calls cost, for a caller that made more than one and owes the total.
+ *
+ * Here rather than at a call site because the invariant is this type's: `cachedInputTokens` and
+ * `reasoningTokens` are *subsets* of the input and output counts, so they have to be summed
+ * alongside the numbers they are part of or the total stops adding up. Absent stays absent — if
+ * no call reported one, the total did not learn it, and a zero would claim otherwise.
+ *
+ * `provider` and `model` come from the first call. Mixing vendors in one total is not something
+ * this can represent, and nothing does it: a retry goes back to the same model.
+ */
+export function addUsage(base: LlmUsage, extra: LlmUsage[]): LlmUsage {
+  if (extra.length === 0) return base;
+  const all = [base, ...extra];
+  const sum = (pick: (u: LlmUsage) => number | undefined): number | undefined =>
+    all.some((u) => pick(u) !== undefined)
+      ? all.reduce((total, u) => total + (pick(u) ?? 0), 0)
+      : undefined;
+  const cached = sum((u) => u.cachedInputTokens);
+  const reasoning = sum((u) => u.reasoningTokens);
+  return {
+    provider: base.provider,
+    model: base.model,
+    inputTokens: all.reduce((total, u) => total + u.inputTokens, 0),
+    outputTokens: all.reduce((total, u) => total + u.outputTokens, 0),
+    ...(cached === undefined ? {} : { cachedInputTokens: cached }),
+    ...(reasoning === undefined ? {} : { reasoningTokens: reasoning }),
+  };
+}
+
+/**
  * `"1,078 in / 2,414 out"`, with `" (912 cached)"` appended when the vendor reported a prefix
  * hit and nothing appended when it did not.
  *

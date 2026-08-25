@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { LlmAnswerUnusableError, type LlmProvider, type LlmUsage, type ReasoningEffort } from "@goofs/llm";
+import type { LlmAnswerUnusableError, LlmProvider, LlmUsage, ReasoningEffort } from "@goofs/llm";
+import { ANSWER_AGAIN, withOneRetry } from "./retry";
 import {
   BUNDLE_CAPABILITIES,
   BUNDLE_CONTROLS,
@@ -186,41 +187,20 @@ export interface GenerateOptions {
  * round and lets the run degrade in the ordinary way rather than by exception.
  */
 /**
- * Appended to the second attempt's prompt, never the first.
+ * `ANSWER_AGAIN`, plus the one thing that is specific to a bundle.
  *
- * The retry used to re-send a byte-identical prompt, which is asking the same question and
- * hoping for a different answer. This says what went wrong, which is the only mitigation the
- * vendor itself offers: DeepSeek documents that JSON mode "may occasionally return empty
- * content", says the team is still working on it, and recommends tightening the prompt and
- * keeping the output bounded rather than anything structural. There is no strict-schema mode to
- * switch on — this vendor supports `json_object` only, so constrained decoding is not available
- * to make the failure impossible.
- *
- * **Appended, so it lands after everything else.** The prompt's leading bytes are what the
- * vendor's prefix cache keys on and ~98% of a round's input is served from it; a correction
- * inserted anywhere earlier would invalidate that and make the retry cost full price on input
- * as well as output.
+ * Length is the failure mode here that it is not for a gate: a round legitimately answers with
+ * five files and has been seen emitting 30,000 tokens, so an answer that would not parse is as
+ * likely to have been cut short as to have been malformed.
  */
-const ANSWER_AGAIN =
-  "\n\nYour previous answer could not be read as JSON. Reply with only the JSON object this" +
-  " schema describes — no prose before or after it, no code fence, and nothing in a reasoning" +
-  " field. Keep every file as short as it can be and still be correct.";
-
-async function withOneRetry(
-  call: (correction: string) => Promise<GeneratedBundle>,
-  onRetry: GenerateOptions["onRetry"]
-): Promise<GeneratedBundle> {
-  try {
-    return await call("");
-  } catch (err) {
-    if (!(err instanceof LlmAnswerUnusableError)) throw err;
-    onRetry?.(err);
-    return await call(ANSWER_AGAIN);
-  }
-}
+const ANSWER_AGAIN_BUNDLE =
+  `${ANSWER_AGAIN} Keep every file as short as it can be and still be correct.`;
 
 export async function generateBundle(options: GenerateOptions): Promise<GeneratedBundle> {
-  return withOneRetry((correction) => generateBundleOnce(options, correction), options.onRetry);
+  return withOneRetry((correction) => generateBundleOnce(options, correction), {
+    correction: ANSWER_AGAIN_BUNDLE,
+    onRetry: options.onRetry,
+  });
 }
 
 async function generateBundleOnce(
@@ -258,7 +238,10 @@ export interface RepairOptions extends GenerateOptions {
  * system half stays byte-identical and cacheable across every round.
  */
 export async function repairBundle(options: RepairOptions): Promise<GeneratedBundle> {
-  return withOneRetry((correction) => repairBundleOnce(options, correction), options.onRetry);
+  return withOneRetry((correction) => repairBundleOnce(options, correction), {
+    correction: ANSWER_AGAIN_BUNDLE,
+    onRetry: options.onRetry,
+  });
 }
 
 async function repairBundleOnce(

@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { LlmProvider, LlmUsage } from "@goofs/llm";
 import type { Scenario } from "@goofs/types";
 import { controlKinds, implementedCapabilities } from "./surface";
+import { withOneRetryMetered, type RetryOptions } from "./retry";
 import { DRAFT_REASONING, MAX_GATE_OUTPUT_TOKENS } from "./triage";
 
 /**
@@ -87,6 +88,8 @@ const scenariosSchema = z.object({
 export interface DraftScenariosOptions {
   provider: LlmProvider;
   description: string;
+  /** See `RetryOptions.onRetry`. The retry's cost is already folded into the returned usage. */
+  onRetry?: RetryOptions["onRetry"];
 }
 
 export interface ScenarioDraft {
@@ -173,11 +176,21 @@ ${description}
 }
 
 export async function draftScenarios(options: DraftScenariosOptions): Promise<ScenarioDraft> {
+  return withOneRetryMetered(
+    (correction) => draftScenariosOnce(options, correction),
+    { onRetry: options.onRetry }
+  );
+}
+
+async function draftScenariosOnce(
+  options: DraftScenariosOptions,
+  correction: string
+): Promise<ScenarioDraft> {
   const result = await options.provider.generateObject({
     system:
       "You describe what a stream segment will do, in short plain sentences a streamer can" +
       " read and correct. You answer with the sentences and nothing else.",
-    prompt: buildScenariosPrompt(options.description),
+    prompt: buildScenariosPrompt(options.description) + correction,
     schema: scenariosSchema,
     maxOutputTokens: MAX_GATE_OUTPUT_TOKENS,
     reasoning: DRAFT_REASONING,

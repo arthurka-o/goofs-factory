@@ -206,3 +206,44 @@ describe("the fixture provider", () => {
     assert.equal(createFixtureProvider().real, false);
   });
 });
+
+/**
+ * The role exists so a caller can ask for the *cheap job* without naming a vendor's model —
+ * nothing above this package may say a model id. What is worth pinning is the fallthrough: an
+ * unset `LLM_MODEL_DRAFT` has to leave every call exactly where it was, or introducing the role
+ * silently repoints a deployment that never opted in.
+ */
+describe("resolving a provider for a role", () => {
+  const saved = { model: process.env.LLM_MODEL, gate: process.env.LLM_MODEL_DRAFT };
+  const restore = () => {
+    for (const [key, value] of [["LLM_MODEL", saved.model], ["LLM_MODEL_DRAFT", saved.gate]] as const) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  };
+
+  test("drafting uses its own model when one is set", () => {
+    process.env.LLM_PROVIDER = "deepseek";
+    process.env.DEEPSEEK_API_KEY = "test-key";
+    process.env.LLM_MODEL = "big-model";
+    process.env.LLM_MODEL_DRAFT = "small-model";
+
+    assert.equal(resolveLlmProvider().model, "big-model");
+    assert.equal(resolveLlmProvider("draft").model, "small-model");
+    restore();
+  });
+
+  test("and the same model as everything else when one is not", () => {
+    process.env.LLM_PROVIDER = "deepseek";
+    process.env.DEEPSEEK_API_KEY = "test-key";
+    process.env.LLM_MODEL = "big-model";
+    delete process.env.LLM_MODEL_DRAFT;
+
+    assert.equal(
+      resolveLlmProvider("draft").model,
+      "big-model",
+      "an unset override must not repoint a deployment that never asked for a second model"
+    );
+    restore();
+  });
+});
