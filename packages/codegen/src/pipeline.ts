@@ -103,9 +103,13 @@ export interface PipelineOptions {
    */
   reasoning?: ReasoningEffort;
   /**
-   * Called when a round's answer was unusable and is being asked for once more. The retry's
-   * cost is already folded into that round's usage; this is for saying so out loud.
+   * Overrides `TESTS_REASONING` for the call that writes the acceptance tests.
+   *
+   * Separate from `reasoning` because they are separate decisions on separate evidence — the
+   * rounds' effort was measured and the tests call's was argued — and because measuring one
+   * requires holding the other still.
    */
+  testsReasoning?: ReasoningEffort;
   onRetry?: (err: LlmAnswerUnusableError) => void;
   /**
    * What the streamer approved at step 5, when the caller has any.
@@ -205,6 +209,7 @@ export async function generateGoof(options: PipelineOptions): Promise<Generation
     example: options.example,
     description: options.description,
     scenarios: options.scenarios,
+    ...(options.testsReasoning === undefined ? {} : { reasoning: options.testsReasoning }),
     onRetry: options.onRetry,
   });
   options.onTests?.(tests);

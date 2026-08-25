@@ -68,19 +68,41 @@ const testsSchema = z.object({
 export const MAX_TESTS_OUTPUT_TOKENS = 16_000;
 
 /**
- * How hard this call thinks. **`high`, unmeasured, and deliberately the expensive choice.**
+ * How hard this call thinks. **`high`, and `low` is a trap** — measured, and the measurement is
+ * the most surprising one in this package.
  *
- * The two gates went cheap on measurement — triage at `none`, drafting at `low` — and a
- * generation round stayed at `high` after measurement said cheaper rounds are worse rounds and
- * a worse round is another whole round. This call is on the round's side of that line rather
- * than the gate's: a gate answers once and is scored on the answer, while a bad test file is
- * scored by *every round after it*. Tests that over-constrain the implementation, or that
- * encode a misreading, cost the whole budget and produce nothing — and unlike a bad round,
- * nothing downstream can repair them, because nothing downstream is allowed to edit them.
+ * On paper `low` wins outright. Four descriptions through `tests-probe` at each setting:
  *
- * Nothing has measured this yet. Measure it the way the others were measured — a real
- * description at each setting, reading the file that comes back — before treating it as
- * settled; `generate-goof --reasoning` moves the rounds, not this.
+ * | effort | output | thinking | wall (worst) | cases | mechanical problems |
+ * |---|---|---|---|---|---|
+ * | `high` | 23,546 | 21,162 (90%) | 152s | 12 | 0 |
+ * | `low` | 13,054 | 9,895 (76%) | 75s | 14 | 0 |
+ *
+ * Cheaper, twice as fast, *more* cases and more assertions, nothing failing a lint ban or
+ * importing a file that does not exist. Every column says take it.
+ *
+ * Then read what it wrote. Generating the bingo description both ways — both converging on
+ * round one — `low` produced a control panel with **26 controls on it**, having fixed
+ * `cell:0`…`cell:24` as twenty-five individual text boxes, where `high` fixed one multiline
+ * "one square per line" field. And `low` **dropped a clause of the description**: `high` wrote
+ * a case for a chat message matching a square, `low` wrote nothing about chat at all, so the
+ * bundle declared no capabilities and the goof ignores it.
+ *
+ * Neither defect is catchable downstream, and that is the point. **This call fixes the
+ * interface every later round is held to**, so the code conformed to those tests perfectly,
+ * every check passed, and what came out was a worse goof rather than a failed run. A gate
+ * answers once and is scored on its answer; a round is scored on whether it converges; this is
+ * scored on a thing nothing measures — whether the goof it implies is one a streamer would
+ * want. That is why it sits on the expensive side of the line with the rounds, and why the
+ * `low` column being better on every number it can produce is not an argument.
+ *
+ * What it costs is the wait: 386s against 180s on that generation, paid by a streamer watching
+ * a screen. If latency ever becomes the binding constraint, the lever is the round count or
+ * streaming progress, not this.
+ *
+ * Re-measure with `tests-probe --reasoning <none|low|high>` and **read the files** — the
+ * mechanical columns scored these two identically. `generate-goof --tests-reasoning` runs the
+ * whole pipeline on one.
  */
 export const TESTS_REASONING: ReasoningEffort = "high";
 

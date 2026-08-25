@@ -1,0 +1,45 @@
+# Measurements
+
+**Raw output from runs against a real vendor, kept because they cost real money.**
+
+Everything in `pnpm test` scripts the model's answer, so nothing there can say whether a prompt
+change helped. These runs can, and each one is a few cents and several minutes that nobody should
+have to spend twice. A conclusion drawn from them lives in the code or in
+[docs/STATUS.md](../docs/STATUS.md); this is the evidence underneath it, unedited.
+
+Read a directory for: what the vendor actually wrote, what it cost, and what it took to get it.
+
+## What is here
+
+| | |
+|---|---|
+| [`2026-08-25-tests-first/`](2026-08-25-tests-first) | The tests-before-code split: what a real generation does with it, where the prompt cache goes, and whether the tests call can think less. |
+
+## Conventions
+
+- **One directory per question**, dated by when it was answered, named for the question.
+- **Logs are verbatim.** Token counts, cache hits and wall times are the whole point; a tidied
+  log is a log you cannot compare against the next one.
+- **`.bundle/` directories are the goof a run produced**, exactly as written to disk. They are not
+  goofs anyone installed — `goofs/` is where a real one lives — and nothing loads them. They are
+  here to be read.
+- **A run that failed is worth more than one that worked**, and stays.
+
+## Reproducing
+
+Every number here came from one of these, all of which spend real money against `.env`:
+
+```
+pnpm --filter @goofs/runtime generate-goof "<description>"      # the whole pipeline
+pnpm --filter @goofs/runtime tests-probe                        # the tests call alone
+pnpm --filter @goofs/runtime scenario-probe                     # drafting alone
+pnpm --filter @goofs/runtime triage-probe                       # triage alone
+```
+
+Each takes `--print-prompt` and prints what it *would* send for free. `generate-goof` takes
+`--reasoning` and `--tests-reasoning`; `tests-probe` takes `--reasoning`. Those dials exist so
+the settings in the code can be re-measured rather than believed — a vendor changes a model
+under a name it does not change.
+
+**Re-measure before trusting anything here.** These are single runs against one vendor on one
+day. They are evidence, not a benchmark.

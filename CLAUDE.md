@@ -102,6 +102,14 @@ Probes, which exist because a degraded provider is hard to distinguish from a wo
 - `pnpm --filter @goofs/runtime scenario-probe` — the same gap one step later: five buildable
   descriptions drafted into scenarios, scored on whether the empty, repeat and restart cases
   appear. Same argument forms.
+- `pnpm --filter @goofs/runtime tests-probe` — and one step later again: four descriptions
+  written into `logic.test.ts` without paying for the rounds behind them. Lint bans, stray
+  imports and assertion counts are swept; whether a case asserts its own name is a person's job.
+  `--reasoning` moves the dial the file's own comment was decided by.
+
+Runs against a real vendor cost money and minutes, so what they produced is kept:
+[`measurements/`](measurements/README.md) holds the logs and bundles verbatim, one directory per
+question answered.
 
 ## Money and safety
 
