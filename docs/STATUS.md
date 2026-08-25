@@ -402,22 +402,43 @@ What it demonstrates, which is the whole reason the change exists:
   but not by a vendor. It is the top item under "Next" for that reason.
 
 What it cost, and the prediction it broke: **the tests call is round-shaped, not gate-shaped.**
-16.8k in / 3.7k out to write the tests against the round's 17.0k in / 3.0k out — the same order
+16.8k in / 3.7k out to write the tests against the round's 17.0k in / 3.0k out, and on the second
+run the tests call spent *more* output than the round it fed (3.6k against 2.3k) — the same order
 of magnitude as the call it precedes, where the flow doc had it as small change beside a round.
-It is not purely additive either: a round no longer writes a test file, and this one's 3.0k
-output is well under the 9.1k of the `!fight` round measured before the split. One description
-each, so how much is offset is unmeasured.
+It is not purely additive either: a round no longer writes a test file, and these rounds' 3.0k
+and 2.3k output are well under the 9.1k of the `!fight` round measured before the split. Two runs
+of one description, so how much is offset is still unmeasured.
 
-**And it falsified the cache argument the reuse was first justified on.** Both calls reported
-**0 cached**, 60 seconds apart, on a byte-identical system prompt. The reason is in the vendor
-SDK: DeepSeek gets no constrained decoding, so the schema is injected as the **first** system
-message, ahead of ours — the leading bytes of a request are its schema, and a prefix cache keys
-on leading bytes. **Every call shape has its own cache**: triage, drafting, tests and bundles
-share nothing with each other, and the 98% figure measured earlier is one round against
-another. Reusing the system prompt is still right — the surface is derived from the packages and
-a second copy is the thing this package exists to not have — but the ~12k of contract is paid
-fresh on every generation. A leaner test-only system prompt is the lever if that ever matters;
-it would also cache against *itself* across generations, which today's does not.
+**The cache story took two runs and went the other way**, which is the useful part of it. Run one
+reported **0 cached on both calls**, 60 seconds apart on a byte-identical system prompt, and that
+looked like proof of a real defect: DeepSeek gets no constrained decoding, so the vendor SDK
+injects the schema as the **first** system message, ahead of ours — a request's leading bytes are
+its own schema, and a prefix cache keying on leading bytes gives **every call shape its own
+entry**. Triage, drafting, tests and bundles share nothing with each other, and the 98% measured
+earlier is one round against another. That mechanism is real, read out of
+`@ai-sdk/deepseek`'s `convertToDeepSeekChatMessages`.
+
+**It costs almost nothing, because each shape warms its own entry.** The zeros were cold start —
+both schemas had changed that morning, `tests` having just left `bundleSchema`. The same
+description run again:
+
+| | run 1, cold | run 2, ~30 min later |
+|---|---|---|
+| tests call | 16,775 in, **0 cached** | 16,775 in, **16,768 cached** (99.96%) |
+| round 1 | 16,986 in, 0 cached | 16,956 in, **8,448 cached** (49.8%) |
+| whole run | 33.8k in / 6.8k out, ~$0.071 | 33.7k in / 5.9k out, ~$0.036 |
+
+So the split costs one more cache entry and one cold miss after idle, not the contract paid
+fresh every generation — and the fix that was on the table (JSON mode with no schema, so the
+constant `"Return JSON."` leads and our prompt shares a prefix across shapes) buys about a cent a
+generation on the only vendor that works. **Not worth taking.** Reusing `buildSystemPrompt` now
+rests where it should have from the start: one derived description of the platform rather than
+two.
+
+**Unexplained, and left that way:** why the round hit 49.8% rather than the tests call's 99.96%
+on the same run. Its system half is byte-identical between the two runs and only its user turn
+changed. Nothing here establishes the cause, and a guess written down as a cause is how the first
+version of this paragraph went wrong.
 
 `TESTS_REASONING` is `high` on the argument that a bad test file is paid for by every round
 after it. Still reasoning rather than measurement.
@@ -567,10 +588,10 @@ Two smaller things that run fell out of, in the same area:
 - **The web path is untried since the split.** The run was `generate-goof`, so tests were
   written from the description alone; nothing has yet written them from *approved sentences*,
   which is the path where each one has to come back as a case name verbatim.
-- **A leaner system prompt for the tests call** is now a real option rather than a
-  micro-optimisation, since it turns out to share no cache with the rounds (below). It would
-  cache against itself across generations and would stop handing a test writer twelve thousand
-  tokens of instructions about writing implementations.
+- **A leaner system prompt for the tests call** is worth about a cent a generation and is
+  therefore *not* worth it for the money (below). The argument that survives is quality: it
+  hands a test writer twelve thousand tokens about how to write implementations, and nobody has
+  asked whether that biases what it writes.
 
 Then, in dependency order:
 

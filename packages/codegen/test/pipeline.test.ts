@@ -369,7 +369,8 @@ describe("the repair loop", () => {
       new Set(scripted.systems).size,
       1,
       "one derived description of the platform, for the tests and the code alike — note this" +
-        " does not buy a shared prefix cache, the vendor putting its schema in front of ours"
+        " buys no shared prefix cache, the vendor putting its schema in front of ours, and" +
+        " measurably does not need to: each shape warms its own"
     );
   });
 
