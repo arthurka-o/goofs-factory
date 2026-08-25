@@ -7,7 +7,7 @@ Last verified: 2026-08-24 on `master`, which is the working branch — all work 
 
 ## Gate
 
-`pnpm typecheck` — 12 tasks, clean. `pnpm test` — **244 passing, 0 failing** (codegen 87,
+`pnpm typecheck` — 12 tasks, clean. `pnpm test` — **245 passing, 0 failing** (codegen 88,
 runtime 73, platform-primitives 39, tts 19, llm 15, web 11). `pnpm test:browser` — 3 passing,
 separate because it needs Playwright's Chromium on the machine, which `pnpm test`'s "runs on a
 fresh checkout" promise cannot cover.
@@ -206,6 +206,22 @@ The fix is in three parts, one per boundary:
 - **The pipeline records the second failure as a billed round** rather than leaving by
   exception, and folds a discarded answer's tokens into the round that had to ask twice — a
   round that quietly paid twice must not report the same number as one that paid once.
+
+The retry also **asks differently**, which it did not at first: it re-sent a byte-identical
+prompt, which is the same question twice. It now appends a correction saying the answer could
+not be read — *appended*, because the prompt's leading bytes are what the prefix cache keys on
+and putting it anywhere earlier would make the retry pay full price on input as well as output.
+That is the whole of the available mitigation: the vendor documents the behaviour as open
+("may occasionally return empty content", "still optimizing"), recommends only prompt-tightening
+and bounded output, and offers **no strict-schema mode** — `json_object` is all it supports, so
+constrained decoding cannot be used to make the failure impossible. Salvaging the answer out of
+`reasoning_content` was considered and rejected: it would have fixed one of the two observed
+failures and not the other, which had a non-empty `content` that simply did not parse.
+
+At the observed rate — 2 in roughly 50 calls, both at a reduced effort, none at the settings now
+in the code for triage or rounds — this costs about **$0.18/month** at two goofs a day. The
+retry is worth having for the failed generation a streamer would otherwise be shown, not for the
+money.
 
 Four tests in `packages/codegen/test/pipeline.test.ts` cover it, including that a 402 is *not*
 retried. **`generate-goof` and the web path both say when a retry happened**, because a run that

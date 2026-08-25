@@ -175,6 +175,52 @@ describe("a round whose answer cannot be read", () => {
     );
   });
 
+  /**
+   * The retry used to re-send a byte-identical prompt, which is the same question asked twice.
+   * The vendor's own guidance offers no structural fix — there is no strict-schema mode on this
+   * model — so saying what went wrong is the whole of the available mitigation.
+   */
+  test("asks differently the second time, and only at the end of the prompt", async () => {
+    const prompts: string[] = [];
+    let call = 0;
+    const provider: LlmProvider = {
+      name: "scripted",
+      real: false,
+      model: "scripted-1",
+      async generateText(_opts: GenerateTextOptions) {
+        throw new Error("the pipeline should never ask for prose");
+      },
+      async generateObject<T>(opts: GenerateObjectOptions<T>): Promise<LlmObjectCompletion<T>> {
+        prompts.push(opts.prompt);
+        if (++call === 1) {
+          throw new LlmAnswerUnusableError("unusable", {
+            usage: { provider: "scripted", model: "scripted-1", inputTokens: 1, outputTokens: 1 },
+          });
+        }
+        return {
+          object: opts.schema.parse(working),
+          usage: { provider: "scripted", model: "scripted-1", inputTokens: 1, outputTokens: 1 },
+        };
+      },
+    };
+
+    await generateGoof({
+      provider,
+      example,
+      description: "A randomly chosen viewer gets the mic.",
+      maxAttempts: 2,
+    });
+
+    assert.equal(prompts.length, 2);
+    assert.notEqual(prompts[0], prompts[1], "asking the same thing again is not a strategy");
+    assert.ok(
+      prompts[1].startsWith(prompts[0]),
+      "the correction is appended — anything earlier would invalidate the prefix cache that" +
+        " serves ~98% of a round's input"
+    );
+    assert.ok(prompts[1].includes("could not be read as JSON"));
+  });
+
   test("bills the discarded answer as part of the round that had to ask twice", async () => {
     const { provider } = throwingProvider([1]);
     const result = await generateGoof({
