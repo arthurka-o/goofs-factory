@@ -1,4 +1,4 @@
-import type { LlmProvider, LlmUsage } from "@goofs/llm";
+import { LlmAnswerUnusableError, type LlmProvider, type LlmUsage, type ReasoningEffort } from "@goofs/llm";
 import type { GoofBundleFiles } from "@goofs/goof-sdk";
 import type { Scenario } from "@goofs/types";
 import { generateBundle, repairBundle, type GeneratedBundle } from "./generate";
@@ -64,6 +64,21 @@ export interface TotalUsage {
   calls: number;
   inputTokens: number;
   outputTokens: number;
+  /**
+   * The cached subset of `inputTokens`, summed over the rounds that reported one — see
+   * `LlmUsage.cachedInputTokens`. Undefined when no round reported, which is how a vendor
+   * that does not say stays distinguishable from a run that cached nothing.
+   *
+   * Worth watching per run rather than per call: round 1 writes the prefix and rounds 2+ read
+   * it, so a single number here answers whether repair rounds cost what they appear to.
+   */
+  cachedInputTokens?: number;
+  /**
+   * The thinking subset of `outputTokens`, summed the same way. Worth having on the total
+   * rather than only per round, because reasoning is the largest single line in a generation's
+   * bill and the round breakdown does not add itself up.
+   */
+  reasoningTokens?: number;
   provider: string;
   model: string;
 }
@@ -72,6 +87,17 @@ export interface PipelineOptions {
   provider: LlmProvider;
   example: WorkedExample;
   description: string;
+  /**
+   * Overrides `BUNDLE_REASONING` for every round of this run. Exists so that the effort behind
+   * the most expensive call in the system can be measured rather than assumed — see the table
+   * on `BUNDLE_REASONING`.
+   */
+  reasoning?: ReasoningEffort;
+  /**
+   * Called when a round's answer was unusable and is being asked for once more. The retry's
+   * cost is already folded into that round's usage; this is for saying so out loud.
+   */
+  onRetry?: (err: LlmAnswerUnusableError) => void;
   /**
    * What the streamer approved at step 5, when the caller has any.
    *
@@ -112,7 +138,25 @@ export interface PipelineOptions {
   runTests?: (files: GoofBundleFiles) => Promise<ValidationProblem[]>;
 }
 
-export const DEFAULT_MAX_ATTEMPTS = 4;
+/**
+ * Total model calls a generation may make: one to write the bundle, the rest to repair it.
+ *
+ * **Three, lowered from four**, and the number is a bet against the data rather than from it.
+ * A non-converging run is the most expensive thing this system does — every round is a fresh
+ * ~17k-in/9k-out call whose output is never cached, and a run that gives up has bought
+ * nothing with any of it.
+ *
+ * But cutting it further is a false economy, and nearly was here. Of the four real runs on
+ * record, three converged by round two and Burning Chatter converged on round *three* — so a
+ * limit of two would have failed a generation that worked, charged for two rounds, produced
+ * no goof, and sent the streamer back to type it again. The cheapest possible outcome is a
+ * run that converges; the second cheapest is one that gives up early; the most expensive by
+ * far is one that gives up just before it would have succeeded.
+ *
+ * Revisit when `goof_generation_attempts` has enough rows to say where convergence actually
+ * falls off. Four runs is not a distribution.
+ */
+export const DEFAULT_MAX_ATTEMPTS = 3;
 
 export async function generateGoof(options: PipelineOptions): Promise<GenerationResult> {
   const maxAttempts = options.maxAttempts ?? DEFAULT_MAX_ATTEMPTS;
@@ -122,10 +166,74 @@ export async function generateGoof(options: PipelineOptions): Promise<Generation
 
   for (let round = 1; round <= maxAttempts; round++) {
     options.onPhase?.(latest === undefined ? "writing" : "fixing", round);
-    latest =
-      latest === undefined
-        ? await generateBundle(options)
-        : await repairBundle({ ...options, files: latest.files, problems });
+
+    /**
+     * What a discarded first answer cost, when a round had to ask twice.
+     *
+     * Collected rather than dropped, and folded into the round's own usage below: the retry
+     * lives inside `generateBundle` precisely so a vendor hiccup does not consume a round, but
+     * it is still a billed call, and a round that quietly paid twice must not report the same
+     * number as one that paid once. This is the same money the throw path was losing.
+     */
+    const discarded: LlmUsage[] = [];
+    const withRetry = { ...options, onRetry: (err: LlmAnswerUnusableError) => {
+      if (err.usage) discarded.push(err.usage);
+      options.onRetry?.(err);
+    } };
+
+    let written: GeneratedBundle;
+    try {
+      written =
+        latest === undefined
+          ? await generateBundle(withRetry)
+          : await repairBundle({ ...withRetry, files: latest.files, problems });
+    } catch (err) {
+      /**
+       * A round that was billed and produced nothing usable.
+       *
+       * This used to leave the loop by exception, which made it the one kind of failed round
+       * that left no trace: `onAttempt` is where both the attempt row and the usage row are
+       * written, so a throw took the spend with it. Recorded as a round instead — because that
+       * is what it is. The model answered, the answer could not be parsed, and asking again is
+       * exactly what the next round already does for a bundle that failed to typecheck.
+       *
+       * Only `LlmAnswerUnusableError` is absorbed. Everything else — no credentials, an
+       * exhausted balance, a dead network — is not a bad round and must not be retried as one:
+       * those cost nothing, they will fail identically next time, and burning the remaining
+       * rounds against them turns one clear error into a slow one.
+       */
+      if (!(err instanceof LlmAnswerUnusableError)) throw err;
+
+      const unusable: ValidationProblem = { file: "", line: 0, message: unusableMessage(err) };
+      const failed: GenerationAttempt = {
+        round,
+        files: latest?.files ?? {},
+        // The row describes *this* round: it failed to answer, and that is the whole of it.
+        problems: [unusable],
+        // A vendor that reported nothing leaves zeroes, which is honest: the alternative is
+        // inventing a number for a row whose whole purpose is to say what was spent.
+        usage: plus(
+          err.usage ?? {
+            provider: options.provider.name,
+            model: options.provider.model,
+            inputTokens: 0,
+            outputTokens: 0,
+          },
+          discarded
+        ),
+      };
+      attempts.push(failed);
+      options.onAttempt?.(failed);
+      /**
+       * Appended to what the next round already had to fix, not substituted for it. A repair
+       * round that fails to answer has not made the previous round's type errors go away, and
+       * replacing them here would send the round after it to fix a bundle it can no longer see
+       * anything wrong with.
+       */
+      problems = [...problems, unusable];
+      continue;
+    }
+    latest = written;
 
     options.onPhase?.("checking", round);
     problems = validateBundle(latest.files, { scenarios: options.scenarios }).problems;
@@ -142,7 +250,7 @@ export async function generateGoof(options: PipelineOptions): Promise<Generation
       round,
       files: latest.files,
       problems,
-      usage: latest.usage,
+      usage: plus(latest.usage, discarded),
     };
     attempts.push(attempt);
     options.onAttempt?.(attempt);
@@ -150,10 +258,25 @@ export async function generateGoof(options: PipelineOptions): Promise<Generation
     if (problems.length === 0) break;
   }
 
-  // `latest` is assigned on the first iteration and `maxAttempts` below 1 is a caller error,
-  // not a state this should invent an empty bundle for.
+  /**
+   * `latest` is undefined when `maxAttempts` is below 1 — a caller error — and also when every
+   * round threw before writing anything, which is a real run with real rows behind it. The
+   * second case reports as a failed generation rather than an exception, so the attempts it
+   * already recorded are what the caller sees.
+   */
   if (latest === undefined) {
-    throw new Error(`maxAttempts must be at least 1, got ${maxAttempts}`);
+    if (attempts.length === 0) {
+      throw new Error(`maxAttempts must be at least 1, got ${maxAttempts}`);
+    }
+    return {
+      ok: false,
+      name: "",
+      summary: "",
+      files: {},
+      problems,
+      attempts,
+      usage: totalUsage(attempts, options.provider),
+    };
   }
 
   return {
@@ -167,11 +290,64 @@ export async function generateGoof(options: PipelineOptions): Promise<Generation
   };
 }
 
+/**
+ * Phrased for the repair prompt that will read it, not for a log. The next round is being told
+ * what went wrong with the last one, and "the model's answer was not valid JSON" is something
+ * it can act on; a stack trace is not.
+ */
+/**
+ * Adds the cost of any answer that was thrown away to the cost of the one that was kept.
+ *
+ * The subset fields stay subsets: a cached or thinking count is only meaningful against the
+ * input or output it is part of, so both halves are summed together or the row stops adding up.
+ * Absent stays absent — if no call in the round reported one, the round did not learn it.
+ */
+function plus(base: LlmUsage, extra: LlmUsage[]): LlmUsage {
+  if (extra.length === 0) return base;
+  const all = [base, ...extra];
+  const sum = (pick: (u: LlmUsage) => number | undefined): number | undefined =>
+    all.some((u) => pick(u) !== undefined)
+      ? all.reduce((total, u) => total + (pick(u) ?? 0), 0)
+      : undefined;
+  const cached = sum((u) => u.cachedInputTokens);
+  const reasoning = sum((u) => u.reasoningTokens);
+  return {
+    provider: base.provider,
+    model: base.model,
+    inputTokens: all.reduce((total, u) => total + u.inputTokens, 0),
+    outputTokens: all.reduce((total, u) => total + u.outputTokens, 0),
+    ...(cached === undefined ? {} : { cachedInputTokens: cached }),
+    ...(reasoning === undefined ? {} : { reasoningTokens: reasoning }),
+  };
+}
+
+function unusableMessage(err: LlmAnswerUnusableError): string {
+  const partial = err.text?.trim();
+  return partial === undefined || partial.length === 0
+    ? "The previous round's answer could not be read as a bundle. Answer with the complete JSON object the schema describes."
+    : `The previous round's answer could not be read as a bundle — it ended after ${partial.length} characters, so it was probably cut short or malformed. Answer with the complete JSON object the schema describes, and keep the files compact.`;
+}
+
 function totalUsage(attempts: GenerationAttempt[], provider: LlmProvider): TotalUsage {
+  const reported = attempts.filter((a) => a.usage.cachedInputTokens !== undefined);
+  const thought = attempts.filter((a) => a.usage.reasoningTokens !== undefined);
   return {
     calls: attempts.length,
     inputTokens: attempts.reduce((sum, a) => sum + a.usage.inputTokens, 0),
     outputTokens: attempts.reduce((sum, a) => sum + a.usage.outputTokens, 0),
+    ...(reported.length === 0
+      ? {}
+      : {
+          cachedInputTokens: reported.reduce(
+            (sum, a) => sum + (a.usage.cachedInputTokens ?? 0),
+            0
+          ),
+        }),
+    ...(thought.length === 0
+      ? {}
+      : {
+          reasoningTokens: thought.reduce((sum, a) => sum + (a.usage.reasoningTokens ?? 0), 0),
+        }),
     provider: attempts[0]?.usage.provider ?? provider.name,
     model: attempts[0]?.usage.model ?? provider.model,
   };

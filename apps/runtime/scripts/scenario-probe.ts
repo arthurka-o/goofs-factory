@@ -28,7 +28,7 @@
 // Imported for its side effect: it is what anchors `.env` to the repo root.
 import "../src/env";
 import { buildScenariosPrompt, draftScenarios } from "@goofs/codegen";
-import { readLlmProviderName, resolveLlmProvider } from "@goofs/llm";
+import { formatUsage, readLlmProviderName, resolveLlmProvider } from "@goofs/llm";
 
 /**
  * Descriptions known to be buildable, so nothing here is measuring triage by accident. Two of
@@ -56,7 +56,14 @@ const BATTERY: string[] = [
 const CASES: { name: string; pattern: RegExp }[] = [
   { name: "empty", pattern: /\b(no one|nobody|empty|before anyone|not yet|none)\b/i },
   { name: "repeat", pattern: /\b(twice|again|already|repeat|more than once|duplicate)\b/i },
-  { name: "restart", pattern: /\b(restart|reboot|comes back|next stream|still there|survives)\b/i },
+  {
+    name: "restart",
+    // Inflected, because `\brestart\b` does not match "restarts" — which is how a drafted
+    // sentence actually phrases it, and cost three of five drafts a false miss on the first
+    // real run. Word forms of what is already listed; adding the phrasings that run happened
+    // to use would be tuning the aid to its own sample.
+    pattern: /\b(restarts?|reboots?|comes? back|next stream|still there|survives?)\b/i,
+  },
 ];
 
 const args = process.argv.slice(2).filter((arg) => arg !== "--");
@@ -86,15 +93,25 @@ console.log(
     ` ${provider.name}/${provider.model} — this is real money.\n`
 );
 
-let inputTokens = 0;
-let outputTokens = 0;
+const totals = {
+  inputTokens: 0,
+  outputTokens: 0,
+  cachedInputTokens: undefined as number | undefined,
+  reasoningTokens: undefined as number | undefined,
+};
 let uncovered = 0;
 
 for (const description of descriptions) {
   const started = Date.now();
   const draft = await draftScenarios({ provider, description });
-  inputTokens += draft.usage.inputTokens;
-  outputTokens += draft.usage.outputTokens;
+  totals.inputTokens += draft.usage.inputTokens;
+  totals.outputTokens += draft.usage.outputTokens;
+  if (draft.usage.cachedInputTokens !== undefined) {
+    totals.cachedInputTokens = (totals.cachedInputTokens ?? 0) + draft.usage.cachedInputTokens;
+  }
+  if (draft.usage.reasoningTokens !== undefined) {
+    totals.reasoningTokens = (totals.reasoningTokens ?? 0) + draft.usage.reasoningTokens;
+  }
 
   const all = draft.scenarios.map((scenario) => scenario.text).join("\n");
   const missing = CASES.filter((probe) => !probe.pattern.test(all)).map((probe) => probe.name);
@@ -103,7 +120,7 @@ for (const description of descriptions) {
   console.log(`${JSON.stringify(description.slice(0, 78))}`);
   console.log(
     `  ${draft.scenarios.length} sentences, ${Date.now() - started}ms,` +
-      ` ${draft.usage.inputTokens} in / ${draft.usage.outputTokens} out`
+      ` ${formatUsage(draft.usage)}`
   );
   for (const scenario of draft.scenarios) {
     console.log(`  - ${scenario.text}${scenario.outward ? "   [posts in chat]" : ""}`);
@@ -117,7 +134,7 @@ for (const description of descriptions) {
 }
 
 console.log(
-  `${inputTokens.toLocaleString()} in / ${outputTokens.toLocaleString()} out,` +
+  `${formatUsage(totals)},` +
     ` ${uncovered} case${uncovered === 1 ? "" : "s"} with no keyword across` +
     ` ${descriptions.length} draft${descriptions.length === 1 ? "" : "s"}`
 );

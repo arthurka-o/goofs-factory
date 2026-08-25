@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { LlmProvider, LlmUsage } from "@goofs/llm";
 import type { Scenario } from "@goofs/types";
 import { controlKinds, implementedCapabilities } from "./surface";
+import { DRAFT_REASONING, MAX_GATE_OUTPUT_TOKENS } from "./triage";
 
 /**
  * Step 4 of the creation flow: what the goof will do, as sentences, before any code exists.
@@ -178,6 +179,8 @@ export async function draftScenarios(options: DraftScenariosOptions): Promise<Sc
       " read and correct. You answer with the sentences and nothing else.",
     prompt: buildScenariosPrompt(options.description),
     schema: scenariosSchema,
+    maxOutputTokens: MAX_GATE_OUTPUT_TOKENS,
+    reasoning: DRAFT_REASONING,
   });
 
   return { scenarios: normalize(result.object.scenarios), usage: result.usage };

@@ -73,6 +73,9 @@ function writeUsageRow(db: Db, who: UsageRowAttribution, usage: MeteredUsage): v
       characters: usage.characters ?? 0,
       inputTokens: usage.inputTokens ?? 0,
       outputTokens: usage.outputTokens ?? 0,
+      // `?? null` rather than `?? 0`: the column keeps "the vendor said nothing" apart from
+      // "nothing was cached", and collapsing them here would invent the discount downstream.
+      cachedInputTokens: usage.cachedInputTokens ?? null,
     })
     .run();
 }

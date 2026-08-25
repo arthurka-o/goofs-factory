@@ -13,6 +13,7 @@ import {
   goofUsageEvents,
   type Db,
 } from "@goofs/db";
+import { DEFAULT_MAX_ATTEMPTS } from "@goofs/codegen";
 import { BUNDLE_TEST, type GoofBundleFiles } from "@goofs/goof-sdk";
 import type {
   GenerateObjectOptions,
@@ -311,7 +312,11 @@ describe("a generation that never converges", () => {
       .where(eq(goofGenerationAttempts.runId, job.id))
       .all();
 
-    assert.equal(rounds.length, 4, "one row per round of the capped repair loop");
+    assert.equal(
+      rounds.length,
+      DEFAULT_MAX_ATTEMPTS,
+      "one row per round of the capped repair loop"
+    );
     assert.equal(
       rounds[0].description,
       "a goof that cannot be written",
@@ -339,8 +344,8 @@ describe("a generation that never converges", () => {
 
     assert.equal(
       rows.length,
-      5,
-      "four rounds, plus the pass over the sentence the streamer changed — a gate that" +
+      DEFAULT_MAX_ATTEMPTS + 1,
+      "every round, plus the pass over the sentence the streamer changed — a gate that" +
         " spends unrecorded money is the same bug as a round that does"
     );
     assert.ok(rows.every((row) => row.goofInstanceId === null));

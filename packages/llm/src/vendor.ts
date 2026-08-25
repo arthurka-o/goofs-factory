@@ -1,8 +1,10 @@
 import {
   generateText as aiGenerateText,
   generateObject as aiGenerateObject,
+  NoObjectGeneratedError,
   type LanguageModel,
 } from "ai";
+
 import { createAnthropic } from "@ai-sdk/anthropic";
 import { createDeepSeek } from "@ai-sdk/deepseek";
 import { createOpenAI } from "@ai-sdk/openai";
@@ -14,6 +16,8 @@ import {
   type LlmObjectCompletion,
   type LlmProvider,
   type LlmUsage,
+  type ReasoningEffort,
+  LlmAnswerUnusableError,
 } from "./types";
 
 /**
@@ -33,12 +37,32 @@ import {
 
 type VendorName = "anthropic" | "openai" | "deepseek";
 
+/**
+ * The shape `ai` forwards to a vendor untouched: one bag of settings per provider id.
+ *
+ * Declared structurally here rather than imported from `@ai-sdk/provider-utils`, which is in
+ * the tree only transitively — taking a direct dependency on a sub-package for one type alias
+ * buys a version to keep in step and nothing else.
+ */
+type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
+type ProviderOptions = Record<string, Record<string, JsonValue>>;
+
 interface VendorSpec {
   /** Where this vendor's key is read from. Also what the fallback warning names. */
   apiKeyEnv: string;
   /** Used when `LLM_MODEL` is unset. See the note on `LLM_MODEL` being vendor-blind. */
   defaultModel: string;
   createModel: (apiKey: string, modelId: string) => LanguageModel;
+  /**
+   * Translates `ReasoningEffort` into this vendor's own spelling of it, as the
+   * `providerOptions` entry the `ai` package forwards untouched.
+   *
+   * Returning `undefined` means "this vendor has no such control" and is a legitimate answer,
+   * not a gap to fill later: a caller asking for `"none"` on a model that cannot stop thinking
+   * gets a model that thinks, and the usage row will say so. Better that than pretending the
+   * request was honoured — which is the failure mode the whole `real` flag exists to avoid.
+   */
+  reasoningOptions?: (effort: ReasoningEffort) => ProviderOptions | undefined;
 }
 
 const VENDORS: Record<VendorName, VendorSpec> = {
@@ -71,6 +95,19 @@ const VENDORS: Record<VendorName, VendorSpec> = {
     apiKeyEnv: "DEEPSEEK_API_KEY",
     defaultModel: "deepseek-chat",
     createModel: (apiKey, modelId) => createDeepSeek({ apiKey })(modelId),
+    /**
+     * V4 thinks by default at `high` effort and bills the chain of thought inside
+     * `completion_tokens` — as output, the priciest and only uncached side of a call.
+     *
+     * `disabled` rather than an effort of none, because they are different parameters here:
+     * the effort scale has no zero, and turning thinking off is its own switch.
+     */
+    reasoningOptions: (effort): ProviderOptions => ({
+      deepseek:
+        effort === "none"
+          ? { thinking: { type: "disabled" } }
+          : { thinking: { type: "enabled" }, reasoningEffort: effort },
+    }),
   },
 };
 
@@ -114,6 +151,7 @@ function createVendorProvider(vendor: VendorName): LlmProvider {
         system: opts.system,
         prompt: opts.prompt,
         maxOutputTokens: opts.maxOutputTokens ?? 4096,
+        ...reasoningFor(spec, opts.reasoning),
       });
       return { text: result.text, usage: usageOf(vendor, modelId, result) };
     },
@@ -129,13 +167,43 @@ function createVendorProvider(vendor: VendorName): LlmProvider {
     async generateObject<T>(
       opts: GenerateObjectOptions<T>
     ): Promise<LlmObjectCompletion<T>> {
-      const result = await aiGenerateObject({
-        model,
-        system: opts.system,
-        prompt: opts.prompt,
-        schema: opts.schema,
-      });
-      return { object: result.object as T, usage: usageOf(vendor, modelId, result) };
+      try {
+        const result = await aiGenerateObject({
+          model,
+          system: opts.system,
+          prompt: opts.prompt,
+          schema: opts.schema,
+          ...reasoningFor(spec, opts.reasoning),
+          // No `?? 4096` fallback, unlike `generateText`. That default is right for a goof
+          // asking for a line of speech and catastrophic for a bundle, which legitimately runs
+          // to five figures — every caller of this method decides its own ceiling or gets the
+          // vendor's, and none of them should silently get a text-shaped one.
+          maxOutputTokens: opts.maxOutputTokens,
+        });
+        return { object: result.object as T, usage: usageOf(vendor, modelId, result) };
+      } catch (err) {
+        /**
+         * A completed call whose answer did not parse. Translated rather than propagated: this
+         * is the only file allowed to know a vendor SDK's error classes, and the usage riding on
+         * this one is the difference between recorded spend and money that vanishes.
+         *
+         * Everything else — auth, balance, transport — is rethrown untouched. Those produced no
+         * tokens, and dressing them up as a billed failure would put rows in the ledger for
+         * calls that never ran.
+         */
+        if (!NoObjectGeneratedError.isInstance(err)) throw err;
+        throw new LlmAnswerUnusableError(
+          `${vendor}/${modelId} answered outside the requested schema`,
+          {
+            cause: err,
+            text: err.text,
+            usage:
+              err.usage === undefined || err.response === undefined
+                ? undefined
+                : usageOf(vendor, modelId, { usage: err.usage, response: err.response }),
+          }
+        );
+      }
     },
   };
 }
@@ -145,18 +213,42 @@ function createVendorProvider(vendor: VendorName): LlmProvider {
  * still a call that happened, and a row of zeroes is visibly wrong in a way a missing row is
  * not — which is the failure worth being able to see.
  */
+/**
+ * Spread into a call rather than assigned, so a caller that asked for nothing and a vendor that
+ * offers nothing both leave `providerOptions` entirely absent.
+ */
+function reasoningFor(
+  spec: VendorSpec,
+  effort: ReasoningEffort | undefined
+): { providerOptions?: ProviderOptions } {
+  if (effort === undefined || spec.reasoningOptions === undefined) return {};
+  const options = spec.reasoningOptions(effort);
+  return options === undefined ? {} : { providerOptions: options };
+}
+
 function usageOf(
   provider: string,
   requestedModel: string,
   result: {
-    usage: { inputTokens?: number; outputTokens?: number };
+    usage: {
+      inputTokens?: number;
+      outputTokens?: number;
+      inputTokenDetails?: { cacheReadTokens?: number };
+      outputTokenDetails?: { reasoningTokens?: number };
+    };
     response: { modelId: string };
   }
 ): LlmUsage {
+  // `cacheReadTokens` is part of `inputTokens`, not extra to it, so it is carried across
+  // as-is and never added in. Left undefined when the vendor said nothing — see `LlmUsage`.
+  const cached = result.usage.inputTokenDetails?.cacheReadTokens;
+  const reasoning = result.usage.outputTokenDetails?.reasoningTokens;
   return {
     provider,
     model: result.response.modelId || requestedModel,
     inputTokens: result.usage.inputTokens ?? 0,
     outputTokens: result.usage.outputTokens ?? 0,
+    ...(cached === undefined ? {} : { cachedInputTokens: cached }),
+    ...(reasoning === undefined ? {} : { reasoningTokens: reasoning }),
   };
 }

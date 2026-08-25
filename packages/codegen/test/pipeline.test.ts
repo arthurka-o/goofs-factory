@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import type {
-  GenerateObjectOptions,
-  GenerateTextOptions,
-  LlmObjectCompletion,
-  LlmProvider,
+import {
+  LlmAnswerUnusableError,
+  type GenerateObjectOptions,
+  type GenerateTextOptions,
+  type LlmObjectCompletion,
+  type LlmProvider,
 } from "@goofs/llm";
 import { BUNDLE_TEST, type GoofBundleFiles } from "@goofs/goof-sdk";
 import { generateGoof } from "../src/pipeline";
@@ -103,6 +104,138 @@ const run = (
     maxAttempts,
     runTests,
   });
+
+/**
+ * A provider that throws before answering, on the calls named in `failOn` (1-based, counting
+ * every call it receives). Everything else answers `working`.
+ *
+ * `LlmAnswerUnusableError` and not a plain `Error`, because the difference is the whole point:
+ * one is a billed call whose answer could not be read, the other is a call that never ran.
+ */
+function throwingProvider(
+  failOn: number[],
+  error: (call: number) => Error = (call) =>
+    new LlmAnswerUnusableError(`unusable answer on call ${call}`, {
+      usage: {
+        provider: "scripted",
+        model: "scripted-1",
+        inputTokens: 10,
+        outputTokens: 20,
+        cachedInputTokens: 5,
+      },
+      text: "{ partial",
+    })
+): { provider: LlmProvider; calls: () => number } {
+  let call = 0;
+  const provider: LlmProvider = {
+    name: "scripted",
+    real: false,
+    model: "scripted-1",
+    async generateText(_opts: GenerateTextOptions) {
+      throw new Error("the pipeline should never ask for prose");
+    },
+    async generateObject<T>(opts: GenerateObjectOptions<T>): Promise<LlmObjectCompletion<T>> {
+      call++;
+      if (failOn.includes(call)) throw error(call);
+      return {
+        object: opts.schema.parse(working),
+        usage: { provider: "scripted", model: "scripted-1", inputTokens: 100, outputTokens: 200 },
+      };
+    },
+  };
+  return { provider, calls: () => call };
+}
+
+/**
+ * The failure mode this covers is a vendor that completes a call, bills for it, and returns
+ * something unparseable. It cost a real generation a whole round before any of this existed:
+ * the throw escaped the loop, so the round was never recorded and its tokens were never billed
+ * to anyone — the one kind of failed round that left no evidence it had happened.
+ */
+describe("a round whose answer cannot be read", () => {
+  test("is asked once more, without spending a round on it", async () => {
+    const { provider, calls } = throwingProvider([1]);
+    let retries = 0;
+
+    const result = await generateGoof({
+      provider,
+      example,
+      description: "A randomly chosen viewer gets the mic.",
+      maxAttempts: 3,
+      onRetry: () => retries++,
+    });
+
+    assert.equal(result.ok, true, "the retry's answer is the round's answer");
+    assert.equal(calls(), 2, "two calls were made");
+    assert.equal(retries, 1);
+    assert.equal(
+      result.attempts.length,
+      1,
+      "and it is still one round — a hiccup must not eat the repair budget"
+    );
+  });
+
+  test("bills the discarded answer as part of the round that had to ask twice", async () => {
+    const { provider } = throwingProvider([1]);
+    const result = await generateGoof({
+      provider,
+      example,
+      description: "A randomly chosen viewer gets the mic.",
+      maxAttempts: 3,
+    });
+
+    assert.equal(
+      result.usage.inputTokens,
+      110,
+      "the answer that was thrown away was still paid for"
+    );
+    assert.equal(result.usage.outputTokens, 220);
+    assert.equal(
+      result.usage.cachedInputTokens,
+      5,
+      "a subset field survives the addition rather than being dropped"
+    );
+  });
+
+  test("twice over becomes a recorded failed round, not an exception", async () => {
+    const { provider, calls } = throwingProvider([1, 2, 3, 4, 5, 6]);
+    const result = await generateGoof({
+      provider,
+      example,
+      description: "A randomly chosen viewer gets the mic.",
+      maxAttempts: 2,
+    });
+
+    assert.equal(result.ok, false);
+    assert.equal(calls(), 4, "two rounds, each asking twice");
+    assert.equal(result.attempts.length, 2, "both rounds are on the record");
+    assert.equal(
+      result.usage.inputTokens,
+      40,
+      "every billed call is accounted for, including the ones that produced nothing"
+    );
+    assert.ok(
+      result.problems.some((problem) => problem.message.includes("could not be read")),
+      "and the run says why it failed in terms the next round could act on"
+    );
+  });
+
+  test("a failure that is not an unusable answer is never retried", async () => {
+    const { provider, calls } = throwingProvider([1], () => new Error("402 Insufficient Balance"));
+
+    await assert.rejects(
+      generateGoof({
+        provider,
+        example,
+        description: "A randomly chosen viewer gets the mic.",
+        maxAttempts: 3,
+      }),
+      /Insufficient Balance/,
+      "an exhausted balance is not a bad answer — it will fail identically next time"
+    );
+    assert.equal(calls(), 1, "and burning the remaining rounds against it helps nobody");
+  });
+});
 
 describe("the repair loop", () => {
   test("a bundle that validates first time costs one call", async () => {

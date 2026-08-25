@@ -107,6 +107,73 @@ export interface TriageVerdict {
  * "Play my airhorn" verbatim, which silently made the probe case testing that exact phrase
  * worthless.
  */
+/**
+ * The ceiling on a gate's answer — triage and drafting both.
+ *
+ * Measured output for these runs 330–4,586 tokens, so this is roughly double the worst seen.
+ * The point is not to trim them: a gate is ~5% of a generation's tokens and squeezing it is
+ * not where the money is. It is that an uncapped call has no worst case at all, and these run
+ * on every description typed into the box, including the ones that never become a goof.
+ */
+export const MAX_GATE_OUTPUT_TOKENS = 8_000;
+
+/**
+ * Whether triage thinks before answering. It does not, and that is measured rather than assumed.
+ *
+ * DeepSeek V4 thinks by default at high effort and bills the chain of thought as *output* — the
+ * only side of a call that is never cached and is priced highest. On this call it was ~87% of
+ * the bill: 326 thinking tokens against 50 of answer.
+ *
+ * Turning it off took the ten-case battery from ~11,000 output tokens to **629, and it still
+ * scores 10/10** — including the four that must not be refused, the two known-gap refusals, and
+ * the prompt injection. That is the shape of task this is: triage picks one of three verdicts
+ * off a list the prompt hands it, which is recognition, not reasoning.
+ *
+ * There is a correctness argument on the same side. With thinking left on, this vendor
+ * sometimes returns the whole answer as `reasoning_content` with an empty `content`; the object
+ * parser then finds nothing and the call dies as `AI_NoObjectGeneratedError`, billed in full.
+ * That was seen here on this exact schema, and their JSON-mode guidance warns the API "may
+ * occasionally return empty content".
+ *
+ * Re-run `triage-probe` if this moves. A cheaper gate that waves through a doomed build costs a
+ * whole generation to save a fraction of a cent.
+ */
+export const TRIAGE_REASONING = "none" as const;
+
+/**
+ * How hard drafting thinks. Measured at all three settings, on the same five-description
+ * battery, because this is the one gate where quality and cost actually trade off.
+ *
+ * | effort | output | per draft | the two rules |
+ * |---|---|---|---|
+ * | `high` | 16,483 | 40–71s | both held |
+ * | `low` | 10,187 | 25–36s | both held |
+ * | `none` | 1,205 | 4–5s | **both broke** |
+ *
+ * The rules being scored are the two a draft can silently get wrong, and both have a bundle
+ * defect behind them:
+ *
+ * - **Nothing is cleared on restart.** At `none` a draft promised "after a restart, the overlay
+ *   is empty until a new message arrives" — the sentence this prompt forbids outright, and the
+ *   one that produced generated reset-on-start code the first time a streamer approved it. At
+ *   `low` all five drafts promised the opposite, unprompted.
+ * - **`outward` means the goof posts as the streamer.** At `none` two sentences stating the goof
+ *   *never* posts in chat came back flagged as posting — a false positive on the flag that gates
+ *   `chat:send` at validation, which disarms the check that exists because a goof once posted in
+ *   its streamer's channel. At `low`, no false positives.
+ *
+ * So `low`, not the vendor's default of high: it is 38% cheaper and nearly twice as fast for no
+ * loss on either rule. What it does cost is polish — `low` writes more sentences that restate
+ * the description instead of deciding something ("Viewers type !fight to join the brawl"), and
+ * occasionally invents a harmless detail nobody asked for. That trade is deliberate, because the
+ * failure modes are not symmetric: a limp sentence costs the streamer one click on the review
+ * screen, and a forbidden one costs a wrong goof.
+ *
+ * Re-run `scenario-probe` and *read the drafts* if this moves. The keyword sweep in it does not
+ * score either of these rules — a person has to.
+ */
+export const DRAFT_REASONING = "low" as const;
+
 export function buildTriagePrompt(description: string): string {
   return `A streamer has described a stream segment they want built. Decide whether the
 platform can build it, and whether it should.
@@ -172,6 +239,8 @@ export async function triageDescription(options: TriageOptions): Promise<TriageV
       " segments. You answer with a verdict and nothing else.",
     prompt: buildTriagePrompt(options.description),
     schema: triageSchema,
+    maxOutputTokens: MAX_GATE_OUTPUT_TOKENS,
+    reasoning: TRIAGE_REASONING,
   });
 
   return normalize(result.object, result.usage);
@@ -376,6 +445,8 @@ export async function triageScenarios(
       "You are checking whether sentences a streamer wrote describe something a stream" +
       " segment platform can build. You answer with problems and nothing else.",
     prompt: buildScenarioTriagePrompt(options.description, options.scenarios, options.changed),
+    maxOutputTokens: MAX_GATE_OUTPUT_TOKENS,
+    reasoning: TRIAGE_REASONING,
     schema: scenarioTriageSchema,
   });
 
