@@ -368,7 +368,8 @@ describe("the repair loop", () => {
     assert.equal(
       new Set(scripted.systems).size,
       1,
-      "the tests call shares the rounds' prefix, so it is the cheapest call in the run"
+      "one derived description of the platform, for the tests and the code alike — note this" +
+        " does not buy a shared prefix cache, the vendor putting its schema in front of ours"
     );
   });
 
@@ -424,6 +425,54 @@ describe("a bundle's own tests are part of converging", () => {
       "the file the earlier call wrote is the file the runner is handed"
     );
     assert.equal(result.tests.tests, WRITTEN_TESTS, "and the run says what it was held to");
+  });
+
+  /**
+   * The rule the whole tests-first change rests on, and the reason it is structural rather than
+   * an instruction in the prompt: a model told "your test failed" is under exactly the pressure
+   * that makes weakening the test the easy answer.
+   *
+   * Scripted as a round that tries — its answer carries a `tests` field with a case that
+   * asserts nothing. The schema has no such field, so it is dropped on the way in and the file
+   * the earlier call wrote is what ends up in the bundle.
+   */
+  test("a repair round cannot answer with a different test file", async () => {
+    const weakened = {
+      ...working,
+      tests: "const tests = [{ name: 'anything', async run() {} }];\nexport default tests;",
+    };
+    const scripted = scriptedProvider([weakened, weakened]);
+    let call = 0;
+    const result = await run(scripted, 4, async () => (++call === 1 ? failure : []));
+
+    assert.equal(result.attempts.length, 2, "the first round failed its tests and was repaired");
+    assert.equal(
+      result.files[BUNDLE_TEST],
+      WRITTEN_TESTS,
+      "the test it was failing is the test it is still held to"
+    );
+    assert.ok(
+      !result.files[BUNDLE_TEST].includes("anything"),
+      "and nothing it tried to send back reached the bundle"
+    );
+  });
+
+  /**
+   * Shown once, as the thing to satisfy — not again among the sources it is being asked to
+   * rewrite. A round handed its failing test file in the pile of files to fix will fix it.
+   */
+  test("a repair round is shown the tests as fixed input, not as one of its files", async () => {
+    const scripted = scriptedProvider([working, working]);
+    let call = 0;
+    await run(scripted, 4, async () => (++call === 1 ? failure : []));
+
+    const repair = scripted.rounds[1];
+    assert.match(repair, /not yours to change/);
+    assert.equal(
+      repair.split(`// ${BUNDLE_TEST}`).length - 1,
+      1,
+      "the file appears exactly once in the prompt, in the section that forbids editing it"
+    );
   });
 
   test("a bundle that typechecks but misbehaves is sent back for repair", async () => {

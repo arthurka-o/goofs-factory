@@ -272,13 +272,13 @@ The flaw is the obvious one: **a model that writes tests alongside its implement
 
 What it is now — `packages/codegen/src/tests.ts`:
 
-1. Approved scenarios go to **their own call**, which writes `logic.test.ts` and nothing else, before any implementation exists to bias it. Same system prompt as a round, so its input is served from the same prefix cache.
+1. Approved scenarios go to **their own call**, which writes `logic.test.ts` and nothing else, before any implementation exists to bias it. Same system prompt as a round — one derived description of the platform, not two — though that buys no cache sharing: the vendor SDK injects each call's JSON schema as the first system message, so the two shapes have different leading bytes and separate prefixes.
 2. The bundle call receives those tests **as fixed input** and answers with the five sources. `tests` is gone from `bundleSchema`.
 3. **A repair round cannot edit the tests**, and that is structural rather than instructed: the answer schema has no field to return them in, and the pipeline puts the written file back into every round's bundle verbatim. A model told "your test failed" will otherwise weaken the test, which is this exact defect arriving through a different door.
 
 **The tests fix the interface**, which is the consequence worth stating: every `State` field the assertions read and every control id they press is something the bundle then has to provide. That is the same direction of causation as a person writing a test first, and it is why the tests prompt spends words on plain names and on not importing files that do not exist yet.
 
-What it costs: one extra call per generation and one more thing that can fail before a round. A run that comes back with no tests at all **stops there** rather than generating — a build with no acceptance criteria is the state this step exists to prevent, and reaching it by accident would cost three rounds instead of one small call.
+What it costs: one extra call per generation, **round-shaped rather than gate-shaped**, and one more thing that can fail before a round. Measured on the first real run: 16.8k in / 3.7k out to write the tests against 17.0k in / 3.0k out for the round that then passed them — the same order of magnitude as the call it precedes, which is not what this section predicted. A run that comes back with no tests at all **stops there** rather than generating: a build with no acceptance criteria is the state this step exists to prevent, and reaching it by accident would cost three rounds instead of one call.
 
 Still open: nothing binds a case to its sentence beyond the name matching, and `GoofTest` has no way to observe the goof posting in chat — so an `outward` sentence gets a case that cannot assert the thing it describes.
 

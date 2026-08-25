@@ -7,7 +7,7 @@ Last verified: 2026-08-25 on `master`, which is the working branch — all work 
 
 ## Gate
 
-`pnpm typecheck` — 12 tasks, clean. `pnpm test` — **260 passing, 0 failing** (codegen 101,
+`pnpm typecheck` — 12 tasks, clean. `pnpm test` — **262 passing, 0 failing** (codegen 103,
 runtime 73, platform-primitives 39, tts 19, llm 17, web 11). `pnpm test:browser` — 3 passing,
 separate because it needs Playwright's Chromium on the machine, which `pnpm test`'s "runs on a
 fresh checkout" promise cannot cover.
@@ -365,9 +365,8 @@ grading its own work.
 What is there instead, in `packages/codegen/src/tests.ts`:
 
 - **A separate call writes `logic.test.ts` and nothing else**, on a system prompt byte-identical
-  to a generation round — so its input is served from the same prefix cache, and it leaves that
-  cache warm for the rounds behind it. `MAX_TESTS_OUTPUT_TOKENS` is 16k, between a gate's 8k and
-  a bundle's 32k.
+  to a generation round — one derived description of the platform rather than two.
+  `MAX_TESTS_OUTPUT_TOKENS` is 16k, between a gate's 8k and a bundle's 32k.
 - **The bundle call receives them as fixed input** and answers with the five sources. A round
   **cannot** edit or return a test file, and that is structural rather than instructed: the
   answer schema has no field for it, and the pipeline puts the written file back into every
@@ -385,11 +384,43 @@ What is there instead, in `packages/codegen/src/tests.ts`:
 - Its usage is metered like any other call, through `onTests`, and folded into
   `GenerationResult.usage` — so `usage.calls` is now rounds **plus one**.
 
-**Nothing real has run through it.** The 15 tests covering it script the model's answer, which
-is the same gap triage and drafting have: what nobody knows yet is whether a real vendor writes
-a usable test file from five sentences, and whether a round converges against tests it may not
-edit. `TESTS_REASONING` is `high` on the argument that a bad test file is paid for by every
-round after it, and that is reasoning rather than measurement.
+**One real generation has now run through it**, against `deepseek-v4-pro` via `generate-goof`:
+*"chat types !hype and a counter on the overlay goes up by one, and a button on my control panel
+resets it to zero"*. **Two calls, converged on round one**, 33.8k in / 6.8k out, 109s, and it
+compiled — `chat:read`, one control, an overlay.
+
+What it demonstrates, which is the whole reason the change exists:
+
+- The tests call wrote **four cases** — increment, repeat, a non-matching message, and reset —
+  naming `state().count` and pressing `"reset"`.
+- **The bundle then matched that interface.** `State` is `{ count: number }` and `controls.ts`
+  declares `id: "reset"`. The tests chose the names and the code conformed, which is the
+  direction of causation the change was for.
+- The round passed them on the first attempt, so **no real repair round has yet been handed a
+  failing test it may not weaken.** That path is covered by two scripted tests — one scripts a
+  round that tries to answer with a weakened test file and asserts it never reaches the bundle —
+  but not by a vendor. It is the top item under "Next" for that reason.
+
+What it cost, and the prediction it broke: **the tests call is round-shaped, not gate-shaped.**
+16.8k in / 3.7k out to write the tests against the round's 17.0k in / 3.0k out — the same order
+of magnitude as the call it precedes, where the flow doc had it as small change beside a round.
+It is not purely additive either: a round no longer writes a test file, and this one's 3.0k
+output is well under the 9.1k of the `!fight` round measured before the split. One description
+each, so how much is offset is unmeasured.
+
+**And it falsified the cache argument the reuse was first justified on.** Both calls reported
+**0 cached**, 60 seconds apart, on a byte-identical system prompt. The reason is in the vendor
+SDK: DeepSeek gets no constrained decoding, so the schema is injected as the **first** system
+message, ahead of ours — the leading bytes of a request are its schema, and a prefix cache keys
+on leading bytes. **Every call shape has its own cache**: triage, drafting, tests and bundles
+share nothing with each other, and the 98% figure measured earlier is one round against
+another. Reusing the system prompt is still right — the surface is derived from the packages and
+a second copy is the thing this package exists to not have — but the ~12k of contract is paid
+fresh on every generation. A leaner test-only system prompt is the lever if that ever matters;
+it would also cache against *itself* across generations, which today's does not.
+
+`TESTS_REASONING` is `high` on the argument that a bad test file is paid for by every round
+after it. Still reasoning rather than measurement.
 
 A bundle's `logic.test.ts` default-exports `GoofTestCase[]` and drives the goof from
 outside — press a control, post a message, read published state. Both hand-written goofs carry
@@ -525,12 +556,21 @@ production. Until then assume all of the above holds; after, assume none of it d
 
 ## Next, in dependency order
 
-**Start here: measure the tests call against a real vendor.** Tests-before-code landed on
-2026-08-25 (below) and **no real generation has run through it** — every test of it scripts the
-model's answer, so what nothing knows is whether a real vendor writes a usable test file from
-five sentences, and whether a round converges against tests it may not edit. One
-`generate-goof` run answers both for about $0.05–0.25. `TESTS_REASONING` is `high` and
-unmeasured; the argument for it is on the constant.
+**Start here: a run where the tests fail.** Tests-before-code landed on 2026-08-25 and one real
+generation has been through it (below) — but it converged on round one, so **the rule the whole
+change rests on has never been exercised**: no repair round has yet been shown a failing test it
+is not allowed to weaken. A description with a case the first round will miss is what tests it,
+and `--attempts 3` bounds the cost at about $0.15.
+
+Two smaller things that run fell out of, in the same area:
+
+- **The web path is untried since the split.** The run was `generate-goof`, so tests were
+  written from the description alone; nothing has yet written them from *approved sentences*,
+  which is the path where each one has to come back as a case name verbatim.
+- **A leaner system prompt for the tests call** is now a real option rather than a
+  micro-optimisation, since it turns out to share no cache with the rounds (below). It would
+  cache against itself across generations and would stop handing a test writer twelve thousand
+  tokens of instructions about writing implementations.
 
 Then, in dependency order:
 

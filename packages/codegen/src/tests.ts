@@ -24,9 +24,24 @@ import { withOneRetryMetered, type RetryOptions } from "./retry";
  * the whole change rests on, and it is structural rather than an instruction, because an
  * instruction is exactly what a model under pressure from a failing test talks itself out of.
  *
- * What it costs is one extra call per generation, gate-shaped rather than bundle-shaped, on a
- * system prompt byte-identical to the rounds that follow — so its input is served from the same
- * prefix cache and its output is a single file rather than five.
+ * What it costs is one extra call per generation, and **it is round-shaped rather than
+ * gate-shaped** — measured, having been predicted wrong. The first real run through it wrote 48
+ * lines of tests for 16.8k in / 3.7k out against a round's 17.0k in / 3.0k out: the same order
+ * of magnitude as the call it precedes, not the tenth of one a triage verdict costs.
+ *
+ * **Its input is not served from the rounds' prefix cache, and cannot be.** The system prompt is
+ * byte-identical to theirs, which is what the argument for reusing it rested on — but the vendor
+ * SDK puts DeepSeek into plain JSON mode by injecting the schema as the *first* system message,
+ * ahead of ours, so the leading bytes of the request are this call's schema rather than the
+ * contract. A prefix cache keys on leading bytes; two call shapes therefore share nothing. Both
+ * calls of that first run reported **0 cached** and confirm it.
+ *
+ * Reusing `buildSystemPrompt` is still right, for the reason that survives: a test is written
+ * against the same contract the code is, and that surface is derived from the packages rather
+ * than transcribed. A second hand-maintained description of the platform is the thing this
+ * package exists to not have. What it does mean is that the ~12k of contract is paid fresh on
+ * every generation, which is the argument for a leaner test-only system prompt if this ever
+ * needs to be cheaper — see `docs/STATUS.md`.
  */
 
 /**

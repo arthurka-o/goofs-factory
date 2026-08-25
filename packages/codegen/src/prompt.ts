@@ -248,9 +248,11 @@ function renderOutwardRule(scenarios: Scenario[]): string {
  * implementation for it to agree with.
  *
  * It runs on the same system prompt as a generation round — the contract, the rules and the
- * worked example are as much what a test is written against as what code is — so this call is
- * nearly free on input: the ~12k-token prefix is already in the vendor's cache from the last
- * generation, and this one leaves it there for the rounds that follow.
+ * worked example are as much what a test is written against as what code is, and that surface is
+ * derived from the packages rather than transcribed. It does **not** share the rounds' prefix
+ * cache, which is what the reuse was first argued on and is measurably false: the vendor SDK
+ * injects the JSON schema as the first system message, so each call shape has its own leading
+ * bytes and its own cache. See the note on `writeTests`.
  *
  * The consequence worth stating out loud is that **the tests fix the interface**. Whatever
  * `State` fields the assertions read and whatever control ids they press are what the bundle
