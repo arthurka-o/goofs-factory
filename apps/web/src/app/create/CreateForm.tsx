@@ -268,6 +268,7 @@ export default function CreateForm({ context }: Props) {
 const PHASE_LABEL: Record<GenerationPhase, string> = {
   triaging: "Checking we can build it",
   drafting: "Working out what it would do",
+  specifying: "Writing the checks it has to pass",
   writing: "Writing the code",
   fixing: "Fixing what was wrong",
   checking: "Checking it compiles",

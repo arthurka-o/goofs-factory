@@ -81,6 +81,14 @@ export function validateBundle(
  *
  * Static, and deliberately so: they run in the same free pass as the lint bans, before a
  * process is spawned to execute anything.
+ *
+ * **The sentence-to-case-name check is no longer one of them**, and moving it out was not
+ * tidying. The test file is written by its own call before the first round and handed to every
+ * round as fixed input, so a name this pass could object to is one no round is able to fix:
+ * the check would fail identically three times and burn the whole budget arguing with input
+ * the model cannot reach. It belongs to the call that writes the names —
+ * `missingScenarioCases` in `tests.ts`, which asks again once and reports what is still
+ * missing before a round is spent.
  */
 function checkScenarios(files: GoofBundleFiles, scenarios: Scenario[]): ValidationProblem[] {
   if (scenarios.length === 0) return [];
@@ -93,6 +101,10 @@ function checkScenarios(files: GoofBundleFiles, scenarios: Scenario[]): Validati
    * A bundle with no tests is reported clean by the runner, which is indistinguishable from
    * one whose tests passed — tolerable when nothing had promised anything, and not tolerable
    * once a streamer has approved five sentences describing what it does.
+   *
+   * An invariant rather than a real check now that the file arrives as fixed input: the
+   * pipeline writes it before round one and injects it into every answer. What it still
+   * catches is a caller that handed the loop no tests at all.
    */
   if (tests === undefined || tests.trim().length === 0) {
     problems.push({
@@ -102,22 +114,6 @@ function checkScenarios(files: GoofBundleFiles, scenarios: Scenario[]): Validati
         `The streamer approved ${scenarios.length} sentences describing this goof, so this` +
         ` file is required: one case per sentence, named with the sentence exactly.`,
     });
-  } else {
-    const flattened = flatten(tests);
-    for (const scenario of scenarios) {
-      // A substring search over the source rather than a parse: the name is a string literal
-      // and every quoting style a model might reach for contains the sentence as written.
-      // A model that paraphrases costs one repair round against an instruction naming the
-      // exact sentence, which is the cheap direction to be wrong in.
-      if (flattened.includes(flatten(scenario.text))) continue;
-      problems.push({
-        file: BUNDLE_TEST,
-        line: 0,
-        message:
-          `No test case is named "${scenario.text}". The streamer approved that sentence, so` +
-          ` a case has to assert it under that exact name.`,
-      });
-    }
   }
 
   /**
@@ -145,11 +141,6 @@ function checkScenarios(files: GoofBundleFiles, scenarios: Scenario[]): Validati
   }
 
   return problems;
-}
-
-/** Whitespace-insensitive, so a name broken across two source lines still matches. */
-function flatten(source: string): string {
-  return source.replace(/\s+/g, " ").trim();
 }
 
 /**

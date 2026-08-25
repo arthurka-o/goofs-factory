@@ -214,6 +214,20 @@ export class GenerationJobs {
         runTests: runBundleTests,
         onRetry: (err) =>
           console.warn(`[generation] ${job.id}: ${err.message} — asking once more`),
+        /**
+         * The acceptance tests are a billed call like any other, and one that happens before
+         * round one — so a run that dies in its first round has still paid for them. Metered
+         * here for the same reason triage and drafting are metered where they are called.
+         */
+        onTests: (written) => {
+          this.meter(job, written.usage);
+          for (const scenario of written.missing) {
+            console.warn(
+              `[generation] ${job.id}: no test case is named "${scenario.text}" — the sentence` +
+                " was approved and the file that checks it does not carry its name"
+            );
+          }
+        },
         onAttempt: (attempt) => this.onAttempt(job, attempt),
         onPhase: (phase, round) => {
           job.phase = phase;

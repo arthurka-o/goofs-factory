@@ -7,7 +7,7 @@ Last verified: 2026-08-25 on `master`, which is the working branch — all work 
 
 ## Gate
 
-`pnpm typecheck` — 12 tasks, clean. `pnpm test` — **248 passing, 0 failing** (codegen 89,
+`pnpm typecheck` — 12 tasks, clean. `pnpm test` — **260 passing, 0 failing** (codegen 101,
 runtime 73, platform-primitives 39, tts 19, llm 17, web 11). `pnpm test:browser` — 3 passing,
 separate because it needs Playwright's Chromium on the machine, which `pnpm test`'s "runs on a
 fresh checkout" promise cannot cover.
@@ -46,9 +46,10 @@ That is the argument for generated tests being next rather than another prompt r
 observed failure is whack-a-mole against a surface with no edge, and each patch is a rule written
 from one sample.
 
-A bundle may now carry `logic.test.ts`, and the pipeline runs it before accepting a round —
-see "Generated tests" below. That closes the hole this section describes, and it has now been
-through a real generation: the goof below wrote three of its own tests and passed them.
+Every generated bundle now carries `logic.test.ts`, written by its own call before the code and
+run before a round is accepted — see "Generated tests" below. That closes the hole this section
+describes, and the running-them half has been through a real generation: the goof below wrote
+three of its own tests and passed them. The writing-them-first half has not.
 
 A described goof now reaches a control panel: `POST /goofs` runs the pipeline as a polled job,
 stores the result through the same `storeGoofBundle` the contract goofs are seeded with, creates
@@ -269,11 +270,10 @@ the browser is holding them.
 
 What that buys, beyond a screen:
 
-- **Each sentence is the name of a test case, verbatim**, and validation fails a bundle whose
-  tests do not carry them. A generated goof now has acceptance criteria in the streamer's own
-  words, and a failing round names the sentence rather than an assertion. That also makes tests
-  non-optional for anything built from scenarios — "declared nothing" and "wrote no tests" stop
-  being the same clean report.
+- **Each sentence is the name of a test case, verbatim**, asked for by the call that writes the
+  tests and asked for again when one does not come back. A generated goof has acceptance
+  criteria in the streamer's own words, and a failing round names the sentence rather than an
+  assertion.
 - **The near miss is mechanical.** A sentence describing the goof acting under the streamer's
   identity carries `outward`, and a bundle declaring `chat:send` with no such sentence approved
   is a validation problem. Spotlight posting in its streamer's channel — the failure that
@@ -353,9 +353,45 @@ Nothing binds a `GoofTestCase` to its sentence beyond the name matching, and **t
 the scenarios on the definition** waits for step 13, which would be the first thing to append to
 it.
 
-## Generated tests
+## Generated tests, and the call that writes them first
 
-A bundle's optional `logic.test.ts` default-exports `GoofTestCase[]` and drives the goof from
+**The tests come from their own call now, before any implementation exists** — the change that
+was handed to this session as next, landed 2026-08-25. `tests` used to be a sixth field of
+`bundleSchema` beside `logic`, `state`, `controls`, `capabilities` and `view`, so one answer
+carried an implementation and its acceptance criteria: a misread sentence was misread
+identically in both files, the suite went green, and the only dynamic gate in the pipeline was
+grading its own work.
+
+What is there instead, in `packages/codegen/src/tests.ts`:
+
+- **A separate call writes `logic.test.ts` and nothing else**, on a system prompt byte-identical
+  to a generation round — so its input is served from the same prefix cache, and it leaves that
+  cache warm for the rounds behind it. `MAX_TESTS_OUTPUT_TOKENS` is 16k, between a gate's 8k and
+  a bundle's 32k.
+- **The bundle call receives them as fixed input** and answers with the five sources. A round
+  **cannot** edit or return a test file, and that is structural rather than instructed: the
+  answer schema has no field for it, and the pipeline puts the written file back into every
+  round's bundle verbatim. A model told its test failed will otherwise weaken the test.
+- **The tests fix the interface.** Every `State` field the assertions read and every control id
+  they press is what the bundle then has to provide, so the tests prompt spends words on plain
+  names and on not importing files that do not exist yet.
+- **The sentence-to-case-name check moved out of validation** into the call that writes the
+  names. As fixed input it would have failed all three rounds identically over a quotation no
+  round could reach; instead a missing sentence is asked for once more, naming it, and what
+  never arrives is reported on the run (`GenerationResult.tests.missing`, warned by the job and
+  the CLI) rather than failing the build.
+- **A run with no tests at all stops before a round is spent** — `NoTestsWrittenError`. A build
+  with no acceptance criteria is what this step exists to prevent.
+- Its usage is metered like any other call, through `onTests`, and folded into
+  `GenerationResult.usage` — so `usage.calls` is now rounds **plus one**.
+
+**Nothing real has run through it.** The 15 tests covering it script the model's answer, which
+is the same gap triage and drafting have: what nobody knows yet is whether a real vendor writes
+a usable test file from five sentences, and whether a round converges against tests it may not
+edit. `TESTS_REASONING` is `high` on the argument that a bad test file is paid for by every
+round after it, and that is reasoning rather than measurement.
+
+A bundle's `logic.test.ts` default-exports `GoofTestCase[]` and drives the goof from
 outside — press a control, post a message, read published state. Both hand-written goofs carry
 one, and `apps/runtime/test/bundleTests.test.ts` runs them, including against a deliberately
 broken bingo to prove the runner reports failures rather than passing everything.
@@ -367,8 +403,11 @@ executes nothing it generates — `apps/runtime` owns the compile step and hands
 
 That path was inert when it landed: the prompt asked for `logic.test.ts` and the answer schema
 in `generate.ts` had no field to carry it, so every generated bundle reached `runTests` with no
-tests, and a bundle with no tests is reported clean. Fixed, and `packages/codegen/test/pipeline.test.ts`
-now drives `runTests` directly — it had no coverage at all, which is why nothing noticed.
+tests, and a bundle with no tests is reported clean. Fixed by adding the field, and
+`packages/codegen/test/pipeline.test.ts` now drives `runTests` directly — it had no coverage at
+all, which is why nothing noticed. The field has since been removed again, for the opposite
+reason: the file now arrives from its own earlier call, and a round having nowhere to return
+one is what stops it rewriting the test that failed.
 
 Where it runs, and the two limits that remain:
 
@@ -383,10 +422,10 @@ Where it runs, and the two limits that remain:
   typed the description is the person running the box.
 - **`test.advance()` moves `goof.now()` only** — a `setTimeout` the goof set does not fire early.
   A goof whose behaviour is on a real timer cannot be tested on that axis yet.
-- **Nothing requires a bundle to have tests — unless it was built from scenarios.** A model that
-  answers the `tests` field with an empty string is not failed for it, so for the CLI path
-  "validated" still means "well-formed, plus whatever it chose to assert". Through the web path
-  every approved sentence must appear as a case name, so an empty answer fails.
+- **Every generation writes tests, including the CLI's.** Without scenarios they come from the
+  description alone, which is weaker but is not nothing — the old behaviour was that a model
+  answering the `tests` field with an empty string was not failed for it, so a CLI bundle could
+  be "validated" having asserted nothing at all.
 
 ## What a generation leaves behind
 
@@ -462,8 +501,14 @@ production. Until then assume all of the above holds; after, assume none of it d
   but is not the number. And a transport error mid-call still costs whatever the vendor counted
   before it dropped, which nothing can see.
 - **Validation says a bundle is well-formed, never that it is right** — beyond its own
-  `logic.test.ts`, which is now required to carry a case per approved sentence but not to
-  assert anything in particular inside it.
+  `logic.test.ts`, which is asked for a case per approved sentence but not for any particular
+  assertion inside it. The name is still the whole of the binding between a sentence and the
+  case that is supposed to check it.
+- **A `GoofTest` cannot observe the goof posting in chat.** The handle exposes `state`,
+  `spoken`, `pool`, `controls` and `logs` — so an `outward` sentence, the one kind the whole
+  scenario flag exists for, gets a case that cannot assert the thing it names. It is the one
+  gap that showed up while writing the tests-first call, and closing it is a `posted()` on
+  `GoofTest` plus the same in `runGoofTests`.
 - **`llm.generateObject` has no caller in a shipped bundle** — exercised only by tests.
 - **Two of three LLM vendors have never answered a real call.** DeepSeek has. Anthropic and OpenAI
   are unproven on exactly the axis the three differ on: structured output.
@@ -480,30 +525,12 @@ production. Until then assume all of the above holds; after, assume none of it d
 
 ## Next, in dependency order
 
-**Start here: tests before code.** The next session's job, decided 2026-08-25 and deliberately
-not started, so it gets a whole context rather than the end of one.
-
-`bundleSchema` in `packages/codegen/src/generate.ts` carries `tests` as a field beside `logic`,
-`state`, `controls`, `capabilities` and `view` — so **the model writes an implementation and its
-acceptance criteria in one call.** A model doing that writes tests that pass its implementation:
-a misread scenario is misread identically in both files and the test goes green on the wrong
-behaviour. Validation only checks that each approved sentence *appears* as a case name, so the
-binding is a string match and the dynamic gate is self-graded.
-
-The change, in three parts — full version in
-[the flow, step 6](Goof%20Creation%20Flow.md#the-tests-and-the-code-come-from-one-call-and-should-not):
-
-1. A separate call turns the approved scenarios into `logic.test.ts` alone, before any
-   implementation exists to bias it.
-2. `tests` leaves `bundleSchema`; the bundle call receives them as fixed input and answers with
-   the five sources.
-3. **A repair round may not edit the tests.** The rule the whole thing rests on — a model told
-   its test failed will otherwise weaken the test, which is the same defect through another door.
-
-Read before starting: `BUNDLE_REASONING` in `generate.ts` (why a round stays on the expensive
-model), `retry.ts` (every model call goes through it), and the step 13 note in the flow doc — an
-open question about whether a feedback tweak regenerates or repairs, which this change makes
-easier either way and which should be settled before step 13 is built.
+**Start here: measure the tests call against a real vendor.** Tests-before-code landed on
+2026-08-25 (below) and **no real generation has run through it** — every test of it scripts the
+model's answer, so what nothing knows is whether a real vendor writes a usable test file from
+five sentences, and whether a round converges against tests it may not edit. One
+`generate-goof` run answers both for about $0.05–0.25. `TESTS_REASONING` is `high` and
+unmeasured; the argument for it is on the constant.
 
 Then, in dependency order:
 

@@ -248,9 +248,9 @@ The pause between drafting and building lives in the **browser**, not in a parke
 
 Approval is also where [triage runs its second pass](#it-runs-twice) over whatever they changed.
 
-## Step 6 — Generate tests and bundle
+## Step 6 — Generate tests, then the bundle
 
-The model writes `logic.test.ts` alongside `state.ts`, `logic.ts`, `controls.ts`, `capabilities.ts`, and optionally `view.tsx`.
+**Two calls, in that order.** The first writes `logic.test.ts` and nothing else; the second writes `state.ts`, `logic.ts`, `controls.ts`, `capabilities.ts` and optionally `view.tsx`, with the tests in front of it as fixed input. See [below](#the-tests-and-the-code-come-from-two-calls-in-that-order) for why.
 
 **`logic.test.ts` becomes an optional bundle file**, like `view.tsx`. Consequence taken on purpose: tests are stored immutably with the version, so a goof **carries its own acceptance criteria**. After an SDK bump, re-run every stored goof's tests to find out per goof what the contract change broke, without regenerating. That is the only mechanism that says which goofs a platform change invalidated.
 
@@ -260,23 +260,27 @@ Tests run against the real contract — `runGoofTests` builds the same `createGo
 
 A test is **handed** its driver rather than importing one: a bundle may import only the two contract packages, and the driver's implementation lives with the context. The type it is written against is in the SDK, so the model is shown it.
 
-**Each test carries its sentence, and that is checked.** The generation prompt asks for one case per approved scenario named with the sentence verbatim, and validation fails a bundle whose `logic.test.ts` does not carry every one of them — which is also what makes tests non-optional for anything built through the web path. `GoofTestCase.name` is still free text in the type; the binding is by name and enforced at validation rather than in the SDK.
+**Each test carries its sentence, and that is checked where the names are written.** The tests call asks for one case per approved scenario named with the sentence verbatim; a sentence that does not come back as a name is asked for once more, naming the ones that are missing, and what still never arrives is reported on the run rather than failing it. `GoofTestCase.name` is free text in the type, so the binding is by name — and it is checked at the only call that can act on the answer, since no round is allowed to edit that file.
 
-### The tests and the code come from one call, and should not
+The check used to live in validation, which stopped making sense the moment the file became fixed input: it would have failed all three rounds identically over a quotation the model being validated could not reach.
 
-**Decided, unbuilt — this is the next substantial change to the flow.** `bundleSchema` in `packages/codegen/src/generate.ts` carries `state`, `controls`, `logic`, `capabilities`, `view` *and* `tests` as fields of a single answer, so the model writes an implementation and its acceptance criteria in the same breath.
+### The tests and the code come from two calls, in that order
 
-The flaw is the obvious one: **a model that writes tests alongside its implementation writes tests that pass its implementation.** A misread scenario is misread consistently in both files, and the test goes green on the wrong behaviour. What exists today catches less of that than it looks: validation requires every approved sentence to *appear* as a case name, but nothing checks that the case tests the sentence. The binding is a string match.
+**Built.** `bundleSchema` in `packages/codegen/src/generate.ts` used to carry `tests` as a sixth field beside `state`, `controls`, `logic`, `capabilities` and `view`, so one answer contained an implementation and its acceptance criteria.
 
-The shape it should take instead:
+The flaw is the obvious one: **a model that writes tests alongside its implementation writes tests that pass its implementation.** A misread scenario is misread consistently in both files, the test goes green on the wrong behaviour, and every check downstream agrees with it. Validation required each approved sentence to *appear* as a case name and never that the case asserted the sentence, so the one dynamic gate in the pipeline was grading its own work.
 
-1. Approved scenarios go to **their own call**, which writes `logic.test.ts` and nothing else. No implementation exists yet to bias it.
-2. The bundle call receives those tests **as a fixed input**, and answers with the five source files only — `tests` leaves `bundleSchema`.
-3. A repair round may edit the implementation and **must not edit the tests.** This is the rule the whole change rests on: a model told "your test failed" will otherwise weaken the test, which is this exact defect arriving through a different door.
+What it is now — `packages/codegen/src/tests.ts`:
 
-What it buys, beyond the honesty of the gate: the dynamic check stops being self-graded, the sentence-to-test binding becomes structural rather than a name match (the item below), and step 13 gains an objective target — a feedback tweak appends a sentence, which appends a test, which `repairBundle` can be pointed at instead of prose.
+1. Approved scenarios go to **their own call**, which writes `logic.test.ts` and nothing else, before any implementation exists to bias it. Same system prompt as a round, so its input is served from the same prefix cache.
+2. The bundle call receives those tests **as fixed input** and answers with the five sources. `tests` is gone from `bundleSchema`.
+3. **A repair round cannot edit the tests**, and that is structural rather than instructed: the answer schema has no field to return them in, and the pipeline puts the written file back into every round's bundle verbatim. A model told "your test failed" will otherwise weaken the test, which is this exact defect arriving through a different door.
 
-What it costs: one extra call per generation, gate-shaped rather than bundle-shaped, so small against a round. And the repair prompt has to carry the tests as context it may read but not rewrite.
+**The tests fix the interface**, which is the consequence worth stating: every `State` field the assertions read and every control id they press is something the bundle then has to provide. That is the same direction of causation as a person writing a test first, and it is why the tests prompt spends words on plain names and on not importing files that do not exist yet.
+
+What it costs: one extra call per generation and one more thing that can fail before a round. A run that comes back with no tests at all **stops there** rather than generating — a build with no acceptance criteria is the state this step exists to prevent, and reaching it by accident would cost three rounds instead of one small call.
+
+Still open: nothing binds a case to its sentence beyond the name matching, and `GoofTest` has no way to observe the goof posting in chat — so an `outward` sentence gets a case that cannot assert the thing it describes.
 
 ## Step 7 — Validate
 

@@ -175,13 +175,15 @@ describe("a bundle held to the sentences the streamer approved", () => {
     assert.deepEqual(validateBundle(spotlight, { scenarios: approved }).problems, []);
   });
 
-  test("a sentence with no test named after it is a problem naming that sentence", () => {
+  /**
+   * The sentence-to-case-name check lives with the call that writes the names now — see
+   * `missingScenarioCases` in `tests.test.ts`. Here it would be an opinion about input the
+   * bundle model never wrote and cannot change, failing every round identically.
+   */
+  test("a sentence with no test named after it is not this pass's problem", () => {
     const missing = [...approved, { text: "restarting keeps who was spotlighted", outward: false }];
-    const problems = validateBundle(spotlight, { scenarios: missing }).problems;
 
-    assert.equal(problems.length, 1);
-    assert.equal(problems[0].file, "logic.test.ts");
-    assert.match(problems[0].message, /restarting keeps who was spotlighted/);
+    assert.deepEqual(validateBundle(spotlight, { scenarios: missing }).problems, []);
   });
 
   /**

@@ -3,6 +3,7 @@ import type { GoofBundleFiles } from "@goofs/goof-sdk";
 import type { Scenario } from "@goofs/types";
 import { generateBundle, repairBundle, type GeneratedBundle } from "./generate";
 import type { WorkedExample } from "./prompt";
+import { writeTests, type WrittenTests } from "./tests";
 import { validateBundle, type ValidationProblem } from "./validate";
 
 /**
@@ -30,7 +31,7 @@ import { validateBundle, type ValidationProblem } from "./validate";
  * the audience for this is a streamer waiting on a screen, and "typechecking" is the same fact
  * as "checking it" in a language nobody has to translate.
  */
-export type GenerationPhase = "writing" | "fixing" | "checking" | "testing";
+export type GenerationPhase = "specifying" | "writing" | "fixing" | "checking" | "testing";
 
 export interface GenerationAttempt {
   /** 1 is the first generation; every round after it is a repair. */
@@ -45,6 +46,14 @@ export interface GenerationResult {
   ok: boolean;
   name: string;
   summary: string;
+  /**
+   * The acceptance criteria this run was built against, and what writing them cost.
+   *
+   * On the result rather than only inside `files` because the two are different claims: the
+   * file is part of the bundle, and *this* is the record of a call that happened before any
+   * round, including which approved sentences never came back as a case name.
+   */
+  tests: WrittenTests;
   /** The last bundle produced — valid when `ok`, the closest miss otherwise. */
   files: GoofBundleFiles;
   /** Why the last bundle is not acceptable. Empty when `ok`. */
@@ -115,6 +124,14 @@ export interface PipelineOptions {
   /** Called as each round finishes, so a caller can report progress as it happens. */
   onAttempt?: (attempt: GenerationAttempt) => void;
   /**
+   * Called once the acceptance tests are written, before the first round is asked for.
+   *
+   * The same contract as `onAttempt`: this is a billed call, and a caller that meters rounds
+   * and not this one is losing money it will never see again. It fires as soon as the call
+   * returns, so a run that dies in round one has still recorded what the tests cost.
+   */
+  onTests?: (written: WrittenTests) => void;
+  /**
    * Called as each round *starts* a step, so a caller can report progress inside a round.
    *
    * A round is where the time goes — a model call is tens of seconds, and `onAttempt` fires
@@ -160,9 +177,37 @@ export const DEFAULT_MAX_ATTEMPTS = 3;
 
 export async function generateGoof(options: PipelineOptions): Promise<GenerationResult> {
   const maxAttempts = options.maxAttempts ?? DEFAULT_MAX_ATTEMPTS;
+  // Before the tests call rather than after the loop, where it used to live: a caller error
+  // that costs a model call is a caller error that costs money.
+  if (maxAttempts < 1) {
+    throw new Error(`maxAttempts must be at least 1, got ${maxAttempts}`);
+  }
+
   const attempts: GenerationAttempt[] = [];
   let latest: GeneratedBundle | undefined;
   let problems: ValidationProblem[] = [];
+
+  /**
+   * The tests, first, and by their own call.
+   *
+   * Before the loop rather than inside it, and once rather than per round: these are what
+   * "correct" means for this run, so a round that could change them is a round grading its own
+   * homework — see `tests.ts`. Every round below is handed the same file and answers with the
+   * five sources only.
+   *
+   * It throws rather than degrading when nothing comes back. A generation with no acceptance
+   * criteria is what this step exists to prevent, and reaching it by accident would cost three
+   * rounds instead of one small call.
+   */
+  options.onPhase?.("specifying", 1);
+  const tests = await writeTests({
+    provider: options.provider,
+    example: options.example,
+    description: options.description,
+    scenarios: options.scenarios,
+    onRetry: options.onRetry,
+  });
+  options.onTests?.(tests);
 
   for (let round = 1; round <= maxAttempts; round++) {
     options.onPhase?.(latest === undefined ? "writing" : "fixing", round);
@@ -185,8 +230,13 @@ export async function generateGoof(options: PipelineOptions): Promise<Generation
     try {
       written =
         latest === undefined
-          ? await generateBundle(withRetry)
-          : await repairBundle({ ...withRetry, files: latest.files, problems });
+          ? await generateBundle({ ...withRetry, tests: tests.tests })
+          : await repairBundle({
+              ...withRetry,
+              tests: tests.tests,
+              files: latest.files,
+              problems,
+            });
     } catch (err) {
       /**
        * A round that was billed and produced nothing usable.
@@ -259,23 +309,20 @@ export async function generateGoof(options: PipelineOptions): Promise<Generation
   }
 
   /**
-   * `latest` is undefined when `maxAttempts` is below 1 — a caller error — and also when every
-   * round threw before writing anything, which is a real run with real rows behind it. The
-   * second case reports as a failed generation rather than an exception, so the attempts it
-   * already recorded are what the caller sees.
+   * `latest` is undefined when every round threw before writing anything, which is a real run
+   * with real rows behind it. It reports as a failed generation rather than an exception, so
+   * the attempts it already recorded are what the caller sees.
    */
   if (latest === undefined) {
-    if (attempts.length === 0) {
-      throw new Error(`maxAttempts must be at least 1, got ${maxAttempts}`);
-    }
     return {
       ok: false,
       name: "",
       summary: "",
+      tests,
       files: {},
       problems,
       attempts,
-      usage: totalUsage(attempts, options.provider),
+      usage: totalUsage(attempts, tests, options.provider),
     };
   }
 
@@ -283,10 +330,11 @@ export async function generateGoof(options: PipelineOptions): Promise<Generation
     ok: problems.length === 0,
     name: latest.name,
     summary: latest.summary,
+    tests,
     files: latest.files,
     problems,
     attempts,
-    usage: totalUsage(attempts, options.provider),
+    usage: totalUsage(attempts, tests, options.provider),
   };
 }
 
@@ -302,27 +350,40 @@ function unusableMessage(err: LlmAnswerUnusableError): string {
     : `The previous round's answer could not be read as a bundle — it ended after ${partial.length} characters, so it was probably cut short or malformed. Answer with the complete JSON object the schema describes, and keep the files compact.`;
 }
 
-function totalUsage(attempts: GenerationAttempt[], provider: LlmProvider): TotalUsage {
-  const reported = attempts.filter((a) => a.usage.cachedInputTokens !== undefined);
-  const thought = attempts.filter((a) => a.usage.reasoningTokens !== undefined);
+/**
+ * Every call this run made, rounds and the tests call alike.
+ *
+ * The tests call is counted here rather than kept separate because this number answers "what
+ * did generating this goof cost", and a call left out of it is a call nobody is billed for.
+ * `attempts` stays rounds-only — a round is a bundle that was written and checked, and the
+ * tests call is neither.
+ */
+function totalUsage(
+  attempts: GenerationAttempt[],
+  tests: WrittenTests,
+  provider: LlmProvider
+): TotalUsage {
+  const usages = [tests.usage, ...attempts.map((attempt) => attempt.usage)];
+  const reported = usages.filter((usage) => usage.cachedInputTokens !== undefined);
+  const thought = usages.filter((usage) => usage.reasoningTokens !== undefined);
   return {
-    calls: attempts.length,
-    inputTokens: attempts.reduce((sum, a) => sum + a.usage.inputTokens, 0),
-    outputTokens: attempts.reduce((sum, a) => sum + a.usage.outputTokens, 0),
+    calls: usages.length,
+    inputTokens: usages.reduce((sum, usage) => sum + usage.inputTokens, 0),
+    outputTokens: usages.reduce((sum, usage) => sum + usage.outputTokens, 0),
     ...(reported.length === 0
       ? {}
       : {
           cachedInputTokens: reported.reduce(
-            (sum, a) => sum + (a.usage.cachedInputTokens ?? 0),
+            (sum, usage) => sum + (usage.cachedInputTokens ?? 0),
             0
           ),
         }),
     ...(thought.length === 0
       ? {}
       : {
-          reasoningTokens: thought.reduce((sum, a) => sum + (a.usage.reasoningTokens ?? 0), 0),
+          reasoningTokens: thought.reduce((sum, usage) => sum + (usage.reasoningTokens ?? 0), 0),
         }),
-    provider: attempts[0]?.usage.provider ?? provider.name,
-    model: attempts[0]?.usage.model ?? provider.model,
+    provider: usages[0]?.provider ?? provider.name,
+    model: usages[0]?.model ?? provider.model,
   };
 }

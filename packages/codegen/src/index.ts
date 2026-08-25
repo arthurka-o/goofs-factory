@@ -15,5 +15,6 @@ export * from "./prompt";
 export * from "./retry";
 export * from "./triage";
 export * from "./scenarios";
+export * from "./tests";
 export * from "./generate";
 export * from "./pipeline";
