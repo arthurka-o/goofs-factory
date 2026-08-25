@@ -36,8 +36,15 @@ if (provider.name !== requested) {
 const started = Date.now();
 const text = await provider.generateText({
   system: "You are terse. Answer in one short sentence.",
-  prompt: "What is a Twitch chat goof?",
-  maxOutputTokens: 128,
+  /**
+   * Room for a thinking model to think *and* answer.
+   *
+   * It was 128, and a real run came back with an empty string having spent all 128 tokens
+   * reasoning — which this printed as `text ok`. A probe that exists to tell a degraded
+   * provider from a working one must not report a truncated answer as a pass, and the ceiling
+   * that squeezed it out was ours rather than the vendor's.
+   */
+  maxOutputTokens: 512,
 });
 console.log(
   `text ok: ${Date.now() - started}ms, ` +
@@ -45,6 +52,14 @@ console.log(
     `billed as ${text.usage.provider}/${text.usage.model}`
 );
 console.log(`  ${JSON.stringify(text.text)}`);
+
+// An answer of nothing is the failure this probe is for: the call succeeded, was billed, and
+// produced no text. DeepSeek documents JSON mode as able to return empty content, and a
+// thinking model can also simply run out of ceiling before it starts writing.
+if (text.text.trim().length === 0) {
+  console.error("FAILED: the call succeeded and returned no text at all");
+  process.exit(1);
+}
 
 /**
  * Deliberately more than one flat string. Nesting, an enum, a constrained number and an array

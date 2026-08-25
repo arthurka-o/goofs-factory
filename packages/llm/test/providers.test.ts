@@ -5,6 +5,7 @@ import {
   createFixtureProvider,
   readLlmProviderName,
   resolveLlmProvider,
+  schemaFooter,
 } from "../src/index";
 
 const LLM_ENV = [
@@ -245,5 +246,46 @@ describe("resolving a provider for a role", () => {
       "an unset override must not repoint a deployment that never asked for a second model"
     );
     restore();
+  });
+});
+
+/**
+ * Where the schema is stated, on the vendors that have to be told it in words.
+ *
+ * This is a caching decision wearing a formatting decision's clothes. A vendor with no
+ * constrained decoding gets driven in plain JSON mode, and left to the SDK that means the
+ * schema arrives as the *first* system message — so the request's leading bytes, the only thing
+ * a prefix cache keys on, are whatever shape this particular call wants. Two calls sharing a
+ * 16.5k system prompt then share none of it.
+ *
+ * Measured: a cold generation's repair-shaped round cached 0 tokens with the schema leading and
+ * 8,064 with it moved to the tail, sourced from the tests call 40 seconds earlier under a
+ * different schema. So the rule this asserts is worth about a cent per cold generation, and it
+ * is the kind of rule a tidy-minded edit silently undoes.
+ */
+describe("the schema a prompt-injected vendor is told to answer in", () => {
+  const schema = z.object({
+    tests: z.string().describe("The contents of logic.test.ts."),
+    count: z.number().int(),
+  });
+
+  test("goes at the very end, after everything two calls might share", () => {
+    const footer = schemaFooter(schema);
+    const prompt = "Write the bundle for this goof." + footer;
+
+    assert.ok(prompt.endsWith(footer), "anything after it would be uncacheable bytes in front");
+    assert.ok(footer.startsWith("\n\n"), "and it is appended rather than woven in");
+  });
+
+  test("carries the field descriptions, which are what the model actually reads", () => {
+    assert.match(schemaFooter(schema), /The contents of logic\.test\.ts\./);
+  });
+
+  test("is valid JSON, since a malformed schema is worse than none", () => {
+    const json = schemaFooter(schema).split("\n").at(-1)!;
+    const parsed = JSON.parse(json);
+
+    assert.deepEqual(parsed.required, ["tests", "count"]);
+    assert.equal(parsed.properties.count.type, "integer");
   });
 });

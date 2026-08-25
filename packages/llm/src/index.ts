@@ -12,6 +12,7 @@ export {
   createAnthropicProvider,
   createDeepSeekProvider,
   createOpenAiProvider,
+  schemaFooter,
 } from "./vendor";
 
 export type LlmProviderName = "anthropic" | "openai" | "deepseek" | "fixture";
