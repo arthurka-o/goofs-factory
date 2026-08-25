@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import type {
-  GenerateObjectOptions,
-  GenerateTextOptions,
-  LlmObjectCompletion,
-  LlmProvider,
+import {
+  LlmAnswerUnusableError,
+  type GenerateObjectOptions,
+  type GenerateTextOptions,
+  type LlmObjectCompletion,
+  type LlmProvider,
 } from "@goofs/llm";
 import { implementedCapabilities } from "../src/surface";
 import { triageDescription } from "../src/triage";
@@ -57,6 +58,57 @@ function scripted(next: Answer): { provider: LlmProvider; prompts: string[] } {
 
 const triage = (next: Answer, description = "Read chat messages out loud.") =>
   triageDescription({ provider: scripted(next).provider, description });
+
+/**
+ * A gate had no retry until after a real run watched one crash — twice, on two different call
+ * sites. `withOneRetry` was scoped to generation rounds, so a vendor returning something
+ * unparseable on a triage verdict took the whole job down and told the streamer their goof
+ * could not be built, for a transient the next call fixes.
+ */
+describe("a gate whose answer cannot be read", () => {
+  test("asks once more, and bills the answer it threw away", async () => {
+    const prompts: string[] = [];
+    let call = 0;
+    const provider: LlmProvider = {
+      name: "scripted",
+      real: false,
+      model: "scripted-1",
+      async generateText(_opts: GenerateTextOptions) {
+        throw new Error("triage should never ask for prose");
+      },
+      async generateObject<T>(opts: GenerateObjectOptions<T>): Promise<LlmObjectCompletion<T>> {
+        prompts.push(opts.prompt);
+        if (++call === 1) {
+          throw new LlmAnswerUnusableError("unusable", {
+            usage: { provider: "scripted", model: "scripted-1", inputTokens: 7, outputTokens: 3 },
+          });
+        }
+        return {
+          object: opts.schema.parse(answer()),
+          usage: { provider: "scripted", model: "scripted-1", inputTokens: 7, outputTokens: 3 },
+        };
+      },
+    };
+
+    let retries = 0;
+    const verdict = await triageDescription({
+      provider,
+      description: "chat picks a colour",
+      onRetry: () => retries++,
+    });
+
+    assert.equal(verdict.verdict, "build");
+    assert.equal(retries, 1);
+    assert.equal(prompts.length, 2);
+    assert.ok(prompts[1].startsWith(prompts[0]), "the correction is appended, keeping the cache");
+    assert.equal(
+      verdict.usage.inputTokens,
+      14,
+      "a gate that quietly paid twice must not report the same number as one that paid once"
+    );
+    assert.equal(verdict.usage.outputTokens, 6);
+  });
+});
 
 describe("triage", () => {
   test("a buildable description passes through with its cost attached", async () => {

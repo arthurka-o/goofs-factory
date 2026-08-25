@@ -111,19 +111,19 @@ const VENDORS: Record<VendorName, VendorSpec> = {
   },
 };
 
-export function createAnthropicProvider(): LlmProvider {
-  return createVendorProvider("anthropic");
+export function createAnthropicProvider(model?: string): LlmProvider {
+  return createVendorProvider("anthropic", model);
 }
 
-export function createOpenAiProvider(): LlmProvider {
-  return createVendorProvider("openai");
+export function createOpenAiProvider(model?: string): LlmProvider {
+  return createVendorProvider("openai", model);
 }
 
-export function createDeepSeekProvider(): LlmProvider {
-  return createVendorProvider("deepseek");
+export function createDeepSeekProvider(model?: string): LlmProvider {
+  return createVendorProvider("deepseek", model);
 }
 
-function createVendorProvider(vendor: VendorName): LlmProvider {
+function createVendorProvider(vendor: VendorName, override?: string): LlmProvider {
   const spec = VENDORS[vendor];
   const apiKey = process.env[spec.apiKeyEnv];
   if (!apiKey) {
@@ -136,8 +136,12 @@ function createVendorProvider(vendor: VendorName): LlmProvider {
    * exist. The cost is that a leftover `LLM_MODEL` from a previous vendor is sent verbatim to
    * the new one and rejected at the first call. That failure is loud and names the model, so
    * it is a trap that reports itself rather than a silent wrong answer.
+   *
+   * `override` is a *role* asking for a different model of the same vendor — see `LlmRole`.
+   * It wins over `LLM_MODEL` because it is the more specific answer to "which model", and an
+   * unset one falls through to exactly the behaviour that was here before.
    */
-  const modelId = process.env.LLM_MODEL || spec.defaultModel;
+  const modelId = override || process.env.LLM_MODEL || spec.defaultModel;
   const model = spec.createModel(apiKey, modelId);
 
   return {

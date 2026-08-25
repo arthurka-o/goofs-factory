@@ -10,7 +10,7 @@ import {
   type GenerationAttempt,
   type TriageVerdict,
 } from "@goofs/codegen";
-import { resolveLlmProvider, type LlmProvider, type LlmUsage } from "@goofs/llm";
+import { resolveLlmProvider, type LlmProvider, type LlmRole, type LlmUsage } from "@goofs/llm";
 import { goofGenerationAttempts, type Db } from "@goofs/db";
 import type {
   GenerationJob,
@@ -79,7 +79,7 @@ export interface GenerationDeps {
    * checking, and none of it is reachable without a provider. Scripting one is what lets the
    * failure path be tested at all, and the failure path is the one that has to keep evidence.
    */
-  resolveProvider?: () => LlmProvider;
+  resolveProvider?: (role?: LlmRole) => LlmProvider;
 }
 
 /**
@@ -152,7 +152,15 @@ export class GenerationJobs {
      * nonsense and report a failed generation, which is indistinguishable on screen from the
      * model being bad at the job.
      */
-    const provider = (this.deps.resolveProvider ?? resolveLlmProvider)();
+    const resolve = this.deps.resolveProvider ?? resolveLlmProvider;
+    const provider = resolve();
+    /**
+     * Drafting alone runs on its own model, which on a configured deployment is the cheaper
+     * one — see `LlmRole`, and note that triage deliberately does *not* join it. Resolved
+     * beside the generation provider rather than inside the call, so a job uses one of each
+     * for its whole life rather than picking up an env change halfway through.
+     */
+    const draftWith = resolve("draft");
     if (!provider.real) {
       throw new GenerationUnavailableError(
         "No LLM vendor is configured, and the fixture provider cannot write code. Set" +
@@ -179,16 +187,16 @@ export class GenerationJobs {
     this.jobs.set(job.id, job);
 
     // Deliberately not awaited: the caller is an HTTP handler that has to answer now.
-    void this.run(job, provider);
+    void this.run(job, provider, draftWith);
 
     return job;
   }
 
-  private async run(job: TrackedJob, provider: LlmProvider): Promise<void> {
+  private async run(job: TrackedJob, provider: LlmProvider, draftWith: LlmProvider): Promise<void> {
     try {
       const scenarios =
         job.submitted.length === 0
-          ? await this.draft(job, provider)
+          ? await this.draft(job, provider, draftWith)
           : await this.approve(job, provider);
 
       // Either phase can end the job — a refusal, a draft to read, a sentence to fix. Each
@@ -314,11 +322,16 @@ export class GenerationJobs {
    */
   private async draft(
     job: TrackedJob,
-    provider: LlmProvider
+    provider: LlmProvider,
+    draftWith: LlmProvider
   ): Promise<Scenario[] | undefined> {
     if (job.overridden !== true) {
       job.phase = "triaging";
-      const verdict = await triageDescription({ provider, description: job.description });
+      const verdict = await triageDescription({
+        provider,
+        description: job.description,
+        onRetry: (err) => console.warn(`[generation] ${job.id}: triage — ${err.message}`),
+      });
       this.meter(job, verdict.usage);
 
       const report = toTriageReport(verdict);
@@ -332,7 +345,12 @@ export class GenerationJobs {
     }
 
     job.phase = "drafting";
-    const draft = await draftScenarios({ provider, description: job.description });
+    const draft = await draftScenarios({
+      // The one call that runs on the cheap model. Triage above it does not — see `LlmRole`.
+      provider: draftWith,
+      description: job.description,
+      onRetry: (err) => console.warn(`[generation] ${job.id}: drafting — ${err.message}`),
+    });
     this.meter(job, draft.usage);
 
     /**
@@ -387,6 +405,7 @@ export class GenerationJobs {
     job.phase = "triaging";
     const verdict = await triageScenarios({
       provider,
+      onRetry: (err) => console.warn(`[generation] ${job.id}: scenario triage — ${err.message}`),
       description: job.description,
       scenarios,
       changed,

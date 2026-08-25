@@ -1,4 +1,4 @@
-import { LlmAnswerUnusableError, type LlmProvider, type LlmUsage, type ReasoningEffort } from "@goofs/llm";
+import { LlmAnswerUnusableError, addUsage, type LlmProvider, type LlmUsage, type ReasoningEffort } from "@goofs/llm";
 import type { GoofBundleFiles } from "@goofs/goof-sdk";
 import type { Scenario } from "@goofs/types";
 import { generateBundle, repairBundle, type GeneratedBundle } from "./generate";
@@ -212,7 +212,7 @@ export async function generateGoof(options: PipelineOptions): Promise<Generation
         problems: [unusable],
         // A vendor that reported nothing leaves zeroes, which is honest: the alternative is
         // inventing a number for a row whose whole purpose is to say what was spent.
-        usage: plus(
+        usage: addUsage(
           err.usage ?? {
             provider: options.provider.name,
             model: options.provider.model,
@@ -250,7 +250,7 @@ export async function generateGoof(options: PipelineOptions): Promise<Generation
       round,
       files: latest.files,
       problems,
-      usage: plus(latest.usage, discarded),
+      usage: addUsage(latest.usage, discarded),
     };
     attempts.push(attempt);
     options.onAttempt?.(attempt);
@@ -295,32 +295,6 @@ export async function generateGoof(options: PipelineOptions): Promise<Generation
  * what went wrong with the last one, and "the model's answer was not valid JSON" is something
  * it can act on; a stack trace is not.
  */
-/**
- * Adds the cost of any answer that was thrown away to the cost of the one that was kept.
- *
- * The subset fields stay subsets: a cached or thinking count is only meaningful against the
- * input or output it is part of, so both halves are summed together or the row stops adding up.
- * Absent stays absent — if no call in the round reported one, the round did not learn it.
- */
-function plus(base: LlmUsage, extra: LlmUsage[]): LlmUsage {
-  if (extra.length === 0) return base;
-  const all = [base, ...extra];
-  const sum = (pick: (u: LlmUsage) => number | undefined): number | undefined =>
-    all.some((u) => pick(u) !== undefined)
-      ? all.reduce((total, u) => total + (pick(u) ?? 0), 0)
-      : undefined;
-  const cached = sum((u) => u.cachedInputTokens);
-  const reasoning = sum((u) => u.reasoningTokens);
-  return {
-    provider: base.provider,
-    model: base.model,
-    inputTokens: all.reduce((total, u) => total + u.inputTokens, 0),
-    outputTokens: all.reduce((total, u) => total + u.outputTokens, 0),
-    ...(cached === undefined ? {} : { cachedInputTokens: cached }),
-    ...(reasoning === undefined ? {} : { reasoningTokens: reasoning }),
-  };
-}
-
 function unusableMessage(err: LlmAnswerUnusableError): string {
   const partial = err.text?.trim();
   return partial === undefined || partial.length === 0

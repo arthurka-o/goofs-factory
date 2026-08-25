@@ -7,8 +7,8 @@ Last verified: 2026-08-24 on `master`, which is the working branch — all work 
 
 ## Gate
 
-`pnpm typecheck` — 12 tasks, clean. `pnpm test` — **245 passing, 0 failing** (codegen 88,
-runtime 73, platform-primitives 39, tts 19, llm 15, web 11). `pnpm test:browser` — 3 passing,
+`pnpm typecheck` — 12 tasks, clean. `pnpm test` — **248 passing, 0 failing** (codegen 89,
+runtime 73, platform-primitives 39, tts 19, llm 17, web 11). `pnpm test:browser` — 3 passing,
 separate because it needs Playwright's Chromium on the machine, which `pnpm test`'s "runs on a
 fresh checkout" promise cannot cover.
 
@@ -163,6 +163,29 @@ promised state survives, unprompted, and nothing was mis-flagged. `low` costs po
 correctness: more sentences that restate the description instead of deciding something. That
 trade is deliberate — a limp sentence costs one click on the review screen, a forbidden one
 costs a wrong goof. See `TRIAGE_REASONING` and `DRAFT_REASONING` in `codegen/src/triage.ts`.
+
+**Scenario drafting runs on the cheap model; nothing else does.** `LLM_MODEL_DRAFT` picks a
+second model of the same vendor for that one call — a *role*, never a model id, because nothing
+above `@goofs/llm` may name a vendor's product. On `deepseek-v4-flash` drafting held both rules
+`scenario-probe` checks across all five drafts and halved the wait before the review screen
+(25–36s to 12–17s), which is the actual argument: the money is about $0.005 a description.
+
+Two neighbours were measured and **rejected**, which is why the role is this narrow:
+
+- **Triage stays on the default model.** On flash the ten-case battery scored **8/10** against
+  10/10 twice over on pro — and re-running both misses individually got both right, so flash is
+  not wrong about them, it is *inconsistent* about them. That is worse than wrong for the one
+  call that can end a generation, and it was only ever worth $0.0002 a description.
+- **Drafting with thinking off** was tried on flash too: one of two attempts crashed
+  unparseable, and the surviving draft invented an outward chat-posting action for a description
+  that asked only for an overlay. `low` stays.
+
+**Every gate now retries once**, which they did not before — `withOneRetry` was scoped to
+generation rounds, so a vendor returning something unparseable on a triage verdict or a drafted
+scenario set took the whole job down and told the streamer their goof could not be built. Both
+were watched crashing during this work. The retry folds the discarded answer's tokens into the
+returned usage, so a gate that quietly paid twice does not report the same number as one that
+paid once.
 
 **A generation round keeps `high`, and that is the measurement that went the other way.** One
 description at each setting, `--attempts 3`, via `generate-goof --reasoning`:
