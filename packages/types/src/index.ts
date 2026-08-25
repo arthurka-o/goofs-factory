@@ -395,6 +395,7 @@ export interface GenerationRound {
 export type GenerationPhase =
   | "triaging"
   | "drafting"
+  | "specifying"
   | "writing"
   | "fixing"
   | "checking"

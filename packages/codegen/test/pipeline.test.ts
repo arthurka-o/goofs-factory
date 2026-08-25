@@ -32,11 +32,10 @@ const example: WorkedExample = {
 /**
  * The answer shape `generateBundle` asks for, built from a bundle on disk.
  *
- * Every optional file of the bundle is carried through, which is load-bearing rather than
- * tidy: a field missing here mirrors a field missing from the schema, and a field missing
- * from the schema is a file the model cannot return however loudly the prompt asks for it.
- * That is exactly how `logic.test.ts` was asked for, wired into the pipeline, and silently
- * never produced.
+ * **`logic.test.ts` is deliberately not in it**, and that is the shape of the change this
+ * mirrors: the tests are written by an earlier call and handed to every round as fixed input,
+ * so the round's answer has no field to return them in and cannot rewrite them. What a script
+ * here can express is exactly what a model can answer with.
  */
 function answerFor(files: GoofBundleFiles) {
   return {
@@ -47,7 +46,6 @@ function answerFor(files: GoofBundleFiles) {
     logic: files["logic.ts"],
     capabilities: files["capabilities.ts"],
     view: files["view.tsx"] ?? "",
-    tests: files[BUNDLE_TEST] ?? "",
   };
 }
 
@@ -57,15 +55,29 @@ const broken = answerFor({
 });
 const working = answerFor(spotlight);
 
+/** What the tests call answers with, unless a test says otherwise: the real bundle's own file. */
+const WRITTEN_TESTS = spotlight[BUNDLE_TEST].trim();
+
 interface Scripted {
   provider: LlmProvider;
-  /** Every user prompt sent, in order. */
+  /** Every user prompt sent, in order — the tests call first, then one per round. */
   prompts: string[];
+  /** Only the prompts that asked for a bundle, so a round is `rounds[n]` whatever precedes it. */
+  rounds: string[];
   systems: string[];
 }
 
-function scriptedProvider(answers: object[]): Scripted {
+/**
+ * Answers the tests call by the shape of the schema it was handed, and the rounds from the
+ * script.
+ *
+ * Dispatch by shape rather than by call order, for the reason the runtime's own creation tests
+ * learned twice: order works right up until a step is added in front of another, and then every
+ * script silently answers the wrong question with a plausible value.
+ */
+function scriptedProvider(answers: object[], tests = WRITTEN_TESTS): Scripted {
   const prompts: string[] = [];
+  const rounds: string[] = [];
   const systems: string[] = [];
   let call = 0;
 
@@ -79,6 +91,16 @@ function scriptedProvider(answers: object[]): Scripted {
     async generateObject<T>(opts: GenerateObjectOptions<T>): Promise<LlmObjectCompletion<T>> {
       prompts.push(opts.prompt);
       systems.push(opts.system ?? "");
+
+      const wantsTests = opts.schema.safeParse({ tests });
+      if (wantsTests.success) {
+        return {
+          object: wantsTests.data,
+          usage: { provider: "scripted", model: "scripted-1", inputTokens: 10, outputTokens: 20 },
+        };
+      }
+
+      rounds.push(opts.prompt);
       // The last answer repeats, so "never converges" is a script of one entry.
       const answer = answers[Math.min(call, answers.length - 1)];
       call++;
@@ -89,7 +111,7 @@ function scriptedProvider(answers: object[]): Scripted {
     },
   };
 
-  return { provider, prompts, systems };
+  return { provider, prompts, rounds, systems };
 }
 
 const run = (
@@ -135,6 +157,16 @@ function throwingProvider(
       throw new Error("the pipeline should never ask for prose");
     },
     async generateObject<T>(opts: GenerateObjectOptions<T>): Promise<LlmObjectCompletion<T>> {
+      // The tests call is answered off to one side and never fails here: `failOn` counts the
+      // rounds, which is what these tests are about.
+      const wantsTests = opts.schema.safeParse({ tests: WRITTEN_TESTS });
+      if (wantsTests.success) {
+        return {
+          object: wantsTests.data,
+          usage: { provider: "scripted", model: "scripted-1", inputTokens: 10, outputTokens: 20 },
+        };
+      }
+
       call++;
       if (failOn.includes(call)) throw error(call);
       return {
@@ -191,6 +223,14 @@ describe("a round whose answer cannot be read", () => {
         throw new Error("the pipeline should never ask for prose");
       },
       async generateObject<T>(opts: GenerateObjectOptions<T>): Promise<LlmObjectCompletion<T>> {
+        const wantsTests = opts.schema.safeParse({ tests: WRITTEN_TESTS });
+        if (wantsTests.success) {
+          return {
+            object: wantsTests.data,
+            usage: { provider: "scripted", model: "scripted-1", inputTokens: 1, outputTokens: 1 },
+          };
+        }
+
         prompts.push(opts.prompt);
         if (++call === 1) {
           throw new LlmAnswerUnusableError("unusable", {
@@ -232,10 +272,11 @@ describe("a round whose answer cannot be read", () => {
 
     assert.equal(
       result.usage.inputTokens,
-      110,
-      "the answer that was thrown away was still paid for"
+      120,
+      "the answer that was thrown away was still paid for, on top of the round and the" +
+        " 10-token call that wrote the tests"
     );
-    assert.equal(result.usage.outputTokens, 220);
+    assert.equal(result.usage.outputTokens, 240);
     assert.equal(
       result.usage.cachedInputTokens,
       5,
@@ -257,8 +298,8 @@ describe("a round whose answer cannot be read", () => {
     assert.equal(result.attempts.length, 2, "both rounds are on the record");
     assert.equal(
       result.usage.inputTokens,
-      40,
-      "every billed call is accounted for, including the ones that produced nothing"
+      50,
+      "every billed call is accounted for, including the four that produced nothing"
     );
     assert.ok(
       result.problems.some((problem) => problem.message.includes("could not be read")),
@@ -284,13 +325,13 @@ describe("a round whose answer cannot be read", () => {
 });
 
 describe("the repair loop", () => {
-  test("a bundle that validates first time costs one call", async () => {
+  test("a bundle that validates first time costs one round", async () => {
     const scripted = scriptedProvider([working]);
     const result = await run(scripted);
 
     assert.equal(result.ok, true);
     assert.equal(result.attempts.length, 1);
-    assert.equal(result.usage.calls, 1);
+    assert.equal(result.usage.calls, 2, "the round, plus the call that wrote its tests");
     assert.deepEqual(result.problems, []);
     assert.equal(result.name, "Viewer Spotlight");
   });
@@ -311,7 +352,7 @@ describe("the repair loop", () => {
     const scripted = scriptedProvider([broken, working]);
     await run(scripted);
 
-    const repair = scripted.prompts[1];
+    const repair = scripted.rounds[1];
     assert.match(repair, /Property 'nobody' does not exist/);
     assert.match(repair, /logic\.ts/);
     // The whole bundle goes back, not only the file that failed.
@@ -323,8 +364,12 @@ describe("the repair loop", () => {
     const scripted = scriptedProvider([broken, working]);
     await run(scripted);
 
-    assert.equal(scripted.systems.length, 2);
-    assert.equal(scripted.systems[0], scripted.systems[1]);
+    assert.equal(scripted.systems.length, 3, "the tests call and two rounds");
+    assert.equal(
+      new Set(scripted.systems).size,
+      1,
+      "the tests call shares the rounds' prefix, so it is the cheapest call in the run"
+    );
   });
 
   test("a model that never converges stops at the cap", async () => {
@@ -333,7 +378,7 @@ describe("the repair loop", () => {
 
     assert.equal(result.ok, false);
     assert.equal(result.attempts.length, 3);
-    assert.equal(result.usage.calls, 3);
+    assert.equal(result.usage.calls, 4, "three rounds, and the tests they were held to");
     assert.equal(result.problems.length > 0, true);
     // The closest miss is handed back rather than thrown away — it is what a streamer is
     // shown, and what the next round would start from.
@@ -345,9 +390,9 @@ describe("the repair loop", () => {
     const result = await run(scripted, 3);
 
     assert.deepEqual(result.usage, {
-      calls: 3,
-      inputTokens: 300,
-      outputTokens: 600,
+      calls: 4,
+      inputTokens: 310,
+      outputTokens: 620,
       provider: "scripted",
       model: "scripted-1",
     });
@@ -369,15 +414,16 @@ describe("a bundle's own tests are part of converging", () => {
     { file: BUNDLE_TEST, line: 1, message: "the board cannot be marked" },
   ];
 
-  test("a bundle the model returns carries its test file", async () => {
+  test("the bundle carries the tests that were written for it", async () => {
     const scripted = scriptedProvider([working]);
     const result = await run(scripted);
 
     assert.equal(
       result.files[BUNDLE_TEST],
-      spotlight[BUNDLE_TEST].trim(),
-      "the answer schema must have a channel for the file the prompt asks for"
+      WRITTEN_TESTS,
+      "the file the earlier call wrote is the file the runner is handed"
     );
+    assert.equal(result.tests.tests, WRITTEN_TESTS, "and the run says what it was held to");
   });
 
   test("a bundle that typechecks but misbehaves is sent back for repair", async () => {
@@ -396,7 +442,7 @@ describe("a bundle's own tests are part of converging", () => {
     let call = 0;
     await run(scripted, 4, async () => (++call === 1 ? failure : []));
 
-    assert.match(scripted.prompts[1], /the board cannot be marked/);
+    assert.match(scripted.rounds[1], /the board cannot be marked/);
   });
 
   /**
@@ -424,7 +470,7 @@ describe("a bundle's own tests are part of converging", () => {
 
     assert.equal(result.ok, false);
     assert.equal(result.attempts.length, 3, "a failing test costs a round, same as a type error");
-    assert.equal(result.usage.calls, 3);
+    assert.equal(result.usage.calls, 4);
     assert.deepEqual(result.problems, failure);
   });
 
@@ -502,20 +548,31 @@ describe("a run held to approved scenarios", () => {
       maxAttempts: 2,
     });
 
-  test("the sentences reach the first round, and so does the rule that binds them to tests", async () => {
+  test("the sentences reach the round that writes the code", async () => {
     const scripted = scriptedProvider([working]);
     await runWith(scripted);
 
-    assert.match(scripted.prompts[0], /rerolling before anyone has opted in/);
-    assert.match(scripted.prompts[0], /name it with that sentence exactly/);
+    assert.match(scripted.rounds[0], /rerolling before anyone has opted in/);
+  });
+
+  /**
+   * The binding between a sentence and a case name is made where the names are written, which
+   * is one call earlier than the code. A round is only told the file is not its to change.
+   */
+  test("the rule that binds them to case names reaches the call that writes the tests", async () => {
+    const scripted = scriptedProvider([working]);
+    await runWith(scripted);
+
+    assert.match(scripted.prompts[0], /name it with that sentence\nexactly/);
+    assert.match(scripted.rounds[0], /not yours to change/);
   });
 
   test("they reach the repair round too", async () => {
     const scripted = scriptedProvider([broken, working]);
     await runWith(scripted);
 
-    assert.equal(scripted.prompts.length, 2);
-    assert.match(scripted.prompts[1], /rerolling before anyone has opted in/);
+    assert.equal(scripted.rounds.length, 2);
+    assert.match(scripted.rounds[1], /rerolling before anyone has opted in/);
   });
 
   /**
@@ -526,37 +583,38 @@ describe("a run held to approved scenarios", () => {
     const scripted = scriptedProvider([working]);
     await runWith(scripted);
 
-    assert.match(scripted.prompts[0], /must not declare `chat:send`/);
+    assert.match(scripted.rounds[0], /must not declare `chat:send`/);
   });
 
   test("with an outward sentence approved, it says the sentence is the licence", async () => {
     const scripted = scriptedProvider([working]);
     await runWith(scripted, [{ text: "the winner is announced in chat", outward: true }]);
 
-    assert.match(scripted.prompts[0], /the sentence is the licence for it/);
+    assert.match(scripted.rounds[0], /the sentence is the licence for it/);
   });
 
   test("a run with no scenarios says nothing about them at all", async () => {
     const scripted = scriptedProvider([working]);
     await runWith(scripted, []);
 
-    assert.doesNotMatch(scripted.prompts[0], /What it must do/);
+    assert.doesNotMatch(scripted.rounds[0], /What it must do/);
   });
 
   /**
-   * The static half of the gate, reached through the pipeline rather than called directly:
-   * a bundle that validates on its own stops validating once it has sentences to answer to.
+   * A sentence with no case named after it is reported on the result and does not fail the
+   * run, which is the one place this moved to from validation. A round cannot fix a name in a
+   * file it may not edit, so failing here would spend the whole budget on a quotation.
    */
-  test("a bundle that answers none of the sentences does not converge", async () => {
+  test("a sentence that never became a case name is reported, not failed", async () => {
     const scripted = scriptedProvider([working]);
     const result = await runWith(scripted, [
       { text: "restarting keeps who was spotlighted", outward: false },
     ]);
 
-    assert.equal(result.ok, false);
-    assert.match(
-      result.problems.map((problem) => problem.message).join(" | "),
-      /restarting keeps who was spotlighted/
+    assert.equal(result.ok, true);
+    assert.deepEqual(
+      result.tests.missing.map((scenario) => scenario.text),
+      ["restarting keeps who was spotlighted"]
     );
   });
 });

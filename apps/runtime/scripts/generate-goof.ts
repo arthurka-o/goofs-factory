@@ -22,6 +22,7 @@ import { fileURLToPath } from "node:url";
 import {
   buildGenerationPrompt,
   buildSystemPrompt,
+  buildTestsPrompt,
   BUNDLE_REASONING,
   DEFAULT_MAX_ATTEMPTS,
   formatValidationProblems,
@@ -138,8 +139,12 @@ if (!description) usage("Nothing arrived on stdin.");
 if (args.printPrompt) {
   const example = await loadExample(args.example);
   console.log(buildSystemPrompt(example));
-  console.log(`\n${"=".repeat(78)}\n=== user turn ===\n`);
-  console.log(buildGenerationPrompt(description));
+  // Two user turns now, on one shared system prompt: the tests are written first and by their
+  // own call, and the round that writes the code is shown them as input it may not change.
+  console.log(`\n${"=".repeat(78)}\n=== user turn 1: the tests ===\n`);
+  console.log(buildTestsPrompt(description));
+  console.log(`\n${"=".repeat(78)}\n=== user turn 2: the bundle ===\n`);
+  console.log(buildGenerationPrompt(description, [], "// logic.test.ts, as written by the call above"));
   process.exit(0);
 }
 
@@ -177,6 +182,14 @@ const result = await generateGoof({
   runTests: runBundleTests,
   onRetry: (err) => {
     console.log(`  ! ${err.message} — asking once more (that answer is still billed)`);
+  },
+  onTests: (written) => {
+    console.log(
+      `tests: ${written.tests.split("\n").length} lines (${formatUsage(written.usage)})`
+    );
+    for (const scenario of written.missing) {
+      console.log(`    ! no case is named "${scenario.text}"`);
+    }
   },
   onAttempt: (attempt) => {
     const what = attempt.round === 1 ? "generated" : "repaired";

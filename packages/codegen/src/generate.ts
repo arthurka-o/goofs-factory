@@ -48,20 +48,18 @@ const bundleSchema = z.object({
     .describe(
       `The contents of ${BUNDLE_VIEW}, or an empty string for a goof with no overlay presence.`
     ),
-  /**
-   * The field that makes the dynamic gate reachable at all.
-   *
-   * Every other check in the pipeline is static, and the prompt has asked for this file since
-   * tests landed — but a field the schema does not carry is a file the model has no way to
-   * return, so `runTests` was handed bundles that never had tests and reported them clean.
-   * Which is indistinguishable from a bundle whose tests passed.
-   */
-  tests: z
-    .string()
-    .describe(
-      `The contents of ${BUNDLE_TEST}, or an empty string if this goof has no tests worth writing.`
-    ),
 });
+
+/**
+ * **`${BUNDLE_TEST}` is deliberately not a field here, and that absence is a mechanism.**
+ *
+ * It used to be one, which made the round that wrote the implementation the same round that
+ * wrote its acceptance criteria — and a model doing both writes tests its own code passes. The
+ * file now comes from its own earlier call (`tests.ts`) and arrives here as input. Giving the
+ * answer nowhere to put it is what makes "a repair round may not edit the tests" structural
+ * instead of an instruction: a round told its test is failing cannot weaken the test, because
+ * there is no channel to return a different one through.
+ */
 
 export interface GeneratedBundle {
   name: string;
@@ -76,12 +74,12 @@ export interface GeneratedBundle {
  * it costs three lines; not stripping it costs a repair round on a file whose first line is
  * "```ts", which is a syntax error that teaches the model nothing.
  */
-function stripFence(source: string): string {
+export function stripFence(source: string): string {
   const fenced = /^\s*```(?:[a-zA-Z]*)\n([\s\S]*?)\n?```\s*$/.exec(source);
   return (fenced ? fenced[1] : source).trim();
 }
 
-function toBundleFiles(answer: z.infer<typeof bundleSchema>): GoofBundleFiles {
+function toBundleFiles(answer: z.infer<typeof bundleSchema>, tests: string): GoofBundleFiles {
   const files: GoofBundleFiles = {
     [BUNDLE_STATE]: stripFence(answer.state),
     [BUNDLE_CONTROLS]: stripFence(answer.controls),
@@ -92,10 +90,9 @@ function toBundleFiles(answer: z.infer<typeof bundleSchema>): GoofBundleFiles {
   // An empty string means "no overlay", which is a legitimate goof. Writing the file anyway
   // would give the host an empty module to mount and the streamer a blank browser source.
   if (view.length > 0) files[BUNDLE_VIEW] = view;
-  // Same rule, and the same reason: an empty `logic.test.ts` compiles to a module exporting
-  // no cases, which the runner reports as a bundle that declared tests and shipped none.
-  const tests = stripFence(answer.tests);
-  if (tests.length > 0) files[BUNDLE_TEST] = tests;
+  // Put back exactly as it was handed in, on every round. This is the only way this file can
+  // reach a bundle: the model was shown it and did not write it.
+  if (tests.trim().length > 0) files[BUNDLE_TEST] = tests.trim();
   return files;
 }
 
@@ -167,6 +164,14 @@ export interface GenerateOptions {
   description: string;
   /** What the streamer approved, when there is anything. See `PipelineOptions.scenarios`. */
   scenarios?: Scenario[];
+  /**
+   * `logic.test.ts`, written before this call and not answerable by it.
+   *
+   * Shown to the round as the interface it must provide and the behaviour it must produce, and
+   * put back into the answer's files verbatim. Empty only for a caller that generated without
+   * writing tests first, which is no longer any caller the pipeline has.
+   */
+  tests?: string;
 }
 
 /**
@@ -209,7 +214,8 @@ async function generateBundleOnce(
 ): Promise<GeneratedBundle> {
   const result = await options.provider.generateObject({
     system: buildSystemPrompt(options.example),
-    prompt: buildGenerationPrompt(options.description, options.scenarios) + correction,
+    prompt:
+      buildGenerationPrompt(options.description, options.scenarios, options.tests) + correction,
     schema: bundleSchema,
     maxOutputTokens: MAX_BUNDLE_OUTPUT_TOKENS,
     reasoning: options.reasoning ?? BUNDLE_REASONING,
@@ -218,7 +224,7 @@ async function generateBundleOnce(
   return {
     name: result.object.name,
     summary: result.object.summary,
-    files: toBundleFiles(result.object),
+    files: toBundleFiles(result.object, options.tests ?? ""),
     usage: result.usage,
   };
 }
@@ -255,7 +261,8 @@ async function repairBundleOnce(
         options.description,
         options.files,
         options.problems,
-        options.scenarios
+        options.scenarios,
+        options.tests
       ) + correction,
     schema: bundleSchema,
     maxOutputTokens: MAX_BUNDLE_OUTPUT_TOKENS,
@@ -265,7 +272,7 @@ async function repairBundleOnce(
   return {
     name: result.object.name,
     summary: result.object.summary,
-    files: toBundleFiles(result.object),
+    files: toBundleFiles(result.object, options.tests ?? ""),
     usage: result.usage,
   };
 }

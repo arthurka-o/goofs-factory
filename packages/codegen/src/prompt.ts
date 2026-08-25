@@ -109,15 +109,17 @@ has neither: it renders what its state carries. All three are rejected at valida
 
 **Chat is filtered before you see it.** Do not filter it again.
 
-**Test the goof, not the code you wrote.** \`${BUNDLE_TEST}\` drives a goof the way the
-streamer and chat do — press a control, post a message, read the published state — and it runs
-before the goof is kept. Everything else that checks your work is static, and a goof that does
-the wrong thing correctly passes all of it: a board that cannot be marked typechecks fine.
+**Tests come first, and the code does not get to edit them.** \`${BUNDLE_TEST}\` drives a
+goof the way the streamer and chat do — press a control, post a message, read the published
+state — and it runs before the goof is kept. Everything else that checks a bundle is static,
+and a goof that does the wrong thing correctly passes all of it: a board that cannot be marked
+typechecks fine.
 
-Write a case per thing the streamer asked for, name it as the sentence it asserts, and assert
-what the overlay would show. Pin the draws with \`test.random\` whenever the outcome depends
-on chance — an assertion that is only usually true is worse than none, because it can pass on
-a rerun of code that is still broken.
+It is written from the streamer's approved sentences *before* any implementation exists, which
+is the only thing that stops a test from being written to agree with the code beside it. A case
+is named as the sentence it asserts and asserts what the overlay would show. Draws are pinned
+with \`test.random\` whenever the outcome depends on chance — an assertion that is only
+usually true is worse than none, because it can pass on a rerun of code that is still broken.
 `.trim();
 
 const FILE_CONTRACT = `
@@ -132,11 +134,14 @@ A bundle of files. Exact names, exact exports:
 | \`${BUNDLE_ENTRY}\` | a **default** export \`start(goof: GoofContext<State>)\`, optionally returning a cleanup function |
 | \`${BUNDLE_CAPABILITIES}\` | \`capabilities: GoofCapabilityManifest\` |
 | \`${BUNDLE_VIEW}\` | a **default** export \`View({ state, controls }: GoofViewProps<State>)\` — optional |
-| \`${BUNDLE_TEST}\` | a **default** export \`GoofTestCase<State>[]\` — optional, and always worth writing |
+| \`${BUNDLE_TEST}\` | a **default** export \`GoofTestCase<State>[]\` — the acceptance criteria, written first and by its own call |
 
-Two are optional. Leaving out \`${BUNDLE_VIEW}\` is a real choice: a goof with no overlay
-presence is legitimate, and the overlay renders nothing for it. Omit either by answering with
-an empty string.
+\`${BUNDLE_VIEW}\` is optional: a goof with no overlay presence is legitimate, and the overlay
+renders nothing for it. Omit it by answering with an empty string.
+
+\`${BUNDLE_TEST}\` is not written by the call that writes the code, and is not part of that
+answer. It comes first, from the sentences the streamer approved, and the implementation is
+written to satisfy it. The request below says which of the two you are answering.
 
 The platform compiles this module against your bundle. You do not write it and cannot change
 it, but every error it reports is yours to fix:
@@ -195,21 +200,19 @@ ${renderBundle(example.files)}
 }
 
 /**
- * The sentences the streamer approved, and what a bundle owes them.
+ * The sentences the streamer approved, on their way to every call that answers to them.
  *
  * This is the description with its ambiguity already resolved — by a draft the streamer read,
  * corrected, and agreed to. Where the two disagree the sentences win, because they are the
  * half that a person actually looked at.
  *
- * **Each one becomes the name of the case that asserts it**, verbatim. That is the whole of
- * plain-language failure reporting: a failing round reports *"Rerolling before anyone has
- * joined does nothing"* rather than an assertion diff, so the streamer can restate the
- * sentence that broke instead of reading a compiler at someone who cannot act on it. Verbatim
- * rather than "close enough" so the binding is checkable — see `validate.ts`.
+ * **Each one becomes the name of the case that asserts it**, verbatim, and that binding is now
+ * made by the call that writes the tests rather than by the one that writes the code. That is
+ * the whole of plain-language failure reporting: a failing round reports *"Rerolling before
+ * anyone has joined does nothing"* rather than an assertion diff, so the streamer can restate
+ * the sentence that broke instead of reading a compiler at someone who cannot act on it.
  */
 function renderScenarios(scenarios: Scenario[]): string {
-  const outward = scenarios.some((scenario) => scenario.outward);
-
   return `
 ## What it must do
 
@@ -217,26 +220,139 @@ The streamer was shown these sentences and approved them. They are what this goo
 are more specific than the description above — where the two disagree, follow the sentences.
 
 ${scenarios.map((scenario) => `- ${scenario.text}`).join("\n")}
-
-Write one case in \`${BUNDLE_TEST}\` per sentence, and **name it with that sentence exactly**,
-character for character. Extra cases beyond these are welcome; the named ones are the goof's
-acceptance criteria and a name that does not match its sentence is a failure nobody can read.
-
-${
-  outward
-    ? "One of those sentences has the goof posting in the streamer's own chat, so this bundle" +
-      " declares `chat:send` and the sentence is the licence for it."
-    : "None of those sentences has the goof posting in the streamer's own chat, so this bundle" +
-      " **must not declare `chat:send`**. Posting under their account is something the" +
-      " streamer agreed to sentence by sentence, and they have not agreed to it here."
-}
 `.trim();
 }
 
-/** The user turn for a first attempt: the description, and what was approved from it. */
-export function buildGenerationPrompt(description: string, scenarios: Scenario[] = []): string {
-  const asked = `Write the bundle for this goof.\n\n"${description.trim()}"`;
-  return scenarios.length === 0 ? asked : `${asked}\n\n${renderScenarios(scenarios)}`;
+/**
+ * The licence for talking in the streamer's name, stated to the call that declares it.
+ *
+ * Bundle-only: `capabilities.ts` is where this is decided, and validation checks the same fact
+ * against the same sentences afterwards.
+ */
+function renderOutwardRule(scenarios: Scenario[]): string {
+  return scenarios.some((scenario) => scenario.outward)
+    ? "One of those sentences has the goof posting in the streamer's own chat, so this bundle" +
+        " declares `chat:send` and the sentence is the licence for it."
+    : "None of those sentences has the goof posting in the streamer's own chat, so this bundle" +
+        " **must not declare `chat:send`**. Posting under their account is something the" +
+        " streamer agreed to sentence by sentence, and they have not agreed to it here.";
+}
+
+/**
+ * The user turn for the call that writes `logic.test.ts`, and nothing else.
+ *
+ * **The tests are written before the implementation exists**, which is the entire point: a
+ * model writing both in one answer writes tests that pass its own code, so a misread sentence
+ * is misread identically in both files and the suite goes green on the wrong goof. Asked for
+ * separately, the test file is written against the sentences alone and there is no
+ * implementation for it to agree with.
+ *
+ * It runs on the same system prompt as a generation round — the contract, the rules and the
+ * worked example are as much what a test is written against as what code is — so this call is
+ * nearly free on input: the ~12k-token prefix is already in the vendor's cache from the last
+ * generation, and this one leaves it there for the rounds that follow.
+ *
+ * The consequence worth stating out loud is that **the tests fix the interface**. Whatever
+ * `State` fields the assertions read and whatever control ids they press are what the bundle
+ * has to provide, so this call is choosing names for code that does not exist yet. That is a
+ * feature — it is the same direction of causation as a person writing a test first — but it is
+ * why the prompt below spends words on plain names and on not reaching for files that are not
+ * written yet.
+ */
+export function buildTestsPrompt(description: string, scenarios: Scenario[] = []): string {
+  return `
+Write \`${BUNDLE_TEST}\` for this goof, and nothing else. The implementation does not exist
+yet: you are writing what it will have to satisfy, and it will be written against your file.
+
+"${description.trim()}"
+${scenarios.length === 0 ? "" : `\n${renderScenarios(scenarios)}\n`}
+## The file
+
+A **default** export of \`GoofTestCase<State>[]\`. It may import exactly two things:
+
+\`\`\`ts
+import type { GoofTestCase } from "@goofs/goof-sdk";
+import type { State } from "./state";
+\`\`\`
+
+Nothing else in the bundle has been written, so never import \`${BUNDLE_CONTROLS}\` or any
+other file of it. Write control ids as plain string literals.
+
+## You are choosing the interface, not guessing it
+
+The bundle is written afterwards, with this file in front of it, and has to match: every
+\`State\` field your assertions read and every control id you press is something the code must
+then provide. So use plain, obvious names and use them consistently — \`selected\`,
+\`entries\`, \`"reroll"\`, \`"clear"\` — and assert on state the overlay would actually
+render rather than on anything you imagine the implementation keeping internally.
+${
+  scenarios.length === 0
+    ? ""
+    : `
+## One case per sentence
+
+Write a case for each approved sentence, in that order, and **name it with that sentence
+exactly**, character for character. A failing case is reported to the streamer by its name, so
+a paraphrase is a failure nobody can trace back to what they agreed to. Extra cases after them
+are welcome.
+`
+}
+## What a case may do
+
+Drive the goof from outside, exactly as the streamer and chat do — \`press\`, \`say\`,
+\`advance\` — and assert what the platform observed: \`state()\`, \`spoken()\`,
+\`pool()\`, \`controls()\`, \`logs()\`. Never reach inside the implementation; the repair
+loop is free to rewrite it and a test that knows how it works will fail a correct rewrite.
+
+- **Pin every draw** with \`test.random\` when the outcome depends on chance. A test that is
+  only usually true is worse than none: it can pass by luck on code that is broken.
+- **\`test.advance\` moves \`goof.now()\` and nothing else** — a \`setTimeout\` the goof
+  set does not fire early. Never assert that something happens on its own after a delay.
+- **Assert what was asked for and stop there.** A case that also pins down *how* it is done
+  fails an implementation that is right.
+- If something asked for cannot be observed through the handle above, assert the closest thing
+  that can be and say so in the assertion message.
+`.trim();
+}
+
+/**
+ * The tests as the call that writes the code sees them: input, not output.
+ *
+ * **A round cannot edit this file and cannot answer with it** — the answer schema has no field
+ * for it, so the rule is structural rather than an instruction to be talked out of. That is the
+ * rule the whole tests-first change rests on: a model told "your test failed" will otherwise
+ * weaken the test, which is the same defect arriving through a different door.
+ */
+function renderFixedTests(tests: string): string {
+  return `
+## The tests it has to pass
+
+\`${BUNDLE_TEST}\` is already written. It was written from what is asked for above, before any
+implementation existed, so it is what "correct" means here, and it is **not yours to change**:
+it is not part of your answer, and the platform adds it to your bundle exactly as it stands.
+
+Read it as the interface you have to provide — every \`State\` field it touches and every
+control id it presses has to exist, with that name.
+
+\`\`\`ts
+// ${BUNDLE_TEST}
+${tests.trim()}
+\`\`\`
+`.trim();
+}
+
+/** The user turn for a first attempt: the description, what was approved, and the tests. */
+export function buildGenerationPrompt(
+  description: string,
+  scenarios: Scenario[] = [],
+  tests = ""
+): string {
+  const sections = [`Write the bundle for this goof.\n\n"${description.trim()}"`];
+  if (scenarios.length > 0) {
+    sections.push(renderScenarios(scenarios), renderOutwardRule(scenarios));
+  }
+  if (tests.trim().length > 0) sections.push(renderFixedTests(tests));
+  return sections.join("\n\n");
 }
 
 /**
@@ -245,27 +361,41 @@ export function buildGenerationPrompt(description: string, scenarios: Scenario[]
  * The whole bundle goes back rather than a diff or the failing file alone: the files are one
  * unit and most real failures are a disagreement *between* two of them, so a model shown only
  * `logic.ts` will fix the symptom there rather than the state type that caused it.
+ *
+ * The tests go back too, and separately — as the thing to satisfy rather than as one of the
+ * files on the table. A round shown its failing test file among its own sources will edit the
+ * test.
  */
 export function buildRepairPrompt(
   description: string,
   files: GoofBundleFiles,
   problems: ValidationProblem[],
-  scenarios: Scenario[] = []
+  scenarios: Scenario[] = [],
+  tests = ""
 ): string {
-  return `
-The bundle you wrote for this goof does not pass validation.
+  const sections = [
+    `The bundle you wrote for this goof does not pass validation.\n\n"${description.trim()}"`,
+  ];
+  if (scenarios.length > 0) {
+    sections.push(renderScenarios(scenarios), renderOutwardRule(scenarios));
+  }
+  if (tests.trim().length > 0) sections.push(renderFixedTests(tests));
+  sections.push(
+    renderBundle(withoutTests(files)),
+    `## Problems\n\n${formatValidationProblems(problems)
+      .map((line) => `- ${line}`)
+      .join("\n")}`,
+    "Fix the cause rather than the symptom, and answer with the complete bundle again — every" +
+      " file, including the ones you did not change."
+  );
+  return sections.join("\n\n");
+}
 
-"${description.trim()}"
-${scenarios.length === 0 ? "" : `\n${renderScenarios(scenarios)}\n`}
-${renderBundle(files)}
-
-## Problems
-
-${formatValidationProblems(problems)
-  .map((line) => `- ${line}`)
-  .join("\n")}
-
-Fix the cause rather than the symptom, and answer with the complete bundle again — every
-file, including the ones you did not change.
-`.trim();
+/**
+ * The test file is shown once, above, as fixed input. Showing it again among the sources the
+ * round is being asked to rewrite is an invitation to rewrite it.
+ */
+function withoutTests(files: GoofBundleFiles): GoofBundleFiles {
+  const { [BUNDLE_TEST]: _tests, ...rest } = files;
+  return rest;
 }

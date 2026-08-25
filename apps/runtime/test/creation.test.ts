@@ -218,11 +218,15 @@ const SCENARIOS_PASS = { problems: [], outward: [] };
  * triage, and then drafting, each did to this file.
  */
 function scriptedProvider(
-  answer: object,
+  answer: ReturnType<typeof answerFor>,
   triage: object = PASSES_TRIAGE,
   scenarios: object = DRAFTS_SCENARIOS,
   judgement: object = SCENARIOS_PASS
 ): LlmProvider {
+  // The acceptance tests are their own call now, answered with the same bundle's own test
+  // file — the runner really runs it against the bundle, so the two have to come from the
+  // same place or every round fails for a reason that is nothing to do with what is tested.
+  const { tests, ...bundle } = answer;
   return {
     name: "scripted",
     real: true,
@@ -235,7 +239,8 @@ function scriptedProvider(
         first(options, triage) ??
         first(options, judgement) ??
         first(options, scenarios) ??
-        options.schema.parse(answer);
+        first(options, { tests }) ??
+        options.schema.parse(bundle);
       return {
         object: scripted,
         usage: {
@@ -262,6 +267,13 @@ function first<T>(options: GenerateObjectOptions<T>, script: object): T | undefi
   return parsed.success ? parsed.data : undefined;
 }
 
+/**
+ * Both answers a generation needs, off one file set on disk.
+ *
+ * `tests` is no longer a field of the bundle answer — `logic.test.ts` is written by its own
+ * call before the first round and handed back to every round as fixed input — so it is split
+ * out of the object before the bundle is parsed.
+ */
 function answerFor(files: GoofBundleFiles) {
   return {
     name: "Scripted Goof",
@@ -344,9 +356,10 @@ describe("a generation that never converges", () => {
 
     assert.equal(
       rows.length,
-      DEFAULT_MAX_ATTEMPTS + 1,
-      "every round, plus the pass over the sentence the streamer changed — a gate that" +
-        " spends unrecorded money is the same bug as a round that does"
+      DEFAULT_MAX_ATTEMPTS + 2,
+      "every round, plus the pass over the sentence the streamer changed and the call that" +
+        " wrote the tests — a gate that spends unrecorded money is the same bug as a round" +
+        " that does"
     );
     assert.ok(rows.every((row) => row.goofInstanceId === null));
     assert.ok(rows.every((row) => row.streamerId === STREAMER));
@@ -499,7 +512,7 @@ describe("scenarios, in front of the code", () => {
   const REVIEW_STREAMER = "review-streamer";
 
   function jobsFor(
-    answer: object,
+    answer: ReturnType<typeof answerFor>,
     judgement: object = SCENARIOS_PASS,
     scenarios: object = DRAFTS_SCENARIOS
   ): GenerationJobs {
