@@ -7,8 +7,8 @@ Last verified: 2026-08-25 on `master`, which is the working branch — all work 
 
 ## Gate
 
-`pnpm typecheck` — 12 tasks, clean. `pnpm test` — **262 passing, 0 failing** (codegen 103,
-runtime 73, platform-primitives 39, tts 19, llm 17, web 11). `pnpm test:browser` — 3 passing,
+`pnpm typecheck` — 12 tasks, clean. `pnpm test` — **265 passing, 0 failing** (codegen 103,
+runtime 73, platform-primitives 39, tts 19, llm 20, web 11). `pnpm test:browser` — 3 passing,
 separate because it needs Playwright's Chromium on the machine, which `pnpm test`'s "runs on a
 fresh checkout" promise cannot cover.
 
@@ -418,27 +418,38 @@ entry**. Triage, drafting, tests and bundles share nothing with each other, and 
 earlier is one round against another. That mechanism is real, read out of
 `@ai-sdk/deepseek`'s `convertToDeepSeekChatMessages`.
 
-**It costs almost nothing, because each shape warms its own entry.** The zeros were cold start —
-both schemas had changed that morning, `tests` having just left `bundleSchema`. The same
-description run again:
+**The zeros were cold start**, both schemas having changed that morning when `tests` left
+`bundleSchema`. Run the same description again half an hour later and each shape hits its own
+warm entry. So the first read — "the split costs the contract twice, every generation" — was
+wrong, and the second — "it costs one cache entry, ignore it" — was wrong too, because it assumed
+generations close together. **A streamer builds a goof now and then**, and DeepSeek clears
+entries "within a few hours to a few days", so **cold is the normal case** and both calls paying
+full price is what actually happens.
 
-| | run 1, cold | run 2, ~30 min later |
-|---|---|---|
-| tests call | 16,775 in, **0 cached** | 16,775 in, **16,768 cached** (99.96%) |
-| round 1 | 16,986 in, 0 cached | 16,956 in, **8,448 cached** (49.8%) |
-| whole run | 33.8k in / 6.8k out, ~$0.071 | 33.7k in / 5.9k out, ~$0.036 |
+Cold, that inverts the rule everything else here was reasoned about: input cache-miss is **two
+thirds** of the bill and output is one third.
 
-So the split costs one more cache entry and one cold miss after idle, not the contract paid
-fresh every generation — and the fix that was on the table (JSON mode with no schema, so the
-constant `"Return JSON."` leads and our prompt shares a prefix across shapes) buys about a cent a
-generation on the only vendor that works. **Not worth taking.** Reusing `buildSystemPrompt` now
-rests where it should have from the start: one derived description of the platform rather than
-two.
+So the fix was taken — `VendorSpec.schemaLeadsTheRequest`, in `packages/llm/src/vendor.ts`. Ask
+for JSON with *no* schema, so the SDK's injected system message is the constant `"Return JSON."`,
+and append the schema to the end of the prompt instead. The caller's system prompt is then at the
+front where two calls that share one can share its cache, and the shape is validated here rather
+than by the SDK — which was never enforcing it on this vendor anyway.
 
-**Unexplained, and left that way:** why the round hit 49.8% rather than the tests call's 99.96%
-on the same run. Its system half is byte-identical between the two runs and only its user turn
-changed. Nothing here establishes the cause, and a guess written down as a cause is how the first
-version of this paragraph went wrong.
+| same description, cold each time | tests call cached | round 1 cached | input bill |
+|---|---|---|---|
+| run 1, schema leading | 0 of 16,775 | **0** of 16,986 | $0.0446 |
+| run 3, schema at the tail | 0 of 16,783 | **8,064** of 16,951 | $0.0343 |
+
+**23% off the input of every cold generation**, about a cent at peak rates, and the round's hit
+can only have come from the tests call forty seconds earlier under a different schema. It
+generalises: any two calls sharing a system prompt now share its prefix, at the cost of one flag
+in the vendor table.
+
+**Unexplained, and left that way:** it recovers about half the 16.5k system prompt rather than
+all of it — the same ~8k ceiling the round showed warm in run 2, where 100% was available. The
+tests call has hit 16,768 in one go, so the size is reachable. Nothing here establishes why the
+round does not, and a guess written down as a cause is how the first version of this paragraph
+went wrong.
 
 `TESTS_REASONING` is `high` on the argument that a bad test file is paid for by every round
 after it. Still reasoning rather than measurement.

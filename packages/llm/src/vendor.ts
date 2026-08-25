@@ -1,3 +1,4 @@
+import { z } from "zod";
 import {
   generateText as aiGenerateText,
   generateObject as aiGenerateObject,
@@ -63,6 +64,22 @@ interface VendorSpec {
    * request was honoured — which is the failure mode the whole `real` flag exists to avoid.
    */
   reasoningOptions?: (effort: ReasoningEffort) => ProviderOptions | undefined;
+  /**
+   * Whether this vendor's SDK puts the JSON schema *in front of* the system prompt.
+   *
+   * A vendor with no constrained decoding is driven in plain JSON mode instead, and
+   * `@ai-sdk/deepseek` implements that by pushing `"Return JSON that conforms to the following
+   * schema: …"` as the **first** system message, ahead of the caller's. That is fine for
+   * correctness and expensive for caching: a prefix cache keys on leading bytes, so the request
+   * begins with whatever schema this particular call wants, and **every call shape gets its own
+   * cache entry**. Triage, drafting, the tests call and a generation round share nothing,
+   * although ~16k of contract in the system prompt is identical across the last two.
+   *
+   * Set here means "ask for JSON without a schema, and put the schema at the end of the prompt
+   * ourselves" — see `generateObject`. Left unset for vendors that constrain decoding to the
+   * schema, where the schema is not in the messages at all and there is nothing to move.
+   */
+  schemaLeadsTheRequest?: boolean;
 }
 
 const VENDORS: Record<VendorName, VendorSpec> = {
@@ -95,6 +112,7 @@ const VENDORS: Record<VendorName, VendorSpec> = {
     apiKeyEnv: "DEEPSEEK_API_KEY",
     defaultModel: "deepseek-chat",
     createModel: (apiKey, modelId) => createDeepSeek({ apiKey })(modelId),
+    schemaLeadsTheRequest: true,
     /**
      * V4 thinks by default at `high` effort and bills the chain of thought inside
      * `completion_tokens` — as output, the priciest and only uncached side of a call.
@@ -163,10 +181,23 @@ function createVendorProvider(vendor: VendorName, override?: string): LlmProvide
     /**
      * Not every vendor enforces the schema the same way, and the difference is visible to
      * callers. Anthropic and OpenAI constrain decoding to the schema itself; DeepSeek is put
-     * into plain JSON mode with the schema injected into the system prompt, so it can return
-     * well-formed JSON of the wrong shape and fail validation here. Nothing is retried at this
-     * layer — retry and repair are platform policy, per this package's contract — but a caller
-     * that treats a schema violation as impossible is wrong on DeepSeek.
+     * into plain JSON mode with the schema stated in words, so it can return well-formed JSON
+     * of the wrong shape and fail validation here. Nothing is retried at this layer — retry and
+     * repair are platform policy, per this package's contract — but a caller that treats a
+     * schema violation as impossible is wrong on DeepSeek.
+     *
+     * **Where the schema is stated is a cost decision**, which is why this branches. See
+     * `VendorSpec.schemaLeadsTheRequest`: left to the SDK, a schema-less vendor gets the schema
+     * as the first system message, and the request's leading bytes — the only thing a prefix
+     * cache keys on — become this call's schema rather than the caller's prompt. Asking for
+     * JSON with no schema and appending the schema ourselves puts the caller's system prompt at
+     * the front, where two calls that share one can share its cache.
+     *
+     * Measured on a cold generation, which is the case that matters: a tests call and the
+     * generation round behind it carry the same ~16k system prompt and used to pay for it
+     * twice. Cache-miss input is 30x a hit and is roughly two thirds of a cold generation's
+     * bill, output being the other third — the reverse of the warm case everything else here
+     * was reasoned about.
      */
     async generateObject<T>(
       opts: GenerateObjectOptions<T>
@@ -175,8 +206,12 @@ function createVendorProvider(vendor: VendorName, override?: string): LlmProvide
         const result = await aiGenerateObject({
           model,
           system: opts.system,
-          prompt: opts.prompt,
-          schema: opts.schema,
+          ...(spec.schemaLeadsTheRequest
+            ? // `no-schema` makes the SDK's injected system message the constant "Return JSON."
+              // — identical for every call, so it costs one cache block and never splits the
+              // prefix. The shape goes at the *end* of the prompt, after everything cacheable.
+              { output: "no-schema" as const, prompt: opts.prompt + schemaFooter(opts.schema) }
+            : { schema: opts.schema, prompt: opts.prompt }),
           ...reasoningFor(spec, opts.reasoning),
           // No `?? 4096` fallback, unlike `generateText`. That default is right for a goof
           // asking for a line of speech and catastrophic for a bundle, which legitimately runs
@@ -184,8 +219,34 @@ function createVendorProvider(vendor: VendorName, override?: string): LlmProvide
           // vendor's, and none of them should silently get a text-shaped one.
           maxOutputTokens: opts.maxOutputTokens,
         });
+
+        /**
+         * Validated here rather than by the SDK, on the path where the SDK was never doing it:
+         * a vendor in plain JSON mode is not constrained to the schema, so `generateObject`
+         * with a schema was checking an answer the vendor had already been free to get wrong.
+         * The check is the same one, moved — and a failure is the same billed-but-unusable
+         * answer `LlmAnswerUnusableError` exists for, carrying what the vendor charged for it.
+         */
+        if (spec.schemaLeadsTheRequest) {
+          const parsed = opts.schema.safeParse(result.object);
+          if (!parsed.success) {
+            throw new LlmAnswerUnusableError(
+              `${vendor}/${modelId} answered outside the requested schema`,
+              {
+                cause: parsed.error,
+                text: JSON.stringify(result.object),
+                usage: usageOf(vendor, modelId, result),
+              }
+            );
+          }
+          return { object: parsed.data, usage: usageOf(vendor, modelId, result) };
+        }
+
         return { object: result.object as T, usage: usageOf(vendor, modelId, result) };
       } catch (err) {
+        // Ours already, and already carrying its usage — rethrowing it through the translation
+        // below would strip that and report a billed call as having cost nothing.
+        if (err instanceof LlmAnswerUnusableError) throw err;
         /**
          * A completed call whose answer did not parse. Translated rather than propagated: this
          * is the only file allowed to know a vendor SDK's error classes, and the usage riding on
@@ -228,6 +289,24 @@ function reasoningFor(
   if (effort === undefined || spec.reasoningOptions === undefined) return {};
   const options = spec.reasoningOptions(effort);
   return options === undefined ? {} : { providerOptions: options };
+}
+
+/**
+ * The schema, in words, at the very end of the prompt.
+ *
+ * **Appended, never prepended**, for the reason the whole branch exists: everything before this
+ * point is what two calls can share, and a schema inserted earlier would push each call's own
+ * bytes in front of the bytes they have in common. Same rule as the retry correction in
+ * `@goofs/codegen`'s `retry.ts`, for the same reason.
+ *
+ * `z.toJSONSchema` rather than a hand-written description: the `.describe()` text on each field
+ * is what actually tells the model what a field is for, and it survives the conversion.
+ */
+export function schemaFooter<T>(schema: z.ZodType<T>): string {
+  return (
+    "\n\nAnswer with JSON conforming to this schema, and nothing else:\n" +
+    JSON.stringify(z.toJSONSchema(schema))
+  );
 }
 
 function usageOf(
