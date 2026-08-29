@@ -561,6 +561,15 @@ production. Until then assume all of the above holds; after, assume none of it d
 
 ## Known incomplete, deliberately
 
+- **Rehearsal chat is fixture-only, and that is a stopgap.** The simulated chat source is pinned
+  to `createFixtureProvider()` (commit `b3dff7b`) because the previous design auto-chattered on a
+  `setInterval` against the resolved vendor — unbounded spend on a deployment with a key set for
+  goof creation. The intended design is not "vendor instead of fixture": it is a tiny prompt to
+  the cheap model (`LLM_MODEL_DRAFT` role) with the goof description and a message count, called
+  **once** when the streamer asks — no timer — with the batch **saved** so a rehearsal replays
+  the same lines with no further call, and a UX affordance to request another set. The batching
+  (`BATCH_SIZE`) and `tick`-into-prompt determinism are already the right shape; what changes is
+  the timer, persistence, and the "generate another set" control.
 - **Chat filtering filters nothing.** The seam is wired into every instance
   (`FilteredChatSource`) and passes everything through. What is missing above it is config:
   policy is meant to be per-instance and streamer-configured, and there is no column, no panel
