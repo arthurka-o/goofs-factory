@@ -36,6 +36,7 @@ if (provider.name !== requested) {
 const started = Date.now();
 const text = await provider.generateText({
   system: "You are terse. Answer in one short sentence.",
+  prompt: "Name one thing a Twitch streamer does during a stream.",
   /**
    * Room for a thinking model to think *and* answer.
    *
