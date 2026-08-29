@@ -1,5 +1,5 @@
 import { createServer } from "node:http";
-import { resolveLlmProvider } from "@goofs/llm";
+import { createFixtureProvider, resolveLlmProvider } from "@goofs/llm";
 import { resolveTtsRegistry } from "@goofs/tts";
 import { env } from "./env";
 import { db } from "./db";
@@ -44,7 +44,12 @@ async function main(): Promise<void> {
   // the one thing dry-mode may not do.
   const simulated = new SimulatedChatSource({
     source: TWITCH_SOURCE,
-    llm,
+    // Always the fixture, never the deployment's vendor — even when a key is configured for
+    // goof creation. Auto-chatter runs on a bare interval for as long as the runtime is up, so
+    // wiring it to a paid vendor turns "left the rehearsal on" into unbounded spend on fake
+    // people talking. Goof *generation* is the only thing that may reach the real vendor; a
+    // rehearsal chat line is not worth a metered call.
+    llm: createFixtureProvider(),
     // Every pool registered by every running goof. One rehearsal channel feeds every
     // instance, exactly as one Twitch channel does — a rehearsal with a different fan-out
     // shape than the live path would be rehearsing something we never run.
