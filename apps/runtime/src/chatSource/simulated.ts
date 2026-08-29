@@ -51,12 +51,15 @@ const CAST: readonly CastMember[] = [
 ].map((login) => ({ userId: `sim-${login}`, userLogin: login, displayName: login }));
 
 /**
- * Last-resort lines, used only when a real vendor errors mid-rehearsal.
+ * Last-resort lines, for when `generateObject` throws.
  *
- * This is no longer the no-credentials path. `@goofs/llm` resolves to its fixture provider
- * when no key is set, so generation always works and the old `isLlmConfigured()` branch is
- * gone — a vendor check had no business in a chat source. What remains is the case a bank of
- * canned text is actually right for: the network failed and a rehearsal should not stall.
+ * `index.ts` now hands this source the fixture provider unconditionally (see the note on
+ * `SimulatedChatSourceDeps.llm`), and the fixture is in-process and does not fail — so in
+ * practice these are unreachable today. They stay as the honest fallback for any throw the
+ * call can still produce (an unparseable answer, a schema mismatch) so a rehearsal degrades
+ * to canned chat rather than stalling. This has not been the no-credentials path since the
+ * old `isLlmConfigured()` branch was removed — a vendor check had no business in a chat
+ * source.
  */
 const CANNED_LINES = [
   "!play",
@@ -86,9 +89,13 @@ export interface SimulatedChatSourceDeps {
    */
   source?: ChatSourceIdentity;
   /**
-   * Passed in, never imported — the same rule every other capability follows. With no key
-   * configured this is the fixture, which is what makes a rehearsal runnable on a fresh
-   * checkout with no credentials and no spend.
+   * Passed in, never imported — the same rule every other capability follows.
+   *
+   * `index.ts` always hands this the fixture, even on a deployment with a vendor key set for
+   * goof creation. Auto-chatter runs on a bare interval for as long as the runtime is up, so a
+   * paid vendor here turns "left the rehearsal on" into unbounded spend. The fixture keeps a
+   * rehearsal runnable on a fresh checkout *and* free on a configured one; goof generation is
+   * the only path that may reach the real vendor.
    */
   llm: LlmProvider;
   /**
@@ -293,12 +300,14 @@ export class SimulatedChatSource implements ChatSource {
   }
 
   /**
-   * One vendor round-trip per `BATCH_SIZE` messages, not one per message.
+   * One provider round-trip per `BATCH_SIZE` messages, not one per message.
    *
-   * The Implementation Plan's own scaling note — "collect 3-5s, make one call, and cost stays
-   * flat in viewer count" — applies to the rehearsal harness as much as to a goof, and more
-   * bluntly: a per-message call at ten a minute is six hundred an hour to watch fake people
-   * talk. Batching makes leaving a rehearsal running overnight a mistake that costs cents.
+   * The provider here is always the fixture now (see `SimulatedChatSourceDeps.llm`), so this
+   * is no longer about spend — it is about the rehearsal harness having the same call shape as
+   * the live path the Implementation Plan's scaling note describes ("collect 3-5s, make one
+   * call, and cost stays flat in viewer count"). It also kept the old vendor-backed rehearsal
+   * from being a per-message call at ten a minute; that hazard is gone with the vendor, but a
+   * batched call is still the right shape to rehearse.
    */
   private refill(): Promise<void> {
     if (this.refilling) return this.refilling;
