@@ -14,6 +14,7 @@ Read a directory for: what the vendor actually wrote, what it cost, and what it 
 | | |
 |---|---|
 | [`2026-08-25-tests-first/`](2026-08-25-tests-first) | The tests-before-code split: what a real generation does with it, where the prompt cache goes, and whether the tests call can think less. |
+| [`2026-08-29-failing-tests/`](2026-08-29-failing-tests) | Trying to make a generated test fail on round one so a repair round is exercised. Two trapped descriptions, both converged round one — the finding is that they did. |
 
 ## Conventions
 

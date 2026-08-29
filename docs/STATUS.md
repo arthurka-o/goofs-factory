@@ -3,7 +3,7 @@
 **The only place milestone status lives.** README and [Implementation Plan](Implementation%20Plan.md)
 link here rather than restating it. If you update state, update it here and nowhere else.
 
-Last verified: 2026-08-25 on `master`, which is the working branch — all work lands there directly.
+Last verified: 2026-08-29 on `master`, which is the working branch — all work lands there directly.
 
 ## Gate
 
@@ -48,8 +48,11 @@ from one sample.
 
 Every generated bundle now carries `logic.test.ts`, written by its own call before the code and
 run before a round is accepted — see "Generated tests" below. That closes the hole this section
-describes, and the running-them half has been through a real generation: the goof below wrote
-three of its own tests and passed them. The writing-them-first half has not.
+describes, and both halves have been through a real generation: a goof wrote its own tests first
+and the round that followed passed them. What has **not** happened is a round-one test *failure*
+— five real generations through tests-first have all converged on round one, so a repair round
+handed a failing test it may not weaken is still exercised only by scripted tests. See
+[`measurements/2026-08-29-failing-tests/`](../measurements/2026-08-29-failing-tests).
 
 A described goof now reaches a control panel: `POST /goofs` runs the pipeline as a polled job,
 stores the result through the same `storeGoofBundle` the contract goofs are seeded with, creates
@@ -399,7 +402,23 @@ What it demonstrates, which is the whole reason the change exists:
 - The round passed them on the first attempt, so **no real repair round has yet been handed a
   failing test it may not weaken.** That path is covered by two scripted tests — one scripts a
   round that tries to answer with a weakened test file and asserts it never reaches the bundle —
-  but not by a vendor. It is the top item under "Next" for that reason.
+  but not by a vendor.
+
+**Making a round fail turned out to be the hard part**, measured 2026-08-29 —
+[`measurements/2026-08-29-failing-tests/`](../measurements/2026-08-29-failing-tests). Two
+`generate-goof` runs, each a vote-tally description with a behavioural trap the first bundle was
+expected to miss; both converged on round one with the tests passing. Run 1's trap ("switch your
+vote moves it, doesn't add one") was written as a case verbatim and round one got it right,
+reset-clears-the-per-viewer-memory and all. Run 2's trap ("highlight whichever option is ahead,
+tied means neither") never entered the test file at all: the tests call kept "which is ahead" as
+a view computation rather than a state field, and `logic.test.ts` runs against `logic.ts` +
+`state.ts` only. **Two things this pins down.** Tests-first is very good at round-one
+convergence — the tests fix the interface and a strong model conforms. And **derived-display
+behaviour is outside what tests-first can catch by construction**: the tests call correctly
+declines to invent a state field for a pure function of already-tested state, and once it is in
+the view, `runGoofTests` cannot assert it — the same shape of gap as `outward` sentences, one
+axis over. A real repair round still wants a **multi-feature** description (Burning Chatter, the
+one on record that failed round one, had six sentences and failed on an empty-list case).
 
 What it cost, and the prediction it broke: **the tests call is round-shaped, not gate-shaped.**
 16.8k in / 3.7k out to write the tests against the round's 17.0k in / 3.0k out, and on the second
@@ -605,6 +624,12 @@ production. Until then assume all of the above holds; after, assume none of it d
   scenario flag exists for, gets a case that cannot assert the thing it names. It is the one
   gap that showed up while writing the tests-first call, and closing it is a `posted()` on
   `GoofTest` plus the same in `runGoofTests`.
+- **A `GoofTest` cannot observe the overlay either**, and that one bit on 2026-08-29: a
+  described "highlight whichever option is ahead" is a pure function of state that the tests
+  call correctly keeps in the view, where `runGoofTests` — `logic.ts` + `state.ts` only — cannot
+  reach it. So a whole class of described behaviour ("show the winner", "show percentages")
+  produces a bundle no generated test constrains. Sibling of the `outward` gap above; no clean
+  fix, since forcing derived values into state to make them testable is the wrong trade.
 - **`llm.generateObject` has no caller in a shipped bundle** — exercised only by tests.
 - **Two of three LLM vendors have never answered a real call.** DeepSeek has. Anthropic and OpenAI
   are unproven on exactly the axis the three differ on: structured output.
@@ -621,15 +646,19 @@ production. Until then assume all of the above holds; after, assume none of it d
 
 ## Next, in dependency order
 
-**Start here: a run where the tests fail.** Tests-before-code landed on 2026-08-25 and one real
-generation has been through it (below) — but it converged on round one, so **the rule the whole
-change rests on has never been exercised**: no repair round has yet been shown a failing test it
-is not allowed to weaken. A description with a case the first round will miss is what tests it,
-and `--attempts 3` bounds the cost at about $0.15.
+**Start here: a run where the tests fail.** Still the top item — five real generations through
+tests-first have all converged on round one, so no repair round has been shown a failing test it
+may not weaken. Two deliberately-trapped `generate-goof` runs on 2026-08-29 both converged
+anyway (see "Generated tests" and `measurements/2026-08-29-failing-tests/`), so the next attempt
+needs a **multi-feature** description with a state-visible edge case — Burning Chatter, the one
+on record that failed round one, had six sentences and failed on an empty list. `--attempts 3`
+bounds the cost at about $0.15.
 
 - **The web path is untried since the split.** Every run so far was `generate-goof`, so tests
   were written from the description alone; nothing has yet written them from *approved
-  sentences*, which is the path where each one has to come back as a case name verbatim.
+  sentences*, which is the path where each one has to come back as a case name verbatim. This is
+  also the better vehicle for the failing-round run above: a multi-sentence spec is what the
+  scenario flow produces.
 
 Then, in dependency order:
 
