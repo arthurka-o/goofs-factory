@@ -28,9 +28,20 @@ export const dynamic = "force-dynamic";
 const FALLBACK_PLACEHOLDER =
   "Every 10 messages in chat, one is picked at random and read out loud on stream.";
 
-export default async function Home() {
+const SECTIONS: SectionId[] = ["make", "goofs", "usage", "library", "settings"];
+
+export default async function Home({
+  searchParams,
+}: {
+  searchParams: Promise<{ s?: string }>;
+}) {
   const session = await getSession();
   if (!session) return <SignIn />;
+
+  const { s } = await searchParams;
+  const initialSection: SectionId = SECTIONS.includes(s as SectionId)
+    ? (s as SectionId)
+    : "make";
 
   const { streamer } = session;
   const name = streamer.twitchDisplayName ?? streamer.twitchLogin ?? "signed in";
@@ -105,6 +116,7 @@ export default async function Home() {
       goofCount={goofs.length}
       devPages={devPagesEnabled}
       sections={sections}
+      initialSection={initialSection}
     />
   );
 }
