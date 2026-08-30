@@ -32,6 +32,8 @@ process.env.INTERNAL_API_TOKEN = "internal-token";
 const { goofDefinitions, goofInstances, sessions, streamers } = await import("@goofs/db");
 const { db } = await import("@/lib/db");
 const uploads = await import("@/app/api/uploads/[file]/route");
+const assetsRoute = await import("@/app/api/assets/route");
+const assetFileRoute = await import("@/app/api/assets/[file]/route");
 const goofs = await import("@/app/api/goofs/route");
 const viewChunk = await import("@/app/overlay/[instanceId]/[token]/view/[hash]/route");
 
@@ -127,6 +129,80 @@ describe("the uploads route serves images and nothing else", () => {
       params: Promise.resolve({ file }),
     });
   }
+});
+
+describe("the asset library is per-streamer and typed", () => {
+  const COOKIE = `gf_session=${SESSION}`;
+
+  function upload(file: File, cookie: string | null = COOKIE): Promise<Response> {
+    const form = new FormData();
+    form.set("file", file);
+    return assetsRoute.POST(
+      new Request("http://web.test/api/assets", {
+        method: "POST",
+        headers: cookie ? { cookie } : {},
+        body: form,
+      }) as never
+    );
+  }
+
+  function list(kind?: string, cookie: string | null = COOKIE): Promise<Response> {
+    const url = kind
+      ? `http://web.test/api/assets?kind=${kind}`
+      : "http://web.test/api/assets";
+    return assetsRoute.GET(
+      new Request(url, { headers: cookie ? { cookie } : {} }) as never
+    );
+  }
+
+  test("upload needs a session", async () => {
+    const res = await upload(new File(["x"], "a.mp3", { type: "audio/mpeg" }), null);
+    assert.equal(res.status, 401);
+  });
+
+  test("an audio upload is stored, listed by kind, and served back", async () => {
+    const res = await upload(new File(["ID3 pretend"], "Airhorn.mp3", { type: "audio/mpeg" }));
+    assert.equal(res.status, 200);
+    const { asset } = (await res.json()) as { asset: { id: string; url: string; kind: string; name: string } };
+    assert.equal(asset.kind, "audio");
+    assert.equal(asset.name, "Airhorn");
+    assert.match(asset.url, /^\/api\/assets\/[0-9a-f-]{36}\.mp3$/);
+
+    const audio = (await (await list("audio")).json()) as { assets: { id: string }[] };
+    assert.ok(audio.assets.some((a) => a.id === asset.id), "it shows up in the audio list");
+
+    const images = (await (await list("image")).json()) as { assets: unknown[] };
+    assert.equal(images.assets.length, 0, "and not in the image list");
+
+    const served = await assetFileRoute.GET(new Request("http://web.test/x"), {
+      params: Promise.resolve({ file: asset.url.split("/").pop()! }),
+    });
+    assert.equal(served.status, 200);
+    assert.equal(served.headers.get("content-type"), "audio/mpeg");
+    assert.equal(await served.text(), "ID3 pretend");
+  });
+
+  test("a non-media file is refused", async () => {
+    const res = await upload(new File(["<script>"], "x.html", { type: "text/html" }));
+    assert.equal(res.status, 415);
+  });
+
+  test("one streamer's library is invisible to another", async () => {
+    db.insert(streamers).values({ id: "streamer-2" }).run();
+    db.insert(sessions)
+      .values({
+        id: "session-2",
+        streamerId: "streamer-2",
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      })
+      .run();
+
+    await upload(new File(["mine"], "secret.mp3", { type: "audio/mpeg" }));
+    const theirs = (await (await list(undefined, "gf_session=session-2")).json()) as {
+      assets: unknown[];
+    };
+    assert.equal(theirs.assets.length, 0);
+  });
 });
 
 describe("the overlay token gates the view chunk", () => {

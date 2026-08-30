@@ -17,7 +17,7 @@ import { runBundleTests } from "../src/goof/testRunner";
  */
 
 describe("a bundle's own tests", () => {
-  for (const slug of ["spotlight", "bingo"]) {
+  for (const slug of ["spotlight", "bingo", "soundboard"]) {
     test(`${slug} passes its own logic.test.ts`, async () => {
       const problems = await runBundleTests(await readBundle(slug));
       assert.deepEqual(problems, [], problems.map((p) => p.message).join("\n"));

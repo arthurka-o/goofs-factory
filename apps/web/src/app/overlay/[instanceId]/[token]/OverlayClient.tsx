@@ -20,6 +20,7 @@ export function OverlayClient({
   instanceId,
   token,
   bundleHash,
+  hasView,
   initialState,
   initialVersion,
   initialControls,
@@ -28,6 +29,9 @@ export function OverlayClient({
   instanceId: string;
   token: string;
   bundleHash: string;
+  /** False for a goof with no `view.tsx` — a soundboard. The host still connects for `audio`
+   *  events, it just mounts nothing. */
+  hasView: boolean;
   initialState: unknown;
   initialVersion: number;
   initialControls: Record<string, ControlValue>;
@@ -103,6 +107,15 @@ export function OverlayClient({
           draw();
           return;
         }
+        if (message.type === "audio") {
+          // A streamer pressed an audio control. Same platform-owned playback path as speech,
+          // minus the analyser subscription and the end report — nothing is bound to it and
+          // nothing is awaiting it. One channel per control so mashing a pad restarts that
+          // clip while different pads overlap.
+          void audio.play(`sfx:${message.controlId}`, message.url);
+          setBlocked(audio.isBlocked());
+          return;
+        }
         if (message.type === "speech") {
           // The goof asked for text to be spoken as a speaker; everything from here is ours.
           //
@@ -123,17 +136,23 @@ export function OverlayClient({
       });
     };
 
-    void (async () => {
-      const chunk = (await import(
-        /* webpackIgnore: true */ /* turbopackIgnore: true */ `/overlay/${instanceId}/${token}/view/${bundleHash}`
-      )) as ViewChunk;
-      if (disposed) return;
+    if (hasView) {
+      void (async () => {
+        const chunk = (await import(
+          /* webpackIgnore: true */ /* turbopackIgnore: true */ `/overlay/${instanceId}/${token}/view/${bundleHash}`
+        )) as ViewChunk;
+        if (disposed) return;
 
-      // The audio bridge is handed to the chunk here — capability passing at the view layer.
-      handle = chunk.mount(container, { audio });
-      draw();
+        // The audio bridge is handed to the chunk here — capability passing at the view layer.
+        handle = chunk.mount(container, { audio });
+        draw();
+        connect();
+      })();
+    } else {
+      // No view chunk was ever emitted (a soundboard). Nothing to mount; the socket is still
+      // the point, since a press on an audio control arrives over it.
       connect();
-    })();
+    }
 
     const unblock = () => {
       void audio.resume().then(() => setBlocked(audio.isBlocked()));
@@ -149,7 +168,7 @@ export function OverlayClient({
       handle?.unmount();
       audio.dispose();
     };
-  }, [instanceId, token, bundleHash, wsUrl]);
+  }, [instanceId, token, bundleHash, hasView, wsUrl]);
 
   return (
     <>

@@ -40,6 +40,7 @@ interface BingoState {
 
 const SPOTLIGHT = "def-spotlight";
 const BINGO = "def-bingo";
+const SOUNDBOARD = "def-soundboard";
 
 /**
  * What a definition declared in `capabilities.ts`, read back off the stored version row
@@ -250,12 +251,14 @@ describe("M2 (a) — no goof-specific code in any shared package", () => {
   const GOOF_CONCEPTS = [
     "spotlight",
     "bingo",
+    "soundboard",
     "reroll",
     "selectedviewer",
     "viewerimage",
     "clearboard",
     "def-spotlight",
     "def-bingo",
+    "def-soundboard",
   ];
 
   /**
@@ -266,7 +269,12 @@ describe("M2 (a) — no goof-specific code in any shared package", () => {
    */
   const VENDOR_NAMES = ["elevenlabs", "xi-api-key", "azure", "ocp-apim", "eleven_flash"];
 
-  const CONTRACT_SURFACES = ["packages/goof-sdk/src", "goofs/spotlight", "goofs/bingo"];
+  const CONTRACT_SURFACES = [
+    "packages/goof-sdk/src",
+    "goofs/spotlight",
+    "goofs/bingo",
+    "goofs/soundboard",
+  ];
 
   test("shared packages name no concept from one specific goof", async () => {
     const offences: string[] = [];
@@ -659,6 +667,92 @@ describe("TTS is provider-agnostic end to end", () => {
   });
 });
 
+describe("the audio control kind plays a clip the goof never touches", () => {
+  let dir: string;
+  let platform: TestPlatform;
+
+  before(async () => {
+    dir = await mkdtemp(join(tmpdir(), "goofs-soundboard-"));
+    platform = await createTestPlatform(dir);
+  });
+
+  after(async () => {
+    await platform.shutdown();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  /**
+   * The soundboard is the third structurally different goof: no view, no state, no capability,
+   * and a `logic.ts` that only declares its pads. Everything it does is a property of how the
+   * platform handles the `audio` control kind — which is exactly what makes it worth a contract
+   * test rather than trusting the fixture.
+   */
+  test("a press on an audio control emits an audio event and the goof stays opaque", async () => {
+    const { instanceId } = seededGoof(platform, SOUNDBOARD);
+    await platform.manager.startInstance(instanceId);
+    const runtime = platform.manager.get(instanceId)!;
+
+    const pads = runtime.snapshot().controls;
+    assert.equal(pads.length, 12, "twelve pads, declared at start");
+    assert.ok(pads.every((c) => c.kind === "audio"));
+
+    const clip = "/api/assets/11111111-1111-1111-1111-111111111111.mp3";
+
+    // Assigning a clip and firing it are the same dispatch — see AudioControl. Either way the
+    // platform emits a playback event; nothing in the goof is listening.
+    assert.equal(runtime.dispatchControl("pad:3", clip), true, "an audio press is never a no-op");
+
+    await waitFor(
+      () => platform.eventsFor(instanceId).some((e) => e.type === "audio"),
+      "an audio event was broadcast"
+    );
+
+    const audio = platform
+      .eventsFor(instanceId)
+      .filter((e): e is Extract<RuntimeEvent, { type: "audio" }> => e.type === "audio");
+    assert.equal(audio.length, 1);
+    assert.equal(audio[0].url, clip, "the event carries the clip the panel assigned");
+    assert.equal(audio[0].controlId, "pad:3", "keyed by the pad, so the overlay can channel it");
+
+    // The clip URL lives on the instance's control values, never in goof state — same boundary
+    // as speech, and here the goof has no state at all.
+    assert.deepEqual(runtime.snapshot().data, {}, "a soundboard publishes nothing");
+    assert.equal(runtime.currentControlValues()["pad:3"], clip, "the assignment persists");
+
+    // Firing again with no fresh assignment still plays: the panel re-sends the stored URL.
+    runtime.dispatchControl("pad:3", clip);
+    await waitFor(
+      () => platform.eventsFor(instanceId).filter((e) => e.type === "audio").length === 2,
+      "a replay is another event"
+    );
+
+    // Declared nothing, reached for nothing, warned about nothing.
+    assert.deepEqual(declaredCapabilities(platform, SOUNDBOARD), []);
+    assert.deepEqual(
+      platform
+        .eventsFor(instanceId)
+        .filter((e) => e.type === "log" && e.message.includes("without declaring")),
+      []
+    );
+  });
+
+  test("an audio control with no clip assigned does nothing", async () => {
+    const { instanceId } = seededGoof(platform, SOUNDBOARD);
+    const runtime = platform.manager.get(instanceId)!;
+    const before = platform.eventsFor(instanceId).filter((e) => e.type === "audio").length;
+
+    // A bare press with no value — the panel disables this, but the runtime must not assume it.
+    runtime.dispatchControl("pad:8", null);
+    await new Promise((r) => setTimeout(r, 20));
+
+    assert.equal(
+      platform.eventsFor(instanceId).filter((e) => e.type === "audio").length,
+      before,
+      "no clip, no sound"
+    );
+  });
+});
+
 describe("M3 — the overlay host contract", () => {
   let dir: string;
   let platform: TestPlatform;
@@ -698,6 +792,33 @@ describe("M3 — the overlay host contract", () => {
       chunks.get(SPOTLIGHT),
       chunks.get(BINGO),
       "two structurally different goofs must not compile to the same view"
+    );
+  });
+
+  /**
+   * `view.tsx` is optional, and the soundboard is the goof that exercises that. The host must
+   * report no view rather than 404 on a chunk the loader never emitted — the overlay page
+   * reads `hasView` and mounts nothing.
+   */
+  test("a goof with no view.tsx produces no chunk and says so on the snapshot", async () => {
+    const goof = seededGoof(platform, SOUNDBOARD);
+    await platform.manager.load(goof.instanceId);
+
+    assert.equal(
+      platform.manager.viewChunkPath(goof.bundleHash),
+      null,
+      "no view.tsx, no chunk"
+    );
+
+    const snapshot = await platform.manager.snapshot(goof.instanceId);
+    assert.equal(snapshot.hasView, false, "the host is told not to fetch a chunk");
+
+    const spotlight = seededGoof(platform, SPOTLIGHT);
+    await platform.manager.load(spotlight.instanceId);
+    assert.equal(
+      (await platform.manager.snapshot(spotlight.instanceId)).hasView,
+      true,
+      "and a goof that has one still reports it"
     );
   });
 

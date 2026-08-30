@@ -68,6 +68,43 @@ export const sessions = sqliteTable(
   (table) => [index("sessions_streamer_idx").on(table.streamerId)]
 );
 
+/**
+ * A streamer's uploaded media, reusable across their goofs.
+ *
+ * The thing an `image` or `audio` control points at. Before this, an upload was an anonymous
+ * file in a shared directory named by a random UUID: no owner, no type the platform could
+ * read, no way to list what a streamer had uploaded, and the 500MB ceiling was global rather
+ * than per-account. A row here is what turns "the streamer filled a slot" into "the streamer
+ * has a library, and a slot references an item of the right kind".
+ *
+ * The stored **control value stays a URL** (`/api/assets/<id>`), not this id — a goof reads a
+ * URL string exactly as it did when the value came from `/api/uploads`, and nothing in the
+ * runtime has to resolve an id. This row exists for the web app: listing the picker, filtering
+ * by kind, enforcing the quota, and deleting. The cost is that renaming or replacing an asset
+ * does not propagate to slots already pointing at the old URL; acceptable for now, and the
+ * same behaviour `image` already had.
+ */
+export const assets = sqliteTable(
+  "assets",
+  {
+    id: text("id").primaryKey(),
+    streamerId: text("streamer_id")
+      .notNull()
+      .references(() => streamers.id, { onDelete: "cascade" }),
+    /** What a control's `accept` is matched against. `image` covers the existing upload path. */
+    kind: text("kind").$type<"image" | "audio">().notNull(),
+    /** Streamer-facing label, shown in the picker. Defaults from the uploaded filename. */
+    name: text("name").notNull(),
+    /** File on disk under `UPLOADS_DIR`, named `<id><ext>`. The URL is derived, not stored. */
+    ext: text("ext").notNull(),
+    mimeType: text("mime_type").notNull(),
+    /** Bytes on disk, summed per streamer for the quota. */
+    bytes: integer("bytes").notNull(),
+    createdAt: text("created_at").notNull().default(now),
+  },
+  (table) => [index("assets_streamer_kind_idx").on(table.streamerId, table.kind)]
+);
+
 /** Identity and metadata only. No code, no streamer data. */
 export const goofDefinitions = sqliteTable("goof_definitions", {
   id: text("id").primaryKey(),
@@ -355,6 +392,7 @@ export const goofGenerationAttempts = sqliteTable(
 
 export type StreamerRow = typeof streamers.$inferSelect;
 export type SessionRow = typeof sessions.$inferSelect;
+export type AssetRow = typeof assets.$inferSelect;
 export type GoofDefinitionRow = typeof goofDefinitions.$inferSelect;
 export type GoofDefinitionVersionRow = typeof goofDefinitionVersions.$inferSelect;
 export type GoofInstanceRow = typeof goofInstances.$inferSelect;

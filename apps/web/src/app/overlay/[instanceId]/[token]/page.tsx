@@ -57,6 +57,7 @@ export default async function OverlayPage({
         instanceId={instanceId}
         token={token}
         bundleHash={snapshot.bundleHash}
+        hasView={snapshot.hasView}
         initialState={snapshot.state.data}
         initialVersion={snapshot.state.version}
         initialControls={snapshot.instance.controlValues}

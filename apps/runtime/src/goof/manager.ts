@@ -226,6 +226,7 @@ export class GoofManager {
       running: runtime.isRunning(),
       chatMode: this.deps.chatMode(),
       bundleHash: version!.bundleHash,
+      hasView: this.viewChunkPath(version!.bundleHash) !== null,
       // Every vendor a voice may be bound to, so the panel can offer the choice, plus the
       // one an unbound voice falls back to — which is what "will speech work at all" means.
       tts: {

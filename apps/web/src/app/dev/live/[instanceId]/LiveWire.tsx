@@ -63,6 +63,14 @@ function annotate(event: RuntimeEvent): Omit<Entry, "seq" | "at" | "payload"> {
           "The speech director synthesized a line, stored the bytes, and delivered. Nothing was persisted — speech is pure fan-out. The URL points at the runtime's own /tts route.",
         trace: { id: "speech", label: "From speak() to sound and motion" },
       };
+    case "audio":
+      return {
+        kind: "audio",
+        summary: event.controlId,
+        origin:
+          "The panel pressed an audio control. The instance read the clip off the control's stored value and fanned out — no goof code, no capability, same platform-owned audio path as speech.",
+        trace: { id: "press", label: "A press on the panel" },
+      };
     case "log":
       return {
         kind: `log · ${event.level}`,

@@ -95,7 +95,10 @@ export class OverlayAudio implements AudioBridge {
 
     try {
       await element.play();
-      channel.start();
+      // The per-frame RMS loop only feeds bound components. A soundboard clip has nothing
+      // bound to it, so skip the loop entirely — the audio is already routed to the
+      // destination above, and this is playing inside the machine encoding the video.
+      if ((this.listeners.get(speaker)?.size ?? 0) > 0) channel.start();
     } catch {
       // Autoplay refused. The page's gesture handler will resume the context; dropping this
       // one line is better than stacking up audio that fires all at once later.

@@ -11,10 +11,12 @@ bundle. See [docs/Vision.md](docs/Vision.md).
 its overlay view, and its declared controls; the platform owns everything else and treats goof
 state as opaque.
 
-**Two structurally different goofs run at all times** (`goofs/spotlight`, `goofs/bingo`), because
-with one goof "correctly generic" and "hardcoded to this goof" are observationally identical —
-which is how the first build passed every milestone while being wrong. Both are checked
-mechanically by `apps/runtime/test/contract.test.ts`.
+**Structurally different goofs run at all times** (`goofs/spotlight`, `goofs/bingo`,
+`goofs/soundboard`), because with one goof "correctly generic" and "hardcoded to this goof" are
+observationally identical — which is how the first build passed every milestone while being
+wrong. Spotlight is view + chat + pool + TTS; bingo is a board with no external reach;
+soundboard is no view, no state, no capability — it exists to hold the `audio` control kind
+honest. All checked mechanically by `apps/runtime/test/contract.test.ts`.
 
 One axis over: **no TTS or LLM vendor's name or vocabulary appears outside `packages/tts` and
 `packages/llm`.** Same harness checks it.

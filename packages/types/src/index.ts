@@ -118,6 +118,15 @@ export type RuntimeEvent =
       /** Correlates this line with the `speechEnded` the overlay sends back when it stops. */
       speechId: string;
     }
+  | {
+      type: "audio";
+      goofInstanceId: string;
+      /** The stored clip URL for the audio control that was pressed. */
+      url: string;
+      /** Which audio control fired it; the overlay keys one playback channel per control, so
+       *  mashing one pad restarts that clip while different pads overlap. */
+      controlId: string;
+    }
   | { type: "lifecycle"; goofInstanceId: string; running: boolean }
   | {
       type: "log";
@@ -216,6 +225,11 @@ export interface InstanceSnapshot {
   running: boolean;
   chatMode: ChatMode;
   bundleHash: string;
+  /**
+   * Whether this bundle compiled a `view.tsx`. `view.tsx` is optional — a soundboard has no
+   * overlay presence — and the host must not try to fetch a chunk that was never emitted.
+   */
+  hasView: boolean;
   /**
    * Every vendor a voice may be bound to here, which one an unbound voice falls back to, and
    * whether that fallback is audible at all. A list rather than one name, because a voice

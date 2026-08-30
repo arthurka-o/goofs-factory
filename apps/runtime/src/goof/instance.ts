@@ -261,10 +261,30 @@ export class GoofInstanceRuntime {
   /**
    * Returns false when nothing was listening, so a press on a stale control surfaces as a
    * no-op rather than being silently swallowed.
+   *
+   * An `audio` control is the exception: pressing it plays its assigned clip through the
+   * overlay's audio path whether or not the goof has a handler. That is the whole point of the
+   * kind — a soundboard is a goof with no logic — so the platform emits the playback event
+   * here, after letting any handler react too. See {@link AudioControl}.
    */
   dispatchControl(controlId: string, value: ControlValue): boolean {
     if (!this.handle) return false;
-    return this.handle.dispatchControl(controlId, value);
+    const handled = this.handle.dispatchControl(controlId, value);
+
+    const descriptor = this.controls.find((c) => c.id === controlId);
+    if (descriptor?.kind === "audio" && typeof value === "string" && value !== "") {
+      // Assigning a clip and replaying it are the same dispatch: the panel sends the clip's
+      // URL to set it, and sends it again to fire it. Either way the overlay plays it.
+      this.deps.broadcast({
+        type: "audio",
+        goofInstanceId: this.instanceId,
+        url: value,
+        controlId,
+      });
+      return true;
+    }
+
+    return handled;
   }
 
   /**
