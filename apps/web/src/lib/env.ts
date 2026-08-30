@@ -43,6 +43,12 @@ export const env = {
 
   twitchClientId: process.env.TWITCH_CLIENT_ID ?? "",
   twitchClientSecret: process.env.TWITCH_CLIENT_SECRET ?? "",
+  /**
+   * The dogfood streamer's Twitch login. On the first sign-in whose Twitch login matches this,
+   * the pre-seeded `STREAMER_ID` row is claimed rather than a fresh streamer created — so the
+   * seeded contract goofs, `twitch-probe` and live chat keep working for whoever runs the box.
+   */
+  twitchLogin: process.env.TWITCH_LOGIN ?? "",
   siteUrl: required("SITE_URL", "http://localhost:3000"),
 
   /** Backs the `image` control kind. Same-origin, so overlays need no CORS for pictures. */

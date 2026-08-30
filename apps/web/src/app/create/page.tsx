@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { fetchCreateContext } from "@/lib/runtime";
+import { requireSession } from "@/lib/require-session";
 import CreateForm from "./CreateForm";
 
 /** Reads the configured vendor from the runtime, so it must not be prerendered at build time. */
@@ -13,7 +14,17 @@ export const dynamic = "force-dynamic";
  * description that produced the worked example (because a placeholder that has drifted from
  * what the model is actually taught teaches the streamer the wrong register).
  */
-export default async function CreatePage() {
+export default async function CreatePage({
+  searchParams,
+}: {
+  searchParams: Promise<{ describe?: string | string[] }>;
+}) {
+  await requireSession();
+
+  // Carried from the home page's describe box, so a sentence typed on the way in survives.
+  const { describe } = await searchParams;
+  const initialDescription = Array.isArray(describe) ? describe[0] : describe;
+
   let context;
   try {
     context = await fetchCreateContext();
@@ -49,7 +60,7 @@ export default async function CreatePage() {
         Describe the bit you want, in your own words. A sentence or two is enough.
       </p>
 
-      <CreateForm context={context} />
+      <CreateForm context={context} initialDescription={initialDescription} />
     </main>
   );
 }

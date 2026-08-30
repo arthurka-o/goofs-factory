@@ -50,8 +50,9 @@ const [row] = await db
 if (!row) fail(`No streamer row for STREAMER_ID=${env.streamerId}`, "Start the runtime once to seed it");
 if (!row.twitchAccessTokenEnc || !row.twitchUserId) {
   fail(
-    `Streamer ${env.streamerId} has not completed "Connect Twitch"`,
-    `Open ${process.env.SITE_URL ?? "http://localhost:3000"}/api/twitch/connect and authorize`
+    `Streamer ${env.streamerId} has no stored Twitch tokens`,
+    `Open ${process.env.SITE_URL ?? "http://localhost:3000"} and sign in with Twitch` +
+      ` (as ${env.streamerTwitchLogin || "the dogfood login"}, so this row is the one claimed)`
   );
 }
 

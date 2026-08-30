@@ -12,8 +12,8 @@ of them.
 ## How the system actually works
 
 Don't read prose for this — the app explains itself. `pnpm dev`, then **`/dev`** (gated by
-`devPagesEnabled`; on in development, needs `ENABLE_DEV_PAGES=1` in production because there is
-no auth layer to put in front of it).
+`devPagesEnabled`; on in development, needs `ENABLE_DEV_PAGES=1` in production — there is a
+session layer now but no admin role to gate these pages on).
 
 Six hop-by-hop traces, each naming the real files: **a press on the panel**, **starting a goof**,
 **how OBS gets pixels**, **a chat message reaching a goof**, **from `speak()` to sound and
@@ -40,6 +40,9 @@ touching component code.
 | Why are goof callbacks wrapped at the boundary? | `packages/platform-primitives/src/context.ts:286` |
 | Why is metering *after* the call, and wrapped? | `packages/platform-primitives/src/context.ts:368` |
 | Why do usage rows carry no foreign keys? | `packages/db/src/schema.ts:190` |
+| Why is a session a DB row, not a signed token? | `apps/web/src/lib/auth.ts:17` |
+| Why does sign-in claim the seeded streamer row? | `apps/web/src/lib/auth.ts` (`resolveStreamerForTwitch`) |
+| Why is `require-session` split from `auth`? | `apps/web/src/lib/require-session.ts:10` |
 | Why does `suspend()` differ from `stop()`? | `apps/runtime/src/goof/instance.ts:229` |
 | Why are stale control values dropped only on a version change? | `apps/runtime/src/goof/controlValues.ts:23` |
 | Why does the loader synthesize its own entry points? | `apps/runtime/src/goof/loader.ts:59` |

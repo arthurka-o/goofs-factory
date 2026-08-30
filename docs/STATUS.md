@@ -7,8 +7,8 @@ Last verified: 2026-08-29 on `master`, which is the working branch — all work 
 
 ## Gate
 
-`pnpm typecheck` — 12 tasks, clean. `pnpm test` — **265 passing, 0 failing** (codegen 103,
-runtime 73, platform-primitives 39, tts 19, llm 20, web 11). `pnpm test:browser` — 3 passing,
+`pnpm typecheck` — 12 tasks, clean. `pnpm test` — **276 passing, 0 failing** (codegen 103,
+runtime 73, platform-primitives 39, tts 19, llm 20, web 22). `pnpm test:browser` — 3 passing,
 separate because it needs Playwright's Chromium on the machine, which `pnpm test`'s "runs on a
 fresh checkout" promise cannot cover.
 
@@ -23,7 +23,7 @@ rather than the import graph.
 | | State |
 |---|---|
 | M0 Foundations | **Partial.** Scaffold, SQLite, secrets, both processes run. No `litestream`, nothing deployed, `docker compose build` still never run. |
-| M1 Twitch auth + chat | **Done.** OAuth against a real Twitch app; a real message from a real channel arrived. `sendMessage` is the one part unexercised — it posts into a live channel, so it sits behind `twitch-probe --send`. |
+| M1 Twitch auth + chat | **Done.** OAuth against a real Twitch app; a real message from a real channel arrived. The same OAuth is now site sign-in (`apps/web/src/lib/auth.ts`) — DB-backed sessions, per-tenant scoping. `sendMessage` is the one part unexercised — it posts into a live channel, so it sits behind `twitch-probe --send`. |
 | M2 The contract | **Done.** All three "done when" conditions automated in `apps/runtime/test/contract.test.ts`. |
 | M3 Overlay host + panel + graphics library | **Done.** All three verified against both goofs on real processes. |
 | M4 TTS + audio-reactive animation | **Done.** Real speech via Azure; one speaker and two independent speakers both asserted by the browser harness. Every TTS and LLM call is metered per instance. |
@@ -634,10 +634,27 @@ production. Until then assume all of the above holds; after, assume none of it d
 - **Two of three LLM vendors have never answered a real call.** DeepSeek has. Anthropic and OpenAI
   are unproven on exactly the axis the three differ on: structured output.
 - **`goof_usage_events` grows without bound**, like generation attempts.
-- **Auth is one seeded streamer from env config.** The control panel is reachable by anyone who
-  can reach the box.
-- **`/api/uploads` is an unauthenticated write-to-disk endpoint.** Content-type validated, 8MB per
-  file, random filenames, 507 past 500MB. That bounds the damage; it does not close the hole.
+- **Auth is real now: Twitch OAuth sign-in + DB-backed sessions** (`apps/web/src/lib/auth.ts`).
+  One grant carries the chat scopes too, so there is no separate "connect chat" step. `/`,
+  `/create` and `/control/*` require a session; the instance routes and `/api/goofs` check
+  ownership; the runtime takes the streamer per generation request. The seeded `STREAMER_ID`
+  row is claimed on the first matching sign-in, so `twitch-probe` and the contract goofs keep
+  working. **Still open:** `connectLive` and `twitch-probe` resolve `env.streamerId` rather than
+  the instance's streamer (live chat is unproven, so this bites only once a second real streamer
+  goes live); `/dev/*` is still on the `ENABLE_DEV_PAGES` flag, not a session + admin check;
+  the OAuth start route has no rate-limit or `force_verify`.
+- **`/api/uploads` requires a session now, but the store is shared.** Content-type validated,
+  8MB per file, random filenames, 507 past 500MB, and a signed-in account only. A per-streamer
+  quota — so one account cannot fill the 500MB for everyone — is not there yet.
+- **The logged-in home is a dashboard app shell** (`apps/web/src/app/_home/`): top bar with a
+  goof-token pill and an account menu, a nav rail, one section at a time. Real: the goof list
+  (with working start/stop and a live overlay thumbnail per card), the raw per-streamer usage
+  counts (`streamerUsage` over `goof_usage_events`), the Twitch identity. **Mocked and labelled
+  in the UI:** the goof-token balance (`mockTokenBalance` — no billing period or rate exists,
+  Business Model open questions), the whole Library section (`lib/library.ts` — `goof_definitions.visibility="library"`
+  is unused), and the Settings panel. The sections are client-side view switches, not routes —
+  they become real routes under a shared layout once one earns a deep link. The describe box
+  carries its text to `/create?describe=` rather than generating in place.
 - **No true sandboxing of generated code.** A bundle's *tests* now run in a killable child
   with a scrubbed environment, which is what makes a browser-triggered generation safe from a
   `while (true)`. A goof running for real still runs in the runtime's process, and neither case

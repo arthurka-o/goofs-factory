@@ -72,6 +72,11 @@ export interface GenerationDeps {
   db: Db;
   goofsDir: string;
   cacheRoot: string;
+  /**
+   * The streamer a generation is billed to and its concurrency guard keys on. Every web
+   * request now carries its own (the signed-in account), passed to `start`; this is the
+   * fallback for the CLI and tests, which have no session.
+   */
   streamerId: string;
   /**
    * Overridden only by tests, which is the point: everything this class does around the model
@@ -135,9 +140,13 @@ export class GenerationJobs {
    */
   start(
     description: string,
-    options: { override?: boolean; scenarios?: SubmittedScenario[] } = {}
+    options: {
+      streamerId?: string;
+      override?: boolean;
+      scenarios?: SubmittedScenario[];
+    } = {}
   ): TrackedJob {
-    const streamerId = this.deps.streamerId;
+    const streamerId = options.streamerId ?? this.deps.streamerId;
     const existing = this.running(streamerId);
     if (existing) {
       throw new GenerationUnavailableError(

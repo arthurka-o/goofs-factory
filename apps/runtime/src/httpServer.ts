@@ -87,6 +87,7 @@ export function createHttpServer(deps: HttpServerDeps) {
    */
   app.post("/goofs", (req, res) => {
     const body = req.body as {
+      streamerId?: unknown;
       description?: unknown;
       override?: unknown;
       scenarios?: unknown;
@@ -94,6 +95,13 @@ export function createHttpServer(deps: HttpServerDeps) {
     const description = String(body.description ?? "").trim();
     if (!description) {
       res.status(400).json({ ok: false, error: "Describe the goof you want." });
+      return;
+    }
+    // The web app attaches the signed-in account; only the runtime's own CLI omits it, and
+    // that path calls `generation.start` directly rather than coming through here.
+    const streamerId = String(body.streamerId ?? "").trim();
+    if (!streamerId) {
+      res.status(400).json({ ok: false, error: "streamerId is required" });
       return;
     }
 
@@ -104,6 +112,7 @@ export function createHttpServer(deps: HttpServerDeps) {
       // `scenarios` present means this is the second call: the streamer has read what would be
       // built and approved it. Absent means the first, which drafts those sentences.
       const job = deps.generation.start(description, {
+        streamerId,
         override: body.override === true,
         scenarios: toSubmittedScenarios(body.scenarios),
       });

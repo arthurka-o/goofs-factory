@@ -107,7 +107,7 @@ These held up in the first build and are carried forward unchanged unless noted.
 | LLM (codegen + live LLM calls) | Provider-agnostic `packages/llm` wrapping the Vercel AI SDK's unified model interface, default provider by env var | Nothing outside `packages/llm` imports a vendor SDK. Keeps provider a config change; matters for avoiding lock-in and for shopping cost/quality per model as goof tokens are metered pass-through. |
 | Database | SQLite (`better-sqlite3`, WAL), single file on local disk, shared by web app and runtime | One streamer, few rows, low write concurrency. Drizzle ORM (dialect-portable) so a later Postgres move is config, not rewrite. WAL needs true local disk (fine on Hetzner), not a network mount. |
 | Backups | `litestream` → Hetzner Object Storage | Real user data (Twitch tokens) shouldn't vanish if the VPS dies; near-zero overhead. |
-| Streamer auth | Twitch OAuth itself | Doubles as site login and chat authorization — no separate auth provider for MVP. |
+| Streamer auth | Twitch OAuth itself | Doubles as site login and chat authorization — no separate auth provider for MVP. **Built** (`apps/web/src/lib/auth.ts`): one grant, DB-backed sessions, per-tenant scoping. |
 | Monorepo tooling | Turborepo + pnpm workspaces | See package layout below. |
 | Deployment | Docker Compose on the Hetzner box + Caddy for automatic TLS | Simplest thing at single-streamer scale. **Never actually run** as of the first build — `docker compose build` is unproven. |
 
@@ -218,7 +218,7 @@ defines it.
   HTTP call to each other — **and `docker compose build` actually runs**, which it never has.
 - **M1 — Twitch auth + chat plumbing.** OAuth connect flow, encrypted token storage + refresh,
   EventSub listener. *Done when*: a message typed in a real Twitch chat produces a log line in the
-  runtime process.
+  runtime process. (The same OAuth is now the site sign-in — sessions in `apps/web/src/lib/auth.ts`.)
 - **M2 — The contract.** `packages/goof-sdk` types, `packages/platform-primitives`
   implementations, the bundle loader, published-control dispatch, durable opaque state, instance
   lifecycle, the definition/instance split. *Done when*: (a) two hand-written bundles run against

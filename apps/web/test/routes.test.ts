@@ -29,7 +29,7 @@ process.env.UPLOADS_DIR = uploadsDir;
 process.env.RUNTIME_PUBLIC_URL = "http://runtime.test";
 process.env.INTERNAL_API_TOKEN = "internal-token";
 
-const { goofDefinitions, goofInstances, streamers } = await import("@goofs/db");
+const { goofDefinitions, goofInstances, sessions, streamers } = await import("@goofs/db");
 const { db } = await import("@/lib/db");
 const uploads = await import("@/app/api/uploads/[file]/route");
 const goofs = await import("@/app/api/goofs/route");
@@ -38,6 +38,7 @@ const viewChunk = await import("@/app/overlay/[instanceId]/[token]/view/[hash]/r
 const INSTANCE = "inst-under-test";
 const TOKEN = "the-real-overlay-token";
 const HASH = "abc123";
+const SESSION = "test-session-token";
 
 const realFetch = globalThis.fetch;
 
@@ -45,6 +46,13 @@ before(async () => {
   await mkdir(uploadsDir, { recursive: true });
 
   db.insert(streamers).values({ id: "streamer-1" }).run();
+  db.insert(sessions)
+    .values({
+      id: SESSION,
+      streamerId: "streamer-1",
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    })
+    .run();
   db.insert(goofDefinitions).values({ id: "def-1", name: "Under test" }).run();
   // No version row: the gate reads the instance and nothing else, and a bundle these tests
   // never compile has no business existing in their fixture.
@@ -202,14 +210,23 @@ describe("starting a generation", () => {
     return { sent };
   }
 
-  const post = (body: unknown) =>
+  const post = (body: unknown, { cookie = `gf_session=${SESSION}` } = {}) =>
     goofs.POST(
       new Request("http://web.test/api/goofs", {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: { "content-type": "application/json", ...(cookie ? { cookie } : {}) },
         body: JSON.stringify(body),
       }) as never
     );
+
+  test("a request with no session is refused before the runtime is troubled", async () => {
+    const { sent } = captureBody();
+
+    const res = await post({ description: "a spotlight goof" }, { cookie: "" });
+
+    assert.equal(res.status, 401);
+    assert.deepEqual(sent, []);
+  });
 
   test("an empty description is refused before the runtime is troubled", async () => {
     const { sent } = captureBody();
@@ -220,7 +237,7 @@ describe("starting a generation", () => {
     assert.deepEqual(sent, []);
   });
 
-  test("approved sentences reach the runtime as they were sent", async () => {
+  test("approved sentences reach the runtime as they were sent, with the signed-in streamer", async () => {
     const { sent } = captureBody();
     const scenarios = [{ text: "viewers type !play to join", outward: false, edited: true }];
 
@@ -228,6 +245,7 @@ describe("starting a generation", () => {
 
     assert.equal(res.status, 200);
     assert.deepEqual(JSON.parse(sent[0]), {
+      streamerId: "streamer-1",
       description: "a spotlight goof",
       override: false,
       scenarios,

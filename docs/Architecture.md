@@ -10,7 +10,7 @@ Every goof is made of three parts, and **all three are generated** — they ship
 
 The single rule the codebase has to hold: **nothing goof-specific may live in a shared package.** If adding a second goof means editing our source, the boundary has been broken.
 
-A goof owns four things: its **state shape**, its **backend logic**, its **overlay view**, and its **declared controls**. The platform owns everything else — chat and stats connections, dry/live switching, chat input filtering, realtime fan-out, state persistence, TTS queueing, the overlay host shell, the control panel shell.
+A goof owns four things: its **state shape**, its **backend logic**, its **overlay view**, and its **declared controls**. The platform owns everything else — streamer auth (Twitch OAuth) and sessions, the dashboard, chat and stats connections, dry/live switching, chat input filtering, realtime fan-out, state persistence, TTS queueing, the overlay host shell, the control panel shell.
 
 The platform treats goof state as **opaque**: it stores `{ version, updatedAt, data }` and never reads inside `data`. It never enumerates a goof's controls in its own types; the control wire format is `{ controlId, value }`, open by construction.
 

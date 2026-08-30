@@ -86,13 +86,14 @@ export async function fetchCreateContext(): Promise<CreateContext> {
  * minutes, so the caller polls {@link fetchGenerationJob} rather than waiting on a response.
  */
 export async function startGeneration(
+  streamerId: string,
   description: string,
   override = false,
   scenarios: SubmittedScenario[] = []
 ): Promise<GenerationJob> {
   const { job } = await call<{ job: GenerationJob }>("/goofs", {
     method: "POST",
-    body: JSON.stringify({ description, override, scenarios }),
+    body: JSON.stringify({ streamerId, description, override, scenarios }),
   });
   return job;
 }

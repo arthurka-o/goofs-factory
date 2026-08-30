@@ -28,11 +28,13 @@ const POLL_MS = 2000;
 
 interface Props {
   context: CreateContext;
+  /** Carried over from the home page's describe box. */
+  initialDescription?: string;
 }
 
-export default function CreateForm({ context }: Props) {
+export default function CreateForm({ context, initialDescription }: Props) {
   const router = useRouter();
-  const [description, setDescription] = useState("");
+  const [description, setDescription] = useState(initialDescription ?? "");
   const [confirming, setConfirming] = useState(false);
   const [job, setJob] = useState<GenerationJob | null>(null);
   const [error, setError] = useState<string | null>(null);

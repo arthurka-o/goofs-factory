@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { dispatchControl, RuntimeApiError } from "@/lib/runtime";
+import { instanceGuardFromRequest } from "@/lib/auth";
 
 /**
  * Goof control dispatch. The body is `{ controlId, value }` and is never validated against
@@ -11,6 +12,12 @@ export async function POST(
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id } = await params;
+
+  const guard = instanceGuardFromRequest(req, id);
+  if ("status" in guard) {
+    return NextResponse.json({ ok: false, error: guard.error }, { status: guard.status });
+  }
+
   const body = (await req.json()) as { controlId?: string; value?: unknown };
 
   if (typeof body.controlId !== "string") {
