@@ -1,9 +1,6 @@
-import { notFound } from "next/navigation";
-import { eq } from "drizzle-orm";
-import { goofInstances } from "@goofs/db";
-import { db } from "@/lib/db";
 import { devPagesEnabled } from "@/lib/dev";
 import { env } from "@/lib/env";
+import { requireInstanceOwnership } from "@/lib/require-session";
 import { fetchSnapshot } from "@/lib/runtime";
 import { ControlPanel } from "./ControlPanel";
 import { RuntimeWaiting } from "./RuntimeWaiting";
@@ -19,14 +16,7 @@ export default async function ControlPage({
   params: Promise<{ instanceId: string }>;
 }) {
   const { instanceId } = await params;
-
-  const [instance] = db
-    .select()
-    .from(goofInstances)
-    .where(eq(goofInstances.id, instanceId))
-    .limit(1)
-    .all();
-  if (!instance) notFound();
+  const { instance } = await requireInstanceOwnership(instanceId);
 
   /**
    * Retried rather than fetched once, because the common reason this fails is a runtime that

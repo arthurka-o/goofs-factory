@@ -57,6 +57,13 @@
       "when": 1787612148473,
       "tag": "0007_icy_centennial",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1788114797990,
+      "tag": "0008_friendly_ultron",
+      "breakpoints": true
     }
   ]
 }

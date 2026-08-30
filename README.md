@@ -140,10 +140,10 @@ See [docs/STATUS.md](docs/STATUS.md). Kept there rather than here because it cha
 session, and a claim about what works is the one thing that must not be duplicated.
 
 The short version: the capability-passing contract, the generic overlay host and control panel,
-durable opaque state, per-instance metering, live Twitch chat, real speech, and describing a goof
-into existence are all verified against real processes or real accounts. Pricing, chat-filter
-policy, any gate in front of generation, and any auth layer beyond one seeded streamer are not
-built.
+durable opaque state, per-instance metering, live Twitch chat, real speech, Twitch OAuth sign-in
+with per-tenant scoping, and describing a goof into existence are all verified against real
+processes or real accounts. Pricing, chat-filter policy, and a feedback pass over a generated
+goof are not built.
 
 ## Docs
 

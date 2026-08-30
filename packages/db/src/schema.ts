@@ -5,6 +5,7 @@ import {
   primaryKey,
   sqliteTable,
   text,
+  uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 import type {
   ControlDescriptor,
@@ -28,15 +29,44 @@ const now = sql`(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`;
 /** What kind of metered call a usage row records. Matches `MeteredUsage.kind`. */
 export type UsageKind = "tts" | "llm";
 
-export const streamers = sqliteTable("streamers", {
-  id: text("id").primaryKey(),
-  twitchUserId: text("twitch_user_id"),
-  twitchLogin: text("twitch_login"),
-  /** AES-256-GCM at rest. See crypto.ts. */
-  twitchAccessTokenEnc: text("twitch_access_token_enc"),
-  twitchRefreshTokenEnc: text("twitch_refresh_token_enc"),
-  createdAt: text("created_at").notNull().default(now),
-});
+export const streamers = sqliteTable(
+  "streamers",
+  {
+    id: text("id").primaryKey(),
+    twitchUserId: text("twitch_user_id"),
+    twitchLogin: text("twitch_login"),
+    /** Display name and avatar, shown in the account menu. Filled at sign-in from Helix. */
+    twitchDisplayName: text("twitch_display_name"),
+    twitchProfileImageUrl: text("twitch_profile_image_url"),
+    /** AES-256-GCM at rest. See crypto.ts. */
+    twitchAccessTokenEnc: text("twitch_access_token_enc"),
+    twitchRefreshTokenEnc: text("twitch_refresh_token_enc"),
+    createdAt: text("created_at").notNull().default(now),
+  },
+  (table) => [uniqueIndex("streamers_twitch_user_id_idx").on(table.twitchUserId)]
+);
+
+/**
+ * A signed-in browser. One row per login; the id is an opaque token carried in an httpOnly
+ * cookie. Twitch OAuth is the only sign-in ([Implementation Plan] "doubles as site login"), so
+ * there is no password or email-verification state to keep here — just the streamer this
+ * browser is acting as, and when the session lapses.
+ *
+ * Deleted on logout and on expiry; cascades with the streamer.
+ */
+export const sessions = sqliteTable(
+  "sessions",
+  {
+    id: text("id").primaryKey(),
+    streamerId: text("streamer_id")
+      .notNull()
+      .references(() => streamers.id, { onDelete: "cascade" }),
+    userAgent: text("user_agent"),
+    createdAt: text("created_at").notNull().default(now),
+    expiresAt: text("expires_at").notNull(),
+  },
+  (table) => [index("sessions_streamer_idx").on(table.streamerId)]
+);
 
 /** Identity and metadata only. No code, no streamer data. */
 export const goofDefinitions = sqliteTable("goof_definitions", {
@@ -324,6 +354,7 @@ export const goofGenerationAttempts = sqliteTable(
 );
 
 export type StreamerRow = typeof streamers.$inferSelect;
+export type SessionRow = typeof sessions.$inferSelect;
 export type GoofDefinitionRow = typeof goofDefinitions.$inferSelect;
 export type GoofDefinitionVersionRow = typeof goofDefinitionVersions.$inferSelect;
 export type GoofInstanceRow = typeof goofInstances.$inferSelect;

@@ -234,8 +234,8 @@ export const NODES: MapNode[] = [
     id: "twitch",
     lane: "outside",
     title: "Twitch",
-    role: "Chat and auth, over EventSub. Verified against a real Twitch app; sendMessage is the one part still unexercised.",
-    files: ["chatSource/twitch.ts", "app/api/twitch/*"],
+    role: "Chat over EventSub, and the site's only sign-in (one OAuth grant covers both). Verified against a real Twitch app; sendMessage is the one part still unexercised.",
+    files: ["chatSource/twitch.ts", "app/api/auth/twitch/*", "lib/auth.ts"],
   },
   {
     id: "ttsvendor",
@@ -269,7 +269,7 @@ export const EDGES: MapEdge[] = [
     to: "apiroutes",
     transport: "fetch · same origin",
     payload: "{ controlId, value } · PlatformAction · multipart upload",
-    why: "Same-origin so the panel needs no credential of its own — there is no auth layer yet, and this keeps the eventual one in front of a single hop.",
+    why: "Same-origin so the panel carries no credential of its own — the session cookie rides along, and the API route checks it (and instance ownership) before attaching the internal token for the one hop to the runtime.",
   },
   {
     from: "apiroutes",

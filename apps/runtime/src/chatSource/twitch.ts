@@ -76,14 +76,14 @@ export class TwitchChatSource implements ChatSource {
 
     if (!row?.twitchAccessTokenEnc || !row.twitchRefreshTokenEnc || !row.twitchUserId) {
       throw new Error(
-        `Streamer ${this.streamerId} hasn't completed "Connect Twitch" yet — no stored tokens`
+        `Streamer ${this.streamerId} has no stored Twitch tokens — sign in with Twitch first`
       );
     }
 
     const refreshToken = decryptToken(row.twitchRefreshTokenEnc);
     if (!refreshToken) {
       throw new Error(
-        `Streamer ${this.streamerId} has no usable Twitch refresh token — reconnect Twitch`
+        `Streamer ${this.streamerId} has no usable Twitch refresh token — sign in again`
       );
     }
 

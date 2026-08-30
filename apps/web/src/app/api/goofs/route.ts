@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import type { SubmittedScenario } from "@goofs/types";
 import { RuntimeApiError, startGeneration } from "@/lib/runtime";
+import { sessionFromRequest } from "@/lib/auth";
 
 /**
  * Starts a generation. The browser never reaches the runtime directly, so this is where the
@@ -11,6 +12,11 @@ import { RuntimeApiError, startGeneration } from "@/lib/runtime";
  * configured, or this streamer already has a generation running.
  */
 export async function POST(req: NextRequest) {
+  const session = sessionFromRequest(req);
+  if (!session) {
+    return NextResponse.json({ ok: false, error: "Sign in first." }, { status: 401 });
+  }
+
   const body = (await req.json()) as {
     description?: unknown;
     override?: unknown;
@@ -30,6 +36,7 @@ export async function POST(req: NextRequest) {
     // what a sentence is, since it is the one handing them to a model. Two coercions would be
     // two answers to that question, and the one here would be the one nobody tested.
     const job = await startGeneration(
+      session.streamerId,
       description,
       body.override === true,
       Array.isArray(body.scenarios) ? (body.scenarios as SubmittedScenario[]) : []

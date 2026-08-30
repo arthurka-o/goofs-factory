@@ -53,9 +53,11 @@ export const env = {
   httpPort: Number(process.env.RUNTIME_HTTP_PORT ?? 4001),
   publicUrl: required("RUNTIME_PUBLIC_URL", "http://localhost:4001"),
 
-  // MVP is single-streamer and self-dogfooded (MVP.md), so there is no signup/session layer
-  // yet — one seeded streamer, identified by config. The schema carries multi-streamer
-  // shapes regardless, which is why this is worth stating rather than inferring.
+  // The web app has real Twitch sign-in now (`apps/web/src/lib/auth.ts`) and passes the
+  // signed-in streamer per request. This is the runtime's own identity for the things that
+  // still predate a session: the contract-goof seed, `connectLive`, and `generate-goof`. The
+  // web sign-in claims this row (see `resolveStreamerForTwitch`) so it also becomes a real
+  // logged-in account rather than a detached dogfood stub.
   streamerId: required("STREAMER_ID", "dev-streamer"),
   streamerTwitchLogin: required("TWITCH_LOGIN", "dev_streamer"),
 

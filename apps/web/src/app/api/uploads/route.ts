@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readdir, stat, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { env } from "@/lib/env";
+import { sessionFromRequest } from "@/lib/auth";
 
 /** Only what an overlay can actually render, and nothing that could execute. */
 const ALLOWED = new Map([
@@ -17,10 +18,10 @@ const MAX_BYTES = 8 * 1024 * 1024;
 /**
  * Total ceiling across the whole uploads directory.
  *
- * This endpoint is deliberately unauthenticated — one seeded streamer with no session layer is
- * an MVP decision, not an oversight — so the per-file cap alone leaves "anyone who can reach
- * the box fills the disk". The ceiling does not close that; it bounds the damage to a fixed
- * 500MB, which is the proportionate fix until there is an auth layer to hang this off.
+ * A session is required below, but the store is shared across every streamer and filenames are
+ * random, so a signed-in account can still write into the one directory without limit. The
+ * per-file cap plus this fixed 500MB ceiling bound that; a per-streamer quota is the real fix
+ * and is not here yet.
  */
 const MAX_TOTAL_BYTES = 500 * 1024 * 1024;
 
@@ -35,6 +36,10 @@ async function directorySize(dir: string): Promise<number> {
 
 /** Backs the `image` control kind: the stored value is the URL this returns. */
 export async function POST(req: NextRequest) {
+  if (!sessionFromRequest(req)) {
+    return NextResponse.json({ ok: false, error: "Sign in first." }, { status: 401 });
+  }
+
   const form = await req.formData();
   const file = form.get("file");
 
