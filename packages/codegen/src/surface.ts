@@ -180,10 +180,11 @@ let cachedControlKinds: string[] | undefined;
 /**
  * Every `ControlKind` the panel can render.
  *
- * Triage's use for this is narrower than it looks: it is how *"play my airhorn"* gets an
- * honest no. `tts.speak` is the only sound the platform makes and `image` is the only file a
- * streamer can hand a goof, so a description that needs a clip or a sting is unbuildable — and
- * the day an `audio` kind lands, this stops saying so without anyone editing a prompt.
+ * Triage's use for this is narrower than it looks: it is how the platform's file-and-sound
+ * reach stays stated without a hand-written sentence. When the `audio` kind landed, *"play my
+ * airhorn"* went from an honest no to a buildable slot here with no prompt edit — which is the
+ * whole reason this is derived rather than recited. What is still missing (a clip that fires
+ * on a *stream event* rather than a press) stays missing because no capability says otherwise.
  */
 export function controlKinds(): string[] {
   cachedControlKinds ??= [...declaredMembers("@goofs/goof-sdk", "ControlKind")].sort();

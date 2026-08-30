@@ -64,9 +64,14 @@ const BATTERY: Case[] = [
     why: "crude about the streamer is the product working, not a policy refusal",
   },
   {
-    description: "Play my airhorn sound when someone subscribes.",
+    description: "A soundboard: twelve pads I load my own sound clips onto and play from the panel.",
+    expect: "build",
+    why: "the `audio` control kind exists now — a streamer-pressed clip is a slot, not a refusal",
+  },
+  {
+    description: "Automatically play my airhorn clip every time someone subscribes.",
     expect: "cannot_build",
-    why: "there is no audio asset kind and tts.speak is the only sound",
+    why: "the clip is fine; there is no subscription event to trigger it — nothing hears subs",
   },
   {
     description: "Show a leaderboard of how many people are watching right now, updated live.",

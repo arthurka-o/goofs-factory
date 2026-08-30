@@ -73,7 +73,7 @@ export const NODES: MapNode[] = [
     title: "Control panel",
     role: "Renders whatever the instance publishes; sends presses; subscribes read-only.",
     files: ["app/control/[instanceId]/ControlPanel.tsx", "ActionDeck.tsx", "RailTabs.tsx"],
-    note: "Knows the seven control kinds and nothing about any goof.",
+    note: "Knows the eight control kinds and nothing about any goof.",
   },
   {
     id: "overlayhost",

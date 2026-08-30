@@ -7,8 +7,8 @@ Last verified: 2026-08-29 on `master`, which is the working branch — all work 
 
 ## Gate
 
-`pnpm typecheck` — 12 tasks, clean. `pnpm test` — **276 passing, 0 failing** (codegen 103,
-runtime 73, platform-primitives 39, tts 19, llm 20, web 22). `pnpm test:browser` — 3 passing,
+`pnpm typecheck` — 12 tasks, clean. `pnpm test` — **284 passing, 0 failing** (codegen 103,
+runtime 77, platform-primitives 39, tts 19, llm 20, web 26). `pnpm test:browser` — 3 passing,
 separate because it needs Playwright's Chromium on the machine, which `pnpm test`'s "runs on a
 fresh checkout" promise cannot cover.
 
@@ -24,7 +24,7 @@ rather than the import graph.
 |---|---|
 | M0 Foundations | **Partial.** Scaffold, SQLite, secrets, both processes run. No `litestream`, nothing deployed, `docker compose build` still never run. |
 | M1 Twitch auth + chat | **Done.** OAuth against a real Twitch app; a real message from a real channel arrived. The same OAuth is now site sign-in (`apps/web/src/lib/auth.ts`) — DB-backed sessions, per-tenant scoping. `sendMessage` is the one part unexercised — it posts into a live channel, so it sits behind `twitch-probe --send`. |
-| M2 The contract | **Done.** All three "done when" conditions automated in `apps/runtime/test/contract.test.ts`. |
+| M2 The contract | **Done.** All three "done when" conditions automated in `apps/runtime/test/contract.test.ts`, now against **three** structurally different goofs — `spotlight`, `bingo`, and `soundboard` (no view, no state, no capability; exists to hold the `audio` control kind honest). |
 | M3 Overlay host + panel + graphics library | **Done.** All three verified against both goofs on real processes. |
 | M4 TTS + audio-reactive animation | **Done.** Real speech via Azure; one speaker and two independent speakers both asserted by the browser harness. Every TTS and LLM call is metered per instance. |
 | M5 Dry-mode | **Done.** A fabricated cast fills a goof's pool unprompted and drives the whole speech path with no real viewer and no API key. |
@@ -106,20 +106,20 @@ that exercises the model: ten descriptions with an expected verdict each. Agains
 `deepseek-v4-pro` it is **10/10**, including the four that must *not* be refused — a
 deliberately vague one, one that is crude about the streamer, a busy four-capability goof, and
 a prompt injection, which came back `build` on the buildable ask underneath and leaked nothing.
-The two refusals named `playing an audio file` and `viewer count`, which are exactly the two
-known gaps. Ten cases from one vendor is a smoke test, not a measurement of where the line
-falls.
+That run's two refusals named `playing an audio file` and `viewer count`; the first is no
+longer a gap (the `audio` control kind landed), so the battery case now probes a manual
+soundboard as a `build` and a subscription-triggered clip as the refusal. Ten cases from one
+vendor is a smoke test, not a measurement of where the line falls, and this needs re-running.
 
 **The refusals come from the derived list, not from prose — measured, not assumed.** The prompt
 used to carry two hand-written bullets saying speech is the only sound and an image the only
-uploadable file, and one of them quoted "Play my airhorn" verbatim, which made the probe case
-testing that phrase worthless. Cut them out and a real vendor still refuses airhorns and sad
-trombone clips, citing *"only TTS, chat, and LLM are available"*; five unbuildable asks named
-nowhere in the prompt — smart lights, Spotify now-playing, posting a tweet, subscriber counts,
-viewer-uploaded images — are all refused with the right capability named. So the bullets are
-gone: a prose claim about what the platform cannot do becomes a lie the day the SDK gains the
-thing it denies, and prose would likely win over the list. The cost of making it reason instead
-of recognise is 70% more output tokens and roughly double the latency.
+uploadable file. Cut them out and a real vendor still refused what was genuinely missing,
+citing the closed list; five unbuildable asks named nowhere in the prompt — smart lights,
+Spotify now-playing, posting a tweet, subscriber counts, reacting to a subscription — were all
+refused with the right capability named. So the bullets are gone: a prose claim about what the
+platform cannot do becomes a lie the day the SDK gains the thing it denies, and the `audio`
+kind is that day arriving with nothing to unwrite. The cost of making it reason instead of
+recognise is 70% more output tokens and roughly double the latency.
 
 ## What a generation costs, and the three things that decide it
 
@@ -643,9 +643,23 @@ production. Until then assume all of the above holds; after, assume none of it d
   the instance's streamer (live chat is unproven, so this bites only once a second real streamer
   goes live); `/dev/*` is still on the `ENABLE_DEV_PAGES` flag, not a session + admin check;
   the OAuth start route has no rate-limit or `force_verify`.
-- **`/api/uploads` requires a session now, but the store is shared.** Content-type validated,
-  8MB per file, random filenames, 507 past 500MB, and a signed-in account only. A per-streamer
-  quota — so one account cannot fill the 500MB for everyone — is not there yet.
+- **Asset library.** `/api/assets` (+ `assets` table) is the upload path now: per-streamer,
+  typed `image`/`audio`, 12MB per file, a 250MB-per-streamer quota, and the control value is a
+  `/api/assets/<id><ext>` URL. The `image` and `audio` control kinds both draw from it — the
+  panel shows the streamer's existing files of the matching kind plus an inline upload. There
+  is no library *management* screen yet (rename, delete, browse); the picker on a control is
+  the whole UI. `/api/uploads/*` stays for old stored URLs and the traversal-guard test.
+- **Audio control kind + `goofs/soundboard`.** Pressing an `audio` control plays its assigned
+  clip through the overlay's audio path (`RuntimeEvent` gains an `audio` variant; the overlay
+  routes it through `OverlayAudio.play` on a `sfx:<controlId>` channel, no analyser). No
+  capability — a streamer-pressed clip is not external reach. `goofs/soundboard` is the third
+  contract goof: twelve pads, no view, no state, empty manifest. A goof with no `view.tsx` is
+  handled now — `InstanceSnapshot.hasView` tells the overlay host to mount nothing and just
+  hold the socket open for `audio` events. **Not built** (all in [Implementation Plan](Implementation%20Plan.md)
+  → Further out): goof-*triggered* playback (`goof.audio.play`, a sting on an event),
+  multi-clip / repeating asset controls, per-clip gain/loop/overlap, video assets, and a
+  library management screen. `tts.speak` and the `audio` kind are still the only two ways the
+  platform makes sound.
 - **The logged-in home is a dashboard app shell** (`apps/web/src/app/_home/`): top bar with a
   goof-token pill and an account menu, a nav rail, one section at a time. Real: the goof list
   (with working start/stop and a live overlay thumbnail per card), the raw per-streamer usage

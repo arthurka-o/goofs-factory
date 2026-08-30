@@ -294,7 +294,27 @@ Deferred, but it needs no new infrastructure — dry-mode plus the metering hook
 - **State writes.** Coalescing already prevents a write per message, but each write serializes the whole snapshot — a 300-entry viewer pool means rewriting tens of KB several times a second to record one new entrant. Split the pool into its own append-mostly table when that starts to matter.
 - **SQLite's single writer, shared by two processes.** Web app and runtime writing one local file is fine at dogfood scale. Drizzle makes the Postgres *dialect* move cheap, but the shared-local-file assumption is a topology change, and it's what actually breaks first on multi-box.
 - **Sharding the runtime.** It's stateful (sockets + live state), so scale-out means streamer affinity routing. The definition/instance split helps here: instance state is already instance-scoped, so the shard boundary falls naturally.
-- **TTS audio accumulates on local disk** unboundedly; needs a TTL, then object storage.
+- **TTS audio accumulates on local disk** unboundedly; needs a TTL, then object storage. The
+  asset library (`/api/assets`) writes into the same directory and has the same problem plus a
+  per-streamer quota that is a flat 250MB rather than anything billed.
+- **Audio and asset follow-ups**, from the `audio` control kind landing:
+  - **Goof-triggered playback.** Today a clip plays only on a streamer's press. A goof that
+    decides *itself* — a sad trombone when the bingo board resets, a sting when a viewer is
+    picked — needs a `goof.audio.play(controlRef)` namespace and a capability token for it
+    (playback-on-a-goof's-own-logic is a different act from playback-on-a-press, the same way
+    `chat:send` is split from `chat:read`). It also wants per-clip gain (an airhorn at unity is
+    deafening next to TTS), loop (a music bed), and an overlap policy that differs from TTS's
+    "newest supersedes".
+  - **A clip that fires on a stream event.** Needs an event source the platform does not have —
+    subscriptions, cheers, redeems. Related to the reserved `stats` namespace.
+  - **Multi-clip / repeating asset controls.** Each `image`/`audio` control is one slot; a goof
+    with a cast of six, or a set of reaction sounds to pick from, has no way to say so. A
+    repeating control or an instance-level named asset set, unsettled.
+  - **Video assets.** Real demand ("play this clip on redeem") but a bigger lift: `<video>` in
+    the overlay, a layout decision (fullscreen vs PiP), the platform-audio question again, and
+    file sizes that force object storage before the other items do.
+  - **Library management UI.** The per-control picker is the only surface — no browse, rename,
+    or delete screen, and `LibraryPreview` in the dashboard is a different (goof) library.
 - **The one that would change the architecture most, and isn't a problem today**: WS fan-out is currently ~3 connections per streamer, because viewers interact through Twitch chat rather than our site. The moment a goof needs a viewer-facing page — a voting UI, a "you're on stream" page — that becomes 10,000 connections and the dominant scaling problem, ahead of everything above. Worth treating as a deliberate architectural decision when it comes up, not something a goof can introduce casually.
 
 ## Risks

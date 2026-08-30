@@ -36,6 +36,14 @@ export const CONTRACT_GOOFS = [
       "A bingo board the streamer writes themselves, then marks from the control panel as the squares happen. Sized 3x3 to 8x8.",
     kind: "static" as const,
   },
+  {
+    slug: "soundboard",
+    definitionId: "def-soundboard",
+    name: "Soundboard",
+    description:
+      "Twelve pads the streamer assigns their own sound clips to, then plays from the control panel or the number-row hotkeys.",
+    kind: "static" as const,
+  },
 ];
 
 /**

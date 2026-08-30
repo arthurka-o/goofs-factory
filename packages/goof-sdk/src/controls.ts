@@ -20,6 +20,7 @@ export type ControlKind =
   | "toggle"
   | "select"
   | "image"
+  | "audio"
   | "grid";
 
 interface ControlBase {
@@ -72,6 +73,31 @@ export interface ImageControl extends ControlBase {
   defaultValue?: string;
 }
 
+/**
+ * A sound the streamer assigns from their asset library, and that the panel can fire.
+ *
+ * The persisted value is the URL the platform stored the clip at, exactly like {@link
+ * ImageControl}. What is different is that *pressing* this control plays that clip through the
+ * overlay's audio path — the same platform-owned path `tts.speak` uses, so the goof's code
+ * never sees an audio URL and never wires up Web Audio. Assigning a clip and firing it are the
+ * same act: dispatching this control with a URL sets it and plays it; dispatching it again
+ * with the stored URL replays it.
+ *
+ * A goof does **not** need to handle this control for the sound to play — the platform plays
+ * it on the press. A goof only needs a handler if it wants to *also* react (update state for
+ * the view, count presses). That is why a pure soundboard — twelve of these and nothing else
+ * — is a goof with an empty `logic.ts` body beyond `controls.declare`, no capability, and
+ * possibly no view.
+ *
+ * There is no separate `audio` capability: playback on a streamer's own press is not external
+ * reach. A goof that decides *itself* when to play a clip is a later, bigger thing and will
+ * declare one.
+ */
+export interface AudioControl extends ControlBase {
+  kind: "audio";
+  defaultValue?: string;
+}
+
 export interface GridCell {
   /** Appended to the control id to form the dispatched id, e.g. `board` + `7` -> `board:7`. */
   id: string;
@@ -100,6 +126,7 @@ export type ControlDescriptor =
   | ToggleControl
   | SelectControl
   | ImageControl
+  | AudioControl
   | GridControl;
 
 /**

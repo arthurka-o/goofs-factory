@@ -54,7 +54,7 @@ Stream terms, never the SDK's nouns — `pool` is not a word a streamer should m
 
 It must state what is *wired*, not what is designed. TTS and Twitch chat are both verified against real accounts now, so the specific promise this paragraph was written about has been kept — the gap closed rather than the list being qualified. The rule survives its example: `stats` is in the capability union with nothing behind it, and anything reaching the list in that state makes the same promise on the streamer, who finds out at step 12.
 
-**Settled by omission.** The built list names five things and `stats` is not among them; a short line under it says what is not possible — own sounds or clips, viewer counts — so a description that needs one gets an accurate no at step 2 rather than a bundle that cannot do it. Posting in the streamer's own chat is named as untested, because `sendMessage` has never run against Twitch.
+**Settled by omission.** The built list names five things and `stats` is not among them; a short line under it says what is not possible — viewer counts, a clip that fires on a stream event — so a description that needs one gets an accurate no at step 2 rather than a bundle that cannot do it. A streamer-pressed sound clip *is* possible now (the `audio` control kind). Posting in the streamer's own chat is named as untested, because `sendMessage` has never run against Twitch.
 
 ### The placeholder is a real description
 
@@ -330,15 +330,15 @@ What creation owes it: **land the streamer here, in dry-mode, with the cast read
 
 ### Where the streamer's own files go in
 
-**Half-built, and left that way on purpose for now.** Spotlight takes an image because `controls.ts` has an `image` kind: the goof declares a slot, the streamer uploads at config time, the persisted value is the stored URL. It works, and the shape generalises — the goof asks for a file, the streamer fills it here.
+**Images and audio, from a per-streamer asset library.** `controls.ts` has an `image` and an `audio` kind: the goof declares a slot, the streamer assigns a file from their library (`/api/assets`, filtered to the slot's kind) or uploads a new one, and the persisted value is the stored URL. The runtime and the goof only ever see that URL string. `goofs/soundboard` is the audio case end to end — twelve pads, no view, no capability; pressing a pad plays its clip through the platform's audio path, and no goof code is involved.
 
-Two gaps behind it.
+Two gaps remain.
 
-**There is no audio kind.** `tts.speak` is the only sound the platform makes, so *play my airhorn when someone redeems it* is a triage no today, not a build. Same for a clip, a sting, a song. That is the honest answer to give at step 2 and a parking-lot row, not something to paper over.
+**A clip only plays on a press.** *Play my airhorn when someone subscribes* is still a triage no — not for the clip, which is a slot, but for the trigger: nothing on the platform reacts to a subscription, and a goof cannot decide *itself* to play a sound without a capability that does not exist yet.
 
-**One slot per control is thin.** A goof with a cast of six wants six portraits, and a goof that reacts to chat wants a small library to pick from — neither is a single upload. Whether that is a repeating control, an instance-level asset library the goof references by name, or both, is not settled.
+**One slot per control is still thin.** A goof with a cast of six wants six portraits; a chat-reactive goof wants a small set to pick from. The library makes those *reusable* but each control is still one file. A repeating/multi-select asset control is the follow-up.
 
-Deliberately not designed here. The creation flow's obligation is narrower: **triage has to know what the asset kinds are**, so a description that needs a sound gets an accurate no instead of a bundle that cannot play one.
+The creation flow's obligation here is narrow: **triage reads the asset kinds off `controlKinds()`**, so it says yes to a soundboard and no to a subscription trigger without a hand-written sentence about either.
 
 ## Step 12 — Live
 

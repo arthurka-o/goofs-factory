@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import type { ControlDescriptor, ControlValue } from "@goofs/goof-sdk";
+import type { StoredAsset } from "@/lib/asset-types";
 import { G } from "./guide/Guide";
 
 /**
@@ -20,7 +21,9 @@ import { G } from "./guide/Guide";
 
 /** Kinds that fire something. These get deck tiles and hotkeys, in declaration order. */
 function isAction(control: ControlDescriptor): boolean {
-  return control.kind === "button" || control.kind === "image";
+  return (
+    control.kind === "button" || control.kind === "image" || control.kind === "audio"
+  );
 }
 
 /**
@@ -95,12 +98,15 @@ export function ActionDeck({
   disabled,
   onDispatch,
   onUpload,
+  audioAssets = [],
 }: {
   controls: ControlDescriptor[];
   values: Record<string, ControlValue>;
   disabled: boolean;
   onDispatch: (controlId: string, value: ControlValue) => void;
   onUpload: (file: File) => Promise<string | null>;
+  /** The streamer's audio library, for the picker on an `audio` control. */
+  audioAssets?: StoredAsset[];
 }) {
   if (controls.length === 0) {
     return (
@@ -124,6 +130,7 @@ export function ActionDeck({
             disabled={disabled}
             onDispatch={onDispatch}
             onUpload={onUpload}
+            audioAssets={audioAssets}
           />
         </div>
       ))}
@@ -139,6 +146,7 @@ function Block({
   disabled,
   onDispatch,
   onUpload,
+  audioAssets,
 }: {
   controls: ControlDescriptor[];
   hotkeys: Map<string, number>;
@@ -146,6 +154,7 @@ function Block({
   disabled: boolean;
   onDispatch: (controlId: string, value: ControlValue) => void;
   onUpload: (file: File) => Promise<string | null>;
+  audioAssets: StoredAsset[];
 }) {
   const actions = controls.filter(isAction);
   const boards = controls.filter((c) => c.kind === "grid");
@@ -164,6 +173,7 @@ function Block({
               disabled={disabled}
               onDispatch={onDispatch}
               onUpload={onUpload}
+              audioAssets={audioAssets}
             />
           ))}
         </G>
@@ -199,6 +209,7 @@ function ActionTile({
   disabled,
   onDispatch,
   onUpload,
+  audioAssets,
 }: {
   control: ControlDescriptor;
   hotkey: number;
@@ -206,7 +217,22 @@ function ActionTile({
   disabled: boolean;
   onDispatch: (controlId: string, value: ControlValue) => void;
   onUpload: (file: File) => Promise<string | null>;
+  audioAssets: StoredAsset[];
 }) {
+  if (control.kind === "audio") {
+    return (
+      <AudioTile
+        control={control}
+        hotkey={hotkey}
+        value={typeof value === "string" ? value : ""}
+        disabled={disabled}
+        assets={audioAssets}
+        onDispatch={onDispatch}
+        onUpload={onUpload}
+      />
+    );
+  }
+
   if (control.kind === "image") {
     const has = typeof value === "string" && value !== "";
     return (
@@ -242,6 +268,90 @@ function ActionTile({
       {hotkey >= 1 && hotkey <= 9 ? <span className="tile-key">{hotkey}</span> : null}
       <span className="tile-label">{control.label}</span>
     </button>
+  );
+}
+
+/**
+ * An audio pad: press to play, plus an inline picker to assign the clip.
+ *
+ * Assigning and firing are the same dispatch — sending the clip URL as the control value both
+ * stores it and plays it, and the platform plays it on every subsequent press. The picker
+ * lists the streamer's audio library; uploading adds to it. No goof code is involved in any of
+ * this; see `AudioControl` in the SDK.
+ */
+function AudioTile({
+  control,
+  hotkey,
+  value,
+  disabled,
+  assets,
+  onDispatch,
+  onUpload,
+}: {
+  control: ControlDescriptor;
+  hotkey: number;
+  value: string;
+  disabled: boolean;
+  assets: StoredAsset[];
+  onDispatch: (controlId: string, value: ControlValue) => void;
+  onUpload: (file: File) => Promise<string | null>;
+}) {
+  const [busy, setBusy] = useState(false);
+  const assigned = value !== "";
+  const currentName = assets.find((a) => a.url === value)?.name;
+
+  return (
+    <div className={disabled ? "tile tile-audio tile-off" : "tile tile-audio"}>
+      <button
+        type="button"
+        className="tile-audio-fire"
+        disabled={disabled || !assigned}
+        onClick={() => onDispatch(control.id, value)}
+      >
+        {hotkey >= 1 && hotkey <= 9 ? <span className="tile-key">{hotkey}</span> : null}
+        <span className="tile-label">{control.label}</span>
+        <span className="tile-sub">
+          {assigned ? `▶ ${currentName ?? "Play"}` : "No clip yet"}
+        </span>
+      </button>
+
+      <div className="tile-audio-pick">
+        <select
+          value={assigned && assets.some((a) => a.url === value) ? value : ""}
+          disabled={disabled || busy}
+          onChange={(e) => {
+            if (e.target.value) onDispatch(control.id, e.target.value);
+          }}
+        >
+          <option value="">{assets.length ? "Choose a sound…" : "No sounds uploaded"}</option>
+          {assets.map((asset) => (
+            <option key={asset.id} value={asset.url}>
+              {asset.name}
+            </option>
+          ))}
+        </select>
+        <label className="tile-audio-upload">
+          {busy ? "Uploading…" : "Upload"}
+          <input
+            type="file"
+            accept="audio/*"
+            disabled={disabled || busy}
+            onChange={async (e) => {
+              const file = e.target.files?.[0];
+              if (!file) return;
+              setBusy(true);
+              try {
+                const url = await onUpload(file);
+                if (url) onDispatch(control.id, url);
+              } finally {
+                setBusy(false);
+                e.target.value = "";
+              }
+            }}
+          />
+        </label>
+      </div>
+    </div>
   );
 }
 

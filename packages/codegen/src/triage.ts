@@ -55,7 +55,7 @@ const triageSchema = z.object({
     .string()
     .describe(
       "For cannot_build only: the one capability the platform is missing, named as plainly as" +
-        " possible — 'playing an audio file', 'viewer count'. Empty otherwise."
+        " possible — 'viewer count', 'reacting to a subscription'. Empty otherwise."
     ),
   dropped: z
     .string()
@@ -94,19 +94,17 @@ export interface TriageVerdict {
  * This used to carry two hand-written bullets underneath them — that speech is the only sound,
  * that an image is the only file a streamer can supply — and they are gone because an ablation
  * showed they were doing nothing the lists were not already doing. Cut from the prompt, a real
- * vendor still refused "play my airhorn" and "play a sad trombone clip when I die", naming
- * audio playback as what was missing and citing *"only TTS, chat, and LLM are available"* as
+ * vendor still refused what was genuinely missing, naming the gap and citing the closed list as
  * the reason. Five unbuildable asks that appear nowhere in this file — smart lights, Spotify
- * now-playing, posting a tweet, subscriber counts, viewer-uploaded images — were all refused
- * with the right capability named. The model reasons from the closed list; it does not
+ * now-playing, posting a tweet, subscriber counts, reacting to a subscription — were all
+ * refused with the right capability named. The model reasons from the closed list; it does not
  * pattern-match prose.
  *
- * Removing them is not tidying. A sentence saying "there is no way to play an uploaded audio
- * file" is a hand-maintained claim in a file whose whole design is to have none: on the day an
- * `audio` control kind lands, the derived list updates itself and that sentence becomes a lie
- * that contradicts it — and being prose, it would very likely win. The bullets also quoted
- * "Play my airhorn" verbatim, which silently made the probe case testing that exact phrase
- * worthless.
+ * That the bullets are gone is exactly why the `audio` control kind cost nothing here when it
+ * landed: `controlKinds()` picked it up, "play my airhorn" flipped from a refusal to a slot,
+ * and no prose in this file had to be found and unwritten. A hand-maintained sentence saying
+ * "there is no way to play an uploaded audio file" would have survived that change and gone on
+ * contradicting the list it sits under — and being prose, it would very likely have won.
  */
 /**
  * The ceiling on a gate's answer — triage and drafting both.
