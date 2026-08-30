@@ -2291,6 +2291,34 @@ summary {
   margin-bottom: 0.9rem;
 }
 
+/* --- a goof, opened inside the shell --- */
+.control-back {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  color: var(--muted);
+  font-size: 0.85rem;
+  text-decoration: none;
+}
+.control-back:hover {
+  color: var(--text);
+}
+.control-back span {
+  font-size: 1rem;
+  line-height: 1;
+}
+/* The panel brings its own outer container (`.studio`, from the guide layer). Inside the
+   shell's `.content` its centring and padding are redundant — strip them and let it fill. */
+.content > .studio {
+  max-width: none;
+  margin: 0;
+  padding: 0;
+}
+.control-missing code {
+  color: var(--text);
+}
+
 @media (max-width: 860px) {
   .shell-body {
     grid-template-columns: 1fr;

@@ -1,14 +1,24 @@
+import type { ReactNode } from "react";
+import Link from "next/link";
+import { eq, sql } from "drizzle-orm";
+import { goofInstances } from "@goofs/db";
+import { db } from "@/lib/db";
 import { devPagesEnabled } from "@/lib/dev";
 import { env } from "@/lib/env";
 import { requireInstanceOwnership } from "@/lib/require-session";
 import { fetchSnapshot } from "@/lib/runtime";
+import { mockTokenBalance, streamerUsage } from "@/lib/usage";
 import { ControlPanel } from "./ControlPanel";
+import { ControlShell } from "./ControlShell";
 import { RuntimeWaiting } from "./RuntimeWaiting";
 
 /**
  * The control panel shell. Like the overlay host, it is generic: it fetches whatever the
  * instance currently publishes and renders that. Pointing this route at a different instance
  * changes the whole panel with no redeploy and no code change.
+ *
+ * It renders inside the same dashboard chrome as the home screen (`ControlShell`) — a goof is
+ * a screen within the app, not a page you leave it for.
  */
 export default async function ControlPage({
   params,
@@ -16,7 +26,35 @@ export default async function ControlPage({
   params: Promise<{ instanceId: string }>;
 }) {
   const { instanceId } = await params;
-  const { instance } = await requireInstanceOwnership(instanceId);
+  const { session, instance } = await requireInstanceOwnership(instanceId);
+
+  const { streamer } = session;
+  const account = {
+    name: streamer.twitchDisplayName ?? streamer.twitchLogin ?? "signed in",
+    login: streamer.twitchLogin,
+    avatar: streamer.twitchProfileImageUrl,
+  };
+  const tokensLeft = mockTokenBalance(streamerUsage(session.streamerId)).left;
+  const goofCount =
+    db
+      .select({ n: sql<number>`count(*)` })
+      .from(goofInstances)
+      .where(eq(goofInstances.streamerId, session.streamerId))
+      .get()?.n ?? 0;
+
+  const shell = (children: ReactNode) => (
+    <ControlShell
+      account={account}
+      tokensLeft={tokensLeft}
+      goofCount={goofCount}
+      devPages={devPagesEnabled}
+    >
+      <Link href="/?s=goofs" className="control-back">
+        <span aria-hidden>←</span> Your goofs
+      </Link>
+      {children}
+    </ControlShell>
+  );
 
   /**
    * Retried rather than fetched once, because the common reason this fails is a runtime that
@@ -27,29 +65,27 @@ export default async function ControlPage({
    */
   const snapshot = await fetchSnapshotWithRetry(instanceId);
   if (!snapshot) {
-    return (
-      <main className="panel">
+    return shell(
+      <section className="control-missing">
         <h1>Runtime unreachable</h1>
         <p className="muted">
           The goof runtime isn&apos;t responding at {env.runtimeUrl}. If it is restarting this
           will clear on its own; otherwise start it with <code>pnpm dev</code>.
         </p>
         <RuntimeWaiting />
-      </main>
+      </section>
     );
   }
 
-  return (
-    <main>
-      <ControlPanel
-        snapshot={snapshot}
-        overlayUrl={`${env.siteUrl}/overlay/${instance.id}/${instance.overlayToken}`}
-        wsUrl={env.runtimeWsUrl}
-        // The guide layer explains this panel; the plumbing pages explain the machine behind
-        // it. Dev-only, and gated at the route too — this is a shortcut, not the gate.
-        plumbingHref={devPagesEnabled ? `/dev/live/${instance.id}` : null}
-      />
-    </main>
+  return shell(
+    <ControlPanel
+      snapshot={snapshot}
+      overlayUrl={`${env.siteUrl}/overlay/${instance.id}/${instance.overlayToken}`}
+      wsUrl={env.runtimeWsUrl}
+      // The guide layer explains this panel; the plumbing pages explain the machine behind
+      // it. Dev-only, and gated at the route too — this is a shortcut, not the gate.
+      plumbingHref={devPagesEnabled ? `/dev/live/${instance.id}` : null}
+    />
   );
 }
 
