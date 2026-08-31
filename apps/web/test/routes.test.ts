@@ -29,12 +29,21 @@ process.env.UPLOADS_DIR = uploadsDir;
 process.env.RUNTIME_PUBLIC_URL = "http://runtime.test";
 process.env.INTERNAL_API_TOKEN = "internal-token";
 
-const { goofDefinitions, goofInstances, sessions, streamers } = await import("@goofs/db");
+const {
+  generationEvents,
+  generationRuns,
+  goofDefinitions,
+  goofInstances,
+  sessions,
+  streamers,
+} = await import("@goofs/db");
 const { db } = await import("@/lib/db");
+const { eq } = await import("drizzle-orm");
 const uploads = await import("@/app/api/uploads/[file]/route");
 const assetsRoute = await import("@/app/api/assets/route");
 const assetFileRoute = await import("@/app/api/assets/[file]/route");
 const goofs = await import("@/app/api/goofs/route");
+const devRequestDelete = await import("@/app/api/dev/requests/[runId]/route");
 const viewChunk = await import("@/app/overlay/[instanceId]/[token]/view/[hash]/route");
 
 const INSTANCE = "inst-under-test";
@@ -416,5 +425,40 @@ describe("starting a generation", () => {
     await post({ description: "a spotlight goof" });
 
     assert.deepEqual(JSON.parse(sent[0]).scenarios, []);
+  });
+});
+
+describe("deleting a generation run from the dev reader", () => {
+  const del = (runId: string) =>
+    devRequestDelete.DELETE(new Request("http://web.test/api/dev/requests/x", { method: "DELETE" }) as never, {
+      params: Promise.resolve({ runId }),
+    });
+
+  test("removes the run and cascades its events, then 404s on the second try", async () => {
+    db.insert(generationRuns)
+      .values({ id: "run-web-del", streamerId: "streamer-1", description: "a goof" })
+      .run();
+    db.insert(generationEvents)
+      .values({ id: "ev-web-del", runId: "run-web-del", seq: 1, kind: "triage", status: "ok" })
+      .run();
+
+    const first = await del("run-web-del");
+    assert.equal(first.status, 200);
+    assert.equal(
+      db.select().from(generationRuns).where(eq(generationRuns.id, "run-web-del")).all().length,
+      0
+    );
+    assert.equal(
+      db
+        .select()
+        .from(generationEvents)
+        .where(eq(generationEvents.runId, "run-web-del"))
+        .all().length,
+      0,
+      "the events go with the run"
+    );
+
+    const second = await del("run-web-del");
+    assert.equal(second.status, 404);
   });
 });

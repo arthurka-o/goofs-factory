@@ -2046,6 +2046,186 @@ summary {
   white-space: pre-wrap;
 }
 
+/* ---- request log (/dev/requests) ---- */
+.rl-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  gap: 0.6rem;
+}
+.rl-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  padding: 0.75rem 0.85rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--border);
+  border-radius: var(--r-md);
+}
+.rl-tile-good {
+  border-left-color: var(--success);
+}
+.rl-tile-warn {
+  border-left-color: var(--warn);
+}
+.rl-tile-label {
+  color: var(--faint);
+  font-size: 0.68rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+.rl-tile-value {
+  font-size: 1.4rem;
+  color: var(--text);
+}
+.rl-tile-sub {
+  color: var(--muted);
+  font-size: 0.74rem;
+}
+
+.rl-caplist {
+  list-style: none;
+  margin: 0.2rem 0 0;
+  padding: 0.5rem 0 0;
+  border-top: 1px dashed var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+.rl-caplist li {
+  display: flex;
+  flex-direction: column;
+  font-size: 0.82rem;
+}
+.rl-caplist a {
+  color: var(--muted);
+  text-decoration: none;
+}
+.rl-caplist a:hover {
+  color: var(--dev);
+}
+
+.rl-runs {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  overflow: hidden;
+}
+.rl-run {
+  display: grid;
+  grid-template-columns: minmax(0, 2.4fr) 3rem minmax(0, 1.3fr) minmax(0, 1.3fr) 3.5rem 4.5rem 5.5rem;
+  gap: 0.6rem;
+  padding: 0.5rem 0.75rem;
+  font-size: 0.78rem;
+  color: var(--muted);
+  text-decoration: none;
+  border-top: 1px solid var(--border-soft);
+}
+.rl-run:first-child {
+  border-top: 0;
+}
+a.rl-run:hover {
+  background: var(--raised);
+}
+.rl-run-head {
+  color: var(--faint);
+  font-size: 0.68rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  background: var(--sunk);
+}
+.rl-run-desc {
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 60rem) {
+  .rl-run {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .rl-run-head {
+    display: none;
+  }
+}
+
+.rl-diff {
+  list-style: none;
+  margin: 0.2rem 0 0;
+  padding: 0.5rem 0 0;
+  border-top: 1px dashed var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  font-size: 0.8rem;
+}
+.rl-diff li {
+  display: grid;
+  grid-template-columns: 1.1rem minmax(0, 1fr);
+  gap: 0.4rem;
+}
+.rl-diff-mark {
+  font-family: var(--mono);
+  color: var(--faint);
+}
+.rl-diff-kept {
+  color: var(--muted);
+}
+.rl-diff-new {
+  color: var(--success);
+}
+.rl-diff-removed {
+  color: var(--faint);
+  text-decoration: line-through;
+}
+
+.rl-events {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.rl-event {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding: 0.75rem 0.9rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-left-width: 3px;
+  border-radius: var(--r-md);
+}
+.rl-event-ok {
+  border-left-color: var(--success);
+}
+.rl-event-failed,
+.rl-event-refused {
+  border-left-color: var(--danger);
+}
+.rl-event-skipped,
+.rl-event-running {
+  border-left-color: var(--border);
+}
+.rl-event header {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+.rl-event pre {
+  max-height: 24rem;
+  overflow: auto;
+}
+.rl-delete {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

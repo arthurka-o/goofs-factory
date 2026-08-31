@@ -78,6 +78,13 @@
       "when": 1788145765845,
       "tag": "0010_generation_event_log",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "6",
+      "when": 1788178604110,
+      "tag": "0011_generation_run_redaction",
+      "breakpoints": true
     }
   ]
 }

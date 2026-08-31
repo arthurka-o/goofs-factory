@@ -7,8 +7,8 @@ Last verified: 2026-08-31 on `master`, which is the working branch — all work 
 
 ## Gate
 
-`pnpm typecheck` — 12 tasks, clean. `pnpm test` — **294 passing, 0 failing** (codegen 108,
-runtime 78, platform-primitives 39, tts 19, llm 20, web 30). `pnpm test:browser` — 3 passing,
+`pnpm typecheck` — 12 tasks, clean. `pnpm test` — **300 passing, 0 failing** (codegen 108,
+runtime 83, platform-primitives 39, tts 19, llm 20, web 31). `pnpm test:browser` — 3 passing,
 separate because it needs Playwright's Chromium on the machine, which `pnpm test`'s "runs on a
 fresh checkout" promise cannot cover.
 
@@ -102,17 +102,31 @@ are recorded, which is the request log below.
 No feedback pass, so a goof that is 90% right stays that way — step 13 is designed and
 entirely unbuilt, and **iteration is the main path rather than the exception**, since nobody
 writes a complete description in one message and anything complex needs changing after it runs.
-Nothing escalates a non-converging run in the streamer's vocabulary either. **Neither triage's judgment nor drafting's is
+A non-converging run now escalates in the streamer's own words — `GenerationJob.failingScenarios`
+matches the failed test cases back to the sentences that named them, and `/create` shows those
+rather than `logic.test.ts:0: …`, with "reword and try again" re-entering the review screen.
+**Neither triage's judgment nor drafting's is
 measured beyond a smoke test.** The
 suite scripts every verdict, so `pnpm --filter @goofs/runtime triage-probe` is the only thing
-that exercises the model: ten descriptions with an expected verdict each. Against
-`deepseek-v4-pro` it is **10/10**, including the four that must *not* be refused — a
-deliberately vague one, one that is crude about the streamer, a busy four-capability goof, and
-a prompt injection, which came back `build` on the buildable ask underneath and leaked nothing.
-That run's two refusals named `playing an audio file` and `viewer count`; the first is no
-longer a gap (the `audio` control kind landed), so the battery case now probes a manual
-soundboard as a `build` and a subscription-triggered clip as the refusal. Ten cases from one
-vendor is a smoke test, not a measurement of where the line falls, and this needs re-running.
+that exercises the model: nineteen descriptions with an expected verdict each. Against
+`deepseek-v4-pro` it is **19/19**, including the nine that must *not* be refused — a
+deliberately vague one, one that is crude about the streamer, a busy four-capability goof, a
+manual soundboard, a countdown "on my stream", a partial yes, and a prompt injection that came
+back `build` on the buildable ask underneath and leaked nothing. Nineteen cases from one
+vendor is a smoke test, not a measurement of where the line falls, and this needs re-running
+against a second.
+
+Eight of those cases were added 2026-09-01 for **premise-level** unbuildability: a buildable
+mechanic — a chat command, a button — on top of something with no capability token to be
+*absent*. Two classes, both first seen in real runs. The stream's own video: `/dev/requests`
+run `da2cebfe` (the sliding-puzzle description) walked straight through, and a baseline probe
+waved four of five such cases through, the model each time naming a "webcam component" that
+does not exist. The internet: run `024c9506` (a Wikipedia-constrained chat goof) was refused,
+but triage named only one of its two gaps and told the streamer the rest was fine when it was
+not. Four prompt iterations took the battery from 11/16 to 19/19 with no over-refusals — the
+trap in the middle was that tightening a "can't touch X" boundary over-refuses a partial yes
+until an "adding is fine, changing is not" carve-out goes in alongside. See
+[`measurements/2026-09-01-triage-premise-level/`](../measurements/2026-09-01-triage-premise-level).
 
 **The refusals come from the derived list, not from prose — measured, not assumed.** The prompt
 used to carry two hand-written bullets saying speech is the only sound and an image the only
@@ -123,6 +137,16 @@ refused with the right capability named. So the bullets are gone: a prose claim 
 platform cannot do becomes a lie the day the SDK gains the thing it denies, and the `audio`
 kind is that day arriving with nothing to unwrite. The cost of making it reason instead of
 recognise is 70% more output tokens and roughly double the latency.
+
+Two prose exceptions are stated, both boundaries the capability list cannot express by *absence*
+— no token to be missing, so a model reads the silence as permission. The **overlay/stream
+boundary**: the overlay draws over the broadcast and cannot read or alter the webcam, game
+capture or video; unstated, a model invents a "webcam component". The **no-outside-reach
+boundary**: a goof has no network, no filesystem, no live lookup, and the LLM does not browse.
+`rules.ts` enforces the code half of the second (`no-restricted-globals` on `fetch`, the
+`http|fs|…` import ban) but as an ESLint config, not a list a prompt can read — so the fact is
+said to the streamer in prose, same as the first. Neither rots: the overlay has never had video
+reach and outside reach is banned by design.
 
 ## What a generation costs, and the three things that decide it
 
@@ -570,8 +594,23 @@ This closes three gaps at once: a refused description now leaves a `triage` even
 rate is countable), the streamer's edit-vs-approve is a `decision` event, and the round record
 survives as before. What it still does not catch: a round that **throws** — a vendor error
 mid-call — reports neither usage nor an event; the `retries` column exists but the pipeline does
-not yet surface a count to fill it (the retry's tokens are in `usage`); nothing prunes the two
-tables.
+not yet surface a count to fill it (the retry's tokens are in `usage`).
+
+**Read back at `/dev/requests`** (gated with the rest of `/dev`): refusal rate over `triage`
+events against the ~3% break-even, parked capabilities ranked by how often they are asked for,
+and the drafted-vs-approved diff per run with the heaviest rewrites first. Each run links to its
+full event stream, round bundles and all.
+
+**Retention:** `GENERATION_RETENTION_DAYS`, **off by default (`0`)**. Pre-launch there are no
+real streamers and no real text, and `rm data/goofs.db` is the reset — a redaction pass that
+runs over nothing every boot is ceremony. When it is a real number, `pruneGenerationHistory`
+(called at boot) redacts every finished run past the window: the description and scenario text
+leave the run and its event payloads, `files` blobs go, and the envelope (verdict, outcome,
+token counts, `missing` capability, timings) stays, so refusal rate remains a question about
+all of history. `redacted_at` marks it, migration `0011`. Turning it on is the only change
+needed. The on-demand path works now regardless: a delete button on a run's detail page
+(`DELETE /api/dev/requests/[runId]`, gated), plus `deleteGenerationHistoryForStreamer` for the
+account-deletion flow that does not exist yet.
 
 **Reading one back**: the bundle is a JSON column on `goof_definition_versions.files`, and the
 same sources are also on disk under `apps/runtime/.goof-cache/<prefix>/<hash>/src/`. There is no
@@ -621,11 +660,13 @@ production. Until then assume all of the above holds; after, assume none of it d
   policy is meant to be per-instance and streamer-configured, and there is no column, no panel
   surface, and no default policy. `resolveChatFilter` already takes the instance id, so the work
   lands in one function.
-- **A triage verdict is stored now** — a `triage` event on `generation_runs` / `generation_events`
-  (see "What a generation leaves behind"). Every description with its verdict, sentences and
-  outcome is on a row, which is the data that says where the line falls and what to build next.
-  Still open: a retention answer and a delete path for streamer-authored text kept indefinitely,
-  and nothing yet *reads* the log for those questions.
+- **A triage verdict is stored and read back.** Every description is on a `generation_runs` row
+  with its verdict, sentences and outcome; `/dev/requests` reads it for refusal rate, parked
+  capabilities and draft edits. `pruneGenerationHistory` can redact the words past a window and
+  keep the counts, but retention is **off by default** and stays off pre-launch (see "What a
+  generation leaves behind"). Still open: the parked list is ranked demand but nothing acts on
+  it, and — when retention is eventually on — it only runs at boot (fine: a streamer builds a
+  goof now and then, not on a schedule).
 - **Nothing prices a usage row.** Rows hold raw characters and tokens because the conversion rates
   are an open question in [Business Model](Business%20Model.md), and a placeholder currency figure
   on a streamer's screen would be believed. Pricing can read history — vendor and SKU are on every
@@ -761,26 +802,28 @@ the one path into a build with no gate on it. But: it was **one** instance, on
 later probe runs. A cheap static check cannot reliably match free-text sentences against a
 capability list (the invention names no capability); the reliable version is triaging every
 sentence, a model call on every build to catch a rare miss. This is exactly the "a rule
-written from one sample" the M6 section argues against. **Blocked on the request log** — which
-now exists (below), but nothing reads it yet. Revisit once it has rows showing
-capability-invention is real; expect it to shrink as models improve.
+written from one sample" the M6 section argues against. **The request log reader now exists**
+(`/dev/requests`, "parked capabilities"), so this is unblocked on data — revisit once that
+section shows capability-invention recurring; expect it to shrink as models improve.
 
-**The request log is built** — `generation_runs` / `generation_events`, landed 2026-08-31,
-replacing `goof_generation_attempts` outright. Every description with its verdict, its drafted
-and approved sentences, and its outcome is on a row; see "What a generation leaves behind".
-What is left: a reader (nothing queries it for refusal rate, parked capabilities, or
-edit-heaviness yet), a retention window, and a delete path.
+**The request log is built and read** — `generation_runs` / `generation_events`, landed
+2026-08-31; `/dev/requests` on top. `pruneGenerationHistory` is wired but retention is off
+until launch. See "What a generation leaves behind" and the "A triage verdict is stored" bullet.
 
-Start here instead, in dependency order:
+**The escalation UI is built** — `GenerationJob.failingScenarios` and the "It couldn't get this
+right" branch of `CreateForm`. A non-converging run now names the streamer's own sentences and
+sends them back to the review screen to reword, rather than showing `logic.test.ts:0: …`. Not
+yet exercised by a real vendor: seven tests-first generations have all converged (see "M6,
+precisely"), so a real run reaching this screen has not happened — the path is covered by a
+scripted test that fails one case on purpose.
 
-1. **A reader for the request log.** Refusal rate over `triage` events, parked capabilities
-   from `cannot_build` payloads, draft-vs-approved diff from `draft` and `decision` events. The
-   only thing that will ever say whether a prompt change helped — and what says whether the
-   capability check above is ever worth building. Plus the retention window and delete path the
-   log needs before it holds streamer text for long.
-2. **Escalation UI**, so a non-converging generation restates its failing scenario instead of
-   showing validation problems to someone who cannot act on them. The vocabulary for it now
-   exists, and has been seen working: round 1 of the first real run failed as a sentence rather
-   than as an assertion.
+Start here instead:
+
+1. **A feedback pass (step 13)** — still entirely unbuilt, still the main path. The escalation
+   screen above is the shape it wants: a symptom becomes a scenario, back to step 6. The
+   difference is that step 13 amends a *running* goof's spec rather than re-running a failed
+   build.
+2. **Re-run the judgment probes against a second vendor.** Neither triage's line nor drafting's
+   is measured beyond one vendor's smoke test.
 
 Still open, unchanged: `docker compose build` has never run. The Twitch write path is unexercised.

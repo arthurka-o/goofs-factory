@@ -399,6 +399,16 @@ export const generationRuns = sqliteTable(
     basis: text("basis", { mode: "json" }).$type<{ definitionId: string; fromVersion: number }>(),
     startedAt: text("started_at").notNull().default(now),
     finishedAt: text("finished_at"),
+    /**
+     * When the streamer's words were stripped out of this run and its events, leaving the
+     * envelope — verdict, outcome, token counts, timings. Null means the text is still here.
+     *
+     * The log is kept indefinitely because refusal rate and prompt-comparison are questions
+     * about the whole history, not the last quarter. Streamer-authored text is not: after
+     * `GENERATION_RETENTION_DAYS` a finished run is redacted rather than deleted, so the counts
+     * survive and the descriptions do not. See `pruneGenerationHistory` in the runtime.
+     */
+    redactedAt: text("redacted_at"),
   },
   (table) => [index("generation_runs_streamer_idx").on(table.streamerId, table.startedAt)]
 );

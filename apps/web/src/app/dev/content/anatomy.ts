@@ -149,13 +149,14 @@ export const TABLES: StoreTable[] = [
   {
     name: "generation_runs",
     holds: "One generation, from the description to whatever became of it — the parent of generation_events. A generation is two runs: the draft phase and the build phase are separate calls with the review pause between them living in the browser.",
-    mutability: "outcome and finishedAt are set once, when the run ends. Nothing else mutates. Grows without bound; prunable on a retention window.",
-    writtenBy: "GenerationJobs, via the injected generation log.",
-    readBy: "The request log (verdict and outcome per description), and a future generation-transparency screen.",
+    mutability: "outcome and finishedAt are set once, when the run ends. After GENERATION_RETENTION_DAYS the runtime redacts the streamer's words in place (redactedAt marks it); the counts stay. Grows without bound otherwise.",
+    writtenBy: "GenerationJobs, via the injected generation log. Redacted / deleted by the runtime's pruneGenerationHistory and the /dev/requests delete route.",
+    readBy: "The request-log reader at /dev/requests — refusal rate, parked capabilities, draft-vs-approved diff.",
     columns: [
       { name: "streamerId", note: "Denormalized, no reference — like goof_usage_events, a run's record must outlive the goof, and a run that never converged has no goof at all." },
       { name: "outcome", note: "built | drafted | refused | failed-*. Open vocabulary — a new terminal state is a new string, not a migration." },
       { name: "definitionId", note: "Set iff a bundle compiled and was stored. `on delete set null`, so removing the goof keeps the run's history." },
+      { name: "redactedAt", note: "When the streamer's words were stripped from this run and its events, past the retention window. Null means the text is still here. The envelope — verdict, outcome, tokens — survives redaction so refusal rate stays a question about all of history." },
     ],
   },
   {
@@ -163,7 +164,7 @@ export const TABLES: StoreTable[] = [
     holds: "One step of a generation — a triage verdict, a drafted scenario set, the streamer's approval, a repair round, the compile. Replaced goof_generation_attempts, which held only rounds.",
     mutability: "Append-only, ordered by seq within a run.",
     writtenBy: "GenerationJobs, via the injected generation log; a model call also writes the paired goof_usage_events row.",
-    readBy: "generate-web's per-round artifacts; the request log; a future transparency screen.",
+    readBy: "generate-web's per-round artifacts; the request-log reader at /dev/requests (a run's full event stream, the round bundles behind it).",
     columns: [
       { name: "kind", note: "A bare string, not an enum. The step vocabulary lives in @goofs/types (GenerationEventKind), so adding, removing or reordering a pipeline step needs no migration. The kind-to-streamer-label mapping is a web concern and never enters a shared package." },
       { name: "payload", note: "Kind-specific JSON — the triage verdict, the drafted sentences, the round's problems. Shape documented in @goofs/types, not enforced by the DB." },

@@ -78,7 +78,7 @@ So mine them from the questions the flow actually asks once step 3 records them.
 
 ## Step 2 — Triage, before anything expensive runs
 
-**Built**, as the generation job's first phase — `triageDescription` in `@goofs/codegen`, gated in `GenerationJobs`. The second pass over edited scenarios is built too, and every verdict now lands on a `generation_events` row (the request log store). What is not built is a *reader* for that log, and the retention / delete path it needs; both are marked below.
+**Built**, as the generation job's first phase — `triageDescription` in `@goofs/codegen`, gated in `GenerationJobs`. The second pass over edited scenarios is built too, and every verdict now lands on a `generation_events` row. The reader is built (`/dev/requests`) and so is the retention / delete path; see below.
 
 One model call on the description, before the first question. Three verdicts: **build it**, **cannot build this yet**, **will not build this**.
 
@@ -102,7 +102,7 @@ Prefer a **partial yes**. *"Only ten people can watch, and everyone else's messa
 
 ### The request log
 
-**The store is built** — `generation_runs` and `generation_events` (which replaced `goof_generation_attempts`; see `docs/STATUS.md`, "What a generation leaves behind"). Every description is on a `generation_runs` row with its `outcome`; its `triage` event carries the verdict and the missing capability; its `draft` and `decision` events carry the drafted sentences and what the streamer did to them. `kind` is a bare string so a new step never needs a migration. **What is not built is a reader** — nothing yet queries it for a refusal rate, for parked capabilities, or for whether a heavily-edited draft was a bad draft or a bad description.
+**Built** — `generation_runs` and `generation_events` (which replaced `goof_generation_attempts`; see `docs/STATUS.md`, "What a generation leaves behind"). Every description is on a `generation_runs` row with its `outcome`; its `triage` event carries the verdict and the missing capability; its `draft` and `decision` events carry the drafted sentences and what the streamer did to them. `kind` is a bare string so a new step never needs a migration. **The reader is `/dev/requests`** (gated) — refusal rate against the ~3% break-even, parked capabilities ranked by how often they are asked for, and the drafted-vs-approved diff per run with the heaviest rewrites first.
 
 **Every description is stored, whatever the verdict** — built, drafted-then-abandoned, or refused. A generation is two runs (draft phase, build phase); a refused draft and an abandoned review are both terminal states on a run, not a separate table. "Parked" — a capability set aside for later — is the `cannot_build` / partial verdict on the run's `triage` event, read back by filtering events, not a column.
 
@@ -116,7 +116,7 @@ Each run carries the streamer's words, who asked, the outcome, and the definitio
 
 Parked verdicts pay off twice: when a capability lands they are who to go back to, and their descriptions re-enter at step 3 unchanged.
 
-Two constraints, both **still open**. Parking is **not a queue with a promise** — nothing commits to building a parked request, and the streamer-facing wording must say so. And this is streamer-authored text kept indefinitely for our benefit, so it needs a retention answer and a delete path before it holds anything real. The store exists; neither constraint is met yet.
+Two constraints. Parking is **not a queue with a promise** — nothing commits to building a parked request, and the streamer-facing wording must say so; **still open**. The other is met: streamer-authored text is kept for `GENERATION_RETENTION_DAYS` (default 90), then `pruneGenerationHistory` redacts the words out of the run and its event payloads at the next runtime boot and keeps the envelope — verdict, outcome, token counts — so refusal rate stays a question about all of history. On-demand deletion is a button on a run's `/dev/requests` detail page.
 
 ### Will we build it?
 
@@ -300,9 +300,9 @@ Failures feed back prescriptively — "call X instead of Y", not "type error at 
 
 **A failing test is the best repair input available**, better than any static check, because it names behaviour rather than syntax: *"Rerolling before anyone has joined does nothing" failed — expected no change, got `selected: null` published.*
 
-On non-convergence, **escalate in step 4's vocabulary, not the compiler's.** The streamer sees which scenario could not be satisfied and restates it; the restatement is a new scenario re-entering at step 6. That is all of M7's "symptom → repair round", falling out of having scenarios.
+On non-convergence, **escalate in step 4's vocabulary, not the compiler's** — **built**. `GenerationJob.failingScenarios` matches the failed test cases back to the approved sentences that named them (the binding is the whole point of step 5), and `CreateForm`'s "It couldn't get this right" branch shows those sentences rather than `logic.test.ts:0: …`, with "reword and try again" re-entering the review screen. The reworded set re-enters at step 6. That is all of M7's "symptom → repair round", falling out of having scenarios. Not yet hit by a real vendor — every tests-first generation on record has converged.
 
-**Every attempt is recorded** in `GoofGenerationAttempt` — round, files, errors, model, token counts — failed and successful alike, never on a load path. Built for the web path: rows are written as each round finishes, grouped by a run id and carrying the description, so a generation that never converged is still readable afterwards. `generate-goof` does not write them; it writes the bundle to disk instead.
+**Every round is recorded** as a `round` event on `generation_runs` / `generation_events` — round, files, errors, model, token counts — failed and successful alike, never on a load path. Written as each round finishes and carrying the description, so a generation that never converged is still readable afterwards (`/dev/requests/<runId>`). `generate-goof` does not write them; it writes the bundle to disk instead.
 
 ## Step 9 — Compile, then store
 

@@ -67,6 +67,18 @@ export const env = {
   // TTS provider selection and its credentials live entirely in @goofs/tts — no vendor name
   // belongs in the platform's own env surface.
 
+  /**
+   * How long the generation event log keeps the streamer's *words* — the description and the
+   * drafted/approved sentences. After this many days a finished run is redacted in place: the
+   * verdict, outcome and token counts stay (refusal rate is a question about all of history),
+   * the free text goes. See `pruneGenerationHistory`.
+   *
+   * **Off by default (`0`).** Pre-launch there are no real streamers and no real text, and
+   * `rm data/goofs.db` is the reset. This becomes a real number when there is something to
+   * protect; the machinery is wired so that is the only change needed.
+   */
+  generationRetentionDays: Number(process.env.GENERATION_RETENTION_DAYS ?? 0),
+
   /** Hand-written contract goofs, seeded as ordinary definitions at boot. */
   goofsDir: process.env.GOOFS_DIR ?? resolve(REPO_ROOT, "goofs"),
   /** Compiled bundles. Content-addressed and disposable — everything re-derives from source. */
