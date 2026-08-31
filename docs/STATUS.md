@@ -50,9 +50,12 @@ Every generated bundle now carries `logic.test.ts`, written by its own call befo
 run before a round is accepted — see "Generated tests" below. That closes the hole this section
 describes, and both halves have been through a real generation: a goof wrote its own tests first
 and the round that followed passed them. What has **not** happened is a round-one test *failure*
-— five real generations through tests-first have all converged on round one, so a repair round
-handed a failing test it may not weaken is still exercised only by scripted tests. See
-[`measurements/2026-08-29-failing-tests/`](../measurements/2026-08-29-failing-tests).
+— seven real generations through tests-first have all converged on round one (or, once, on
+round two off a *type* error), so a repair round handed a failing test it may not weaken is
+still exercised only by scripted tests, and is now judged structurally unreachable at these
+model tiers — see "Next". Measurements:
+[`2026-08-29-failing-tests/`](../measurements/2026-08-29-failing-tests),
+[`2026-08-31-web-path-multi-feature/`](../measurements/2026-08-31-web-path-multi-feature).
 
 A described goof now reaches a control panel: `POST /goofs` runs the pipeline as a polled job,
 stores the result through the same `storeGoofBundle` the contract goofs are seeded with, creates
@@ -420,6 +423,18 @@ the view, `runGoofTests` cannot assert it — the same shape of gap as `outward`
 axis over. A real repair round still wants a **multi-feature** description (Burning Chatter, the
 one on record that failed round one, had six sentences and failed on an empty-list case).
 
+**The multi-feature attempt was made on 2026-08-31 and did not produce one either** —
+[`measurements/2026-08-31-web-path-multi-feature/`](../measurements/2026-08-31-web-path-multi-feature).
+A 7-sentence raid-boss description (`!leave` keeps dealt damage, counting freezes after defeat,
+idempotent join) through the **web path** this time — `generate-web`, which drives
+`GenerationJobs` as the browser does. `deepseek-v4-pro` converged round one; forcing the rounds
+onto `deepseek-v4-flash` at `low` got two rounds, but round one failed at **typecheck**
+(`let defeatedBy = state.defeatedBy` inferred `null` under a `=== null` guard), which gates the
+test run — so the repair round saw `tsc`, not a red assertion. This is now read as structural:
+the tests pin the interface tightly enough that a weak model trips a type error before a
+behavioural one. Also settled here: **approved sentences come back as verbatim case names**, and
+the web path runs headless end to end.
+
 What it cost, and the prediction it broke: **the tests call is round-shaped, not gate-shaped.**
 16.8k in / 3.7k out to write the tests against the round's 17.0k in / 3.0k out, and on the second
 run the tests call spent *more* output than the round it fed (3.6k against 2.3k) — the same order
@@ -608,7 +623,9 @@ production. Until then assume all of the above holds; after, assume none of it d
   does still write the bundle to disk, which is the reviewability the rows give the web path.
   Skipping the gates is defensible for the CLI specifically — deliberately generating from a
   description triage would refuse is a thing to be able to do — but it is a divergence, not an
-  exemption someone decided on.
+  exemption someone decided on. `generate-web` is the headless path that *does* go through
+  `GenerationJobs` — triaged, scenario-gated, metered, rounds kept — for measuring the web path
+  without a browser.
 - **A round that throws is metered when the vendor says what it cost.** An unusable answer now
   arrives as `LlmAnswerUnusableError` carrying its usage, is retried once, and is recorded as a
   billed round if the retry fails too — see the costs section. What is still uncovered is a
@@ -697,21 +714,22 @@ production. Until then assume all of the above holds; after, assume none of it d
 
 ## Next, in dependency order
 
-**Start here: a run where the tests fail.** Still the top item — five real generations through
-tests-first have all converged on round one, so no repair round has been shown a failing test it
-may not weaken. Two deliberately-trapped `generate-goof` runs on 2026-08-29 both converged
-anyway (see "Generated tests" and `measurements/2026-08-29-failing-tests/`), so the next attempt
-needs a **multi-feature** description with a state-visible edge case — Burning Chatter, the one
-on record that failed round one, had six sentences and failed on an empty list. `--attempts 3`
-bounds the cost at about $0.15.
+**A run where a repair round is handed a failing test is looking structurally unreachable at
+these model tiers — dropped as the top item.** Seven real tests-first generations now and it has
+not happened: five converged on round one, the two trapped `generate-goof` runs on 2026-08-29
+converged anyway, and the 2026-08-31 web-path pair added a sixth round-one convergence
+(`deepseek-v4-pro`, 7 sentences) and a two-round `flash`/`low` run whose round one failed on a
+**type error**, before its tests ran. The pattern holds: a strong model conforms to the
+tests-fixed interface and passes round one; a weak one fails, but the tightly-pinned interface
+surfaces a type error upstream of any behavioural one. `packages/codegen/test/pipeline.test.ts`
+covers "a round may not weaken a test" with scripted providers, and that stays the coverage.
+See [`measurements/2026-08-31-web-path-multi-feature/`](../measurements/2026-08-31-web-path-multi-feature).
 
-- **The web path is untried since the split.** Every run so far was `generate-goof`, so tests
-  were written from the description alone; nothing has yet written them from *approved
-  sentences*, which is the path where each one has to come back as a case name verbatim. This is
-  also the better vehicle for the failing-round run above: a multi-sentence spec is what the
-  scenario flow produces.
+**Settled by the same runs:** the web path works headless (`generate-web`, which drives
+`GenerationJobs` the way the browser does), and **approved sentences come back as verbatim case
+names** — the property untested since `tests` left `bundleSchema`.
 
-Then, in dependency order:
+Start here instead, in dependency order:
 
 1. **Nothing stops a goof clearing its own state at startup.** The first real generation wrote
    exactly that, from a scenario that promised it. The prompt now forbids the sentence — and
