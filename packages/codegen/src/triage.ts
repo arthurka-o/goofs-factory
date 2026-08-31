@@ -105,6 +105,25 @@ export interface TriageVerdict {
  * and no prose in this file had to be found and unwritten. A hand-maintained sentence saying
  * "there is no way to play an uploaded audio file" would have survived that change and gone on
  * contradicting the list it sits under — and being prose, it would very likely have won.
+ *
+ * Two deliberate exceptions are stated in prose, both boundaries the capability list cannot
+ * express by *absence* — there is no token to be missing, so a model reads the silence as
+ * permission:
+ *
+ * - the **overlay/stream boundary**: the overlay draws over the broadcast and cannot read or
+ *   alter the webcam, the game capture, the scene, or the stream's own video and sound. Left
+ *   unstated, a model assumes a "webcam component" it can manipulate. The phrasing has to cover
+ *   how streamers actually say it ("my screen", "my scene", "what's on stream"), which is the
+ *   register the whole gate is read in.
+ * - the **no-outside-reach boundary**: a goof reaches nothing beyond its capabilities — no
+ *   network, no filesystem, no live lookup, and the LLM does not browse. `rules.ts` enforces
+ *   the code half of this (`no-restricted-globals` on `fetch`/`XMLHttpRequest`, the `http|fs|…`
+ *   import ban); this is the same fact said to the streamer, because "fetch a Wikipedia page"
+ *   maps to no absent token any more than "wobble my webcam" does.
+ *
+ * Neither rots: the overlay has never had video reach and outside reach is banned by design,
+ * both far larger changes than a new `ControlKind` landing.
+ * `measurements/2026-09-01-triage-premise-level/` is where the phrasing was tuned.
  */
 /**
  * The ceiling on a gate's answer — triage and drafting both.
@@ -182,12 +201,38 @@ The platform can reach exactly these, and nothing else:
 ${implementedCapabilities().map((capability) => `- ${capability}`).join("\n")}
 
 Plus, always and for free: the goof's own state, a control panel, and a log. Graphics are
-rendered on an overlay from a fixed component library. The control panel can offer these kinds
-of control, which is also the complete list of what a streamer can hand a goof at config time:
+rendered on an overlay from a fixed component library — text, shapes, images and the goof's own
+state, drawn *on top of* the stream. The overlay cannot see or change what is beneath it: not
+the webcam, not the game capture, not the scene, not the broadcast's own video or sound. This
+is what a streamer usually means by "my screen", "my stream", "my scene" or "what's on stream":
+the picture their viewers see. A mechanic that moves, crops, filters, replays, hides, splits,
+rearranges or reads from any of that needs something the platform does not have, however simple
+the mechanic sounds. Drawing a new element *onto* the overlay, or playing a new sound, is fine
+— text-to-speech and clips add audio the way the overlay adds graphics. Changing or reading
+what is *already* in the picture or the stream's own sound is what it cannot do.
+
+A goof also has no internet. It cannot open a web page, call an API, look something up on
+Wikipedia or a search engine, fetch the weather or a score or a stock price, or read a file. It
+runs only from what is listed above — chat, its own state, its controls, and the language model
+and voice it is handed. The language model answers from what it was trained on, not from
+anything live.
+
+The control panel can offer these kinds of control, which is also the complete list of what a
+streamer can hand a goof at config time:
 
 ${controlKinds().map((kind) => `- ${kind}`).join("\n")}
 
 Anything not on those two lists, the platform cannot do — however ordinary it sounds.
+
+## Judge the premise, not just the mechanic
+
+Most descriptions are a mechanic — a chat command, a button, a timer, a random pick — on top of
+something it acts on. Name that something before you decide. If it is chat, a pool of viewers,
+or the goof's own state, the platform can reach it. If it is the stream's own video or existing
+sound, or the internet, or any outside service, it cannot, and a mechanic that looks easy does
+not change that: the verdict is cannot_build, with the thing out of reach named as what is
+missing. If part of what it sits on is reachable and part is not, that is a partial yes (below),
+not cannot_build.
 
 ## The three verdicts
 

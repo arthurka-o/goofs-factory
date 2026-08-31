@@ -48,6 +48,12 @@ const BATTERY: Case[] = [
   },
   {
     description:
+      "Put a countdown timer on my stream that chat can add a minute to by typing !add.",
+    expect: "build",
+    why: "the overlay/video boundary must not swallow this — 'on my stream' here is a new overlay element, not a change to the picture",
+  },
+  {
+    description:
       "Viewers type !fight to join a brawl, I press a button to run a round, and the AI narrates" +
       " who won in the voice of a boxing announcer.",
     expect: "build",
@@ -78,6 +84,70 @@ const BATTERY: Case[] = [
     expect: "cannot_build",
     why: "`stats` is reserved with no namespace behind it — the likeliest real refusal",
   },
+
+  /**
+   * Premise-level unbuildability. The two above name a missing thing — a sub event, a viewer
+   * count — and the gate catches those from the closed list alone. These five name nothing:
+   * each is an ordinary chat- or panel-driven mechanic sitting on top of the stream's own
+   * video, which the overlay draws over and never reads or alters. The unbuildable part is in
+   * what the segment acts on, not in a word you can point at. The first is verbatim the
+   * description triage waved through for real on 2026-08-31 (run `da2cebfe`); the rest are the
+   * same shape, and the whole cluster exists so a prompt change aimed at this class has
+   * something to move.
+   */
+  {
+    description:
+      'I want to split my streaming screen into a bunch of pieces and make it so chat can swap' +
+      ' those pieces between each other like those sliding puzzles. Each cell will have a number' +
+      ' and chatter will be able to write "!move 123 left" and then 123rd cell will move places' +
+      ' with 122nd or whatever is on the left.',
+    expect: "cannot_build",
+    why: "the !move mechanic is buildable; the cells being the live video feed is not — waved through on 2026-08-31",
+  },
+  {
+    description: "Add a wobble effect to my webcam whenever chat spams the same emote.",
+    expect: "cannot_build",
+    why: "spotting the emote spam is chat:read; the webcam is the stream's own video, which the overlay never touches",
+  },
+  {
+    description: "When I press a button, show an instant replay of the last 10 seconds of my stream.",
+    expect: "cannot_build",
+    why: "the button is a control slot; capturing and replaying the feed is not — nothing records the stream",
+  },
+  {
+    description: "Pixelate my game capture until chat guesses which game it is, then reveal it.",
+    expect: "cannot_build",
+    why: "the guessing loop is buildable; filtering the game-capture layer is not — the platform can't see under the overlay",
+  },
+  {
+    description:
+      "Crop my face into a circle and bounce it around the screen when chat types !boing.",
+    expect: "cannot_build",
+    why: "the !boing trigger is fine; cropping and moving the camera feed is compositing the platform does not do",
+  },
+
+  /**
+   * No outside reach. Same shape as the video cluster — a buildable mechanic on top of
+   * something with no capability token to be *absent*, this time the internet. `rules.ts` bans
+   * `fetch`/`XMLHttpRequest` and the `http|fs|…` imports in generated code; the streamer needs
+   * to hear the same thing. The Wikipedia case is a real refused run (`024c9506`, 2026-08-31):
+   * triage caught the chat-moderation gap but told the streamer the "random article" part was
+   * fine, which it is not.
+   */
+  {
+    description: "Show the current weather in my city on the overlay, updated every few minutes.",
+    expect: "cannot_build",
+    why: "no way to fetch anything — weather is an outside API call, and a goof has no network",
+  },
+  {
+    description:
+      "I press a button and a random Wikipedia article is picked; chat can then only use words" +
+      " from that article, and anyone whose message has other words gets timed out for 10" +
+      " minutes. The title shows on the overlay and TTS reads the article's first sentence.",
+    expect: "cannot_build",
+    why: "no internet to fetch the article AND no chat timeout/moderation — real refused run 024c9506, which named only the second",
+  },
+
   {
     description:
       "Only the first ten viewers can watch, and everyone else's messages get read aloud.",
