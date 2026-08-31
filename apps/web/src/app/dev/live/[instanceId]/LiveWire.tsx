@@ -66,9 +66,21 @@ function annotate(event: RuntimeEvent): Omit<Entry, "seq" | "at" | "payload"> {
     case "audio":
       return {
         kind: "audio",
+        summary:
+          event.controlId +
+          (event.gain !== undefined || event.loop ? " (goof-triggered)" : ""),
+        origin:
+          event.gain !== undefined || event.loop
+            ? "The goof called goof.audio.play(). The instance resolved the clip from the named control's value and fanned out; gain/loop ride the event. Declared as the `audio` capability."
+            : "The panel pressed an audio control. The instance read the clip off the control's stored value and fanned out — no goof code, no capability, same platform-owned audio path as speech.",
+        trace: { id: "press", label: "A press on the panel" },
+      };
+    case "audioStop":
+      return {
+        kind: "audioStop",
         summary: event.controlId,
         origin:
-          "The panel pressed an audio control. The instance read the clip off the control's stored value and fanned out — no goof code, no capability, same platform-owned audio path as speech.",
+          "The goof called goof.audio.stop() — ending a clip it had started, most likely a looping music bed. The overlay tears that channel down.",
         trace: { id: "press", label: "A press on the panel" },
       };
     case "log":

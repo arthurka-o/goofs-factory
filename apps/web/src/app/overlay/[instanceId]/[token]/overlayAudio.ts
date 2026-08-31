@@ -46,12 +46,21 @@ export class OverlayAudio implements AudioBridge {
   }
 
   /**
-   * `onEnded` fires exactly once, whenever this line stops for any reason: played out,
+   * `opts.onEnded` fires exactly once, whenever this line stops for any reason: played out,
    * superseded by a newer line for the same speaker, refused by autoplay policy, or failed to
    * load. The runtime treats all four the same — the line is over — and a caller sequencing a
    * cast must be released by every one of them, not only the happy path.
+   *
+   * `opts.gain` (0–1, default 1) and `opts.loop` come from goof-triggered playback: a hot clip
+   * that would bury a TTS line at unity, or a music bed held open until an explicit stop. A
+   * looping element never fires `ended`, so a looped channel is only freed by {@link
+   * stopChannel} or by a newer clip on the same channel.
    */
-  async play(speaker: string, audioUrl: string, onEnded?: () => void): Promise<void> {
+  async play(
+    speaker: string,
+    audioUrl: string,
+    opts?: { gain?: number; loop?: boolean; onEnded?: () => void }
+  ): Promise<void> {
     const context = this.ensureContext();
 
     // One in flight per speaker, matching the runtime's own drop policy: a newer line
@@ -62,6 +71,7 @@ export class OverlayAudio implements AudioBridge {
     // Required for the analyser to see samples from another origin rather than zeros.
     element.crossOrigin = "anonymous";
     element.src = audioUrl;
+    element.loop = opts?.loop ?? false;
     // Detached media elements are collectable while their `play()` is still pending, and Chrome
     // rejects that promise with "the media was removed from the document" — which the catch
     // below then mistakes for a refused autoplay and drops the line. Silent, and invisible for
@@ -75,8 +85,15 @@ export class OverlayAudio implements AudioBridge {
     const source = context.createMediaElementSource(element);
     const analyser = context.createAnalyser();
     analyser.fftSize = 256;
+
+    // The analyser is a pass-through; gain sits after it so the RMS the animation reads is the
+    // clip's own level, not the attenuated one — a music bed at 0.2 still moves a bound avatar
+    // as much as the clip warrants. A unity gain node is cheap enough to always insert.
+    const gainNode = context.createGain();
+    gainNode.gain.value = opts?.gain ?? 1;
     source.connect(analyser);
-    analyser.connect(context.destination);
+    analyser.connect(gainNode);
+    gainNode.connect(context.destination);
 
     const channel = new Channel(
       element,
@@ -88,7 +105,7 @@ export class OverlayAudio implements AudioBridge {
         // stops its predecessor *before* taking the slot, and deleting unconditionally would
         // evict the new channel the moment the old one finished tearing down.
         if (this.channels.get(speaker) === channel) this.channels.delete(speaker);
-        onEnded?.();
+        opts?.onEnded?.();
       }
     );
     this.channels.set(speaker, channel);
@@ -104,6 +121,15 @@ export class OverlayAudio implements AudioBridge {
       // one line is better than stacking up audio that fires all at once later.
       channel.stop();
     }
+  }
+
+  /**
+   * Ends whatever is playing on a channel — a goof calling `goof.audio.stop`, which for a
+   * non-looping clip that already finished is a no-op. Runs the channel's own teardown, so a
+   * bound component snaps back to rest exactly as it would at a natural end.
+   */
+  stopChannel(speaker: string): void {
+    this.channels.get(speaker)?.stop();
   }
 
   dispose(): void {

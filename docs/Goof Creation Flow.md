@@ -54,7 +54,7 @@ Stream terms, never the SDK's nouns — `pool` is not a word a streamer should m
 
 It must state what is *wired*, not what is designed. TTS and Twitch chat are both verified against real accounts now, so the specific promise this paragraph was written about has been kept — the gap closed rather than the list being qualified. The rule survives its example: `stats` is in the capability union with nothing behind it, and anything reaching the list in that state makes the same promise on the streamer, who finds out at step 12.
 
-**Settled by omission.** The built list names five things and `stats` is not among them; a short line under it says what is not possible — viewer counts, a clip that fires on a stream event — so a description that needs one gets an accurate no at step 2 rather than a bundle that cannot do it. A streamer-pressed sound clip *is* possible now (the `audio` control kind). Posting in the streamer's own chat is named as untested, because `sendMessage` has never run against Twitch.
+**Settled by omission.** The built list names six things and `stats` is not among them; a short line under it says what is not possible — viewer counts, a clip that fires on a stream event — so a description that needs one gets an accurate no at step 2 rather than a bundle that cannot do it. Sound clips *are* possible now, both ways: a streamer-pressed pad (the `audio` control kind) and a goof playing one on its own decision (the `audio` capability, `goof.audio.play`). Posting in the streamer's own chat is named as untested, because `sendMessage` has never run against Twitch.
 
 ### The placeholder is a real description
 
@@ -88,7 +88,7 @@ Triage does not ask questions. If it wants one, the answer is *buildable*, or it
 
 ### Can we build it?
 
-The capability surface is enumerable, which is what makes this checkable: `chat:read`, `chat:send`, `pool`, `tts`, `llm`, plus universal `state`, `controls`, `log`. Reading chat and posting to it are separate entries because they are separate acts — see [Step 4](#step-4--scenarios-in-the-streamers-language).
+The capability surface is enumerable, which is what makes this checkable: `chat:read`, `chat:send`, `pool`, `tts`, `llm`, `audio`, plus universal `state`, `controls`, `log`. Reading chat and posting to it are separate entries because they are separate acts, and `audio` is the same asymmetry — pressing a sound pad needs nothing, a goof deciding to play one is the capability — see [Step 4](#step-4--scenarios-in-the-streamers-language).
 
 One live trap: **`stats` is in `ALL_CAPABILITIES` and has no namespace on `GoofContext`.** Reserved in `packages/goof-sdk/src/capabilities.ts` so viewer-count goofs stop declaring `[]` and lying, but unimplemented. So triage checks *does this capability have something behind it*, not *is it in the union*. The lists differ by one entry, and that entry is the likeliest reason a real goof comes back unbuildable.
 
@@ -180,7 +180,7 @@ Prefer divergence as the primary signal, since it needs no list to be maintained
 
 Not a fixed questionnaire, or it is a form again. But the contract creates forks descriptions rarely settle:
 
-- **Which capabilities.** Read chat, post to chat, pool, speech, model? The `capabilities.ts` declaration, required rather than optional so "declared nothing" and "forgot to say" stay distinguishable. Posting to chat is asked about separately from reading it, because a streamer who is fine with one is not automatically fine with the other.
+- **Which capabilities.** Read chat, post to chat, pool, speech, model, play its own sound? The `capabilities.ts` declaration, required rather than optional so "declared nothing" and "forgot to say" stay distinguishable. Posting to chat is asked about separately from reading it, and a goof that plays sounds on its own decision is asked about separately from one that just wires a pad — because a streamer who is fine with one is not automatically fine with the other.
 - **What happens when nothing has happened yet.** Empty pool, empty board, no viewer selected. Every goof has this state; almost no description mentions it. Bingo's answer — ship an empty board, the squares are the streamer's joke to write — is a real product decision no description would have contained.
 - **What the streamer can touch while it runs.** Which buttons, fields and toggles the panel gets. Not *where* they sit — the panel splits desk from rail on whether the goof grouped a control, and that split is the panel's business, not a question anyone should be asked.
 - **Who is on screen when.** The overlay renders nothing for a goof with no view; whether that is right is a question about the bit.
@@ -330,15 +330,15 @@ What creation owes it: **land the streamer here, in dry-mode, with the cast read
 
 ### Where the streamer's own files go in
 
-**Images and audio, from a per-streamer asset library.** `controls.ts` has an `image` and an `audio` kind: the goof declares a slot, the streamer assigns a file from their library (`/api/assets`, filtered to the slot's kind) or uploads a new one, and the persisted value is the stored URL. The runtime and the goof only ever see that URL string. `goofs/soundboard` is the audio case end to end — twelve pads, no view, no capability; pressing a pad plays its clip through the platform's audio path, and no goof code is involved.
+**Images and audio, from a per-streamer asset library.** `controls.ts` has an `image` and an `audio` kind: the goof declares a slot, the streamer assigns a file from their library (`/api/assets`, filtered to the slot's kind) or uploads a new one, and the persisted value is the stored URL. The runtime and the goof only ever see that URL string. `goofs/soundboard` is the press-driven audio case end to end — twelve pads, no view, no capability; pressing a pad plays its clip through the platform's audio path, and no goof code is involved. A goof can also play a clip on its *own* decision — `goof.audio.play("<its own audio control>")`, the `audio` capability — which is what `goofs/spotlight`'s fanfare-on-a-pick uses.
 
 Two gaps remain.
 
-**A clip only plays on a press.** *Play my airhorn when someone subscribes* is still a triage no — not for the clip, which is a slot, but for the trigger: nothing on the platform reacts to a subscription, and a goof cannot decide *itself* to play a sound without a capability that does not exist yet.
+**A clip cannot fire on a stream event.** *Play my airhorn when someone subscribes* is still a triage no — not for the clip (a slot) and no longer for a goof deciding to play it (that exists now), but for the trigger: nothing on the platform reacts to a subscription. A goof playing an airhorn whenever *the streamer resets a board* is buildable; one reacting to a sub is not.
 
 **One slot per control is still thin.** A goof with a cast of six wants six portraits; a chat-reactive goof wants a small set to pick from. The library makes those *reusable* but each control is still one file. A repeating/multi-select asset control is the follow-up.
 
-The creation flow's obligation here is narrow: **triage reads the asset kinds off `controlKinds()`**, so it says yes to a soundboard and no to a subscription trigger without a hand-written sentence about either.
+The creation flow's obligation here is narrow: **triage reads the asset kinds off `controlKinds()`** and the capabilities off `implementedCapabilities()`, so it says yes to a soundboard and to a goof-played sting, and no to a subscription trigger, without a hand-written sentence about any of them.
 
 ## Step 12 — Live
 

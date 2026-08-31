@@ -316,7 +316,7 @@ export const EDGES: MapEdge[] = [
     from: "context",
     to: "bundle",
     transport: "start(goof) — one call, one argument",
-    payload: "the entire capability surface: chat, pool, tts, state, controls, llm, log",
+    payload: "the entire capability surface: chat, pool, tts, audio, state, controls, llm, log",
     why: "The goof's only door. Everything it may do arrives here or not at all.",
   },
   {
@@ -350,7 +350,7 @@ export const EDGES: MapEdge[] = [
     from: "instance",
     to: "ws",
     transport: "broadcast(instanceId, event)",
-    payload: "state · controls · lifecycle · speech · log",
+    payload: "state · controls · lifecycle · speech · audio · audioStop · log",
     why: "State pushes are throttled to ~frame rate on a leading edge: the first is instant, the rest collapse.",
   },
   {
@@ -364,7 +364,7 @@ export const EDGES: MapEdge[] = [
     from: "ws",
     to: "overlayhost",
     transport: "WebSocket frame · ws://…/goof/:instanceId",
-    payload: "state and speech events",
+    payload: "state, speech, and audio events",
     why: "OBS reloads its Browser Source, so the overlay also fetches a REST snapshot on open — push-only sync cannot work.",
   },
   {

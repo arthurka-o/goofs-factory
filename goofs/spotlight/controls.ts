@@ -19,4 +19,11 @@ export const controls: ControlDescriptor[] = [
     label: "Viewer image",
     group: "Appearance",
   },
+  /**
+   * The fanfare the goof plays when a new viewer is picked. It is a normal `audio` control —
+   * pressable, so the streamer assigns and previews a clip the same way they would a soundboard
+   * pad — but the goof also fires it itself from the reroll handler, which is why the manifest
+   * carries `audio`.
+   */
+  { id: "fanfare", kind: "audio", label: "Pick fanfare" },
 ];

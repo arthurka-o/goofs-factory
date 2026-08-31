@@ -298,13 +298,15 @@ Deferred, but it needs no new infrastructure — dry-mode plus the metering hook
   asset library (`/api/assets`) writes into the same directory and has the same problem plus a
   per-streamer quota that is a flat 250MB rather than anything billed.
 - **Audio and asset follow-ups**, from the `audio` control kind landing:
-  - **Goof-triggered playback.** Today a clip plays only on a streamer's press. A goof that
-    decides *itself* — a sad trombone when the bingo board resets, a sting when a viewer is
-    picked — needs a `goof.audio.play(controlRef)` namespace and a capability token for it
-    (playback-on-a-goof's-own-logic is a different act from playback-on-a-press, the same way
-    `chat:send` is split from `chat:read`). It also wants per-clip gain (an airhorn at unity is
-    deafening next to TTS), loop (a music bed), and an overlap policy that differs from TTS's
-    "newest supersedes".
+  - **Parallel audio for goofs — a design question, not just a flag.** `goof.audio.play` /
+    `goof.audio.stop`, the `audio` capability, and per-clip `gain`/`loop` are done
+    (`goofs/spotlight` fires a fanfare on a pick), on a "one channel per control, newest
+    restarts it" model. The obvious next step is an `overlap: "layer"` flag (event gains
+    `overlap?`, overlay keys `sfx:<controlId>:<nonce>` when layering) — but that patches a model
+    that may be wrong. What streamers likely want is *simultaneous tracks* — a music bed under
+    stingers under TTS — which is named tracks with independent gain and lifecycle, a different
+    shape. **Research what goof audio is actually for (DougDoug catalog, streamer soundboard/OBS
+    conventions) before designing this.**
   - **A clip that fires on a stream event.** Needs an event source the platform does not have —
     subscriptions, cheers, redeems. Related to the reserved `stats` namespace.
   - **Multi-clip / repeating asset controls.** Each `image`/`audio` control is one slot; a goof

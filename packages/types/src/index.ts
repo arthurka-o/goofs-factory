@@ -121,10 +121,21 @@ export type RuntimeEvent =
   | {
       type: "audio";
       goofInstanceId: string;
-      /** The stored clip URL for the audio control that was pressed. */
+      /** The stored clip URL for the audio control that fired. */
       url: string;
       /** Which audio control fired it; the overlay keys one playback channel per control, so
        *  mashing one pad restarts that clip while different pads overlap. */
+      controlId: string;
+      /** Playback gain 0–1. Set only by goof-triggered playback (`goof.audio.play`); a panel
+       *  press carries neither this nor `loop`. Absent means unity. */
+      gain?: number;
+      /** Loop until an `audioStop` for the same `controlId`. Goof-triggered playback only. */
+      loop?: boolean;
+    }
+  | {
+      /** A goof called `goof.audio.stop(controlId)` — end whatever is playing on that channel. */
+      type: "audioStop";
+      goofInstanceId: string;
       controlId: string;
     }
   | { type: "lifecycle"; goofInstanceId: string; running: boolean }

@@ -167,6 +167,23 @@ export class GoofInstanceRuntime {
           speechId: speech.id,
         });
       },
+
+      // The goof deciding to play a clip. Same pure fan-out as speech and as a press on an
+      // audio control — the clip URL was resolved from the named control's value inside the
+      // context, so nothing here knows or persists it.
+      onAudio: (clip) => {
+        this.deps.broadcast({
+          type: "audio",
+          goofInstanceId: this.instanceId,
+          url: clip.url,
+          controlId: clip.controlId,
+          ...(clip.gain === undefined ? {} : { gain: clip.gain }),
+          ...(clip.loop ? { loop: true } : {}),
+        });
+      },
+      onAudioStop: (controlId) => {
+        this.deps.broadcast({ type: "audioStop", goofInstanceId: this.instanceId, controlId });
+      },
       onLog: (level, message) => this.log(level, message),
 
       // Written straight through, and wrapped, for two different reasons.

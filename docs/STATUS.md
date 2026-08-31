@@ -3,7 +3,7 @@
 **The only place milestone status lives.** README and [Implementation Plan](Implementation%20Plan.md)
 link here rather than restating it. If you update state, update it here and nowhere else.
 
-Last verified: 2026-08-29 on `master`, which is the working branch — all work lands there directly.
+Last verified: 2026-08-31 on `master`, which is the working branch — all work lands there directly.
 
 ## Gate
 
@@ -650,15 +650,29 @@ production. Until then assume all of the above holds; after, assume none of it d
   is no library *management* screen yet (rename, delete, browse); the picker on a control is
   the whole UI. `/api/uploads/*` stays for old stored URLs and the traversal-guard test.
 - **Audio control kind + `goofs/soundboard`.** Pressing an `audio` control plays its assigned
-  clip through the overlay's audio path (`RuntimeEvent` gains an `audio` variant; the overlay
-  routes it through `OverlayAudio.play` on a `sfx:<controlId>` channel, no analyser). No
-  capability — a streamer-pressed clip is not external reach. `goofs/soundboard` is the third
-  contract goof: twelve pads, no view, no state, empty manifest. A goof with no `view.tsx` is
-  handled now — `InstanceSnapshot.hasView` tells the overlay host to mount nothing and just
-  hold the socket open for `audio` events. **Not built** (all in [Implementation Plan](Implementation%20Plan.md)
-  → Further out): goof-*triggered* playback (`goof.audio.play`, a sting on an event),
-  multi-clip / repeating asset controls, per-clip gain/loop/overlap, video assets, and a
-  library management screen. `tts.speak` and the `audio` kind are still the only two ways the
+  clip through the overlay's audio path (`RuntimeEvent` `audio` variant; the overlay routes it
+  through `OverlayAudio.play` on a `sfx:<controlId>` channel, no analyser). No capability — a
+  streamer-pressed clip is not external reach. `goofs/soundboard` is the third contract goof:
+  twelve pads, no view, no state, empty manifest. A goof with no `view.tsx` is handled —
+  `InstanceSnapshot.hasView` tells the overlay host to mount nothing and just hold the socket
+  open for `audio` events.
+- **Goof-triggered playback.** `goof.audio.play(controlId, { gain?, loop? })` and
+  `goof.audio.stop(controlId)` — a goof deciding *itself* to play a clip assigned to one of its
+  own `audio` controls (a fanfare on a pick, a music bed under a segment). Declared as the new
+  `audio` capability, because deciding to make a sound is a different act from wiring a pad the
+  streamer presses — the same split as `chat:send` from `chat:read`. The goof still never sees a
+  URL: the platform resolves it from the named control. `RuntimeEvent` carries `gain`/`loop` on
+  the `audio` variant and a new `audioStop` variant. `goofs/spotlight` exercises it — a "Pick
+  fanfare" `audio` control fired from its reroll handler, asserted in
+  `apps/runtime/test/contract.test.ts`. The overlay inserts a `GainNode` on every clip (unity
+  when unset), covered by the existing `test:browser` run; `loop`/`audioStop` actually looping
+  and stopping in real Chromium is **not** browser-tested — that needs a served clip the
+  fixture does not have. **Still deferred** (in [Implementation
+  Plan](Implementation%20Plan.md) → Further out): parallel/layered audio for goofs — today one
+  channel per control, newest restarts it, and whether the answer is an `overlap` flag or named
+  simultaneous tracks is an open design question that wants research first; a clip that fires on
+  a *stream event* (needs an event source); multi-clip / repeating asset controls; video
+  assets; a library-management screen. `tts.speak` and the `audio` kind are still the only two ways the
   platform makes sound.
 - **The logged-in home is a dashboard app shell** (`apps/web/src/app/_home/`): top bar with a
   goof-token pill and an account menu, a nav rail, one section at a time. Real: the goof list

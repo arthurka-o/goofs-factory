@@ -25,7 +25,7 @@ export const CONTRACT_GOOFS = [
     definitionId: "def-spotlight",
     name: "Viewer Spotlight",
     description:
-      "A randomly chosen viewer who typed !play gets their picture and name on stream, and their chat messages are spoken aloud.",
+      "A randomly chosen viewer who typed !play gets their picture and name on stream, and their chat messages are spoken aloud. A short fanfare plays each time a new viewer is picked.",
     kind: "static" as const,
   },
   {

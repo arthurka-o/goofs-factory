@@ -108,12 +108,21 @@ export function OverlayClient({
           return;
         }
         if (message.type === "audio") {
-          // A streamer pressed an audio control. Same platform-owned playback path as speech,
-          // minus the analyser subscription and the end report — nothing is bound to it and
-          // nothing is awaiting it. One channel per control so mashing a pad restarts that
-          // clip while different pads overlap.
-          void audio.play(`sfx:${message.controlId}`, message.url);
+          // A clip for an audio control — pressed on the panel, or triggered by the goof
+          // itself (`goof.audio.play`), which is the only source of `gain`/`loop`. Same
+          // platform-owned playback path as speech, minus the analyser subscription and the
+          // end report. One channel per control, so a repeat restarts that clip while
+          // different controls overlap.
+          void audio.play(`sfx:${message.controlId}`, message.url, {
+            gain: message.gain,
+            loop: message.loop,
+          });
           setBlocked(audio.isBlocked());
+          return;
+        }
+        if (message.type === "audioStop") {
+          // The goof ended a clip it started — a looping music bed, most likely.
+          audio.stopChannel(`sfx:${message.controlId}`);
           return;
         }
         if (message.type === "speech") {
@@ -126,10 +135,12 @@ export function OverlayClient({
           // which is why the runtime treats a missing report as ordinary and falls back to
           // its own estimate rather than waiting.
           const { speechId } = message;
-          void audio.play(message.speaker, message.audioUrl, () => {
-            if (socket?.readyState === WebSocket.OPEN) {
-              socket.send(JSON.stringify({ type: "speechEnded", speechId }));
-            }
+          void audio.play(message.speaker, message.audioUrl, {
+            onEnded: () => {
+              if (socket?.readyState === WebSocket.OPEN) {
+                socket.send(JSON.stringify({ type: "speechEnded", speechId }));
+              }
+            },
           });
           setBlocked(audio.isBlocked());
         }

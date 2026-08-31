@@ -43,6 +43,13 @@
  * honesty — a goof that posts must now say so — not enforcement. A streamer-side grant is the
  * follow-up, and it is a bigger change than this one: it needs somewhere for the grant to live
  * and a decision about what a withheld capability does at the call site.
+ *
+ * **`audio` is the same asymmetry as chat, one namespace over.** Pressing an `audio` control is
+ * not a reach — the soundboard declares nothing and is right to (see {@link
+ * GoofCapabilityManifest}). But a goof that decides *itself* to play a clip — a fanfare on a
+ * pick, a sting on a board reset — is acting on its own initiative through `goof.audio.play`,
+ * and that is a different act even though it costs nothing and reaches no third party. The
+ * declaration is what tells a streamer reading step 4 that the goof makes noise on its own.
  */
 export type GoofCapability =
   | "chat:read"
@@ -50,6 +57,7 @@ export type GoofCapability =
   | "pool"
   | "tts"
   | "llm"
+  | "audio"
   | "stats";
 
 export const ALL_CAPABILITIES: readonly GoofCapability[] = [
@@ -58,6 +66,7 @@ export const ALL_CAPABILITIES: readonly GoofCapability[] = [
   "pool",
   "tts",
   "llm",
+  "audio",
   "stats",
 ];
 

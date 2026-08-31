@@ -6,6 +6,7 @@ import type {
   GoofStart,
   GoofTest,
   GoofTestCase,
+  PlayedClip,
   Unsubscribe,
 } from "@goofs/goof-sdk";
 import type { TtsProvider, TtsRegistry } from "@goofs/tts";
@@ -188,6 +189,8 @@ async function runOne<TState>(
   const pending: Promise<unknown>[] = [];
   const logs: { level: string; message: string }[] = [];
   const spoken: { text: string; as: string }[] = [];
+  const played: PlayedClip[] = [];
+  const audioStopped: string[] = [];
   const llmQueue: (string | object)[] = [];
   const chatHandlers = new Set<(msg: ChatMessage) => void>();
 
@@ -234,6 +237,13 @@ async function runOne<TState>(
     onControlValuesChange: () => {},
     onPoolChange: () => {},
     onSpeech: (speech) => spoken.push({ text: speech.text, as: speech.speaker }),
+    onAudio: (clip) =>
+      played.push({
+        controlId: clip.controlId,
+        ...(clip.gain === undefined ? {} : { gain: clip.gain }),
+        ...(clip.loop ? { loop: true } : {}),
+      }),
+    onAudioStop: (controlId) => audioStopped.push(controlId),
     onLog: (level, message) => logs.push({ level, message }),
   });
 
@@ -259,6 +269,8 @@ async function runOne<TState>(
     controls: () => handle.currentControls(),
     logs: () => logs.map((entry) => ({ ...entry })),
     spoken: () => spoken.map((line) => ({ ...line })),
+    played: () => played.map((clip) => ({ ...clip })),
+    audioStopped: () => [...audioStopped],
     pool: () => handle.currentPool(),
 
     async press(controlId: string, value: ControlValue = null) {
