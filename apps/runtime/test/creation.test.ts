@@ -25,6 +25,10 @@ import type {
 } from "@goofs/llm";
 import { GenerationJobs } from "../src/goof/generation";
 import { DbGenerationLog } from "../src/goof/generationLog";
+import {
+  deleteGenerationRun,
+  pruneGenerationHistory,
+} from "../src/goof/generationRetention";
 import { storeGoofBundle } from "../src/goof/seed";
 import { recordPreInstallUsage, usageTotals } from "../src/goof/usage";
 import { GOOFS_DIR, readBundle, waitFor } from "./harness";
@@ -781,5 +785,205 @@ describe("scenarios, in front of the code", () => {
     const settled = jobs.get(job.id)!;
     assert.equal(settled.triage?.outcome, "will_not_build");
     assert.equal(settled.triage?.overridable, false);
+  });
+});
+
+const daysAgo = (n: number) => new Date(Date.now() - n * 24 * 60 * 60 * 1000).toISOString();
+
+/**
+ * The log holds streamer-authored text indefinitely for our benefit; the retention window is
+ * what keeps that honest. Redaction strips the words and keeps the envelope, so refusal rate
+ * stays a question about all of history.
+ */
+describe("the generation log's retention window", () => {
+  test("redacts a finished run past the window, keeping the counts and the verdict", () => {
+    const log = new DbGenerationLog(db);
+    const runId = "run-retention-old";
+    log.startRun({
+      runId,
+      streamerId: "retention-streamer",
+      description: "a goof that flashes my smart lights when I get raided",
+      origin: "web",
+    });
+    log.event(runId, {
+      kind: "triage",
+      status: "refused",
+      role: "generate",
+      usage: {
+        provider: "retention-vendor",
+        model: "m",
+        inputTokens: 12,
+        outputTokens: 5,
+      },
+      payload: {
+        verdict: "cannot_build",
+        reason: "There is no way for a goof to reach a smart-home device.",
+        missing: "smart lights",
+        waved: false,
+      },
+    });
+    log.event(runId, {
+      kind: "draft",
+      status: "ok",
+      role: "draft",
+      payload: { scenarios: [{ text: "the lights flash on a raid", outward: false }] },
+    });
+    log.event(runId, {
+      kind: "round",
+      status: "failed",
+      round: 1,
+      payload: { problems: ["logic.ts:3: the streamer asked for X"] },
+      files: { "state.ts": "export type State = { raids: number };" },
+    });
+    log.finishRun(runId, { outcome: "refused" });
+
+    db.update(generationRuns)
+      .set({ finishedAt: daysAgo(120) })
+      .where(eq(generationRuns.id, runId))
+      .run();
+
+    const result = pruneGenerationHistory(db, { olderThanDays: 90 });
+    assert.ok(result.redactedRuns >= 1, "the stale run was redacted");
+
+    const run = runRow(runId);
+    assert.equal(run.description, "", "the streamer's words are gone from the run");
+    assert.ok(run.redactedAt, "and it is marked, so a second pass skips it");
+    assert.equal(run.outcome, "refused", "the outcome is envelope, and it stays");
+
+    const events = db
+      .select()
+      .from(generationEvents)
+      .where(eq(generationEvents.runId, runId))
+      .all();
+    const triage = events.find((e) => e.kind === "triage")!;
+    assert.equal(
+      (triage.payload as { missing?: string }).missing,
+      "smart lights",
+      "the parked capability survives — it is the request-log signal"
+    );
+    assert.equal(
+      (triage.payload as { reason: string }).reason,
+      "",
+      "the prose about what this streamer asked for does not"
+    );
+    assert.equal(triage.inputTokens, 12, "token counts are kept");
+
+    const draft = events.find((e) => e.kind === "draft")!;
+    const scenarios = (draft.payload as { scenarios: { text: string; outward: boolean }[] })
+      .scenarios;
+    assert.equal(scenarios[0].text, "", "the drafted sentence text is stripped");
+    assert.equal(scenarios[0].outward, false, "its flag and the list length are kept");
+
+    const round = events.find((e) => e.kind === "round")!;
+    assert.equal(round.files, null, "the bundle blob is dropped");
+    assert.deepEqual((round.payload as RoundEventPayload).problems, []);
+  });
+
+  test("leaves fresh and unfinished runs alone, and is idempotent", () => {
+    const log = new DbGenerationLog(db);
+    log.startRun({
+      runId: "run-retention-fresh",
+      streamerId: "s",
+      description: "a recent goof",
+      origin: "web",
+    });
+    log.finishRun("run-retention-fresh", { outcome: "built" });
+
+    log.startRun({
+      runId: "run-retention-live",
+      streamerId: "s",
+      description: "a goof still generating",
+      origin: "web",
+    });
+    db.update(generationRuns)
+      .set({ startedAt: daysAgo(200) })
+      .where(eq(generationRuns.id, "run-retention-live"))
+      .run();
+
+    pruneGenerationHistory(db, { olderThanDays: 90 });
+    const second = pruneGenerationHistory(db, { olderThanDays: 90 });
+
+    assert.equal(
+      runRow("run-retention-fresh").description,
+      "a recent goof",
+      "a finished but recent run is untouched"
+    );
+    assert.equal(
+      runRow("run-retention-live").description,
+      "a goof still generating",
+      "an unfinished run is never redacted, however old the start"
+    );
+    assert.equal(second.redactedRuns, 0, "nothing is left for the second pass to do");
+  });
+
+  test("olderThanDays 0 disables redaction entirely", () => {
+    assert.equal(pruneGenerationHistory(db, { olderThanDays: 0 }).redactedRuns, 0);
+  });
+
+  test("deleteGenerationRun removes the run and cascades its events", () => {
+    const log = new DbGenerationLog(db);
+    log.startRun({ runId: "run-delete-me", streamerId: "s", description: "d", origin: "cli" });
+    log.event("run-delete-me", { kind: "triage", status: "ok" });
+    log.finishRun("run-delete-me", { outcome: "drafted" });
+
+    assert.equal(deleteGenerationRun(db, "run-delete-me").deleted, true);
+    assert.equal(runRow("run-delete-me"), undefined);
+    assert.equal(
+      db
+        .select()
+        .from(generationEvents)
+        .where(eq(generationEvents.runId, "run-delete-me"))
+        .all().length,
+      0,
+      "the events go with the run"
+    );
+    assert.equal(
+      deleteGenerationRun(db, "run-delete-me").deleted,
+      false,
+      "deleting a run that is already gone is a no-op"
+    );
+  });
+});
+
+/**
+ * A non-converging run, escalated in the streamer's words: the sentences whose test cases
+ * failed, matched back by name so a give-up screen can point at what to reword.
+ */
+describe("a failed run names the sentences it could not satisfy", () => {
+  test("failingScenarios carries the approved sentence, not the assertion", async () => {
+    const bundle = await readBundle("bingo");
+    // The first sentence's case now asserts something unsatisfiable. It still typechecks and
+    // the other cases still pass, so the round fails on behaviour, naming that one sentence.
+    bundle[BUNDLE_TEST] = bundle[BUNDLE_TEST].replace(
+      'test.assert(handled, "pressing a square must be wired to something");',
+      'test.assert(false, "unsatisfiable, for the escalation test");'
+    );
+
+    const jobs = new GenerationJobs({
+      db,
+      goofsDir: GOOFS_DIR,
+      cacheRoot,
+      streamerId: "escalation-streamer",
+      resolveProvider: () => scriptedProvider(answerFor(bundle)),
+    });
+
+    const job = jobs.start("a bingo board my chat can fill in", { scenarios: APPROVED });
+    await waitFor(
+      () => jobs.get(job.id)?.status === "failed",
+      "the generation gave up",
+      30_000
+    );
+
+    const settled = jobs.get(job.id)!;
+    assert.deepEqual(
+      settled.failingScenarios,
+      ["a square can be marked and unmarked from the panel"],
+      "the streamer's own sentence, verbatim"
+    );
+    assert.equal(
+      runRow(job.id).outcome,
+      "failed-nonconvergent",
+      "and the run records why it ended"
+    );
   });
 });

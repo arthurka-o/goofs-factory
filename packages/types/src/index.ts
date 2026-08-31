@@ -446,6 +446,17 @@ export interface GenerationJob {
   summary?: string;
   /** Why it could not be accepted, in the same vocabulary the rounds report. */
   problems?: string[];
+  /**
+   * The streamer's own sentences that the last round could not satisfy — the escalation
+   * vocabulary for a non-converging run.
+   *
+   * `problems` is `file:line: message` written for a repair round; a streamer cannot act on
+   * "logic.test.ts:0: …". These are the approved scenarios whose test case failed, matched
+   * back by name, so a give-up screen can say *"it could not get this right"* and point at the
+   * sentence to reword rather than at an assertion. Empty when a run failed for a reason that
+   * is not a failing scenario (a compile error, an empty draft, a vendor fault).
+   */
+  failingScenarios?: string[];
   error?: string;
   /**
    * Set when triage did not wave the description straight through — on a `blocked` job, and

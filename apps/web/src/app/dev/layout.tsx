@@ -25,6 +25,7 @@ const GROUPS: NavGroup[] = [
       { href: "/dev", label: "System map", sub: "parts and wires" },
       { href: "/dev/anatomy", label: "Anatomy", sub: "bundles and tables" },
       { href: "/dev/boundaries", label: "Boundaries", sub: "who owns what" },
+      { href: "/dev/requests", label: "Request log", sub: "refusals and drafts" },
     ],
   },
   {

@@ -1,0 +1,1 @@
+ALTER TABLE `generation_runs` ADD `redacted_at` text;

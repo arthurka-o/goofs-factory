@@ -32,11 +32,24 @@ interface Props {
   initialDescription?: string;
 }
 
+/**
+ * A generation that gave up, on its way back to the review screen: the approved sentences,
+ * which of them the goof could not satisfy, and whether this build was an override — all
+ * carried across because the failed job is about to be discarded.
+ */
+interface Rework {
+  description: string;
+  overridden: boolean;
+  scenarios: Scenario[];
+  problems: ScenarioProblem[];
+}
+
 export default function CreateForm({ context, initialDescription }: Props) {
   const router = useRouter();
   const [description, setDescription] = useState(initialDescription ?? "");
   const [confirming, setConfirming] = useState(false);
   const [job, setJob] = useState<GenerationJob | null>(null);
+  const [reworking, setReworking] = useState<Rework | null>(null);
   const [error, setError] = useState<string | null>(null);
   const fieldRef = useRef<HTMLTextAreaElement>(null);
 
@@ -112,8 +125,25 @@ export default function CreateForm({ context, initialDescription }: Props) {
   const reopen = (text: string) => {
     setDescription(text);
     setJob(null);
+    setReworking(null);
     fieldRef.current?.focus();
   };
+
+  if (reworking) {
+    return (
+      <ScenarioReview
+        key="rework"
+        description={reworking.description}
+        scenarios={reworking.scenarios}
+        problems={reworking.problems}
+        onEdit={() => reopen(reworking.description)}
+        onApprove={(approved) => {
+          setReworking(null);
+          void submit(reworking.description, reworking.overridden, approved);
+        }}
+      />
+    );
+  }
 
   if (job && job.status === "blocked" && job.triage) {
     return (
@@ -142,6 +172,36 @@ export default function CreateForm({ context, initialDescription }: Props) {
         onEdit={() => reopen(job.description)}
         onApprove={(approved) =>
           void submit(job.description, job.overridden === true, approved)
+        }
+      />
+    );
+  }
+
+  if (
+    job &&
+    job.status === "failed" &&
+    job.scenarios &&
+    job.failingScenarios &&
+    job.failingScenarios.length > 0
+  ) {
+    return (
+      <GenerationStuck
+        job={job}
+        onEdit={() => reopen(job.description)}
+        onRework={() =>
+          setReworking({
+            description: job.description,
+            overridden: job.overridden === true,
+            scenarios: job.scenarios!,
+            problems: job
+              .failingScenarios!.map((text) => ({
+                index: job.scenarios!.findIndex((scenario) => scenario.text === text),
+                reason:
+                  "The goof could not get this one right, even after correcting itself." +
+                  " Reword it so it is easier to pin down, or take it out.",
+              }))
+              .filter((problem) => problem.index >= 0),
+          })
         }
       />
     );
@@ -363,6 +423,76 @@ function GenerationProgress({ job, onEdit }: { job: GenerationJob; onEdit: () =>
         </div>
       </section>
     </>
+  );
+}
+
+/**
+ * A generation that ran out of rounds — escalated in the streamer's own words rather than in
+ * the repair loop's.
+ *
+ * `job.problems` is `file:line: message`, written so a model can locate what to fix. A
+ * streamer cannot act on "logic.test.ts:0: …", and showing it to them is
+ * [the exact failure](../../../../../docs/Goof%20Creation%20Flow.md) step 8's escalation is
+ * designed against: "we can't do that" arriving as three red rounds. The runtime matches the
+ * failing test cases back to the sentences that named them (`GenerationJob.failingScenarios`),
+ * so this screen can point at the sentence to reword and send the streamer back to the review
+ * screen — step 6 again, with the changed set. The raw problems stay one disclosure away for
+ * anyone who wants them.
+ */
+function GenerationStuck({
+  job,
+  onRework,
+  onEdit,
+}: {
+  job: GenerationJob;
+  onRework: () => void;
+  onEdit: () => void;
+}) {
+  const failing = job.failingScenarios ?? [];
+
+  return (
+    <section className="card">
+      <div className="card-head">
+        <strong>It couldn&rsquo;t get this right</strong>
+        <span className="muted">{job.description}</span>
+      </div>
+      <div className="card-body">
+        <p>
+          The goof was written and corrected {job.rounds.length} time
+          {job.rounds.length === 1 ? "" : "s"}, and still could not do{" "}
+          {failing.length === 1 ? "this" : "these"}:
+        </p>
+
+        <ul className="scenarios">
+          {failing.map((text) => (
+            <li className="scenario parked" key={text}>
+              {text}
+            </li>
+          ))}
+        </ul>
+
+        <div className="row">
+          <button type="button" onClick={onRework}>
+            Reword and try again
+          </button>
+          <button type="button" className="btn-quiet" onClick={onEdit}>
+            Change the description instead
+          </button>
+        </div>
+        <p className="muted hint">
+          Rewording sends you back to the list of what it would do, with{" "}
+          {failing.length === 1 ? "that sentence" : "those sentences"} marked. A shorter, more
+          concrete sentence is usually what unblocks it.
+        </p>
+
+        {job.problems && job.problems.length > 0 ? (
+          <details>
+            <summary>What the checks said</summary>
+            <pre>{job.problems.join("\n")}</pre>
+          </details>
+        ) : null}
+      </div>
+    </section>
   );
 }
 

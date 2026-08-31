@@ -8,6 +8,7 @@ import { SimulatedChatSource } from "./chatSource/simulated";
 import { TWITCH_SOURCE, TwitchChatSource } from "./chatSource/twitch";
 import { GoofManager } from "./goof/manager";
 import { GenerationJobs } from "./goof/generation";
+import { pruneGenerationHistory } from "./goof/generationRetention";
 import { seedContractGoofs } from "./goof/seed";
 import { createHttpServer } from "./httpServer";
 import { attachWsServer, broadcast, setOverlayEventHandler } from "./wsServer";
@@ -83,6 +84,15 @@ async function main(): Promise<void> {
     console.log(
       `[runtime] seeded ${goof.definitionId} v${goof.version} as instance ${goof.instanceId}`
     );
+  }
+
+  // The generation log holds streamer-authored text; past the retention window a run's words
+  // are stripped and its counts kept. Off by default (`GENERATION_RETENTION_DAYS=0`) — this
+  // no-ops until there is real text to protect. Boot is the trigger when it is on: a streamer
+  // builds a goof now and then, not on a schedule, so a daily job would mostly run over nothing.
+  const pruned = pruneGenerationHistory(db, { olderThanDays: env.generationRetentionDays });
+  if (pruned.redactedRuns > 0) {
+    console.log(`[runtime] redacted ${pruned.redactedRuns} generation run(s) past the retention window`);
   }
 
   // Resumes whatever was live when the process last went away — a mid-stream deploy or
