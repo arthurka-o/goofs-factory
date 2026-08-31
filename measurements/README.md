@@ -16,6 +16,7 @@ Read a directory for: what the vendor actually wrote, what it cost, and what it 
 | [`2026-08-25-tests-first/`](2026-08-25-tests-first) | The tests-before-code split: what a real generation does with it, where the prompt cache goes, and whether the tests call can think less. |
 | [`2026-08-29-failing-tests/`](2026-08-29-failing-tests) | Trying to make a generated test fail on round one so a repair round is exercised. Two trapped descriptions, both converged round one — the finding is that they did. |
 | [`2026-08-31-web-path-multi-feature/`](2026-08-31-web-path-multi-feature) | The same question one path over — a 7-feature description through the *web* path (triage → approve → build), once on `pro` and once on `flash`/`low`. Approved sentences do land as verbatim case names; `flash` took two rounds but failed round one on a type error, not a test. |
+| [`2026-09-01-triage-premise-level/`](2026-09-01-triage-premise-level) | Does triage catch a buildable mechanic on top of something with no capability token to be *absent* — the stream's own video, then the internet? Battery + 8 cases, **11/16 → 19/19** over four prompt iterations. The fix is two prose boundaries (overlay/stream, no-outside-reach) written in the register streamers use, a "judge the premise" step, and an "adding is fine, changing is not" carve-out covering graphics and audio. `reasoning` stays `"none"`. v2 is kept for its lesson — tightening a boundary over-refuses a partial-yes until the carve-out goes in. |
 
 ## Conventions
 
