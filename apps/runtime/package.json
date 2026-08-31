@@ -7,6 +7,7 @@
     "dev": "tsx watch --ignore \"/tmp/goofs-test-*/**\" src/index.ts",
     "start": "tsx src/index.ts",
     "generate-goof": "tsx scripts/generate-goof.ts",
+    "generate-web": "tsx scripts/generate-web.ts",
     "llm-probe": "tsx scripts/llm-probe.ts",
     "scenario-probe": "tsx scripts/scenario-probe.ts",
     "triage-probe": "tsx scripts/triage-probe.ts",
