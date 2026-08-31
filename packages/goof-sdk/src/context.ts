@@ -160,6 +160,12 @@ export interface GoofContext<TState = unknown> {
      * Shallow top-level merge: each key in `patch` *replaces* the existing value rather than
      * being merged into it, so publishing an array replaces the array. Publishing is how
      * both the overlay and the control panel learn anything changed.
+     *
+     * Publish only in reaction to something — a control press, a chat message, an event.
+     * `start` runs again on every restart, so publishing from its body resets the goof on
+     * every boot; a goof keeps what it knows across a restart. Clearing is a control the
+     * streamer presses: the platform derives a per-key reset from the state shape, so you
+     * never write reset-on-start code.
      */
     publish(patch: Partial<TState>): Promise<void>;
   };

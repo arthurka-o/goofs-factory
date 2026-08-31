@@ -7,7 +7,7 @@ Last verified: 2026-08-31 on `master`, which is the working branch — all work 
 
 ## Gate
 
-`pnpm typecheck` — 12 tasks, clean. `pnpm test` — **288 passing, 0 failing** (codegen 103,
+`pnpm typecheck` — 12 tasks, clean. `pnpm test` — **293 passing, 0 failing** (codegen 108,
 runtime 77, platform-primitives 39, tts 19, llm 20, web 30). `pnpm test:browser` — 3 passing,
 separate because it needs Playwright's Chromium on the machine, which `pnpm test`'s "runs on a
 fresh checkout" promise cannot cover.
@@ -313,8 +313,10 @@ empty state at startup — generated reset-on-start code, which
 [the flow](Goof%20Creation%20Flow.md#nothing-clears-itself) says must not exist, because clearing
 is a control the streamer presses. The drafting prompt already stated the rule as a fact and the
 model invented a policy anyway; it now forbids the sentence outright. **That rule now holds
-against a real vendor** — see the probe below. Two things this leaves open: nothing *checks* a
-bundle for reset-on-start code, and the goof already stored has it.
+against a real vendor** — see the probe below. **The code is checked now too:**
+`goof/no-reset-on-start` in `rules.ts` rejects a `goof.state.publish` reached from `start`'s
+body or a plain helper — it is legitimate only inside a callback handed to a call. What this
+leaves open: the Burning Chatter goof already stored still has the reset-on-start code.
 
 `pnpm --filter @goofs/runtime scenario-probe` — five buildable descriptions, scored on whether
 empty, repeat and restart appear by a keyword sweep that is a reading aid rather than a grade —
@@ -729,22 +731,27 @@ See [`measurements/2026-08-31-web-path-multi-feature/`](../measurements/2026-08-
 `GenerationJobs` the way the browser does), and **approved sentences come back as verbatim case
 names** — the property untested since `tests` left `bundleSchema`.
 
+**A goof clearing its own state at startup is now a rejected bundle** —
+`goof/no-reset-on-start` in `rules.ts`, landed 2026-08-31. It flags a `goof.state.publish`
+reached from `start`'s body or a plain helper; a publish is legitimate only inside a callback
+handed to a call (`controls.on`, `chat.onMessage`, `setTimeout`). Flows through `validateBundle`
+as a repair-round problem like the other bans. The SDK doc comment on `state.publish` and the
+authoring prompt say it too. Known false positive: a handler hoisted to a name and passed by
+reference — the generator inlines handlers, so the shape does not arise. **Still open:** the
+stored Burning Chatter goof has the reset-on-start code and nothing regenerates it.
+
 Start here instead, in dependency order:
 
-1. **Nothing stops a goof clearing its own state at startup.** The first real generation wrote
-   exactly that, from a scenario that promised it. The prompt now forbids the sentence — and
-   the probe says the rule holds — but no check would catch the code if a model writes it
-   anyway, and `rules.ts` is where that would go. The stored Burning Chatter has it today.
-2. **Nothing checks a drafted sentence against the capability list**, and the scenario probe
+1. **Nothing checks a drafted sentence against the capability list**, and the scenario probe
    caught drafting inventing one that does not exist ("if the chosen viewer leaves chat"). The
    second pass deliberately skips untouched sentences, so approving a draft as written is the
    one path with no gate on it at all. The same derived list triage already reads
    (`implementedCapabilities()`) is what a check would read; the alternative — triaging every
    sentence rather than the edited ones — costs a call per build to catch the same thing.
-3. **The request log.** Every description with its verdict and outcome — and now its sentences,
+2. **The request log.** Every description with its verdict and outcome — and now its sentences,
    which is the thing that says whether a draft the streamer edited heavily was a bad draft or
    a bad description. The only thing that will ever say whether a prompt change helped.
-4. **Escalation UI**, so a non-converging generation restates its failing scenario instead of
+3. **Escalation UI**, so a non-converging generation restates its failing scenario instead of
    showing validation problems to someone who cannot act on them. The vocabulary for it now
    exists, and has been seen working: round 1 of the first real run failed as a sentence rather
    than as an assertion.
