@@ -54,6 +54,26 @@ export interface SpeakOptions {
   await?: boolean;
 }
 
+/** Playback options for {@link GoofContext.audio}. */
+export interface AudioPlayOptions {
+  /**
+   * Playback gain, `0`–`1`, default `1`.
+   *
+   * A clip mastered hot — an airhorn, an explosion — is deafening at unity next to a TTS line,
+   * and a music bed wants to sit *under* speech at maybe `0.2`. The platform does not normalize
+   * clips (it never decodes them), so this is the only lever on relative loudness.
+   */
+  gain?: number;
+  /**
+   * Loop until `goof.audio.stop(controlId)` is called. Default `false`.
+   *
+   * For a music bed held open across a segment. A looping clip never ends on its own, so a goof
+   * that starts one owns stopping it — from a control handler, a cleanup function, or the
+   * opposite state transition to the one that started it.
+   */
+  loop?: boolean;
+}
+
 export type LogLevel = "info" | "warn" | "error";
 
 /**
@@ -105,6 +125,32 @@ export interface GoofContext<TState = unknown> {
      * stream — so a call may legitimately result in nothing being spoken.
      */
     speak(text: string, opts?: SpeakOptions): Promise<void>;
+  };
+
+  /**
+   * Playing a clip the goof decides to play, as opposed to one the streamer presses a pad for.
+   *
+   * The pad case needs nothing here — an `audio` control plays its assigned clip on press
+   * through the platform, and a pure soundboard is a goof with no `logic.ts` body and no
+   * capability. This namespace is the other case: a fanfare when a viewer is picked, a sad
+   * trombone when a board resets, a music bed under a segment. That is the goof acting on its
+   * own initiative, so it is the `audio` capability — the same split as `chat:send` from
+   * `chat:read`.
+   *
+   * The goof still never handles an audio URL. It names one of *its own* `audio` controls and
+   * the platform resolves the clip the streamer assigned to it, plays it through the same
+   * overlay-owned path `tts.speak` uses, and drives any bound animation. A control with no clip
+   * assigned, or an id that is not an `audio` control, is a no-op that the streamer sees in the
+   * panel log.
+   */
+  audio: {
+    /** Play the clip assigned to this goof's `audio` control `controlId`. Fire-and-forget. */
+    play(controlId: string, opts?: AudioPlayOptions): void;
+    /**
+     * Stop a clip this goof started for `controlId` — the loop case. A clip that already
+     * finished, or was never playing, stops nothing.
+     */
+    stop(controlId: string): void;
   };
 
   state: {

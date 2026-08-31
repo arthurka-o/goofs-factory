@@ -102,6 +102,14 @@ export interface GoofContextDeps<TState> {
   onControlValuesChange: (values: Record<string, ControlValue>) => void;
   onPoolChange: (pools: Record<string, Viewer[]>) => void;
   onSpeech: (speech: Speech) => void;
+  /**
+   * A goof triggered a clip through `goof.audio.play`. The clip URL is resolved here — from
+   * the named control's assigned value — so the runtime only fans it out, exactly as it does
+   * for {@link GoofContextDeps.onSpeech}.
+   */
+  onAudio: (clip: { controlId: string; url: string; gain?: number; loop?: boolean }) => void;
+  /** A goof called `goof.audio.stop`. */
+  onAudioStop: (controlId: string) => void;
   onLog: (level: LogLevel, message: string) => void;
   /** Every metered call routes through here, attributed to one instance. */
   onMetered?: (usage: MeteredUsage) => void;
@@ -183,6 +191,14 @@ export function createGoofContext<TState>(
     if (declared.has(name) || warned.has(name)) return;
     warned.add(name);
     deps.onLog("warn", `Used capability "${name}" without declaring it in capabilities.ts`);
+  };
+
+  /** Same once-per-instance discipline as `useCapability`, for `goof.audio.play` misfires. */
+  const clipWarned = new Set<string>();
+  const warnOnceAboutClip = (controlId: string, message: string): void => {
+    if (clipWarned.has(controlId)) return;
+    clipWarned.add(controlId);
+    deps.onLog("warn", message);
   };
 
   const random = deps.random ?? Math.random;
@@ -363,6 +379,46 @@ export function createGoofContext<TState>(
       speak: (text, opts) => {
         useCapability("tts");
         return speech.speak(text, opts);
+      },
+    },
+
+    audio: {
+      // The clip is resolved here rather than in the runtime: `controls` already holds the
+      // assigned value and the declared kind, and keeping the lookup on this side means the
+      // runtime's fan-out is the same one-liner speech gets. A goof naming a control that has
+      // no clip, or one that is not an `audio` control, is told in its own log and nothing is
+      // broadcast.
+      //
+      // Warnings are deduped per control the same way `useCapability` is: a goof calling
+      // `audio.play` on every pick with nothing assigned would otherwise fill the panel log
+      // with one line per pick. The first is the useful one — "you meant to give this a
+      // sound" — and the rest are noise.
+      play: (controlId, opts) => {
+        useCapability("audio");
+
+        const descriptor = controls.currentDescriptors().find((d) => d.id === controlId);
+        if (descriptor && descriptor.kind !== "audio") {
+          warnOnceAboutClip(
+            controlId,
+            `audio.play("${controlId}"): that control is a ${descriptor.kind}, not an audio control`
+          );
+          return;
+        }
+
+        const url = controls.value(controlId);
+        if (typeof url !== "string" || url === "") {
+          warnOnceAboutClip(
+            controlId,
+            `audio.play("${controlId}"): no clip is assigned to that control yet`
+          );
+          return;
+        }
+
+        deps.onAudio({ controlId, url, gain: opts?.gain, loop: opts?.loop });
+      },
+      stop: (controlId) => {
+        useCapability("audio");
+        deps.onAudioStop(controlId);
       },
     },
 

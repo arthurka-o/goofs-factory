@@ -70,6 +70,8 @@ function build(
     onControlValuesChange: () => {},
     onPoolChange: () => {},
     onSpeech: () => {},
+    onAudio: () => {},
+    onAudioStop: () => {},
     onLog: (level, message) => logs.push({ level, message }),
     onMetered: (usage) => metered.push(usage),
     ...overrides,

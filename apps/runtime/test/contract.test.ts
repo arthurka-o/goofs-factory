@@ -92,6 +92,14 @@ describe("M2 (a) — two structurally different goofs, one platform", () => {
       "viewer joined the pool"
     );
 
+    // Assign a clip to the fanfare pad — a press carrying its URL, exactly what the panel
+    // sends. (That press plays it once too; the goof fires the same control on the next pick.)
+    const fanfareClip = "/api/assets/22222222-2222-2222-2222-222222222222.mp3";
+    runtime.dispatchControl("fanfare", fanfareClip);
+    const audioBeforePick = platform
+      .eventsFor(instanceId)
+      .filter((e) => e.type === "audio").length;
+
     runtime.dispatchControl("reroll", null);
     await waitFor(
       () => (runtime.snapshot().data as SpotlightState).selected !== null,
@@ -99,6 +107,15 @@ describe("M2 (a) — two structurally different goofs, one platform", () => {
     );
     const selected = (runtime.snapshot().data as SpotlightState).selected!;
     assert.equal(selected.displayName, "pixel_pat");
+
+    // The pick fired the fanfare on the goof's own decision — goof.audio.play("fanfare"), not
+    // a press. Exactly one new audio event, carrying the assigned clip the goof never saw.
+    const audio = platform
+      .eventsFor(instanceId)
+      .filter((e): e is Extract<RuntimeEvent, { type: "audio" }> => e.type === "audio");
+    assert.equal(audio.length, audioBeforePick + 1, "one pick, one fanfare");
+    assert.equal(audio.at(-1)!.controlId, "fanfare");
+    assert.equal(audio.at(-1)!.url, fanfareClip, "resolved from the control the goof named");
 
     // A message from someone else is ignored; one from the selected viewer is spoken.
     platform.simulated.inject("someone_else", "hello?");
@@ -122,9 +139,11 @@ describe("M2 (a) — two structurally different goofs, one platform", () => {
     assert.ok(speech[0].audioUrl.startsWith("test://audio/"));
     assert.ok(!published.includes("test://audio"), "goof state must not contain audio URLs");
     assert.ok(!published.includes("audioUrl"));
+    assert.ok(!published.includes(fanfareClip), "nor the fanfare clip it triggered");
 
     // Everything it just did, it declared — and nothing warned.
     assert.deepEqual(declaredCapabilities(platform, SPOTLIGHT).sort(), [
+      "audio",
       "chat:read",
       "pool",
       "tts",
@@ -253,6 +272,7 @@ describe("M2 (a) — no goof-specific code in any shared package", () => {
     "bingo",
     "soundboard",
     "reroll",
+    "fanfare",
     "selectedviewer",
     "viewerimage",
     "clearboard",

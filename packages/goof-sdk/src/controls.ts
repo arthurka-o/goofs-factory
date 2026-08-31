@@ -89,9 +89,9 @@ export interface ImageControl extends ControlBase {
  * — is a goof with an empty `logic.ts` body beyond `controls.declare`, no capability, and
  * possibly no view.
  *
- * There is no separate `audio` capability: playback on a streamer's own press is not external
- * reach. A goof that decides *itself* when to play a clip is a later, bigger thing and will
- * declare one.
+ * Playback on a streamer's own press is not external reach, so a goof that only wires pads
+ * declares nothing. A goof that decides *itself* when to play a clip — `goof.audio.play`,
+ * naming one of these controls — is a different act and declares the `audio` capability.
  */
 export interface AudioControl extends ControlBase {
   kind: "audio";

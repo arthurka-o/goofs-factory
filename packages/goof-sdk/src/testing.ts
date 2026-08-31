@@ -29,6 +29,19 @@ export interface SpokenLine {
 }
 
 /**
+ * One clip the goof asked the platform to play through `goof.audio.play`.
+ *
+ * No URL, by the same logic as {@link SpokenLine} carrying `text` and not `audioUrl`: the goof
+ * never sees the clip, so a test asserting on it would be asserting a platform internal. What
+ * the goof chose — the control and the options — is what a test has business checking.
+ */
+export interface PlayedClip {
+  controlId: string;
+  gain?: number;
+  loop?: boolean;
+}
+
+/**
  * The handle a test case is given. Everything a streamer, a viewer, or time itself can do to a
  * running goof, and nothing else.
  *
@@ -64,6 +77,16 @@ export interface GoofTest<TState = unknown> {
 
   /** Every line spoken so far, oldest first. A goof that says nothing returns an empty list. */
   spoken(): SpokenLine[];
+
+  /**
+   * Every clip the goof triggered through `goof.audio.play`, oldest first. Mirrors
+   * {@link GoofTest.spoken}. A press on an `audio` control is *not* here — that is the streamer
+   * playing it, and it is observable in the runtime, not the goof.
+   */
+  played(): PlayedClip[];
+
+  /** Control ids the goof called `goof.audio.stop` on, oldest first. */
+  audioStopped(): string[];
 
   /** The opt-in pools, by the command that joins them. */
   pool(): Record<string, Viewer[]>;

@@ -14,9 +14,10 @@ state as opaque.
 **Structurally different goofs run at all times** (`goofs/spotlight`, `goofs/bingo`,
 `goofs/soundboard`), because with one goof "correctly generic" and "hardcoded to this goof" are
 observationally identical — which is how the first build passed every milestone while being
-wrong. Spotlight is view + chat + pool + TTS; bingo is a board with no external reach;
-soundboard is no view, no state, no capability — it exists to hold the `audio` control kind
-honest. All checked mechanically by `apps/runtime/test/contract.test.ts`.
+wrong. Spotlight is view + chat + pool + TTS + goof-triggered audio (`goof.audio.play`); bingo
+is a board with no external reach; soundboard is no view, no state, no capability — it exists to
+hold the *press*-driven `audio` control kind honest. All checked mechanically by
+`apps/runtime/test/contract.test.ts`.
 
 One axis over: **no TTS or LLM vendor's name or vocabulary appears outside `packages/tts` and
 `packages/llm`.** Same harness checks it.

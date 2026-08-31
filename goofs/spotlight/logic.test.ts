@@ -63,6 +63,28 @@ const tests: GoofTestCase<State>[] = [
   },
 
   {
+    name: "picking a viewer fires the fanfare, and an empty reroll does not",
+    async run(test) {
+      // Assigning a clip to the pad is a press carrying its URL — exactly what the panel does.
+      await test.press("fanfare", "/api/assets/fanfare.mp3");
+
+      // Nobody in the pool: the reroll is a no-op and so is the sting.
+      await test.press("reroll");
+      test.assertEqual(test.played(), [], "no pick, no fanfare");
+
+      await test.say("!play", "pixel_pat");
+      test.random([0]);
+      await test.press("reroll");
+
+      test.assertEqual(
+        test.played(),
+        [{ controlId: "fanfare" }],
+        "the goof plays its own fanfare control — never an audio URL"
+      );
+    },
+  },
+
+  {
     name: "clearing puts the overlay back to empty",
     async run(test) {
       await test.say("!play", "pixel_pat");

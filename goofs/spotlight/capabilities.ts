@@ -15,5 +15,9 @@ import type { GoofCapabilityManifest } from "@goofs/goof-sdk";
  *
  * No `llm` — spotlight is a static goof, and every line it speaks is a viewer's own text
  * passed straight through.
+ *
+ * `audio` because the goof plays a fanfare on its own decision every time it picks a viewer —
+ * `goof.audio.play("fanfare")` in the reroll handler. A soundboard, which only wires pads the
+ * streamer presses, declares nothing; deciding to make a sound is the act this token names.
  */
-export const capabilities: GoofCapabilityManifest = ["chat:read", "pool", "tts"];
+export const capabilities: GoofCapabilityManifest = ["chat:read", "pool", "tts", "audio"];
