@@ -13,7 +13,12 @@ import type {
   GoofCapability,
   Viewer,
 } from "@goofs/goof-sdk";
-import type { GoofSpec, VoiceBinding } from "@goofs/types";
+import type {
+  GenerationEventPayload,
+  GenerationOutcome,
+  GoofSpec,
+  VoiceBinding,
+} from "@goofs/types";
 
 /**
  * The load-bearing split: **a goof's code is a separate entity from a streamer's use of
@@ -275,8 +280,8 @@ export const goofStateSnapshots = sqliteTable("goof_state_snapshots", {
  * there is nothing here worth batching — and a coalesced billing row lost to a crash is worse
  * than the write it saved.
  *
- * Grows without bound, like generation attempts, and is prunable the same way: aggregate to a
- * period and drop the detail once a period is billed.
+ * Grows without bound, like the generation event log, and is prunable the same way: aggregate
+ * to a period and drop the detail once a period is billed.
  */
 export const goofUsageEvents = sqliteTable(
   "goof_usage_events",
@@ -310,6 +315,14 @@ export const goofUsageEvents = sqliteTable(
      * there would be a definition at all. A failed generation never gets one.
      */
     goofDefinitionId: text("goof_definition_id"),
+    /**
+     * The generation run this call belongs to, when it is creation spend — triage, drafting,
+     * the tests call, every round. Null for a running goof's calls, which have an instance
+     * instead. Denormalized like the ids above and for the same reason: a financial row must
+     * outlive what it points at. Before this, a generation's cost was recoverable only by
+     * correlating timestamps against `generation_events`.
+     */
+    runId: text("run_id"),
     kind: text("kind").$type<UsageKind>().notNull(),
     /** The vendor actually called. Rates differ, so a usage row without one is unpriceable. */
     provider: text("provider").notNull(),
@@ -337,56 +350,108 @@ export const goofUsageEvents = sqliteTable(
   (table) => [
     index("goof_usage_events_instance_idx").on(table.goofInstanceId, table.createdAt),
     index("goof_usage_events_streamer_idx").on(table.streamerId, table.createdAt),
+    index("goof_usage_events_run_idx").on(table.runId),
   ]
 );
 
 /**
- * Failed and successful generation rounds alike. Deliberately *not* in the definition
- * tables, so code that failed validation can never be loaded by any path.
+ * One generation, from the description to whatever became of it.
  *
- * Kept because three later things need it: the debugging UX (showing the streamer what
- * actually went wrong), prompt tuning against real failure data, and token counts as the raw
- * input to goof-token accounting. The only table here that grows without bound — prunable on
- * a retention window.
+ * The parent of `generation_events`. It replaced `goof_generation_attempts`, which held only
+ * repair rounds and recorded nothing about triage, drafting, or a description that was refused
+ * before a round was ever spent — so a refusal left no trace and nothing accumulated the data
+ * that says where triage's line falls. See `docs/Goof Creation Flow.md`, "The request log".
+ *
+ * **Not in the definition tables and not cascading from anything a streamer can delete.** A
+ * run that never converged has no definition and never will, and those rows are precisely the
+ * ones worth reading; a run that did produce one still must not lose its history when the goof
+ * is removed. `streamerId` is denormalized for the same reason `goof_usage_events` denormalizes
+ * it. Grows without bound; prunable on a retention window.
  */
-export const goofGenerationAttempts = sqliteTable(
-  "goof_generation_attempts",
+export const generationRuns = sqliteTable(
+  "generation_runs",
   {
     id: text("id").primaryKey(),
+    /** Who asked, and who is billed for the rounds. Denormalized, no reference — see above. */
+    streamerId: text("streamer_id").notNull(),
     /**
-     * The generation these rounds belong to, so four rows are one story rather than four.
-     *
-     * `definitionId` cannot do that job: a generation that never converged has no definition
-     * and never will, and those are precisely the rows worth reading. Without a run to group
-     * by, two failed generations are eight rows distinguishable only by timestamp.
+     * The streamer's words, verbatim and before any narrowing. The definition keeps a living
+     * copy it can rewrite; this is what the run actually started from.
      */
-    runId: text("run_id").notNull(),
+    description: text("description").notNull(),
+    origin: text("origin").$type<"web" | "cli">().notNull().default("web"),
     /**
-     * What was asked, copied onto the row rather than looked up.
-     *
-     * The definition holds the description for a goof that got built; a failed run has nowhere
-     * else to put it, and "what was this attempting" is the first question anyone reading a
-     * failed round asks.
+     * Set once, when the run ends. Null while it is still going. An open vocabulary on purpose
+     * — a new terminal state is a new string, not a migration. `GenerationOutcome` is the
+     * known set.
      */
-    description: text("description").notNull().default(""),
-    /** Null until a run produces a definition — that is, for every round of a failed one. */
+    outcome: text("outcome").$type<GenerationOutcome>(),
+    /** Set iff a bundle compiled and was stored. `set null` so removing the goof keeps the run. */
     definitionId: text("definition_id").references(() => goofDefinitions.id, {
-      onDelete: "cascade",
+      onDelete: "set null",
     }),
-    round: integer("round").notNull(),
-    files: text("files", { mode: "json" }).$type<Record<string, string>>(),
-    errors: text("errors", { mode: "json" }).$type<string[]>(),
+    /** The run was built past a triage refusal, on the streamer's insistence. */
+    overridden: integer("overridden", { mode: "boolean" }).notNull().default(false),
+    /**
+     * Reserved for step 13: `{ definitionId, fromVersion }` when a run is a revision of an
+     * existing goof rather than a fresh build. Always null until that flow exists.
+     */
+    basis: text("basis", { mode: "json" }).$type<{ definitionId: string; fromVersion: number }>(),
+    startedAt: text("started_at").notNull().default(now),
+    finishedAt: text("finished_at"),
+  },
+  (table) => [index("generation_runs_streamer_idx").on(table.streamerId, table.startedAt)]
+);
+
+/**
+ * One step of a generation: a triage verdict, a drafted scenario set, the streamer's approval,
+ * a repair round, the compile. Append-only, ordered by `seq` within a run.
+ *
+ * **The step vocabulary is not in this schema.** `kind` is a bare string so that adding,
+ * removing or reordering a pipeline step needs no migration — the known set and the payload
+ * shapes live in `@goofs/types` (`GenerationEventKind`, `GenerationEventPayload`), and the
+ * mapping from a kind to a word a streamer reads is a web concern that never enters a shared
+ * package. What this table guarantees is the envelope: a run has ordered events, each carries
+ * timing, a status, token counts where a model was called, and a JSON payload.
+ *
+ * `files` holds the bundle a `round` (or `compile`) produced — the only durable record of what
+ * the model wrote, kept here rather than in the definition tables so code that failed
+ * validation can never be loaded by any path that reads a goof.
+ */
+export const generationEvents = sqliteTable(
+  "generation_events",
+  {
+    id: text("id").primaryKey(),
+    runId: text("run_id")
+      .notNull()
+      .references(() => generationRuns.id, { onDelete: "cascade" }),
+    /** Monotonic within the run. Ordering is data, not a fixed list of steps. */
+    seq: integer("seq").notNull(),
+    /** `GenerationEventKind` is the known set; the column is any string. */
+    kind: text("kind").notNull(),
+    /** `GenerationEventStatus`: ok | failed | skipped | refused | running. */
+    status: text("status").notNull(),
+    /** Only on `kind: "round"`. */
+    round: integer("round"),
+    /** From `LlmUsage`, on events that made a model call; null otherwise. */
     model: text("model"),
-    promptTokens: integer("prompt_tokens"),
-    completionTokens: integer("completion_tokens"),
-    /** The cached subset of `prompt_tokens`. See `goof_usage_events.cached_input_tokens`. */
-    cachedPromptTokens: integer("cached_prompt_tokens"),
-    succeeded: integer("succeeded", { mode: "boolean" }).notNull().default(false),
+    /** `"generate"` | `"draft"` — which model role answered. */
+    role: text("role"),
+    inputTokens: integer("input_tokens"),
+    outputTokens: integer("output_tokens"),
+    /** Nullable so "the vendor did not say" stays apart from zero — as `goof_usage_events` does. */
+    cachedInputTokens: integer("cached_input_tokens"),
+    reasoningTokens: integer("reasoning_tokens"),
+    latencyMs: integer("latency_ms"),
+    /** Retries the call absorbed before answering — folded in, as `generateGoof` folds their usage. */
+    retries: integer("retries").notNull().default(0),
+    payload: text("payload", { mode: "json" }).$type<GenerationEventPayload>(),
+    files: text("files", { mode: "json" }).$type<Record<string, string>>(),
     createdAt: text("created_at").notNull().default(now),
   },
   (table) => [
-    index("goof_generation_attempts_definition_idx").on(table.definitionId),
-    index("goof_generation_attempts_run_idx").on(table.runId, table.round),
+    index("generation_events_run_idx").on(table.runId, table.seq),
+    index("generation_events_kind_idx").on(table.kind, table.createdAt),
   ]
 );
 
@@ -398,4 +463,5 @@ export type GoofDefinitionVersionRow = typeof goofDefinitionVersions.$inferSelec
 export type GoofInstanceRow = typeof goofInstances.$inferSelect;
 export type GoofStateSnapshotRow = typeof goofStateSnapshots.$inferSelect;
 export type GoofUsageEventRow = typeof goofUsageEvents.$inferSelect;
-export type GoofGenerationAttemptRow = typeof goofGenerationAttempts.$inferSelect;
+export type GenerationRunRow = typeof generationRuns.$inferSelect;
+export type GenerationEventRow = typeof generationEvents.$inferSelect;

@@ -42,13 +42,16 @@ export function recordUsage(db: Db, who: UsageAttribution, usage: MeteredUsage):
  */
 export function recordPreInstallUsage(
   db: Db,
-  who: { streamerId: string; goofDefinitionId?: string | null },
+  who: { streamerId: string; goofDefinitionId?: string | null; runId?: string | null },
   usage: MeteredUsage
 ): void {
   const attribution = {
     streamerId: who.streamerId,
     goofInstanceId: null,
     goofDefinitionId: who.goofDefinitionId ?? null,
+    // The generation this call belongs to, so its cost is one query rather than a timestamp
+    // correlation against `generation_events`. Null only for the test that calls this directly.
+    runId: who.runId ?? null,
   };
   writeUsageRow(db, attribution, usage);
 }
@@ -57,6 +60,7 @@ interface UsageRowAttribution {
   streamerId: string;
   goofInstanceId: string | null;
   goofDefinitionId: string | null;
+  runId?: string | null;
 }
 
 function writeUsageRow(db: Db, who: UsageRowAttribution, usage: MeteredUsage): void {
@@ -66,6 +70,7 @@ function writeUsageRow(db: Db, who: UsageRowAttribution, usage: MeteredUsage): v
       streamerId: who.streamerId,
       goofInstanceId: who.goofInstanceId,
       goofDefinitionId: who.goofDefinitionId,
+      runId: who.runId ?? null,
       kind: usage.kind,
       provider: usage.provider,
       model: usage.model ?? null,

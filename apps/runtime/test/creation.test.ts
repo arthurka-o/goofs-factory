@@ -3,18 +3,20 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
-import { eq, isNull } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import {
   createDb,
+  generationEvents,
+  generationRuns,
   goofDefinitions,
   goofDefinitionVersions,
-  goofGenerationAttempts,
   goofInstances,
   goofUsageEvents,
   type Db,
 } from "@goofs/db";
 import { DEFAULT_MAX_ATTEMPTS } from "@goofs/codegen";
 import { BUNDLE_TEST, type GoofBundleFiles } from "@goofs/goof-sdk";
+import type { RoundEventPayload } from "@goofs/types";
 import type {
   GenerateObjectOptions,
   GenerateTextOptions,
@@ -22,6 +24,7 @@ import type {
   LlmProvider,
 } from "@goofs/llm";
 import { GenerationJobs } from "../src/goof/generation";
+import { DbGenerationLog } from "../src/goof/generationLog";
 import { storeGoofBundle } from "../src/goof/seed";
 import { recordPreInstallUsage, usageTotals } from "../src/goof/usage";
 import { GOOFS_DIR, readBundle, waitFor } from "./harness";
@@ -287,13 +290,28 @@ function answerFor(files: GoofBundleFiles) {
   };
 }
 
+/** The `round` events of a run, oldest first. Replaces the `goof_generation_attempts` rows. */
+function roundEvents(runId: string) {
+  return db
+    .select()
+    .from(generationEvents)
+    .where(and(eq(generationEvents.runId, runId), eq(generationEvents.kind, "round")))
+    .all()
+    .sort((a, b) => a.seq - b.seq);
+}
+
+function runRow(runId: string) {
+  const [row] = db.select().from(generationRuns).where(eq(generationRuns.id, runId)).all();
+  return row;
+}
+
 describe("a generation that never converges", () => {
   /**
-   * The case this whole table exists for. A run that produced nothing still produced the most
-   * useful artifact a generation makes — the bundle that missed — and before these rows were
-   * written the web path discarded it, while the CLI had been writing it to disk all along.
+   * The case the event log exists for above all. A run that produced nothing still produced the
+   * most useful artifact a generation makes — the bundle that missed — and before these rows
+   * were written the web path discarded it, while the CLI had been writing it to disk all along.
    */
-  test("leaves every round on disk, with the files it wrote", async () => {
+  test("leaves every round in the log, with the files it wrote", async () => {
     const broken = await readBundle("bingo");
     // Referencing a field that does not exist fails `tsc`, so no round can ever validate.
     broken["logic.ts"] = broken["logic.ts"].replace("state.get()", "state.get().nothingHere");
@@ -318,33 +336,51 @@ describe("a generation that never converges", () => {
       30_000
     );
 
-    const rounds = db
-      .select()
-      .from(goofGenerationAttempts)
-      .where(eq(goofGenerationAttempts.runId, job.id))
-      .all();
+    const rounds = roundEvents(job.id);
 
     assert.equal(
       rounds.length,
       DEFAULT_MAX_ATTEMPTS,
-      "one row per round of the capped repair loop"
+      "one event per round of the capped repair loop"
     );
-    assert.equal(
-      rounds[0].description,
-      "a goof that cannot be written",
-      "a failed run has nowhere else to record what was asked"
-    );
-    assert.equal(rounds[0].definitionId, null, "nothing compiled, so there is no definition");
-    assert.equal(rounds[0].succeeded, false);
+    assert.equal(rounds[0].status, "failed");
     assert.ok(
       rounds[0].files?.["logic.ts"]?.includes("nothingHere"),
       "the bundle that missed is kept, not just the complaint about it"
     );
     assert.ok(
-      rounds[0].errors && rounds[0].errors.length > 0,
+      (rounds[0].payload as RoundEventPayload).problems.length > 0,
       "and what was wrong with it"
     );
-    assert.equal(rounds[0].promptTokens, 100, "rounds carry what they cost");
+    assert.equal(rounds[0].inputTokens, 100, "rounds carry what they cost");
+
+    const run = runRow(job.id);
+    assert.equal(
+      run.description,
+      "a goof that cannot be written",
+      "a failed run has nowhere else to record what was asked"
+    );
+    assert.equal(run.outcome, "failed-nonconvergent");
+    assert.equal(run.definitionId, null, "nothing compiled, so there is no definition");
+    assert.ok(run.finishedAt, "and the run is closed");
+
+    // The whole run, as one ordered story.
+    const events = db
+      .select()
+      .from(generationEvents)
+      .where(eq(generationEvents.runId, job.id))
+      .all()
+      .sort((a, b) => a.seq - b.seq);
+    assert.deepEqual(
+      events.map((e) => e.seq),
+      events.map((_, i) => i + 1),
+      "seq is 1..n with no gaps"
+    );
+    assert.deepEqual(
+      events.map((e) => e.kind),
+      ["decision", "triage-review", "write-tests", "round", "round", "round"],
+      "the steps that ran, in order — one edited sentence, so the review pass ran"
+    );
   });
 
   test("bills every round it spent, with no instance and no definition", () => {
@@ -363,6 +399,10 @@ describe("a generation that never converges", () => {
     );
     assert.ok(rows.every((row) => row.goofInstanceId === null));
     assert.ok(rows.every((row) => row.streamerId === STREAMER));
+    assert.ok(
+      rows.every((row) => typeof row.runId === "string"),
+      "and every creation-time row names the generation it belongs to"
+    );
   });
 });
 
@@ -404,12 +444,22 @@ describe("triage, in front of the money", () => {
     assert.ok(settled.triage?.overridable, "a missing capability leaves the streamer a way on");
     assert.deepEqual(settled.rounds, [], "nothing was written, so nothing was paid for");
 
-    const rounds = db
+    assert.equal(roundEvents(job.id).length, 0);
+
+    // But the refusal is not lost — the whole reason the log exists.
+    const run = runRow(job.id);
+    assert.equal(run.outcome, "refused");
+    const [triage] = db
       .select()
-      .from(goofGenerationAttempts)
-      .where(eq(goofGenerationAttempts.runId, job.id))
+      .from(generationEvents)
+      .where(and(eq(generationEvents.runId, job.id), eq(generationEvents.kind, "triage")))
       .all();
-    assert.equal(rounds.length, 0);
+    assert.equal(triage.status, "refused");
+    assert.equal(
+      (triage.payload as { verdict: string }).verdict,
+      "cannot_build",
+      "with the verdict on the row, so a refusal rate is countable"
+    );
   });
 
   test("a policy refusal offers no way around itself", async () => {
@@ -473,6 +523,16 @@ describe("triage, in front of the money", () => {
     assert.equal(drafted.triage, undefined, "the gate was not consulted, so it said nothing");
     assert.ok(drafted.scenarios && drafted.scenarios.length > 0);
 
+    // The log still records that triage did not run, so the run does not read as one triage
+    // silently passed.
+    const [triage] = db
+      .select()
+      .from(generationEvents)
+      .where(and(eq(generationEvents.runId, job.id), eq(generationEvents.kind, "triage")))
+      .all();
+    assert.equal(triage.status, "skipped");
+    assert.equal((triage.payload as { waved: boolean }).waved, true);
+
     // The override rides along on the approval, because the browser is what carries it across
     // the two calls — and it is the only thing that will remember this was built past a no.
     const build = jobs.start("play my airhorn when someone subs", {
@@ -496,6 +556,42 @@ describe("triage, in front of the money", () => {
       true,
       "a goof built past a refusal was known to be doubtful, and nothing else records that"
     );
+
+    const run = runRow(build.id);
+    assert.equal(run.outcome, "built");
+    assert.equal(run.overridden, true, "the run row remembers it too");
+    assert.equal(run.definitionId, settled.definitionId);
+  });
+});
+
+/**
+ * The writer on its own, for the two properties the pipeline tests exercise only indirectly.
+ */
+describe("the generation log writer", () => {
+  test("seq is per-run and finishRun is idempotent", () => {
+    const log = new DbGenerationLog(db);
+    const runId = "run-writer-test";
+    log.startRun({ runId, streamerId: "writer", description: "x", origin: "cli" });
+
+    log.event(runId, { kind: "triage", status: "ok" });
+    log.event(runId, { kind: "draft", status: "ok" });
+    log.event(runId, { kind: "round", status: "ok", round: 1 });
+
+    const seqs = db
+      .select()
+      .from(generationEvents)
+      .where(eq(generationEvents.runId, runId))
+      .all()
+      .map((e) => e.seq)
+      .sort((a, b) => a - b);
+    assert.deepEqual(seqs, [1, 2, 3]);
+
+    log.finishRun(runId, { outcome: "drafted" });
+    log.finishRun(runId, { outcome: "failed-error" });
+
+    const run = runRow(runId);
+    assert.equal(run.outcome, "drafted", "the second call is ignored, not applied");
+    assert.equal(run.origin, "cli");
   });
 });
 
@@ -538,12 +634,18 @@ describe("scenarios, in front of the code", () => {
     );
     assert.deepEqual(drafted.rounds, [], "nothing was written, so nothing was paid for");
 
-    const rounds = db
+    assert.equal(roundEvents(job.id).length, 0);
+
+    const run = runRow(job.id);
+    assert.equal(run.outcome, "drafted", "the draft run ended; the browser holds the ball");
+    const kinds = db
       .select()
-      .from(goofGenerationAttempts)
-      .where(eq(goofGenerationAttempts.runId, job.id))
-      .all();
-    assert.equal(rounds.length, 0);
+      .from(generationEvents)
+      .where(eq(generationEvents.runId, job.id))
+      .all()
+      .sort((a, b) => a.seq - b.seq)
+      .map((e) => e.kind);
+    assert.deepEqual(kinds, ["triage", "draft"], "triage waved it through, then it drafted");
   });
 
   /**

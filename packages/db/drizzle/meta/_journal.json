@@ -71,6 +71,13 @@
       "when": 1788130940598,
       "tag": "0009_mute_sinister_six",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "6",
+      "when": 1788145765845,
+      "tag": "0010_generation_event_log",
+      "breakpoints": true
     }
   ]
 }

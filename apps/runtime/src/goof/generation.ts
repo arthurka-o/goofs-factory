@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { and, eq } from "drizzle-orm";
 import {
   DEFAULT_MAX_ATTEMPTS,
   draftScenarios,
@@ -14,21 +13,21 @@ import {
   resolveLlmProvider,
   type LlmProvider,
   type LlmRole,
-  type LlmUsage,
   type ReasoningEffort,
 } from "@goofs/llm";
-import { goofGenerationAttempts, type Db } from "@goofs/db";
+import type { Db } from "@goofs/db";
 import type {
   GenerationJob,
+  GenerationOrigin,
   Scenario,
   SubmittedScenario,
   TriageReport,
 } from "@goofs/types";
 import { loadWorkedExample } from "./example";
 import { BundleCompileError } from "./loader";
+import { DbGenerationLog, type GenerationLog } from "./generationLog";
 import { storeGoofBundle } from "./seed";
 import { runBundleTests } from "./testRunner";
-import { recordPreInstallUsage } from "./usage";
 
 /**
  * Generation as something a screen can watch, rather than something a terminal blocks on.
@@ -100,6 +99,14 @@ export interface GenerationDeps {
    */
   bundleReasoning?: ReasoningEffort;
   testsReasoning?: ReasoningEffort;
+  /**
+   * Where a run's history is written — `generation_runs`, `generation_events`, and the
+   * `goof_usage_events` rows that pair with a model call. Overridable so a test can inspect
+   * what was logged; defaults to the real `DbGenerationLog` over `deps.db`.
+   */
+  log?: GenerationLog;
+  /** Recorded on the run row. `generate-web` is still `"web"` — it drives the same path. */
+  origin?: GenerationOrigin;
 }
 
 /**
@@ -116,8 +123,13 @@ const JOB_TTL_MS = 30 * 60 * 1000;
 
 export class GenerationJobs {
   private readonly jobs = new Map<string, TrackedJob>();
+  private readonly log: GenerationLog;
+  private readonly origin: GenerationOrigin;
 
-  constructor(private readonly deps: GenerationDeps) {}
+  constructor(private readonly deps: GenerationDeps) {
+    this.log = deps.log ?? new DbGenerationLog(deps.db);
+    this.origin = deps.origin ?? "web";
+  }
 
   get(id: string): TrackedJob | undefined {
     return this.jobs.get(id);
@@ -217,6 +229,13 @@ export class GenerationJobs {
   }
 
   private async run(job: TrackedJob, provider: LlmProvider, draftWith: LlmProvider): Promise<void> {
+    this.log.startRun({
+      runId: job.id,
+      streamerId: job.streamerId,
+      description: job.description,
+      origin: this.origin,
+    });
+
     try {
       const scenarios =
         job.submitted.length === 0
@@ -224,7 +243,7 @@ export class GenerationJobs {
           : await this.approve(job, provider);
 
       // Either phase can end the job — a refusal, a draft to read, a sentence to fix. Each
-      // sets its own status and finish time; there is nothing left here but to stop.
+      // sets its own status and finish time and closes the run; there is nothing left here.
       if (scenarios === undefined) return;
 
       const example = await loadWorkedExample(this.deps.goofsDir);
@@ -242,11 +261,19 @@ export class GenerationJobs {
           console.warn(`[generation] ${job.id}: ${err.message} — asking once more`),
         /**
          * The acceptance tests are a billed call like any other, and one that happens before
-         * round one — so a run that dies in its first round has still paid for them. Metered
-         * here for the same reason triage and drafting are metered where they are called.
+         * round one — so a run that dies in its first round has still paid for them. Logged
+         * (and so billed) here for the same reason triage and drafting are, where they run.
          */
         onTests: (written) => {
-          this.meter(job, written.usage);
+          // Missing case names are reported, never a failure — the run continues. The payload
+          // carries them; `status` stays "ok".
+          this.log.event(job.id, {
+            kind: "write-tests",
+            status: "ok",
+            role: "generate",
+            usage: written.usage,
+            payload: { missing: written.missing, testFile: written.tests },
+          });
           for (const scenario of written.missing) {
             console.warn(
               `[generation] ${job.id}: no test case is named "${scenario.text}" — the sentence` +
@@ -269,6 +296,7 @@ export class GenerationJobs {
         job.phase = undefined;
         job.problems = formatValidationProblems(result.problems, MAX_SHOWN_PROBLEMS);
         job.finishedAt = Date.now();
+        this.log.finishRun(job.id, { outcome: "failed-nonconvergent" });
         return;
       }
 
@@ -307,22 +335,33 @@ export class GenerationJobs {
       );
 
       /**
-       * Back-fill the rounds now that there is something to attribute them to. Written after
-       * the fact because the definition is created by storing, and the rounds are written as
-       * they happen — the alternative is holding four rounds in memory until the end, which is
-       * exactly what makes a crash lose them.
+       * The compile that storing did, and the install it did after — recorded now that both
+       * have happened. The rounds joined the run by `run_id` as they were written; the
+       * definition joins by `generation_runs.definitionId`, set once by `finishRun` rather than
+       * back-filled across every round row.
        */
-      this.deps.db
-        .update(goofGenerationAttempts)
-        .set({ definitionId: stored.definitionId })
-        .where(eq(goofGenerationAttempts.runId, job.id))
-        .run();
+      this.log.event(job.id, {
+        kind: "compile",
+        status: "ok",
+        files: result.files,
+        payload: { definitionId: stored.definitionId, version: stored.version },
+      });
+      this.log.event(job.id, {
+        kind: "install",
+        status: "ok",
+        payload: { instanceId: stored.instanceId },
+      });
 
       job.definitionId = stored.definitionId;
       job.instanceId = stored.instanceId;
       job.phase = undefined;
       job.status = "done";
       job.finishedAt = Date.now();
+      this.log.finishRun(job.id, {
+        outcome: "built",
+        definitionId: stored.definitionId,
+        overridden: job.overridden === true,
+      });
     } catch (err) {
       job.status = "failed";
       job.phase = undefined;
@@ -330,20 +369,18 @@ export class GenerationJobs {
       if (err instanceof BundleCompileError) {
         job.error = "The generated bundle passed validation and then failed to compile.";
         job.problems = err.problems.slice(0, MAX_SHOWN_PROBLEMS);
-        // The round was written as succeeded — validation had passed. It did not, and a row
-        // claiming otherwise would hide the only evidence that validation has a hole in it.
-        this.deps.db
-          .update(goofGenerationAttempts)
-          .set({ succeeded: false, errors: err.problems })
-          .where(
-            and(
-              eq(goofGenerationAttempts.runId, job.id),
-              eq(goofGenerationAttempts.round, job.rounds.length)
-            )
-          )
-          .run();
+        // Validation said the files were right and the loader disagreed — a hole in
+        // validation, kept as its own event rather than folded into the last round, which
+        // was a real round that really did validate.
+        this.log.event(job.id, {
+          kind: "compile",
+          status: "failed",
+          payload: { problems: err.problems },
+        });
+        this.log.finishRun(job.id, { outcome: "failed-compile" });
       } else {
         job.error = err instanceof Error ? err.message : String(err);
+        this.log.finishRun(job.id, { outcome: "failed-error" });
       }
       console.error(`[generation] job ${job.id} failed`, err);
     }
@@ -356,30 +393,57 @@ export class GenerationJobs {
    * `scenarios` with the sentences on it, and the streamer reading them is what happens next.
    * Returns undefined in both cases, meaning the caller must not continue.
    *
-   * Both calls are metered. They are small, but "small" is not "free", and a gate that spends
-   * unrecorded money is the same bug as a round that does: the whole argument for these rows
-   * is that a run which never produced a goof still cost something.
+   * Both calls are logged, and so billed. They are small, but "small" is not "free", and a
+   * gate that spends unrecorded money is the same bug as a round that does: the whole argument
+   * for the event log is that a run which never produced a goof still cost something.
    */
   private async draft(
     job: TrackedJob,
     provider: LlmProvider,
     draftWith: LlmProvider
   ): Promise<Scenario[] | undefined> {
-    if (job.overridden !== true) {
+    if (job.overridden === true) {
+      // The streamer answered a refusal with "build it anyway". Triage did not run — recorded
+      // as a step that was skipped, so the run does not look like triage silently passed.
+      this.log.event(job.id, {
+        kind: "triage",
+        status: "skipped",
+        payload: {
+          verdict: "build",
+          reason: "The streamer chose to build past a refusal.",
+          waved: true,
+        },
+      });
+    } else {
       job.phase = "triaging";
       const verdict = await triageDescription({
         provider,
         description: job.description,
         onRetry: (err) => console.warn(`[generation] ${job.id}: triage — ${err.message}`),
       });
-      this.meter(job, verdict.usage);
 
       const report = toTriageReport(verdict);
+      this.log.event(job.id, {
+        kind: "triage",
+        status: report === undefined ? "ok" : "refused",
+        role: "generate",
+        usage: verdict.usage,
+        payload: {
+          verdict: verdict.verdict,
+          reason: verdict.reason,
+          ...(verdict.missing ? { missing: verdict.missing } : {}),
+          ...(verdict.dropped ? { dropped: verdict.dropped } : {}),
+          ...(verdict.buildable ? { buildable: verdict.buildable } : {}),
+          waved: false,
+        },
+      });
+
       if (report !== undefined) {
         job.triage = report;
         job.status = "blocked";
         job.phase = undefined;
         job.finishedAt = Date.now();
+        this.log.finishRun(job.id, { outcome: "refused" });
         return undefined;
       }
     }
@@ -391,7 +455,6 @@ export class GenerationJobs {
       description: job.description,
       onRetry: (err) => console.warn(`[generation] ${job.id}: drafting — ${err.message}`),
     });
-    this.meter(job, draft.usage);
 
     /**
      * No sentences is a failed draft, not a licence to skip the gate.
@@ -401,19 +464,36 @@ export class GenerationJobs {
      * by decision. A retry costs one small call.
      */
     if (draft.scenarios.length === 0) {
+      this.log.event(job.id, {
+        kind: "draft",
+        status: "failed",
+        role: "draft",
+        usage: draft.usage,
+        payload: { scenarios: [] },
+      });
       job.status = "failed";
       job.phase = undefined;
       job.error =
         "Nothing came back describing what this would do, so there is nothing to agree to" +
         " yet. Try again, or say it a different way.";
       job.finishedAt = Date.now();
+      this.log.finishRun(job.id, { outcome: "failed-empty-draft" });
       return undefined;
     }
+
+    this.log.event(job.id, {
+      kind: "draft",
+      status: "ok",
+      role: "draft",
+      usage: draft.usage,
+      payload: { scenarios: draft.scenarios },
+    });
 
     job.scenarios = draft.scenarios;
     job.status = "scenarios";
     job.phase = undefined;
     job.finishedAt = Date.now();
+    this.log.finishRun(job.id, { outcome: "drafted" });
     return undefined;
   }
 
@@ -439,6 +519,18 @@ export class GenerationJobs {
       scenario.edited ? [index] : []
     );
 
+    // What the streamer did on the review screen, before any second pass — the row that says
+    // whether a heavily-rewritten draft was a bad draft or a bad description.
+    this.log.event(job.id, {
+      kind: "decision",
+      status: "ok",
+      payload: {
+        actor: "streamer",
+        action: changed.length === 0 ? "approved-scenarios" : "edited-scenarios",
+        scenarios: job.submitted,
+      },
+    });
+
     job.scenarios = scenarios;
     if (changed.length === 0) return scenarios;
 
@@ -450,13 +542,26 @@ export class GenerationJobs {
       scenarios,
       changed,
     });
-    this.meter(job, verdict.usage);
     job.phase = undefined;
+
+    this.log.event(job.id, {
+      kind: "triage-review",
+      status: verdict.refusal !== undefined ? "refused" : "ok",
+      role: "generate",
+      usage: verdict.usage,
+      payload: {
+        editedIndices: changed,
+        scenarioProblems: verdict.problems,
+        reclassified: [...verdict.reclassified.entries()],
+        ...(verdict.refusal !== undefined ? { refusal: verdict.refusal } : {}),
+      },
+    });
 
     if (verdict.refusal !== undefined) {
       job.triage = { outcome: "will_not_build", reason: verdict.refusal, overridable: false };
       job.status = "blocked";
       job.finishedAt = Date.now();
+      this.log.finishRun(job.id, { outcome: "refused" });
       return undefined;
     }
 
@@ -472,38 +577,28 @@ export class GenerationJobs {
       job.scenarioProblems = verdict.problems;
       job.status = "scenarios";
       job.finishedAt = Date.now();
+      this.log.finishRun(job.id, { outcome: "drafted" });
       return undefined;
     }
 
     return approved;
   }
 
-  /** Every model call this class makes, billed to the streamer as it happens. */
-  private meter(job: TrackedJob, usage: LlmUsage): void {
-    recordPreInstallUsage(
-      this.deps.db,
-      { streamerId: job.streamerId },
-      {
-        kind: "llm",
-        provider: usage.provider,
-        model: usage.model,
-        inputTokens: usage.inputTokens,
-        outputTokens: usage.outputTokens,
-        cachedInputTokens: usage.cachedInputTokens,
-      }
-    );
-  }
-
   /**
-   * A round has finished: record what it cost before anything else can go wrong.
+   * A round has finished: record what it cost, and the bundle it wrote, before anything else
+   * can go wrong.
    *
    * Written per round rather than summed at the end, for the same reason the runtime writes
    * usage straight through: the rows that matter most are the ones from a run that did not
-   * finish. A generation abandoned at round three still spent three rounds of tokens, and a
-   * total computed after the loop is exactly the number a crash takes with it.
+   * finish. A generation abandoned at round three still spent three rounds of tokens, and it
+   * wrote three bundles — a bundle that missed by one type error is the most useful artifact a
+   * generation produces and the whole input to making the prompt better. The `round` events
+   * join their run by `run_id`; the definition, when there is one, joins by
+   * `generation_runs.definitionId`, so nothing is back-filled per round.
    *
-   * There is no definition to name yet — it does not exist until a bundle compiles, and for a
-   * failed generation it never will — so these rows carry the streamer alone.
+   * `files` on the event is not on any load path — `generation_events` is deliberately not in
+   * the definition tables, so code that failed validation cannot be loaded by anything that
+   * reads a goof.
    */
   private onAttempt(job: TrackedJob, attempt: GenerationAttempt): void {
     job.rounds.push({
@@ -513,53 +608,15 @@ export class GenerationJobs {
       outputTokens: attempt.usage.outputTokens,
     });
 
-    /**
-     * The round itself, files and all — the only durable record of what the model actually
-     * wrote, and the only one that survives a run that never converged.
-     *
-     * Kept for failures above all. A bundle that missed by one type error is the most useful
-     * artifact a generation produces and the whole input to making the prompt better; without
-     * this the web path discarded it, while the CLI had been writing it to disk since the day
-     * it was built. The rounds of a *successful* run matter for the same reason one round
-     * short of it does: "converged on round three" and "first time" are the same outcome and
-     * opposite evidence.
-     *
-     * Every round is stored, not only the failures, and never on a load path — this table is
-     * deliberately not in the definition tables, so code that failed validation cannot be
-     * loaded by any path that reads a goof.
-     */
-    this.deps.db
-      .insert(goofGenerationAttempts)
-      .values({
-        id: randomUUID(),
-        runId: job.id,
-        description: job.description,
-        // Filled in below once a definition exists. Null here is the truth rather than a
-        // placeholder: at this moment nothing has compiled and there may never be one.
-        definitionId: null,
-        round: attempt.round,
-        files: attempt.files,
-        errors: formatValidationProblems(attempt.problems),
-        model: attempt.usage.model,
-        promptTokens: attempt.usage.inputTokens,
-        completionTokens: attempt.usage.outputTokens,
-        cachedPromptTokens: attempt.usage.cachedInputTokens ?? null,
-        succeeded: attempt.problems.length === 0,
-      })
-      .run();
-
-    recordPreInstallUsage(
-      this.deps.db,
-      { streamerId: job.streamerId },
-      {
-        kind: "llm",
-        provider: attempt.usage.provider,
-        model: attempt.usage.model,
-        inputTokens: attempt.usage.inputTokens,
-        outputTokens: attempt.usage.outputTokens,
-        cachedInputTokens: attempt.usage.cachedInputTokens,
-      }
-    );
+    this.log.event(job.id, {
+      kind: "round",
+      status: attempt.problems.length === 0 ? "ok" : "failed",
+      round: attempt.round,
+      role: "generate",
+      usage: attempt.usage,
+      files: attempt.files,
+      payload: { problems: formatValidationProblems(attempt.problems) },
+    });
   }
 
   private prune(): void {

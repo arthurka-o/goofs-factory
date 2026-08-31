@@ -488,3 +488,130 @@ export interface CreateContext {
   /** A description known to produce a working goof, shown as the placeholder. */
   placeholder: string;
 }
+
+/**
+ * The generation event log — one append-only stream per run, in `generation_runs` and
+ * `generation_events`.
+ *
+ * It is three things at once: the round-level debug record (it replaced
+ * `goof_generation_attempts`), the request log (every description with its verdict, sentences
+ * and outcome — the only thing that says where triage's line falls or what to build next), and
+ * the data a "why did my goof come out like this" screen will render.
+ *
+ * **The step vocabulary lives here, not in the schema.** `kind` is stored as a bare string so
+ * that adding, removing or reordering a pipeline step needs no migration; this union is the
+ * known set, for the reader that maps a kind to a streamer-facing label. That mapping is a web
+ * concern and must not appear in a shared package — the same rule the rest of the platform
+ * follows. The DB knows only: a run has ordered events, each with an envelope and a JSON
+ * `payload` whose shape depends on the kind.
+ */
+export type GenerationOrigin = "web" | "cli";
+
+/**
+ * How a run ended. Set once, when it finishes; null while it is still going. Open vocabulary —
+ * a new terminal state is a new string here, not a schema change.
+ *
+ * A generation is **two runs**, not one: the draft phase and the build phase are separate
+ * `start()` calls with the pause between them living in the browser (a parked job would be
+ * lost by a `tsx watch` restart). So `"drafted"` is a real terminal state — the run handed
+ * sentences to the screen and stopped — and whether the streamer came back is answered by
+ * looking for a later run with the same streamer and description. There is deliberately no
+ * `runId` threaded through the review pause; the `decision` event on the build run carries the
+ * submitted sentences, which is what "was the draft edited heavily" actually needs.
+ */
+export type GenerationOutcome =
+  | "built"
+  | "drafted"
+  | "refused"
+  | "failed-empty-draft"
+  | "failed-nonconvergent"
+  | "failed-compile"
+  | "failed-error";
+
+/** The known event kinds. Widened to `string` at the column; new kinds need no migration. */
+export type GenerationEventKind =
+  | "triage"
+  | "draft"
+  | "decision"
+  | "triage-review"
+  | "write-tests"
+  | "round"
+  | "compile"
+  | "install";
+
+export type GenerationEventStatus = "ok" | "failed" | "skipped" | "refused" | "running";
+
+/** `kind: "triage"` — step 2, and the row a refusal rate is counted from. */
+export interface TriageEventPayload {
+  verdict: "build" | "cannot_build" | "will_not_build";
+  /** Streamer-facing, exactly as `TriageReport.reason`. */
+  reason: string;
+  missing?: string;
+  dropped?: string;
+  buildable?: string;
+  /** True when the streamer's "build it anyway" skipped triage entirely (`status: "skipped"`). */
+  waved: boolean;
+}
+
+/** `kind: "draft"` — the sentences the model wrote, before the streamer touched them. */
+export interface DraftEventPayload {
+  scenarios: Scenario[];
+}
+
+/**
+ * `kind: "decision"` — the streamer acting on the review screen. `scenarios` carries the set
+ * as submitted (`edited` flags and all), which is what says whether a heavily-rewritten draft
+ * was a bad draft or a bad description.
+ */
+export interface DecisionEventPayload {
+  actor: "streamer";
+  action: "approved-scenarios" | "edited-scenarios" | "override";
+  scenarios?: SubmittedScenario[];
+}
+
+/** `kind: "triage-review"` — the second pass, over the sentences the streamer changed. */
+export interface TriageReviewEventPayload {
+  editedIndices: number[];
+  scenarioProblems: ScenarioProblem[];
+  /** `[index, outward]` pairs, from `ScenarioTriageResult.reclassified`. */
+  reclassified: [number, boolean][];
+  refusal?: string;
+}
+
+/**
+ * `kind: "write-tests"` — the acceptance-test call that runs before round one. Which approved
+ * sentences became cases is `decision.scenarios` minus `missing`.
+ */
+export interface WriteTestsEventPayload {
+  /** Approved sentences that never came back as a case name, after being asked for twice. */
+  missing: Scenario[];
+  testFile: string;
+}
+
+/** `kind: "round"` — a generation or repair round. The bundle it wrote is in the `files` column. */
+export interface RoundEventPayload {
+  /** Formatted for reading, as `GenerationRound.problems`. Empty on the round that passed. */
+  problems: string[];
+}
+
+/** `kind: "compile"` — the bundle handed to the real loader. `status: "failed"` if it did not. */
+export interface CompileEventPayload {
+  definitionId?: string;
+  version?: number;
+  problems?: string[];
+}
+
+/** `kind: "install"` — the instance the streamer lands on. */
+export interface InstallEventPayload {
+  instanceId: string;
+}
+
+export type GenerationEventPayload =
+  | TriageEventPayload
+  | DraftEventPayload
+  | DecisionEventPayload
+  | TriageReviewEventPayload
+  | WriteTestsEventPayload
+  | RoundEventPayload
+  | CompileEventPayload
+  | InstallEventPayload;
