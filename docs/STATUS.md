@@ -7,8 +7,8 @@ Last verified: 2026-08-31 on `master`, which is the working branch — all work 
 
 ## Gate
 
-`pnpm typecheck` — 12 tasks, clean. `pnpm test` — **293 passing, 0 failing** (codegen 108,
-runtime 77, platform-primitives 39, tts 19, llm 20, web 30). `pnpm test:browser` — 3 passing,
+`pnpm typecheck` — 12 tasks, clean. `pnpm test` — **294 passing, 0 failing** (codegen 108,
+runtime 78, platform-primitives 39, tts 19, llm 20, web 30). `pnpm test:browser` — 3 passing,
 separate because it needs Playwright's Chromium on the machine, which `pnpm test`'s "runs on a
 fresh checkout" promise cannot cover.
 
@@ -143,12 +143,12 @@ Measured 2026-08-25 against `deepseek-v4-pro`. Rates live in [Business Model](Bu
 `LlmUsage` now carries `cachedInputTokens` and `reasoningTokens`, both *subsets* of the input
 and output counts rather than additions, both optional because absent means the vendor did not
 say and zero means nothing was cached or thought. Columns on `goof_usage_events` and
-`goof_generation_attempts` too, and the four probes print them.
+`generation_events` too, and the four probes print them.
 
 **Rounds went from four to three**, not the two that was proposed: of four real runs on record
 three converged by round two, but Burning Chatter converged on round *three*, so a cap of two
-would have failed a run that worked and billed for it. Revisit when
-`goof_generation_attempts` has enough rows to show where convergence actually falls off.
+would have failed a run that worked and billed for it. Revisit when the generation event log
+has enough `round` events to show where convergence actually falls off.
 
 **Triage runs with thinking off; drafting runs at low.** Both measured rather than chosen.
 
@@ -552,24 +552,34 @@ Where it runs, and the two limits that remain:
 
 ## What a generation leaves behind
 
-Every round of a web-path generation is written to `goof_generation_attempts` as it finishes —
-files, formatted errors, model, token counts, grouped by a `run_id` and carrying the description
-that was asked for. Rows are written for runs that **never converged**, which is the case they
-exist for: the bundle that missed by one type error is the most useful artifact a generation
-produces, and it used to be discarded. A run that succeeds back-fills `definition_id` across its
-rounds, so "converged on round three" stays answerable after the fact.
+**The generation event log** — `generation_runs` and `generation_events`, which replaced
+`goof_generation_attempts` outright (migration `0010`). One run per `start()` call; a whole
+generation is **two runs**, the draft phase and the build phase, with the review pause between
+them in the browser. A run carries the description verbatim, an open-vocabulary `outcome`
+(`built`, `drafted`, `refused`, `failed-*`), and its `definition_id` where one exists. Its
+events are an ordered stream — `triage`, `draft`, `decision`, `triage-review`, `write-tests`,
+`round`, `compile`, `install` — each with a status, token counts where a model was called, and
+a kind-specific JSON `payload` (the triage verdict, the drafted sentences, a round's problems).
+`round` and `compile` events also carry the bundle, so the near-miss that never converged is
+kept, files and all. **`kind` is a bare string**: adding, removing or reordering a step needs no
+migration, and the streamer-facing labels live in the web layer, not the schema. Every model
+event also writes the paired `goof_usage_events` row, now carrying `run_id`, so "what did this
+generation cost" is one query.
 
-Two things it still does not catch. A round that **throws** — a vendor error mid-call — reports
-neither usage nor a row, because there is no attempt to report. And nothing prunes the table;
-it grows with every generation, files and all.
+This closes three gaps at once: a refused description now leaves a `triage` event (so a refusal
+rate is countable), the streamer's edit-vs-approve is a `decision` event, and the round record
+survives as before. What it still does not catch: a round that **throws** — a vendor error
+mid-call — reports neither usage nor an event; the `retries` column exists but the pipeline does
+not yet surface a count to fill it (the retry's tokens are in `usage`); nothing prunes the two
+tables.
 
-**Reading one back** is less obvious than it should be, so: the bundle is a JSON column on
-`goof_definition_versions.files`, and the same sources are also on disk under
-`apps/runtime/.goof-cache/<prefix>/<hash>/src/`. There is no `sqlite3` binary on this machine and
-the live data sits in `goofs.db-wal` rather than the `.db` file, which looks empty and four
-kilobytes; query it with `better-sqlite3` from inside `packages/db`, where the dependency
-resolves. A failed run leaves no version row — read `goof_generation_attempts` by `run_id`
-instead.
+**Reading one back**: the bundle is a JSON column on `goof_definition_versions.files`, and the
+same sources are also on disk under `apps/runtime/.goof-cache/<prefix>/<hash>/src/`. There is no
+`sqlite3` binary on this machine and the live data sits in `goofs.db-wal` rather than the `.db`
+file, which looks empty and four kilobytes; query it with `better-sqlite3` from inside
+`packages/db`, where the dependency resolves. A failed run leaves no version row — read
+`generation_events` by `run_id` (`kind = "round"` for the bundles) instead, and `generation_runs`
+for the outcome.
 
 ## Deployment: none, and what that buys
 
@@ -611,22 +621,24 @@ production. Until then assume all of the above holds; after, assume none of it d
   policy is meant to be per-instance and streamer-configured, and there is no column, no panel
   surface, and no default policy. `resolveChatFilter` already takes the instance id, so the work
   lands in one function.
-- **A triage verdict is not stored anywhere.** It ends a job or waves it through, and then it
-  is gone — so nothing accumulates the refusals that would say where the line actually falls,
-  or the parked capabilities that would say what to build next. That is the request log, above.
+- **A triage verdict is stored now** — a `triage` event on `generation_runs` / `generation_events`
+  (see "What a generation leaves behind"). Every description with its verdict, sentences and
+  outcome is on a row, which is the data that says where the line falls and what to build next.
+  Still open: a retention answer and a delete path for streamer-authored text kept indefinitely,
+  and nothing yet *reads* the log for those questions.
 - **Nothing prices a usage row.** Rows hold raw characters and tokens because the conversion rates
   are an open question in [Business Model](Business%20Model.md), and a placeholder currency figure
   on a streamer's screen would be believed. Pricing can read history — vendor and SKU are on every
   row.
 - **`generate-goof` still spends unattributed, keeps no rounds, and is neither triaged nor
   scenario-gated.** The CLI calls `generateGoof` directly rather than going through
-  `GenerationJobs`, so metering, `goof_generation_attempts`, the triage gate and the scenario
+  `GenerationJobs`, so metering, the generation event log, the triage gate and the scenario
   step are all web-path only. A CLI bundle therefore also has no spec on its version row. It
-  does still write the bundle to disk, which is the reviewability the rows give the web path.
+  does still write the bundle to disk, which is the reviewability the log gives the web path.
   Skipping the gates is defensible for the CLI specifically — deliberately generating from a
   description triage would refuse is a thing to be able to do — but it is a divergence, not an
   exemption someone decided on. `generate-web` is the headless path that *does* go through
-  `GenerationJobs` — triaged, scenario-gated, metered, rounds kept — for measuring the web path
+  `GenerationJobs` — triaged, scenario-gated, metered, logged — for measuring the web path
   without a browser.
 - **A round that throws is metered when the vendor says what it cost.** An unusable answer now
   arrives as `LlmAnswerUnusableError` carrying its usage, is retried once, and is recorded as a
@@ -652,7 +664,7 @@ production. Until then assume all of the above holds; after, assume none of it d
 - **`llm.generateObject` has no caller in a shipped bundle** — exercised only by tests.
 - **Two of three LLM vendors have never answered a real call.** DeepSeek has. Anthropic and OpenAI
   are unproven on exactly the axis the three differ on: structured output.
-- **`goof_usage_events` grows without bound**, like generation attempts.
+- **`goof_usage_events` grows without bound**, like `generation_runs` / `generation_events`.
 - **Auth is real now: Twitch OAuth sign-in + DB-backed sessions** (`apps/web/src/lib/auth.ts`).
   One grant carries the chat scopes too, so there is no separate "connect chat" step. `/`,
   `/create` and `/control/*` require a session; the instance routes and `/api/goofs` check
@@ -749,16 +761,23 @@ the one path into a build with no gate on it. But: it was **one** instance, on
 later probe runs. A cheap static check cannot reliably match free-text sentences against a
 capability list (the invention names no capability); the reliable version is triaging every
 sentence, a model call on every build to catch a rare miss. This is exactly the "a rule
-written from one sample" the M6 section argues against. **Blocked on the request log** — until
-verdicts, sentences and outcomes are recorded there is no rate to justify the gate against.
-Revisit if the log shows capability-invention is real; expect it to shrink as models improve.
+written from one sample" the M6 section argues against. **Blocked on the request log** — which
+now exists (below), but nothing reads it yet. Revisit once it has rows showing
+capability-invention is real; expect it to shrink as models improve.
+
+**The request log is built** — `generation_runs` / `generation_events`, landed 2026-08-31,
+replacing `goof_generation_attempts` outright. Every description with its verdict, its drafted
+and approved sentences, and its outcome is on a row; see "What a generation leaves behind".
+What is left: a reader (nothing queries it for refusal rate, parked capabilities, or
+edit-heaviness yet), a retention window, and a delete path.
 
 Start here instead, in dependency order:
 
-1. **The request log.** Every description with its verdict and outcome — and now its sentences,
-   which is the thing that says whether a draft the streamer edited heavily was a bad draft or
-   a bad description. The only thing that will ever say whether a prompt change helped — and
-   what says whether the capability check above is ever worth building.
+1. **A reader for the request log.** Refusal rate over `triage` events, parked capabilities
+   from `cannot_build` payloads, draft-vs-approved diff from `draft` and `decision` events. The
+   only thing that will ever say whether a prompt change helped — and what says whether the
+   capability check above is ever worth building. Plus the retention window and delete path the
+   log needs before it holds streamer text for long.
 2. **Escalation UI**, so a non-converging generation restates its failing scenario instead of
    showing validation problems to someone who cannot act on them. The vocabulary for it now
    exists, and has been seen working: round 1 of the first real run failed as a sentence rather

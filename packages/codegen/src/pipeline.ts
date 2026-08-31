@@ -174,8 +174,8 @@ export interface PipelineOptions {
  * run that converges; the second cheapest is one that gives up early; the most expensive by
  * far is one that gives up just before it would have succeeded.
  *
- * Revisit when `goof_generation_attempts` has enough rows to say where convergence actually
- * falls off. Four runs is not a distribution.
+ * Revisit when the generation event log (`generation_events`, `kind = "round"`) has enough
+ * rows to say where convergence actually falls off. Four runs is not a distribution.
  */
 export const DEFAULT_MAX_ATTEMPTS = 3;
 

@@ -14,17 +14,17 @@
  *   pnpm --filter @goofs/runtime generate-web --out /tmp/run -   # description on stdin
  *
  * Writes every round's files and errors under --out (default: apps/runtime/generated/web/<slug>),
- * the same reviewability the web path's `goof_generation_attempts` rows give and the CLI's
- * on-disk bundle gives.
+ * the same reviewability the web path's `generation_events` rows give and the CLI's on-disk
+ * bundle gives.
  */
 import "../src/env";
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { and, eq } from "drizzle-orm";
-import { goofGenerationAttempts, goofUsageEvents } from "@goofs/db";
+import { and, eq, inArray } from "drizzle-orm";
+import { generationEvents, goofUsageEvents } from "@goofs/db";
 import type { ReasoningEffort } from "@goofs/llm";
-import type { GenerationJob, SubmittedScenario } from "@goofs/types";
+import type { GenerationJob, RoundEventPayload, SubmittedScenario } from "@goofs/types";
 import { env } from "../src/env";
 import { db } from "../src/db";
 import { GenerationJobs } from "../src/goof/generation";
@@ -137,7 +137,6 @@ async function settle(id: string): Promise<GenerationJob> {
 }
 
 const started = Date.now();
-const startedIso = new Date(started - 5000).toISOString();
 console.log(
   `model=${process.env.LLM_MODEL ?? "(vendor default)"}` +
     ` reasoning=${args.reasoning ?? "default"} tests-reasoning=${args.testsReasoning ?? "default"}`
@@ -176,35 +175,31 @@ console.log(`\n${"=".repeat(70)}`);
 console.log(`${buildJob.name ?? "(unnamed)"} — ${buildJob.summary ?? ""}`);
 console.log(`status ${buildJob.status} after ${buildJob.rounds.length} round(s), ${wall}s wall`);
 
-const attempts = db
+const rounds = db
   .select()
-  .from(goofGenerationAttempts)
-  .where(eq(goofGenerationAttempts.runId, buildJob.id))
-  .all();
+  .from(generationEvents)
+  .where(and(eq(generationEvents.runId, buildJob.id), eq(generationEvents.kind, "round")))
+  .all()
+  .sort((a, b) => a.seq - b.seq);
 
-for (const a of attempts) {
-  const errs = Array.isArray(a.errors) ? a.errors.length : 0;
+for (const r of rounds) {
+  const problems = (r.payload as RoundEventPayload | null)?.problems ?? [];
   console.log(
-    `  round ${a.round}: ${a.succeeded ? "valid" : `${errs} problem(s)`}` +
-      ` — ${a.promptTokens} in / ${a.completionTokens} out` +
-      ` (${a.cachedPromptTokens ?? 0} cached)`
+    `  round ${r.round}: ${r.status === "ok" ? "valid" : `${problems.length} problem(s)`}` +
+      ` — ${r.inputTokens} in / ${r.outputTokens} out` +
+      ` (${r.cachedInputTokens ?? 0} cached)`
   );
-  if (!a.succeeded && Array.isArray(a.errors)) {
-    for (const e of a.errors.slice(0, 8)) console.log(`      ${e}`);
+  if (r.status !== "ok") {
+    for (const e of problems.slice(0, 8)) console.log(`      ${e}`);
   }
 }
 
+// Both runs — a generation is the draft phase plus the build phase, each its own `start()`.
 const usageRows = db
   .select()
   .from(goofUsageEvents)
-  .where(
-    and(
-      eq(goofUsageEvents.streamerId, env.streamerId),
-      eq(goofUsageEvents.kind, "llm")
-    )
-  )
-  .all()
-  .filter((r) => (r.createdAt ?? "") >= startedIso);
+  .where(inArray(goofUsageEvents.runId, [draftJob.id, buildJob.id]))
+  .all();
 
 const totIn = usageRows.reduce((n, r) => n + (r.inputTokens ?? 0), 0);
 const totOut = usageRows.reduce((n, r) => n + (r.outputTokens ?? 0), 0);
@@ -230,10 +225,10 @@ const outDir = args.out
 await mkdir(outDir, { recursive: true });
 await writeFile(
   join(outDir, "run.json"),
-  JSON.stringify({ description, drafted, approved, job: buildJob, attempts }, null, 2),
+  JSON.stringify({ description, drafted, approved, job: buildJob, rounds }, null, 2),
   "utf8"
 );
-for (const a of attempts) {
+for (const a of rounds) {
   const roundDir = join(outDir, `round-${a.round}`);
   await mkdir(roundDir, { recursive: true });
   const files = (a.files ?? {}) as Record<string, string>;

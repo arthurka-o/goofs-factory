@@ -78,7 +78,7 @@ So mine them from the questions the flow actually asks once step 3 records them.
 
 ## Step 2 — Triage, before anything expensive runs
 
-**Built**, as the generation job's first phase — `triageDescription` in `@goofs/codegen`, gated in `GenerationJobs`. What is not built is the second pass and the request log; both are marked below.
+**Built**, as the generation job's first phase — `triageDescription` in `@goofs/codegen`, gated in `GenerationJobs`. The second pass over edited scenarios is built too, and every verdict now lands on a `generation_events` row (the request log store). What is not built is a *reader* for that log, and the retention / delete path it needs; both are marked below.
 
 One model call on the description, before the first question. Three verdicts: **build it**, **cannot build this yet**, **will not build this**.
 
@@ -102,9 +102,9 @@ Prefer a **partial yes**. *"Only ten people can watch, and everyone else's messa
 
 ### The request log
 
-**Not built.** Triage reaches a verdict and nothing records it, so today a refusal leaves no trace at all — which is the half of this that pays off later.
+**The store is built** — `generation_runs` and `generation_events` (which replaced `goof_generation_attempts`; see `docs/STATUS.md`, "What a generation leaves behind"). Every description is on a `generation_runs` row with its `outcome`; its `triage` event carries the verdict and the missing capability; its `draft` and `decision` events carry the drafted sentences and what the streamer did to them. `kind` is a bare string so a new step never needs a migration. **What is not built is a reader** — nothing yet queries it for a refusal rate, for parked capabilities, or for whether a heavily-edited draft was a bad draft or a bad description.
 
-**Every description is stored, whatever the verdict** — built, parked, or refused. Parking is a state on a row, not a separate table.
+**Every description is stored, whatever the verdict** — built, drafted-then-abandoned, or refused. A generation is two runs (draft phase, build phase); a refused draft and an abandoned review are both terminal states on a run, not a separate table. "Parked" — a capability set aside for later — is the `cannot_build` / partial verdict on the run's `triage` event, read back by filtering events, not a column.
 
 Keeping only the failures wastes the more useful half. Each verdict answers a different question:
 
@@ -112,13 +112,11 @@ Keeping only the failures wastes the more useful half. Each verdict answers a di
 - **Parked** — what capability to build next. Eleven streamers needing `stats` and two needing scheduled timers is ranked demand in the words of the people who wanted it. `stats` was reserved on one dry-run finding; this is how the next reservation gets made on evidence.
 - **Refused** — where the line actually falls, which is the only way to write the policy step 2 leaves open.
 
-Each row: the streamer's words, the verdict, the missing capability if parked, the definition if one was created, and who asked. One insert per description, on a path already making a model call.
+Each run carries the streamer's words, who asked, the outcome, and the definition if one was created; its events carry the verdict, the missing capability, the drafted and approved sentences, and every round's tokens and bundle. The `outcome` distinguishes what "built" hides: a run that converged on round one and one that needed three rounds are both `built` and mean opposite things about the generator — the `round` events tell them apart.
 
-Carry the **outcome** too, once the flow finishes: repair rounds used, whether triage was overridden, whether it ever went live. A description that built cleanly and one that needed three repair rounds are both "built" and mean opposite things about the generator.
+Parked verdicts pay off twice: when a capability lands they are who to go back to, and their descriptions re-enter at step 3 unchanged.
 
-Parked rows pay off twice: when a capability lands they are who to go back to, and their descriptions re-enter at step 3 unchanged.
-
-Two constraints. Parking is **not a queue with a promise** — nothing commits to building a parked request, and the streamer-facing wording must say so. And this is streamer-authored text kept indefinitely for our benefit, so it needs a retention answer and a delete path before it holds anything real.
+Two constraints, both **still open**. Parking is **not a queue with a promise** — nothing commits to building a parked request, and the streamer-facing wording must say so. And this is streamer-authored text kept indefinitely for our benefit, so it needs a retention answer and a delete path before it holds anything real. The store exists; neither constraint is met yet.
 
 ### Will we build it?
 
@@ -371,7 +369,7 @@ the code:
 - **The question step** — one of the three screens, and the one the design argues hardest against needing. A question has to justify itself against being a sentence instead, and none has yet.
 - **Ambiguity detection by divergence** — sample the scenario draft two or three times, ask only where the samples disagree. Also the thing that would let step 3 ask nothing on purpose rather than by omission.
 - **The living copy of the scenarios on the definition.** The frozen copy is on the version row; the editable one waits for step 13, which would be the first thing to append to it.
-- **The request log** — every description with verdict, missing capability, definition, and outcome. Plus retention and a delete path.
+- **A reader for the request log.** The store is built (`generation_runs` / `generation_events`); nothing queries it yet for refusal rate, parked capabilities, or draft-vs-approved diff. Plus retention and a delete path.
 - **Tests generated before the implementation, from the approved sentences alone** — see step 6. The largest single weakness in what the pipeline currently promises.
 - **A feedback pass at all** — step 13 is designed and entirely unbuilt, so a goof that is 90% right stays 90% right.
 - **Cross-file coherence checks.** `validateBundle` is shape, lint bans and `tsc` — step 7's item 4 was never built.
