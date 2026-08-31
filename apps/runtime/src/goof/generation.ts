@@ -10,7 +10,13 @@ import {
   type GenerationAttempt,
   type TriageVerdict,
 } from "@goofs/codegen";
-import { resolveLlmProvider, type LlmProvider, type LlmRole, type LlmUsage } from "@goofs/llm";
+import {
+  resolveLlmProvider,
+  type LlmProvider,
+  type LlmRole,
+  type LlmUsage,
+  type ReasoningEffort,
+} from "@goofs/llm";
 import { goofGenerationAttempts, type Db } from "@goofs/db";
 import type {
   GenerationJob,
@@ -85,6 +91,15 @@ export interface GenerationDeps {
    * failure path be tested at all, and the failure path is the one that has to keep evidence.
    */
   resolveProvider?: (role?: LlmRole) => LlmProvider;
+  /**
+   * Overrides for the two reasoning dials, in the same spirit as `resolveProvider`: a
+   * measurement lever, not something a deployment sets. The web app never passes these — the
+   * settings that ship live on `BUNDLE_REASONING` / `TESTS_REASONING` in `@goofs/codegen`.
+   * `generate-web --reasoning` is the one caller, so a round's effort can be measured on the
+   * web path the way `generate-goof --reasoning` measures it on the CLI path.
+   */
+  bundleReasoning?: ReasoningEffort;
+  testsReasoning?: ReasoningEffort;
 }
 
 /**
@@ -220,6 +235,8 @@ export class GenerationJobs {
         description: job.description,
         scenarios,
         maxAttempts: DEFAULT_MAX_ATTEMPTS,
+        ...(this.deps.bundleReasoning ? { reasoning: this.deps.bundleReasoning } : {}),
+        ...(this.deps.testsReasoning ? { testsReasoning: this.deps.testsReasoning } : {}),
         runTests: runBundleTests,
         onRetry: (err) =>
           console.warn(`[generation] ${job.id}: ${err.message} — asking once more`),

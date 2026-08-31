@@ -99,6 +99,11 @@ Probes, which exist because a degraded provider is hard to distinguish from a wo
   channel, so confirming the subscription was accepted is the probe's actual job.
 - `pnpm --filter @goofs/runtime generate-goof "<description>"` — the M6 pipeline end to end.
   `--print-prompt` dumps the real prompt for free.
+- `pnpm --filter @goofs/runtime generate-web "<description>"` — the same end to end, but the
+  **web path**: triage → drafted scenarios (auto-approved untouched) → build, driving
+  `GenerationJobs` exactly as `POST /goofs` does, and storing a real definition + instance.
+  `--model`, `--reasoning`, `--tests-reasoning` are measurement dials like `generate-goof`'s;
+  `--edit-all` forces the second triage pass.
 - `pnpm --filter @goofs/runtime triage-probe` — ten descriptions with expected verdicts through
   the configured vendor, because nothing in `pnpm test` exercises triage's *judgment*. One
   description as an argument, or `--print-prompt` for free.
