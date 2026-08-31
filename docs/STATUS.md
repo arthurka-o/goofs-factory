@@ -740,18 +740,26 @@ authoring prompt say it too. Known false positive: a handler hoisted to a name a
 reference — the generator inlines handlers, so the shape does not arise. **Still open:** the
 stored Burning Chatter goof has the reset-on-start code and nothing regenerates it.
 
+**Checking a drafted sentence against the capability list — considered and not being built
+yet (decided 2026-08-31).** The scenario probe caught drafting inventing a capability that
+does not exist (*"if the chosen viewer leaves chat"* — there is no leave event or presence
+anywhere), and the second pass skips untouched sentences, so approving a draft as written is
+the one path into a build with no gate on it. But: it was **one** instance, on
+`deepseek-v4-pro` — the *stronger* model, not flash — and it has not recurred across the two
+later probe runs. A cheap static check cannot reliably match free-text sentences against a
+capability list (the invention names no capability); the reliable version is triaging every
+sentence, a model call on every build to catch a rare miss. This is exactly the "a rule
+written from one sample" the M6 section argues against. **Blocked on the request log** — until
+verdicts, sentences and outcomes are recorded there is no rate to justify the gate against.
+Revisit if the log shows capability-invention is real; expect it to shrink as models improve.
+
 Start here instead, in dependency order:
 
-1. **Nothing checks a drafted sentence against the capability list**, and the scenario probe
-   caught drafting inventing one that does not exist ("if the chosen viewer leaves chat"). The
-   second pass deliberately skips untouched sentences, so approving a draft as written is the
-   one path with no gate on it at all. The same derived list triage already reads
-   (`implementedCapabilities()`) is what a check would read; the alternative — triaging every
-   sentence rather than the edited ones — costs a call per build to catch the same thing.
-2. **The request log.** Every description with its verdict and outcome — and now its sentences,
+1. **The request log.** Every description with its verdict and outcome — and now its sentences,
    which is the thing that says whether a draft the streamer edited heavily was a bad draft or
-   a bad description. The only thing that will ever say whether a prompt change helped.
-3. **Escalation UI**, so a non-converging generation restates its failing scenario instead of
+   a bad description. The only thing that will ever say whether a prompt change helped — and
+   what says whether the capability check above is ever worth building.
+2. **Escalation UI**, so a non-converging generation restates its failing scenario instead of
    showing validation problems to someone who cannot act on them. The vocabulary for it now
    exists, and has been seen working: round 1 of the first real run failed as a sentence rather
    than as an assertion.
