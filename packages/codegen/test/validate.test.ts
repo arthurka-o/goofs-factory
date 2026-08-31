@@ -111,6 +111,20 @@ describe("what a bundle may reach for", () => {
     assert.match(messagesFor(nodey), /Cannot find name 'process'/);
   });
 
+  test("a goof cannot reset its own state at startup", () => {
+    // Spotlight's `start` reads state and wires handlers; drop an `initialState` publish into
+    // the body and it wipes the pick on every restart — the one thing generated code must not
+    // do, and the thing the first real web-screen generation did.
+    const wipes = {
+      ...spotlight,
+      "logic.ts": spotlight["logic.ts"].replace(
+        "const pool = goof.pool.create(\"!play\");",
+        "const pool = goof.pool.create(\"!play\");\n  void goof.state.publish({ selected: null });"
+      ),
+    };
+    assert.match(messagesFor(wipes), /runs on every restart and resets the goof/);
+  });
+
   test("banned APIs are reported in the same pass as type errors", () => {
     const bad = {
       ...spotlight,

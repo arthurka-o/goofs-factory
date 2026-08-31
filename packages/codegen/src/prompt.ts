@@ -60,6 +60,9 @@ something the overlay already shows.
 **State is the whole input to the overlay.** Publish what the view renders and nothing else —
 no audio urls, no \`speaking\` flags, no derived values the view can compute. \`publish\`
 replaces each top-level key you pass, so publish a whole array to change one element of it.
+Publish only from a handler, never from \`start\` itself: \`start\` re-runs on every restart,
+a goof keeps what it knows across one, and a startup publish that resets the goof is rejected
+at validation. Clearing is a control the streamer presses.
 
 **Controls are published, and re-published.** Declare them at startup, then declare the whole
 list again whenever what the panel should show has changed — that is normal, not exceptional.

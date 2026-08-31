@@ -74,6 +74,60 @@ describe("banned APIs in generated logic", () => {
     assert.deepEqual(lintGeneratedFile("logic.ts", source), []);
   });
 
+  /**
+   * A goof keeps what it knows across a restart. `start` re-runs on every boot, so a
+   * `goof.state.publish` in its body — publishing `initialState` back, or empty arrays —
+   * wipes the goof on load. The first web-screen generation did this from a scenario that
+   * promised it; the prompt forbids the sentence now, this catches the code.
+   */
+  test("resetting state in the start body is blocked", () => {
+    assert.match(
+      messagesFor(
+        "logic.ts",
+        `import { initialState } from "./state";
+         export default function start(goof) {
+           goof.state.publish(initialState);
+           goof.controls.on("go", () => { void goof.state.publish({ n: 1 }); });
+         }`
+      ),
+      /runs on every restart and resets the goof/
+    );
+  });
+
+  test("resetting via a top-level helper is blocked", () => {
+    assert.match(
+      messagesFor(
+        "logic.ts",
+        `export default function start(goof) {
+           function wipe() { void goof.state.publish({ entries: [] }); }
+           wipe();
+         }`
+      ),
+      /runs on every restart and resets the goof/
+    );
+  });
+
+  test("publishing from a handler is fine", () => {
+    const source = `
+      export default function start(goof) {
+        goof.controls.declare([]);
+        goof.controls.on("reset", () => { void goof.state.publish({ entries: [] }); });
+        goof.chat.onMessage(async (msg) => {
+          await goof.state.publish({ last: msg.text });
+        });
+      }
+    `;
+    assert.deepEqual(lintGeneratedFile("logic.ts", source), []);
+  });
+
+  /** The check is entry-only: no other bundle file is handed a `goof`. */
+  test("no-reset-on-start does not run outside logic.ts", () => {
+    assert.deepEqual(
+      lintGeneratedFile("state.ts", `goof.state.publish({ n: 0 });`),
+      []
+    );
+  });
+
   test("a well-behaved goof passes clean", () => {
     const source = `
       import type { GoofContext } from "@goofs/goof-sdk";

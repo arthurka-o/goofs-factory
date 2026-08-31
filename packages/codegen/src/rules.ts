@@ -1,6 +1,6 @@
-import { Linter } from "eslint";
+import { Linter, type Rule } from "eslint";
 import tsParser from "@typescript-eslint/parser";
-import { BUNDLE_VIEW } from "@goofs/goof-sdk";
+import { BUNDLE_ENTRY, BUNDLE_VIEW } from "@goofs/goof-sdk";
 
 /**
  * Static bans on generated code.
@@ -136,6 +136,87 @@ const VIEW_RULES: Linter.RulesRecord = {
   ],
 };
 
+/**
+ * A goof may not reset its own state when it loads.
+ *
+ * `start(goof)` runs again on every process restart, and a goof is supposed to keep what it
+ * knows across one without being asked — `GoofContext.state.get` is documented as "rehydrated
+ * from storage on restart". A `goof.state.publish(...)` in the synchronous body of `start`,
+ * typically publishing `initialState` back or an empty array, wipes that on every boot.
+ *
+ * The first goof ever generated from the web screen did exactly this, from a scenario sentence
+ * that promised it. The scenario prompt now forbids the sentence (`scenarios.ts`), and the
+ * probe says that rule holds — but nothing looked at the code, so a model that writes the
+ * reset without a sentence telling it to would sail through. This is that check.
+ *
+ * Clearing is a streamer action: the platform derives a per-key reset control from the state
+ * shape (Goof Creation Flow, "Nothing clears itself"). So `publish` is legitimate only in
+ * *reaction* to something — a control press, a chat message, a timer. Structurally: the call's
+ * nearest enclosing function must be a callback *passed to* another call — the arrow handed to
+ * `controls.on`, `chat.onMessage`, `onPrefix`, `setTimeout`. A `publish` whose nearest
+ * enclosing function is `start` itself, or a plain helper `function`, or that is at module
+ * scope, is a load-time write.
+ *
+ * Known gap: a handler hoisted to a name and passed by reference —
+ * `const reset = () => goof.state.publish(...); goof.controls.on("reset", reset)` — is a
+ * false positive, because the arrow's parent is a declarator rather than a call. The worked
+ * example and the authoring prompt both inline their handlers, so this is a shape the
+ * generator does not produce; it is a shape, not an impossibility. Tracing it would need a
+ * call graph, which is more machinery than one observed failure justifies.
+ */
+const NO_RESET_ON_START: Rule.RuleModule = {
+  create(context) {
+    const functions: Rule.Node[] = [];
+
+    const enter = (node: Rule.Node) => {
+      functions.push(node);
+    };
+    const exit = () => {
+      functions.pop();
+    };
+
+    return {
+      FunctionDeclaration: enter,
+      "FunctionDeclaration:exit": exit,
+      FunctionExpression: enter,
+      "FunctionExpression:exit": exit,
+      ArrowFunctionExpression: enter,
+      "ArrowFunctionExpression:exit": exit,
+
+      CallExpression(node) {
+        const callee = node.callee;
+        const isStatePublish =
+          callee.type === "MemberExpression" &&
+          callee.property.type === "Identifier" &&
+          callee.property.name === "publish" &&
+          callee.object.type === "MemberExpression" &&
+          callee.object.property.type === "Identifier" &&
+          callee.object.property.name === "state";
+        if (!isStatePublish) return;
+
+        // The publish is reactive only if the function it sits in was itself handed to a call
+        // — `controls.on(id, () => …)`, `chat.onMessage(async () => …)`, `setTimeout(…)`.
+        const enclosing = functions[functions.length - 1];
+        const reactive =
+          enclosing !== undefined &&
+          (enclosing.type === "ArrowFunctionExpression" ||
+            enclosing.type === "FunctionExpression") &&
+          enclosing.parent.type === "CallExpression" &&
+          enclosing.parent.arguments.includes(enclosing);
+        if (reactive) return;
+
+        context.report({
+          node,
+          message:
+            "goof.state.publish() here runs on every restart and resets the goof. A goof keeps" +
+            " what it knows across a restart; clearing is a control the streamer presses. Publish" +
+            " only from a handler — a control press, a chat message, an event.",
+        });
+      },
+    };
+  },
+};
+
 export interface LintProblem {
   file: string;
   line: number;
@@ -149,14 +230,22 @@ export interface LintProblem {
 export function lintGeneratedFile(path: string, source: string): LintProblem[] {
   const linter = new Linter();
 
+  // `no-reset-on-start` only makes sense for the entry module — it is the only file handed a
+  // `goof`, and the only one whose top level is re-run on every restart.
+  const isEntry = path === BUNDLE_ENTRY;
+
   const messages = linter.verify(source, {
+    plugins: isEntry ? { goof: { rules: { "no-reset-on-start": NO_RESET_ON_START } } } : {},
     languageOptions: {
       parser: tsParser as Linter.Parser,
       ecmaVersion: 2022,
       sourceType: "module",
       parserOptions: { ecmaFeatures: { jsx: path.endsWith(".tsx") } },
     },
-    rules: path === BUNDLE_VIEW ? VIEW_RULES : UNIVERSAL_RULES,
+    rules: {
+      ...(path === BUNDLE_VIEW ? VIEW_RULES : UNIVERSAL_RULES),
+      ...(isEntry ? { "goof/no-reset-on-start": "error" } : {}),
+    },
   });
 
   return (
