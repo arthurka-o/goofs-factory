@@ -155,6 +155,36 @@ describe("the asset library is per-streamer and typed", () => {
     );
   }
 
+  function patch(idOrFile: string, body: unknown, cookie: string | null = COOKIE) {
+    return assetFileRoute.PATCH(
+      new Request(`http://web.test/api/assets/${idOrFile}`, {
+        method: "PATCH",
+        headers: {
+          "content-type": "application/json",
+          ...(cookie ? { cookie } : {}),
+        },
+        body: JSON.stringify(body),
+      }),
+      { params: Promise.resolve({ file: idOrFile }) }
+    );
+  }
+
+  function del(idOrFile: string, cookie: string | null = COOKIE) {
+    return assetFileRoute.DELETE(
+      new Request(`http://web.test/api/assets/${idOrFile}`, {
+        method: "DELETE",
+        headers: cookie ? { cookie } : {},
+      }),
+      { params: Promise.resolve({ file: idOrFile }) }
+    );
+  }
+
+  async function uploadOne(name: string): Promise<{ id: string; url: string }> {
+    const res = await upload(new File(["ID3 x"], name, { type: "audio/mpeg" }));
+    const { asset } = (await res.json()) as { asset: { id: string; url: string } };
+    return asset;
+  }
+
   test("upload needs a session", async () => {
     const res = await upload(new File(["x"], "a.mp3", { type: "audio/mpeg" }), null);
     assert.equal(res.status, 401);
@@ -202,6 +232,58 @@ describe("the asset library is per-streamer and typed", () => {
       assets: unknown[];
     };
     assert.equal(theirs.assets.length, 0);
+  });
+
+  test("a listed asset carries its size", async () => {
+    await upload(new File(["twelve bytes"], "Size.mp3", { type: "audio/mpeg" }));
+    const { assets: rows } = (await (await list("audio")).json()) as {
+      assets: { name: string; bytes: number }[];
+    };
+    const row = rows.find((r) => r.name === "Size");
+    assert.equal(row?.bytes, 12);
+  });
+
+  test("rename needs a session, and a non-empty name", async () => {
+    const asset = await uploadOne("Before.mp3");
+
+    assert.equal((await patch(asset.id, { name: "After" }, null)).status, 401);
+    assert.equal((await patch(asset.id, { name: "   " })).status, 400);
+
+    const ok = await patch(asset.id, { name: "  After   the   rename " });
+    assert.equal(ok.status, 200);
+    const { asset: renamed } = (await ok.json()) as { asset: { name: string } };
+    assert.equal(renamed.name, "After the rename");
+  });
+
+  test("a streamer cannot rename or delete an asset they do not own", async () => {
+    const mine = await uploadOne("Mine.mp3");
+    const other = "gf_session=session-2";
+    assert.equal((await patch(mine.id, { name: "Yours" }, other)).status, 404);
+    assert.equal((await del(mine.id, other)).status, 404);
+
+    // still there, still named as I left it
+    const { assets: rows } = (await (await list("audio")).json()) as {
+      assets: { id: string; name: string }[];
+    };
+    assert.equal(rows.find((r) => r.id === mine.id)?.name, "Mine");
+  });
+
+  test("delete removes the row and 404s the file", async () => {
+    const asset = await uploadOne("Doomed.mp3");
+    const fileSeg = asset.url.split("/").pop()!;
+
+    assert.equal((await del(asset.id)).status, 200);
+    assert.equal((await del(asset.id)).status, 404);
+
+    const { assets: rows } = (await (await list("audio")).json()) as {
+      assets: { id: string }[];
+    };
+    assert.ok(!rows.some((r) => r.id === asset.id));
+
+    const served = await assetFileRoute.GET(new Request("http://web.test/x"), {
+      params: Promise.resolve({ file: fileSeg }),
+    });
+    assert.equal(served.status, 404);
   });
 });
 

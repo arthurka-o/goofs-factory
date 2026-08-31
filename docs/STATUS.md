@@ -7,8 +7,8 @@ Last verified: 2026-08-31 on `master`, which is the working branch — all work 
 
 ## Gate
 
-`pnpm typecheck` — 12 tasks, clean. `pnpm test` — **284 passing, 0 failing** (codegen 103,
-runtime 77, platform-primitives 39, tts 19, llm 20, web 26). `pnpm test:browser` — 3 passing,
+`pnpm typecheck` — 12 tasks, clean. `pnpm test` — **288 passing, 0 failing** (codegen 103,
+runtime 77, platform-primitives 39, tts 19, llm 20, web 30). `pnpm test:browser` — 3 passing,
 separate because it needs Playwright's Chromium on the machine, which `pnpm test`'s "runs on a
 fresh checkout" promise cannot cover.
 
@@ -646,9 +646,13 @@ production. Until then assume all of the above holds; after, assume none of it d
 - **Asset library.** `/api/assets` (+ `assets` table) is the upload path now: per-streamer,
   typed `image`/`audio`, 12MB per file, a 250MB-per-streamer quota, and the control value is a
   `/api/assets/<id><ext>` URL. The `image` and `audio` control kinds both draw from it — the
-  panel shows the streamer's existing files of the matching kind plus an inline upload. There
-  is no library *management* screen yet (rename, delete, browse); the picker on a control is
-  the whole UI. `/api/uploads/*` stays for old stored URLs and the traversal-guard test.
+  panel shows the streamer's existing files of the matching kind plus an inline upload.
+  **Management screen landed** (`apps/web/src/app/_home/AssetLibraryView.tsx`, the dashboard's
+  "Assets" section): browse with an all/images/sounds filter, image thumbnails and audio
+  players, drag-drop / multi-file upload, inline rename (`PATCH /api/assets/<id>`), delete, and
+  a quota meter (`assetUsage`). Rename/delete do **not** propagate to control slots already
+  pointing at the URL — same as before, noted in the schema. `/api/uploads/*` stays for old
+  stored URLs and the traversal-guard test.
 - **Audio control kind + `goofs/soundboard`.** Pressing an `audio` control plays its assigned
   clip through the overlay's audio path (`RuntimeEvent` `audio` variant; the overlay routes it
   through `OverlayAudio.play` on a `sfx:<controlId>` channel, no analyser). No capability — a
@@ -672,13 +676,15 @@ production. Until then assume all of the above holds; after, assume none of it d
   channel per control, newest restarts it, and whether the answer is an `overlap` flag or named
   simultaneous tracks is an open design question that wants research first; a clip that fires on
   a *stream event* (needs an event source); multi-clip / repeating asset controls; video
-  assets; a library-management screen. `tts.speak` and the `audio` kind are still the only two ways the
-  platform makes sound.
+  assets. (The *asset*-management screen has landed — see the Asset library bullet; what stays
+  deferred here is layered audio.) `tts.speak` and the `audio` kind are still the only two ways
+  the platform makes sound.
 - **The logged-in home is a dashboard app shell** (`apps/web/src/app/_home/`): top bar with a
   goof-token pill and an account menu, a nav rail, one section at a time. Real: the goof list
   (with working start/stop and a live overlay thumbnail per card), the raw per-streamer usage
-  counts (`streamerUsage` over `goof_usage_events`), the Twitch identity. **Mocked and labelled
-  in the UI:** the goof-token balance (`mockTokenBalance` — no billing period or rate exists,
+  counts (`streamerUsage` over `goof_usage_events`), the Twitch identity, and the **Assets**
+  section (real media library — browse/upload/rename/delete, see the Asset library bullet).
+  **Mocked and labelled in the UI:** the goof-token balance (`mockTokenBalance` — no billing period or rate exists,
   Business Model open questions), the whole Library section (`lib/library.ts` — `goof_definitions.visibility="library"`
   is unused), and the Settings panel. The sections are client-side view switches, not routes —
   they become real routes under a shared layout once one earns a deep link. The describe box

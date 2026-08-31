@@ -7,6 +7,7 @@ import { env } from "@/lib/env";
 import { devPagesEnabled } from "@/lib/dev";
 import { getSession } from "@/lib/auth";
 import { mockTokenBalance, streamerUsage } from "@/lib/usage";
+import { assetUsage, listAssets } from "@/lib/assets";
 import { fetchCreateContext } from "@/lib/runtime";
 import { SignIn } from "./SignIn";
 import { DashboardShell, type SectionId } from "./_home/DashboardShell";
@@ -14,6 +15,7 @@ import { NewGoofBox } from "./_home/NewGoofBox";
 import { GoofCard } from "./_home/GoofCard";
 import { UsagePanel } from "./_home/UsagePanel";
 import { LibraryPreview } from "./_home/LibraryPreview";
+import { AssetLibraryView } from "./_home/AssetLibraryView";
 import { SettingsView } from "./_home/SettingsView";
 
 /**
@@ -28,7 +30,7 @@ export const dynamic = "force-dynamic";
 const FALLBACK_PLACEHOLDER =
   "Every 10 messages in chat, one is picked at random and read out loud on stream.";
 
-const SECTIONS: SectionId[] = ["make", "goofs", "usage", "library", "settings"];
+const SECTIONS: SectionId[] = ["make", "goofs", "usage", "assets", "library", "settings"];
 
 export default async function Home({
   searchParams,
@@ -105,6 +107,12 @@ export default async function Home({
     make: <NewGoofBox placeholder={placeholder} />,
     goofs: goofsSection,
     usage: <UsagePanel usage={usage} goofCount={goofs.length} />,
+    assets: (
+      <AssetLibraryView
+        assets={listAssets(session.streamerId)}
+        usage={assetUsage(session.streamerId)}
+      />
+    ),
     library: <LibraryPreview />,
     settings: <SettingsView displayName={name} login={streamer.twitchLogin} />,
   };
