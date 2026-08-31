@@ -11,7 +11,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
  * control panel routes back home. That keeps this component identical on both.
  */
 
-export type SectionId = "make" | "goofs" | "usage" | "library" | "settings";
+export type SectionId = "make" | "goofs" | "usage" | "assets" | "library" | "settings";
 
 export interface Account {
   name: string;
@@ -28,6 +28,7 @@ interface NavItem {
 const NAV: NavItem[] = [
   { id: "goofs", label: "Your goofs" },
   { id: "usage", label: "Usage" },
+  { id: "assets", label: "Assets" },
   { id: "library", label: "Library" },
 ];
 

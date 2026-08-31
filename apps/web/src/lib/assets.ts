@@ -6,9 +6,9 @@ import { and, eq, sql } from "drizzle-orm";
 import { assets, type AssetRow } from "@goofs/db";
 import { db } from "./db";
 import { env } from "./env";
-import type { AssetKind, StoredAsset } from "./asset-types";
+import type { AssetKind, AssetUsage, StoredAsset } from "./asset-types";
 
-export type { AssetKind, StoredAsset } from "./asset-types";
+export type { AssetKind, AssetUsage, StoredAsset } from "./asset-types";
 
 /**
  * The streamer's media library. One row per uploaded file, owned by a streamer, tagged with a
@@ -54,12 +54,36 @@ const MAX_BYTES = 12 * 1024 * 1024;
  */
 const MAX_TOTAL_BYTES_PER_STREAMER = 250 * 1024 * 1024;
 
+/** The quota, exported for the library screen's meter. */
+export const ASSET_QUOTA_BYTES = MAX_TOTAL_BYTES_PER_STREAMER;
+
+/** Longest a streamer-facing label is allowed to get, on upload or rename. */
+const MAX_NAME_LENGTH = 60;
+
+/** Trims a raw label to something a picker can show. Empty (only whitespace) stays empty. */
+export function normalizeAssetName(raw: string): string {
+  return raw.replace(/\s+/g, " ").trim().slice(0, MAX_NAME_LENGTH);
+}
+
 function assetUrl(row: Pick<AssetRow, "id" | "ext">): string {
   return `/api/assets/${row.id}${row.ext}`;
 }
 
 export function assetToClient(row: AssetRow): StoredAsset {
-  return { id: row.id, kind: row.kind, name: row.name, url: assetUrl(row) };
+  return { id: row.id, kind: row.kind, name: row.name, url: assetUrl(row), bytes: row.bytes };
+}
+
+/** What the library screen shows in its quota meter. */
+export function assetUsage(streamerId: string): AssetUsage {
+  const row = db
+    .select({
+      bytes: sql<number>`coalesce(sum(${assets.bytes}), 0)`,
+      count: sql<number>`count(*)`,
+    })
+    .from(assets)
+    .where(eq(assets.streamerId, streamerId))
+    .get();
+  return { bytes: row?.bytes ?? 0, quota: ASSET_QUOTA_BYTES, count: row?.count ?? 0 };
 }
 
 export function listAssets(streamerId: string, kind?: AssetKind): StoredAsset[] {
@@ -123,7 +147,27 @@ export async function storeUpload(streamerId: string, file: File): Promise<Uploa
     })
     .run();
 
-  return { ok: true, asset: { id, kind: type.kind, name, url: `/api/assets/${id}${type.ext}` } };
+  return {
+    ok: true,
+    asset: { id, kind: type.kind, name, url: `/api/assets/${id}${type.ext}`, bytes: file.size },
+  };
+}
+
+/**
+ * Renames a row the given streamer owns. Returns the updated asset, or null if they do not own
+ * it. The name is caller-normalized (`normalizeAssetName`); an empty one is rejected before
+ * here. A rename does not reach slots already pointing at the URL — see the schema note.
+ */
+export function renameAsset(streamerId: string, id: string, name: string): StoredAsset | null {
+  const row = db
+    .select()
+    .from(assets)
+    .where(and(eq(assets.id, id), eq(assets.streamerId, streamerId)))
+    .get();
+  if (!row) return null;
+
+  db.update(assets).set({ name }).where(eq(assets.id, id)).run();
+  return assetToClient({ ...row, name });
 }
 
 export interface AssetBytes {

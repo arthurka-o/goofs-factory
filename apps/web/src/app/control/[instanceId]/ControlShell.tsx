@@ -14,6 +14,7 @@ const HREF: Record<SectionId, string> = {
   make: "/?s=make",
   goofs: "/?s=goofs",
   usage: "/?s=usage",
+  assets: "/?s=assets",
   library: "/?s=library",
   settings: "/?s=settings",
 };
