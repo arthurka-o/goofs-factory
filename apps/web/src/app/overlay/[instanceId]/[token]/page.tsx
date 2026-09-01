@@ -23,10 +23,16 @@ import { OverlayClient } from "./OverlayClient";
  */
 export default async function OverlayPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ instanceId: string; token: string }>;
+  /** `?preview=1` — set only by the control panel's own iframe/pop-out, never by an OBS Browser
+   *  Source. It asks `OverlayClient` to say plainly that audio is muted until clicked, instead
+   *  of staying quiet until a goof happens to attempt a line. See `OverlayClient`. */
+  searchParams: Promise<{ preview?: string }>;
 }) {
   const { instanceId, token } = await params;
+  const preview = (await searchParams).preview === "1";
 
   const [instance] = db
     .select()
@@ -62,6 +68,7 @@ export default async function OverlayPage({
         initialVersion={snapshot.state.version}
         initialControls={snapshot.instance.controlValues}
         wsUrl={env.runtimeWsUrl}
+        preview={preview}
       />
     </div>
   );

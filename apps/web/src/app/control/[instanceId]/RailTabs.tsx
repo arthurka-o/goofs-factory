@@ -16,14 +16,14 @@ import { G } from "./guide/Guide";
 /**
  * The side rail, split by *how often you touch it* rather than by which subsystem owns it.
  *
- * Rehearse is used constantly before going live, Setup is configured once, and the developer
- * output is neither — it is diagnostics that happened to be the easiest thing to render. The
- * previous panel stacked all three in one column with the raw state dump and the log open by
- * default, which put a JSON blob in a streamer's face and buried the thing they actually came
- * for.
+ * Rehearse is used constantly before going live; Setup is configured once. Those are the two
+ * tabs. The developer output — raw events, the log, the state dump — is neither, so it is a
+ * disclosure at the foot of the rail rather than a third tab pretending to be their peer. The
+ * previous panel stacked all three in one column with the JSON blob and the log open by
+ * default, which buried the thing a streamer actually came for.
  */
 
-type Tab = "rehearse" | "setup" | "dev";
+type Tab = "rehearse" | "setup";
 
 interface LogLine {
   level: string;
@@ -52,17 +52,12 @@ export function RailTabs(props: {
         <TabButton id="rehearse" tab={tab} setTab={setTab}>
           Rehearse
         </TabButton>
-        {/* The two tabs whose *existence* is the design decision get their pins here, on the
-            tab itself, rather than inside the pane — a pin you can only reach by first opening
-            the thing cannot explain why the thing is separate. */}
+        {/* The tab whose *existence* is the design decision gets its pin here, on the tab
+            itself, rather than inside the pane — a pin you can only reach by first opening the
+            thing cannot explain why the thing is separate. */}
         <G id="setuptab" as="span" className="tab-wrap">
           <TabButton id="setup" tab={tab} setTab={setTab}>
             Setup
-          </TabButton>
-        </G>
-        <G id="devtab" as="span" className="tab-wrap">
-          <TabButton id="dev" tab={tab} setTab={setTab}>
-            Developer
           </TabButton>
         </G>
       </div>
@@ -70,8 +65,14 @@ export function RailTabs(props: {
       <div className="rail-pane">
         {tab === "rehearse" ? <RehearsePane {...props} /> : null}
         {tab === "setup" ? <SetupPane {...props} /> : null}
-        {tab === "dev" ? <DevPane {...props} /> : null}
       </div>
+
+      <details className="rail-dev">
+        <summary className="rail-dev-summary">Developer</summary>
+        <G id="devtab" as="div" className="rail-dev-body">
+          <DevPane {...props} />
+        </G>
+      </details>
     </div>
   );
 }
@@ -114,26 +115,14 @@ function RehearsePane({
 
   return (
     <>
+      {/* The dry/live switch itself lives in the header now — it is too consequential to be a
+          tab deep. What stays here is the note on what the current mode means. */}
       <G id="chatmode" as="section" className="rail-sec">
         <h3>Chat source</h3>
-        <div className="seg">
-          <button
-            className={chatMode === "dry" ? "seg-on" : ""}
-            onClick={() => onPlatform({ type: "setChatMode", mode: "dry" })}
-          >
-            Rehearsal
-          </button>
-          <button
-            className={chatMode === "live" ? "seg-on" : ""}
-            onClick={() => onPlatform({ type: "setChatMode", mode: "live" })}
-          >
-            Live chat
-          </button>
-        </div>
         <p className="muted">
           {chatMode === "dry"
-            ? "Same runtime, fake chat. The goof cannot tell the difference."
-            : "Live Twitch has never been exercised against a real app. Treat it as unproven."}
+            ? "Rehearsal: same runtime, fabricated chat. The goof cannot tell the difference."
+            : "Live chat: reading your real Twitch channel. This path has never been exercised against a real app — treat it as unproven."}
         </p>
       </G>
 

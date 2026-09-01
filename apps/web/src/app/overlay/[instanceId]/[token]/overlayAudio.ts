@@ -16,11 +16,25 @@ import { readNumericToken } from "@goofs/overlay-primitives";
  */
 export class OverlayAudio implements AudioBridge {
   private context: AudioContext | null = null;
+  /** Every channel routes through this on its way to the speakers; the preview mute toggle
+   *  works by taking it to zero rather than by suspending the context. */
+  private masterGain: GainNode | null = null;
+  private muted = false;
   private listeners = new Map<string, Set<(frame: SpeechFrame) => void>>();
   private channels = new Map<string, Channel>();
   private smoothing = 0.7;
 
-  constructor(private readonly themeRoot: () => Element | null) {}
+  constructor(
+    private readonly themeRoot: () => Element | null,
+    /**
+     * Preview only. Come up muted — but muted here means the master gain is zero and the
+     * context keeps running, so lines play out silently *in real time*. Suspending instead
+     * froze them, and unmuting then replayed whatever was frozen from seconds ago; with a gain
+     * mute a finished line is simply gone, and a line still going is heard from its live
+     * position, in sync with the avatar.
+     */
+    private readonly startMuted = false
+  ) {}
 
   subscribe(speaker: string, listener: (frame: SpeechFrame) => void): () => void {
     let set = this.listeners.get(speaker);
@@ -41,8 +55,56 @@ export class OverlayAudio implements AudioBridge {
     if (this.context?.state === "suspended") await this.context.resume();
   }
 
+  /**
+   * Unmute the preview: master gain to unity, and resume the context if the browser had it
+   * parked. Returns whether audio is actually audible afterwards — a browser can still refuse
+   * to start a context without a gesture in this frame.
+   *
+   * The gain is set *before* the await, deliberately: a `resume()` with no gesture behind it
+   * can stay pending forever, and anything after the await would then never run.
+   */
+  async unlock(): Promise<boolean> {
+    this.muted = false;
+    this.ensureContext();
+    this.rampMaster(1);
+    if (this.context?.state === "suspended") await this.context.resume().catch(() => {});
+    return this.audible;
+  }
+
+  /**
+   * Mute the preview — and arm it muted on load. Only the master gain drops; the context is
+   * left running (best effort, never awaited) so a line playing while muted keeps advancing
+   * in real time rather than freezing and replaying on unmute.
+   *
+   * Not awaited on purpose. `resume()` without a gesture can hang indefinitely, and an earlier
+   * version that awaited it here left the trailing `rampMaster(0)` to fire much later — right
+   * on top of a subsequent unmute's `rampMaster(1)`, which is why unmuting used to take three
+   * clicks.
+   */
+  async mute(): Promise<void> {
+    this.muted = true;
+    const context = this.ensureContext();
+    if (context.state === "suspended") void context.resume().catch(() => {});
+    this.rampMaster(0);
+  }
+
+  /** Short ramp rather than a step, so a mute or unmute mid-line doesn't click. */
+  private rampMaster(value: number): void {
+    const gain = this.masterGain?.gain;
+    if (!gain || !this.context) return;
+    const now = this.context.currentTime;
+    gain.cancelScheduledValues(now);
+    gain.setValueAtTime(gain.value, now);
+    gain.linearRampToValueAtTime(value, now + 0.02);
+  }
+
   isBlocked(): boolean {
     return this.context?.state === "suspended";
+  }
+
+  /** Whether a line would actually be heard right now. Drives the preview's mute chip. */
+  get audible(): boolean {
+    return !this.muted && this.context?.state === "running";
   }
 
   /**
@@ -93,7 +155,8 @@ export class OverlayAudio implements AudioBridge {
     gainNode.gain.value = opts?.gain ?? 1;
     source.connect(analyser);
     analyser.connect(gainNode);
-    gainNode.connect(context.destination);
+    // Through the master gain, not straight to the speakers — that node is the preview's mute.
+    gainNode.connect(this.masterGain ?? context.destination);
 
     const channel = new Channel(
       element,
@@ -138,11 +201,17 @@ export class OverlayAudio implements AudioBridge {
     this.listeners.clear();
     void this.context?.close();
     this.context = null;
+    this.masterGain = null;
   }
 
   private ensureContext(): AudioContext {
     if (!this.context) {
       this.context = new AudioContext();
+      this.muted = this.startMuted;
+      const master = this.context.createGain();
+      master.gain.value = this.muted ? 0 : 1;
+      master.connect(this.context.destination);
+      this.masterGain = master;
       const root = this.themeRoot();
       // Smoothing is a motion token, so how speech looks is themeable rather than baked in.
       if (root) this.smoothing = readNumericToken(root, "motion-speak-smoothing", 0.7);
