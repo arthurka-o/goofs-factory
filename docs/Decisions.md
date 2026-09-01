@@ -67,6 +67,7 @@ touching component code.
 | Why does revising a library goof fork it? | `apps/runtime/src/goof/library.ts` (`canReviseInPlace`) |
 | Where does the *editable* scenario list live? | `packages/db/src/schema.ts` (`goof_definitions.scenarios`) vs `goof_definition_versions.spec` |
 | Why does a version switch sometimes reset goof state? | `apps/runtime/src/goof/manager.ts` (`repin`) |
+| Why does deleting a custom goof warn harder than a library one? | `apps/runtime/src/goof/library.ts` (`deleteImpact`, `deleteInstance`) |
 | Why is there a third goof in the browser harness? | [`test/browser/README.md`](../test/browser/README.md) |
 | Why bingo, specifically? | [`goofs/README.md`](../goofs/README.md) |
 | Why `Bundler` resolution, why no build step? | [`CLAUDE.md`](../CLAUDE.md) |

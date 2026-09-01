@@ -7,8 +7,8 @@ Last verified: 2026-08-31 on `master`, which is the working branch — all work 
 
 ## Gate
 
-`pnpm typecheck` — 12 tasks, clean. `pnpm test` — **331 passing, 0 failing** (codegen 122,
-runtime 94, platform-primitives 39, tts 19, llm 20, web 37). `pnpm test:browser` — 3 passing,
+`pnpm typecheck` — 12 tasks, clean. `pnpm test` — **335 passing, 0 failing** (codegen 122,
+runtime 97, platform-primitives 39, tts 19, llm 20, web 38). `pnpm test:browser` — 3 passing,
 separate because it needs Playwright's Chromium on the machine, which `pnpm test`'s "runs on a
 fresh checkout" promise cannot cover.
 
@@ -861,6 +861,14 @@ Still open, unchanged: `docker compose build` has never run. The Twitch write pa
 - **The living scenarios exist** — `goof_definitions.scenarios`, rewritten on every store,
   read back by `definitionScenarios` with a fallback to the latest version's frozen
   `spec.scenarios`. This is what a revision starts from.
+- **Deleting an installed goof** — `DELETE /api/instances/:id` after a `GET
+  .../delete-impact` the confirm dialog reads its wording from. `GoofManager.forget` stops
+  and evicts the runtime; `deleteInstance` drops the row (state cascades) and, for a
+  **private** definition with no instance left, the definition and every version too
+  (`generation_runs.definition_id` is nulled, so spend history survives). A **library**
+  definition stays and re-installs in one click. The `DeleteImpact` (`kind`, `versionCount`,
+  `forkedFromLibrary`, `revised`) drives a plain confirm for a library goof and a
+  type-the-name confirm for a custom one.
 
 **Not done:** no real-vendor run; feedback is appended verbatim rather than drafted into a
 scenario (a review screen for the amended set is the refinement); a revision that conflicts

@@ -177,6 +177,20 @@ export class GoofManager {
   }
 
   /**
+   * Tears an instance's runtime out of memory ahead of its row being deleted: stop it (which
+   * flushes state, persists `running = false`, and tells the overlay to disconnect), then
+   * evict it so nothing writes a `goof_state_snapshots` row back after the cascade. A no-op
+   * for an instance that was never loaded.
+   */
+  async forget(instanceId: string): Promise<void> {
+    const runtime = this.runtimes.get(instanceId);
+    if (runtime) {
+      await runtime.stop();
+      this.runtimes.delete(instanceId);
+    }
+  }
+
+  /**
    * Repins an instance to a different version — a step-13 promote or rollback, a library
    * "update available", or the second half of a fork (repin to `<new private def>@1`).
    *

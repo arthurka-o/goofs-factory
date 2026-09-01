@@ -2724,6 +2724,36 @@ a.rl-run:hover {
   font: 11px/1 var(--mono);
   color: var(--faint);
 }
+.goofcard-del {
+  color: var(--danger);
+}
+.goofcard-delbox {
+  flex-basis: 100%;
+  margin-top: 0.5rem;
+  padding: 0.7rem 0.8rem;
+  border: 1px solid color-mix(in srgb, var(--danger) 35%, var(--border));
+  background: color-mix(in srgb, var(--danger) 7%, transparent);
+  border-radius: var(--r-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.goofcard-delbox .goofcard-actions .btn-quiet,
+.goofcard-delbox .goofcard-actions .danger {
+  font-size: 12px;
+  padding: 0.3rem 0.6rem;
+}
+.goofcard-delbox p {
+  margin: 0;
+}
+.goofcard-delbox .field {
+  gap: 0.3rem;
+}
+.goofcard-delbox .field input {
+  font-size: 13px;
+}
 
 /* --- plan & usage (partly mock) --- */
 .tag-mock {
