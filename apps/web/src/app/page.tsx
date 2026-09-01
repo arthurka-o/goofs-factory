@@ -11,7 +11,7 @@ import { fetchCreateContext } from "@/lib/runtime";
 import { SignIn } from "./SignIn";
 import { DashboardShell, type SectionId } from "./_home/DashboardShell";
 import { NewGoofBox } from "./_home/NewGoofBox";
-import { GoofCard } from "./_home/GoofCard";
+import { YourGoofs } from "./_home/YourGoofs";
 import { UsagePanel } from "./_home/UsagePanel";
 import { LibraryView } from "./_home/LibraryView";
 import { AssetLibraryView } from "./_home/AssetLibraryView";
@@ -69,39 +69,9 @@ export default async function Home({
   const context = await fetchCreateContext().catch(() => null);
   const placeholder = context?.placeholder ?? FALLBACK_PLACEHOLDER;
 
-  const goofsSection = (
-    <section className="dash-goofs">
-      <div className="section-head">
-        <h2>Your goofs</h2>
-      </div>
-
-      {goofs.length === 0 ? (
-        <p className="muted dash-empty">
-          Nothing installed yet. Make one from the builder, or add a ready-made goof from the
-          library.
-        </p>
-      ) : (
-        <div className="goofcard-grid">
-          {goofs.map((goof) => (
-            <GoofCard
-              key={goof.id}
-              id={goof.id}
-              name={goof.name}
-              description={goof.description}
-              running={goof.running}
-              version={goof.version}
-              overlayUrl={`${env.siteUrl}/overlay/${goof.id}/${goof.overlayToken}`}
-              panelHref={`/control/${goof.id}`}
-            />
-          ))}
-        </div>
-      )}
-    </section>
-  );
-
   const sections: Record<SectionId, ReactNode> = {
     make: <NewGoofBox placeholder={placeholder} />,
-    goofs: goofsSection,
+    goofs: <YourGoofs goofs={goofs} siteUrl={env.siteUrl} />,
     usage: <UsagePanel usage={usage} goofCount={goofs.length} />,
     assets: (
       <AssetLibraryView

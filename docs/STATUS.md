@@ -868,8 +868,10 @@ Still open, unchanged: `docker compose build` has never run. The Twitch write pa
   (`generation_runs.definition_id` is nulled, so spend history survives). A **library**
   definition stays and re-installs in one click. The `DeleteImpact` (`kind`, `versionCount`,
   `forkedFromLibrary`, `revised`) drives a plain confirm for a library goof and a
-  type-the-name confirm for a custom one. It lives behind the goof card's corner "⋮" menu
-  (`GoofMenu`), not in the everyday Start / Open / Copy row.
+  type-the-name confirm for a custom one. One "Customize" button in the "Your goofs" header
+  (`YourGoofs`) puts the grid into a customize state — that is where a delete badge appears on
+  each card, and where future manage-not-operate actions go. Not in the everyday Start / Open
+  / Copy row.
 
 **Not done:** no real-vendor run; feedback is appended verbatim rather than drafted into a
 scenario (a review screen for the amended set is the refinement); a revision that conflicts
