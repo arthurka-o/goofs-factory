@@ -9,7 +9,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ ok: false, error: "Sign in first." }, { status: 401 });
   }
   try {
-    return NextResponse.json({ ok: true, goofs: await fetchLibrary() });
+    return NextResponse.json({ ok: true, goofs: await fetchLibrary(session.streamerId) });
   } catch (err) {
     const status = err instanceof RuntimeApiError ? err.status : 500;
     return NextResponse.json(

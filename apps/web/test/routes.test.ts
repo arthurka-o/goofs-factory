@@ -485,7 +485,10 @@ describe("library, versions, and step-13 routes", () => {
       new Request("http://web.test/api/library", { headers: { cookie: COOKIE } }) as never
     );
     assert.equal(res.status, 200);
-    assert.ok(calls.some((u) => u.endsWith("/library")));
+    assert.ok(
+      calls.some((u) => u.includes("/library?") && u.includes("streamerId=streamer-1")),
+      "the library list is scoped to the signed-in streamer"
+    );
   });
 
   test("install proxies with the signed-in streamer, not a client value", async () => {

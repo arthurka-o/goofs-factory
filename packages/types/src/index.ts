@@ -57,6 +57,11 @@ export interface LibraryGoofSummary {
   capabilities: GoofCapability[];
   /** The latest version's changelog, when it has one. */
   changelog?: string[] | null;
+  /**
+   * The streamer's existing instance of this definition, if they already added it. One
+   * installation per library definition: the card opens this instead of adding another.
+   */
+  installedInstanceId?: string | null;
 }
 
 /**

@@ -36,10 +36,11 @@ describe("the library", () => {
   });
 
   test("installFromLibrary creates a fresh instance at the latest version", () => {
-    const { instanceId, version } = installFromLibrary(platform.db, {
+    const { instanceId, version, alreadyInstalled } = installFromLibrary(platform.db, {
       definitionId: "def-bingo",
       streamerId: "someone-else",
     });
+    assert.equal(alreadyInstalled, false);
     const [instance] = platform.db
       .select()
       .from(goofInstances)
@@ -50,6 +51,40 @@ describe("the library", () => {
     assert.equal(instance.streamerId, "someone-else");
     assert.equal(instance.running, false);
     assert.ok(instance.overlayToken);
+  });
+
+  test("installFromLibrary is one-per-definition: a second add returns the same instance", () => {
+    const first = installFromLibrary(platform.db, {
+      definitionId: "def-spotlight",
+      streamerId: "repeat-adder",
+    });
+    assert.equal(first.alreadyInstalled, false);
+    const second = installFromLibrary(platform.db, {
+      definitionId: "def-spotlight",
+      streamerId: "repeat-adder",
+    });
+    assert.equal(second.alreadyInstalled, true);
+    assert.equal(second.instanceId, first.instanceId);
+    const rows = platform.db
+      .select()
+      .from(goofInstances)
+      .where(eq(goofInstances.streamerId, "repeat-adder"))
+      .all();
+    assert.equal(rows.length, 1);
+  });
+
+  test("listLibrary reports the streamer's existing instance as installedInstanceId", () => {
+    const { instanceId } = installFromLibrary(platform.db, {
+      definitionId: "def-soundboard",
+      streamerId: "installer",
+    });
+    const mine = listLibrary(platform.db, "installer");
+    const soundboard = mine.find((g) => g.definitionId === "def-soundboard");
+    assert.equal(soundboard?.installedInstanceId, instanceId);
+    const bingo = mine.find((g) => g.definitionId === "def-bingo");
+    assert.equal(bingo?.installedInstanceId, null);
+    // No streamer given: no installation info.
+    assert.equal(listLibrary(platform.db)[0].installedInstanceId, null);
   });
 
   test("forkDefinition makes a private byte copy with forkedFrom set", async () => {

@@ -153,8 +153,9 @@ export function createHttpServer(deps: HttpServerDeps) {
   // before proxying, and the install/fork routes are handed the signed-in `streamerId`. This
   // internal API only checks that the ids resolve.
 
-  app.get("/library", (_req, res) => {
-    res.json({ ok: true, goofs: listLibrary(deps.db) });
+  app.get("/library", (req, res) => {
+    const streamerId = String((req.query as { streamerId?: unknown }).streamerId ?? "").trim();
+    res.json({ ok: true, goofs: listLibrary(deps.db, streamerId || undefined) });
   });
 
   app.post("/library/:definitionId/install", (req, res) => {

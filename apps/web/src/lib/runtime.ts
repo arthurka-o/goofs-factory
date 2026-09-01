@@ -109,15 +109,17 @@ export async function fetchGenerationJob(jobId: string): Promise<GenerationJob> 
 
 // --- Library, versions, forking, step 13 --------------------------------------------------
 
-export async function fetchLibrary(): Promise<LibraryGoofSummary[]> {
-  const { goofs } = await call<{ goofs: LibraryGoofSummary[] }>("/library");
+export async function fetchLibrary(streamerId: string): Promise<LibraryGoofSummary[]> {
+  const { goofs } = await call<{ goofs: LibraryGoofSummary[] }>(
+    `/library?streamerId=${encodeURIComponent(streamerId)}`
+  );
   return goofs;
 }
 
 export async function installLibraryGoof(
   definitionId: string,
   streamerId: string
-): Promise<{ instanceId: string; version: number }> {
+): Promise<{ instanceId: string; version: number; alreadyInstalled: boolean }> {
   return call(`/library/${encodeURIComponent(definitionId)}/install`, {
     method: "POST",
     body: JSON.stringify({ streamerId }),

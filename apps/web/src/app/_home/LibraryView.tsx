@@ -11,6 +11,9 @@ import type { LibraryGoofSummary } from "@goofs/types";
  * Adding creates a fresh instance pinned to the latest version and lands the streamer on its
  * control panel. Changing a library goof is a *fork* — offered from the control panel, not
  * here — because a shared definition cannot take an in-place new version.
+ *
+ * One installation per definition: once a goof is in the streamer's list the card reads
+ * "Open" and jumps to the existing instance instead of adding another.
  */
 export function LibraryView() {
   const router = useRouter();
@@ -42,7 +45,7 @@ export function LibraryView() {
       });
       const body = (await res.json()) as { ok: boolean; instanceId?: string; error?: string };
       if (!body.ok || !body.instanceId) throw new Error(body.error ?? "Could not add that goof.");
-      router.push(`/control/${body.instanceId}`);
+      router.push(`/control/${encodeURIComponent(body.instanceId)}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
       setAdding(null);
@@ -80,14 +83,26 @@ export function LibraryView() {
                     ))
                   )}
                 </span>
-                <button
-                  type="button"
-                  className="btn-quiet"
-                  disabled={adding !== null}
-                  onClick={() => add(goof.definitionId)}
-                >
-                  {adding === goof.definitionId ? "Adding…" : "Add to my goofs"}
-                </button>
+                {goof.installedInstanceId ? (
+                  <button
+                    type="button"
+                    className="btn-quiet"
+                    onClick={() =>
+                      router.push(`/control/${encodeURIComponent(goof.installedInstanceId!)}`)
+                    }
+                  >
+                    Open
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn-quiet"
+                    disabled={adding !== null}
+                    onClick={() => add(goof.definitionId)}
+                  >
+                    {adding === goof.definitionId ? "Adding…" : "Add to my goofs"}
+                  </button>
+                )}
               </div>
             </li>
           ))}

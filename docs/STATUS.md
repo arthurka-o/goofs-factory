@@ -7,8 +7,8 @@ Last verified: 2026-08-31 on `master`, which is the working branch — all work 
 
 ## Gate
 
-`pnpm typecheck` — 12 tasks, clean. `pnpm test` — **329 passing, 0 failing** (codegen 122,
-runtime 92, platform-primitives 39, tts 19, llm 20, web 37). `pnpm test:browser` — 3 passing,
+`pnpm typecheck` — 12 tasks, clean. `pnpm test` — **331 passing, 0 failing** (codegen 122,
+runtime 94, platform-primitives 39, tts 19, llm 20, web 37). `pnpm test:browser` — 3 passing,
 separate because it needs Playwright's Chromium on the machine, which `pnpm test`'s "runs on a
 fresh checkout" promise cannot cover.
 
@@ -851,7 +851,10 @@ Still open, unchanged: `docker compose build` has never run. The Twitch write pa
   instance repinned to it), then revises the private copy.
 - **The library is real** — `GET /api/library` lists `visibility: "library"` definitions (the
   three contract goofs today), "Add to my goofs" is `installFromLibrary` (a fresh instance at
-  the latest version), and the `_home` "Library" section renders it. Moving a generated goof
+  the latest version), and the `_home` "Library" section renders it. Installation is
+  **one-per-definition**: `listLibrary` reports the streamer's existing instance as
+  `installedInstanceId`, the card then reads "Open", and `installFromLibrary` is idempotent
+  (a second add returns the existing instance, `alreadyInstalled: true`). Moving a generated goof
   into the permanent library is still a manual step (edit `goofs/`, add to `CONTRACT_GOOFS`);
   the library query is a plain `visibility` filter so a future "promote to library" flip is one
   line.

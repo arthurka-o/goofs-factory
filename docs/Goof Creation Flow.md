@@ -387,7 +387,10 @@ beyond the name.
 
 **Built.** A **library** definition (`visibility: "library"`) is authored by us and
 instantiable by anyone; the `_home` "Library" section lists them (`GET /api/library`), "Add to
-my goofs" is `installFromLibrary` — a fresh instance pinned to the latest version. Today the
+my goofs" is `installFromLibrary` — a fresh instance pinned to the latest version.
+Installation is one-per-definition: the list carries `installedInstanceId`, so a goof already
+in the streamer's list shows "Open" instead, and a repeat `installFromLibrary` returns the
+existing instance rather than a duplicate. Today the
 library is the three contract goofs; the [catalog](Goof%20Catalog.md) fills it later, and
 moving a generated goof into it is still a manual edit to `goofs/` + `CONTRACT_GOOFS` (the
 library query is a plain `visibility` filter, so a "promote to library" flip is one line).
