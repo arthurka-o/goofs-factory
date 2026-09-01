@@ -85,6 +85,13 @@
       "when": 1788178604110,
       "tag": "0011_generation_run_redaction",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "6",
+      "when": 1788219988822,
+      "tag": "0012_version_lineage_and_changelog",
+      "breakpoints": true
     }
   ]
 }

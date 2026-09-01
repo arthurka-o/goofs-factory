@@ -35,6 +35,11 @@ export interface GenerationLogRun {
   streamerId: string;
   description: string;
   origin: GenerationOrigin;
+  /**
+   * Step 13: the definition and version this run is a revision of. Lands on
+   * `generation_runs.basis`, which was reserved for exactly this. Unset for a fresh build.
+   */
+  basis?: { definitionId: string; fromVersion: number };
 }
 
 export interface GenerationLogEvent {
@@ -91,6 +96,7 @@ export class DbGenerationLog implements GenerationLog {
         streamerId: run.streamerId,
         description: run.description,
         origin: run.origin,
+        basis: run.basis ?? null,
       })
       .run();
   }

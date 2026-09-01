@@ -3,7 +3,12 @@ import { addUsage, type LlmProvider, type LlmUsage, type ReasoningEffort } from 
 import { BUNDLE_TEST } from "@goofs/goof-sdk";
 import type { Scenario } from "@goofs/types";
 import { stripFence } from "./generate";
-import { buildSystemPrompt, buildTestsPrompt, type WorkedExample } from "./prompt";
+import {
+  buildReviseTestsPrompt,
+  buildSystemPrompt,
+  buildTestsPrompt,
+  type WorkedExample,
+} from "./prompt";
 import { withOneRetryMetered, type RetryOptions } from "./retry";
 
 /**
@@ -174,14 +179,19 @@ async function ask(
   options: WriteTestsOptions,
   correction: string
 ): Promise<{ tests: string; usage: LlmUsage }> {
+  return askWith(options, buildTestsPrompt(options.description, options.scenarios ?? []), correction);
+}
+
+async function askWith(
+  options: { provider: LlmProvider; example: WorkedExample; reasoning?: ReasoningEffort; onRetry?: RetryOptions["onRetry"] },
+  userPrompt: string,
+  correction: string
+): Promise<{ tests: string; usage: LlmUsage }> {
   return withOneRetryMetered(
     async (retryCorrection) => {
       const result = await options.provider.generateObject({
         system: buildSystemPrompt(options.example),
-        prompt:
-          buildTestsPrompt(options.description, options.scenarios ?? []) +
-          correction +
-          retryCorrection,
+        prompt: userPrompt + correction + retryCorrection,
         schema: testsSchema,
         maxOutputTokens: MAX_TESTS_OUTPUT_TOKENS,
         reasoning: options.reasoning ?? TESTS_REASONING,
@@ -190,6 +200,56 @@ async function ask(
     },
     { onRetry: options.onRetry }
   );
+}
+
+export interface ReviseTestsOptions {
+  provider: LlmProvider;
+  example: WorkedExample;
+  description: string;
+  /** The sentences the streamer had approved, with their change merged in. */
+  scenarios: Scenario[];
+  /** Those sentences before the change — the anchor for cases that must not shift. */
+  previousScenarios: Scenario[];
+  /** The `logic.test.ts` the running version passes today. */
+  previousTests: string;
+  reasoning?: ReasoningEffort;
+  onRetry?: RetryOptions["onRetry"];
+}
+
+/**
+ * The tests call for **step 13** — rewriting `logic.test.ts` after the streamer's feedback.
+ *
+ * A revision genuinely changes the acceptance criteria, so unlike a repair round this call
+ * *does* rewrite the file. What it must not do is silently drop a case for a sentence the
+ * streamer did not touch — those are approved behaviour and the whole reason step 13 keeps
+ * scenarios at all. `buildReviseTestsPrompt` shows the current file as the anchor and asks for
+ * changes only where the diff marks them; the same `missingScenarioCases` check and one naming
+ * correction as `writeTests`, over the full amended list.
+ */
+export async function reviseTests(options: ReviseTestsOptions): Promise<WrittenTests> {
+  const basePrompt = buildReviseTestsPrompt(
+    options.description,
+    options.previousScenarios,
+    options.scenarios,
+    options.previousTests
+  );
+
+  const first = await askWith(options, basePrompt, "");
+  if (first.tests.trim().length === 0) {
+    throw new NoTestsWrittenError(
+      "Nothing came back for the revised checks, so there is nothing to build the change" +
+        " against yet. Try again, or say the change a different way."
+    );
+  }
+
+  const missing = missingScenarioCases(first.tests, options.scenarios);
+  if (missing.length === 0) return { ...first, missing };
+
+  const second = await askWith(options, basePrompt, correctionFor(missing));
+  const usage = addUsage(second.usage, [first.usage]);
+  return second.tests.trim().length === 0
+    ? { tests: first.tests, missing, usage }
+    : { tests: second.tests, missing: missingScenarioCases(second.tests, options.scenarios), usage };
 }
 
 /**

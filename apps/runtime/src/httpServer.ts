@@ -1,7 +1,8 @@
 import express, { type NextFunction, type Request, type Response } from "express";
 import { existsSync } from "node:fs";
 import { basename, join } from "node:path";
-import { goofInstances, type Db } from "@goofs/db";
+import { eq } from "drizzle-orm";
+import { goofDefinitions, goofInstances, type Db } from "@goofs/db";
 import { resolveLlmProvider } from "@goofs/llm";
 import type { ControlDispatch, PlatformAction, SubmittedScenario } from "@goofs/types";
 import { env } from "./env";
@@ -11,6 +12,13 @@ import {
   toJobView,
   type GenerationJobs,
 } from "./goof/generation";
+import {
+  canReviseInPlace,
+  forkDefinition,
+  installFromLibrary,
+  listLibrary,
+  listVersions,
+} from "./goof/library";
 import type { GoofManager } from "./goof/manager";
 import type { ChatSourceRouter } from "./chatSource/router";
 import type { SimulatedChatSource } from "./chatSource/simulated";
@@ -137,6 +145,139 @@ export function createHttpServer(deps: HttpServerDeps) {
       return;
     }
     res.json({ ok: true, job: toJobView(job) });
+  });
+
+  // --- Library, versions, forking, and step 13 ----------------------------------------------
+  //
+  // Ownership is the web layer's job: `/api/instances/*` there runs `instanceGuardFromRequest`
+  // before proxying, and the install/fork routes are handed the signed-in `streamerId`. This
+  // internal API only checks that the ids resolve.
+
+  app.get("/library", (_req, res) => {
+    res.json({ ok: true, goofs: listLibrary(deps.db) });
+  });
+
+  app.post("/library/:definitionId/install", (req, res) => {
+    const streamerId = String((req.body as { streamerId?: unknown }).streamerId ?? "").trim();
+    if (!streamerId) {
+      res.status(400).json({ ok: false, error: "streamerId is required" });
+      return;
+    }
+    try {
+      res.json({ ok: true, ...installFromLibrary(deps.db, { definitionId: req.params.definitionId, streamerId }) });
+    } catch (err) {
+      res.status(404).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  /** A goof's version history, from the instance viewing it (so `pinned` and state-compat resolve). */
+  app.get("/instances/:id/versions", (req, res) => {
+    const instance = instanceRow(deps.db, req.params.id);
+    if (!instance) {
+      res.status(404).json({ ok: false, error: "No such goof" });
+      return;
+    }
+    const [definition] = deps.db
+      .select()
+      .from(goofDefinitions)
+      .where(eq(goofDefinitions.id, instance.goofDefinitionId))
+      .limit(1)
+      .all();
+    res.json({
+      ok: true,
+      definitionId: instance.goofDefinitionId,
+      pinnedVersion: instance.pinnedVersion,
+      visibility: definition?.visibility ?? "private",
+      forkedFrom: definition?.forkedFrom ?? null,
+      canRevise: definition ? canReviseInPlace(definition, instance.streamerId) : false,
+      versions: listVersions(deps.db, instance.goofDefinitionId, instance.pinnedVersion),
+    });
+  });
+
+  /** Step 13: revise the goof this instance runs. The new version is stored; the instance is not repinned. */
+  app.post("/instances/:id/revise", (req, res) => {
+    const instance = instanceRow(deps.db, req.params.id);
+    if (!instance) {
+      res.status(404).json({ ok: false, error: "No such goof" });
+      return;
+    }
+    const feedback = String((req.body as { feedback?: unknown }).feedback ?? "").trim();
+    if (!feedback) {
+      res.status(400).json({ ok: false, error: "Say what you want changed." });
+      return;
+    }
+    try {
+      const job = deps.generation.startRevision({
+        streamerId: instance.streamerId,
+        definitionId: instance.goofDefinitionId,
+        fromVersion: instance.pinnedVersion,
+        feedback,
+      });
+      res.json({ ok: true, job: toJobView(job) });
+    } catch (err) {
+      if (err instanceof GenerationUnavailableError) {
+        res.status(409).json({ ok: false, error: err.message });
+        return;
+      }
+      throw err;
+    }
+  });
+
+  /** Promote / rollback: repin this instance to another version of its definition. */
+  app.post("/instances/:id/version", async (req, res) => {
+    const instance = instanceRow(deps.db, req.params.id);
+    if (!instance) {
+      res.status(404).json({ ok: false, error: "No such goof" });
+      return;
+    }
+    const body = req.body as { version?: unknown; definitionId?: unknown; resetState?: unknown };
+    const version = Number(body.version);
+    if (!Number.isInteger(version) || version < 1) {
+      res.status(400).json({ ok: false, error: "A version number is required" });
+      return;
+    }
+    const definitionId =
+      typeof body.definitionId === "string" ? body.definitionId : instance.goofDefinitionId;
+    // The server decides whether state resets unless the client is explicit: an incompatible
+    // `state.ts` cannot keep the old blob, and the panel already warned the streamer.
+    const resetState =
+      typeof body.resetState === "boolean"
+        ? body.resetState
+        : !deps.manager.stateCompatible(instance.id, definitionId, version);
+    try {
+      await deps.manager.repin(instance.id, { definitionId, version, resetState });
+      res.json({ ok: true, snapshot: await deps.manager.snapshot(instance.id) });
+    } catch (err) {
+      res.status(400).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  /** "Customize": fork the library goof this instance runs into a private definition, and repin to it. */
+  app.post("/instances/:id/fork", async (req, res) => {
+    const instance = instanceRow(deps.db, req.params.id);
+    if (!instance) {
+      res.status(404).json({ ok: false, error: "No such goof" });
+      return;
+    }
+    try {
+      const fork = await forkDefinition(
+        { db: deps.db, streamerId: instance.streamerId, cacheRoot: env.goofCacheDir },
+        {
+          definitionId: instance.goofDefinitionId,
+          fromVersion: instance.pinnedVersion,
+          streamerId: instance.streamerId,
+        }
+      );
+      // v1 is a byte copy — `state.ts` is identical — so the repin keeps state and pool.
+      await deps.manager.repin(instance.id, {
+        definitionId: fork.definitionId,
+        version: fork.version,
+        resetState: false,
+      });
+      res.json({ ok: true, ...fork });
+    } catch (err) {
+      res.status(400).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+    }
   });
 
   app.get("/instances/:id/snapshot", async (req, res) => {
@@ -267,6 +408,11 @@ function toSubmittedScenarios(raw: unknown): SubmittedScenario[] {
     if (sentence.length === 0) return [];
     return [{ text: sentence, outward: outward === true, edited: edited === true }];
   });
+}
+
+function instanceRow(db: Db, id: string) {
+  const [row] = db.select().from(goofInstances).where(eq(goofInstances.id, id)).limit(1).all();
+  return row;
 }
 
 function requireInternalToken(req: Request, res: Response, next: NextFunction): void {
