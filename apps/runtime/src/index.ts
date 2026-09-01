@@ -3,7 +3,6 @@ import { createFixtureProvider, resolveLlmProvider } from "@goofs/llm";
 import { resolveTtsRegistry } from "@goofs/tts";
 import { env } from "./env";
 import { db } from "./db";
-import { ChatSourceRouter } from "./chatSource/router";
 import { SimulatedChatSource } from "./chatSource/simulated";
 import { TWITCH_SOURCE, TwitchChatSource } from "./chatSource/twitch";
 import { GoofManager } from "./goof/manager";
@@ -36,13 +35,13 @@ async function main(): Promise<void> {
   // one only — nothing calls `poolCommands()` until a goof is running, long after both exist.
   let manager: GoofManager | undefined;
 
-  // Dry-mode is the default, and it is not a separate environment: it is the same live goof
-  // runtime with the chat data source swapped. A goof cannot tell the difference, which is
-  // the whole point — nothing generated ever branches on it.
-  // The simulator wears the identity of the source it replaces, so a goof reading
-  // `msg.source` in rehearsal sees exactly what it will see live. Announcing itself as a
-  // simulator would hand generated code a way to detect that it is being rehearsed, which is
-  // the one thing dry-mode may not do.
+  // Both chat sources run for the whole process; each goof instance's router picks which it
+  // is wired to, by its persisted `chatMode` (see `GoofManager`). Rehearsal is not a separate
+  // environment — it is the same live goof runtime reading fabricated chat instead of the
+  // channel, and a goof cannot tell the difference because nothing generated ever branches on
+  // it. The simulator wears the identity of the source it stands in for, so a goof reading
+  // `msg.source` in rehearsal sees exactly what it will see live; announcing itself as a
+  // simulator would hand generated code a way to detect that it is being rehearsed.
   const simulated = new SimulatedChatSource({
     source: TWITCH_SOURCE,
     // Always the fixture, never the deployment's vendor — even when a key is configured for
@@ -51,22 +50,24 @@ async function main(): Promise<void> {
     // people talking. Goof *generation* is the only thing that may reach the real vendor; a
     // rehearsal chat line is not worth a metered call.
     llm: createFixtureProvider(),
-    // Every pool registered by every running goof. One rehearsal channel feeds every
-    // instance, exactly as one Twitch channel does — a rehearsal with a different fan-out
-    // shape than the live path would be rehearsing something we never run.
+    // Every pool registered by the running goofs on simulated chat. One rehearsal channel
+    // feeds every such instance, exactly as one Twitch channel does — a rehearsal with a
+    // different fan-out shape than the live path would be rehearsing something we never run.
     poolCommands: () => manager?.poolCommands() ?? [],
   });
-  const router = new ChatSourceRouter(simulated, "dry");
-  let twitch: TwitchChatSource | null = null;
+  // Constructed eagerly (the constructor only stores db + streamerId) so the manager always
+  // has a source object to route `live` instances to; `connectTwitch` opens the socket.
+  const twitch = new TwitchChatSource(db, env.streamerId);
 
   manager = new GoofManager({
     db,
-    chat: router,
+    simulated,
+    twitch,
+    connectTwitch: () => twitch.connect(),
     broadcast: (event) => broadcast(event.goofInstanceId, event),
     cacheRoot: env.goofCacheDir,
     ttsRegistry,
     llm,
-    chatMode: () => router.mode(),
     rehearsal: () => ({
       autoChatter: simulated.isAutoChattering(),
       castSize: simulated.cast().length,
@@ -102,7 +103,6 @@ async function main(): Promise<void> {
   const app = createHttpServer({
     db,
     manager,
-    router,
     simulated,
     generation: new GenerationJobs({
       db,
@@ -110,11 +110,6 @@ async function main(): Promise<void> {
       cacheRoot: env.goofCacheDir,
       streamerId: env.streamerId,
     }),
-    connectLive: async () => {
-      twitch ??= new TwitchChatSource(db, env.streamerId);
-      await twitch.connect();
-      router.setActive(twitch, "live");
-    },
   });
 
   const server = createServer(app);
@@ -134,7 +129,7 @@ async function main(): Promise<void> {
     console.log(`[runtime] ${signal} — flushing goof state`);
     // Suspend rather than stop: `running` must survive, or boot comes back up with nothing.
     await manager.shutdown();
-    twitch?.disconnect();
+    twitch.disconnect();
     server.close(() => process.exit(0));
     setTimeout(() => process.exit(0), 5000).unref();
   };

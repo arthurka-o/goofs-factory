@@ -2,11 +2,17 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ControlDescriptor, ControlValue } from "@goofs/goof-sdk";
-import type { ChatMode, InstanceSnapshot, PlatformAction, RuntimeEvent } from "@goofs/types";
+import type {
+  ChatMode,
+  InstanceSnapshot,
+  PanelMode,
+  PlatformAction,
+  RuntimeEvent,
+} from "@goofs/types";
 import type { StoredAsset } from "@/lib/asset-types";
 import { ActionDeck, deckActions, deskControls } from "./ActionDeck";
 import { OverlayPreview } from "./OverlayPreview";
-import { RailTabs } from "./RailTabs";
+import { Rail } from "./Rail";
 import { VersionsAndChanges } from "./VersionsAndChanges";
 import { G, GuideDock, GuideProvider, GuideToggle } from "./guide/Guide";
 
@@ -52,6 +58,10 @@ export function ControlPanel({
     snapshot.instance.controlValues
   );
   const [running, setRunning] = useState(snapshot.running);
+  // Two axes, both per instance. `panelMode` is the primary Live/Test switch and decides which
+  // surface this panel shows; `chatMode` is which chat source the goof reads. `live` panel
+  // pins `chatMode` to `live`; `test` reveals the rehearsal tooling and the source sub-switch.
+  const [panelMode, setPanelMode] = useState<PanelMode>(snapshot.panelMode);
   const [chatMode, setChatMode] = useState<ChatMode>(snapshot.chatMode);
   const [goofState, setGoofState] = useState<unknown>(snapshot.state.data);
   const [pool, setPool] = useState(snapshot.state.pool);
@@ -87,6 +97,7 @@ export function ControlPanel({
     setControls(next.state.controls);
     setValues(next.instance.controlValues);
     setRunning(next.running);
+    setPanelMode(next.panelMode);
     setChatMode(next.chatMode);
     setGoofState(next.state.data);
     setPool(next.state.pool);
@@ -289,6 +300,7 @@ export function ControlPanel({
   const liveSnapshot: InstanceSnapshot = {
     ...snapshot,
     running,
+    panelMode,
     chatMode,
     instance: { ...snapshot.instance, controlValues: values },
     state: { ...snapshot.state, data: goofState, controls, pool, version },
@@ -312,24 +324,45 @@ export function ControlPanel({
 
           {/* The highest-stakes switch on the page — getting it wrong means testing in front of
               an audience — so it is the switch itself up here, not a badge reporting its state
-              from a tab away. */}
+              from a tab away. Live is the default surface; Test reveals the rehearsal deck and
+              a second switch for reading fabricated chat or the real channel. */}
           <G id="chatmode" as="span" className="tally-chatswitch">
             <span className="seg seg-sm">
               <button
-                className={chatMode === "dry" ? "seg-on" : ""}
-                onClick={() => void platform({ type: "setChatMode", mode: "dry" })}
+                className={panelMode === "live" ? "seg-on" : ""}
+                onClick={() => void platform({ type: "setPanelMode", mode: "live" })}
               >
-                Rehearsal
+                Live
               </button>
               <button
-                className={chatMode === "live" ? "seg-on seg-live" : ""}
-                onClick={() => void platform({ type: "setChatMode", mode: "live" })}
+                className={panelMode === "test" ? "seg-on" : ""}
+                onClick={() => void platform({ type: "setPanelMode", mode: "test" })}
               >
-                Live chat
+                Test
               </button>
             </span>
+
+            {panelMode === "test" ? (
+              <span className="seg seg-sm">
+                <button
+                  className={chatMode === "dry" ? "seg-on" : ""}
+                  onClick={() => void platform({ type: "setChatMode", mode: "dry" })}
+                >
+                  Simulated chat
+                </button>
+                <button
+                  className={chatMode === "live" ? "seg-on seg-live" : ""}
+                  onClick={() => void platform({ type: "setChatMode", mode: "live" })}
+                >
+                  Live chat
+                </button>
+              </span>
+            ) : null}
+
             {chatMode === "live" ? (
-              <span className="tally-chat unproven">unproven</span>
+              <span className="tally-chat unproven">
+                {panelMode === "live" ? "live · unproven" : "real chat · unproven"}
+              </span>
             ) : null}
           </G>
 
@@ -402,8 +435,9 @@ export function ControlPanel({
             />
           </G>
 
-          <RailTabs
+          <Rail
             snapshot={liveSnapshot}
+            panelMode={panelMode}
             chatMode={chatMode}
             running={running}
             controls={controls}

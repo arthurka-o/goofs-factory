@@ -406,7 +406,7 @@ export const TRACES: Trace[] = [
         title: "Rehearsal: the panel injects a message",
         detail:
           "A platform action, not a goof control. Join commands work, so a streamer can fill a viewer pool and exercise the whole loop solo.",
-        where: "RailTabs.tsx · PlatformAction injectChatMessage",
+        where: "Rail.tsx · PlatformAction injectChatMessage",
         status: "verified",
       },
       {

@@ -5,8 +5,8 @@ import { createDb, type Db } from "@goofs/db";
 import type { GoofBundleFiles } from "@goofs/goof-sdk";
 import type { SynthesisRequest, TtsProvider, TtsRegistry } from "@goofs/tts";
 import type { RuntimeEvent } from "@goofs/types";
-import { ChatSourceRouter } from "../src/chatSource/router";
 import { SimulatedChatSource } from "../src/chatSource/simulated";
+import { TWITCH_SOURCE } from "../src/chatSource/twitch";
 import { createFixtureProvider } from "@goofs/llm";
 import { GoofManager } from "../src/goof/manager";
 import { seedContractGoofs, type SeededGoof } from "../src/goof/seed";
@@ -43,8 +43,13 @@ export interface SpokenRequest extends SynthesisRequest {
 export interface TestPlatform {
   db: Db;
   manager: GoofManager;
-  router: ChatSourceRouter;
   simulated: SimulatedChatSource;
+  /**
+   * Stands in for the real platform source, so a test can exercise `live`-chat routing without
+   * credentials. A `SimulatedChatSource` wearing the Twitch identity — `inject` on it lands on
+   * instances the manager has routed to `live`.
+   */
+  twitch: SimulatedChatSource;
   seeded: SeededGoof[];
   events: RuntimeEvent[];
   eventsFor(instanceId: string): RuntimeEvent[];
@@ -78,7 +83,9 @@ export async function createTestPlatform(dir: string): Promise<TestPlatform> {
     llm,
     poolCommands: () => manager?.poolCommands() ?? [],
   });
-  const router = new ChatSourceRouter(simulated, "dry");
+  // A stand-in for the real platform source. Wears the Twitch identity like the production
+  // simulator does, so a goof reading `msg.source` sees the same thing in both.
+  const twitch = new SimulatedChatSource({ source: TWITCH_SOURCE, llm });
   const events: RuntimeEvent[] = [];
 
   /**
@@ -112,7 +119,9 @@ export async function createTestPlatform(dir: string): Promise<TestPlatform> {
 
   manager = new GoofManager({
     db,
-    chat: router,
+    simulated,
+    twitch,
+    connectTwitch: async () => {},
     broadcast: (event) => events.push(event),
     cacheRoot,
     ttsRegistry,
@@ -120,7 +129,6 @@ export async function createTestPlatform(dir: string): Promise<TestPlatform> {
     // promise of running on a fresh checkout, and it is the same provider the runtime
     // itself falls back to.
     llm,
-    chatMode: () => router.mode(),
     rehearsal: () => ({
       autoChatter: simulated.isAutoChattering(),
       castSize: simulated.cast().length,
@@ -145,8 +153,8 @@ export async function createTestPlatform(dir: string): Promise<TestPlatform> {
   return {
     db,
     manager,
-    router,
     simulated,
+    twitch,
     seeded,
     events,
     spoken,

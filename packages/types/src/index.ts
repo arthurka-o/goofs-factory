@@ -255,6 +255,17 @@ export type PlatformAction =
   | { type: "start" }
   | { type: "stop" }
   | { type: "resetState" }
+  /**
+   * The panel axis: which surface this instance opens in. `live` pins the chat source to the
+   * real platform and hides the sub-switch; `test` reveals the rehearsal tooling and defaults
+   * the chat source back to simulated. Per instance — one goof on air while another is being
+   * built is the case this exists for.
+   */
+  | { type: "setPanelMode"; mode: PanelMode }
+  /**
+   * The chat-source axis, valid only while `panelMode` is `test`: `dry` reads the fabricated
+   * cast, `live` reads the real channel without leaving the test surface.
+   */
   | { type: "setChatMode"; mode: ChatMode }
   | { type: "injectChatMessage"; userLogin: string; text: string }
   /**
@@ -281,6 +292,13 @@ export type PlatformAction =
 export type ChatMode = "dry" | "live";
 
 /**
+ * Which control surface an instance opens in. Distinct from `ChatMode` because the two axes
+ * move independently in `test` — a streamer can rehearse against fabricated chat or watch the
+ * real channel without leaving the test tooling — and are locked together in `live`.
+ */
+export type PanelMode = "live" | "test";
+
+/**
  * What one instance has spent, in the quantities vendors actually bill on.
  *
  * Raw metered quantities, never money and never goof tokens: the rates are an open question
@@ -302,6 +320,9 @@ export interface InstanceSnapshot {
   definition: GoofDefinition;
   state: GoofStateSnapshot;
   running: boolean;
+  /** Which surface the panel opens in. Reported, never routed on, never seen by a goof. */
+  panelMode: PanelMode;
+  /** Which chat source this instance is subscribed to. `test` panels may toggle it; `live` pins it. */
   chatMode: ChatMode;
   bundleHash: string;
   /**

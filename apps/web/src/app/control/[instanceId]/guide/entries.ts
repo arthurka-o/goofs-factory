@@ -43,10 +43,10 @@ export const GUIDE: Record<string, GuideEntry> = {
     title: "Status bar",
     status: "redesign",
     what:
-      "Whether the goof is on your stream, and whether the chat driving it is real or rehearsed. Those are the two things to check before touching anything else.",
+      "Whether the goof is on your stream, and whether this panel is Live or in Test. Those are the two things to check before touching anything else.",
     how:
-      "They are independent facts and the old panel conflated them — a badge for one, the dry/live switch buried in a tab for the other. Both are in the status bar now: 'is this running' and 'is this reaching real viewers' are the questions to answer before touching anything, and getting the second one wrong means testing in front of an audience. Running is persisted rather than derived from process uptime, so a deploy mid-stream resumes instead of silently stopping everything.",
-    where: "goof_instances.running · ChatSourceRouter.mode()",
+      "They are independent facts and the old panel conflated them — a badge for one, the dry/live switch buried in a tab for the other. Both are in the status bar now, and the Live/Test switch is the switch itself, not a badge reporting it from a tab away. Running is persisted rather than derived from process uptime, so a deploy mid-stream resumes instead of silently stopping everything.",
+    where: "goof_instances.running · goof_instances.panelMode",
     code: "// Lifecycle is a persisted property, not a fact about uptime.\nconst rows = db.select({ id: goofInstances.id })\n  .from(goofInstances)\n  .where(eq(goofInstances.running, true)).all();",
   },
 
@@ -134,13 +134,14 @@ export const GUIDE: Record<string, GuideEntry> = {
   },
 
   chatmode: {
-    title: "Rehearsal and live chat",
+    title: "Live and Test",
     status: "partial",
-    what: "Test a goof against fake chat before pointing it at your real audience.",
+    what:
+      "Live is the working panel. Test reveals the rehearsal deck and a second switch: read a fabricated audience, or watch your real channel — without leaving the test surface. Per goof, so one can be on air while you build another.",
     how:
-      "Rehearsal is not a separate environment — it is the same live runtime with the chat data source swapped underneath, so a goof cannot tell the difference and nothing generated ever branches on it. The rehearsal path is verified end to end. The live path has never once connected to a real Twitch app, so treat it as unproven.",
-    where: "runtime/src/chatSource/router.ts · twitch.ts",
-    code: "const simulated = new SimulatedChatSource({\n  source: TWITCH_SOURCE,\n  llm,\n  poolCommands: () => manager?.poolCommands() ?? [],\n});\nconst router = new ChatSourceRouter(simulated, \"dry\");\n// live: twitch ??= new TwitchChatSource(db, streamerId);\n//       await twitch.connect();   <- never executed",
+      "Both chat sources run for the whole process; each goof's own router is wired to one of them by its persisted `chatMode`, and switching re-wires it mid-run without a restart — the goof never notices. Every goof on one source hears an identical stream, mode by mode, exactly as one Twitch channel feeds everyone. A goof in Test on simulated chat and a goof in Live are fully isolated: injection, the cast and the burst reach only the simulated side. The simulated path is verified end to end; the real-platform connection has never once run against a live app, so treat Live chat as unproven.",
+    where: "runtime/src/goof/manager.ts · chatSource/router.ts",
+    code: "// One router per instance, wired by its persisted chatMode.\nconst router = new ChatSourceRouter(this.sourceFor(chatMode), chatMode);\n// setInstanceChatMode: swap the source under a running goof.\nthis.routers.get(instanceId)?.setActive(this.sourceFor(next), next);",
   },
 
   inject: {
@@ -250,8 +251,8 @@ export const GUIDE: Record<string, GuideEntry> = {
     status: "redesign",
     what: "Raw events, the log, and stored state — kept, but collapsed at the foot of the rail.",
     how:
-      "All three were in the streamer's face in the old panel; the log was even open by default. A JSON dump is developer output, not product UX. It was a third tab in the last pass, which put it on equal footing with Rehearse and Setup; it is a closed disclosure now. It stays reachable rather than removed, because this is still the fastest way to see whether a goof is doing what it claims.",
-    where: "RailTabs.tsx",
+      "All three were in the streamer's face in the old panel; the log was even open by default. A JSON dump is developer output, not product UX. It was a tab in an earlier pass, on equal footing with Rehearse and Setup; it is a closed disclosure now, below Setup. It stays reachable rather than removed, because this is still the fastest way to see whether a goof is doing what it claims.",
+    where: "Rail.tsx",
   },
 
   setuptab: {
@@ -259,7 +260,7 @@ export const GUIDE: Record<string, GuideEntry> = {
     status: "redesign",
     what: "The things you set once: the OBS link, voices, and any values the goof wants.",
     how:
-      "Split from the deck because these are configured once and the deck is used constantly. Mixing them put a read-only URL field and a pair of raw text inputs directly in the path of every mid-stream action. Note what stayed on the platform side rather than becoming a goof control: voices are bound here because audio is the platform's end to end.",
-    where: "RailTabs.tsx",
+      "A disclosure at the foot of the rail in both Live and Test, not a pane — these are configured once and the deck is used constantly, so a read-only URL field and a pair of raw text inputs have no business in the path of every mid-stream action. Note what stayed on the platform side rather than becoming a goof control: voices are bound here because audio is the platform's end to end.",
+    where: "Rail.tsx",
   },
 };

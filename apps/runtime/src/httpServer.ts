@@ -22,16 +22,13 @@ import {
   listVersions,
 } from "./goof/library";
 import type { GoofManager } from "./goof/manager";
-import type { ChatSourceRouter } from "./chatSource/router";
 import type { SimulatedChatSource } from "./chatSource/simulated";
 
 export interface HttpServerDeps {
   db: Db;
   manager: GoofManager;
-  router: ChatSourceRouter;
+  /** Injection, bursts and the cast drive this directly; instance routing is the manager's. */
   simulated: SimulatedChatSource;
-  /** Swapping to live chat needs credentials, so it's injected rather than built here. */
-  connectLive: () => Promise<void>;
   generation: GenerationJobs;
 }
 
@@ -347,9 +344,11 @@ export function createHttpServer(deps: HttpServerDeps) {
         await runtime.resetState();
         break;
       }
+      case "setPanelMode":
+        await deps.manager.setInstancePanelMode(instanceId, action.mode);
+        break;
       case "setChatMode":
-        if (action.mode === "live") await deps.connectLive();
-        else deps.router.setActive(deps.simulated, "dry");
+        await deps.manager.setInstanceChatMode(instanceId, action.mode);
         break;
       case "injectChatMessage":
         deps.simulated.inject(action.userLogin, action.text);
@@ -359,9 +358,9 @@ export function createHttpServer(deps: HttpServerDeps) {
        * browser: the panel would only be echoing back what it was shown, and the runtime
        * already holds the authoritative row.
        *
-       * The cast is process-wide — one rehearsal channel feeding every running goof, mirroring
-       * the one live channel — so this reads as "rehearse *for* this goof", not "rehearse this
-       * goof alone".
+       * The cast is process-wide — one rehearsal channel feeding every running goof on
+       * simulated chat, mirroring the one live channel — so this reads as "rehearse *for* this
+       * goof", not "rehearse this goof alone". A goof in `live` chat does not hear it.
        */
       case "startAutoChatter": {
         const { definition } = await deps.manager.snapshot(instanceId);

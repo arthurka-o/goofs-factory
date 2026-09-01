@@ -242,6 +242,22 @@ export const goofInstances = sqliteTable(
     pinnedVersion: integer("pinned_version").notNull(),
     /** Persisted lifecycle, not a fact about process uptime: a restart resumes what was live. */
     running: integer("running", { mode: "boolean" }).notNull().default(false),
+    /**
+     * Which panel this instance opens in, and where its chat comes from — **per instance, not
+     * per process.** A streamer building one goof while another is on air needs the first in
+     * `test` reading fabricated chat and the second in `live` reading the real channel, at the
+     * same time.
+     *
+     * `panelMode` is a UI axis the runtime only stores and reports — it never reaches a goof,
+     * exactly like `chatMode`. `chatMode` is the routing axis: `dry` subscribes the instance to
+     * the one simulated source, `live` to the one real-platform source. Both sources run at
+     * once; the instance picks. `live` panelMode pins `chatMode` to `live`; entering `test`
+     * resets it to `dry`. Fresh installs open `('live', 'live')` — a streamer who installs a
+     * goof wants it on their stream; seeded contract goofs are `('test', 'dry')` because they
+     * exist to be exercised.
+     */
+    panelMode: text("panel_mode").notNull().default("live"),
+    chatMode: text("chat_mode").notNull().default("live"),
     /** Persisted values of valued controls — this is also the per-instance config mechanism. */
     controlValues: text("control_values", { mode: "json" })
       .$type<Record<string, ControlValue>>()
