@@ -63,13 +63,28 @@ export function definitionScenarios(db: Db, definitionId: string): Scenario[] {
   return latest?.spec?.scenarios ?? [];
 }
 
-/** Every `visibility: "library"` definition, joined to its latest version. */
-export function listLibrary(db: Db): LibraryGoofSummary[] {
+/**
+ * Every `visibility: "library"` definition, joined to its latest version and — when a
+ * `streamerId` is given — to that streamer's existing instance of it, so the card can open
+ * an installed goof rather than add another.
+ */
+export function listLibrary(db: Db, streamerId?: string): LibraryGoofSummary[] {
   const defs = db
     .select()
     .from(goofDefinitions)
     .where(eq(goofDefinitions.visibility, "library"))
     .all();
+
+  const installed = new Map<string, string>();
+  if (streamerId) {
+    for (const inst of db
+      .select({ id: goofInstances.id, definitionId: goofInstances.goofDefinitionId })
+      .from(goofInstances)
+      .where(eq(goofInstances.streamerId, streamerId))
+      .all()) {
+      if (!installed.has(inst.definitionId)) installed.set(inst.definitionId, inst.id);
+    }
+  }
 
   return defs
     .map((def): LibraryGoofSummary => {
@@ -82,6 +97,7 @@ export function listLibrary(db: Db): LibraryGoofSummary[] {
         latestVersion: version,
         capabilities: (row?.capabilities ?? []) as GoofCapability[],
         changelog: row?.changelog ?? null,
+        installedInstanceId: installed.get(def.id) ?? null,
       };
     })
     .sort((a, b) => a.name.localeCompare(b.name));
@@ -123,6 +139,8 @@ export function listVersions(
 export interface InstallResult {
   instanceId: string;
   version: number;
+  /** True when the streamer already had this goof and we returned that instance. */
+  alreadyInstalled: boolean;
 }
 
 /**
@@ -131,6 +149,9 @@ export interface InstallResult {
  * The same shape as `createInstance` (`seed.ts`) — a fresh instance row, its own overlay
  * token, empty state — but resolving "latest" here rather than making the caller do it, since
  * "give me this goof" is what a library card's button means.
+ *
+ * **One installation per definition.** If the streamer already has an instance of this goof,
+ * that instance is returned untouched — the library card opens it rather than adding another.
  */
 export function installFromLibrary(
   db: Db,
@@ -141,6 +162,22 @@ export function installFromLibrary(
     throw new Error(`Library goof ${params.definitionId} has no compiled version`);
   }
   db.insert(streamers).values({ id: params.streamerId }).onConflictDoNothing().run();
+
+  const [existing] = db
+    .select({ id: goofInstances.id, version: goofInstances.pinnedVersion })
+    .from(goofInstances)
+    .where(
+      and(
+        eq(goofInstances.streamerId, params.streamerId),
+        eq(goofInstances.goofDefinitionId, params.definitionId)
+      )
+    )
+    .limit(1)
+    .all();
+  if (existing) {
+    return { instanceId: existing.id, version: existing.version, alreadyInstalled: true };
+  }
+
   const instanceId = `inst-${randomUUID()}`;
   db.insert(goofInstances)
     .values({
@@ -152,7 +189,7 @@ export function installFromLibrary(
       overlayToken: randomUUID(),
     })
     .run();
-  return { instanceId, version };
+  return { instanceId, version, alreadyInstalled: false };
 }
 
 export interface ForkResult {
