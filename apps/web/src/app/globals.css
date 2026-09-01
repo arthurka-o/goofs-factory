@@ -2725,63 +2725,35 @@ a.rl-run:hover {
   font: 11px/1 var(--mono);
   color: var(--faint);
 }
-/* Corner "manage" menu — kept away from the everyday action row. */
-.goofcard-menu {
+/* "Customize" state: a delete badge in the card's top-left corner. */
+.section-head-start {
+  justify-content: flex-start;
+}
+.goofcard.customizing {
+  outline: 1px dashed color-mix(in srgb, var(--danger) 45%, transparent);
+  outline-offset: -1px;
+}
+.goofcard-del-badge {
   position: absolute;
   top: 6px;
   left: 6px;
   z-index: 3;
-}
-.goofcard-menu-btn {
-  width: 1.75rem;
-  height: 1.75rem;
+  width: 1.6rem;
+  height: 1.6rem;
   padding: 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 1rem;
+  font-size: 0.7rem;
   line-height: 1;
   color: #fff;
-  background: rgba(0, 0, 0, 0.45);
-  border: 1px solid rgba(255, 255, 255, 0.15);
-  border-radius: var(--r-sm);
-  backdrop-filter: blur(2px);
+  background: var(--danger);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 50%;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
 }
-.goofcard-menu-btn:hover:not(:disabled) {
-  background: rgba(0, 0, 0, 0.65);
-}
-.goofcard-menu-scrim {
-  position: fixed;
-  inset: 0;
-  z-index: 4;
-}
-.goofcard-menu-pop {
-  position: absolute;
-  top: calc(100% + 4px);
-  left: 0;
-  z-index: 5;
-  min-width: 9rem;
-  padding: 0.25rem;
-  background: var(--raised);
-  border: 1px solid var(--border);
-  border-radius: var(--r-sm);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
-}
-.goofcard-menu-pop button {
-  display: block;
-  width: 100%;
-  text-align: left;
-  padding: 0.4rem 0.55rem;
-  font-size: 0.8rem;
-  background: transparent;
-  border: 0;
-  border-radius: var(--r-sm);
-}
-.goofcard-menu-pop .danger-item {
-  color: var(--danger);
-}
-.goofcard-menu-pop button:hover {
-  background: var(--sunk);
+.goofcard-del-badge:hover:not(:disabled) {
+  filter: brightness(1.1);
 }
 
 /* Confirm panel, over the whole card. */

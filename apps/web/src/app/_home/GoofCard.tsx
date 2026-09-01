@@ -17,6 +17,8 @@ interface Props {
   version: number;
   overlayUrl: string;
   panelHref: string;
+  /** Section-wide "Customize" state: surfaces the delete control on the card. */
+  customizing?: boolean;
 }
 
 export function GoofCard({
@@ -27,6 +29,7 @@ export function GoofCard({
   version,
   overlayUrl,
   panelHref,
+  customizing = false,
 }: Props) {
   const router = useRouter();
   const [running, setRunning] = useState(initialRunning);
@@ -63,8 +66,10 @@ export function GoofCard({
   };
 
   return (
-    <article className="goofcard">
-      <GoofMenu id={id} name={name} running={running} onDeleted={() => router.refresh()} />
+    <article className={customizing ? "goofcard customizing" : "goofcard"}>
+      {customizing && (
+        <CardDelete id={id} name={name} running={running} onDeleted={() => router.refresh()} />
+      )}
       <Thumbnail running={running} src={overlayUrl} />
 
       <div className="goofcard-body">
@@ -101,16 +106,15 @@ export function GoofCard({
 }
 
 /**
- * The card's manage affordance — a quiet corner button, out of the way of the everyday
- * Start / Open / Copy row. Today it holds one item, "Delete goof", which opens a confirm
- * panel over the card.
+ * Delete control, shown on the card only while the section is in its "Customize" state. The
+ * trigger is a corner badge; picking it opens a confirm panel over the card.
  *
  * The weight of that confirm scales with what is actually lost: a library goof only loses its
  * live state and re-installs in one click, so a plain confirm is enough; a custom goof is the
  * streamer's only copy — code, every version, the changelog — so deleting it asks them to type
  * the name. The impact is fetched when the panel opens, not per card.
  */
-function GoofMenu({
+function CardDelete({
   id,
   name,
   running,
@@ -121,7 +125,6 @@ function GoofMenu({
   running: boolean;
   onDeleted: () => void;
 }) {
-  const [menuOpen, setMenuOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [impact, setImpact] = useState<DeleteImpact | null>(null);
   const [typed, setTyped] = useState("");
@@ -129,7 +132,6 @@ function GoofMenu({
   const [error, setError] = useState<string | null>(null);
 
   const openDelete = async () => {
-    setMenuOpen(false);
     setDeleting(true);
     setError(null);
     setImpact(null);
@@ -163,28 +165,15 @@ function GoofMenu({
   const nameConfirmed = !custom || typed.trim() === name;
 
   return (
-    <div className="goofcard-menu">
+    <>
       <button
         type="button"
-        className="goofcard-menu-btn"
-        aria-label="Manage this goof"
-        aria-haspopup="menu"
-        aria-expanded={menuOpen}
-        onClick={() => setMenuOpen((v) => !v)}
+        className="goofcard-del-badge"
+        aria-label={`Delete ${name}`}
+        onClick={() => void openDelete()}
       >
-        &#8942;
+        &#10005;
       </button>
-
-      {menuOpen && (
-        <>
-          <div className="goofcard-menu-scrim" onClick={() => setMenuOpen(false)} />
-          <div className="goofcard-menu-pop" role="menu">
-            <button type="button" role="menuitem" className="danger-item" onClick={() => void openDelete()}>
-              Delete goof
-            </button>
-          </div>
-        </>
-      )}
 
       {deleting && (
         <div className="goofcard-overlay" role="alertdialog" aria-label={`Delete ${name}`}>
@@ -253,7 +242,7 @@ function GoofMenu({
           </div>
         </div>
       )}
-    </div>
+    </>
   );
 }
 
