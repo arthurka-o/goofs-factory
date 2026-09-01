@@ -2633,6 +2633,7 @@ a.rl-run:hover {
   gap: 1rem;
 }
 .goofcard {
+  position: relative;
   display: flex;
   flex-direction: column;
   background: var(--raised);
@@ -2724,35 +2725,96 @@ a.rl-run:hover {
   font: 11px/1 var(--mono);
   color: var(--faint);
 }
-.goofcard-del {
+/* Corner "manage" menu — kept away from the everyday action row. */
+.goofcard-menu {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  z-index: 3;
+}
+.goofcard-menu-btn {
+  width: 1.75rem;
+  height: 1.75rem;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1rem;
+  line-height: 1;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.45);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: var(--r-sm);
+  backdrop-filter: blur(2px);
+}
+.goofcard-menu-btn:hover:not(:disabled) {
+  background: rgba(0, 0, 0, 0.65);
+}
+.goofcard-menu-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 4;
+}
+.goofcard-menu-pop {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 5;
+  min-width: 9rem;
+  padding: 0.25rem;
+  background: var(--raised);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+.goofcard-menu-pop button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 0.4rem 0.55rem;
+  font-size: 0.8rem;
+  background: transparent;
+  border: 0;
+  border-radius: var(--r-sm);
+}
+.goofcard-menu-pop .danger-item {
   color: var(--danger);
 }
-.goofcard-delbox {
-  flex-basis: 100%;
-  margin-top: 0.5rem;
-  padding: 0.7rem 0.8rem;
-  border: 1px solid color-mix(in srgb, var(--danger) 35%, var(--border));
-  background: color-mix(in srgb, var(--danger) 7%, transparent);
-  border-radius: var(--r-sm);
+.goofcard-menu-pop button:hover {
+  background: var(--sunk);
+}
+
+/* Confirm panel, over the whole card. */
+.goofcard-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  overflow: auto;
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
+  padding: 0.9rem;
+  background: var(--raised);
+  border-radius: var(--r-md);
   font-size: 13px;
   line-height: 1.45;
 }
-.goofcard-delbox .goofcard-actions .btn-quiet,
-.goofcard-delbox .goofcard-actions .danger {
-  font-size: 12px;
-  padding: 0.3rem 0.6rem;
-}
-.goofcard-delbox p {
+.goofcard-overlay p {
   margin: 0;
 }
-.goofcard-delbox .field {
+.goofcard-overlay .field {
   gap: 0.3rem;
 }
-.goofcard-delbox .field input {
+.goofcard-overlay .field input {
   font-size: 13px;
+}
+.goofcard-overlay .goofcard-actions {
+  margin-top: auto;
+}
+.goofcard-overlay .goofcard-actions .btn-quiet,
+.goofcard-overlay .goofcard-actions .danger {
+  font-size: 12px;
+  padding: 0.3rem 0.6rem;
 }
 
 /* --- plan & usage (partly mock) --- */

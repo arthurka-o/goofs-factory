@@ -1,5 +1,4 @@
 import type { ReactNode } from "react";
-import Link from "next/link";
 import { eq } from "drizzle-orm";
 import { goofDefinitions, goofInstances } from "@goofs/db";
 import { db } from "@/lib/db";
@@ -74,15 +73,12 @@ export default async function Home({
     <section className="dash-goofs">
       <div className="section-head">
         <h2>Your goofs</h2>
-        <Link href="/create" className="btn-quiet">
-          New goof
-        </Link>
       </div>
 
       {goofs.length === 0 ? (
         <p className="muted dash-empty">
           Nothing installed yet. Make one from the builder, or add a ready-made goof from the
-          library once it lands.
+          library.
         </p>
       ) : (
         <div className="goofcard-grid">
