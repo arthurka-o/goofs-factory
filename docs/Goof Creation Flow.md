@@ -412,10 +412,11 @@ version *tree*; genuine divergence is "fork to a new definition", not a branch.
 stops and evicts the runtime; `deleteInstance` drops the row — `goof_state_snapshots` cascade —
 and, when the definition is **private** and no instance is left pointing at it, the definition
 and all its versions go too (`generation_runs.definition_id` is nulled so the spend record
-survives). A **library** definition is shared and stays. The confirm dialog first calls
-`GET .../delete-impact` for a `DeleteImpact`: a library goof loses only its live state and
-re-installs in a click, so a plain confirm is enough; a custom goof is the only copy of its
-code and changelog, so it asks the streamer to type the goof's name.
+survives). A **library** definition is shared and stays. It sits behind the goof card's corner
+"⋮" menu, not the everyday action row; opening it calls `GET .../delete-impact` for a
+`DeleteImpact`: a library goof loses only its live state and re-installs in a click, so a plain
+confirm is enough; a custom goof is the only copy of its code and changelog, so it asks the
+streamer to type the goof's name.
 
 ---
 

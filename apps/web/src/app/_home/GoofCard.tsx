@@ -64,6 +64,7 @@ export function GoofCard({
 
   return (
     <article className="goofcard">
+      <GoofMenu id={id} name={name} running={running} onDeleted={() => router.refresh()} />
       <Thumbnail running={running} src={overlayUrl} />
 
       <div className="goofcard-body">
@@ -93,7 +94,6 @@ export function GoofCard({
             {copied ? "Copied" : "Copy OBS URL"}
           </button>
           <span className="goofcard-ver">v{version}</span>
-          <DeleteControl id={id} name={name} running={running} onDeleted={() => router.refresh()} />
         </div>
       </div>
     </article>
@@ -101,12 +101,16 @@ export function GoofCard({
 }
 
 /**
- * Remove an installed goof. The weight of the warning scales with what is actually lost:
- * a library goof only loses its live state and re-installs in one click, so a plain confirm
- * is enough; a custom goof is the streamer's only copy — code, every version, the changelog —
- * so deleting it asks them to type the name. The impact is fetched on open, not per card.
+ * The card's manage affordance — a quiet corner button, out of the way of the everyday
+ * Start / Open / Copy row. Today it holds one item, "Delete goof", which opens a confirm
+ * panel over the card.
+ *
+ * The weight of that confirm scales with what is actually lost: a library goof only loses its
+ * live state and re-installs in one click, so a plain confirm is enough; a custom goof is the
+ * streamer's only copy — code, every version, the changelog — so deleting it asks them to type
+ * the name. The impact is fetched when the panel opens, not per card.
  */
-function DeleteControl({
+function GoofMenu({
   id,
   name,
   running,
@@ -117,28 +121,31 @@ function DeleteControl({
   running: boolean;
   onDeleted: () => void;
 }) {
-  const [open, setOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [impact, setImpact] = useState<DeleteImpact | null>(null);
   const [typed, setTyped] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const start = async () => {
-    setOpen(true);
+  const openDelete = async () => {
+    setMenuOpen(false);
+    setDeleting(true);
     setError(null);
     setImpact(null);
     setTyped("");
     try {
       const res = await fetch(`/api/instances/${id}/delete-impact`);
       const body = (await res.json()) as { ok: boolean; impact?: DeleteImpact; error?: string };
-      if (!body.ok || !body.impact) throw new Error(body.error ?? "Could not check what would be deleted.");
+      if (!body.ok || !body.impact)
+        throw new Error(body.error ?? "Could not check what would be deleted.");
       setImpact(body.impact);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
   };
 
-  const confirm = async () => {
+  const confirmDelete = async () => {
     setBusy(true);
     setError(null);
     try {
@@ -152,77 +159,100 @@ function DeleteControl({
     }
   };
 
-  if (!open) {
-    return (
-      <button type="button" className="btn-quiet goofcard-del" onClick={() => void start()}>
-        Delete
-      </button>
-    );
-  }
-
   const custom = impact?.kind === "custom";
   const nameConfirmed = !custom || typed.trim() === name;
 
   return (
-    <div className="goofcard-delbox" role="alertdialog" aria-label={`Delete ${name}`}>
-      {error && <p className="error">{error}</p>}
-      {!impact && !error && <p className="muted">Checking…</p>}
+    <div className="goofcard-menu">
+      <button
+        type="button"
+        className="goofcard-menu-btn"
+        aria-label="Manage this goof"
+        aria-haspopup="menu"
+        aria-expanded={menuOpen}
+        onClick={() => setMenuOpen((v) => !v)}
+      >
+        &#8942;
+      </button>
 
-      {impact && (
+      {menuOpen && (
         <>
-          <p>
-            {impact.kind === "library" ? (
-              <>
-                Remove <strong>{name}</strong>? Its saved state — board, pool, counters — is
-                cleared, along with your settings and its OBS URL. You can add it back from the
-                library at any time.
-              </>
-            ) : (
-              <>
-                Delete <strong>{name}</strong> for good? This is your only copy.
-                {impact.versionCount > 1
-                  ? ` Its code, all ${impact.versionCount} versions, the changelog,`
-                  : " Its code, the changelog,"}
-                {impact.forkedFromLibrary ? " your changes to the library goof," : ""} and its
-                saved state are permanently deleted. Regenerating from the same description would
-                not bring back the same goof.
-              </>
-            )}
-          </p>
-          {running && <p className="muted">It's running now — deleting stops it.</p>}
-
-          {custom && (
-            <label className="field">
-              <span>
-                Type <code>{name}</code> to confirm
-              </span>
-              <input
-                type="text"
-                value={typed}
-                onChange={(e) => setTyped(e.target.value)}
-                autoFocus
-                disabled={busy}
-              />
-            </label>
-          )}
+          <div className="goofcard-menu-scrim" onClick={() => setMenuOpen(false)} />
+          <div className="goofcard-menu-pop" role="menu">
+            <button type="button" role="menuitem" className="danger-item" onClick={() => void openDelete()}>
+              Delete goof
+            </button>
+          </div>
         </>
       )}
 
-      <div className="goofcard-actions">
-        <button type="button" className="btn-quiet" disabled={busy} onClick={() => setOpen(false)}>
-          Cancel
-        </button>
-        {impact && (
-          <button
-            type="button"
-            className="danger"
-            disabled={busy || !nameConfirmed}
-            onClick={() => void confirm()}
-          >
-            {busy ? "Deleting…" : impact.kind === "library" ? "Remove" : "Delete forever"}
-          </button>
-        )}
-      </div>
+      {deleting && (
+        <div className="goofcard-overlay" role="alertdialog" aria-label={`Delete ${name}`}>
+          {error && <p className="error">{error}</p>}
+          {!impact && !error && <p className="muted">Checking…</p>}
+
+          {impact && (
+            <>
+              <p>
+                {impact.kind === "library" ? (
+                  <>
+                    Remove <strong>{name}</strong>? Its saved state — board, pool, counters — is
+                    cleared, along with your settings and its OBS URL. You can add it back from the
+                    library at any time.
+                  </>
+                ) : (
+                  <>
+                    Delete <strong>{name}</strong> for good? This is your only copy.
+                    {impact.versionCount > 1
+                      ? ` Its code, all ${impact.versionCount} versions, the changelog,`
+                      : " Its code, the changelog,"}
+                    {impact.forkedFromLibrary ? " your changes to the library goof," : ""} and its
+                    saved state are permanently deleted. Regenerating from the same description
+                    would not bring back the same goof.
+                  </>
+                )}
+              </p>
+              {running && <p className="muted">It&apos;s running now — deleting stops it.</p>}
+
+              {custom && (
+                <label className="field">
+                  <span>
+                    Type <code>{name}</code> to confirm
+                  </span>
+                  <input
+                    type="text"
+                    value={typed}
+                    onChange={(e) => setTyped(e.target.value)}
+                    autoFocus
+                    disabled={busy}
+                  />
+                </label>
+              )}
+            </>
+          )}
+
+          <div className="goofcard-actions">
+            <button
+              type="button"
+              className="btn-quiet"
+              disabled={busy}
+              onClick={() => setDeleting(false)}
+            >
+              Cancel
+            </button>
+            {impact && (
+              <button
+                type="button"
+                className="danger"
+                disabled={busy || !nameConfirmed}
+                onClick={() => void confirmDelete()}
+              >
+                {busy ? "Deleting…" : impact.kind === "library" ? "Remove" : "Delete forever"}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
