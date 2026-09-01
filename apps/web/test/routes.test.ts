@@ -44,6 +44,12 @@ const assetsRoute = await import("@/app/api/assets/route");
 const assetFileRoute = await import("@/app/api/assets/[file]/route");
 const goofs = await import("@/app/api/goofs/route");
 const devRequestDelete = await import("@/app/api/dev/requests/[runId]/route");
+const libraryRoute = await import("@/app/api/library/route");
+const installRoute = await import("@/app/api/library/[definitionId]/install/route");
+const versionsRoute = await import("@/app/api/instances/[id]/versions/route");
+const reviseRoute = await import("@/app/api/instances/[id]/revise/route");
+const versionRoute = await import("@/app/api/instances/[id]/version/route");
+const forkRoute = await import("@/app/api/instances/[id]/fork/route");
 const viewChunk = await import("@/app/overlay/[instanceId]/[token]/view/[hash]/route");
 
 const INSTANCE = "inst-under-test";
@@ -460,5 +466,124 @@ describe("deleting a generation run from the dev reader", () => {
 
     const second = await del("run-web-del");
     assert.equal(second.status, 404);
+  });
+});
+
+describe("library, versions, and step-13 routes", () => {
+  const COOKIE = `gf_session=${SESSION}`;
+
+  test("the library list needs a session", async () => {
+    const res = await libraryRoute.GET(
+      new Request("http://web.test/api/library") as never
+    );
+    assert.equal(res.status, 401);
+  });
+
+  test("a signed-in library list reaches the runtime", async () => {
+    const calls = captureRuntime(JSON.stringify({ ok: true, goofs: [] }));
+    const res = await libraryRoute.GET(
+      new Request("http://web.test/api/library", { headers: { cookie: COOKIE } }) as never
+    );
+    assert.equal(res.status, 200);
+    assert.ok(calls.some((u) => u.endsWith("/library")));
+  });
+
+  test("install proxies with the signed-in streamer, not a client value", async () => {
+    const calls: { url: string; body: string }[] = [];
+    globalThis.fetch = (async (url: string | URL, init?: RequestInit) => {
+      calls.push({ url: String(url), body: String(init?.body ?? "") });
+      return new Response(JSON.stringify({ ok: true, instanceId: "inst-new", version: 3 }));
+    }) as unknown as typeof fetch;
+
+    const res = await installRoute.POST(
+      new Request("http://web.test/api/library/def-x/install", {
+        method: "POST",
+        headers: { cookie: COOKIE },
+        body: JSON.stringify({ streamerId: "someone-elses-id" }),
+      }) as never,
+      { params: Promise.resolve({ definitionId: "def-x" }) }
+    );
+    assert.equal(res.status, 200);
+    assert.match(calls[0].body, /streamer-1/, "the route uses the session's streamer");
+    assert.doesNotMatch(calls[0].body, /someone-elses-id/);
+  });
+
+  test("versions / revise / version / fork all 404 for a non-owner", async () => {
+    const other = "other-session";
+    db.insert(streamers).values({ id: "streamer-2" }).onConflictDoNothing().run();
+    db.insert(sessions)
+      .values({
+        id: other,
+        streamerId: "streamer-2",
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      })
+      .run();
+    const cookie = `gf_session=${other}`;
+
+    const versions = await versionsRoute.GET(
+      new Request(`http://web.test/api/instances/${INSTANCE}/versions`, {
+        headers: { cookie },
+      }) as never,
+      { params: Promise.resolve({ id: INSTANCE }) }
+    );
+    assert.equal(versions.status, 404);
+
+    const revise = await reviseRoute.POST(
+      new Request(`http://web.test/api/instances/${INSTANCE}/revise`, {
+        method: "POST",
+        headers: { cookie, "content-type": "application/json" },
+        body: JSON.stringify({ feedback: "change it" }),
+      }) as never,
+      { params: Promise.resolve({ id: INSTANCE }) }
+    );
+    assert.equal(revise.status, 404);
+
+    const version = await versionRoute.POST(
+      new Request(`http://web.test/api/instances/${INSTANCE}/version`, {
+        method: "POST",
+        headers: { cookie, "content-type": "application/json" },
+        body: JSON.stringify({ version: 2 }),
+      }) as never,
+      { params: Promise.resolve({ id: INSTANCE }) }
+    );
+    assert.equal(version.status, 404);
+
+    const fork = await forkRoute.POST(
+      new Request(`http://web.test/api/instances/${INSTANCE}/fork`, {
+        method: "POST",
+        headers: { cookie },
+      }) as never,
+      { params: Promise.resolve({ id: INSTANCE }) }
+    );
+    assert.equal(fork.status, 404);
+  });
+
+  test("the owner's revise reaches the runtime and returns the job", async () => {
+    captureRuntime(JSON.stringify({ ok: true, job: { id: "job-rev", status: "running" } }));
+    const res = await reviseRoute.POST(
+      new Request(`http://web.test/api/instances/${INSTANCE}/revise`, {
+        method: "POST",
+        headers: { cookie: COOKIE, "content-type": "application/json" },
+        body: JSON.stringify({ feedback: "make the name bigger" }),
+      }) as never,
+      { params: Promise.resolve({ id: INSTANCE }) }
+    );
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as { job: { id: string } };
+    assert.equal(body.job.id, "job-rev");
+  });
+
+  test("revise with no feedback is a 400 before the runtime is touched", async () => {
+    const calls = captureRuntime();
+    const res = await reviseRoute.POST(
+      new Request(`http://web.test/api/instances/${INSTANCE}/revise`, {
+        method: "POST",
+        headers: { cookie: COOKIE, "content-type": "application/json" },
+        body: JSON.stringify({ feedback: "   " }),
+      }) as never,
+      { params: Promise.resolve({ id: INSTANCE }) }
+    );
+    assert.equal(res.status, 400);
+    assert.equal(calls.length, 0);
   });
 });

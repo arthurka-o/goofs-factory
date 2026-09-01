@@ -62,6 +62,11 @@ touching component code.
 | Why is there no timeout around a generated test? | `apps/runtime/src/goof/testRunner.ts:10` |
 | Why does DeepSeek get its own SDK package? | `packages/llm/src/vendor.ts:56` |
 | Why is `LLM_MODEL` vendor-blind? | `packages/llm/src/vendor.ts:39` |
+| Why does step 13 repair rather than regenerate? | `packages/codegen/src/revise.ts:1`, [`Goof Creation Flow.md`](Goof%20Creation%20Flow.md) "Step 13" |
+| Why no version *tree*, just a counter? | `packages/db/src/schema.ts` (`parentVersion`), [`Goof Creation Flow.md`](Goof%20Creation%20Flow.md) "Step 14" |
+| Why does revising a library goof fork it? | `apps/runtime/src/goof/library.ts` (`canReviseInPlace`) |
+| Where does the *editable* scenario list live? | `packages/db/src/schema.ts` (`goof_definitions.scenarios`) vs `goof_definition_versions.spec` |
+| Why does a version switch sometimes reset goof state? | `apps/runtime/src/goof/manager.ts` (`repin`) |
 | Why is there a third goof in the browser harness? | [`test/browser/README.md`](../test/browser/README.md) |
 | Why bingo, specifically? | [`goofs/README.md`](../goofs/README.md) |
 | Why `Bundler` resolution, why no build step? | [`CLAUDE.md`](../CLAUDE.md) |

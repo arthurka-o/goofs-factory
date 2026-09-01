@@ -7,6 +7,7 @@ import type { StoredAsset } from "@/lib/asset-types";
 import { ActionDeck, deckActions, deskControls } from "./ActionDeck";
 import { OverlayPreview } from "./OverlayPreview";
 import { RailTabs } from "./RailTabs";
+import { VersionsAndChanges } from "./VersionsAndChanges";
 import { G, GuideDock, GuideProvider, GuideToggle } from "./guide/Guide";
 
 /**
@@ -357,6 +358,8 @@ export function ControlPanel({
               </G>
             </div>
           </G>
+
+          <VersionsAndChanges instanceId={instanceId} onChanged={() => void resync()} />
         </div>
 
         <RailTabs

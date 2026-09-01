@@ -1,6 +1,6 @@
 How a goof gets made, from a streamer typing a sentence to a bundle running on stream — and how it gets fixed when it is wrong.
 
-This is mostly a **design**. Steps 1, 2, 4, 5 and 6–12 now run; steps 3 and 13 — questions and the repair round as its own flow — do not exist at all, and each section says which it is. [Decisions](Decisions.md) is what actually happened; [Implementation Plan](Implementation%20Plan.md) is the platform under this flow, and the [contract](Implementation%20Plan.md#the-contract-platform-vs-goof) constrains every step.
+This is mostly a **design**. Steps 1, 2, 4, 5, 6–14 now run; step 3 — clarifying questions — does not exist at all, and step 13 (the feedback pass) has not been run against a real vendor. Each section says which it is. [Decisions](Decisions.md) is what actually happened; [Implementation Plan](Implementation%20Plan.md) is the platform under this flow, and the [contract](Implementation%20Plan.md#the-contract-platform-vs-goof) constrains every step.
 
 It exists because the flow spans generation (M6), the debugging round (M7), installing an instance, and rehearsal. As separate milestones they look like separate features; as one flow they are obviously one, and the seams are where steps go missing.
 
@@ -347,15 +347,63 @@ Twitch, and since spotlight dropped its announcement no goof in the contract set
 
 ## Step 13 — It is wrong, on stream
 
-The symptom becomes a **new scenario**, appended to the approved list, re-entering at step 6 with the existing scenarios still in force — so a fix cannot silently break something approved. That is the reason to keep scenarios at all. The appended sentence gets triaged like any other scenario the streamer wrote.
+**Built** — `GenerationJobs.startRevision`, `POST /api/instances/:id/revise`, and the
+**Versions & changes** panel on the control panel. Not yet run against a real vendor.
 
-Instances **pin a version**, so the repair produces a new version and the streamer chooses when to move. A fix must not change under a live stream.
+The symptom becomes a **new approved scenario**, appended to the list and triaged like any
+step-5 edit. The existing scenarios stay in force — a revision's tests call keeps every
+unchanged sentence's case behaviourally intact — so a fix cannot silently break something
+approved. That is the reason to keep scenarios at all.
 
-**Open: whether "re-entering at step 6" should mean regenerating or repairing.** The text above commits to a fresh generation from the description and the amended scenarios, on the reasoning that the approved sentences stay in force so a fix cannot break something already agreed. That defence is thinner than it reads, because **five sentences do not pin a bundle**: everything they do not describe is re-rolled on every regeneration, so a streamer asking for a longer timer can get a different overlay.
+**Settled: a revision repairs, it does not regenerate.** The commitment the earlier draft made
+to a fresh generation was wrong, and the reason it gave — "the approved sentences stay in
+force" — was thin: **five sentences do not pin a bundle**, so everything they do not describe
+is re-rolled, and a streamer asking for a longer timer gets a different overlay. `reviseBundle`
+starts from the running files, shows the scenario diff, and its one load-bearing instruction is
+*leave everything else alone*. It is not `repairBundle` — a repair is fed a list of things that
+are wrong and a revision has none — but rounds *after* round one, when a revision fails to
+validate or fails a test, are ordinary `repairBundle` repairs. The tests genuinely change (that
+is the point of the feedback), so `reviseTests` rewrites `logic.test.ts` with the old file as
+the anchor.
 
-The alternative is `repairBundle`, which already exists and already takes the current files plus what is wrong with them — a targeted edit that preserves what nobody complained about. It is also cheaper, though that is the smaller argument.
+**A revision writes version N+1 into the same definition and does not repin.** Instances pin a
+version — a fix must not change under a live stream — so the new version sits beside the old
+one with an LLM-written changelog, and the streamer promotes it (or rolls back) from the
+Versions panel. `GoofManager.repin` rebuilds the instance against the target version, prunes
+stale control values, and resets goof state **only when `state.ts` changed** (the panel warns
+first; settings the streamer typed live on the instance row and always survive).
 
-This matters more than it used to. **Iteration is the main path, not the exception**: a streamer will not write a complete description in one message, and anything complex needs changing after it runs. So the cost and the churn of a tweak are the cost and churn of the product, and the first generation is a fraction of a goof's lifetime. Settle this before building step 13 rather than after.
+**Iteration is the main path, not the exception**: a streamer will not write a complete
+description in one message, and anything complex needs changing after it runs. So the cost and
+the churn of a tweak are the cost and churn of the product, and the first generation is a
+fraction of a goof's lifetime.
+
+**Still open:** feedback is appended verbatim as one sentence rather than drafted into a
+scenario the streamer can edit — a review screen for the amended set is the refinement, and
+"ambiguity by divergence" would belong there. Nothing binds a `GoofTestCase` to its sentence
+beyond the name.
+
+## Step 14 — The library, and forking
+
+**Built.** A **library** definition (`visibility: "library"`) is authored by us and
+instantiable by anyone; the `_home` "Library" section lists them (`GET /api/library`), "Add to
+my goofs" is `installFromLibrary` — a fresh instance pinned to the latest version. Today the
+library is the three contract goofs; the [catalog](Goof%20Catalog.md) fills it later, and
+moving a generated goof into it is still a manual edit to `goofs/` + `CONTRACT_GOOFS` (the
+library query is a plain `visibility` filter, so a "promote to library" flip is one line).
+
+**A streamer cannot revise a library goof in place** — its versions are ours. "Ask for a
+change" on a library instance **forks** it first: `forkDefinition` makes a private definition
+the streamer owns, v1 a byte copy of the source version (`goof_definitions.forkedFrom` records
+where it came from), the instance repins to it (state and pool survive — `state.ts` is
+identical), and step 13 then runs on the private copy. Fork and revise are separate primitives;
+the "ask for a change" button chains them.
+
+**Version choice.** An instance is pinned at add-time to the latest version and stays there —
+a library goof publishing a newer version shows an "update available" line, and moving is the
+streamer's decision through the same `repin` path as a step-13 promote. `basis` on the run and
+`parentVersion` on the version row give a linear counter a DAG's worth of lineage without a
+version *tree*; genuine divergence is "fork to a new definition", not a branch.
 
 ---
 
@@ -368,10 +416,7 @@ the code:
 - **A real vendor drafting a single sentence.** All of steps 4 and 5 are tested against scripted answers; `scenario-probe` exists and has not been run. Until it has, the drafting prompt is a claim.
 - **The question step** — one of the three screens, and the one the design argues hardest against needing. A question has to justify itself against being a sentence instead, and none has yet.
 - **Ambiguity detection by divergence** — sample the scenario draft two or three times, ask only where the samples disagree. Also the thing that would let step 3 ask nothing on purpose rather than by omission.
-- **The living copy of the scenarios on the definition.** The frozen copy is on the version row; the editable one waits for step 13, which would be the first thing to append to it.
-- **A reader for the request log.** The store is built (`generation_runs` / `generation_events`); nothing queries it yet for refusal rate, parked capabilities, or draft-vs-approved diff. Plus retention and a delete path.
-- **Tests generated before the implementation, from the approved sentences alone** — see step 6. The largest single weakness in what the pipeline currently promises.
-- **A feedback pass at all** — step 13 is designed and entirely unbuilt, so a goof that is 90% right stays 90% right.
+- **A review screen for the amended scenario set at step 13.** Feedback is appended verbatim as one sentence; the streamer cannot edit or split it before the build, and a conflict with an approved sentence only surfaces as a failed round.
 - **Cross-file coherence checks.** `validateBundle` is shape, lint bans and `tsc` — step 7's item 4 was never built.
 - **Per-thing reset** replacing the single danger-zone button: one per pool, one per top-level state key, settings untouched. Not creation-flow work, but it is what lets step 3 stop asking about persistence.
 - **Escalation UI** — the failing scenario, restatable. Today a failed generation shows validation problems, which is the compiler's vocabulary in front of someone who cannot act on it.
@@ -380,8 +425,10 @@ the code:
 Built since this was written, and no longer listed above: the describe surface and its
 surroundings, the prompt, `logic.test.ts` and its runner, the repair loop, pre-install
 attribution, storage, auto-creating an instance, persisting generation rounds, step 2's first
-pass, scenario generation and review, the second pass over what the streamer edited, and the
-frozen spec on the version row.
+pass, scenario generation and review, the second pass over what the streamer edited, the
+frozen spec on the version row, the request log and its reader, the escalation UI, the feedback
+pass (step 13), the living scenario copy on the definition, and the goof library with forking
+and version selection.
 
 Reused unchanged: `checkBundleShape`, `rules.ts`, `compileBundle` and its content-addressed cache, the definition/instance split, immutable pinned versions, `@goofs/llm`, the whole panel and overlay path.
 

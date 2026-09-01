@@ -9,7 +9,7 @@ import {
   streamers,
   type Db,
 } from "@goofs/db";
-import { SDK_VERSION, type GoofBundleFiles } from "@goofs/goof-sdk";
+import { SDK_VERSION, type ControlDescriptor, type GoofBundleFiles } from "@goofs/goof-sdk";
 import type { GoofSpec } from "@goofs/types";
 import { asDescriptors, pruneControlValues } from "./controlValues";
 import { compileBundle } from "./loader";
@@ -108,16 +108,16 @@ export interface GoofFixture {
 }
 
 /**
- * Everything about a bundle that the bundle itself does not say.
+ * Everything about a bundle that the bundle itself does not say, minus the instance — the part
+ * a step-13 revision needs and an install does not.
  *
  * `origin` and `visibility` are the two the fixtures and generated goofs actually disagree
  * about: the contract goofs are `library`/`library` because they are ours and every streamer
  * gets them, and a goof a streamer described is `generated`/`private` because it is theirs.
  * Nothing downstream infers either from the code, so they are stated here or not at all.
  */
-export interface StoredGoofIdentity {
+export interface StoreVersionIdentity {
   definitionId: string;
-  instanceId: string;
   name: string;
   description: string;
   /**
@@ -138,8 +138,28 @@ export interface StoredGoofIdentity {
    * contract goofs are ours, the browser harness fixture is a test, and the CLI generates
    * without scenarios. A null column there is the honest answer — nobody approved anything —
    * rather than a gap to be filled in later.
+   *
+   * When present, `spec.scenarios` is also written to the definition's **living** `scenarios`
+   * column — the copy a future revision starts from, which the frozen one on the version row
+   * stops being the moment there is a newer version.
    */
   spec?: GoofSpec;
+  /**
+   * Step 13: the version this one was revised from, and the plain-language changelog saying
+   * what changed. Both land on the immutable version row. Unset for a first version.
+   */
+  parentVersion?: number;
+  changelog?: string[];
+  /**
+   * A fork's cross-definition origin — set once, on the new private definition's insert, and
+   * never afterwards. Unset for a goof generated from a description.
+   */
+  forkedFrom?: { definitionId: string; version: number };
+}
+
+/** {@link StoreVersionIdentity} plus the instance an install or a seed also creates. */
+export interface StoredGoofIdentity extends StoreVersionIdentity {
+  instanceId: string;
 }
 
 /**
@@ -167,24 +187,32 @@ export async function seedGoofBundle(
   });
 }
 
+/** What {@link storeGoofVersion} wrote — the definition/version half, with no instance. */
+export interface StoredVersion {
+  definitionId: string;
+  version: number;
+  bundleHash: string;
+  /** The compiled bundle's control declaration — what a repin prunes stale values against. */
+  controlsManifest: ControlDescriptor[];
+}
+
 /**
- * Compiles a bundle and writes it as a definition, an immutable version, and an instance.
+ * Compiles a bundle and writes it as a definition and an immutable version — **no instance**.
  *
- * **The only path from files to a goof a streamer can open**, and it is deliberately the same
- * one for both producers. The contract goofs go through it from disk on every boot; a
- * generated bundle goes through it from memory once. If the generated path had its own copy,
- * the thing seeding proves every single boot — that compiling, versioning, pinning and
- * instancing all still work — would stop being evidence about the path that matters.
+ * Split out of `storeGoofBundle` for step 13: a revision writes version N+1 into an existing
+ * definition and must *not* touch the instance (the streamer promotes from the Versions panel),
+ * while a fresh generation and a seed both want the instance created in the same breath. The
+ * shared half is here.
  *
  * Compile first, store second — always. A definition version that exists in the database is
  * compilable by construction, which is what moves "it didn't build" off the stream and into
  * generation time where it belongs. Nothing here is reached unless `compileBundle` returned.
  */
-export async function storeGoofBundle(
+export async function storeGoofVersion(
   options: StoreOptions,
   files: GoofBundleFiles,
-  identity: StoredGoofIdentity
-): Promise<SeededGoof> {
+  identity: StoreVersionIdentity
+): Promise<StoredVersion> {
   const { db, streamerId } = options;
 
   db.insert(streamers).values({ id: streamerId }).onConflictDoNothing().run();
@@ -200,9 +228,26 @@ export async function storeGoofBundle(
       origin: identity.origin,
       visibility: identity.visibility,
       authorStreamerId: identity.origin === "generated" ? streamerId : null,
+      // Set once, on the insert; `onConflictDoNothing` leaves an existing definition's alone.
+      forkedFrom: identity.forkedFrom ?? null,
     })
     .onConflictDoNothing()
     .run();
+
+  /**
+   * The living scenario copy on the definition, kept current for the *latest* version.
+   *
+   * Rewritten on every store that has approved scenarios — a revision's amended set replaces
+   * the previous one, so the next revision starts from the current understanding. The *frozen*
+   * copy on each version row is untouched: that says what the code in that row was built
+   * against and must not change.
+   */
+  if (identity.spec?.scenarios !== undefined) {
+    db.update(goofDefinitions)
+      .set({ scenarios: identity.spec.scenarios })
+      .where(eq(goofDefinitions.id, identity.definitionId))
+      .run();
+  }
 
   const versions = db
     .select()
@@ -229,6 +274,8 @@ export async function storeGoofBundle(
         // what a person agreed to. Recomputing one is repair; overwriting the other would be
         // rewriting history against a bundle that already shipped.
         spec: identity.spec ?? null,
+        parentVersion: identity.parentVersion ?? null,
+        changelog: identity.changelog ?? null,
         sdkVersion: SDK_VERSION,
       })
       .run();
@@ -262,6 +309,30 @@ export async function storeGoofBundle(
       .run();
   }
 
+  return {
+    definitionId: identity.definitionId,
+    version,
+    bundleHash: compiled.bundleHash,
+    controlsManifest: compiled.controlsManifest,
+  };
+}
+
+/**
+ * `storeGoofVersion`, then the instance — the one path from files to a goof a streamer can open.
+ *
+ * Deliberately the same path for both producers. The contract goofs go through it from disk on
+ * every boot; a generated bundle goes through it from memory once. If the generated path had
+ * its own copy, the thing seeding proves every single boot — that compiling, versioning,
+ * pinning and instancing all still work — would stop being evidence about the path that matters.
+ */
+export async function storeGoofBundle(
+  options: StoreOptions,
+  files: GoofBundleFiles,
+  identity: StoredGoofIdentity
+): Promise<SeededGoof> {
+  const { db, streamerId } = options;
+  const stored = await storeGoofVersion(options, files, identity);
+
   const instanceId = identity.instanceId;
   const [existing] = db
     .select()
@@ -276,19 +347,20 @@ export async function storeGoofBundle(
         id: instanceId,
         streamerId,
         goofDefinitionId: identity.definitionId,
-        pinnedVersion: version,
+        pinnedVersion: stored.version,
         running: false,
         overlayToken: randomUUID(),
       })
       .run();
-  } else if (existing.pinnedVersion !== version) {
+  } else if (existing.pinnedVersion !== stored.version) {
     // Reachable only by re-seeding a fixture, and that is a property of the ids rather than a
     // check here: a generated goof gets a fresh definition and a fresh instance every time, so
     // it never finds an `existing` to repin. A real instance pins its version precisely so a
     // shared goof can't change under a live stream; the contract goofs are our own source,
-    // edited by us, and leaving them pinned to stale code would just be confusing.
+    // edited by us, and leaving them pinned to stale code would just be confusing. A step-13
+    // revision repins through `GoofManager.repin`, not here.
     console.log(
-      `[seed] repinning ${instanceId} from version ${existing.pinnedVersion} to ${version}`
+      `[seed] repinning ${instanceId} from version ${existing.pinnedVersion} to ${stored.version}`
     );
 
     // A control the old code declared and the new code doesn't is gone, so its stored value
@@ -309,23 +381,23 @@ export async function storeGoofBundle(
     const { values, dropped } = pruneControlValues(
       existing.controlValues,
       asDescriptors(previousVersion?.controlsManifest),
-      asDescriptors(compiled.controlsManifest)
+      asDescriptors(stored.controlsManifest)
     );
     if (dropped.length > 0) {
       console.log(`[seed] dropping values for removed controls: ${dropped.join(", ")}`);
     }
 
     db.update(goofInstances)
-      .set({ pinnedVersion: version, controlValues: values })
+      .set({ pinnedVersion: stored.version, controlValues: values })
       .where(eq(goofInstances.id, instanceId))
       .run();
   }
 
   return {
-    definitionId: identity.definitionId,
+    definitionId: stored.definitionId,
     instanceId,
-    version,
-    bundleHash: compiled.bundleHash,
+    version: stored.version,
+    bundleHash: stored.bundleHash,
   };
 }
 

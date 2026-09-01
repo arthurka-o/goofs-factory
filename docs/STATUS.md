@@ -7,8 +7,8 @@ Last verified: 2026-08-31 on `master`, which is the working branch — all work 
 
 ## Gate
 
-`pnpm typecheck` — 12 tasks, clean. `pnpm test` — **300 passing, 0 failing** (codegen 108,
-runtime 83, platform-primitives 39, tts 19, llm 20, web 31). `pnpm test:browser` — 3 passing,
+`pnpm typecheck` — 12 tasks, clean. `pnpm test` — **329 passing, 0 failing** (codegen 122,
+runtime 92, platform-primitives 39, tts 19, llm 20, web 37). `pnpm test:browser` — 3 passing,
 separate because it needs Playwright's Chromium on the machine, which `pnpm test`'s "runs on a
 fresh checkout" promise cannot cover.
 
@@ -29,7 +29,8 @@ rather than the import graph.
 | M4 TTS + audio-reactive animation | **Done.** Real speech via Azure; one speaker and two independent speakers both asserted by the browser harness. Every TTS and LLM call is metered per instance. |
 | M5 Dry-mode | **Done.** A fabricated cast fills a goof's pool unprompted and drives the whole speech path with no real viewer and no API key. |
 | M6 LLM codegen pipeline | **Partial.** See below. |
-| M7–M9 | Not started. |
+| M7 Feedback pass (step 13) | **Partial.** Revise-in-place is built: feedback → new approved sentence → tests rewrite → `reviseBundle` (round one) → repair rounds → version N+1 in the same definition, LLM changelog, `generation_runs.basis` set. Instance is not repinned; the streamer promotes or rolls back from a Versions panel on the control panel. Library goofs are forked first. Not yet run against a real vendor. See "Step 13 and the library" below. |
+| M8–M9 | Not started. |
 
 ## M6, precisely
 
@@ -819,11 +820,46 @@ scripted test that fails one case on purpose.
 
 Start here instead:
 
-1. **A feedback pass (step 13)** — still entirely unbuilt, still the main path. The escalation
-   screen above is the shape it wants: a symptom becomes a scenario, back to step 6. The
-   difference is that step 13 amends a *running* goof's spec rather than re-running a failed
-   build.
+1. **Run step 13 against a real vendor.** The revise path is built (see "Step 13 and the
+   library" below) and covered by scripted tests, but no real generation has gone through
+   `reviseBundle` / `reviseTests` / `writeChangelog`. `revise-web <instanceId> "<feedback>"` is
+   the headless driver; one real run belongs in `measurements/`.
 2. **Re-run the judgment probes against a second vendor.** Neither triage's line nor drafting's
    is measured beyond one vendor's smoke test.
 
 Still open, unchanged: `docker compose build` has never run. The Twitch write path is unexercised.
+
+## Step 13 and the library
+
+**Revising a running goof is built** — feedback in, a new version out, the old one kept.
+
+- **`POST /api/instances/:id/revise`** takes a sentence of feedback. It becomes one new approved
+  scenario (appended, `edited`), triaged like any step-5 edit; then `reviseTests` rewrites
+  `logic.test.ts` with the previous file as the anchor (unchanged sentences keep their cases),
+  `reviseBundle` edits the running bundle as round one, and repair rounds after that are
+  ordinary. On success `storeGoofVersion` writes **version N+1 into the same definition** —
+  `generation_runs.basis` and `goof_definition_versions.parentVersion` record the lineage — and
+  a cheap `writeChangelog` call fills `goof_definition_versions.changelog` in stream terms.
+- **The instance is not repinned.** The job ends with `definitionId` + `revisedVersion`, and a
+  **Versions & changes** panel on the control panel lets the streamer read the changelog, then
+  "Switch to this" (promote) or switch back (rollback). `GoofManager.repin` rebuilds the
+  instance against the target version, prunes stale control values, and resets goof state
+  **only when `state.ts` changed** — the panel warns before that.
+- **Library goofs fork first.** `canReviseInPlace` is false for a `visibility: "library"`
+  definition, so "ask for a change" on a library instance calls `POST /api/instances/:id/fork`
+  (`forkDefinition` → a private definition, v1 a byte copy, `goof_definitions.forkedFrom` set,
+  instance repinned to it), then revises the private copy.
+- **The library is real** — `GET /api/library` lists `visibility: "library"` definitions (the
+  three contract goofs today), "Add to my goofs" is `installFromLibrary` (a fresh instance at
+  the latest version), and the `_home` "Library" section renders it. Moving a generated goof
+  into the permanent library is still a manual step (edit `goofs/`, add to `CONTRACT_GOOFS`);
+  the library query is a plain `visibility` filter so a future "promote to library" flip is one
+  line.
+- **The living scenarios exist** — `goof_definitions.scenarios`, rewritten on every store,
+  read back by `definitionScenarios` with a fallback to the latest version's frozen
+  `spec.scenarios`. This is what a revision starts from.
+
+**Not done:** no real-vendor run; feedback is appended verbatim rather than drafted into a
+scenario (a review screen for the amended set is the refinement); a revision that conflicts
+with an approved sentence escalates through the ordinary non-convergence path but has not been
+seen. `test:browser` still passes 3/3 — `repin` reuses the existing `lifecycle` event.

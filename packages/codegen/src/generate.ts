@@ -34,7 +34,7 @@ import type { ValidationProblem } from "./validate";
  * wrong shape. The most conservative shape available is the one worth spending here, since
  * every generation and every repair round goes through it.
  */
-const bundleSchema = z.object({
+export const bundleSchema = z.object({
   name: z.string().describe("A short name for this goof, in the streamer's own terms."),
   summary: z
     .string()
@@ -79,7 +79,10 @@ export function stripFence(source: string): string {
   return (fenced ? fenced[1] : source).trim();
 }
 
-function toBundleFiles(answer: z.infer<typeof bundleSchema>, tests: string): GoofBundleFiles {
+export function bundleAnswerToFiles(
+  answer: z.infer<typeof bundleSchema>,
+  tests: string
+): GoofBundleFiles {
   const files: GoofBundleFiles = {
     [BUNDLE_STATE]: stripFence(answer.state),
     [BUNDLE_CONTROLS]: stripFence(answer.controls),
@@ -224,7 +227,7 @@ async function generateBundleOnce(
   return {
     name: result.object.name,
     summary: result.object.summary,
-    files: toBundleFiles(result.object, options.tests ?? ""),
+    files: bundleAnswerToFiles(result.object, options.tests ?? ""),
     usage: result.usage,
   };
 }
@@ -272,7 +275,7 @@ async function repairBundleOnce(
   return {
     name: result.object.name,
     summary: result.object.summary,
-    files: toBundleFiles(result.object, options.tests ?? ""),
+    files: bundleAnswerToFiles(result.object, options.tests ?? ""),
     usage: result.usage,
   };
 }

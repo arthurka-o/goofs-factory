@@ -404,3 +404,153 @@ function withoutTests(files: GoofBundleFiles): GoofBundleFiles {
   const { [BUNDLE_TEST]: _tests, ...rest } = files;
   return rest;
 }
+
+/**
+ * The scenario list, before and after the streamer's feedback, marked so the model can see
+ * exactly what the change is meant to touch.
+ *
+ * Matched by text: an untouched sentence is one whose exact string is in both lists. That is
+ * enough — an *edited* sentence reads as a removal plus an addition, which is the honest shape
+ * of "this sentence no longer says what it said". The unchanged sentences are the regression
+ * fence: they are what the revised bundle must keep doing.
+ */
+function renderScenarioDiff(previous: Scenario[], amended: Scenario[]): string {
+  const before = new Set(previous.map((s) => s.text));
+  const after = new Set(amended.map((s) => s.text));
+
+  const lines = amended.map((s) =>
+    before.has(s.text) ? `- ${s.text}` : `- ${s.text}  ← NEW`
+  );
+  for (const s of previous) {
+    if (!after.has(s.text)) lines.push(`- ${s.text}  ← REMOVED`);
+  }
+
+  return `
+## What it must do now
+
+The sentences the streamer had approved, updated by the change they just asked for. Everything
+not marked is unchanged and **must keep working exactly as it does** — this is a targeted edit,
+not a rebuild.
+
+${lines.join("\n")}
+`.trim();
+}
+
+/**
+ * The user turn for **step 13** — the first round of a revision.
+ *
+ * A revision is not a repair (the bundle is not broken) and not a fresh generation (almost all
+ * of it is right and the streamer is looking at it). So it starts from the current files, shows
+ * the streamer's words verbatim and the scenario diff, and its one load-bearing instruction is
+ * *leave everything else alone*. Rounds after this one, if validation or a test fails, are
+ * ordinary `buildRepairPrompt` repairs.
+ *
+ * Same system prompt as every other call here, so the derived-contract prefix is shared.
+ */
+export function buildRevisePrompt(
+  description: string,
+  feedback: string,
+  previousScenarios: Scenario[],
+  amendedScenarios: Scenario[],
+  files: GoofBundleFiles,
+  tests: string
+): string {
+  const sections = [
+    `This goof is already running on a stream. The streamer wants one change.\n\n` +
+      `It was originally described as:\n\n"${description.trim()}"`,
+    `The change they asked for, in their words:\n\n"${feedback.trim()}"`,
+    renderScenarioDiff(previousScenarios, amendedScenarios),
+    renderOutwardRule(amendedScenarios),
+  ];
+  if (tests.trim().length > 0) sections.push(renderFixedTests(tests));
+  sections.push(
+    `## The bundle as it runs now\n\n${renderBundle(withoutTests(files))}`,
+    "Change only what the request needs. The streamer is looking at the current overlay and" +
+      " control panel; a layout, a wording, a colour or a control they did not ask about must" +
+      " not move. Fix the cause, not the symptom. Answer with the complete bundle again — every" +
+      " file, including the ones you did not touch."
+  );
+  return sections.join("\n\n");
+}
+
+/**
+ * The user turn for the tests call of a **revision**.
+ *
+ * The acceptance criteria genuinely change here — that is the whole point of the feedback — so
+ * this call rewrites `logic.test.ts`, unlike a repair round which may never touch it. But the
+ * cases for sentences the streamer did *not* change are approved behaviour, and a revision must
+ * not silently drop them: the previous file is shown as the strong anchor, and the instruction
+ * is to carry those cases through behaviourally intact and write or change only what the diff
+ * marks.
+ */
+export function buildReviseTestsPrompt(
+  description: string,
+  previousScenarios: Scenario[],
+  amendedScenarios: Scenario[],
+  previousTests: string
+): string {
+  return `
+Rewrite \`${BUNDLE_TEST}\` for this goof after a change the streamer asked for. The
+implementation will be edited to match your file, exactly as it was the first time.
+
+"${description.trim()}"
+
+${renderScenarioDiff(previousScenarios, amendedScenarios)}
+
+## The tests as they stand
+
+This is the file the running goof passes today. The cases for sentences that did **not** change
+are approved behaviour — keep each of them, asserting the same thing it asserts now (you may
+rename nothing). Write a new case, or change an existing one, only where the diff above marks a
+change.
+
+\`\`\`ts
+// ${BUNDLE_TEST}
+${previousTests.trim()}
+\`\`\`
+
+## One case per sentence
+
+Every sentence in the updated list above must have a case named with it **exactly**, character
+for character — the same rule as the first time. Extra cases after them are welcome.
+
+## What a case may do
+
+Unchanged from the first time: drive the goof from outside (\`press\`, \`say\`, \`advance\`),
+assert what the platform observed (\`state()\`, \`spoken()\`, \`pool()\`, \`controls()\`,
+\`logs()\`), pin every draw with \`test.random\`, never assert something fires on its own after
+a delay.
+`.trim();
+}
+
+/**
+ * The user turn for the changelog call — a cheap model writing what a streamer on an older
+ * version needs to know before they move to this one.
+ *
+ * Not a diff and not the model's summary of the code: it is written from the scenario change
+ * and the streamer's own feedback, in the same stream terms the scenarios are in. One to three
+ * short lines. Runs on the cheap draft model with thinking off — it is a rephrasing task, not a
+ * reasoning one.
+ */
+export function buildChangelogPrompt(
+  previousScenarios: Scenario[],
+  amendedScenarios: Scenario[],
+  feedback: string
+): string {
+  return `
+A streamer changed one of their goofs. Write the changelog for the new version: what someone
+still on the old version would notice if they updated.
+
+The change they asked for:
+
+"${feedback.trim()}"
+
+${renderScenarioDiff(previousScenarios, amendedScenarios)}
+
+## The changelog
+
+One to three short lines, each a plain sentence a streamer would say — what the goof does
+differently now, on screen or on the panel. No version numbers, no file names, no "the code
+now…". If the change is small, one line is right.
+`.trim();
+}

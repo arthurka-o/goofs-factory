@@ -38,14 +38,17 @@ export const EVENT_LABEL: Record<GenerationEventKind, string> = {
   draft: "Drafted the scenarios",
   decision: "Streamer reviewed them",
   "triage-review": "Second triage pass",
+  revise: "Streamer asked for a change",
   "write-tests": "Wrote the acceptance tests",
   round: "Round",
   compile: "Compiled",
+  changelog: "Wrote the changelog",
   install: "Installed",
 };
 
 export const OUTCOME_LABEL: Record<GenerationOutcome, string> = {
   built: "Built",
+  revised: "Revised — new version",
   drafted: "Drafted — browser holds the review",
   refused: "Refused at triage",
   "failed-empty-draft": "Failed — nothing drafted",

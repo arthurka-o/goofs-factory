@@ -1,11 +1,14 @@
 import { randomUUID } from "node:crypto";
+import { and, eq } from "drizzle-orm";
 import {
   DEFAULT_MAX_ATTEMPTS,
   draftScenarios,
   formatValidationProblems,
   generateGoof,
+  reviseGoof,
   triageDescription,
   triageScenarios,
+  writeChangelog,
   type GenerationAttempt,
   type TriageVerdict,
   type ValidationProblem,
@@ -17,7 +20,7 @@ import {
   type LlmRole,
   type ReasoningEffort,
 } from "@goofs/llm";
-import type { Db } from "@goofs/db";
+import { goofDefinitionVersions, goofDefinitions, type Db } from "@goofs/db";
 import type {
   GenerationJob,
   GenerationOrigin,
@@ -26,9 +29,10 @@ import type {
   TriageReport,
 } from "@goofs/types";
 import { loadWorkedExample } from "./example";
+import { canReviseInPlace, definitionScenarios } from "./library";
 import { BundleCompileError } from "./loader";
 import { DbGenerationLog, type GenerationLog } from "./generationLog";
-import { storeGoofBundle } from "./seed";
+import { storeGoofBundle, storeGoofVersion } from "./seed";
 import { runBundleTests } from "./testRunner";
 
 /**
@@ -228,6 +232,309 @@ export class GenerationJobs {
     void this.run(job, provider, draftWith);
 
     return job;
+  }
+
+  /**
+   * Step 13 — a revision. The streamer's feedback becomes a new approved sentence, and the
+   * pipeline edits the running bundle rather than writing a new one.
+   *
+   * `definitionId` must be one the streamer may revise in place — a private definition they
+   * authored or forked. A library goof is forked first (`POST /instances/:id/fork`), which is
+   * the web layer's job; `startRevision` refuses a definition it is not allowed to version.
+   *
+   * On success the run writes **version N+1 into the same definition** and stops. The instance
+   * is not repinned — the streamer promotes from the Versions panel — so the job ends with
+   * `definitionId` and `revisedVersion` set, not `instanceId`.
+   */
+  startRevision(params: {
+    streamerId: string;
+    definitionId: string;
+    fromVersion: number;
+    feedback: string;
+  }): TrackedJob {
+    const existing = this.running(params.streamerId);
+    if (existing) {
+      throw new GenerationUnavailableError(
+        `A goof is already being generated (job ${existing.id}). Wait for it to finish.`
+      );
+    }
+
+    const [definition] = this.deps.db
+      .select()
+      .from(goofDefinitions)
+      .where(eq(goofDefinitions.id, params.definitionId))
+      .limit(1)
+      .all();
+    if (!definition) {
+      throw new GenerationUnavailableError(`No goof definition ${params.definitionId}.`);
+    }
+    if (!canReviseInPlace(definition, params.streamerId)) {
+      throw new GenerationUnavailableError(
+        "This goof is from the library. Make your own copy of it first, then change that."
+      );
+    }
+
+    const resolve = this.deps.resolveProvider ?? resolveLlmProvider;
+    const provider = resolve();
+    const draftWith = resolve("draft");
+    if (!provider.real) {
+      throw new GenerationUnavailableError(
+        "No LLM vendor is configured, and the fixture provider cannot write code. Set" +
+          " LLM_PROVIDER and its key, then check it with the runtime's `llm-probe`."
+      );
+    }
+
+    this.prune();
+
+    const job: TrackedJob = {
+      id: randomUUID(),
+      streamerId: params.streamerId,
+      description: params.feedback,
+      status: "running",
+      round: 1,
+      maxRounds: DEFAULT_MAX_ATTEMPTS,
+      rounds: [],
+      startedAt: Date.now(),
+      submitted: [],
+    };
+    this.jobs.set(job.id, job);
+
+    void this.runRevision(job, provider, draftWith, {
+      definitionId: params.definitionId,
+      fromVersion: params.fromVersion,
+      definitionName: definition.name,
+      livingDescription: definition.description,
+      origin: definition.origin,
+      visibility: definition.visibility,
+      kind: definition.kind,
+    });
+
+    return job;
+  }
+
+  private async runRevision(
+    job: TrackedJob,
+    provider: LlmProvider,
+    draftWith: LlmProvider,
+    def: {
+      definitionId: string;
+      fromVersion: number;
+      definitionName: string;
+      livingDescription: string;
+      origin: "generated" | "library";
+      visibility: "private" | "library";
+      kind: "static" | "llm-enabled";
+    }
+  ): Promise<void> {
+    this.log.startRun({
+      runId: job.id,
+      streamerId: job.streamerId,
+      description: job.description,
+      origin: this.origin,
+      basis: { definitionId: def.definitionId, fromVersion: def.fromVersion },
+    });
+
+    try {
+      const [version] = this.deps.db
+        .select()
+        .from(goofDefinitionVersions)
+        .where(
+          and(
+            eq(goofDefinitionVersions.definitionId, def.definitionId),
+            eq(goofDefinitionVersions.version, def.fromVersion)
+          )
+        )
+        .limit(1)
+        .all();
+      if (!version) {
+        throw new Error(`No version ${def.fromVersion} of ${def.definitionId}`);
+      }
+
+      const previousScenarios = definitionScenarios(this.deps.db, def.definitionId);
+      // The feedback is appended as one new approved sentence. Phrasing it as a scenario the
+      // streamer could edit is a later refinement; for now their words are the acceptance
+      // criterion, and a case is named after them like any other.
+      const feedbackScenario: Scenario = { text: job.description.trim(), outward: false };
+      let amended: Scenario[] = [...previousScenarios, feedbackScenario];
+      const changedIndex = amended.length - 1;
+
+      job.phase = "triaging";
+      const verdict = await triageScenarios({
+        provider,
+        description: def.livingDescription,
+        scenarios: amended,
+        changed: [changedIndex],
+        onRetry: (err) => console.warn(`[revision] ${job.id}: scenario triage — ${err.message}`),
+      });
+      job.phase = undefined;
+
+      this.log.event(job.id, {
+        kind: "triage-review",
+        status: verdict.refusal !== undefined || verdict.problems.length > 0 ? "refused" : "ok",
+        role: "generate",
+        usage: verdict.usage,
+        payload: {
+          editedIndices: [changedIndex],
+          scenarioProblems: verdict.problems,
+          reclassified: [...verdict.reclassified.entries()],
+          ...(verdict.refusal !== undefined ? { refusal: verdict.refusal } : {}),
+        },
+      });
+
+      if (verdict.refusal !== undefined || verdict.problems.length > 0) {
+        job.status = "blocked";
+        job.finishedAt = Date.now();
+        job.triage = {
+          outcome: verdict.refusal !== undefined ? "will_not_build" : "cannot_build",
+          reason:
+            verdict.refusal ??
+            verdict.problems[0]?.reason ??
+            "That change needs something the platform cannot do yet.",
+          ...(verdict.problems[0]?.missing ? { missing: verdict.problems[0].missing } : {}),
+          overridable: false,
+        };
+        this.log.finishRun(job.id, { outcome: "refused" });
+        return;
+      }
+
+      amended = amended.map((scenario, index) => ({
+        ...scenario,
+        outward: verdict.reclassified.get(index) ?? scenario.outward,
+      }));
+      job.scenarios = amended;
+
+      this.log.event(job.id, {
+        kind: "revise",
+        status: "ok",
+        payload: {
+          feedback: job.description,
+          fromVersion: def.fromVersion,
+          previousScenarios,
+          amendedScenarios: amended,
+        },
+      });
+
+      const example = await loadWorkedExample(this.deps.goofsDir);
+      const result = await reviseGoof({
+        provider,
+        example,
+        description: def.livingDescription,
+        feedback: job.description,
+        previousScenarios,
+        scenarios: amended,
+        currentFiles: version.files,
+        maxAttempts: DEFAULT_MAX_ATTEMPTS,
+        ...(this.deps.bundleReasoning ? { reasoning: this.deps.bundleReasoning } : {}),
+        ...(this.deps.testsReasoning ? { testsReasoning: this.deps.testsReasoning } : {}),
+        runTests: runBundleTests,
+        onRetry: (err) =>
+          console.warn(`[revision] ${job.id}: ${err.message} — asking once more`),
+        onTests: (written) => {
+          this.log.event(job.id, {
+            kind: "write-tests",
+            status: "ok",
+            role: "generate",
+            usage: written.usage,
+            payload: { missing: written.missing, testFile: written.tests },
+          });
+        },
+        onAttempt: (attempt) => this.onAttempt(job, attempt),
+        onPhase: (phase, round) => {
+          job.phase = phase;
+          job.round = round;
+        },
+      });
+
+      job.name = result.name;
+      job.summary = result.summary;
+
+      if (!result.ok) {
+        job.status = "failed";
+        job.phase = undefined;
+        job.problems = formatValidationProblems(result.problems, MAX_SHOWN_PROBLEMS);
+        const failing = failingScenarioNames(result.problems, amended);
+        if (failing.length > 0) job.failingScenarios = failing;
+        job.finishedAt = Date.now();
+        this.log.finishRun(job.id, { outcome: "failed-nonconvergent" });
+        return;
+      }
+
+      // Best-effort — a version with no changelog still stores. The panel shows "no notes".
+      job.phase = "compiling";
+      let changelog: string[] = [];
+      try {
+        const written = await writeChangelog({
+          provider: draftWith,
+          previousScenarios,
+          scenarios: amended,
+          feedback: job.description,
+        });
+        changelog = written.lines;
+        this.log.event(job.id, {
+          kind: "changelog",
+          status: "ok",
+          role: "draft",
+          usage: written.usage,
+          payload: { version: def.fromVersion + 1, lines: written.lines },
+        });
+      } catch (err) {
+        console.warn(
+          `[revision] ${job.id}: changelog failed — ${err instanceof Error ? err.message : String(err)}`
+        );
+      }
+
+      const stored = await storeGoofVersion(
+        {
+          db: this.deps.db,
+          streamerId: job.streamerId,
+          cacheRoot: this.deps.cacheRoot,
+        },
+        result.files,
+        {
+          definitionId: def.definitionId,
+          name: def.definitionName,
+          description: def.livingDescription,
+          kind: def.kind,
+          origin: def.origin,
+          visibility: def.visibility,
+          spec: { description: def.livingDescription, scenarios: amended },
+          parentVersion: def.fromVersion,
+          ...(changelog.length > 0 ? { changelog } : {}),
+        }
+      );
+
+      this.log.event(job.id, {
+        kind: "compile",
+        status: "ok",
+        files: result.files,
+        payload: { definitionId: stored.definitionId, version: stored.version },
+      });
+
+      job.definitionId = stored.definitionId;
+      job.revisedVersion = stored.version;
+      job.phase = undefined;
+      job.status = "done";
+      job.finishedAt = Date.now();
+      this.log.finishRun(job.id, { outcome: "revised", definitionId: stored.definitionId });
+    } catch (err) {
+      job.status = "failed";
+      job.phase = undefined;
+      job.finishedAt = Date.now();
+      if (err instanceof BundleCompileError) {
+        job.error = "The revised bundle passed validation and then failed to compile.";
+        job.problems = err.problems.slice(0, MAX_SHOWN_PROBLEMS);
+        this.log.event(job.id, {
+          kind: "compile",
+          status: "failed",
+          payload: { problems: err.problems },
+        });
+        this.log.finishRun(job.id, { outcome: "failed-compile" });
+      } else {
+        job.error = err instanceof Error ? err.message : String(err);
+        this.log.finishRun(job.id, { outcome: "failed-error" });
+      }
+      console.error(`[revision] job ${job.id} failed`, err);
+    }
   }
 
   private async run(job: TrackedJob, provider: LlmProvider, draftWith: LlmProvider): Promise<void> {

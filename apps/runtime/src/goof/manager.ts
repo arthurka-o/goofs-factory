@@ -5,11 +5,12 @@ import {
   goofInstances,
   type Db,
 } from "@goofs/db";
-import { SDK_VERSION, type ChatSource } from "@goofs/goof-sdk";
+import { BUNDLE_STATE, SDK_VERSION, type ChatSource } from "@goofs/goof-sdk";
 import type { LlmProvider } from "@goofs/llm";
 import type { SynthesisResult, TtsRegistry } from "@goofs/tts";
 import type { ChatMode, InstanceSnapshot, RuntimeEvent } from "@goofs/types";
 import { FilteredChatSource, resolveChatFilter } from "../chatSource/filter";
+import { asDescriptors, pruneControlValues } from "./controlValues";
 import { compileBundle, type CompiledBundle } from "./loader";
 import { GoofInstanceRuntime } from "./instance";
 import { usageTotals } from "./usage";
@@ -173,6 +174,124 @@ export class GoofManager {
   async stopInstance(instanceId: string): Promise<void> {
     const runtime = this.runtimes.get(instanceId);
     if (runtime) await runtime.stop();
+  }
+
+  /**
+   * Repins an instance to a different version — a step-13 promote or rollback, a library
+   * "update available", or the second half of a fork (repin to `<new private def>@1`).
+   *
+   * `definitionId` moves too for a fork; it is the same definition for a promote or rollback.
+   * The instance must be **rebuilt** against the new version before anything else — its
+   * `initialState` and `controlsManifest` are captured at construction — so the loaded runtime
+   * is torn down (leaving `running` alone) and evicted, the row is updated, and `load` builds a
+   * fresh one.
+   *
+   * `resetState` is the caller's decision, made on whether `state.ts` changed: the opaque state
+   * blob a goof published against the old code may be the wrong shape for the new one. When
+   * true, the fresh runtime's `resetState()` drops it back to the new `initialState`; when
+   * false, the blob is carried across untouched (safe iff the shape did not change).
+   */
+  async repin(
+    instanceId: string,
+    target: { definitionId?: string; version: number; resetState: boolean }
+  ): Promise<void> {
+    const [instance] = this.deps.db
+      .select()
+      .from(goofInstances)
+      .where(eq(goofInstances.id, instanceId))
+      .limit(1)
+      .all();
+    if (!instance) throw new Error(`No goof instance ${instanceId}`);
+
+    const newDefinitionId = target.definitionId ?? instance.goofDefinitionId;
+    if (
+      newDefinitionId === instance.goofDefinitionId &&
+      instance.pinnedVersion === target.version
+    ) {
+      return; // Already there.
+    }
+
+    const oldVersion = this.versionRow(instance.goofDefinitionId, instance.pinnedVersion);
+    const newVersion = this.versionRow(newDefinitionId, target.version);
+    if (!newVersion) {
+      throw new Error(`No version ${target.version} of definition ${newDefinitionId}`);
+    }
+
+    const { values, dropped } = pruneControlValues(
+      instance.controlValues,
+      asDescriptors(oldVersion?.controlsManifest),
+      asDescriptors(newVersion.controlsManifest)
+    );
+    if (dropped.length > 0) {
+      console.log(`[repin] ${instanceId}: dropping values for removed controls: ${dropped.join(", ")}`);
+    }
+
+    const runtime = this.runtimes.get(instanceId);
+    const wasRunning = runtime?.isRunning() ?? instance.running;
+    if (runtime) {
+      await runtime.suspend(); // Tear down in memory; `running` in the row is untouched.
+      this.runtimes.delete(instanceId);
+    }
+
+    this.deps.db
+      .update(goofInstances)
+      .set({
+        goofDefinitionId: newDefinitionId,
+        pinnedVersion: target.version,
+        controlValues: values,
+      })
+      .where(eq(goofInstances.id, instanceId))
+      .run();
+
+    const rebuilt = await this.load(instanceId);
+    if (target.resetState) await rebuilt.resetState();
+    if (wasRunning) await rebuilt.start();
+
+    // Nudge the panel and overlay to refetch: their version label and control manifest have
+    // both moved. `resetState`/`start` above already broadcast one when they ran; this covers
+    // the quiet case (not running, no reset).
+    if (!target.resetState && !wasRunning) {
+      this.deps.broadcast({ type: "lifecycle", goofInstanceId: instanceId, running: false });
+    }
+  }
+
+  private versionRow(definitionId: string, version: number) {
+    const [row] = this.deps.db
+      .select()
+      .from(goofDefinitionVersions)
+      .where(
+        and(
+          eq(goofDefinitionVersions.definitionId, definitionId),
+          eq(goofDefinitionVersions.version, version)
+        )
+      )
+      .limit(1)
+      .all();
+    return row;
+  }
+
+  /**
+   * Whether switching `instanceId` to `version` of `definitionId` can keep the goof's live
+   * state — i.e. `state.ts` is byte-identical to what the instance runs now. The Versions
+   * panel shows this so a rollback that will wipe the board says so first.
+   */
+  stateCompatible(instanceId: string, definitionId: string, version: number): boolean {
+    const [instance] = this.deps.db
+      .select({
+        goofDefinitionId: goofInstances.goofDefinitionId,
+        pinnedVersion: goofInstances.pinnedVersion,
+      })
+      .from(goofInstances)
+      .where(eq(goofInstances.id, instanceId))
+      .limit(1)
+      .all();
+    if (!instance) return false;
+    const current = this.versionRow(instance.goofDefinitionId, instance.pinnedVersion);
+    const next = this.versionRow(definitionId, version);
+    return (
+      current?.files[BUNDLE_STATE] !== undefined &&
+      current.files[BUNDLE_STATE] === next?.files[BUNDLE_STATE]
+    );
   }
 
   async snapshot(instanceId: string): Promise<InstanceSnapshot> {

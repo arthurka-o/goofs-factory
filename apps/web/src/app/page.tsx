@@ -14,7 +14,7 @@ import { DashboardShell, type SectionId } from "./_home/DashboardShell";
 import { NewGoofBox } from "./_home/NewGoofBox";
 import { GoofCard } from "./_home/GoofCard";
 import { UsagePanel } from "./_home/UsagePanel";
-import { LibraryPreview } from "./_home/LibraryPreview";
+import { LibraryView } from "./_home/LibraryView";
 import { AssetLibraryView } from "./_home/AssetLibraryView";
 import { SettingsView } from "./_home/SettingsView";
 
@@ -113,7 +113,7 @@ export default async function Home({
         usage={assetUsage(session.streamerId)}
       />
     ),
-    library: <LibraryPreview />,
+    library: <LibraryView />,
     settings: <SettingsView displayName={name} login={streamer.twitchLogin} />,
   };
 

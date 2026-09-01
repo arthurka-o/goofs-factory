@@ -17,4 +17,6 @@ export * from "./triage";
 export * from "./scenarios";
 export * from "./tests";
 export * from "./generate";
+export * from "./revise";
+export * from "./changelog";
 export * from "./pipeline";

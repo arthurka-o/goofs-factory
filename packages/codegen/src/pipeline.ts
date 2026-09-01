@@ -1,9 +1,11 @@
 import { LlmAnswerUnusableError, addUsage, type LlmProvider, type LlmUsage, type ReasoningEffort } from "@goofs/llm";
 import type { GoofBundleFiles } from "@goofs/goof-sdk";
+import { BUNDLE_TEST } from "@goofs/goof-sdk";
 import type { Scenario } from "@goofs/types";
 import { generateBundle, repairBundle, type GeneratedBundle } from "./generate";
+import { reviseBundle } from "./revise";
 import type { WorkedExample } from "./prompt";
-import { writeTests, type WrittenTests } from "./tests";
+import { reviseTests, writeTests, type WrittenTests } from "./tests";
 import { validateBundle, type ValidationProblem } from "./validate";
 
 /**
@@ -31,7 +33,14 @@ import { validateBundle, type ValidationProblem } from "./validate";
  * the audience for this is a streamer waiting on a screen, and "typechecking" is the same fact
  * as "checking it" in a language nobody has to translate.
  */
-export type GenerationPhase = "specifying" | "writing" | "fixing" | "checking" | "testing";
+export type GenerationPhase =
+  | "specifying"
+  | "writing"
+  /** Step 13, round one: editing the running bundle rather than writing a new one. */
+  | "revising"
+  | "fixing"
+  | "checking"
+  | "testing";
 
 export interface GenerationAttempt {
   /** 1 is the first generation; every round after it is a repair. */
@@ -180,16 +189,7 @@ export interface PipelineOptions {
 export const DEFAULT_MAX_ATTEMPTS = 3;
 
 export async function generateGoof(options: PipelineOptions): Promise<GenerationResult> {
-  const maxAttempts = options.maxAttempts ?? DEFAULT_MAX_ATTEMPTS;
-  // Before the tests call rather than after the loop, where it used to live: a caller error
-  // that costs a model call is a caller error that costs money.
-  if (maxAttempts < 1) {
-    throw new Error(`maxAttempts must be at least 1, got ${maxAttempts}`);
-  }
-
-  const attempts: GenerationAttempt[] = [];
-  let latest: GeneratedBundle | undefined;
-  let problems: ValidationProblem[] = [];
+  const maxAttempts = requireAttempts(options.maxAttempts);
 
   /**
    * The tests, first, and by their own call.
@@ -214,48 +214,197 @@ export async function generateGoof(options: PipelineOptions): Promise<Generation
   });
   options.onTests?.(tests);
 
-  for (let round = 1; round <= maxAttempts; round++) {
-    options.onPhase?.(latest === undefined ? "writing" : "fixing", round);
+  return runRepairLoop({
+    maxAttempts,
+    provider: options.provider,
+    scenarios: options.scenarios,
+    tests,
+    firstPhase: "writing",
+    onRetry: options.onRetry,
+    onAttempt: options.onAttempt,
+    onPhase: options.onPhase,
+    runTests: options.runTests,
+    produceRound: ({ latest, problems, onRetry }) =>
+      latest === undefined
+        ? generateBundle({
+            provider: options.provider,
+            example: options.example,
+            description: options.description,
+            scenarios: options.scenarios,
+            ...(options.reasoning === undefined ? {} : { reasoning: options.reasoning }),
+            onRetry,
+            tests: tests.tests,
+          })
+        : repairBundle({
+            provider: options.provider,
+            example: options.example,
+            description: options.description,
+            scenarios: options.scenarios,
+            ...(options.reasoning === undefined ? {} : { reasoning: options.reasoning }),
+            onRetry,
+            tests: tests.tests,
+            files: latest.files,
+            problems,
+          }),
+  });
+}
+
+/**
+ * What a step-13 revision needs on top of a generation: the bundle it is editing, and the
+ * streamer's feedback that says how.
+ *
+ * `scenarios` is the amended list — the sentences the running version was built against, with
+ * the change merged in. `previousScenarios` and `currentFiles` are the running version. The
+ * pipeline is otherwise identical to `generateGoof`: `reviseTests` in place of `writeTests`,
+ * `reviseBundle` as round one, and every round after it an ordinary `repairBundle` — a revision
+ * that fails to validate or fails a test is a repair like any other.
+ */
+export interface RevisePipelineOptions {
+  provider: LlmProvider;
+  example: WorkedExample;
+  /** The living description on the definition. */
+  description: string;
+  /** The streamer's feedback, verbatim. */
+  feedback: string;
+  /** The sentences the running version was built against. */
+  previousScenarios: Scenario[];
+  /** Those sentences with the change merged in. */
+  scenarios: Scenario[];
+  /** The running version's bundle. `logic.test.ts` is read from it if `currentTests` is unset. */
+  currentFiles: GoofBundleFiles;
+  /** The running version's `logic.test.ts`. Defaults to `currentFiles[logic.test.ts]`. */
+  currentTests?: string;
+  reasoning?: ReasoningEffort;
+  testsReasoning?: ReasoningEffort;
+  maxAttempts?: number;
+  onRetry?: (err: LlmAnswerUnusableError) => void;
+  onAttempt?: (attempt: GenerationAttempt) => void;
+  onTests?: (written: WrittenTests) => void;
+  onPhase?: (phase: GenerationPhase, round: number) => void;
+  runTests?: (files: GoofBundleFiles) => Promise<ValidationProblem[]>;
+}
+
+export async function reviseGoof(options: RevisePipelineOptions): Promise<GenerationResult> {
+  const maxAttempts = requireAttempts(options.maxAttempts);
+  const previousTests = options.currentTests ?? options.currentFiles[BUNDLE_TEST] ?? "";
+
+  options.onPhase?.("specifying", 1);
+  const tests = await reviseTests({
+    provider: options.provider,
+    example: options.example,
+    description: options.description,
+    scenarios: options.scenarios,
+    previousScenarios: options.previousScenarios,
+    previousTests,
+    ...(options.testsReasoning === undefined ? {} : { reasoning: options.testsReasoning }),
+    onRetry: options.onRetry,
+  });
+  options.onTests?.(tests);
+
+  return runRepairLoop({
+    maxAttempts,
+    provider: options.provider,
+    scenarios: options.scenarios,
+    tests,
+    firstPhase: "revising",
+    onRetry: options.onRetry,
+    onAttempt: options.onAttempt,
+    onPhase: options.onPhase,
+    runTests: options.runTests,
+    produceRound: ({ latest, problems, onRetry }) =>
+      latest === undefined
+        ? reviseBundle({
+            provider: options.provider,
+            example: options.example,
+            description: options.description,
+            feedback: options.feedback,
+            previousScenarios: options.previousScenarios,
+            scenarios: options.scenarios,
+            files: options.currentFiles,
+            tests: tests.tests,
+            ...(options.reasoning === undefined ? {} : { reasoning: options.reasoning }),
+            onRetry,
+          })
+        : repairBundle({
+            provider: options.provider,
+            example: options.example,
+            description: options.description,
+            scenarios: options.scenarios,
+            ...(options.reasoning === undefined ? {} : { reasoning: options.reasoning }),
+            onRetry,
+            tests: tests.tests,
+            files: latest.files,
+            problems,
+          }),
+  });
+}
+
+// Before the tests call rather than after the loop, where it used to live: a caller error that
+// costs a model call is a caller error that costs money.
+function requireAttempts(requested: number | undefined): number {
+  const maxAttempts = requested ?? DEFAULT_MAX_ATTEMPTS;
+  if (maxAttempts < 1) {
+    throw new Error(`maxAttempts must be at least 1, got ${maxAttempts}`);
+  }
+  return maxAttempts;
+}
+
+/**
+ * The capped repair loop, shared by `generateGoof` and `reviseGoof`.
+ *
+ * Everything that differs between a fresh build and a revision is decided by `produceRound` and
+ * `firstPhase`; the loop itself — validate, run the tests, record the round, absorb an unusable
+ * answer as a billed failed round, stop on convergence — is identical, and was identical before
+ * step 13 too (it is why `repairBundle` already took `scenarios` and `tests`).
+ */
+async function runRepairLoop(params: {
+  maxAttempts: number;
+  provider: LlmProvider;
+  scenarios: Scenario[] | undefined;
+  tests: WrittenTests;
+  firstPhase: "writing" | "revising";
+  produceRound: (args: {
+    latest: GeneratedBundle | undefined;
+    problems: ValidationProblem[];
+    onRetry: (err: LlmAnswerUnusableError) => void;
+  }) => Promise<GeneratedBundle>;
+  onRetry?: (err: LlmAnswerUnusableError) => void;
+  onAttempt?: (attempt: GenerationAttempt) => void;
+  onPhase?: (phase: GenerationPhase, round: number) => void;
+  runTests?: (files: GoofBundleFiles) => Promise<ValidationProblem[]>;
+}): Promise<GenerationResult> {
+  const attempts: GenerationAttempt[] = [];
+  let latest: GeneratedBundle | undefined;
+  let problems: ValidationProblem[] = [];
+
+  for (let round = 1; round <= params.maxAttempts; round++) {
+    params.onPhase?.(latest === undefined ? params.firstPhase : "fixing", round);
 
     /**
      * What a discarded first answer cost, when a round had to ask twice.
      *
      * Collected rather than dropped, and folded into the round's own usage below: the retry
-     * lives inside `generateBundle` precisely so a vendor hiccup does not consume a round, but
-     * it is still a billed call, and a round that quietly paid twice must not report the same
-     * number as one that paid once. This is the same money the throw path was losing.
+     * lives inside the model call precisely so a vendor hiccup does not consume a round, but it
+     * is still a billed call, and a round that quietly paid twice must not report the same
+     * number as one that paid once.
      */
     const discarded: LlmUsage[] = [];
-    const withRetry = { ...options, onRetry: (err: LlmAnswerUnusableError) => {
+    const onRetry = (err: LlmAnswerUnusableError) => {
       if (err.usage) discarded.push(err.usage);
-      options.onRetry?.(err);
-    } };
+      params.onRetry?.(err);
+    };
 
     let written: GeneratedBundle;
     try {
-      written =
-        latest === undefined
-          ? await generateBundle({ ...withRetry, tests: tests.tests })
-          : await repairBundle({
-              ...withRetry,
-              tests: tests.tests,
-              files: latest.files,
-              problems,
-            });
+      written = await params.produceRound({ latest, problems, onRetry });
     } catch (err) {
       /**
        * A round that was billed and produced nothing usable.
        *
-       * This used to leave the loop by exception, which made it the one kind of failed round
-       * that left no trace: `onAttempt` is where both the attempt row and the usage row are
-       * written, so a throw took the spend with it. Recorded as a round instead — because that
-       * is what it is. The model answered, the answer could not be parsed, and asking again is
-       * exactly what the next round already does for a bundle that failed to typecheck.
-       *
-       * Only `LlmAnswerUnusableError` is absorbed. Everything else — no credentials, an
-       * exhausted balance, a dead network — is not a bad round and must not be retried as one:
-       * those cost nothing, they will fail identically next time, and burning the remaining
-       * rounds against them turns one clear error into a slow one.
+       * Recorded as a failed round rather than left by exception: `onAttempt` is where both the
+       * attempt row and the usage row are written, so a throw would take the spend with it. Only
+       * `LlmAnswerUnusableError` is absorbed — no credentials, an exhausted balance and a dead
+       * network cost nothing, fail identically next time, and must not burn the round budget.
        */
       if (!(err instanceof LlmAnswerUnusableError)) throw err;
 
@@ -263,14 +412,11 @@ export async function generateGoof(options: PipelineOptions): Promise<Generation
       const failed: GenerationAttempt = {
         round,
         files: latest?.files ?? {},
-        // The row describes *this* round: it failed to answer, and that is the whole of it.
         problems: [unusable],
-        // A vendor that reported nothing leaves zeroes, which is honest: the alternative is
-        // inventing a number for a row whose whole purpose is to say what was spent.
         usage: addUsage(
           err.usage ?? {
-            provider: options.provider.name,
-            model: options.provider.model,
+            provider: params.provider.name,
+            model: params.provider.model,
             inputTokens: 0,
             outputTokens: 0,
           },
@@ -278,27 +424,22 @@ export async function generateGoof(options: PipelineOptions): Promise<Generation
         ),
       };
       attempts.push(failed);
-      options.onAttempt?.(failed);
-      /**
-       * Appended to what the next round already had to fix, not substituted for it. A repair
-       * round that fails to answer has not made the previous round's type errors go away, and
-       * replacing them here would send the round after it to fix a bundle it can no longer see
-       * anything wrong with.
-       */
+      params.onAttempt?.(failed);
+      // Appended to what the next round already had to fix, not substituted for it.
       problems = [...problems, unusable];
       continue;
     }
     latest = written;
 
-    options.onPhase?.("checking", round);
-    problems = validateBundle(latest.files, { scenarios: options.scenarios }).problems;
+    params.onPhase?.("checking", round);
+    problems = validateBundle(latest.files, { scenarios: params.scenarios }).problems;
 
     // Only once the static checks pass: a bundle that does not typecheck cannot be compiled,
     // and reporting "your tests did not run" alongside the type error that stopped them is
     // noise in front of the thing to fix.
-    if (problems.length === 0 && options.runTests) {
-      options.onPhase?.("testing", round);
-      problems = await options.runTests(latest.files);
+    if (problems.length === 0 && params.runTests) {
+      params.onPhase?.("testing", round);
+      problems = await params.runTests(latest.files);
     }
 
     const attempt: GenerationAttempt = {
@@ -308,26 +449,26 @@ export async function generateGoof(options: PipelineOptions): Promise<Generation
       usage: addUsage(latest.usage, discarded),
     };
     attempts.push(attempt);
-    options.onAttempt?.(attempt);
+    params.onAttempt?.(attempt);
 
     if (problems.length === 0) break;
   }
 
   /**
    * `latest` is undefined when every round threw before writing anything, which is a real run
-   * with real rows behind it. It reports as a failed generation rather than an exception, so
-   * the attempts it already recorded are what the caller sees.
+   * with real rows behind it. It reports as a failed run rather than an exception, so the
+   * attempts it already recorded are what the caller sees.
    */
   if (latest === undefined) {
     return {
       ok: false,
       name: "",
       summary: "",
-      tests,
+      tests: params.tests,
       files: {},
       problems,
       attempts,
-      usage: totalUsage(attempts, tests, options.provider),
+      usage: totalUsage(attempts, params.tests, params.provider),
     };
   }
 
@@ -335,11 +476,11 @@ export async function generateGoof(options: PipelineOptions): Promise<Generation
     ok: problems.length === 0,
     name: latest.name,
     summary: latest.summary,
-    tests,
+    tests: params.tests,
     files: latest.files,
     problems,
     attempts,
-    usage: totalUsage(attempts, tests, options.provider),
+    usage: totalUsage(attempts, params.tests, params.provider),
   };
 }
 

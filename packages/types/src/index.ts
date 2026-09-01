@@ -10,7 +10,12 @@
  * A goof's state is `unknown` here and stays `unknown`. The platform stores it, versions it,
  * broadcasts it, and never looks inside it.
  */
-import type { ControlDescriptor, ControlValue, Viewer } from "@goofs/goof-sdk";
+import type {
+  ControlDescriptor,
+  ControlValue,
+  GoofCapability,
+  Viewer,
+} from "@goofs/goof-sdk";
 
 export interface Streamer {
   id: string;
@@ -31,6 +36,46 @@ export interface GoofDefinition {
   origin: GoofOrigin;
   authorStreamerId: string | null;
   visibility: GoofVisibility;
+  /**
+   * The living copy of the approved scenarios — see `goof_definitions.scenarios`. Optional
+   * because a snapshot does not always carry it and pre-step-13 definitions do not have one.
+   */
+  scenarios?: Scenario[] | null;
+  /** Set when this private definition started as a fork of a library goof. */
+  forkedFrom?: { definitionId: string; version: number } | null;
+}
+
+/**
+ * A library goof as the browse list renders it: one row per `visibility: "library"` definition,
+ * joined to its latest version.
+ */
+export interface LibraryGoofSummary {
+  definitionId: string;
+  name: string;
+  description: string;
+  latestVersion: number;
+  capabilities: GoofCapability[];
+  /** The latest version's changelog, when it has one. */
+  changelog?: string[] | null;
+}
+
+/**
+ * One row of a goof's version history, for the Versions panel: rollback targets, the changelog
+ * that explains each, and whether switching to it keeps the goof's current state.
+ */
+export interface VersionSummary {
+  version: number;
+  parentVersion: number | null;
+  changelog: string[] | null;
+  compiledAt: string;
+  /** True when this version is the one the instance being viewed currently pins. */
+  pinned: boolean;
+  /**
+   * Whether `state.ts` is byte-identical to the pinned version's — i.e. switching to this
+   * version can keep the goof's live state and pool, or must reset them (with the streamer's
+   * confirmation).
+   */
+  stateCompatibleWithPinned: boolean;
 }
 
 /** One streamer's installation of a definition. Many instances per definition. */
@@ -425,7 +470,9 @@ export type GenerationPhase =
   | "fixing"
   | "checking"
   | "testing"
-  | "compiling";
+  | "compiling"
+  /** Step 13: the first round of a revision, editing the current bundle rather than writing one. */
+  | "revising";
 
 export interface GenerationJob {
   id: string;
@@ -484,6 +531,13 @@ export interface GenerationJob {
    * marked as one that was built past a no, and this is the only thing that remembers.
    */
   overridden?: boolean;
+  /**
+   * Set on a **step-13 revision** job instead of `instanceId`: the definition that got a new
+   * version and which version it is. The instance is not repinned by the job — the streamer
+   * promotes from the Versions panel — so the screen ends on "v{revisedVersion} is ready"
+   * rather than navigating anywhere.
+   */
+  revisedVersion?: number;
   startedAt: number;
   finishedAt?: number;
 }
@@ -532,6 +586,8 @@ export type GenerationOrigin = "web" | "cli";
  */
 export type GenerationOutcome =
   | "built"
+  /** Step 13: a new version was written into an existing definition. `definitionId` is set. */
+  | "revised"
   | "drafted"
   | "refused"
   | "failed-empty-draft"
@@ -545,9 +601,13 @@ export type GenerationEventKind =
   | "draft"
   | "decision"
   | "triage-review"
+  /** Step 13: the streamer's feedback, and the scenario diff it produced. */
+  | "revise"
   | "write-tests"
   | "round"
   | "compile"
+  /** Step 13: the plain-language changelog written for the new version. */
+  | "changelog"
   | "install";
 
 export type GenerationEventStatus = "ok" | "failed" | "skipped" | "refused" | "running";
@@ -617,12 +677,32 @@ export interface InstallEventPayload {
   instanceId: string;
 }
 
+/**
+ * `kind: "revise"` — step 13. The streamer's feedback verbatim, the version it was given
+ * against, and the scenario list before and after, so a run reads as "this sentence changed
+ * because they asked for X".
+ */
+export interface ReviseEventPayload {
+  feedback: string;
+  fromVersion: number;
+  previousScenarios: Scenario[];
+  amendedScenarios: Scenario[];
+}
+
+/** `kind: "changelog"` — the plain-language bullets written for the new version. */
+export interface ChangelogEventPayload {
+  version: number;
+  lines: string[];
+}
+
 export type GenerationEventPayload =
   | TriageEventPayload
   | DraftEventPayload
   | DecisionEventPayload
   | TriageReviewEventPayload
+  | ReviseEventPayload
   | WriteTestsEventPayload
   | RoundEventPayload
   | CompileEventPayload
+  | ChangelogEventPayload
   | InstallEventPayload;

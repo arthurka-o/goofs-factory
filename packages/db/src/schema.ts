@@ -17,6 +17,7 @@ import type {
   GenerationEventPayload,
   GenerationOutcome,
   GoofSpec,
+  Scenario,
   VoiceBinding,
 } from "@goofs/types";
 
@@ -119,6 +120,32 @@ export const goofDefinitions = sqliteTable("goof_definitions", {
   origin: text("origin").$type<"generated" | "library">().notNull().default("generated"),
   authorStreamerId: text("author_streamer_id").references(() => streamers.id),
   visibility: text("visibility").$type<"private" | "library">().notNull().default("private"),
+  /**
+   * The **living** copy of the approved scenarios — the ones a step-13 revision accrues to.
+   *
+   * The *frozen* copy is on each `goof_definition_versions.spec`: that says what the code in
+   * that row was built against and never changes. This is the current agreed intent, rewritten
+   * every time a new version is stored (`storeGoofVersion`), so a future revision starts from
+   * the latest understanding rather than replaying the first one.
+   *
+   * Null for every definition created before step 13 existed — a reader wanting the scenarios
+   * for such a goof falls back to the latest version's `spec.scenarios`, which is the honest
+   * source for a goof nobody has revised.
+   */
+  scenarios: text("scenarios", { mode: "json" }).$type<Scenario[]>(),
+  /**
+   * Set when this private definition began as a **fork** of a library goof — the streamer hit
+   * "Customize" on a shared goof, which cannot take an in-place new version, so v1 here is a
+   * byte copy of `{ definitionId, version }` and the streamer owns everything after it.
+   *
+   * Distinct from `generation_runs.basis`, which is per-run and prunable: this is the
+   * per-definition-forever fact the library UI shows ("started as a fork of Bingo v3", "Bingo
+   * has since moved to v5"). Null for a goof generated from a description.
+   */
+  forkedFrom: text("forked_from", { mode: "json" }).$type<{
+    definitionId: string;
+    version: number;
+  }>(),
   createdAt: text("created_at").notNull().default(now),
 });
 
@@ -170,6 +197,23 @@ export const goofDefinitionVersions = sqliteTable(
      * approved anything.
      */
     spec: text("spec", { mode: "json" }).$type<GoofSpec>(),
+    /**
+     * The version this one was revised from — set by a step-13 revision, usually `version - 1`
+     * but not always (a streamer can revise an older version after abandoning a newer one).
+     *
+     * Explicit rather than assumed so the Versions panel can draw the lineage without joining
+     * `generation_runs` (which is prunable). Null for a first version and for the contract
+     * goofs. A fork's v1 leaves this null and records the cross-definition origin on
+     * `goof_definitions.forkedFrom` instead.
+     */
+    parentVersion: integer("parent_version"),
+    /**
+     * Plain-language bullets, written by a cheap model call after this version compiled, saying
+     * what changed from `parentVersion` — for a streamer on an older version deciding whether to
+     * move. Stream terms, not diffs. Never mutated after insert, like everything else in this
+     * row. Null for a first version and anything generated before step 13.
+     */
+    changelog: text("changelog", { mode: "json" }).$type<string[]>(),
     /** Flags an instance as needing regeneration on load if the SDK moved under it. */
     sdkVersion: text("sdk_version").notNull(),
     compiledAt: text("compiled_at").notNull().default(now),

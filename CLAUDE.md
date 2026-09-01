@@ -104,6 +104,11 @@ Probes, which exist because a degraded provider is hard to distinguish from a wo
   `GenerationJobs` exactly as `POST /goofs` does, and storing a real definition + instance.
   `--model`, `--reasoning`, `--tests-reasoning` are measurement dials like `generate-goof`'s;
   `--edit-all` forces the second triage pass.
+- `pnpm --filter @goofs/runtime revise-web <instanceId> "<feedback>"` — **step 13** headless:
+  `GenerationJobs.startRevision` the way `POST /api/instances/:id/revise` does. Rewrites the
+  tests, edits the running bundle, stores version N+1 in the same definition, writes the
+  changelog; leaves the instance pinned where it was. Same `--reasoning` / `--tests-reasoning`
+  dials.
 - `pnpm --filter @goofs/runtime triage-probe` — ten descriptions with expected verdicts through
   the configured vendor, because nothing in `pnpm test` exercises triage's *judgment*. One
   description as an argument, or `--print-prompt` for free.

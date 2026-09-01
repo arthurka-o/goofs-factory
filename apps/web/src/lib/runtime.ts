@@ -4,8 +4,10 @@ import type {
   CreateContext,
   GenerationJob,
   InstanceSnapshot,
+  LibraryGoofSummary,
   PlatformAction,
   SubmittedScenario,
+  VersionSummary,
 } from "@goofs/types";
 import { env } from "./env";
 
@@ -103,6 +105,68 @@ export async function fetchGenerationJob(jobId: string): Promise<GenerationJob> 
     `/goofs/jobs/${encodeURIComponent(jobId)}`
   );
   return job;
+}
+
+// --- Library, versions, forking, step 13 --------------------------------------------------
+
+export async function fetchLibrary(): Promise<LibraryGoofSummary[]> {
+  const { goofs } = await call<{ goofs: LibraryGoofSummary[] }>("/library");
+  return goofs;
+}
+
+export async function installLibraryGoof(
+  definitionId: string,
+  streamerId: string
+): Promise<{ instanceId: string; version: number }> {
+  return call(`/library/${encodeURIComponent(definitionId)}/install`, {
+    method: "POST",
+    body: JSON.stringify({ streamerId }),
+  });
+}
+
+export interface VersionsView {
+  definitionId: string;
+  pinnedVersion: number;
+  visibility: string;
+  forkedFrom: { definitionId: string; version: number } | null;
+  canRevise: boolean;
+  versions: VersionSummary[];
+}
+
+export async function fetchVersions(instanceId: string): Promise<VersionsView> {
+  return call<VersionsView & { ok: true }>(
+    `/instances/${encodeURIComponent(instanceId)}/versions`
+  );
+}
+
+/** Step 13: revise the goof this instance runs. Returns the job to poll (as generation does). */
+export async function startRevision(
+  instanceId: string,
+  feedback: string
+): Promise<GenerationJob> {
+  const { job } = await call<{ job: GenerationJob }>(
+    `/instances/${encodeURIComponent(instanceId)}/revise`,
+    { method: "POST", body: JSON.stringify({ feedback }) }
+  );
+  return job;
+}
+
+export async function repinInstance(
+  instanceId: string,
+  version: number,
+  options: { definitionId?: string; resetState?: boolean } = {}
+): Promise<{ snapshot: InstanceSnapshot }> {
+  return call(`/instances/${encodeURIComponent(instanceId)}/version`, {
+    method: "POST",
+    body: JSON.stringify({ version, ...options }),
+  });
+}
+
+/** "Customize" a library goof: fork it to a private definition and repin this instance to v1. */
+export async function forkInstance(
+  instanceId: string
+): Promise<{ definitionId: string; version: number }> {
+  return call(`/instances/${encodeURIComponent(instanceId)}/fork`, { method: "POST" });
 }
 
 /** Proxied rather than fetched cross-origin, so module loading needs no CORS. */

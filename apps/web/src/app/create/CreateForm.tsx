@@ -332,6 +332,7 @@ const PHASE_LABEL: Record<GenerationPhase, string> = {
   drafting: "Working out what it would do",
   specifying: "Writing the checks it has to pass",
   writing: "Writing the code",
+  revising: "Making the change",
   fixing: "Fixing what was wrong",
   checking: "Checking it compiles",
   testing: "Running its own tests",
