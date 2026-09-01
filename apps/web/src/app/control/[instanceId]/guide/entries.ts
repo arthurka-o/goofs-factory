@@ -45,7 +45,7 @@ export const GUIDE: Record<string, GuideEntry> = {
     what:
       "Whether the goof is on your stream, and whether the chat driving it is real or rehearsed. Those are the two things to check before touching anything else.",
     how:
-      "They are independent facts and the old panel conflated them — a small badge in the header, and the dry/live switch buried three sections below next to the inject form. But 'is this running' and 'is this reaching real viewers' are different questions, and getting the second one wrong means testing in front of an audience. Running is persisted rather than derived from process uptime, so a deploy mid-stream resumes instead of silently stopping everything.",
+      "They are independent facts and the old panel conflated them — a badge for one, the dry/live switch buried in a tab for the other. Both are in the status bar now: 'is this running' and 'is this reaching real viewers' are the questions to answer before touching anything, and getting the second one wrong means testing in front of an audience. Running is persisted rather than derived from process uptime, so a deploy mid-stream resumes instead of silently stopping everything.",
     where: "goof_instances.running · ChatSourceRouter.mode()",
     code: "// Lifecycle is a persisted property, not a fact about uptime.\nconst rows = db.select({ id: goofInstances.id })\n  .from(goofInstances)\n  .where(eq(goofInstances.running, true)).all();",
   },
@@ -54,9 +54,9 @@ export const GUIDE: Record<string, GuideEntry> = {
     title: "Overlay preview",
     status: "redesign",
     what:
-      "The real overlay, in an iframe, exactly as OBS renders it. Press a control and watch what your audience sees change.",
+      "The real overlay, in an iframe, exactly as OBS renders it. A small muted glance in the rail; Expand grows it in place — the rail widens, the deck stays operable beside it — for watching a control land while you test. Window pops it out to park next to OBS. The corner chip toggles its audio, and starts muted.",
     how:
-      "The old panel had no preview at all, so every action meant alt-tabbing into OBS to find out what happened. This is the same token-gated route OBS loads, not a reimplementation — which means if it looks right here it is right there. Note it stays blank while the goof is stopped, and that is not a bug in this component: the runtime only compiles a bundle on start, so the view chunk genuinely does not exist to serve yet.",
+      "The old panel had no preview at all, so every action meant alt-tabbing into OBS; the redesign after that made it the centrepiece, which crowded out the controls. It sits in the rail now. This is the same token-gated route OBS loads (plus `?preview=1`), not a reimplementation — if it looks right here it is right there. The frame is inert (`pointer-events: none`) so a stray click can't wake its audio and double TTS onto the stream; `?preview=1` swaps click-anywhere-to-unblock for a mute toggle the panel drives over postMessage. Muted takes the overlay's master gain to zero with the context still running, so a line that played while muted is finished rather than frozen and waiting to replay when you unmute. It stays blank while the goof is stopped because the runtime only compiles a bundle on start — the view chunk genuinely does not exist to serve yet.",
     where: "app/overlay/[instanceId]/[token]/",
     code: "// The chunk 404s unless the instance is running — the manager\n// compiles on start and viewChunkPath reads that map.\nviewChunkPath(bundleHash: string): string | null {\n  return this.compiled.get(bundleHash)?.viewChunkPath ?? null;\n}",
   },
@@ -246,11 +246,11 @@ export const GUIDE: Record<string, GuideEntry> = {
   },
 
   devtab: {
-    title: "Developer drawer",
+    title: "Developer disclosure",
     status: "redesign",
-    what: "Raw events, the log, and stored state — kept, but out of the way.",
+    what: "Raw events, the log, and stored state — kept, but collapsed at the foot of the rail.",
     how:
-      "All three were in the streamer's face in the old panel; the log was even open by default. A JSON dump is developer output, not product UX. It stays reachable rather than removed, because until the generation pipeline exists this is the fastest way to see whether a goof is doing what it claims.",
+      "All three were in the streamer's face in the old panel; the log was even open by default. A JSON dump is developer output, not product UX. It was a third tab in the last pass, which put it on equal footing with Rehearse and Setup; it is a closed disclosure now. It stays reachable rather than removed, because this is still the fastest way to see whether a goof is doing what it claims.",
     where: "RailTabs.tsx",
   },
 

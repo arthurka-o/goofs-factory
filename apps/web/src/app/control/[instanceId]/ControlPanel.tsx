@@ -13,11 +13,14 @@ import { G, GuideDock, GuideProvider, GuideToggle } from "./guide/Guide";
 /**
  * The control desk.
  *
- * Laid out around one question: *what is on my stream right now*. The overlay preview is the
- * largest thing on the page and the goof's own actions sit directly beneath it, because that
- * pair is what a streamer touches mid-broadcast. Everything configured once — the OBS link,
- * voices, goof settings — moved to the rail, and the diagnostics that used to greet you on load
- * moved behind a tab.
+ * Laid out around one question: *what is on my stream right now*. The goof's own controls are
+ * the widest thing on the page, because operating them is what a streamer does mid-broadcast
+ * and a complex goof can declare a lot of them. The overlay preview sits in the rail as a
+ * glance — small and muted by default; "Expand" widens the rail and grows the preview into it
+ * in place, with the deck still operable beside it, rather than a modal that buries the
+ * controls it exists to test. Everything configured once (the
+ * OBS link, voices, goof settings) is in the rail; revision opens in its own drawer; the
+ * diagnostics that used to greet you on load are a disclosure at the foot of the rail.
  *
  * The panel is still generic: it renders whatever the instance publishes and knows nothing
  * about any particular goof. Pointing this route at a different instance changes the whole desk
@@ -54,6 +57,13 @@ export function ControlPanel({
   const [pool, setPool] = useState(snapshot.state.pool);
   const [logs, setLogs] = useState<LogLine[]>([]);
   const [error, setError] = useState<string | null>(null);
+  // Revision is a slow, deliberative task — describe a change, wait out a generation, pick a
+  // version. It used to sit in the live column under the controls; it opens in a drawer now so
+  // the desk stays about operating the goof that is on stream right now.
+  const [reviseOpen, setReviseOpen] = useState(false);
+  // "Expand" the preview: the rail column widens and the preview grows into it, in place, with
+  // the deck still operable beside it — the layout for watching a control land while you test.
+  const [previewWide, setPreviewWide] = useState(false);
   // Fetched only when the goof actually has an audio control, to back its clip picker.
   const [audioAssets, setAudioAssets] = useState<StoredAsset[]>([]);
   // A desk detached from the runtime is worse than an obviously broken one: presses still
@@ -267,6 +277,15 @@ export function ControlPanel({
     if (hasAudioControl) void refreshAudioAssets();
   }, [hasAudioControl, refreshAudioAssets]);
 
+  useEffect(() => {
+    if (!reviseOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setReviseOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [reviseOpen]);
+
   const liveSnapshot: InstanceSnapshot = {
     ...snapshot,
     running,
@@ -288,14 +307,31 @@ export function ControlPanel({
 
           <span className="tally-name">
             <strong>{snapshot.definition.name}</strong>
-            <span className="muted">
-              v{snapshot.instance.pinnedVersion} · {snapshot.bundleHash.slice(0, 8)}
-            </span>
+            <span className="muted">v{snapshot.instance.pinnedVersion}</span>
           </span>
 
-          <span className={chatMode === "dry" ? "tally-chat" : "tally-chat unproven"}>
-            {chatMode === "dry" ? "rehearsal chat" : "live chat · unproven"}
-          </span>
+          {/* The highest-stakes switch on the page — getting it wrong means testing in front of
+              an audience — so it is the switch itself up here, not a badge reporting its state
+              from a tab away. */}
+          <G id="chatmode" as="span" className="tally-chatswitch">
+            <span className="seg seg-sm">
+              <button
+                className={chatMode === "dry" ? "seg-on" : ""}
+                onClick={() => void platform({ type: "setChatMode", mode: "dry" })}
+              >
+                Rehearsal
+              </button>
+              <button
+                className={chatMode === "live" ? "seg-on seg-live" : ""}
+                onClick={() => void platform({ type: "setChatMode", mode: "live" })}
+              >
+                Live chat
+              </button>
+            </span>
+            {chatMode === "live" ? (
+              <span className="tally-chat unproven">unproven</span>
+            ) : null}
+          </G>
 
           {connected ? null : (
             <span className="tally-chat unproven">reconnecting · panel may be stale</span>
@@ -303,6 +339,9 @@ export function ControlPanel({
         </G>
 
         <span className="tally-actions">
+          <button className="btn-quiet" onClick={() => setReviseOpen(true)}>
+            Revise
+          </button>
           {plumbingHref ? (
             <a className="btn-quiet" href={plumbingHref}>
               Plumbing
@@ -323,16 +362,8 @@ export function ControlPanel({
 
       {error ? <div className="error">{error}</div> : null}
 
-      <div className="desk">
+      <div className={previewWide ? "desk desk-preview-wide" : "desk"}>
         <div className="desk-main">
-          <G id="preview">
-            <OverlayPreview
-              instanceId={instanceId}
-              overlayToken={snapshot.instance.overlayToken}
-              running={running}
-            />
-          </G>
-
           <G id="controls" as="section" className="card">
             <div className="card-head">
               <h2>Controls</h2>
@@ -358,24 +389,67 @@ export function ControlPanel({
               </G>
             </div>
           </G>
-
-          <VersionsAndChanges instanceId={instanceId} onChanged={() => void resync()} />
         </div>
 
-        <RailTabs
-          snapshot={liveSnapshot}
-          chatMode={chatMode}
-          running={running}
-          controls={controls}
-          values={values}
-          goofState={goofState}
-          logs={logs}
-          overlayUrl={overlayUrl}
-          onPlatform={(action) => void platform(action)}
-          onDispatch={(id, v) => void dispatchControl(id, v)}
-          onUpload={upload}
-        />
+        <div className="rail-col">
+          <G id="preview">
+            <OverlayPreview
+              instanceId={instanceId}
+              overlayToken={snapshot.instance.overlayToken}
+              running={running}
+              wide={previewWide}
+              onToggleWide={() => setPreviewWide((w) => !w)}
+            />
+          </G>
+
+          <RailTabs
+            snapshot={liveSnapshot}
+            chatMode={chatMode}
+            running={running}
+            controls={controls}
+            values={values}
+            goofState={goofState}
+            logs={logs}
+            overlayUrl={overlayUrl}
+            onPlatform={(action) => void platform(action)}
+            onDispatch={(id, v) => void dispatchControl(id, v)}
+            onUpload={upload}
+          />
+        </div>
       </div>
+
+      {reviseOpen ? (
+        <div
+          className="drawer-scrim"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setReviseOpen(false);
+          }}
+        >
+          <aside
+            className="drawer"
+            role="dialog"
+            aria-modal
+            aria-label="Revise this goof"
+          >
+            <header className="drawer-head">
+              <h2>Revise this goof</h2>
+              <button
+                className="drawer-close"
+                onClick={() => setReviseOpen(false)}
+                aria-label="Close"
+              >
+                ×
+              </button>
+            </header>
+            <div className="drawer-body">
+              <VersionsAndChanges
+                instanceId={instanceId}
+                onChanged={() => void resync()}
+              />
+            </div>
+          </aside>
+        </div>
+      ) : null}
 
       <GuideDock />
     </GuideProvider>

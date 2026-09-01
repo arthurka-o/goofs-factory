@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
-import type { Browser } from "playwright";
+import { chromium, type Browser } from "playwright";
 import { startPlatform, type Platform } from "../src/platform";
 import {
   distinctCount,
@@ -128,6 +128,137 @@ describe("two speakers", () => {
     );
     assert.deepEqual(pageProblems(page), []);
     await page.close();
+  });
+});
+
+describe("preview mute", () => {
+  /**
+   * The panel loads the overlay with `?preview=1`, which starts muted and takes its mute
+   * toggle over `postMessage`. Muted is the master gain at zero with the context still
+   * running — not a suspended context — so a line played while muted advances in real time and
+   * is gone (or at its live position) by the time you unmute, rather than frozen and waiting
+   * to replay from seconds ago.
+   */
+  test("a line played while muted advances in real time and is not replayed on unmute", { timeout: 120_000 }, async () => {
+    await platform.start("inst-spotlight");
+    const page = await openOverlay(
+      browser,
+      `${platform.overlayUrl("inst-spotlight")}?preview=1`
+    );
+
+    await platform.inject("inst-spotlight", "pixel_pat", "!play");
+    assert.equal((await platform.press("inst-spotlight", "reroll")).handled, true);
+    await waitForSpeakers(page, ["spotlight"]);
+
+    assert.equal(
+      await page.evaluate(() => (window as { __previewAudioState?: string }).__previewAudioState),
+      "muted",
+      "the preview did not come up muted"
+    );
+
+    await platform.inject("inst-spotlight", "pixel_pat", "A fairly long spoken line for the spotlight to read aloud.");
+    await page.waitForFunction(() => document.querySelectorAll("audio").length > 0, undefined, {
+      timeout: 30_000,
+    });
+
+    // The avatar animates even while muted — the analyser sits before the master gain — which
+    // is how we know the line is genuinely playing (silently), not dropped.
+    assert.ok(
+      peakScale((await sampleSpeakers(page, ["spotlight"], 1500)).spotlight) > MOVED,
+      "the muted line was not playing at all"
+    );
+
+    await new Promise((resolve) => setTimeout(resolve, 2500));
+    const muted = await page.evaluate(() => {
+      const a = document.querySelector("audio")!;
+      return { t: a.currentTime, count: document.querySelectorAll("audio").length };
+    });
+    assert.ok(
+      muted.t > 2,
+      `the muted line did not advance in real time — currentTime ${muted.t}, which is a frozen (suspended) context`
+    );
+
+    await page.evaluate(() =>
+      window.postMessage({ type: "goofs:preview-audio", muted: false }, "*")
+    );
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    const unmuted = await page.evaluate(() => {
+      const els = Array.from(document.querySelectorAll("audio"));
+      return {
+        t: els[0]?.currentTime ?? 0,
+        count: els.length,
+        state: (window as { __previewAudioState?: string }).__previewAudioState,
+      };
+    });
+
+    assert.equal(unmuted.state, "unmuted");
+    assert.equal(
+      unmuted.count,
+      muted.count,
+      "unmuting created another audio element — the line was replayed from the start"
+    );
+    assert.ok(
+      unmuted.t >= muted.t,
+      `currentTime went backwards on unmute (${muted.t} -> ${unmuted.t}) — the line restarted instead of continuing live`
+    );
+    assert.deepEqual(pageProblems(page), []);
+    await page.close();
+  });
+
+  /**
+   * When the browser parks the context on load (no autoplay grant for the frame), the
+   * mount-time `mute()` calls each hold a pending `resume()`. An earlier version awaited those,
+   * so their trailing gain-to-zero fired only when the *unmute* click finally resumed the
+   * context — landing right on top of the unmute's gain-to-one. The symptom was that unmuting
+   * took three clicks. This drives it through a real parent-frame click, like the panel.
+   */
+  test("unmuting takes one click even when the browser parked the context on load", { timeout: 120_000 }, async () => {
+    const strict = await chromium.launch({
+      args: ["--autoplay-policy=document-user-activation-required"],
+    });
+    try {
+      await platform.start("inst-spotlight");
+      const page = await strict.newPage({ viewport: { width: 1280, height: 720 } });
+      const overlay = `${platform.overlayUrl("inst-spotlight")}?preview=1`;
+      // A stand-in panel: a real button, and the overlay in an inert iframe, exactly as the
+      // control panel embeds it.
+      await page.setContent(
+        `<button id="toggle" style="font-size:20px">toggle</button>` +
+          `<iframe id="f" src="${overlay}" width="960" height="540" style="pointer-events:none"></iframe>` +
+          `<script>
+             let muted = true;
+             document.getElementById("toggle").onclick = () => {
+               muted = !muted;
+               document.getElementById("f").contentWindow.postMessage(
+                 { type: "goofs:preview-audio", muted }, "*"
+               );
+             };
+           </script>`,
+        { waitUntil: "domcontentloaded" }
+      );
+
+      const body = page.frameLocator("#f").locator("body");
+      const frameState = () =>
+        body.evaluate(() => (window as { __previewAudioState?: string }).__previewAudioState);
+
+      await body.waitFor({ state: "attached", timeout: 30_000 });
+      for (let i = 0; i < 40 && (await frameState()) === undefined; i++) {
+        await page.waitForTimeout(250);
+      }
+      assert.equal(await frameState(), "muted", "did not come up muted");
+
+      await page.click("#toggle"); // one real click
+      await page.waitForTimeout(700);
+      assert.equal(
+        await frameState(),
+        "unmuted",
+        "one unmute click did not take — the context resumed but the gain stayed at zero"
+      );
+
+      await page.close();
+    } finally {
+      await strict.close();
+    }
   });
 });
 

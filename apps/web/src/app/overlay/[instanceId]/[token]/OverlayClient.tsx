@@ -25,6 +25,7 @@ export function OverlayClient({
   initialVersion,
   initialControls,
   wsUrl,
+  preview = false,
 }: {
   instanceId: string;
   token: string;
@@ -36,8 +37,15 @@ export function OverlayClient({
   initialVersion: number;
   initialControls: Record<string, ControlValue>;
   wsUrl: string;
+  /**
+   * True only when this is the control panel's own preview (`?preview=1`), never an OBS
+   * Browser Source. It swaps click-anywhere-to-unblock — right for OBS, wrong for a panel —
+   * for a mute toggle the panel drives over `postMessage`, and starts muted.
+   */
+  preview?: boolean;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const audioRef = useRef<OverlayAudio | null>(null);
   const [blocked, setBlocked] = useState(false);
 
   /**
@@ -55,7 +63,11 @@ export function OverlayClient({
     if (!container) return;
 
     let disposed = false;
-    const audio = new OverlayAudio(() => containerRef.current);
+    const audio = new OverlayAudio(() => containerRef.current, preview);
+    audioRef.current = audio;
+    // Arm the preview muted — bring the (silent) graph up now so its clock is already running
+    // when a line arrives, and unmuting lands at the live position instead of replaying.
+    if (preview) void audio.mute();
     let handle: ReturnType<ViewChunk["mount"]> | null = null;
     let socket: WebSocket | null = null;
 
@@ -168,8 +180,13 @@ export function OverlayClient({
     const unblock = () => {
       void audio.resume().then(() => setBlocked(audio.isBlocked()));
     };
-    window.addEventListener("pointerdown", unblock);
-    window.addEventListener("keydown", unblock);
+    // In preview the control panel owns a deliberate mute toggle (the postMessage effect
+    // below), so a stray click in the frame must not start audio. In OBS or a direct browser
+    // tab, click-anywhere is the documented way to satisfy autoplay policy.
+    if (!preview) {
+      window.addEventListener("pointerdown", unblock);
+      window.addEventListener("keydown", unblock);
+    }
 
     return () => {
       disposed = true;
@@ -178,13 +195,46 @@ export function OverlayClient({
       socket?.close();
       handle?.unmount();
       audio.dispose();
+      audioRef.current = null;
     };
-  }, [instanceId, token, bundleHash, hasView, wsUrl]);
+  }, [instanceId, token, bundleHash, hasView, wsUrl, preview]);
+
+  /**
+   * Preview only. The panel's mute toggle talks to this over `postMessage` — the toggle lives
+   * up there because that is where a streamer looks for panel controls — and this reports the
+   * real context state back, so the toggle cannot claim audio is on when the browser refused.
+   */
+  useEffect(() => {
+    if (!preview) return;
+
+    // Always the real state, never a guess.
+    const report = () => {
+      const audible = audioRef.current?.audible ?? false;
+      (window as unknown as { __previewAudioState?: string }).__previewAudioState = audible
+        ? "unmuted"
+        : "muted";
+      window.parent?.postMessage({ type: "goofs:preview-audio-state", muted: !audible }, "*");
+    };
+
+    // Arm muted on load and report once it has settled. Idempotent with the `audio.mute()` the
+    // mount effect already fired.
+    void (audioRef.current?.mute() ?? Promise.resolve()).then(report);
+
+    const onMessage = (event: MessageEvent) => {
+      const data = event.data as { type?: string; muted?: boolean } | null;
+      if (!data || data.type !== "goofs:preview-audio") return;
+      const audio = audioRef.current;
+      if (!audio) return;
+      void (data.muted ? audio.mute() : audio.unlock()).then(report);
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [preview]);
 
   return (
     <>
       <div ref={containerRef} style={{ position: "fixed", inset: 0 }} />
-      {blocked ? (
+      {!preview && blocked ? (
         <div
           style={{
             position: "fixed",
