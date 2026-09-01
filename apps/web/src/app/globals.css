@@ -672,40 +672,6 @@ p {
   overflow: hidden;
   min-width: 0;
 }
-.rail-tabs {
-  display: flex;
-  gap: 2px;
-  padding: 0.5rem 0.5rem 0;
-  background: var(--raised);
-  border-bottom: 1px solid var(--border);
-}
-.rail-tab {
-  flex: 1;
-  padding: 0.55rem 0.5rem 0.6rem;
-  background: transparent;
-  border: 0;
-  border-bottom: 2px solid transparent;
-  margin-bottom: -1px;
-  color: var(--muted);
-  font: inherit;
-  font-size: 0.85rem;
-  font-weight: 600;
-  cursor: pointer;
-  transition: color 120ms ease, border-color 120ms ease;
-}
-.rail-tab:hover {
-  color: var(--text);
-}
-.rail-tab-on {
-  color: var(--accent);
-  border-bottom-color: var(--accent);
-}
-/* Guide-pinned tabs are wrapped in an anchor element; it has to carry the flex sizing itself
-   or the wrapped tabs stop sharing width evenly with the unwrapped one. */
-.rail-tabs .tab-wrap {
-  flex: 1;
-  display: flex;
-}
 .rail-pane {
   padding: 1rem;
   max-height: 62vh;
@@ -722,7 +688,17 @@ p {
   border-bottom: 0;
 }
 
-/* Developer output — a closed disclosure at the foot of the rail, not a peer of the tabs. */
+/* The set-once and diagnostic disclosures at the foot of the rail — Setup, then Developer.
+   Closed by default so the operating view stays calm; not peers of the deck. */
+.rail-fold {
+  display: block;
+}
+/* The guide pin would clip against the rail's overflow at the default -0.55rem offset, so on a
+   full-width fold it sits just inside the summary row instead. */
+.rail-fold > .g-pin {
+  top: 0.5rem;
+  right: 0.6rem;
+}
 .rail-dev {
   border-top: 1px solid var(--border);
   background: var(--raised);

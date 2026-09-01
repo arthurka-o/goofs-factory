@@ -1,11 +1,12 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import type { ControlDescriptor, ControlValue } from "@goofs/goof-sdk";
 import type {
   ChatMode,
   InstanceSnapshot,
   InstanceUsage,
+  PanelMode,
   PlatformAction,
   TtsProviderInfo,
   VoiceBinding,
@@ -14,16 +15,14 @@ import { ActionDeck, settingControls } from "./ActionDeck";
 import { G } from "./guide/Guide";
 
 /**
- * The side rail, split by *how often you touch it* rather than by which subsystem owns it.
+ * The side rail, driven by the panel's Live/Test mode rather than by a tab bar.
  *
- * Rehearse is used constantly before going live; Setup is configured once. Those are the two
- * tabs. The developer output — raw events, the log, the state dump — is neither, so it is a
- * disclosure at the foot of the rail rather than a third tab pretending to be their peer. The
- * previous panel stacked all three in one column with the JSON blob and the log open by
- * default, which buried the thing a streamer actually came for.
+ * Rehearse tooling — the fabricated audience, injection, the burst — only exists while the
+ * panel is in Test, because it is meaningless (and a small trap) beside a live audience. Setup
+ * is configured once, so it sits as a disclosure at the foot in both modes rather than
+ * competing for the pane. Developer output is a second disclosure below it. In Live the rail
+ * is just the preview and those two closed disclosures — the calm operating view.
  */
-
-type Tab = "rehearse" | "setup";
 
 interface LogLine {
   level: string;
@@ -31,8 +30,9 @@ interface LogLine {
   at: string;
 }
 
-export function RailTabs(props: {
+export function Rail(props: {
   snapshot: InstanceSnapshot;
+  panelMode: PanelMode;
   chatMode: ChatMode;
   running: boolean;
   controls: ControlDescriptor[];
@@ -44,59 +44,35 @@ export function RailTabs(props: {
   onDispatch: (controlId: string, value: ControlValue) => void;
   onUpload: (file: File) => Promise<string | null>;
 }) {
-  const [tab, setTab] = useState<Tab>("rehearse");
-
   return (
     <div className="rail">
-      <div className="rail-tabs" role="tablist">
-        <TabButton id="rehearse" tab={tab} setTab={setTab}>
-          Rehearse
-        </TabButton>
-        {/* The tab whose *existence* is the design decision gets its pin here, on the tab
-            itself, rather than inside the pane — a pin you can only reach by first opening the
-            thing cannot explain why the thing is separate. */}
-        <G id="setuptab" as="span" className="tab-wrap">
-          <TabButton id="setup" tab={tab} setTab={setTab}>
-            Setup
-          </TabButton>
-        </G>
-      </div>
+      {props.panelMode === "test" ? (
+        <div className="rail-pane">
+          <RehearsePane {...props} />
+        </div>
+      ) : null}
 
-      <div className="rail-pane">
-        {tab === "rehearse" ? <RehearsePane {...props} /> : null}
-        {tab === "setup" ? <SetupPane {...props} /> : null}
-      </div>
+      {/* Set-once, so a disclosure rather than a pane in the path of every mid-stream action.
+          The pin wraps the whole disclosure so it is reachable while collapsed — a pin you can
+          only see after opening the thing cannot explain why the thing is separate. */}
+      <G id="setuptab" as="div" className="rail-fold">
+        <details className="rail-dev">
+          <summary className="rail-dev-summary">Setup</summary>
+          <div className="rail-dev-body">
+            <SetupPane {...props} />
+          </div>
+        </details>
+      </G>
 
-      <details className="rail-dev">
-        <summary className="rail-dev-summary">Developer</summary>
-        <G id="devtab" as="div" className="rail-dev-body">
-          <DevPane {...props} />
-        </G>
-      </details>
+      <G id="devtab" as="div" className="rail-fold">
+        <details className="rail-dev">
+          <summary className="rail-dev-summary">Developer</summary>
+          <div className="rail-dev-body">
+            <DevPane {...props} />
+          </div>
+        </details>
+      </G>
     </div>
-  );
-}
-
-function TabButton({
-  id,
-  tab,
-  setTab,
-  children,
-}: {
-  id: Tab;
-  tab: Tab;
-  setTab: (t: Tab) => void;
-  children: ReactNode;
-}) {
-  return (
-    <button
-      role="tab"
-      aria-selected={tab === id}
-      className={tab === id ? "rail-tab rail-tab-on" : "rail-tab"}
-      onClick={() => setTab(id)}
-    >
-      {children}
-    </button>
   );
 }
 
@@ -115,34 +91,39 @@ function RehearsePane({
 
   return (
     <>
-      {/* The dry/live switch itself lives in the header now — it is too consequential to be a
-          tab deep. What stays here is the note on what the current mode means. */}
+      {/* Both switches — Live/Test and the simulated/real sub-switch — live in the status bar
+          now. What stays here is the note on what the current source means, and the tools that
+          only make sense against the fabricated one. */}
       <G id="chatmode" as="section" className="rail-sec">
         <h3>Chat source</h3>
         <p className="muted">
           {chatMode === "dry"
-            ? "Rehearsal: same runtime, fabricated chat. The goof cannot tell the difference."
-            : "Live chat: reading your real Twitch channel. This path has never been exercised against a real app — treat it as unproven."}
+            ? "Simulated: the same runtime reading a fabricated audience. The goof cannot tell the difference."
+            : "Live chat: this goof is reading your real Twitch channel from the test surface. This path has never been exercised against a real app — treat it as unproven."}
         </p>
       </G>
 
-      <G id="inject" as="section" className="rail-sec">
-        <h3>Send a message</h3>
-        <InjectChat
-          onInject={(userLogin, text) =>
-            onPlatform({ type: "injectChatMessage", userLogin, text })
-          }
-        />
-      </G>
+      {chatMode === "dry" ? (
+        <>
+          <G id="inject" as="section" className="rail-sec">
+            <h3>Send a message</h3>
+            <InjectChat
+              onInject={(userLogin, text) =>
+                onPlatform({ type: "injectChatMessage", userLogin, text })
+              }
+            />
+          </G>
 
-      <G id="cast" as="section" className="rail-sec">
-        <h3>Fabricated audience</h3>
-        <AudienceControls
-          rehearsal={snapshot.rehearsal}
-          poolCommands={Object.keys(snapshot.state.pool)}
-          onPlatform={onPlatform}
-        />
-      </G>
+          <G id="cast" as="section" className="rail-sec">
+            <h3>Fabricated audience</h3>
+            <AudienceControls
+              rehearsal={snapshot.rehearsal}
+              poolCommands={Object.keys(snapshot.state.pool)}
+              onPlatform={onPlatform}
+            />
+          </G>
+        </>
+      ) : null}
 
       <G id="pool" as="section" className="rail-sec">
         <h3>Viewer pool</h3>

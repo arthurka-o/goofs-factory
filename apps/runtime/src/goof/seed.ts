@@ -160,6 +160,14 @@ export interface StoreVersionIdentity {
 /** {@link StoreVersionIdentity} plus the instance an install or a seed also creates. */
 export interface StoredGoofIdentity extends StoreVersionIdentity {
   instanceId: string;
+  /**
+   * The instance's opening surface and chat source. Omitted by a real install and a fresh
+   * generation — a streamer wants their new goof on their stream, so the row default is
+   * `('live', 'live')`. The contract goofs pass `('test', 'dry')`: they exist to be exercised
+   * against the fabricated cast, not to sit on an unconnected live channel.
+   */
+  panelMode?: "live" | "test";
+  chatMode?: "dry" | "live";
 }
 
 /**
@@ -184,6 +192,8 @@ export async function seedGoofBundle(
     kind: fixture.kind,
     origin: "library",
     visibility: "library",
+    panelMode: "test",
+    chatMode: "dry",
   });
 }
 
@@ -349,10 +359,26 @@ export async function storeGoofBundle(
         goofDefinitionId: identity.definitionId,
         pinnedVersion: stored.version,
         running: false,
+        panelMode: identity.panelMode ?? "live",
+        chatMode: identity.chatMode ?? "live",
         overlayToken: randomUUID(),
       })
       .run();
-  } else if (existing.pinnedVersion !== stored.version) {
+  } else if (identity.panelMode !== undefined || identity.chatMode !== undefined) {
+    // A caller that states the modes — the contract goofs — pins them on every boot. They are
+    // fixtures for exercising the platform, not a streamer's install, so `('test', 'dry')` is
+    // where they belong. This also carries a pre-existing dev row past the migration, which
+    // added the columns at the `'live'` default.
+    db.update(goofInstances)
+      .set({
+        panelMode: identity.panelMode ?? existing.panelMode,
+        chatMode: identity.chatMode ?? existing.chatMode,
+      })
+      .where(eq(goofInstances.id, instanceId))
+      .run();
+  }
+
+  if (existing && existing.pinnedVersion !== stored.version) {
     // Reachable only by re-seeding a fixture, and that is a property of the ids rather than a
     // check here: a generated goof gets a fresh definition and a fresh instance every time, so
     // it never finds an `existing` to repin. A real instance pins its version precisely so a
@@ -416,6 +442,9 @@ export async function seedContractGoofs(options: SeedOptions): Promise<SeededGoo
  * Adds a second instance of an existing definition. Used by the contract harness to prove
  * one definition can serve many instances with fully independent state — the cheapest
  * available check that the definition/instance split and capability-passing actually hold.
+ *
+ * Seeded `('test', 'dry')` like the contract goofs: the harness is a rehearsal rig, and its
+ * tests drive goofs from `platform.simulated`, which only a `dry` instance hears.
  */
 export function createInstance(
   db: Db,
@@ -429,6 +458,8 @@ export function createInstance(
       goofDefinitionId: params.definitionId,
       pinnedVersion: params.version,
       running: false,
+      panelMode: "test",
+      chatMode: "dry",
       overlayToken: randomUUID(),
     })
     .onConflictDoNothing()

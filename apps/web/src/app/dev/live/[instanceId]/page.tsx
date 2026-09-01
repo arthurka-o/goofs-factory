@@ -57,6 +57,10 @@ export default async function LiveWirePage({
             <code>{String(snapshot.running)}</code>
           </span>
           <span>
+            <em>panel</em>
+            <code>{snapshot.panelMode}</code>
+          </span>
+          <span>
             <em>chat</em>
             <code>{snapshot.chatMode}</code>
           </span>

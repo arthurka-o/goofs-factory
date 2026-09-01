@@ -3,12 +3,12 @@
 **The only place milestone status lives.** README and [Implementation Plan](Implementation%20Plan.md)
 link here rather than restating it. If you update state, update it here and nowhere else.
 
-Last verified: 2026-08-31 on `master`, which is the working branch — all work lands there directly.
+Last verified: 2026-09-02 on `master`, which is the working branch — all work lands there directly.
 
 ## Gate
 
-`pnpm typecheck` — 12 tasks, clean. `pnpm test` — **335 passing, 0 failing** (codegen 122,
-runtime 97, platform-primitives 39, tts 19, llm 20, web 38). `pnpm test:browser` — 3 passing,
+`pnpm typecheck` — 12 tasks, clean. `pnpm test` — **340 passing, 0 failing** (codegen 122,
+runtime 102, platform-primitives 39, tts 19, llm 20, web 38). `pnpm test:browser` — 5 passing,
 separate because it needs Playwright's Chromium on the machine, which `pnpm test`'s "runs on a
 fresh checkout" promise cannot cover.
 
@@ -27,7 +27,7 @@ rather than the import graph.
 | M2 The contract | **Done.** All three "done when" conditions automated in `apps/runtime/test/contract.test.ts`, now against **three** structurally different goofs — `spotlight`, `bingo`, and `soundboard` (no view, no state, no capability; exists to hold the `audio` control kind honest). |
 | M3 Overlay host + panel + graphics library | **Done.** All three verified against both goofs on real processes. |
 | M4 TTS + audio-reactive animation | **Done.** Real speech via Azure; one speaker and two independent speakers both asserted by the browser harness. Every TTS and LLM call is metered per instance. |
-| M5 Dry-mode | **Done.** A fabricated cast fills a goof's pool unprompted and drives the whole speech path with no real viewer and no API key. |
+| M5 Dry-mode | **Done.** A fabricated cast fills a goof's pool unprompted and drives the whole speech path with no real viewer and no API key. Chat source is **per instance** now (`goof_instances.panelMode` / `chatMode`): the control panel's Live/Test switch wires each goof to the simulated cast or the real channel independently, so one goof stays on air while another is rehearsed. `apps/runtime/test/chatMode.test.ts`. |
 | M6 LLM codegen pipeline | **Partial.** See below. |
 | M7 Feedback pass (step 13) | **Partial.** Revise-in-place is built: feedback → new approved sentence → tests rewrite → `reviseBundle` (round one) → repair rounds → version N+1 in the same definition, LLM changelog, `generation_runs.basis` set. Instance is not repinned; the streamer promotes or rolls back from a Versions panel on the control panel. Library goofs are forked first. Not yet run against a real vendor. See "Step 13 and the library" below. |
 | M8–M9 | Not started. |
@@ -712,10 +712,10 @@ production. Until then assume all of the above holds; after, assume none of it d
   `/create` and `/control/*` require a session; the instance routes and `/api/goofs` check
   ownership; the runtime takes the streamer per generation request. The seeded `STREAMER_ID`
   row is claimed on the first matching sign-in, so `twitch-probe` and the contract goofs keep
-  working. **Still open:** `connectLive` and `twitch-probe` resolve `env.streamerId` rather than
-  the instance's streamer (live chat is unproven, so this bites only once a second real streamer
-  goes live); `/dev/*` is still on the `ENABLE_DEV_PAGES` flag, not a session + admin check;
-  the OAuth start route has no rate-limit or `force_verify`.
+  working. **Still open:** `connectTwitch` and `twitch-probe` resolve `env.streamerId` rather
+  than the instance's streamer (live chat is unproven, so this bites only once a second real
+  streamer goes live); `/dev/*` is still on the `ENABLE_DEV_PAGES` flag, not a session + admin
+  check; the OAuth start route has no rate-limit or `force_verify`.
 - **Asset library.** `/api/assets` (+ `assets` table) is the upload path now: per-streamer,
   typed `image`/`audio`, 12MB per file, a 250MB-per-streamer quota, and the control value is a
   `/api/assets/<id><ext>` URL. The `image` and `audio` control kinds both draw from it — the

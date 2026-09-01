@@ -8,7 +8,8 @@ import {
 import { BUNDLE_STATE, SDK_VERSION, type ChatSource } from "@goofs/goof-sdk";
 import type { LlmProvider } from "@goofs/llm";
 import type { SynthesisResult, TtsRegistry } from "@goofs/tts";
-import type { ChatMode, InstanceSnapshot, RuntimeEvent } from "@goofs/types";
+import type { ChatMode, InstanceSnapshot, PanelMode, RuntimeEvent } from "@goofs/types";
+import { ChatSourceRouter } from "../chatSource/router";
 import { FilteredChatSource, resolveChatFilter } from "../chatSource/filter";
 import { asDescriptors, pruneControlValues } from "./controlValues";
 import { compileBundle, type CompiledBundle } from "./loader";
@@ -17,19 +18,26 @@ import { usageTotals } from "./usage";
 
 export interface GoofManagerDeps {
   db: Db;
-  chat: ChatSource;
+  /**
+   * The two concrete chat sources, both live for the whole process. Each instance's router is
+   * wired to one of them by its persisted `chatMode`; `setInstanceChatMode` re-wires it without
+   * restarting the goof. The manager never *drives* either source — injection and the cast
+   * belong to the platform-action channel — it only routes instances between them.
+   */
+  simulated: ChatSource;
+  twitch: ChatSource;
+  /** Connect the shared platform source. Called when an instance switches to `live` chat. */
+  connectTwitch: () => Promise<void>;
   broadcast: (event: RuntimeEvent) => void;
   cacheRoot: string;
   /** Resolved once at boot from config. Nothing above this line names a vendor. */
   ttsRegistry: TtsRegistry;
   llm: LlmProvider;
-  /** Read at snapshot time; the router owns the actual mode, this just reports it. */
-  chatMode: () => ChatMode;
   /**
-   * Read at snapshot time, exactly like `chatMode`, and for the same reason: the rehearsal
-   * source owns this state and the manager only reports it. Passed as a thunk rather than
-   * taking the source itself, so the manager never gains a way to *drive* rehearsal — that
-   * belongs to the platform-action channel, not to the thing that runs goofs.
+   * Read at snapshot time: the simulated source owns this state and the manager only reports
+   * it. Passed as a thunk rather than taking the source itself, so the manager never gains a
+   * way to *drive* rehearsal — that belongs to the platform-action channel, not to the thing
+   * that runs goofs.
    */
   rehearsal: () => InstanceSnapshot["rehearsal"];
 
@@ -49,6 +57,8 @@ export interface GoofManagerDeps {
  */
 export class GoofManager {
   private runtimes = new Map<string, GoofInstanceRuntime>();
+  /** One chat router per loaded instance, wired to the source its `chatMode` names. */
+  private routers = new Map<string, ChatSourceRouter>();
   /** One compiled module per bundle hash, shared by every instance running that code. */
   private compiled = new Map<string, CompiledBundle>();
 
@@ -104,6 +114,13 @@ export class GoofManager {
       this.compiled.set(version.bundleHash, compiled);
     }
 
+    // One router per instance, wired to the source its persisted `chatMode` names. The goof
+    // holds the filtered wrapper around it for its whole run; `setInstanceChatMode` swaps what
+    // the router points at without the goof noticing.
+    const chatMode = (instance.chatMode as ChatMode) ?? "live";
+    const router = new ChatSourceRouter(this.sourceFor(chatMode), chatMode);
+    this.routers.set(instanceId, router);
+
     const runtime = new GoofInstanceRuntime({
       db: this.deps.db,
       instance,
@@ -113,7 +130,7 @@ export class GoofManager {
       // Every instance reads chat through its own filter, so filtering is structural rather
       // than something each goof — or each future chat provider — has to remember. It passes
       // everything through today; see `chatSource/filter.ts`.
-      chat: new FilteredChatSource(this.deps.chat, resolveChatFilter(instanceId)),
+      chat: new FilteredChatSource(router, resolveChatFilter(instanceId)),
       broadcast: this.deps.broadcast,
       ttsRegistry: this.deps.ttsRegistry,
       llm: this.deps.llm,
@@ -127,13 +144,62 @@ export class GoofManager {
     return runtime;
   }
 
+  private sourceFor(chatMode: ChatMode): ChatSource {
+    return chatMode === "live" ? this.deps.twitch : this.deps.simulated;
+  }
+
+  /**
+   * Re-wire one instance's router to the source `chatMode` names, mid-run and without a
+   * restart, then persist it. Switching to `live` connects the shared platform source — and
+   * lets its failure propagate, so a streamer going live either gets chat or hears why.
+   */
+  private async applyChatMode(instanceId: string, chatMode: ChatMode): Promise<void> {
+    this.routers.get(instanceId)?.setActive(this.sourceFor(chatMode), chatMode);
+    if (chatMode === "live") await this.deps.connectTwitch();
+  }
+
+  /** The chat-source sub-switch, valid while an instance's panel is in `test`. */
+  async setInstanceChatMode(instanceId: string, chatMode: ChatMode): Promise<void> {
+    this.deps.db
+      .update(goofInstances)
+      .set({ chatMode })
+      .where(eq(goofInstances.id, instanceId))
+      .run();
+    await this.applyChatMode(instanceId, chatMode);
+  }
+
+  /**
+   * The primary Live/Test switch. `live` pins the chat source to the real platform; `test`
+   * drops it back to the simulated cast — the sub-switch can raise it again from inside test.
+   */
+  async setInstancePanelMode(instanceId: string, panelMode: PanelMode): Promise<void> {
+    const chatMode: ChatMode = panelMode === "live" ? "live" : "dry";
+    this.deps.db
+      .update(goofInstances)
+      .set({ panelMode, chatMode })
+      .where(eq(goofInstances.id, instanceId))
+      .run();
+    await this.applyChatMode(instanceId, chatMode);
+  }
+
   /** Called at boot. Resumes exactly what was live when the process went away. */
   async bootRunning(): Promise<void> {
     const rows = this.deps.db
-      .select({ id: goofInstances.id })
+      .select({ id: goofInstances.id, chatMode: goofInstances.chatMode })
       .from(goofInstances)
       .where(eq(goofInstances.running, true))
       .all();
+
+    // A resumed instance in `live` chat needs the shared platform connection back. Attempt it
+    // once, up front; a failure here (no stream up, no credentials) must not stop goofs from
+    // resuming — a live-mode goof with the connection down just reads no chat until it returns.
+    if (rows.some((row) => row.chatMode === "live")) {
+      try {
+        await this.deps.connectTwitch();
+      } catch (err) {
+        console.error(`[runtime] could not reconnect live chat on boot:`, err);
+      }
+    }
 
     for (const row of rows) {
       try {
@@ -152,15 +218,18 @@ export class GoofManager {
   }
 
   /**
-   * Every pool command registered across every running instance, deduped.
+   * Every pool command registered across the running instances that are **on simulated chat**,
+   * deduped — this is what the cast opts into.
    *
-   * A union rather than a per-instance lookup, because there is one chat channel and every
-   * running goof hears all of it. Rehearsal has to match that shape or it would be rehearsing
-   * a fan-out the live path does not have.
+   * A union rather than a per-instance lookup, because every goof on one chat source hears all
+   * of it: the cast has to fan out the same way or it would be rehearsing a shape the real
+   * channel does not have. Instances on `live` chat are excluded — the cast cannot reach them,
+   * and a real viewer's join is the only thing that should fill a live pool.
    */
   poolCommands(): string[] {
     const commands = new Set<string>();
-    for (const runtime of this.runtimes.values()) {
+    for (const [instanceId, runtime] of this.runtimes) {
+      if (this.routers.get(instanceId)?.mode() === "live") continue;
       for (const command of runtime.poolCommands()) commands.add(command);
     }
     return [...commands];
@@ -188,6 +257,8 @@ export class GoofManager {
       await runtime.stop();
       this.runtimes.delete(instanceId);
     }
+    this.routers.get(instanceId)?.dispose();
+    this.routers.delete(instanceId);
   }
 
   /**
@@ -246,6 +317,9 @@ export class GoofManager {
       await runtime.suspend(); // Tear down in memory; `running` in the row is untouched.
       this.runtimes.delete(instanceId);
     }
+    // The rebuilt instance gets a fresh router from `load()`; drop the old one's subscription.
+    this.routers.get(instanceId)?.dispose();
+    this.routers.delete(instanceId);
 
     this.deps.db
       .update(goofInstances)
@@ -357,7 +431,13 @@ export class GoofManager {
       },
       state: runtime.snapshot(),
       running: runtime.isRunning(),
-      chatMode: this.deps.chatMode(),
+      // Both per instance now. The router is the live truth once loaded; the row is what it
+      // was built from and they only differ for the row's own blink during a mode change.
+      panelMode: (instance!.panelMode as InstanceSnapshot["panelMode"]) ?? "live",
+      chatMode:
+        this.routers.get(instanceId)?.mode() ??
+        (instance!.chatMode as InstanceSnapshot["chatMode"]) ??
+        "live",
       bundleHash: version!.bundleHash,
       hasView: this.viewChunkPath(version!.bundleHash) !== null,
       // Every vendor a voice may be bound to, so the panel can offer the choice, plus the
@@ -392,6 +472,8 @@ export class GoofManager {
     for (const runtime of this.runtimes.values()) {
       await runtime.suspend();
     }
+    for (const router of this.routers.values()) router.dispose();
+    this.routers.clear();
     this.runtimes.clear();
     this.compiled.clear();
   }

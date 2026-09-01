@@ -72,7 +72,7 @@ export const NODES: MapNode[] = [
     lane: "browser",
     title: "Control panel",
     role: "Renders whatever the instance publishes; sends presses; subscribes read-only.",
-    files: ["app/control/[instanceId]/ControlPanel.tsx", "ActionDeck.tsx", "RailTabs.tsx"],
+    files: ["app/control/[instanceId]/ControlPanel.tsx", "ActionDeck.tsx", "Rail.tsx"],
     note: "Knows the eight control kinds and nothing about any goof.",
   },
   {
