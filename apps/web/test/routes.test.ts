@@ -50,6 +50,8 @@ const versionsRoute = await import("@/app/api/instances/[id]/versions/route");
 const reviseRoute = await import("@/app/api/instances/[id]/revise/route");
 const versionRoute = await import("@/app/api/instances/[id]/version/route");
 const forkRoute = await import("@/app/api/instances/[id]/fork/route");
+const instanceRoute = await import("@/app/api/instances/[id]/route");
+const deleteImpactRoute = await import("@/app/api/instances/[id]/delete-impact/route");
 const viewChunk = await import("@/app/overlay/[instanceId]/[token]/view/[hash]/route");
 
 const INSTANCE = "inst-under-test";
@@ -559,6 +561,47 @@ describe("library, versions, and step-13 routes", () => {
       { params: Promise.resolve({ id: INSTANCE }) }
     );
     assert.equal(fork.status, 404);
+
+    const impact = await deleteImpactRoute.GET(
+      new Request(`http://web.test/api/instances/${INSTANCE}/delete-impact`, {
+        headers: { cookie },
+      }) as never,
+      { params: Promise.resolve({ id: INSTANCE }) }
+    );
+    assert.equal(impact.status, 404);
+
+    const del = await instanceRoute.DELETE(
+      new Request(`http://web.test/api/instances/${INSTANCE}`, {
+        method: "DELETE",
+        headers: { cookie },
+      }) as never,
+      { params: Promise.resolve({ id: INSTANCE }) }
+    );
+    assert.equal(del.status, 404);
+  });
+
+  test("the owner's delete-impact and delete reach the runtime", async () => {
+    const calls = captureRuntime(JSON.stringify({ ok: true, impact: { kind: "custom" } }));
+    const impact = await deleteImpactRoute.GET(
+      new Request(`http://web.test/api/instances/${INSTANCE}/delete-impact`, {
+        headers: { cookie: COOKIE },
+      }) as never,
+      { params: Promise.resolve({ id: INSTANCE }) }
+    );
+    assert.equal(impact.status, 200);
+    assert.ok(calls.some((u) => u.endsWith(`/instances/${INSTANCE}/delete-impact`)));
+
+    captureRuntime(JSON.stringify({ ok: true, deletedDefinition: true }));
+    const del = await instanceRoute.DELETE(
+      new Request(`http://web.test/api/instances/${INSTANCE}`, {
+        method: "DELETE",
+        headers: { cookie: COOKIE },
+      }) as never,
+      { params: Promise.resolve({ id: INSTANCE }) }
+    );
+    assert.equal(del.status, 200);
+    const body = (await del.json()) as { deletedDefinition: boolean };
+    assert.equal(body.deletedDefinition, true);
   });
 
   test("the owner's revise reaches the runtime and returns the job", async () => {

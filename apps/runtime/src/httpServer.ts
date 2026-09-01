@@ -14,6 +14,8 @@ import {
 } from "./goof/generation";
 import {
   canReviseInPlace,
+  deleteImpact,
+  deleteInstance,
   forkDefinition,
   installFromLibrary,
   listLibrary,
@@ -193,6 +195,28 @@ export function createHttpServer(deps: HttpServerDeps) {
       canRevise: definition ? canReviseInPlace(definition, instance.streamerId) : false,
       versions: listVersions(deps.db, instance.goofDefinitionId, instance.pinnedVersion),
     });
+  });
+
+  /** What deleting this instance would destroy — the panel builds its warning from this. */
+  app.get("/instances/:id/delete-impact", (req, res) => {
+    const impact = deleteImpact(deps.db, req.params.id);
+    if (!impact) {
+      res.status(404).json({ ok: false, error: "No such goof" });
+      return;
+    }
+    res.json({ ok: true, impact });
+  });
+
+  /** Delete a streamer's installation. A private definition with no instance left goes too. */
+  app.delete("/instances/:id", async (req, res) => {
+    const instance = instanceRow(deps.db, req.params.id);
+    if (!instance) {
+      res.status(404).json({ ok: false, error: "No such goof" });
+      return;
+    }
+    await deps.manager.forget(req.params.id);
+    const result = deleteInstance(deps.db, req.params.id);
+    res.json({ ok: true, ...result });
   });
 
   /** Step 13: revise the goof this instance runs. The new version is stored; the instance is not repinned. */

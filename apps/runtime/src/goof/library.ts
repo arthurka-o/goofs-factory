@@ -8,7 +8,7 @@ import {
   type Db,
 } from "@goofs/db";
 import { BUNDLE_STATE, type GoofCapability } from "@goofs/goof-sdk";
-import type { LibraryGoofSummary, Scenario, VersionSummary } from "@goofs/types";
+import type { DeleteImpact, LibraryGoofSummary, Scenario, VersionSummary } from "@goofs/types";
 import { asDescriptors } from "./controlValues";
 import { storeGoofVersion, type StoreOptions } from "./seed";
 
@@ -190,6 +190,88 @@ export function installFromLibrary(
     })
     .run();
   return { instanceId, version, alreadyInstalled: false };
+}
+
+/** What deleting an instance will destroy — the panel warns from this. See {@link DeleteImpact}. */
+export function deleteImpact(db: Db, instanceId: string): DeleteImpact | null {
+  const instance = db
+    .select()
+    .from(goofInstances)
+    .where(eq(goofInstances.id, instanceId))
+    .limit(1)
+    .all()[0];
+  if (!instance) return null;
+
+  const [def] = db
+    .select()
+    .from(goofDefinitions)
+    .where(eq(goofDefinitions.id, instance.goofDefinitionId))
+    .limit(1)
+    .all();
+
+  const versionCount = db
+    .select({ version: goofDefinitionVersions.version })
+    .from(goofDefinitionVersions)
+    .where(eq(goofDefinitionVersions.definitionId, instance.goofDefinitionId))
+    .all().length;
+
+  const isLibrary = def?.visibility === "library";
+  return {
+    kind: isLibrary ? "library" : "custom",
+    goofName: def?.name ?? "this goof",
+    reinstallable: isLibrary,
+    versionCount,
+    forkedFromLibrary: Boolean(def?.forkedFrom),
+    revised: !isLibrary && versionCount > 1,
+  };
+}
+
+export interface DeleteResult {
+  /** True when the instance was the last handle on its private definition and it went too. */
+  deletedDefinition: boolean;
+}
+
+/**
+ * Deletes a streamer's installation. The row's `goof_state_snapshots` cascade with it.
+ *
+ * A **private** definition with no other instance pointing at it is deleted as well — it is
+ * unreachable once its last instance is gone (nothing browses definitions), and leaving the
+ * bundle rows behind would be a slow leak. Its `goof_definition_versions` cascade;
+ * `generation_runs.definition_id` is nulled, so the generation and spend history survives.
+ *
+ * A **library** definition is shared and always stays.
+ *
+ * The caller is responsible for evicting the running runtime first (`GoofManager.forget`).
+ */
+export function deleteInstance(db: Db, instanceId: string): DeleteResult {
+  const instance = db
+    .select()
+    .from(goofInstances)
+    .where(eq(goofInstances.id, instanceId))
+    .limit(1)
+    .all()[0];
+  if (!instance) throw new Error(`No goof instance ${instanceId}`);
+
+  const [def] = db
+    .select()
+    .from(goofDefinitions)
+    .where(eq(goofDefinitions.id, instance.goofDefinitionId))
+    .limit(1)
+    .all();
+
+  db.delete(goofInstances).where(eq(goofInstances.id, instanceId)).run();
+
+  const siblings = db
+    .select({ id: goofInstances.id })
+    .from(goofInstances)
+    .where(eq(goofInstances.goofDefinitionId, instance.goofDefinitionId))
+    .all();
+
+  if (def && def.visibility !== "library" && siblings.length === 0) {
+    db.delete(goofDefinitions).where(eq(goofDefinitions.id, def.id)).run();
+    return { deletedDefinition: true };
+  }
+  return { deletedDefinition: false };
 }
 
 export interface ForkResult {

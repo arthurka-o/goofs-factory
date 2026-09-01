@@ -2,6 +2,7 @@ import "server-only";
 import type { ControlValue } from "@goofs/goof-sdk";
 import type {
   CreateContext,
+  DeleteImpact,
   GenerationJob,
   InstanceSnapshot,
   LibraryGoofSummary,
@@ -169,6 +170,21 @@ export async function forkInstance(
   instanceId: string
 ): Promise<{ definitionId: string; version: number }> {
   return call(`/instances/${encodeURIComponent(instanceId)}/fork`, { method: "POST" });
+}
+
+/** What deleting this instance would destroy — drives the confirm dialog's wording. */
+export async function fetchDeleteImpact(instanceId: string): Promise<DeleteImpact> {
+  const { impact } = await call<{ impact: DeleteImpact }>(
+    `/instances/${encodeURIComponent(instanceId)}/delete-impact`
+  );
+  return impact;
+}
+
+/** Delete a streamer's installation. A private definition with no instance left goes too. */
+export async function deleteInstance(
+  instanceId: string
+): Promise<{ deletedDefinition: boolean }> {
+  return call(`/instances/${encodeURIComponent(instanceId)}`, { method: "DELETE" });
 }
 
 /** Proxied rather than fetched cross-origin, so module loading needs no CORS. */

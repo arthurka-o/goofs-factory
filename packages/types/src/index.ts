@@ -65,6 +65,24 @@ export interface LibraryGoofSummary {
 }
 
 /**
+ * What deleting an installed goof will destroy — the confirm dialog is built from this.
+ *
+ * `library`: only the installation and its live state go; "Add to my goofs" brings back a
+ * fresh copy, so `reinstallable` is true. `custom`: the instance is the only handle on a
+ * private definition (generated from a description, or forked from a library goof), so its
+ * `versionCount` versions and the changelog go with it and nothing regenerates that code.
+ */
+export interface DeleteImpact {
+  kind: "library" | "custom";
+  goofName: string;
+  reinstallable: boolean;
+  versionCount: number;
+  forkedFromLibrary: boolean;
+  /** True once the goof has been revised past v1 — the case a generic warning undersells. */
+  revised: boolean;
+}
+
+/**
  * One row of a goof's version history, for the Versions panel: rollback targets, the changelog
  * that explains each, and whether switching to it keeps the goof's current state.
  */

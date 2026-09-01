@@ -1,12 +1,20 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { eq } from "drizzle-orm";
-import { goofDefinitionVersions, goofDefinitions, goofInstances } from "@goofs/db";
+import {
+  goofDefinitionVersions,
+  goofDefinitions,
+  goofInstances,
+  goofStateSnapshots,
+} from "@goofs/db";
 import {
   canReviseInPlace,
+  deleteImpact,
+  deleteInstance,
   forkDefinition,
   installFromLibrary,
   listLibrary,
@@ -122,6 +130,119 @@ describe("the library", () => {
       "the streamer can now revise their own copy in place"
     );
     assert.equal(canReviseInPlace({ visibility: "library", authorStreamerId: null }, "forker"), false);
+  });
+
+  test("deleting a library install drops the instance and its state, keeps the definition", () => {
+    const { instanceId } = installFromLibrary(platform.db, {
+      definitionId: "def-bingo",
+      streamerId: "deleter-lib",
+    });
+    platform.db.insert(goofStateSnapshots).values({ goofInstanceId: instanceId }).run();
+
+    const impact = deleteImpact(platform.db, instanceId);
+    assert.equal(impact?.kind, "library");
+    assert.equal(impact?.reinstallable, true);
+
+    const result = deleteInstance(platform.db, instanceId);
+    assert.equal(result.deletedDefinition, false);
+
+    assert.equal(
+      platform.db.select().from(goofInstances).where(eq(goofInstances.id, instanceId)).all().length,
+      0
+    );
+    assert.equal(
+      platform.db
+        .select()
+        .from(goofStateSnapshots)
+        .where(eq(goofStateSnapshots.goofInstanceId, instanceId))
+        .all().length,
+      0,
+      "state cascades with the instance"
+    );
+    assert.equal(
+      platform.db.select().from(goofDefinitions).where(eq(goofDefinitions.id, "def-bingo")).all()
+        .length,
+      1,
+      "the shared library definition stays"
+    );
+  });
+
+  test("deleting the last instance of a private definition takes the definition and its versions", async () => {
+    const fork = await forkDefinition(
+      { db: platform.db, streamerId: "deleter-priv", cacheRoot: join(dir, "goof-cache") },
+      { definitionId: "def-bingo", fromVersion: 1, streamerId: "deleter-priv" }
+    );
+    const instanceId = `inst-${randomUUID()}`;
+    platform.db
+      .insert(goofInstances)
+      .values({
+        id: instanceId,
+        streamerId: "deleter-priv",
+        goofDefinitionId: fork.definitionId,
+        pinnedVersion: fork.version,
+        overlayToken: randomUUID(),
+      })
+      .run();
+
+    const impact = deleteImpact(platform.db, instanceId);
+    assert.equal(impact?.kind, "custom");
+    assert.equal(impact?.reinstallable, false);
+    assert.equal(impact?.forkedFromLibrary, true);
+    assert.equal(impact?.versionCount, 1);
+
+    const result = deleteInstance(platform.db, instanceId);
+    assert.equal(result.deletedDefinition, true);
+
+    assert.equal(
+      platform.db
+        .select()
+        .from(goofDefinitions)
+        .where(eq(goofDefinitions.id, fork.definitionId))
+        .all().length,
+      0
+    );
+    assert.equal(
+      platform.db
+        .select()
+        .from(goofDefinitionVersions)
+        .where(eq(goofDefinitionVersions.definitionId, fork.definitionId))
+        .all().length,
+      0,
+      "versions cascade with the definition"
+    );
+  });
+
+  test("a private definition with another instance still pointing at it is kept", async () => {
+    const fork = await forkDefinition(
+      { db: platform.db, streamerId: "sharer", cacheRoot: join(dir, "goof-cache") },
+      { definitionId: "def-bingo", fromVersion: 1, streamerId: "sharer" }
+    );
+    const mk = () => {
+      const id = `inst-${randomUUID()}`;
+      platform.db
+        .insert(goofInstances)
+        .values({
+          id,
+          streamerId: "sharer",
+          goofDefinitionId: fork.definitionId,
+          pinnedVersion: fork.version,
+          overlayToken: randomUUID(),
+        })
+        .run();
+      return id;
+    };
+    const a = mk();
+    mk();
+
+    assert.equal(deleteInstance(platform.db, a).deletedDefinition, false);
+    assert.equal(
+      platform.db
+        .select()
+        .from(goofDefinitions)
+        .where(eq(goofDefinitions.id, fork.definitionId))
+        .all().length,
+      1
+    );
   });
 
   test("listVersions marks the pinned one and reports state compatibility", () => {
