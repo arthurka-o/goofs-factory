@@ -11,9 +11,11 @@ import type { SynthesisResult, TtsRegistry } from "@goofs/tts";
 import type { ChatMode, InstanceSnapshot, PanelMode, RuntimeEvent } from "@goofs/types";
 import { ChatSourceRouter } from "../chatSource/router";
 import { FilteredChatSource, resolveChatFilter } from "../chatSource/filter";
+import type { SimulatedChatSource } from "../chatSource/simulated";
 import { asDescriptors, pruneControlValues } from "./controlValues";
 import { compileBundle, type CompiledBundle } from "./loader";
 import { GoofInstanceRuntime } from "./instance";
+import { TakePlayer } from "./takePlayer";
 import { usageTotals } from "./usage";
 
 export interface GoofManagerDeps {
@@ -21,10 +23,13 @@ export interface GoofManagerDeps {
   /**
    * The two concrete chat sources, both live for the whole process. Each instance's router is
    * wired to one of them by its persisted `chatMode`; `setInstanceChatMode` re-wires it without
-   * restarting the goof. The manager never *drives* either source — injection and the cast
-   * belong to the platform-action channel — it only routes instances between them.
+   * restarting the goof.
+   *
+   * The manager *does* drive the simulated source now — a take replays a `logic.test.ts` case
+   * against a live instance, which the manager owns, and reaches the simulated source through
+   * `inject`; filler is a plain on/off. It still never drives `twitch` beyond `connectTwitch`.
    */
-  simulated: ChatSource;
+  simulated: SimulatedChatSource;
   twitch: ChatSource;
   /** Connect the shared platform source. Called when an instance switches to `live` chat. */
   connectTwitch: () => Promise<void>;
@@ -33,19 +38,14 @@ export interface GoofManagerDeps {
   /** Resolved once at boot from config. Nothing above this line names a vendor. */
   ttsRegistry: TtsRegistry;
   llm: LlmProvider;
-  /**
-   * Read at snapshot time: the simulated source owns this state and the manager only reports
-   * it. Passed as a thunk rather than taking the source itself, so the manager never gains a
-   * way to *drive* rehearsal — that belongs to the platform-action channel, not to the thing
-   * that runs goofs.
-   */
-  rehearsal: () => InstanceSnapshot["rehearsal"];
 
   /** Test seams. Production leaves these unset. */
   coalesceMs?: number;
   broadcastIntervalMs?: number;
   storeAudio?: (result: SynthesisResult) => Promise<string>;
   estimateSpeechDurationMs?: (text: string) => number;
+  /** Take-playback pacing, so a suite can exercise the real path without the wait. */
+  takeBeatMs?: number;
 }
 
 /**
@@ -61,8 +61,17 @@ export class GoofManager {
   private routers = new Map<string, ChatSourceRouter>();
   /** One compiled module per bundle hash, shared by every instance running that code. */
   private compiled = new Map<string, CompiledBundle>();
+  /** One take at a time, process-wide — see the class comment on `TakePlayer`. */
+  private readonly takePlayer: TakePlayer;
 
-  constructor(private readonly deps: GoofManagerDeps) {}
+  constructor(private readonly deps: GoofManagerDeps) {
+    this.takePlayer = new TakePlayer(
+      deps.simulated,
+      deps.takeBeatMs === undefined
+        ? {}
+        : { stepBeatMs: deps.takeBeatMs, spokenBeatMs: deps.takeBeatMs }
+    );
+  }
 
   async load(instanceId: string): Promise<GoofInstanceRuntime> {
     const existing = this.runtimes.get(instanceId);
@@ -233,6 +242,55 @@ export class GoofManager {
       for (const command of runtime.poolCommands()) commands.add(command);
     }
     return [...commands];
+  }
+
+  /* --- Rehearsal: takes and filler. See docs/Rehearsal.md. -------------------------- */
+
+  private rehearsalState(runtime: GoofInstanceRuntime): InstanceSnapshot["rehearsal"] {
+    const playing = this.takePlayer.playing();
+    return {
+      filler: this.deps.simulated.isFilling(),
+      takes: runtime.takeCases().map((testCase, index) => ({ index, name: testCase.name })),
+      playing:
+        playing && playing.instanceId === runtime.instanceId
+          ? { index: playing.index, name: playing.name, mode: playing.mode }
+          : null,
+    };
+  }
+
+  /**
+   * Reset the instance and replay one of its `logic.test.ts` cases against it, streaming
+   * progress over the socket. Returns once the take has *started* — it runs on after that and
+   * ends by a `take`/`done` event, so a `step`-mode take does not hang the request.
+   */
+  async playTake(instanceId: string, index: number, mode: "auto" | "step"): Promise<void> {
+    if (this.takePlayer.isPlaying()) await this.takePlayer.stop();
+
+    const runtime = await this.load(instanceId);
+    if (this.routers.get(instanceId)?.mode() !== "dry") {
+      throw new Error("Switch this goof's chat source to Simulated to play a take.");
+    }
+    if (runtime.takeCases()[index] === undefined) {
+      throw new Error(`This goof has no take at index ${index}`);
+    }
+    if (!runtime.isRunning()) await runtime.start();
+
+    void this.takePlayer
+      .play(runtime, index, { mode, emit: this.deps.broadcast })
+      .catch((err) => console.error(`[take] ${instanceId} failed:`, err));
+  }
+
+  async stopTake(): Promise<void> {
+    await this.takePlayer.stop();
+  }
+
+  takeStep(): void {
+    this.takePlayer.next();
+  }
+
+  setFiller(on: boolean): void {
+    if (on) this.deps.simulated.startFiller();
+    else this.deps.simulated.stopFiller();
   }
 
   async startInstance(instanceId: string): Promise<void> {
@@ -452,7 +510,7 @@ export class GoofManager {
         configured: this.deps.ttsRegistry.default.audible,
       },
       requestedVoices: runtime.currentRequestedVoices(),
-      rehearsal: this.deps.rehearsal(),
+      rehearsal: this.rehearsalState(runtime),
       // Read from the table rather than from a counter on the runtime object: spend is the
       // one thing that must survive a restart *and* be correct after one, and an in-memory
       // tally would silently reset to zero every deploy.

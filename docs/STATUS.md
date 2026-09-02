@@ -27,7 +27,7 @@ rather than the import graph.
 | M2 The contract | **Done.** All three "done when" conditions automated in `apps/runtime/test/contract.test.ts`, now against **three** structurally different goofs — `spotlight`, `bingo`, and `soundboard` (no view, no state, no capability; exists to hold the `audio` control kind honest). |
 | M3 Overlay host + panel + graphics library | **Done.** All three verified against both goofs on real processes. |
 | M4 TTS + audio-reactive animation | **Done.** Real speech via Azure; one speaker and two independent speakers both asserted by the browser harness. Every TTS and LLM call is metered per instance. |
-| M5 Dry-mode | **Done.** A fabricated cast fills a goof's pool unprompted and drives the whole speech path with no real viewer and no API key. Chat source is **per instance** now (`goof_instances.panelMode` / `chatMode`): the control panel's Live/Test switch wires each goof to the simulated cast or the real channel independently, so one goof stays on air while another is rehearsed. `apps/runtime/test/chatMode.test.ts`. |
+| M5 Dry-mode | **Done, reworked.** Rehearsal is now **takes** — a goof's own `logic.test.ts` cases replayed against its live instance, one step at a time, so the streamer watches each on the real overlay (auto-paced or click-stepped, assertions ticking). The self-driving cast, the burst and the LLM chatter are deleted; `SimulatedChatSource` is `inject` plus a canned filler toggle. Chat source is **per instance** (`goof_instances.panelMode` / `chatMode`) and every message the goof sees is pushed to the panel's feed. `apps/runtime/test/rehearsal.test.ts`, `chatMode.test.ts`. Design and phased plan: `docs/Rehearsal.md`. Not yet run against a real generated goof (only the seeded fixtures). |
 | M6 LLM codegen pipeline | **Partial.** See below. |
 | M7 Feedback pass (step 13) | **Partial.** Revise-in-place is built: feedback → new approved sentence → tests rewrite → `reviseBundle` (round one) → repair rounds → version N+1 in the same definition, LLM changelog, `generation_runs.basis` set. Instance is not repinned; the streamer promotes or rolls back from a Versions panel on the control panel. Library goofs are forked first. Not yet run against a real vendor. See "Step 13 and the library" below. |
 | M8–M9 | Not started. |
@@ -647,15 +647,15 @@ production. Until then assume all of the above holds; after, assume none of it d
 
 ## Known incomplete, deliberately
 
-- **Rehearsal chat is fixture-only, and that is a stopgap.** The simulated chat source is pinned
-  to `createFixtureProvider()` (commit `b3dff7b`) because the previous design auto-chattered on a
-  `setInterval` against the resolved vendor — unbounded spend on a deployment with a key set for
-  goof creation. The intended design is not "vendor instead of fixture": it is a tiny prompt to
-  the cheap model (`LLM_MODEL_DRAFT` role) with the goof description and a message count, called
-  **once** when the streamer asks — no timer — with the batch **saved** so a rehearsal replays
-  the same lines with no further call, and a UX affordance to request another set. The batching
-  (`BATCH_SIZE`) and `tick`-into-prompt determinism are already the right shape; what changes is
-  the timer, persistence, and the "generate another set" control.
+- **Takes have never run against a real generated goof.** `TakePlayer` replays a
+  `logic.test.ts` case against the live instance; it is verified end to end against the seeded
+  fixtures (`rehearsal.test.ts`), but no goof generated through the web path has been rehearsed
+  this way. **Phase 2** (`docs/Rehearsal.md`) makes the pipeline write cases that are *watchable*
+  — pacing hints, a `demonstrates: <scenario#>` tag, `test.beat()` markers — without changing
+  what they assert. **Phase 3** is streamer-authored takes (edit steps, "record a take", replay
+  a slice of real chat). Neither is built.
+- **Take pacing is a first cut.** Auto mode waits a fixed beat plus a rough bump when a line was
+  spoken; a case that loops `say()` 200 times is 200 steps. `docs/Rehearsal.md` open questions.
 - **Chat filtering filters nothing.** The seam is wired into every instance
   (`FilteredChatSource`) and passes everything through. What is missing above it is config:
   policy is meant to be per-instance and streamer-configured, and there is no column, no panel

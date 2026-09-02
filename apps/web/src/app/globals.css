@@ -193,6 +193,19 @@ p {
   font-size: 0.68rem;
 }
 
+/* Metered spend, the glance version — raw quantities, never money. The breakdown is in Setup. */
+.tally-spend {
+  padding: 0.2rem 0.55rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--raised);
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 0.7rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 .tally-chat {
   padding: 0.2rem 0.6rem;
   border-radius: 999px;
@@ -225,6 +238,27 @@ p {
 .seg-sm button.seg-live.seg-on {
   background: color-mix(in srgb, var(--danger) 22%, transparent);
   color: var(--danger);
+}
+.seg-sm button:disabled {
+  opacity: 0.55;
+  cursor: progress;
+}
+
+/* Shown while a mode switch is in flight — the first switch to live chat waits on Twitch
+   confirming a real subscription. */
+.seg-spin {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid color-mix(in srgb, var(--text) 20%, transparent);
+  border-top-color: var(--text);
+  animation: seg-spin 0.7s linear infinite;
+}
+@keyframes seg-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 /* Carries the guide pin for the status group, so the pin can't land on Start/Stop's. */
@@ -266,6 +300,11 @@ p {
   .desk-preview-wide {
     grid-template-columns: minmax(0, 1fr) minmax(28rem, 46%);
   }
+}
+/* Test mode: the preview and chat are up in the stage, so the desk is just the controls,
+   full width. */
+.desk-solo {
+  grid-template-columns: 1fr;
 }
 .desk-main {
   display: flex;
@@ -417,6 +456,275 @@ p {
   margin-top: 0.35rem;
   color: var(--faint);
   font-size: 0.8rem;
+}
+
+/* ===================================================================
+   TEST-MODE STAGE — preview at size, chat beside it
+   =================================================================== */
+.stage {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+@media (min-width: 1080px) {
+  .stage {
+    grid-template-columns: minmax(0, 1fr) 22rem;
+  }
+}
+/* Keep the preview its own natural (16:9) height; the chat column stretches to match it, so
+   the pair reads as one screen. */
+.stage-preview {
+  min-width: 0;
+  align-self: start;
+}
+/* The feed scrolls inside the column. On a narrow window the two stack and it takes a fixed
+   slice instead of matching anything. */
+.tc {
+  display: flex;
+  flex-direction: column;
+  background: #18181b;
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  overflow: hidden;
+  height: 32rem;
+}
+@media (min-width: 1080px) {
+  .tc {
+    height: auto;
+  }
+}
+.tc-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.5rem 0.75rem;
+  border-bottom: 1px solid #2a2a2d;
+  color: #efeff1;
+}
+.tc-head > span:first-child {
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+/* The viewer pool, folded into the chat header — it is a fact about who is in this chat. */
+.tc-pool {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+}
+.tc-pool-chip {
+  padding: 0.1rem 0.45rem;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #dedee3;
+  font-size: 0.7rem;
+  font-variant-numeric: tabular-nums;
+}
+.tc-pool-chip code {
+  color: #efeff1;
+  font-size: 0.7rem;
+}
+.tc-feed {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0.5rem 0;
+}
+.tc-line {
+  padding: 0.2rem 0.9rem;
+  color: #dedee3;
+  font-size: 0.86rem;
+  line-height: 1.4;
+  word-wrap: break-word;
+}
+.tc-line:hover {
+  background: rgba(255, 255, 255, 0.04);
+}
+.tc-name {
+  font-weight: 700;
+}
+.tc-colon {
+  color: #adadb8;
+}
+.tc-empty {
+  margin: 0;
+  padding: 0.6rem 0.9rem;
+  color: #8a8a94;
+  font-size: 0.8rem;
+}
+
+/* The rehearsal surface: this goof's takes, and a filler toggle. Simulated chat only —
+   replaced by .tc-note on the real channel. */
+.tc-takes {
+  border-top: 1px solid #2a2a2d;
+  padding: 0.55rem 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+.tc-takes-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: #adadb8;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.tc-take-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  max-height: 8.5rem;
+  overflow-y: auto;
+}
+.tc-take {
+  width: 100%;
+  text-align: left;
+  padding: 0.35rem 0.5rem;
+  border-radius: var(--r-sm);
+  border: 1px solid #2f2f33;
+  background: #232327;
+  color: #dedee3;
+  font: inherit;
+  font-size: 0.8rem;
+  line-height: 1.35;
+  cursor: pointer;
+}
+.tc-take:hover {
+  border-color: #9147ff;
+  background: #26262c;
+}
+.tc-take-play {
+  color: #9147ff;
+  font-size: 0.7rem;
+}
+.tc-take-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+}
+.tc-filler {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  color: #dedee3;
+  font-size: 0.78rem;
+}
+.tc-take-note {
+  color: #8a8a94;
+  font-size: 0.7rem;
+}
+
+/* A take in flight. */
+.tc-playing {
+  border-top: 1px solid #2a2a2d;
+  padding: 0.6rem 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+.tc-playing-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+.tc-playing-head strong {
+  color: #efeff1;
+  font-size: 0.82rem;
+  font-weight: 620;
+}
+.tc-playing-actions {
+  display: inline-flex;
+  gap: 0.3rem;
+}
+.tc-playing-actions button {
+  font-size: 0.76rem;
+  padding: 0.28rem 0.55rem;
+}
+.tc-playing-step {
+  margin: 0;
+  color: #adadb8;
+  font-size: 0.78rem;
+}
+.tc-asserts {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  font-size: 0.76rem;
+}
+.tc-asserts li {
+  color: #b7b7bf;
+  line-height: 1.35;
+}
+.tc-asserts li.fail {
+  color: var(--danger);
+}
+.tc-tick {
+  display: inline-block;
+  width: 1em;
+  font-weight: 700;
+}
+.tc-asserts li.pass .tc-tick {
+  color: var(--success);
+}
+.tc-note {
+  margin: 0;
+  padding: 0.75rem;
+  border-top: 1px solid #2a2a2d;
+  color: #adadb8;
+  font-size: 0.78rem;
+  line-height: 1.45;
+}
+.tc-compose {
+  display: flex;
+  gap: 0.5rem;
+  padding: 0.75rem;
+  border-top: 1px solid #2a2a2d;
+}
+.tc-compose input {
+  flex: 1;
+  min-width: 0;
+  padding: 0.5rem 0.7rem;
+  border-radius: var(--r-sm);
+  border: 1px solid #3a3a3d;
+  background: #26262a;
+  color: #efeff1;
+  font: inherit;
+  font-size: 0.85rem;
+}
+.tc-compose-user {
+  flex: 0 0 7rem;
+}
+.tc-compose input:focus {
+  outline: none;
+  border-color: #9147ff;
+}
+.tc-send {
+  padding: 0.5rem 0.95rem;
+  border-radius: var(--r-sm);
+  border: 0;
+  background: #9147ff;
+  color: #fff;
+  font-weight: 600;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+.tc-send:hover {
+  background: #772ce8;
 }
 
 /* Revise drawer — a slow, deliberative task, off the live column entirely. */
@@ -663,20 +971,9 @@ p {
 }
 
 /* ===================================================================
-   RAIL
+   DRAWER SECTIONS — Setup and Developer content
    =================================================================== */
-.rail {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--r-lg);
-  overflow: hidden;
-  min-width: 0;
-}
-.rail-pane {
-  padding: 1rem;
-  max-height: 62vh;
-  overflow-y: auto;
-}
+/* Each h3-titled block inside a drawer. A rule from the rail days; the name stuck. */
 .rail-sec {
   padding-bottom: 1rem;
   margin-bottom: 1rem;
@@ -686,50 +983,6 @@ p {
   padding-bottom: 0;
   margin-bottom: 0;
   border-bottom: 0;
-}
-
-/* The set-once and diagnostic disclosures at the foot of the rail — Setup, then Developer.
-   Closed by default so the operating view stays calm; not peers of the deck. */
-.rail-fold {
-  display: block;
-}
-/* The guide pin would clip against the rail's overflow at the default -0.55rem offset, so on a
-   full-width fold it sits just inside the summary row instead. */
-.rail-fold > .g-pin {
-  top: 0.5rem;
-  right: 0.6rem;
-}
-.rail-dev {
-  border-top: 1px solid var(--border);
-  background: var(--raised);
-}
-.rail-dev-summary {
-  padding: 0.6rem 1rem;
-  list-style: none;
-  cursor: pointer;
-  color: var(--muted);
-  font-size: 0.8rem;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-}
-.rail-dev-summary::-webkit-details-marker {
-  display: none;
-}
-.rail-dev-summary::before {
-  content: "▸ ";
-  color: var(--faint);
-}
-.rail-dev[open] .rail-dev-summary::before {
-  content: "▾ ";
-}
-.rail-dev-summary:hover {
-  color: var(--text);
-}
-.rail-dev-body {
-  padding: 0.5rem 1rem 1rem;
-  border-top: 1px solid var(--border-soft);
-  max-height: 46vh;
-  overflow-y: auto;
 }
 
 /* Metered spend. A label column wide enough for the longest term, so the quantities line up

@@ -403,20 +403,20 @@ export const TRACES: Trace[] = [
     steps: [
       {
         lane: "browser",
-        title: "Rehearsal: the panel injects a message",
+        title: "Rehearsal: a message enters simulated chat",
         detail:
-          "A platform action, not a goof control. Join commands work, so a streamer can fill a viewer pool and exercise the whole loop solo.",
-        where: "Rail.tsx · PlatformAction injectChatMessage",
-        status: "verified",
+          "Three ways, all landing on `simulated.inject`: the compose box (one message as a named viewer), the filler toggle (canned ambient lines on a timer), and a take — one of the goof's `logic.test.ts` cases replayed step by step against the live instance.",
+        where: "TwitchChat.tsx · takePlayer.ts · PlatformAction injectChatMessage / setFiller / playTake",
+        status: "partial",
       },
       {
         lane: "runtime",
         title: "SimulatedChatSource builds a ChatMessage",
         detail:
-          "The same shape Twitch would produce, with a `sim-` prefixed user id. It also has description-aware auto-chatter written against the LLM, falling back to canned lines with no key configured — that path has no UI yet.",
+          "The same shape Twitch would produce, with a `sim-` prefixed user id and the identity of whatever it stands in for. No model, no self-driving cast anymore — just `inject` and a canned filler rotation.",
         via: "POST /instances/:id/platform → simulated.inject",
         where: "chatSource/simulated.ts",
-        status: "partial",
+        status: "verified",
       },
       {
         lane: "outside",

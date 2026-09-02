@@ -1,0 +1,299 @@
+import type { ControlValue, GoofTest, GoofTestCase } from "@goofs/goof-sdk";
+import type { RuntimeEvent } from "@goofs/types";
+import type { GoofInstanceRuntime } from "./instance";
+import type { SimulatedChatSource } from "../chatSource/simulated";
+
+/**
+ * Plays one of a goof's `logic.test.ts` cases against its **live** instance so the streamer
+ * can watch it unfold on the real overlay. See `docs/Rehearsal.md`.
+ *
+ * A take reuses the `GoofTestCase` the pipeline already wrote — same code that runs in CI. The
+ * only new thing is `LiveGoofTest` below: an implementation of the `GoofTest` handle whose
+ * `say`/`press`/`advance` drive the running instance instead of an in-memory fake, and which
+ * paces itself so a human can follow each step.
+ *
+ * One take at a time, process-wide. `SimulatedChatSource.inject` fans out to every goof on
+ * simulated chat (one rehearsal channel, mirroring one Twitch channel), so two takes at once
+ * would cross-feed. In practice a streamer rehearses one goof at a time.
+ */
+
+/** Auto mode's floor pause after a step, before checking whether the goof has settled. */
+const STEP_BEAT_MS = 900;
+/** Extra pause when the step produced a spoken line, roughly the length of one. */
+const SPOKEN_BEAT_MS = 2_500;
+
+class AssertionFailed extends Error {}
+class TakeAborted extends Error {}
+
+/** Overridable in tests, so a suite can exercise the real pacing path without the wait. */
+export interface TakePlayerOptions {
+  stepBeatMs?: number;
+  spokenBeatMs?: number;
+}
+
+export interface PlayTakeOptions {
+  mode: "auto" | "step";
+  emit: (event: RuntimeEvent) => void;
+}
+
+export class TakePlayer {
+  private active: {
+    instanceId: string;
+    index: number;
+    name: string;
+    mode: "auto" | "step";
+    aborted: boolean;
+    /** Set while a `step`-mode take is paused waiting for the next `takeStep`. */
+    resumeStep: (() => void) | null;
+  } | null = null;
+
+  private readonly stepBeatMs: number;
+  private readonly spokenBeatMs: number;
+
+  constructor(
+    private readonly simulated: SimulatedChatSource,
+    options: TakePlayerOptions = {}
+  ) {
+    this.stepBeatMs = options.stepBeatMs ?? STEP_BEAT_MS;
+    this.spokenBeatMs = options.spokenBeatMs ?? SPOKEN_BEAT_MS;
+  }
+
+  isPlaying(): boolean {
+    return this.active !== null;
+  }
+
+  /** The take in flight, for the snapshot. Null between takes. */
+  playing(): { instanceId: string; index: number; name: string; mode: "auto" | "step" } | null {
+    if (!this.active) return null;
+    const { instanceId, index, name, mode } = this.active;
+    return { instanceId, index, name, mode };
+  }
+
+  /**
+   * Reset the instance, then run case `index` against it. Resolves when the take ends — played
+   * out, assertion-failed, or stopped. Assumes the caller has the instance loaded, running and
+   * on simulated chat.
+   */
+  async play(
+    runtime: GoofInstanceRuntime,
+    index: number,
+    options: PlayTakeOptions
+  ): Promise<void> {
+    if (this.active) await this.stop();
+
+    const testCase = runtime.takeCases()[index] as GoofTestCase<unknown> | undefined;
+    if (!testCase) throw new Error(`This goof has no take at index ${index}`);
+
+    const instanceId = runtime.instanceId;
+    const emit = options.emit;
+
+    // Set before the first await, so the snapshot the POST returns already shows the take as
+    // playing rather than waiting on the reset.
+    this.active = {
+      instanceId,
+      index,
+      name: testCase.name,
+      mode: options.mode,
+      aborted: false,
+      resumeStep: null,
+    };
+    let step = -1;
+
+    // The case is written against `initialState`; a faithful replay has to start there.
+    await runtime.resetState();
+    runtime.beginTake();
+
+    /** Announce a step, then hold until it is time for the next one. Throws if aborted. */
+    const pace = async (label: string, spokeBefore: number): Promise<void> => {
+      step += 1;
+      emit({ type: "take", goofInstanceId: instanceId, phase: "step", step, label });
+
+      if (this.active?.aborted) throw new TakeAborted();
+
+      if (options.mode === "step") {
+        await new Promise<void>((resolve) => {
+          if (this.active) this.active.resumeStep = resolve;
+        });
+      } else {
+        await settle();
+        const spokeDuring = runtime.takeSpokenLines().length > spokeBefore;
+        await delay(this.stepBeatMs + (spokeDuring ? this.spokenBeatMs : 0));
+      }
+
+      if (this.active?.aborted) throw new TakeAborted();
+    };
+
+    const reportAssert = (passed: boolean, label: string): void => {
+      emit({
+        type: "take",
+        goofInstanceId: instanceId,
+        phase: "assert",
+        step: Math.max(step, 0),
+        label,
+        passed,
+      });
+    };
+
+    const adapter = new LiveGoofTest(runtime, this.simulated, pace, reportAssert);
+
+    try {
+      await testCase.run(adapter);
+      emit({ type: "take", goofInstanceId: instanceId, phase: "done", step, label: testCase.name });
+    } catch (err) {
+      if (err instanceof TakeAborted) {
+        emit({
+          type: "take",
+          goofInstanceId: instanceId,
+          phase: "done",
+          step,
+          label: testCase.name,
+          stopped: true,
+        });
+      } else {
+        // An assertion failure is already reported as its own `assert` event; anything else is
+        // the goof or the case throwing, which is worth surfacing the same way.
+        if (!(err instanceof AssertionFailed)) {
+          reportAssert(false, err instanceof Error ? err.message : String(err));
+        }
+        emit({ type: "take", goofInstanceId: instanceId, phase: "done", step, label: testCase.name });
+      }
+    } finally {
+      runtime.endTake();
+      this.active = null;
+    }
+  }
+
+  /** Advance a `step`-mode take by one step. No-op otherwise. */
+  next(): void {
+    const resume = this.active?.resumeStep;
+    if (resume) {
+      this.active!.resumeStep = null;
+      resume();
+    }
+  }
+
+  /** Cut the current take short. The `play` promise settles with a `done` (stopped) event. */
+  async stop(): Promise<void> {
+    if (!this.active) return;
+    this.active.aborted = true;
+    this.active.resumeStep?.();
+    this.active.resumeStep = null;
+    // Give the run loop a tick to unwind through its catch.
+    await delay(0);
+  }
+}
+
+/* --------------------------------------------------------------------------------------- */
+
+/**
+ * The `GoofTest` handle, backed by a live instance instead of the CI fake context. Every
+ * action fires against the real goof, then hands control to `pace` so the streamer sees it
+ * land before the next one.
+ */
+class LiveGoofTest implements GoofTest<unknown> {
+  constructor(
+    private readonly runtime: GoofInstanceRuntime,
+    private readonly simulated: SimulatedChatSource,
+    private readonly pace: (label: string, spokeBefore: number) => Promise<void>,
+    private readonly reportAssert: (passed: boolean, label: string) => void
+  ) {}
+
+  state(): unknown {
+    return this.runtime.currentState();
+  }
+  controls() {
+    return this.runtime.currentControls();
+  }
+  pool() {
+    return this.runtime.currentPool();
+  }
+  spoken() {
+    return this.runtime.takeSpokenLines();
+  }
+  played() {
+    return this.runtime.takePlayedClips();
+  }
+  audioStopped(): string[] {
+    return this.runtime.takeAudioStops();
+  }
+  logs() {
+    return this.runtime.recentLogs();
+  }
+
+  async press(controlId: string, value: ControlValue = null): Promise<boolean> {
+    const spoke = this.runtime.takeSpokenLines().length;
+    const handled = this.runtime.dispatchControl(controlId, value);
+    await settle();
+    await this.pace(`press ${controlId}`, spoke);
+    return handled;
+  }
+
+  async say(text: string, from = "test_viewer"): Promise<void> {
+    const spoke = this.runtime.takeSpokenLines().length;
+    this.simulated.inject(from, text);
+    await settle();
+    await this.pace(`${from}: ${text}`, spoke);
+  }
+
+  async advance(ms: number): Promise<void> {
+    const spoke = this.runtime.takeSpokenLines().length;
+    this.runtime.advanceClock(ms);
+    await settle();
+    await this.pace(`${Math.round(ms / 1000)}s pass`, spoke);
+  }
+
+  random(values: number[]): void {
+    this.runtime.pinRandom(values);
+  }
+  llm(answers: (string | object)[]): void {
+    this.runtime.pinLlm(answers);
+  }
+
+  assert(condition: boolean, message: string): void {
+    this.reportAssert(condition, message);
+    if (!condition) throw new AssertionFailed(message);
+  }
+
+  assertEqual(actual: unknown, expected: unknown, message?: string): void {
+    const ok = deepEqual(actual, expected);
+    this.reportAssert(ok, message ?? "values equal");
+    if (!ok) {
+      throw new AssertionFailed(
+        `${message ?? "not equal"}\n  actual:   ${show(actual)}\n  expected: ${show(expected)}`
+      );
+    }
+  }
+}
+
+/* --------------------------------------------------------------------------------------- */
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** Drain the microtask queue a couple of times, so a handler's async work has run. */
+async function settle(): Promise<void> {
+  for (let i = 0; i < 3; i++) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+}
+
+/** JSON-shaped deep equality, matching the CI harness — goof state is JSON by contract. */
+function deepEqual(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  const aKeys = Object.keys(a as object);
+  const bKeys = Object.keys(b as object);
+  if (aKeys.length !== bKeys.length) return false;
+  return aKeys.every(
+    (key) =>
+      Object.prototype.hasOwnProperty.call(b, key) &&
+      deepEqual((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key])
+  );
+}
+
+function show(value: unknown): string {
+  const text = JSON.stringify(value) ?? String(value);
+  return text.length > 200 ? `${text.slice(0, 200)}…` : text;
+}

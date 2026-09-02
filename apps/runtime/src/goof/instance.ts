@@ -4,9 +4,22 @@ import {
   normalizeVoiceBindings,
   type GoofRuntimeHandle,
 } from "@goofs/platform-primitives";
-import type { LlmProvider } from "@goofs/llm";
+import type {
+  GenerateObjectOptions,
+  GenerateTextOptions,
+  LlmProvider,
+} from "@goofs/llm";
 import type { SynthesisResult, TtsRegistry } from "@goofs/tts";
-import type { ChatSource, ControlDescriptor, ControlValue, LogLevel, Viewer } from "@goofs/goof-sdk";
+import type {
+  ChatSource,
+  ControlDescriptor,
+  ControlValue,
+  GoofTestCase,
+  LogLevel,
+  PlayedClip,
+  Unsubscribe,
+  Viewer,
+} from "@goofs/goof-sdk";
 import type { GoofStateSnapshot, RuntimeEvent, VoiceBinding } from "@goofs/types";
 import type { CompiledBundle } from "./loader";
 import { InstancePersistence } from "./persistence";
@@ -68,6 +81,25 @@ export class GoofInstanceRuntime {
   private broadcastTimer: NodeJS.Timeout | null = null;
   private queuedState = false;
 
+  /**
+   * Take playback. While `TakePlayer` runs one of this goof's `logic.test.ts` cases against
+   * this instance, `now()` and `random()` come from here instead of the wall clock and
+   * `Math.random`, so a case's `advance()`/`random()`/`llm()` drive the goof exactly as they
+   * do in CI. `takeSpoken` collects lines for the case's `spoken()`. All cleared by
+   * {@link endTake}.
+   */
+  private clockOffsetMs = 0;
+  private pinnedDraws: number[] | null = null;
+  private pinnedDrawIndex = 0;
+  private pinnedLlm: (string | object)[] | null = null;
+  private takeSpoken: { text: string; as: string }[] | null = null;
+  private takePlayed: PlayedClip[] | null = null;
+  private takeAudioStopped: string[] | null = null;
+  /** A short ring of the goof's own log lines, so a case's `logs()` has something to read. */
+  private logRing: { level: string; message: string }[] = [];
+  /** Broadcasts every message the goof sees to the panel's chat feed. */
+  private chatTap: Unsubscribe | null = null;
+
   constructor(private readonly deps: InstanceRuntimeDeps) {
     this.instanceId = deps.instance.id;
     this.durable = new InstancePersistence(deps.db, deps.instance.id, deps.coalesceMs);
@@ -122,8 +154,21 @@ export class GoofInstanceRuntime {
       controlValues: this.controlValues,
       restoredPool: this.pool,
       ttsRegistry: this.deps.ttsRegistry,
-      llm: this.deps.llm,
+      llm: pinnableLlm(this.deps.llm, () => this.pinnedLlm),
       voiceBindings: () => this.voiceBindings,
+      // Wall clock and real randomness, except while a take is playing — then a case's
+      // advance()/random() move them, so the goof reacts to a rehearsal the way it does to
+      // the same case in CI. Untouched (offset 0, no pinned draws) the rest of the time.
+      now: () => Date.now() + this.clockOffsetMs,
+      random: () => {
+        const pinned = this.pinnedDraws;
+        if (pinned && pinned.length > 0) {
+          const value = pinned[this.pinnedDrawIndex % pinned.length];
+          this.pinnedDrawIndex += 1;
+          return value;
+        }
+        return Math.random();
+      },
       storeAudio: this.deps.storeAudio,
       estimateSpeechDurationMs: this.deps.estimateSpeechDurationMs,
       onVoiceRequested: (alias) => this.requestedVoices.add(alias),
@@ -158,6 +203,7 @@ export class GoofInstanceRuntime {
       // Ephemeral: nothing to mirror and nothing to persist, so speech is pure fan-out. This
       // shape stays a one-liner however many primitives there are.
       onSpeech: (speech) => {
+        if (this.takeSpoken) this.takeSpoken.push({ text: speech.text, as: speech.speaker });
         this.deps.broadcast({
           type: "speech",
           goofInstanceId: this.instanceId,
@@ -172,6 +218,13 @@ export class GoofInstanceRuntime {
       // audio control — the clip URL was resolved from the named control's value inside the
       // context, so nothing here knows or persists it.
       onAudio: (clip) => {
+        if (this.takePlayed) {
+          this.takePlayed.push({
+            controlId: clip.controlId,
+            ...(clip.gain === undefined ? {} : { gain: clip.gain }),
+            ...(clip.loop ? { loop: true } : {}),
+          });
+        }
         this.deps.broadcast({
           type: "audio",
           goofInstanceId: this.instanceId,
@@ -182,6 +235,7 @@ export class GoofInstanceRuntime {
         });
       },
       onAudioStop: (controlId) => {
+        if (this.takeAudioStopped) this.takeAudioStopped.push(controlId);
         this.deps.broadcast({ type: "audioStop", goofInstanceId: this.instanceId, controlId });
       },
       onLog: (level, message) => this.log(level, message),
@@ -210,6 +264,13 @@ export class GoofInstanceRuntime {
     });
 
     this.handle = handle;
+
+    // A second subscription to the same filtered source the goof holds, so the panel's chat
+    // feed shows exactly what the goof sees — real or simulated, filtered identically. The
+    // goof's own subscription is separate and unaffected; this one only broadcasts.
+    this.chatTap = this.deps.chat.onMessage((message) => {
+      this.deps.broadcast({ type: "chat", goofInstanceId: this.instanceId, message });
+    });
 
     // One compiled definition, called once per instance with a different context. The goof
     // gets its capabilities as an argument and holds no module state, so two instances of
@@ -262,6 +323,9 @@ export class GoofInstanceRuntime {
       this.log("error", `Cleanup threw: ${err instanceof Error ? err.message : String(err)}`);
     }
     this.cleanup = null;
+
+    this.chatTap?.();
+    this.chatTap = null;
 
     this.handle?.dispose();
     this.handle = null;
@@ -379,7 +443,72 @@ export class GoofInstanceRuntime {
     this.durable.flush();
   }
 
+  /* --- Take playback. Driven by TakePlayer; see docs/Rehearsal.md. ------------------- */
+
+  /** This goof's `logic.test.ts` cases, in bundle order — the takes the panel can play. */
+  takeCases(): GoofTestCase<unknown>[] {
+    return this.deps.compiled.tests;
+  }
+
+  /** What a case's `test.state()` / `controls()` / `pool()` read while a take drives this. */
+  currentState(): unknown {
+    return this.data;
+  }
+  currentControls(): ControlDescriptor[] {
+    return this.controls;
+  }
+  currentPool(): Record<string, Viewer[]> {
+    return this.handle?.currentPool() ?? this.pool;
+  }
+  recentLogs(): { level: string; message: string }[] {
+    return this.logRing.map((entry) => ({ ...entry }));
+  }
+
+  /** Arm take mode: start collecting spoken/played lines, clock and draws back to a base. */
+  beginTake(): void {
+    this.clockOffsetMs = 0;
+    this.pinnedDraws = null;
+    this.pinnedDrawIndex = 0;
+    this.pinnedLlm = null;
+    this.takeSpoken = [];
+    this.takePlayed = [];
+    this.takeAudioStopped = [];
+  }
+
+  /** Disarm it — back to the wall clock, real randomness, real model. */
+  endTake(): void {
+    this.clockOffsetMs = 0;
+    this.pinnedDraws = null;
+    this.pinnedLlm = null;
+    this.takeSpoken = null;
+    this.takePlayed = null;
+    this.takeAudioStopped = null;
+  }
+
+  advanceClock(ms: number): void {
+    this.clockOffsetMs += ms;
+  }
+  pinRandom(values: number[]): void {
+    this.pinnedDraws = [...values];
+    this.pinnedDrawIndex = 0;
+  }
+  pinLlm(answers: (string | object)[]): void {
+    this.pinnedLlm = [...answers];
+  }
+  takeSpokenLines(): { text: string; as: string }[] {
+    return this.takeSpoken ? this.takeSpoken.map((line) => ({ ...line })) : [];
+  }
+  takePlayedClips(): PlayedClip[] {
+    return this.takePlayed ? this.takePlayed.map((clip) => ({ ...clip })) : [];
+  }
+  takeAudioStops(): string[] {
+    return this.takeAudioStopped ? [...this.takeAudioStopped] : [];
+  }
+
   private log(level: LogLevel, message: string): void {
+    this.logRing.push({ level, message });
+    if (this.logRing.length > 50) this.logRing.shift();
+
     const line = `[goof ${this.deps.definition.name}/${this.instanceId}] ${message}`;
     if (level === "error") console.error(line);
     else if (level === "warn") console.warn(line);
@@ -426,4 +555,54 @@ export class GoofInstanceRuntime {
       data: this.data,
     });
   }
+}
+
+/**
+ * `base`, except that while `getPinned()` returns a non-empty queue the goof's model calls are
+ * answered from it — a string for `generateText`, an object (parsed against the goof's own
+ * schema) for `generateObject`. This is how a take's `test.llm([...])` reaches the live goof;
+ * outside a take the queue is null and every call goes straight through. Mirrors the test
+ * harness's `stubLlm`, but falls back to the real provider rather than the fixture.
+ */
+function pinnableLlm(
+  base: LlmProvider,
+  getPinned: () => (string | object)[] | null
+): LlmProvider {
+  return {
+    name: base.name,
+    real: base.real,
+    model: base.model,
+
+    async generateText(opts: GenerateTextOptions) {
+      const queue = getPinned();
+      const next = queue?.[0];
+      if (typeof next === "string") {
+        queue!.shift();
+        return {
+          text: next,
+          usage: { provider: "take", model: "take", inputTokens: 0, outputTokens: 0 },
+        };
+      }
+      return base.generateText(opts);
+    },
+
+    async generateObject<T>(opts: GenerateObjectOptions<T>) {
+      const queue = getPinned();
+      const next = queue?.[0];
+      if (next !== undefined && typeof next !== "string") {
+        const parsed = opts.schema.safeParse(next);
+        if (!parsed.success) {
+          throw new Error(
+            `Take pinned an llm answer that does not fit the shape the goof asked for`
+          );
+        }
+        queue!.shift();
+        return {
+          object: parsed.data,
+          usage: { provider: "take", model: "take", inputTokens: 0, outputTokens: 0 },
+        };
+      }
+      return base.generateObject(opts);
+    },
+  };
 }

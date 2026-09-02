@@ -3,23 +3,24 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
-import type { ChatMessage } from "@goofs/goof-sdk";
+import type { GoofTestCase } from "@goofs/goof-sdk";
+import type { RuntimeEvent } from "@goofs/types";
 import { TWITCH_SOURCE } from "../src/chatSource/twitch";
-import { REHEARSAL_SOURCE, SimulatedChatSource } from "../src/chatSource/simulated";
-import { createFixtureProvider } from "@goofs/llm";
+import { SimulatedChatSource } from "../src/chatSource/simulated";
+import { TakePlayer } from "../src/goof/takePlayer";
+import type { GoofInstanceRuntime } from "../src/goof/instance";
 import { createTestPlatform, seededGoof, waitFor, type TestPlatform } from "./harness";
 
 /**
- * M5's harness: dry-mode as a *fabricated audience*, not a fake message box.
+ * Rehearsal, reworked (`docs/Rehearsal.md`): a **take** is one of a goof's own `logic.test.ts`
+ * cases replayed against its live instance so the streamer can watch it on the overlay. The
+ * self-driving cast, the burst and the LLM chatter are gone.
  *
- * The milestone's "done when" is that the full M4 flow works with zero real viewers, so these
- * tests drive the spotlight goof from an empty pool all the way to spoken audio without a
- * single hand-written message — and check bingo is unaffected while it happens, because the
- * two-goof rule applies to every milestone and a chat-shaped leak in the rehearsal layer is
- * exactly the kind of thing one goof cannot reveal.
+ * These drive the spotlight goof from an empty pool to a spotlighted viewer without a single
+ * hand-written message, check bingo is untouched while it happens (the two-goof rule), and
+ * exercise the pacing, stepping and abort paths.
  *
- * No credentials and no metered spend: the LLM resolves to its fixture and TTS is faked at the
- * seam, so this runs on a fresh checkout like the rest of the contract suite.
+ * No credentials and no metered spend: the harness runs takes with the beat set to zero.
  */
 
 const SPOTLIGHT = "def-spotlight";
@@ -30,250 +31,275 @@ interface SpotlightState {
   lastSpoken: string | null;
 }
 
-describe("the rehearsal cast", () => {
+const takeEvents = (events: RuntimeEvent[], instanceId: string) =>
+  events.filter(
+    (e): e is Extract<RuntimeEvent, { type: "take" }> =>
+      e.type === "take" && e.goofInstanceId === instanceId
+  );
+
+describe("playing a take", () => {
   let dir: string;
   let platform: TestPlatform;
 
   before(async () => {
-    dir = await mkdtemp(join(tmpdir(), "goofs-rehearsal-"));
+    dir = await mkdtemp(join(tmpdir(), "goofs-take-"));
     platform = await createTestPlatform(dir);
   });
 
   after(async () => {
-    platform.simulated.stopAutoChatter();
     await platform.shutdown();
     await rm(dir, { recursive: true, force: true });
   });
 
   /**
-   * The gap that made rehearsal unusable: the spotlight goof does nothing at all until its
-   * pool has people in it, and the only way to get them was typing `!play` under twelve
-   * different names by hand. The cast reads the command off the running goof and opts in.
+   * M5's actual "done when", hands-off: an empty pool → a join → a selection, every message
+   * fabricated by the platform. It is the spotlight goof's own second test case, run live.
    */
-  test("fills a goof's pool without anyone typing a join command", async () => {
+  test("drives the goof from empty to a spotlighted viewer, no typing", async () => {
     const { instanceId } = seededGoof(platform, SPOTLIGHT);
-    await platform.manager.startInstance(instanceId);
+    const before = platform.events.length;
 
-    assert.deepEqual(
-      platform.manager.poolCommands(),
-      ["!play"],
-      "the platform can see the command before anyone has joined — otherwise this deadlocks"
-    );
-
-    const runtime = platform.manager.get(instanceId)!;
-    assert.equal(runtime.snapshot().pool["!play"]?.length ?? 0, 0, "starts empty");
-
-    platform.simulated.startAutoChatter({
-      description: "A viewer is picked from the pool and their chat is read aloud",
-      messagesPerMinute: 1200,
-    });
+    // Case 1: "a viewer who typed the join command can be spotlighted".
+    await platform.manager.playTake(instanceId, 1, "auto");
 
     await waitFor(
-      () => (runtime.snapshot().pool["!play"]?.length ?? 0) >= 5,
-      "the cast never joined the pool",
+      () => takeEvents(platform.events.slice(before), instanceId).some((e) => e.phase === "done"),
+      "the take never finished",
       10_000
     );
 
-    const joined = runtime.snapshot().pool["!play"]!;
-    const ids = new Set(joined.map((v) => v.userId));
-    assert.equal(ids.size, joined.length, "every joiner is a distinct viewer");
+    const evs = takeEvents(platform.events.slice(before), instanceId);
+    const asserts = evs.filter((e) => e.phase === "assert");
+    assert.ok(asserts.length >= 2, "the case's assertions were reported");
+    assert.ok(asserts.every((e) => e.passed), "every assertion in the take passed");
 
-    platform.simulated.stopAutoChatter();
-  });
-
-  /**
-   * M5's actual "done when", end to end and hands-off: pool → selection → a message from the
-   * selected viewer → speech. Every message here was fabricated by the platform.
-   */
-  test("drives the full speech path with zero real viewers", async () => {
-    const { instanceId } = seededGoof(platform, SPOTLIGHT);
     const runtime = platform.manager.get(instanceId)!;
-
-    assert.ok(
-      (runtime.snapshot().pool["!play"]?.length ?? 0) > 0,
-      "the previous test's pool persists — rehearsal state is ordinary durable state"
-    );
-
-    const before = platform.spoken.length;
-    runtime.dispatchControl("reroll", null);
-
-    await waitFor(
-      () => (runtime.snapshot().data as SpotlightState).selected !== null,
-      "reroll never selected anyone out of the fabricated pool"
-    );
-    const selected = (runtime.snapshot().data as SpotlightState).selected!;
-
-    platform.simulated.startAutoChatter({
-      description: "A viewer is picked from the pool and their chat is read aloud",
-      messagesPerMinute: 1200,
-    });
-
-    await waitFor(
-      () => platform.spoken.length > before,
-      "the selected viewer never said anything the platform spoke",
-      10_000
-    );
-    platform.simulated.stopAutoChatter();
-
     const state = runtime.snapshot().data as SpotlightState;
-    assert.ok(state.lastSpoken, "the goof recorded what it spoke");
-    assert.ok(
-      selected.userId.startsWith("sim-"),
-      "the speaker was a fabricated viewer, not a real one"
-    );
+    assert.equal(state.selected?.displayName, "pixel_pat", "the take left a viewer on screen");
+    assert.ok(state.selected?.userId.startsWith("sim-"), "who was a fabricated viewer");
   });
 
   /**
-   * The two-goof rule, applied to this milestone. Bingo declares no capabilities at all, so a
-   * rehearsal storm must be entirely invisible to it — if the cast could perturb a goof that
-   * never asked for chat, the rehearsal layer would be reaching somewhere it should not.
+   * A take is written against `initialState`, so it has to start there — whatever the streamer
+   * had built up is cleared first, the same way the Reset control does it.
    */
-  test("a goof that reads no chat is untouched by a rehearsal storm", async () => {
-    const { instanceId } = seededGoof(platform, BINGO);
+  test("resets the instance before it starts", async () => {
+    const { instanceId } = seededGoof(platform, SPOTLIGHT);
     await platform.manager.startInstance(instanceId);
-    const bingo = platform.manager.get(instanceId)!;
+    const runtime = platform.manager.get(instanceId)!;
 
-    const before = JSON.stringify(bingo.snapshot().data);
+    // Put someone in the pool by hand.
+    platform.simulated.inject("leftover_larry", "!play");
+    await waitFor(
+      () => Object.values(runtime.snapshot().pool).flat().length > 0,
+      "the manual join never landed"
+    );
+
+    const before = platform.events.length;
+    await platform.manager.playTake(instanceId, 1, "auto");
+    await waitFor(
+      () => takeEvents(platform.events.slice(before), instanceId).some((e) => e.phase === "done"),
+      "the take never finished",
+      10_000
+    );
+
+    const logins = Object.values(runtime.snapshot().pool)
+      .flat()
+      .map((v) => v.userLogin);
+    assert.ok(!logins.includes("leftover_larry"), "the pre-take pool was cleared by the reset");
+    assert.deepEqual(logins, ["pixel_pat"], "only the take's own join remains");
+  });
+
+  /**
+   * Step mode: the runtime holds after each action until a `takeStep` arrives, so a human can
+   * study one overlay moment before the next.
+   */
+  test("step mode advances one action at a time", async () => {
+    const { instanceId } = seededGoof(platform, SPOTLIGHT);
+    const before = platform.events.length;
+
+    await platform.manager.playTake(instanceId, 1, "step");
+
+    // playTake returns once the take has started; it is now paused at the first step.
+    await waitFor(
+      () => takeEvents(platform.events.slice(before), instanceId).some((e) => e.phase === "step"),
+      "the first step never announced"
+    );
+    assert.ok(
+      !takeEvents(platform.events.slice(before), instanceId).some((e) => e.phase === "done"),
+      "a step-mode take must not run to the end on its own"
+    );
+
+    for (let i = 0; i < 20; i++) {
+      const done = takeEvents(platform.events.slice(before), instanceId).some(
+        (e) => e.phase === "done"
+      );
+      if (done) break;
+      platform.manager.takeStep();
+      await new Promise((r) => setTimeout(r, 20));
+    }
+
+    const evs = takeEvents(platform.events.slice(before), instanceId);
+    assert.ok(evs.some((e) => e.phase === "done"), "stepping to the end finished the take");
+    assert.ok(evs.filter((e) => e.phase === "step").length >= 2, "more than one step was walked");
+  });
+
+  /**
+   * The two-goof rule for this layer: bingo declares no chat capability, so a take running for
+   * the spotlight goof — reset, injection and all — must be entirely invisible to it.
+   */
+  test("a goof that reads no chat is untouched by another goof's take", async () => {
+    const spotlight = seededGoof(platform, SPOTLIGHT).instanceId;
+    const { instanceId: bingoId } = seededGoof(platform, BINGO);
+    await platform.manager.startInstance(bingoId);
+    const bingo = platform.manager.get(bingoId)!;
+
+    const stateBefore = JSON.stringify(bingo.snapshot().data);
     const versionBefore = bingo.snapshot().version;
 
-    platform.simulated.burst(120);
-
-    assert.deepEqual(
-      JSON.stringify(bingo.snapshot().data),
-      before,
-      "bingo's state must not move because chat got loud"
+    const before = platform.events.length;
+    await platform.manager.playTake(spotlight, 1, "auto");
+    await waitFor(
+      () => takeEvents(platform.events.slice(before), spotlight).some((e) => e.phase === "done"),
+      "the spotlight take never finished",
+      10_000
     );
-    assert.equal(bingo.snapshot().version, versionBefore, "and it must not even republish");
-    assert.deepEqual(bingo.poolCommands(), [], "it registers no pools to be joined");
+
+    assert.equal(JSON.stringify(bingo.snapshot().data), stateBefore, "bingo's state did not move");
+    assert.equal(bingo.snapshot().version, versionBefore, "and it did not even republish");
   });
 });
 
-describe("bursts", () => {
+describe("filler and the chat feed", () => {
   let dir: string;
   let platform: TestPlatform;
 
   before(async () => {
-    dir = await mkdtemp(join(tmpdir(), "goofs-burst-"));
+    dir = await mkdtemp(join(tmpdir(), "goofs-filler-"));
     platform = await createTestPlatform(dir);
   });
 
   after(async () => {
-    platform.simulated.stopAutoChatter();
+    platform.manager.setFiller(false);
     await platform.shutdown();
     await rm(dir, { recursive: true, force: true });
   });
 
   /**
-   * The load shape the plan says to design for — everyone typing at once — and the only thing
-   * in this repo that produces it. Without a burst, the coalescing, the channel budget and the
-   * drop policy are three mitigations no test has ever engaged.
+   * Every message the goof sees — injected, filler, or (live) real — is pushed to the panel as
+   * a `chat` event wearing the identity of whatever is being stood in for, so the feed is the
+   * real thing and a goof still cannot tell it is being rehearsed.
    */
-  test("a commanded burst fills a pool in one shot", async () => {
+  test("injected messages reach the panel as chat events with the stand-in identity", async () => {
     const { instanceId } = seededGoof(platform, SPOTLIGHT);
     await platform.manager.startInstance(instanceId);
-    const runtime = platform.manager.get(instanceId)!;
 
-    platform.simulated.burst(200, { command: "!play" });
+    const before = platform.events.length;
+    platform.simulated.inject("pixel_pat", "hello chat");
 
-    const joined = runtime.snapshot().pool["!play"] ?? [];
-    assert.ok(joined.length > 1, "a stampede puts more than one person in the pool");
-    assert.equal(
-      joined.length,
-      platform.simulated.cast().length,
-      "and it caps at the cast — pools dedupe by user id, so 200 messages is not 200 people"
+    await waitFor(
+      () =>
+        platform.events
+          .slice(before)
+          .some((e) => e.type === "chat" && e.goofInstanceId === instanceId),
+      "the injected message never reached the feed"
+    );
+
+    const chat = platform.events
+      .slice(before)
+      .find((e) => e.type === "chat" && e.goofInstanceId === instanceId);
+    assert.equal(chat?.type === "chat" && chat.message.text, "hello chat");
+    assert.deepEqual(chat?.type === "chat" && chat.message.source, TWITCH_SOURCE);
+  });
+
+  test("filler trickles ambient lines and stops on demand", async () => {
+    const source = new SimulatedChatSource();
+    const lines: string[] = [];
+    source.onMessage((m) => lines.push(m.text));
+
+    source.startFiller();
+    await waitFor(() => lines.length >= 1, "filler produced nothing", 10_000);
+    source.stopFiller();
+
+    const afterStop = lines.length;
+    await new Promise((r) => setTimeout(r, 50));
+    assert.equal(lines.length, afterStop, "filler kept going after stop");
+    assert.ok(
+      lines.every((line) => !line.startsWith("!")),
+      "filler never types a command — joining a pool is a take's job"
     );
   });
 });
 
 /**
- * Properties of the source itself, exercised without a whole platform behind it.
+ * The player's own paths, against a minimal fake instance, so an assertion failure and an
+ * abort do not need a goof written to produce them.
  */
-describe("the simulated source", () => {
-  const llm = createFixtureProvider();
+describe("TakePlayer", () => {
+  function fakeRuntime(cases: GoofTestCase<unknown>[]): GoofInstanceRuntime {
+    const noop = () => {};
+    return {
+      instanceId: "fake",
+      takeCases: () => cases,
+      resetState: async () => {},
+      beginTake: noop,
+      endTake: noop,
+      currentState: () => ({}),
+      currentControls: () => [],
+      currentPool: () => ({}),
+      takeSpokenLines: () => [],
+      takePlayedClips: () => [],
+      takeAudioStops: () => [],
+      recentLogs: () => [],
+      dispatchControl: () => true,
+      advanceClock: noop,
+      pinRandom: noop,
+      pinLlm: noop,
+      isRunning: () => true,
+    } as unknown as GoofInstanceRuntime;
+  }
 
-  /**
-   * Dry-mode's one inviolable rule. A goof reading `msg.source` during rehearsal must see the
-   * identity of whatever is being stood in for — anything else hands generated code a way to
-   * detect that it is being rehearsed.
-   */
-  test("wears the identity of the source it stands in for", () => {
-    const source = new SimulatedChatSource({ source: TWITCH_SOURCE, llm });
-    const seen: ChatMessage[] = [];
-    source.onMessage((msg) => seen.push(msg));
+  test("reports a failing assertion and ends the take", async () => {
+    const events: RuntimeEvent[] = [];
+    const player = new TakePlayer(new SimulatedChatSource(), { stepBeatMs: 0, spokenBeatMs: 0 });
 
-    source.burst(3);
+    await player.play(
+      fakeRuntime([{ name: "always fails", async run(t) { t.assert(false, "nope"); } }]),
+      0,
+      { mode: "auto", emit: (e) => events.push(e) }
+    );
 
-    assert.equal(seen.length, 3);
-    for (const msg of seen) {
-      assert.deepEqual(msg.source, TWITCH_SOURCE);
-      assert.notEqual(msg.source.id, REHEARSAL_SOURCE.id);
-    }
+    const takes = events.filter((e) => e.type === "take") as Extract<RuntimeEvent, { type: "take" }>[];
+    assert.ok(
+      takes.some((e) => e.phase === "assert" && e.passed === false && e.label === "nope"),
+      "the failure was reported"
+    );
+    assert.ok(takes.some((e) => e.phase === "done"), "and the take ended");
   });
 
-  test("the cast keeps stable identities across separate messages", () => {
-    const source = new SimulatedChatSource({ llm });
-    const seen: ChatMessage[] = [];
-    source.onMessage((msg) => seen.push(msg));
+  test("stop() cuts a running take short", async () => {
+    const events: RuntimeEvent[] = [];
+    const player = new TakePlayer(new SimulatedChatSource(), { stepBeatMs: 1, spokenBeatMs: 0 });
 
-    source.burst(24);
-
-    const byLogin = new Map<string, Set<string>>();
-    for (const msg of seen) {
-      const ids = byLogin.get(msg.userLogin) ?? new Set();
-      ids.add(msg.userId);
-      byLogin.set(msg.userLogin, ids);
-    }
-
-    assert.equal(byLogin.size, source.cast().length, "the whole cast spoke");
-    for (const [login, ids] of byLogin) {
-      assert.equal(ids.size, 1, `${login} must be one person, not a new one each message`);
-    }
-  });
-
-  /**
-   * Reproducibility is what makes a rehearsal a debugging tool rather than an anecdote: "it
-   * broke when chat said that" is only chaseable if the same lines come back in the same
-   * order. It comes from the fixture provider being deterministic per prompt, plus the batch
-   * counter that stops every prompt being identical.
-   */
-  test("replays the same line sequence when restarted", async () => {
-    const run = async () => {
-      const source = new SimulatedChatSource({ llm });
-      const lines: string[] = [];
-      source.onMessage((msg) => lines.push(msg.text));
-      source.startAutoChatter({ description: "a bingo board chat fills in", messagesPerMinute: 1200 });
-      await waitFor(() => lines.length >= 12, "the chatter never produced enough lines", 10_000);
-      source.stopAutoChatter();
-      return lines.slice(0, 12);
-    };
-
-    assert.deepEqual(await run(), await run());
-  });
-
-  test("says something even when generation fails outright", async () => {
-    const broken = new SimulatedChatSource({
-      llm: {
-        name: "broken",
-        real: true,
-        model: "broken",
-        generateText: async () => {
-          throw new Error("vendor down");
+    const run = player.play(
+      fakeRuntime([
+        {
+          name: "runs until stopped",
+          async run(t) {
+            for (;;) await t.say("hi", "x");
+          },
         },
-        generateObject: async () => {
-          throw new Error("vendor down");
-        },
-      },
-    });
+      ]),
+      0,
+      { mode: "auto", emit: (e) => events.push(e) }
+    );
 
-    const lines: string[] = [];
-    broken.onMessage((msg) => lines.push(msg.text));
-    broken.startAutoChatter({ description: "anything", messagesPerMinute: 1200 });
+    await new Promise((r) => setTimeout(r, 30));
+    await player.stop();
+    await run;
 
-    // A rehearsal must not stall on a vendor outage — canned lines are what that fallback is
-    // for, now that "no API key" is handled a layer down by the fixture provider.
-    await waitFor(() => lines.length >= 3, "a failing vendor silenced the whole rehearsal", 10_000);
-    broken.stopAutoChatter();
-
-    assert.ok(lines.every((line) => line.length > 0));
+    const takes = events.filter((e) => e.type === "take") as Extract<RuntimeEvent, { type: "take" }>[];
+    assert.ok(takes.some((e) => e.phase === "done" && e.stopped === true), "ended as stopped");
+    assert.equal(player.isPlaying(), false, "and the player is free again");
   });
 });

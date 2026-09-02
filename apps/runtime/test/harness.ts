@@ -75,17 +75,12 @@ export async function createTestPlatform(dir: string): Promise<TestPlatform> {
   const db = createDb(join(dir, "test.db"));
   const cacheRoot = join(dir, "goof-cache");
 
-  let manager: GoofManager | undefined;
-
   const llm = createFixtureProvider();
 
-  const simulated = new SimulatedChatSource({
-    llm,
-    poolCommands: () => manager?.poolCommands() ?? [],
-  });
-  // A stand-in for the real platform source. Wears the Twitch identity like the production
-  // simulator does, so a goof reading `msg.source` sees the same thing in both.
-  const twitch = new SimulatedChatSource({ source: TWITCH_SOURCE, llm });
+  // Both wear the Twitch identity, exactly as production does: dry-mode stands in for the real
+  // channel, so a goof reading `msg.source` cannot tell rehearsal from live.
+  const simulated = new SimulatedChatSource({ source: TWITCH_SOURCE });
+  const twitch = new SimulatedChatSource({ source: TWITCH_SOURCE });
   const events: RuntimeEvent[] = [];
 
   /**
@@ -117,7 +112,7 @@ export async function createTestPlatform(dir: string): Promise<TestPlatform> {
       name === undefined ? providers[0] : providers.find((p) => p.name === name) ?? providers[0],
   };
 
-  manager = new GoofManager({
+  const manager = new GoofManager({
     db,
     simulated,
     twitch,
@@ -129,11 +124,6 @@ export async function createTestPlatform(dir: string): Promise<TestPlatform> {
     // promise of running on a fresh checkout, and it is the same provider the runtime
     // itself falls back to.
     llm,
-    rehearsal: () => ({
-      autoChatter: simulated.isAutoChattering(),
-      castSize: simulated.cast().length,
-      generation: { provider: llm.name, real: llm.real },
-    }),
 
     // Never touch disk, and never wait on a real channel-occupancy estimate.
     storeAudio: async () => `test://audio/${spoken.length}`,
@@ -141,6 +131,8 @@ export async function createTestPlatform(dir: string): Promise<TestPlatform> {
     // Persist immediately: the restart tests assert what actually reached disk.
     coalesceMs: 0,
     broadcastIntervalMs: 0,
+    // Exercise the real take-pacing path with no artificial pause.
+    takeBeatMs: 0,
   });
 
   const seeded = await seedContractGoofs({

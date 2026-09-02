@@ -91,6 +91,25 @@ function annotate(event: RuntimeEvent): Omit<Entry, "seq" | "at" | "payload"> {
           "Either the goof calling log(), or the platform warning about it — an undeclared capability warns once per instance and withholds nothing.",
         trace: { id: "start", label: "Starting a goof" },
       };
+    case "chat":
+      return {
+        kind: "chat",
+        summary: `${event.message.userLogin}: ${event.message.text}`,
+        origin:
+          "A message the goof saw, after filtering — real or simulated, the panel cannot tell. Pushed so the control panel's chat feed is the real thing; goof state is unaffected by whether anyone is watching.",
+        trace: { id: "press", label: "A press on the panel" },
+      };
+    case "take":
+      return {
+        kind: `take · ${event.phase}`,
+        summary:
+          event.phase === "assert"
+            ? `${event.passed ? "pass" : "FAIL"} — ${event.label}`
+            : `step ${event.step}: ${event.label}`,
+        origin:
+          "A take is one of this goof's logic.test.ts cases replayed against the live instance. TakePlayer drives it through simulated chat and the control dispatch; every step and assertion streams here.",
+        trace: { id: "start", label: "Starting a goof" },
+      };
   }
 }
 

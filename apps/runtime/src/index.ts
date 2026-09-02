@@ -1,5 +1,5 @@
 import { createServer } from "node:http";
-import { createFixtureProvider, resolveLlmProvider } from "@goofs/llm";
+import { resolveLlmProvider } from "@goofs/llm";
 import { resolveTtsRegistry } from "@goofs/tts";
 import { env } from "./env";
 import { db } from "./db";
@@ -29,37 +29,19 @@ async function main(): Promise<void> {
       (llm.real ? "" : " — scripted output, not a real model")
   );
 
-  // Declared here and assigned below, because the manager and the rehearsal source genuinely
-  // need each other: the manager runs on the router the simulator sits behind, and the
-  // simulator asks the manager which pool commands exist. The cycle is a declaration-order
-  // one only — nothing calls `poolCommands()` until a goof is running, long after both exist.
-  let manager: GoofManager | undefined;
-
-  // Both chat sources run for the whole process; each goof instance's router picks which it
-  // is wired to, by its persisted `chatMode` (see `GoofManager`). Rehearsal is not a separate
-  // environment — it is the same live goof runtime reading fabricated chat instead of the
+  // Both chat sources run for the whole process; each goof instance's router picks which it is
+  // wired to, by its persisted `chatMode` (see `GoofManager`). Rehearsal is not a separate
+  // environment — it is the same live goof runtime reading simulated chat instead of the
   // channel, and a goof cannot tell the difference because nothing generated ever branches on
   // it. The simulator wears the identity of the source it stands in for, so a goof reading
   // `msg.source` in rehearsal sees exactly what it will see live; announcing itself as a
   // simulator would hand generated code a way to detect that it is being rehearsed.
-  const simulated = new SimulatedChatSource({
-    source: TWITCH_SOURCE,
-    // Always the fixture, never the deployment's vendor — even when a key is configured for
-    // goof creation. Auto-chatter runs on a bare interval for as long as the runtime is up, so
-    // wiring it to a paid vendor turns "left the rehearsal on" into unbounded spend on fake
-    // people talking. Goof *generation* is the only thing that may reach the real vendor; a
-    // rehearsal chat line is not worth a metered call.
-    llm: createFixtureProvider(),
-    // Every pool registered by the running goofs on simulated chat. One rehearsal channel
-    // feeds every such instance, exactly as one Twitch channel does — a rehearsal with a
-    // different fan-out shape than the live path would be rehearsing something we never run.
-    poolCommands: () => manager?.poolCommands() ?? [],
-  });
+  const simulated = new SimulatedChatSource({ source: TWITCH_SOURCE });
   // Constructed eagerly (the constructor only stores db + streamerId) so the manager always
   // has a source object to route `live` instances to; `connectTwitch` opens the socket.
   const twitch = new TwitchChatSource(db, env.streamerId);
 
-  manager = new GoofManager({
+  const manager = new GoofManager({
     db,
     simulated,
     twitch,
@@ -68,11 +50,6 @@ async function main(): Promise<void> {
     cacheRoot: env.goofCacheDir,
     ttsRegistry,
     llm,
-    rehearsal: () => ({
-      autoChatter: simulated.isAutoChattering(),
-      castSize: simulated.cast().length,
-      generation: { provider: llm.name, real: llm.real },
-    }),
   });
 
   const seeded = await seedContractGoofs({

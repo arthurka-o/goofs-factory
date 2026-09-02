@@ -11,6 +11,7 @@
  * broadcasts it, and never looks inside it.
  */
 import type {
+  ChatMessage,
   ControlDescriptor,
   ControlValue,
   GoofCapability,
@@ -213,6 +214,32 @@ export type RuntimeEvent =
       level: "info" | "warn" | "error";
       message: string;
       at: string;
+    }
+  /**
+   * Every chat message this instance's goof actually saw, after filtering — real or simulated,
+   * the panel cannot tell and neither can the goof. Pushed so the control panel's chat feed is
+   * the real thing rather than a mock; the goof state is unaffected by whether anyone is
+   * watching it arrive.
+   */
+  | { type: "chat"; goofInstanceId: string; message: ChatMessage }
+  /**
+   * Progress of a take (a `logic.test.ts` case played live). `step` announces an action about
+   * to run or just run; `assert` carries one assertion's outcome; `done` ends the run, with
+   * `stopped` true if the streamer cut it short. In `step` mode the runtime pauses after each
+   * `step` until a `takeStep` action arrives.
+   */
+  | {
+      type: "take";
+      goofInstanceId: string;
+      phase: "step" | "assert" | "done";
+      /** 0-based index of the current step within the case. */
+      step: number;
+      /** What this step or assertion is, in a few words. */
+      label: string;
+      /** Present on `phase: "assert"`. */
+      passed?: boolean;
+      /** Present on `phase: "done"`. */
+      stopped?: boolean;
     };
 
 /**
@@ -269,23 +296,24 @@ export type PlatformAction =
   | { type: "setChatMode"; mode: ChatMode }
   | { type: "injectChatMessage"; userLogin: string; text: string }
   /**
-   * Rehearsal's fabricated audience: a cast of viewers who chat on their own and opt into
-   * whatever pool commands the running goofs have registered.
+   * Rehearsal's primary tool: play one of this goof's own `logic.test.ts` cases against the
+   * live instance so the streamer can watch it unfold on the overlay. `index` is into the
+   * compiled bundle's case list; `mode` is `auto` (paced) or `step` (advance on `takeStep`).
    *
-   * Platform, not goof, for the same reason dry/live is: the goof must not be able to tell it
-   * is being rehearsed, so nothing about this may reach its control surface.
+   * Playing a take resets the instance first — the case is written against `initialState` — so
+   * this is platform, not goof: nothing about it may reach the goof's control surface, and the
+   * goof cannot tell a take from real chat.
    */
-  | { type: "startAutoChatter"; messagesPerMinute?: number }
-  | { type: "stopAutoChatter" }
+  | { type: "playTake"; index: number; mode: "auto" | "step" }
+  | { type: "stopTake" }
+  /** Advance one step while a take is playing in `step` mode. */
+  | { type: "takeStep" }
   /**
-   * Many messages at once.
-   *
-   * The load shape this product deliberately causes — `!play` in front of ten thousand people
-   * — and the only thing that exercises the three mitigations built for it: frame-rate
-   * coalescing, the TTS channel budget, and newest-first drop. `command` sends that text from
-   * everyone instead of generated chatter, which is what a join stampede actually looks like.
+   * Ambient chatter: canned lines from a fixed pool at a fixed rate, so the panel is not
+   * frozen while the streamer eyeballs the overlay. No model, no cost, no pool joins — it
+   * tests nothing and does not pretend to.
    */
-  | { type: "burstChat"; count: number; command?: string }
+  | { type: "setFiller"; on: boolean }
   /** Audio is the platform's, so binding voices — and vendors — is a platform control. */
   | { type: "setVoiceBindings"; bindings: Record<string, VoiceBinding> };
 
@@ -343,18 +371,18 @@ export interface InstanceSnapshot {
   /** Voice aliases this goof has actually asked for, so the panel can offer bindings. */
   requestedVoices: string[];
   /**
-   * Rehearsal's state. Reported so the panel shows what is actually happening rather than
-   * what it last asked for — the cast is process-wide, so another tab could have started it.
+   * Rehearsal's state. Reported so the panel shows what is actually happening rather than what
+   * it last asked for — filler is process-wide, so another tab could have started it.
    *
-   * `generation` names the provider writing the chatter's lines and whether it is a real
-   * model, on the same terms as `tts.providers`: a panel that implied a real model was
-   * answering when the fixture was would be lying about where the words came from, and about
-   * whether they cost anything.
+   * `takes` is this goof's `logic.test.ts` cases, in bundle order — the situations the streamer
+   * can play. `playing` is the one in flight, if any; its per-step progress and assertion
+   * results ride the `take` RuntimeEvent rather than the snapshot, since they change faster
+   * than a resync.
    */
   rehearsal: {
-    autoChatter: boolean;
-    castSize: number;
-    generation: { provider: string; real: boolean };
+    filler: boolean;
+    takes: { index: number; name: string }[];
+    playing: { index: number; name: string; mode: "auto" | "step" } | null;
   };
   /**
    * Metered spend for this instance. On the snapshot rather than pushed over the socket
