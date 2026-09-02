@@ -12,6 +12,12 @@ import type { SimulatedChatSource } from "../chatSource/simulated";
  * `say`/`press`/`advance` drive the running instance instead of an in-memory fake, and which
  * paces itself so a human can follow each step.
  *
+ * **Two pacing granularities.** A case written with `test.beat("…")` markers (Phase 2 of
+ * `docs/Rehearsal.md`) paces *beat to beat*: the actions between two beats fire back to back and
+ * the take pauses only on a beat, which is what keeps a case that loops twenty joins from being
+ * twenty pauses. A case with no beats falls back to pacing every action, collapsing a run of
+ * identical consecutive ones (a `say()` loop) into a single pause.
+ *
  * One take at a time, process-wide. `SimulatedChatSource.inject` fans out to every goof on
  * simulated chat (one rehearsal channel, mirroring one Twitch channel), so two takes at once
  * would cross-feed. In practice a streamer rehearses one goof at a time.
@@ -99,12 +105,33 @@ export class TakePlayer {
     };
     let step = -1;
 
+    // A case with `test.beat(...)` markers paces beat to beat; one without paces every action.
+    const beatPaced = usesBeatPacing(testCase.run);
+    // The last action label paced, so a run of identical consecutive ones collapses to one.
+    let lastActionLabel: string | null = null;
+    // Spoken-line count at the last pause, so the beat after a line gets time to be heard.
+    let spokenAtLastPace = 0;
+
     // The case is written against `initialState`; a faithful replay has to start there.
     await runtime.resetState();
     runtime.beginTake();
 
     /** Announce a step, then hold until it is time for the next one. Throws if aborted. */
-    const pace = async (label: string, spokeBefore: number): Promise<void> => {
+    const pace = async (label: string, kind: "action" | "beat"): Promise<void> => {
+      if (this.active?.aborted) throw new TakeAborted();
+
+      if (kind === "beat") {
+        lastActionLabel = null;
+      } else if (beatPaced) {
+        // Between two beats: fire and move on, the loop stays a loop.
+        return;
+      } else if (label === lastActionLabel) {
+        // A `say()` loop with no beats: one pause for the run, not one per line.
+        return;
+      } else {
+        lastActionLabel = label;
+      }
+
       step += 1;
       emit({ type: "take", goofInstanceId: instanceId, phase: "step", step, label });
 
@@ -116,10 +143,11 @@ export class TakePlayer {
         });
       } else {
         await settle();
-        const spokeDuring = runtime.takeSpokenLines().length > spokeBefore;
+        const spokeDuring = runtime.takeSpokenLines().length > spokenAtLastPace;
         await delay(this.stepBeatMs + (spokeDuring ? this.spokenBeatMs : 0));
       }
 
+      spokenAtLastPace = runtime.takeSpokenLines().length;
       if (this.active?.aborted) throw new TakeAborted();
     };
 
@@ -194,7 +222,7 @@ class LiveGoofTest implements GoofTest<unknown> {
   constructor(
     private readonly runtime: GoofInstanceRuntime,
     private readonly simulated: SimulatedChatSource,
-    private readonly pace: (label: string, spokeBefore: number) => Promise<void>,
+    private readonly pace: (label: string, kind: "action" | "beat") => Promise<void>,
     private readonly reportAssert: (passed: boolean, label: string) => void
   ) {}
 
@@ -221,25 +249,27 @@ class LiveGoofTest implements GoofTest<unknown> {
   }
 
   async press(controlId: string, value: ControlValue = null): Promise<boolean> {
-    const spoke = this.runtime.takeSpokenLines().length;
     const handled = this.runtime.dispatchControl(controlId, value);
     await settle();
-    await this.pace(`press ${controlId}`, spoke);
+    await this.pace(`press ${controlId}`, "action");
     return handled;
   }
 
   async say(text: string, from = "test_viewer"): Promise<void> {
-    const spoke = this.runtime.takeSpokenLines().length;
     this.simulated.inject(from, text);
     await settle();
-    await this.pace(`${from}: ${text}`, spoke);
+    await this.pace(`${from}: ${text}`, "action");
   }
 
   async advance(ms: number): Promise<void> {
-    const spoke = this.runtime.takeSpokenLines().length;
     this.runtime.advanceClock(ms);
     await settle();
-    await this.pace(`${Math.round(ms / 1000)}s pass`, spoke);
+    await this.pace(`${Math.round(ms / 1000)}s pass`, "action");
+  }
+
+  async beat(label: string): Promise<void> {
+    await settle();
+    await this.pace(label, "beat");
   }
 
   random(values: number[]): void {
@@ -269,6 +299,17 @@ class LiveGoofTest implements GoofTest<unknown> {
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * Whether a case paces on `test.beat(...)` rather than on every action.
+ *
+ * A source scan of the compiled case function — `.beat(` survives compilation, and the
+ * generator never reaches the handle through an alias. Wrong only for a hand-written case that
+ * does, which then just paces per action: the safe direction.
+ */
+function usesBeatPacing(run: GoofTestCase<unknown>["run"]): boolean {
+  return /\.beat\s*\(/.test(run.toString());
 }
 
 /** Drain the microtask queue a couple of times, so a handler's async work has run. */

@@ -381,7 +381,11 @@ export interface InstanceSnapshot {
    */
   rehearsal: {
     filler: boolean;
-    takes: { index: number; name: string }[];
+    /**
+     * `demonstrates` is the 1-based approved scenario this take is the watchable demo of, when
+     * the case carries the tag — the panel groups takes under the sentence they illustrate.
+     */
+    takes: { index: number; name: string; demonstrates?: number }[];
     playing: { index: number; name: string; mode: "auto" | "step" } | null;
   };
   /**

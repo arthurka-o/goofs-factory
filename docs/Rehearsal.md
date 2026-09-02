@@ -113,10 +113,12 @@ resolves** — that is the entire pacing mechanism. Every `say` / `press` / `adv
 No rewind (you can't un-run a live goof): stepping is forward-only, plus **Restart** and
 **Restart → fast-forward to step N** (reset, replay 1..N−1 with pacing off, then pause).
 
-Per-`await` granularity is the Phase 1 default. Phase 2 adds one call to the `GoofTest`
-interface — `test.beat("the pool now has three viewers")`, a no-op in CI, a labelled pause
-point in a take — and prompts the pipeline to place them where a human would look and to
-collapse mechanical loops. Cases with no `beat()` fall back to per-step pacing.
+Per-`await` granularity is the Phase 1 default. **Phase 2 landed it** (`GoofTest.beat`): a case
+written with `test.beat("the pool now has three viewers")` markers paces beat to beat — a no-op
+in CI, a labelled pause point in a take — and the pipeline is prompted to place them where a
+human would look and to let mechanical loops run between them. Cases with no `beat()` fall back
+to per-step pacing, collapsing a run of identical consecutive actions. Rationale is now in
+`packages/goof-sdk/src/testing.ts` and `apps/runtime/src/goof/takePlayer.ts`.
 
 ### The chat feed
 
@@ -178,13 +180,15 @@ Nothing of the old rehearsal system survives that isn't used.
    - a one-time note that playing a take resets goof state.
 4. `contract.test.ts`, `chatMode.test.ts` updated. STATUS.md, guide, memory.
 
-### Phase 2 — the pipeline owns takes
+### Phase 2 — the pipeline owns takes — **landed**
 
-The cases exist already, but they're written for CI, not for watching (a burst case does 200
-synchronous `say()`s; a cooldown case jumps the clock). The generation pipeline gets a light
-pass to make a subset **watchable** — sensible pacing hints, a "demonstrates scenario N" tag —
-without changing what they assert. Revision (`reviseTests`) already rewrites them; nothing new
-in the store path.
+`GoofTest.beat(label)` is the pacing unit; `GoofTestCase.demonstrates` tags a case with the
+approved sentence it shows. Both are no-ops under `runGoofTests` and change no assertion. The
+tests prompt (`renderWatchableGuidance` in `packages/codegen/src/prompt.ts`) asks for beats at
+the moments worth watching, for mechanical loops to run between them, and for a `demonstrates`
+number on each one-sentence case; `reviseTests` carries the markers through a revision. The
+worked example (`goofs/spotlight/logic.test.ts`) shows the shape. **Not yet run against a real
+generated goof** — the pipeline is prompted for it but no vendor has written a beat-paced file.
 
 ### Phase 3 — the streamer authors takes
 
@@ -199,9 +203,9 @@ in the store path.
 - **Idle detection.** Auto pacing waits for the goof to "go idle". First cut: settle
   microtasks, then wait on the last speech line's `speechEnded` (or its duration estimate),
   then a fixed margin. Good enough; tighten if it feels off.
-- **Bursts.** A case that does `for (i<200) say()` is 200 steps. Auto mode should collapse a
-  run of identical consecutive `say`s into one paced step; step mode can too. Phase 2's
-  `beat()` is the real fix.
+- **Bursts.** ~~A case that does `for (i<200) say()` is 200 steps.~~ Fixed: `beat()` paces a
+  case beat to beat so a loop between two beats is one pause, and a no-beat case collapses a run
+  of identical consecutive actions into one step.
 - **TTS cost.** Real TTS in a take is metered. Intended (the streamer wants to hear it) and far
   cheaper than the old always-on LLM chatter, but a "mute TTS during takes" toggle may be worth
   it later.

@@ -606,6 +606,15 @@ p {
   color: #9147ff;
   font-size: 0.7rem;
 }
+.tc-take-demo {
+  margin-left: 0.4rem;
+  padding: 0.05rem 0.3rem;
+  border-radius: var(--r-sm);
+  background: #2f2f33;
+  color: #9a9aa2;
+  font-size: 0.65rem;
+  white-space: nowrap;
+}
 .tc-take-foot {
   display: flex;
   flex-wrap: wrap;

@@ -317,6 +317,48 @@ loop is free to rewrite it and a test that knows how it works will fail a correc
   fails an implementation that is right.
 - If something asked for cannot be observed through the handle above, assert the closest thing
   that can be and say so in the assertion message.
+
+${renderWatchableGuidance(scenarios.length > 0)}
+`.trim();
+}
+
+/**
+ * The instruction that makes a case *watchable*, not just correct.
+ *
+ * A goof's `logic.test.ts` is replayed against the live instance as a **take** — the streamer
+ * watches each situation on the real overlay (`docs/Rehearsal.md`). A case written only for CI
+ * is a bad take: a burst is two hundred silent `say()`s, a cooldown jumps the clock with
+ * nothing to see. Two cheap markers fix that without touching a single assertion:
+ *
+ * - `test.beat("…")` — a no-op in CI, a pause point on a live replay. The take stops here so the
+ *   human can look, and everything between two beats runs straight through.
+ * - `demonstrates: <n>` on the case object — which approved sentence this case is the watchable
+ *   demo of, so the panel can group it.
+ *
+ * Kept out of the "what a case may do" list because it is not about what to assert; it is a
+ * separate pass over cases that already assert the right thing.
+ */
+function renderWatchableGuidance(hasScenarios: boolean): string {
+  return `
+## Make the cases watchable
+
+Each case is also replayed live, one step at a time, while the streamer watches the overlay. Two
+markers make that watchable — neither changes what a case asserts, and both are optional on a
+case where they would add nothing:
+
+- **\`await test.beat("what just became true")\`** — a labelled pause point. Put one where the
+  overlay reaches a state worth looking at: *"three viewers have joined"*, *"the winner is on
+  screen"*, *"the board is back to empty"*. A live replay pauses on each beat; a case with none
+  pauses on every single action instead, which is wrong for anything that repeats.
+- **Let loops run between beats.** If a case joins twenty viewers or jumps a cooldown, do the
+  mechanical part in a plain loop with a beat before and after — not a beat per iteration.
+${
+  hasScenarios
+    ? `- **\`demonstrates: <n>\`** on the case object — the 1-based number of the approved sentence
+  above that this case is the watchable demonstration of. Set it on each one-sentence case; omit
+  it on an extra case that pins a detail nobody asked to watch.`
+    : ""
+}
 `.trim();
 }
 
@@ -520,6 +562,11 @@ Unchanged from the first time: drive the goof from outside (\`press\`, \`say\`, 
 assert what the platform observed (\`state()\`, \`spoken()\`, \`pool()\`, \`controls()\`,
 \`logs()\`), pin every draw with \`test.random\`, never assert something fires on its own after
 a delay.
+
+${renderWatchableGuidance(true)}
+
+Keep the \`test.beat(...)\` and \`demonstrates\` markers the previous file already has, and add
+them to any case you write or change.
 `.trim();
 }
 

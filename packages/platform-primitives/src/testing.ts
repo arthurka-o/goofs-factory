@@ -300,6 +300,10 @@ async function runOne<TState>(
       await settle();
     },
 
+    // A pacing marker for a live take. Nothing to do here: a case under CI has already settled
+    // after its last action, and a beat asserts nothing.
+    async beat() {},
+
     assert(condition: boolean, message: string) {
       if (!condition) throw new AssertionFailed(message);
     },
