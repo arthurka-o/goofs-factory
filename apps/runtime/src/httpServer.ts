@@ -354,27 +354,21 @@ export function createHttpServer(deps: HttpServerDeps) {
         deps.simulated.inject(action.userLogin, action.text);
         break;
       /**
-       * Description-aware, and the description comes from the definition rather than from the
-       * browser: the panel would only be echoing back what it was shown, and the runtime
-       * already holds the authoritative row.
-       *
-       * The cast is process-wide — one rehearsal channel feeding every running goof on
-       * simulated chat, mirroring the one live channel — so this reads as "rehearse *for* this
-       * goof", not "rehearse this goof alone". A goof in `live` chat does not hear it.
+       * A take replays one of this goof's own `logic.test.ts` cases against its live instance
+       * so the streamer can watch it on the overlay. Progress streams over the socket as
+       * `take` events; this returns once it has started. See `docs/Rehearsal.md`.
        */
-      case "startAutoChatter": {
-        const { definition } = await deps.manager.snapshot(instanceId);
-        deps.simulated.startAutoChatter({
-          description: `${definition.name}: ${definition.description}`,
-          messagesPerMinute: action.messagesPerMinute,
-        });
+      case "playTake":
+        await deps.manager.playTake(instanceId, action.index, action.mode);
         break;
-      }
-      case "stopAutoChatter":
-        deps.simulated.stopAutoChatter();
+      case "stopTake":
+        await deps.manager.stopTake();
         break;
-      case "burstChat":
-        deps.simulated.burst(action.count, { command: action.command });
+      case "takeStep":
+        deps.manager.takeStep();
+        break;
+      case "setFiller":
+        deps.manager.setFiller(action.on);
         break;
       case "setVoiceBindings": {
         const runtime = await deps.manager.load(instanceId);

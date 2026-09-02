@@ -9,10 +9,15 @@ import type {
   PlatformAction,
   RuntimeEvent,
 } from "@goofs/types";
+import type { ChatMessage } from "@goofs/goof-sdk";
+
+/** The take-progress events for the run currently on screen. */
+export type TakeEvent = Extract<RuntimeEvent, { type: "take" }>;
 import type { StoredAsset } from "@/lib/asset-types";
 import { ActionDeck, deckActions, deskControls } from "./ActionDeck";
 import { OverlayPreview } from "./OverlayPreview";
-import { Rail } from "./Rail";
+import { DevPane, SetupPane, SpendTally } from "./Panes";
+import { TwitchChat } from "./TwitchChat";
 import { VersionsAndChanges } from "./VersionsAndChanges";
 import { G, GuideDock, GuideProvider, GuideToggle } from "./guide/Guide";
 
@@ -39,6 +44,12 @@ interface LogLine {
   at: string;
 }
 
+const DRAWER_LABEL = {
+  revise: "Revise this goof",
+  setup: "Setup",
+  developer: "Developer",
+} as const;
+
 export function ControlPanel({
   snapshot,
   overlayUrl,
@@ -63,14 +74,31 @@ export function ControlPanel({
   // pins `chatMode` to `live`; `test` reveals the rehearsal tooling and the source sub-switch.
   const [panelMode, setPanelMode] = useState<PanelMode>(snapshot.panelMode);
   const [chatMode, setChatMode] = useState<ChatMode>(snapshot.chatMode);
+  // Rehearsal: this goof's takes, whether filler is on, and the take in flight. Chat messages
+  // and take progress arrive over the socket, not the snapshot.
+  const [rehearsal, setRehearsal] = useState(snapshot.rehearsal);
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [takeEvents, setTakeEvents] = useState<TakeEvent[]>([]);
+  // The take the panel is showing — kept after it finishes so its result stays on screen until
+  // dismissed. `rehearsal.playing` from the snapshot only says whether one is *running*.
+  const [activeTake, setActiveTake] = useState<{
+    index: number;
+    name: string;
+    mode: "auto" | "step";
+  } | null>(null);
+  // Switching to live chat opens a real EventSub subscription and blocks on Twitch confirming
+  // it — a few seconds the first time. A repeat toggle against an already-open connection is a
+  // runtime no-op and resolves in milliseconds; only the slow case earns a pending mark, so the
+  // flag is set on a short delay and never trips for the fast path.
+  const [switchingMode, setSwitchingMode] = useState(false);
   const [goofState, setGoofState] = useState<unknown>(snapshot.state.data);
   const [pool, setPool] = useState(snapshot.state.pool);
   const [logs, setLogs] = useState<LogLine[]>([]);
   const [error, setError] = useState<string | null>(null);
-  // Revision is a slow, deliberative task — describe a change, wait out a generation, pick a
-  // version. It used to sit in the live column under the controls; it opens in a drawer now so
-  // the desk stays about operating the goof that is on stream right now.
-  const [reviseOpen, setReviseOpen] = useState(false);
+  // The three drawers, one at a time. Revise is a slow deliberative task; Setup is set-once
+  // config; Developer is raw output. None of them is a monitoring surface, so they open on
+  // request and the desk stays about operating the goof that is on stream right now.
+  const [drawer, setDrawer] = useState<null | "revise" | "setup" | "developer">(null);
   // "Expand" the preview: the rail column widens and the preview grows into it, in place, with
   // the deck still operable beside it — the layout for watching a control land while you test.
   const [previewWide, setPreviewWide] = useState(false);
@@ -85,6 +113,10 @@ export function ControlPanel({
   // visible, so the developer tab renders it.
   const [version, setVersion] = useState(snapshot.state.version);
   const versionRef = useRef(snapshot.state.version);
+  // Metered spend. Not pushed over the socket — it rides the snapshot, so it refreshes on the
+  // resync that follows every press rather than only on page load. The status-bar tally reads
+  // this; the Setup drawer shows the breakdown.
+  const [usage, setUsage] = useState(snapshot.usage);
 
   const resync = useCallback(async () => {
     const res = await fetch(`/api/instances/${instanceId}/snapshot`, { cache: "no-store" });
@@ -102,6 +134,8 @@ export function ControlPanel({
     setGoofState(next.state.data);
     setPool(next.state.pool);
     setVersion(next.state.version);
+    setUsage(next.usage);
+    setRehearsal(next.rehearsal);
     versionRef.current = next.state.version;
   }
 
@@ -149,6 +183,15 @@ export function ControlPanel({
                 ...prev,
               ].slice(0, 50)
             );
+            break;
+          case "chat":
+            setMessages((prev) => [...prev, message.message].slice(-120));
+            break;
+          case "take":
+            setTakeEvents((prev) => [...prev, message]);
+            // `rehearsal.playing` clears on `done`, and the take's own resetState changed the
+            // board — both only reach us on a resync.
+            if (message.phase === "done") void resync();
             break;
         }
       });
@@ -217,6 +260,21 @@ export function ControlPanel({
       if (body.snapshot) applySnapshot(body.snapshot);
     },
     [instanceId]
+  );
+
+  const switchMode = useCallback(
+    async (action: PlatformAction) => {
+      // Held back ~250ms: a fast toggle resolves first and the spinner never appears, so an
+      // already-established connection switches instantly, as it did before.
+      const slow = setTimeout(() => setSwitchingMode(true), 250);
+      try {
+        await platform(action);
+      } finally {
+        clearTimeout(slow);
+        setSwitchingMode(false);
+      }
+    },
+    [platform]
   );
 
   const refreshAudioAssets = useCallback(async () => {
@@ -289,22 +347,72 @@ export function ControlPanel({
   }, [hasAudioControl, refreshAudioAssets]);
 
   useEffect(() => {
-    if (!reviseOpen) return;
+    if (!drawer) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setReviseOpen(false);
+      if (e.key === "Escape") setDrawer(null);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [reviseOpen]);
+  }, [drawer]);
 
   const liveSnapshot: InstanceSnapshot = {
     ...snapshot,
     running,
     panelMode,
     chatMode,
+    usage,
+    rehearsal,
     instance: { ...snapshot.instance, controlValues: values },
     state: { ...snapshot.state, data: goofState, controls, pool, version },
   };
+
+  // A take resets the instance and replays from scratch, so the feed and the last run's ticks
+  // are cleared as it starts.
+  const playTake = (index: number, mode: "auto" | "step") => {
+    const take = rehearsal.takes.find((t) => t.index === index);
+    setTakeEvents([]);
+    setMessages([]);
+    setActiveTake({ index, name: take?.name ?? `Take ${index}`, mode });
+    void platform({ type: "playTake", index, mode });
+  };
+
+  const closeTake = () => {
+    if (rehearsal.playing) void platform({ type: "stopTake" });
+    setActiveTake(null);
+    setTakeEvents([]);
+  };
+
+  // The widest thing on the page in both modes, and identical in both — only its neighbour
+  // changes (a preview glance in Live, nothing in Test where the preview is up in the stage).
+  const controlsCard = (
+    <div className="desk-main">
+      <G id="controls" as="section" className="card">
+        <div className="card-head">
+          <h2>Controls</h2>
+          <span className="muted">published by the goof</span>
+        </div>
+        <div className="card-body">
+          <ActionDeck
+            controls={deskControls(controls)}
+            values={values}
+            disabled={!running}
+            onDispatch={(id, v) => void dispatchControl(id, v)}
+            onUpload={upload}
+            audioAssets={audioAssets}
+          />
+          {/* `dispatch` explains what a press does, so it anchors to the line about pressing —
+              not to the container the deck's own pin already sits in. */}
+          <G id="dispatch" as="div" className="hint-row">
+            <p className="muted hint">
+              {running
+                ? "Press 1–9 to fire an action without looking away."
+                : "Start the goof to use its controls."}
+            </p>
+          </G>
+        </div>
+      </G>
+    </div>
+  );
 
   return (
     <GuideProvider>
@@ -330,13 +438,15 @@ export function ControlPanel({
             <span className="seg seg-sm">
               <button
                 className={panelMode === "live" ? "seg-on" : ""}
-                onClick={() => void platform({ type: "setPanelMode", mode: "live" })}
+                disabled={switchingMode}
+                onClick={() => void switchMode({ type: "setPanelMode", mode: "live" })}
               >
                 Live
               </button>
               <button
                 className={panelMode === "test" ? "seg-on" : ""}
-                onClick={() => void platform({ type: "setPanelMode", mode: "test" })}
+                disabled={switchingMode}
+                onClick={() => void switchMode({ type: "setPanelMode", mode: "test" })}
               >
                 Test
               </button>
@@ -346,17 +456,27 @@ export function ControlPanel({
               <span className="seg seg-sm">
                 <button
                   className={chatMode === "dry" ? "seg-on" : ""}
-                  onClick={() => void platform({ type: "setChatMode", mode: "dry" })}
+                  disabled={switchingMode}
+                  onClick={() => void switchMode({ type: "setChatMode", mode: "dry" })}
                 >
                   Simulated chat
                 </button>
                 <button
                   className={chatMode === "live" ? "seg-on seg-live" : ""}
-                  onClick={() => void platform({ type: "setChatMode", mode: "live" })}
+                  disabled={switchingMode}
+                  onClick={() => void switchMode({ type: "setChatMode", mode: "live" })}
                 >
                   Live chat
                 </button>
               </span>
+            ) : null}
+
+            {switchingMode ? (
+              <span
+                className="seg-spin"
+                role="status"
+                aria-label="Switching chat source"
+              />
             ) : null}
 
             {chatMode === "live" ? (
@@ -366,15 +486,29 @@ export function ControlPanel({
             ) : null}
           </G>
 
+          <G id="spend" as="span">
+            <SpendTally usage={usage} />
+          </G>
+
           {connected ? null : (
             <span className="tally-chat unproven">reconnecting · panel may be stale</span>
           )}
         </G>
 
         <span className="tally-actions">
-          <button className="btn-quiet" onClick={() => setReviseOpen(true)}>
+          <button className="btn-quiet" onClick={() => setDrawer("revise")}>
             Revise
           </button>
+          <G id="setuptab" as="span">
+            <button className="btn-quiet" onClick={() => setDrawer("setup")}>
+              Setup
+            </button>
+          </G>
+          <G id="devtab" as="span">
+            <button className="btn-quiet" onClick={() => setDrawer("developer")}>
+              Developer
+            </button>
+          </G>
           {plumbingHref ? (
             <a className="btn-quiet" href={plumbingHref}>
               Plumbing
@@ -395,91 +529,102 @@ export function ControlPanel({
 
       {error ? <div className="error">{error}</div> : null}
 
-      <div className={previewWide ? "desk desk-preview-wide" : "desk"}>
-        <div className="desk-main">
-          <G id="controls" as="section" className="card">
-            <div className="card-head">
-              <h2>Controls</h2>
-              <span className="muted">published by the goof</span>
-            </div>
-            <div className="card-body">
-              <ActionDeck
-                controls={deskControls(controls)}
-                values={values}
-                disabled={!running}
-                onDispatch={(id, v) => void dispatchControl(id, v)}
-                onUpload={upload}
-                audioAssets={audioAssets}
+      {/* Test mode is a monitoring posture — the preview at size on the left, chat on the
+          right, the way a streamer already watches their own stream. The chat panel carries
+          the rehearsal tooling now, so the desk below it is just the controls. Live mode keeps
+          the operating layout: controls wide, preview a glance in the rail. */}
+      {panelMode === "test" ? (
+        <>
+          <div className="stage">
+            <G id="preview" className="stage-preview">
+              <OverlayPreview
+                instanceId={instanceId}
+                overlayToken={snapshot.instance.overlayToken}
+                running={running}
+                wide
+                fixed
+                unmuted
               />
-              {/* `dispatch` explains what a press does, so it anchors to the line about
-                  pressing — not to the container the deck's own pin already sits in. */}
-              <G id="dispatch" as="div" className="hint-row">
-                <p className="muted hint">
-                  {running
-                    ? "Press 1–9 to fire an action without looking away."
-                    : "Start the goof to use its controls."}
-                </p>
-              </G>
-            </div>
-          </G>
-        </div>
-
-        <div className="rail-col">
-          <G id="preview">
-            <OverlayPreview
-              instanceId={instanceId}
-              overlayToken={snapshot.instance.overlayToken}
+            </G>
+            <TwitchChat
+              chatMode={chatMode}
               running={running}
-              wide={previewWide}
-              onToggleWide={() => setPreviewWide((w) => !w)}
+              rehearsal={rehearsal}
+              pool={pool}
+              messages={messages}
+              activeTake={activeTake}
+              takeEvents={takeEvents}
+              onInject={(userLogin, text) =>
+                void platform({ type: "injectChatMessage", userLogin, text })
+              }
+              onPlayTake={playTake}
+              onCloseTake={closeTake}
+              onTakeStep={() => void platform({ type: "takeStep" })}
+              onSetFiller={(on) => void platform({ type: "setFiller", on })}
             />
-          </G>
-
-          <Rail
-            snapshot={liveSnapshot}
-            panelMode={panelMode}
-            chatMode={chatMode}
-            running={running}
-            controls={controls}
-            values={values}
-            goofState={goofState}
-            logs={logs}
-            overlayUrl={overlayUrl}
-            onPlatform={(action) => void platform(action)}
-            onDispatch={(id, v) => void dispatchControl(id, v)}
-            onUpload={upload}
-          />
+          </div>
+          <div className="desk desk-solo">{controlsCard}</div>
+        </>
+      ) : (
+        <div className={previewWide ? "desk desk-preview-wide" : "desk"}>
+          {controlsCard}
+          <div className="rail-col">
+            <G id="preview">
+              <OverlayPreview
+                instanceId={instanceId}
+                overlayToken={snapshot.instance.overlayToken}
+                running={running}
+                wide={previewWide}
+                onToggleWide={() => setPreviewWide((w) => !w)}
+              />
+            </G>
+          </div>
         </div>
-      </div>
+      )}
 
-      {reviseOpen ? (
+      {drawer ? (
         <div
           className="drawer-scrim"
           onClick={(e) => {
-            if (e.target === e.currentTarget) setReviseOpen(false);
+            if (e.target === e.currentTarget) setDrawer(null);
           }}
         >
           <aside
             className="drawer"
             role="dialog"
             aria-modal
-            aria-label="Revise this goof"
+            aria-label={DRAWER_LABEL[drawer]}
           >
             <header className="drawer-head">
-              <h2>Revise this goof</h2>
+              <h2>{DRAWER_LABEL[drawer]}</h2>
               <button
                 className="drawer-close"
-                onClick={() => setReviseOpen(false)}
+                onClick={() => setDrawer(null)}
                 aria-label="Close"
               >
                 ×
               </button>
             </header>
             <div className="drawer-body">
-              <VersionsAndChanges
-                instanceId={instanceId}
-                onChanged={() => void resync()}
-              />
+              {drawer === "revise" ? (
+                <VersionsAndChanges
+                  instanceId={instanceId}
+                  onChanged={() => void resync()}
+                />
+              ) : drawer === "setup" ? (
+                <SetupPane
+                  snapshot={liveSnapshot}
+                  overlayUrl={overlayUrl}
+                  controls={controls}
+                  values={values}
+                  running={running}
+                  onPlatform={(action) => void platform(action)}
+                  onDispatch={(id, v) => void dispatchControl(id, v)}
+                  onUpload={upload}
+                />
+              ) : (
+                <DevPane snapshot={liveSnapshot} goofState={goofState} logs={logs} />
+              )}
             </div>
           </aside>
         </div>

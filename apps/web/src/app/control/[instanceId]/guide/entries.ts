@@ -54,9 +54,9 @@ export const GUIDE: Record<string, GuideEntry> = {
     title: "Overlay preview",
     status: "redesign",
     what:
-      "The real overlay, in an iframe, exactly as OBS renders it. A small muted glance in the rail; Expand grows it in place — the rail widens, the deck stays operable beside it — for watching a control land while you test. Window pops it out to park next to OBS. The corner chip toggles its audio, and starts muted.",
+      "The real overlay, in an iframe, exactly as OBS renders it. In Live it is a small muted glance in the rail, and Expand grows it in place — the rail widens, the deck stays operable beside it. In Test it is the left half of the stage, always at size and with sound on, the way you watch your own stream. Window pops it out to park next to OBS either way. The corner chip toggles its audio.",
     how:
-      "The old panel had no preview at all, so every action meant alt-tabbing into OBS; the redesign after that made it the centrepiece, which crowded out the controls. It sits in the rail now. This is the same token-gated route OBS loads (plus `?preview=1`), not a reimplementation — if it looks right here it is right there. The frame is inert (`pointer-events: none`) so a stray click can't wake its audio and double TTS onto the stream; `?preview=1` swaps click-anywhere-to-unblock for a mute toggle the panel drives over postMessage. Muted takes the overlay's master gain to zero with the context still running, so a line that played while muted is finished rather than frozen and waiting to replay when you unmute. It stays blank while the goof is stopped because the runtime only compiles a bundle on start — the view chunk genuinely does not exist to serve yet.",
+      "The old panel had no preview at all, so every action meant alt-tabbing into OBS; the redesign after that made it the centrepiece, which crowded out the controls. Live keeps it a rail glance; Test is a monitoring posture, so there it is the stage. The frame is laid out at OBS's 1920×1080 canvas and scaled down — the overlay tokens are absolute pixels sized for 1080p, so a smaller canvas would compose differently from the broadcast. This is the same token-gated route OBS loads (plus `?preview=1`), not a reimplementation — if it looks right here it is right there. The frame is inert (`pointer-events: none`) so a stray click can't wake its audio and double TTS onto the stream; `?preview=1` swaps click-anywhere-to-unblock for a mute toggle the panel drives over postMessage. In Test the panel asks the overlay to unmute on load — best effort, since a browser can still refuse audio without a gesture in that frame, and the chip reports the real state. Muting takes the master gain to zero with the context still running, so a line that played while muted is finished rather than frozen and waiting to replay. It stays blank while the goof is stopped because the runtime only compiles a bundle on start — the view chunk genuinely does not exist to serve yet.",
     where: "app/overlay/[instanceId]/[token]/",
     code: "// The chunk 404s unless the instance is running — the manager\n// compiles on start and viewChunkPath reads that map.\nviewChunkPath(bundleHash: string): string | null {\n  return this.compiled.get(bundleHash)?.viewChunkPath ?? null;\n}",
   },
@@ -139,7 +139,7 @@ export const GUIDE: Record<string, GuideEntry> = {
     what:
       "Live is the working panel. Test reveals the rehearsal deck and a second switch: read a fabricated audience, or watch your real channel — without leaving the test surface. Per goof, so one can be on air while you build another.",
     how:
-      "Both chat sources run for the whole process; each goof's own router is wired to one of them by its persisted `chatMode`, and switching re-wires it mid-run without a restart — the goof never notices. Every goof on one source hears an identical stream, mode by mode, exactly as one Twitch channel feeds everyone. A goof in Test on simulated chat and a goof in Live are fully isolated: injection, the cast and the burst reach only the simulated side. The simulated path is verified end to end; the real-platform connection has never once run against a live app, so treat Live chat as unproven.",
+      "Both chat sources run for the whole process; each goof's own router is wired to one of them by its persisted `chatMode`, and switching re-wires it mid-run without a restart — the goof never notices. Every goof on one source hears an identical stream, mode by mode, exactly as one Twitch channel feeds everyone. A goof in Test on simulated chat and a goof in Live are fully isolated: takes, filler and injection reach only the simulated side. The simulated path is verified end to end; the real-platform connection has never once run against a live app, so treat Live chat as unproven.",
     where: "runtime/src/goof/manager.ts · chatSource/router.ts",
     code: "// One router per instance, wired by its persisted chatMode.\nconst router = new ChatSourceRouter(this.sourceFor(chatMode), chatMode);\n// setInstanceChatMode: swap the source under a running goof.\nthis.routers.get(instanceId)?.setActive(this.sourceFor(next), next);",
   },
@@ -147,22 +147,22 @@ export const GUIDE: Record<string, GuideEntry> = {
   inject: {
     title: "Send a fake message",
     status: "verified",
-    what: "Chat as anyone you like. Join commands work, so you can fill a viewer pool and run the whole thing solo.",
+    what: "Chat as anyone you like. Join commands work, so you can nudge a goof into a state by hand.",
     how:
-      "This is the full rehearsal loop, and it is the one verified end to end: a join command fills the pool, a selection publishes state, a message from the selected viewer dispatches speech, the push lands over the socket, and the REST snapshot agrees with it.",
+      "The compose box lands on `injectChatMessage`, which reaches every goof on simulated chat — one rehearsal channel, mirroring one Twitch channel. A join command fills the pool, a selection publishes state, a message from the selected viewer dispatches speech, the push lands over the socket, and the REST snapshot agrees with it: verified end to end. Filler is the same path with canned lines on a timer; a take is the same path with a script.",
     where: "runtime/src/chatSource/simulated.ts",
     code: "case \"injectChatMessage\":\n  deps.simulated.inject(action.userLogin, action.text);\n  break;",
   },
 
-  cast: {
-    title: "Fabricated audience",
-    status: "verified",
+  take: {
+    title: "Takes",
+    status: "written",
     what:
-      "Twelve simulated viewers with stable names who chat on their own, opt into whatever commands the goof registered, and can be made to all type at once.",
+      "This goof's own test cases, played against the live instance so you watch each one land on the overlay. Auto paces itself; Step waits for a click. Each starts by resetting the goof.",
     how:
-      "Stable identity is the point: pools dedupe by user id, and the spotlight goof picks one viewer and keeps talking about them, so a rehearsal whose viewers are a different person every message tests none of that. The cast reads the goof's registered pool commands straight off the running context and opts in on its own, which is what makes a pool-based goof reach a testable state without anyone typing a join command twelve times. Lines are generated one batch per call rather than one per message, so leaving it running costs cents rather than a call per line — and with no API key configured the LLM fixture writes them for free.",
-    where: "runtime/src/chatSource/simulated.ts · packages/llm/src/fixture.ts",
-    code: "case \"startAutoChatter\": {\n  const { definition } = await deps.manager.snapshot(instanceId);\n  deps.simulated.startAutoChatter({\n    description: `${definition.name}: ${definition.description}`,\n    messagesPerMinute: action.messagesPerMinute,\n  });\n  break;\n}",
+      "A take is a `logic.test.ts` case — the same code that runs in CI, the same designed inputs. `TakePlayer` resets the instance and runs `case.run()` with a `GoofTest` whose `say()`/`press()`/`advance()` drive the running goof (`simulated.inject`, `dispatchControl`, an overridable clock) instead of an in-memory fake, pausing between steps and streaming each assertion's result here. If a take passes in rehearsal it passes in CI. The old self-driving cast, the burst and the LLM chatter are gone — see `docs/Rehearsal.md`. Built, not yet exercised against a real generated goof.",
+    where: "runtime/src/goof/takePlayer.ts · packages/goof-sdk/src/testing.ts",
+    code: "// The case is written against initialState, so a faithful replay starts there.\nawait runtime.resetState();\nruntime.beginTake();\nawait testCase.run(new LiveGoofTest(runtime, simulated, pace, reportAssert));",
   },
 
   pool: {
@@ -209,9 +209,9 @@ export const GUIDE: Record<string, GuideEntry> = {
   spend: {
     title: "What this goof has spent",
     status: "verified",
-    what: "Every speech and LLM call this instance made, counted in the units vendors bill on.",
+    what: "Every speech and LLM call this instance made, counted in the units vendors bill on. A compact tally sits in the status bar; the breakdown, with vendors, is in the Setup drawer.",
     how:
-      "One row per metered call, attributed to this instance and carrying the vendor that served it — because rates differ per vendor, and switching TTS vendor here is a config rebind by design, so a count that only knew 'characters' would misprice the moment it happened. Shown as raw quantities rather than money: the token conversion rates are genuinely undecided, and a placeholder currency figure would be believed. Usage rows keep no foreign keys, so deleting a goof cannot erase what it already spent. Not yet counted: the LLM spend of dry-mode's generated chatter, which belongs to the rehearsal harness rather than to any one goof and has nowhere to be attributed.",
+      "One row per metered call, attributed to this instance and carrying the vendor that served it — because rates differ per vendor, and switching TTS vendor here is a config rebind by design, so a count that only knew 'characters' would misprice the moment it happened. It rides the snapshot rather than a push, so the status-bar tally refreshes on the resync after every press. Shown as raw quantities rather than money: the token conversion rates are genuinely undecided, and a placeholder currency figure would be believed. Usage rows keep no foreign keys, so deleting a goof cannot erase what it already spent. Not yet counted: the LLM spend of dry-mode's generated chatter, which belongs to the rehearsal harness rather than to any one goof and has nowhere to be attributed.",
     where: "apps/runtime/src/goof/usage.ts · packages/db/src/schema.ts",
     code: "// Written straight through, not coalesced like state: a metered\n// call is already rate-limited by the channel budget, and a\n// billing row lost to a crash costs more than the write it saved.",
   },
@@ -247,20 +247,20 @@ export const GUIDE: Record<string, GuideEntry> = {
   },
 
   devtab: {
-    title: "Developer disclosure",
+    title: "Developer drawer",
     status: "redesign",
-    what: "Raw events, the log, and stored state — kept, but collapsed at the foot of the rail.",
+    what: "Raw events, the log, and stored state — kept, in a drawer opened from the status bar.",
     how:
-      "All three were in the streamer's face in the old panel; the log was even open by default. A JSON dump is developer output, not product UX. It was a tab in an earlier pass, on equal footing with Rehearse and Setup; it is a closed disclosure now, below Setup. It stays reachable rather than removed, because this is still the fastest way to see whether a goof is doing what it claims.",
-    where: "Rail.tsx",
+      "All three were in the streamer's face in the old panel; the log was even open by default. A JSON dump is developer output, not product UX. It was a tab, then a foot-of-the-rail disclosure; it is a drawer now, opened on request and closed the rest of the time. It stays reachable rather than removed, because this is still the fastest way to see whether a goof is doing what it claims.",
+    where: "ControlPanel.tsx · Panes.tsx",
   },
 
   setuptab: {
     title: "Setup",
     status: "redesign",
-    what: "The things you set once: the OBS link, voices, and any values the goof wants.",
+    what: "The things you set once: the OBS link, voices, spend, and any values the goof wants.",
     how:
-      "A disclosure at the foot of the rail in both Live and Test, not a pane — these are configured once and the deck is used constantly, so a read-only URL field and a pair of raw text inputs have no business in the path of every mid-stream action. Note what stayed on the platform side rather than becoming a goof control: voices are bound here because audio is the platform's end to end.",
-    where: "Rail.tsx",
+      "A drawer opened from the status bar, the same in Live and Test — these are configured once and the deck is used constantly, so a read-only URL field and a pair of raw text inputs have no business in the path of every mid-stream action. It was a rail disclosure before; a drawer keeps the operating view to one column. Note what stayed on the platform side rather than becoming a goof control: voices are bound here because audio is the platform's end to end.",
+    where: "ControlPanel.tsx · Panes.tsx",
   },
 };
