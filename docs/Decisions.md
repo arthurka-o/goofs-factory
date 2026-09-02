@@ -51,7 +51,7 @@ touching component code.
 | Why must the audio element be in the document? | `apps/web/src/app/overlay/[instanceId]/[token]/overlayAudio.ts:65` |
 | Why is CORS on `/tts/*` load-bearing? | `…/overlayAudio.ts:62` |
 | Why is the overlay background forced transparent? | `apps/web/src/app/overlay/layout.tsx:6` |
-| Why is the preview an iframe at 1280×720? | `apps/web/src/app/control/[instanceId]/OverlayPreview.tsx` |
+| Why is the preview an iframe at 1920×1080? | `apps/web/src/app/control/[instanceId]/OverlayPreview.tsx` |
 | Why is the desk/rail split one predicate? | `apps/web/src/app/control/[instanceId]/ActionDeck.tsx:47` |
 | Why must `tokens.ts` stay DOM-free? | `packages/overlay-primitives/src/readToken.ts:11` |
 | Why is the prompt derived from the packages? | `packages/codegen/src/surface.ts:51` |

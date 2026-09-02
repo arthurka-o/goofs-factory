@@ -2,9 +2,17 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
-/** OBS's canvas. Every rendering of the preview is a scaled miniature of exactly this. */
-const CANVAS_W = 1280;
-const CANVAS_H = 720;
+/**
+ * OBS's canvas. Every rendering of the preview is a scaled miniature of exactly this.
+ *
+ * 1920×1080 because that is OBS's default base resolution and what the overlay tokens are
+ * sized for — `stage-safe-area` is 48px, an avatar is 220px, `font-size-2xl` is 64px, all
+ * absolute. Laying the frame out at 720p would show those elements a third larger relative to
+ * the stage than they land on an actual 1080p broadcast, which is the exact disagreement
+ * between "looks right here" and "looks right in OBS" the preview exists to prevent.
+ */
+const CANVAS_W = 1920;
+const CANVAS_H = 1080;
 
 /**
  * The real overlay, in an iframe, at the same token-gated route OBS loads — the iframe adds
@@ -38,15 +46,26 @@ export function OverlayPreview({
   running,
   wide,
   onToggleWide,
+  fixed = false,
+  unmuted = false,
 }: {
   instanceId: string;
   overlayToken: string;
   running: boolean;
   /** Controlled by the panel — it drives the desk grid, not just this card. */
   wide: boolean;
-  onToggleWide: () => void;
+  onToggleWide?: () => void;
+  /**
+   * The test-mode stage: the preview is the whole point of the pane, so it is always open and
+   * always at size. Expand/Shrink and Hide would only be ways to break that, so they are gone;
+   * Window stays, for parking the overlay on a second monitor next to OBS.
+   */
+  fixed?: boolean;
+  /** Come up with audio on — test mode is "watching my own stream", and that has sound. */
+  unmuted?: boolean;
 }) {
   const [collapsed, setCollapsed] = useState(false);
+  const showStage = fixed || !collapsed;
 
   const base = `/overlay/${instanceId}/${overlayToken}`;
 
@@ -63,24 +82,42 @@ export function OverlayPreview({
           <button className="btn-quiet" onClick={openWindow} disabled={!running}>
             Window
           </button>
-          <button className="btn-quiet" onClick={onToggleWide} disabled={!running}>
-            {wide ? "Shrink" : "Expand"}
-          </button>
-          <button
-            className="btn-quiet"
-            onClick={() => setCollapsed((c) => !c)}
-            aria-expanded={!collapsed}
-          >
-            {collapsed ? "Show" : "Hide"}
-          </button>
+          {fixed ? null : (
+            <>
+              <button
+                className="btn-quiet"
+                onClick={onToggleWide}
+                disabled={!running}
+              >
+                {wide ? "Shrink" : "Expand"}
+              </button>
+              <button
+                className="btn-quiet"
+                onClick={() => setCollapsed((c) => !c)}
+                aria-expanded={!collapsed}
+              >
+                {collapsed ? "Show" : "Hide"}
+              </button>
+            </>
+          )}
         </div>
       </div>
-      {collapsed ? null : <PreviewStage src={`${base}?preview=1`} running={running} />}
+      {showStage ? (
+        <PreviewStage src={`${base}?preview=1`} running={running} unmuted={unmuted} />
+      ) : null}
     </div>
   );
 }
 
-function PreviewStage({ src, running }: { src: string; running: boolean }) {
+function PreviewStage({
+  src,
+  running,
+  unmuted = false,
+}: {
+  src: string;
+  running: boolean;
+  unmuted?: boolean;
+}) {
   // Bumped to force a remount. OBS reloads its source by hand often enough that having the
   // same escape hatch here is worth one piece of state.
   const [nonce, setNonce] = useState(0);
@@ -89,7 +126,10 @@ function PreviewStage({ src, running }: { src: string; running: boolean }) {
   const [scale, setScale] = useState(0);
   // The overlay reports its real audio state back over postMessage, so this can't claim sound
   // is on when the browser refused it.
-  const [muted, setMuted] = useState(true);
+  const [muted, setMuted] = useState(!unmuted);
+  // One auto-unmute attempt per frame load: sent on the overlay's first state report, so its
+  // message listener is guaranteed up. Reset when the frame remounts.
+  const autoUnmuteSent = useRef(false);
 
   useEffect(() => {
     const stage = stageRef.current;
@@ -106,11 +146,22 @@ function PreviewStage({ src, running }: { src: string; running: boolean }) {
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
       const data = event.data as { type?: string; muted?: boolean } | null;
-      if (data?.type === "goofs:preview-audio-state") setMuted(Boolean(data.muted));
+      if (data?.type !== "goofs:preview-audio-state") return;
+      setMuted(Boolean(data.muted));
+      // Test mode wants sound without a click. Ask the overlay to unmute on its first report;
+      // if the browser refuses without a gesture in that frame, its next report re-mutes the
+      // chip and one click still fixes it.
+      if (unmuted && data.muted && !autoUnmuteSent.current) {
+        autoUnmuteSent.current = true;
+        frameRef.current?.contentWindow?.postMessage(
+          { type: "goofs:preview-audio", muted: false },
+          "*"
+        );
+      }
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, []);
+  }, [unmuted]);
 
   const toggleMuted = () => {
     frameRef.current?.contentWindow?.postMessage(
@@ -135,7 +186,10 @@ function PreviewStage({ src, running }: { src: string; running: boolean }) {
       {running ? (
         <button
           className="preview-reload btn-quiet"
-          onClick={() => setNonce((n) => n + 1)}
+          onClick={() => {
+            autoUnmuteSent.current = false;
+            setNonce((n) => n + 1);
+          }}
         >
           Reload
         </button>
