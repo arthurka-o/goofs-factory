@@ -132,10 +132,15 @@ for (const description of descriptions) {
   const lint = lintBundle({ [BUNDLE_TEST]: source });
   const cases = [...source.matchAll(/^\s*name:\s*["'`]/gm)].length;
   const assertions = [...source.matchAll(/test\.assert(Equal)?\(/g)].length;
+  // Phase 2 watchability: beats are the live-replay pause unit, `demonstrates` maps a case to
+  // a sentence. Neither changes an assertion — read whether the vendor placed them sensibly.
+  const beats = [...source.matchAll(/\.beat\s*\(/g)].length;
+  const demonstrates = [...source.matchAll(/demonstrates:\s*\d/g)].length;
 
   console.log(JSON.stringify(description.slice(0, 78)));
   console.log(
-    `  ${cases} cases, ${assertions} assertions, ${source.split("\n").length} lines,` +
+    `  ${cases} cases, ${assertions} assertions, ${beats} beats,` +
+      ` ${demonstrates} demonstrates tags, ${source.split("\n").length} lines,` +
       ` ${Date.now() - started}ms, ${formatUsage(written.usage)}`
   );
   console.log(

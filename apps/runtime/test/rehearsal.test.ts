@@ -277,6 +277,108 @@ describe("TakePlayer", () => {
     assert.ok(takes.some((e) => e.phase === "done"), "and the take ended");
   });
 
+  /**
+   * Phase 2 (`docs/Rehearsal.md`): a case written with `test.beat(...)` markers paces beat to
+   * beat — the actions between two beats fire back to back and only a beat is a step.
+   */
+  test("a beat-paced case steps on beats, not on every action", async () => {
+    const events: RuntimeEvent[] = [];
+    const player = new TakePlayer(new SimulatedChatSource(), { stepBeatMs: 0, spokenBeatMs: 0 });
+
+    await player.play(
+      fakeRuntime([
+        {
+          name: "beat-paced",
+          async run(t) {
+            for (let i = 0; i < 5; i++) await t.say(`join ${i}`, `v${i}`);
+            await t.beat("five viewers have joined");
+            await t.press("reroll");
+            await t.beat("a viewer is on screen");
+          },
+        },
+      ]),
+      0,
+      { mode: "auto", emit: (e) => events.push(e) }
+    );
+
+    const steps = (events.filter((e) => e.type === "take") as Extract<
+      RuntimeEvent,
+      { type: "take" }
+    >[]).filter((e) => e.phase === "step");
+    assert.deepEqual(
+      steps.map((e) => e.label),
+      ["five viewers have joined", "a viewer is on screen"],
+      "only the beats are steps"
+    );
+  });
+
+  /**
+   * A case with no beats still paces every action — but a run of identical consecutive ones
+   * (a `say()` loop) collapses to a single step so a burst is not a hundred pauses.
+   */
+  test("a no-beat case collapses a run of identical actions", async () => {
+    const events: RuntimeEvent[] = [];
+    const player = new TakePlayer(new SimulatedChatSource(), { stepBeatMs: 0, spokenBeatMs: 0 });
+
+    await player.play(
+      fakeRuntime([
+        {
+          name: "burst",
+          async run(t) {
+            for (let i = 0; i < 20; i++) await t.say("spam", "flooder");
+            await t.press("reroll");
+          },
+        },
+      ]),
+      0,
+      { mode: "auto", emit: (e) => events.push(e) }
+    );
+
+    const steps = (events.filter((e) => e.type === "take") as Extract<
+      RuntimeEvent,
+      { type: "take" }
+    >[]).filter((e) => e.phase === "step");
+    assert.deepEqual(
+      steps.map((e) => e.label),
+      ["flooder: spam", "press reroll"],
+      "the twenty identical says are one step"
+    );
+  });
+
+  test("step mode on a beat-paced case waits at each beat", async () => {
+    const events: RuntimeEvent[] = [];
+    const player = new TakePlayer(new SimulatedChatSource(), { stepBeatMs: 0, spokenBeatMs: 0 });
+
+    const run = player.play(
+      fakeRuntime([
+        {
+          name: "two beats",
+          async run(t) {
+            await t.say("hi", "v");
+            await t.beat("first");
+            await t.say("again", "v");
+            await t.beat("second");
+          },
+        },
+      ]),
+      0,
+      { mode: "step", emit: (e) => events.push(e) }
+    );
+
+    const stepLabels = () =>
+      (events.filter((e) => e.type === "take") as Extract<RuntimeEvent, { type: "take" }>[])
+        .filter((e) => e.phase === "step")
+        .map((e) => e.label);
+
+    await waitFor(() => stepLabels().includes("first"), "the first beat never announced");
+    assert.deepEqual(stepLabels(), ["first"], "paused at the first beat, not before it");
+
+    player.next();
+    await waitFor(() => stepLabels().includes("second"), "the second beat never announced");
+    player.next();
+    await run;
+  });
+
   test("stop() cuts a running take short", async () => {
     const events: RuntimeEvent[] = [];
     const player = new TakePlayer(new SimulatedChatSource(), { stepBeatMs: 1, spokenBeatMs: 0 });

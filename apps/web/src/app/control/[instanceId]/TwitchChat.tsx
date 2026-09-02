@@ -226,6 +226,9 @@ function TakeDeck({
                 onClick={() => onPlayTake(take.index, mode)}
               >
                 <span className="tc-take-play">▶</span> {take.name}
+                {take.demonstrates ? (
+                  <span className="tc-take-demo">scenario {take.demonstrates}</span>
+                ) : null}
               </button>
             </li>
           ))}

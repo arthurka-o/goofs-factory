@@ -18,6 +18,20 @@ import type { Viewer } from "./viewer";
 export interface GoofTestCase<TState = unknown> {
   /** What is being asserted, in a sentence. Shown as-is when the test fails. */
   name: string;
+  /**
+   * Which approved scenario this case is the watchable demonstration of, 1-based, in the order
+   * the streamer approved them.
+   *
+   * A goof's `logic.test.ts` is also its **takes** — cases replayed against the live instance so
+   * the streamer watches each situation on the real overlay (`docs/Rehearsal.md`). This tag is
+   * how the panel groups a take under the sentence it illustrates and marks which cases are
+   * worth watching versus which are mechanical edge coverage. Set it on the one-case-per-sentence
+   * cases; leave it off an extra case that pins down a detail nobody asked to watch.
+   *
+   * Ignored entirely by `runGoofTests` — it changes nothing about what the case asserts or
+   * whether it passes.
+   */
+  demonstrates?: number;
   run(test: GoofTest<TState>): void | Promise<void>;
 }
 
@@ -123,6 +137,22 @@ export interface GoofTest<TState = unknown> {
    * would care.
    */
   llm(answers: (string | object)[]): void;
+
+  /**
+   * A named pause point, for when this case is replayed as a **take** and a human is watching
+   * the overlay (`docs/Rehearsal.md`). `label` says what just became true — *"the pool now has
+   * three viewers"*, *"the winner is on screen"*.
+   *
+   * A **no-op under `runGoofTests`**: it asserts nothing and settles nothing. Its only effect is
+   * on a live replay, where it becomes the unit of pacing — the take auto-pauses here, or waits
+   * for the streamer's *Next* in step mode. A case with no `beat()` calls paces per action
+   * instead (every `say`/`press`/`advance`), which is noisier and wrong for a case that loops.
+   *
+   * So: place a beat where the overlay reaches a state worth looking at, and let mechanical
+   * runs — twenty viewers joining, a clock jumped past a cooldown — happen between two beats
+   * rather than a pause each.
+   */
+  beat(label: string): Promise<void>;
 
   /** Fails the test with `message` when `condition` is false. */
   assert(condition: boolean, message: string): void;

@@ -250,7 +250,13 @@ export class GoofManager {
     const playing = this.takePlayer.playing();
     return {
       filler: this.deps.simulated.isFilling(),
-      takes: runtime.takeCases().map((testCase, index) => ({ index, name: testCase.name })),
+      takes: runtime.takeCases().map((testCase, index) => ({
+        index,
+        name: testCase.name,
+        ...(typeof testCase.demonstrates === "number"
+          ? { demonstrates: testCase.demonstrates }
+          : {}),
+      })),
       playing:
         playing && playing.instanceId === runtime.instanceId
           ? { index: playing.index, name: playing.name, mode: playing.mode }

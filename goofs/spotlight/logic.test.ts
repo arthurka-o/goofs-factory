@@ -7,13 +7,19 @@ import type { State } from "./state";
  *
  * None of this is reachable by a static check. Every one of these assertions passes or fails
  * on behaviour that typechecks either way.
+ *
+ * These cases are also this goof's **takes** (`docs/Rehearsal.md`): replayed against the live
+ * instance so the streamer watches each one on the overlay. `demonstrates` maps a case to the
+ * situation it shows; `test.beat(...)` marks where a live replay pauses so a human can look.
  */
 const tests: GoofTestCase<State>[] = [
   {
     name: "rerolling before anyone has opted in selects nobody and says why",
+    demonstrates: 1,
     async run(test) {
       const handled = await test.press("reroll");
 
+      await test.beat("reroll pressed with an empty pool — nothing on the overlay");
       test.assert(handled, "the reroll button must be wired to something");
       test.assertEqual(test.state().selected, null, "nobody can be selected from an empty pool");
       test.assert(
@@ -25,8 +31,10 @@ const tests: GoofTestCase<State>[] = [
 
   {
     name: "a viewer who typed the join command can be spotlighted",
+    demonstrates: 2,
     async run(test) {
       await test.say("!play", "pixel_pat");
+      await test.beat("pixel_pat has joined the pool");
       test.assertEqual(
         Object.values(test.pool()).flat().length,
         1,
@@ -38,21 +46,26 @@ const tests: GoofTestCase<State>[] = [
       test.random([0]);
       await test.press("reroll");
 
+      await test.beat("pixel_pat is spotlighted on the overlay");
       test.assertEqual(test.state().selected?.displayName, "pixel_pat", "the viewer is on screen");
     },
   },
 
   {
     name: "only the spotlighted viewer is voiced",
+    demonstrates: 3,
     async run(test) {
       await test.say("!play", "pixel_pat");
       test.random([0]);
       await test.press("reroll");
+      await test.beat("pixel_pat is spotlighted");
 
       await test.say("hello?", "someone_else");
+      await test.beat("a viewer nobody picked has spoken in chat");
       test.assertEqual(test.spoken(), [], "a viewer nobody spotlighted is not voiced");
 
       await test.say("hi chat", "pixel_pat");
+      await test.beat("the spotlighted viewer has spoken");
       test.assertEqual(
         test.spoken(),
         [{ text: "hi chat", as: "spotlight" }],
@@ -64,18 +77,21 @@ const tests: GoofTestCase<State>[] = [
 
   {
     name: "picking a viewer fires the fanfare, and an empty reroll does not",
+    demonstrates: 4,
     async run(test) {
       // Assigning a clip to the pad is a press carrying its URL — exactly what the panel does.
       await test.press("fanfare", "/api/assets/fanfare.mp3");
 
       // Nobody in the pool: the reroll is a no-op and so is the sting.
       await test.press("reroll");
+      await test.beat("reroll on an empty pool — no fanfare");
       test.assertEqual(test.played(), [], "no pick, no fanfare");
 
       await test.say("!play", "pixel_pat");
       test.random([0]);
       await test.press("reroll");
 
+      await test.beat("pixel_pat is picked — the fanfare fires");
       test.assertEqual(
         test.played(),
         [{ controlId: "fanfare" }],
@@ -86,14 +102,17 @@ const tests: GoofTestCase<State>[] = [
 
   {
     name: "clearing puts the overlay back to empty",
+    demonstrates: 5,
     async run(test) {
       await test.say("!play", "pixel_pat");
       test.random([0]);
       await test.press("reroll");
       await test.say("hi chat", "pixel_pat");
+      await test.beat("pixel_pat is spotlighted and captioned");
 
       await test.press("clear");
 
+      await test.beat("cleared — the overlay is empty again");
       test.assertEqual(test.state().selected, null, "nobody is spotlighted after clearing");
       test.assertEqual(test.state().lastSpoken, null, "the caption goes with them");
     },
