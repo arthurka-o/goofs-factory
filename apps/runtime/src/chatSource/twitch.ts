@@ -56,6 +56,15 @@ export class TwitchChatSource implements ChatSource {
   private apiClient: ApiClient | null = null;
   private listener: EventSubWsListener | null = null;
   private broadcasterUserId: string | null = null;
+  /**
+   * Set once Twitch has confirmed the chat subscription, cleared by `disconnect()` and by every
+   * transport event that means chat has stopped arriving (socket drop, revoke, subscription
+   * failure). It is the gate for `connect()`'s fast path: a switch back to live while this is
+   * still true is a no-op, so test→live→test while rehearsing no longer pays a token refresh, a
+   * websocket handshake and a subscription round-trip each time — nor does a second instance
+   * going live tear down the socket the first one is reading.
+   */
+  private confirmed = false;
 
   constructor(
     private db: Db,
@@ -63,6 +72,13 @@ export class TwitchChatSource implements ChatSource {
   ) {}
 
   async connect(): Promise<void> {
+    // Already connected and confirmed: the caller (an instance switching to live chat) just
+    // wants a working subscription, and there is one. Rebuilding it here is what made the
+    // Live-chat switch feel slow — every toggle re-ran the whole handshake even when nothing
+    // had changed. Any path that means chat has actually stopped clears `confirmed`, so a real
+    // reconnect still falls through.
+    if (this.confirmed && this.listener) return;
+
     // Connecting twice without an intervening disconnect used to leave the first listener
     // running, and every chat message was then delivered to every goof twice — as two viewers
     // saying the same thing, which a poll or a vote counts rather than de-duplicates.
@@ -140,16 +156,21 @@ export class TwitchChatSource implements ChatSource {
       console.log(`[twitch] socket connected for ${row.twitchLogin ?? row.twitchUserId}`);
     });
     listener.onUserSocketDisconnect((_userId, error) => {
-      // Twurple reconnects on its own; this is here so the gap is visible in the log.
+      // Twurple reconnects on its own; this is here so the gap is visible in the log. Drop the
+      // fast path until a fresh `connect()` re-confirms — Twurple's silent re-subscribe is
+      // likely but not something to route live chat on.
+      this.confirmed = false;
       console.warn(`[twitch] socket disconnected${error ? `: ${error.message}` : ""}`);
     });
     listener.onRevoke((subscription, status) => {
+      this.confirmed = false;
       console.error(
         `[twitch] subscription ${subscription.id} revoked by Twitch (${status}) — ` +
           `chat has stopped arriving; reconnect Twitch to restore it`
       );
     });
     listener.onSubscriptionCreateFailure((subscription, error) => {
+      this.confirmed = false;
       console.error(`[twitch] subscription ${subscription.id} failed: ${error.message}`);
     });
 
@@ -178,6 +199,7 @@ export class TwitchChatSource implements ChatSource {
     // Twitch to confirm the subscription is what makes going live either work or say why.
     try {
       await this.awaitSubscription(listener, subscription);
+      this.confirmed = true;
     } catch (error) {
       // A listener left running behind a rejected connect is a socket nobody owns: the caller
       // stays in dry-mode, so nothing will ever stop it, and its reconnect attempts go on
@@ -263,6 +285,7 @@ export class TwitchChatSource implements ChatSource {
   }
 
   disconnect(): void {
+    this.confirmed = false;
     this.listener?.stop();
     // Cleared so a later `connect()` cannot half-reuse a dead session: `sendMessage` would
     // otherwise keep an ApiClient whose socket is gone and fail as an auth error.
