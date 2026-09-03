@@ -4,9 +4,11 @@
 > plan**; once each phase lands, its rationale moves into code comments the way everything else
 > in this repo does, and the corresponding section here shrinks to a pointer.
 >
-> **When all three phases are built and verified end to end against a real generated goof, this
-> whole doc moves to [`docs/archive/`](archive/).** A plan that has fully landed is history —
-> the design lives in the code by then, and STATUS.md's M5 line is the entry point.
+> **Phases 1 and 2 are built.** Phase 3 — streamer-authored takes — is **deferred** (see the
+> Phase 3 section): the call is that LLM-written takes are enough *if they are the situations a
+> streamer wants to watch*, so the current work is take quality, not an authoring UI. When the
+> generated takes are verified good against a real generated goof, the built parts of this doc
+> move to [`docs/archive/`](archive/) and STATUS.md's M5 line is the entry point.
 
 ## What rehearsal is for
 
@@ -190,13 +192,37 @@ number on each one-sentence case; `reviseTests` carries the markers through a re
 worked example (`goofs/spotlight/logic.test.ts`) shows the shape. **Not yet run against a real
 generated goof** — the pipeline is prompted for it but no vendor has written a beat-paced file.
 
-### Phase 3 — the streamer authors takes
+### Phase 3 — the streamer authors takes — **deferred**
 
-- Edit a take's steps in the panel.
-- "Record a take": capture a sequence of injects + presses + waits into a new case appended to
-  `logic.test.ts` (goes through the same revision path, so it's also a real test forever).
-- Stretch: record a slice of the streamer's **real** chat and replay it as a take — the
-  strongest possible "does this handle *my* audience".
+Recording injects/presses/waits into a new `logic.test.ts` case, editing an existing take's
+steps, replaying a slice of real chat. **Not being built.** The decision (2026-09-03): a
+streamer-authored take is a lot of surface — a structured step model, a recorder, an editor, and
+an LLM pass to turn a recording into an asserted case through the revision path — for a need
+that a good *generated* take set covers. The observed problem was not "streamers can't write
+takes", it was "the generated takes are empty/repeat/restart checks nobody wants to watch". So:
+
+### Take quality — the actual work
+
+Every approved scenario becomes one `logic.test.ts` case and every case is a take, so the take
+list is only as good as the scenario list. Two prompt rules, both landed 2026-09-03:
+
+- **Scenarios lead with the signature moment.** `buildScenariosPrompt`
+  (`packages/codegen/src/scenarios.ts`) asks for the first two or three sentences to be what a
+  viewer sees when the goof does its thing, and the empty/repeat/restart trio *after* them,
+  phrased as checks rather than the show.
+- **The first case is the headline take.** `renderWatchableGuidance`
+  (`packages/codegen/src/prompt.ts`, used by both the tests call and the revise-tests call)
+  asks for case one to play the signature moment start to finish with two or more
+  `test.beat(...)` markers, and the edge-case cases to stay lean and last.
+
+The panel reads the beat count back per take (`InstanceSnapshot.rehearsal.takes[].beats`, set in
+`GoofManager.rehearsalState`) and features the takes with two or more beats, folding the rest
+into a "quick checks" disclosure. The spotlight worked example
+(`goofs/spotlight/logic.test.ts`) is ordered to match — headline first, empty-pool check last —
+because that file is pasted into the generation prompt as the example.
+
+Unverified: no goof generated through the web path has been rehearsed under these rules yet.
+`tests-probe` flags a run whose case one has under two beats.
 
 ## Open questions
 

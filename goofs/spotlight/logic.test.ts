@@ -2,8 +2,9 @@ import type { GoofTestCase } from "@goofs/goof-sdk";
 import type { State } from "./state";
 
 /**
- * What the spotlight goof is *for*, asserted from outside: nobody is spotlighted until the
- * streamer rerolls, only the spotlighted viewer is voiced, and clearing puts it back.
+ * What the spotlight goof is *for*, asserted from outside: a viewer opts in and gets picked,
+ * only they are voiced, a pick fires the fanfare, clearing puts it back — and rerolling an
+ * empty pool does nothing.
  *
  * None of this is reachable by a static check. Every one of these assertions passes or fails
  * on behaviour that typechecks either way.
@@ -11,27 +12,14 @@ import type { State } from "./state";
  * These cases are also this goof's **takes** (`docs/Rehearsal.md`): replayed against the live
  * instance so the streamer watches each one on the overlay. `demonstrates` maps a case to the
  * situation it shows; `test.beat(...)` marks where a live replay pauses so a human can look.
+ * **Order is deliberate** — the headline take (a viewer picked and spotlighted) is first,
+ * because that is the one a streamer plays to decide whether to go live; the empty-pool check
+ * is last, because nobody rehearses by watching nothing happen.
  */
 const tests: GoofTestCase<State>[] = [
   {
-    name: "rerolling before anyone has opted in selects nobody and says why",
-    demonstrates: 1,
-    async run(test) {
-      const handled = await test.press("reroll");
-
-      await test.beat("reroll pressed with an empty pool — nothing on the overlay");
-      test.assert(handled, "the reroll button must be wired to something");
-      test.assertEqual(test.state().selected, null, "nobody can be selected from an empty pool");
-      test.assert(
-        test.logs().some((entry) => entry.message.includes("!play")),
-        "an empty pool is normal, and the streamer should be told why nothing happened"
-      );
-    },
-  },
-
-  {
     name: "a viewer who typed the join command can be spotlighted",
-    demonstrates: 2,
+    demonstrates: 1,
     async run(test) {
       await test.say("!play", "pixel_pat");
       await test.beat("pixel_pat has joined the pool");
@@ -53,7 +41,7 @@ const tests: GoofTestCase<State>[] = [
 
   {
     name: "only the spotlighted viewer is voiced",
-    demonstrates: 3,
+    demonstrates: 2,
     async run(test) {
       await test.say("!play", "pixel_pat");
       test.random([0]);
@@ -77,7 +65,7 @@ const tests: GoofTestCase<State>[] = [
 
   {
     name: "picking a viewer fires the fanfare, and an empty reroll does not",
-    demonstrates: 4,
+    demonstrates: 3,
     async run(test) {
       // Assigning a clip to the pad is a press carrying its URL — exactly what the panel does.
       await test.press("fanfare", "/api/assets/fanfare.mp3");
@@ -102,7 +90,7 @@ const tests: GoofTestCase<State>[] = [
 
   {
     name: "clearing puts the overlay back to empty",
-    demonstrates: 5,
+    demonstrates: 4,
     async run(test) {
       await test.say("!play", "pixel_pat");
       test.random([0]);
@@ -115,6 +103,22 @@ const tests: GoofTestCase<State>[] = [
       await test.beat("cleared — the overlay is empty again");
       test.assertEqual(test.state().selected, null, "nobody is spotlighted after clearing");
       test.assertEqual(test.state().lastSpoken, null, "the caption goes with them");
+    },
+  },
+
+  {
+    name: "rerolling before anyone has opted in selects nobody and says why",
+    demonstrates: 5,
+    async run(test) {
+      const handled = await test.press("reroll");
+
+      await test.beat("reroll pressed with an empty pool — nothing on the overlay");
+      test.assert(handled, "the reroll button must be wired to something");
+      test.assertEqual(test.state().selected, null, "nobody can be selected from an empty pool");
+      test.assert(
+        test.logs().some((entry) => entry.message.includes("!play")),
+        "an empty pool is normal, and the streamer should be told why nothing happened"
+      );
     },
   },
 ];

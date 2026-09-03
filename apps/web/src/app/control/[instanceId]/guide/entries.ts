@@ -158,7 +158,7 @@ export const GUIDE: Record<string, GuideEntry> = {
     title: "Takes",
     status: "written",
     what:
-      "This goof's own test cases, played against the live instance so you watch each one land on the overlay. Auto paces itself; Step waits for a click. Each starts by resetting the goof. A case that carries a `demonstrates` tag shows which approved sentence it is the demo of.",
+      "This goof's own test cases, played against the live instance so you watch each one land on the overlay. Auto paces itself; Step waits for a click. Each starts by resetting the goof. The list leads with the situations worth watching — cases with two or more `test.beat` pause points — and folds the lean edge-case checks (empty, repeat, restart) into a disclosure. A `demonstrates` tag shows which approved sentence a case is the demo of.",
     how:
       "A take is a `logic.test.ts` case — the same code that runs in CI, the same designed inputs. `TakePlayer` resets the instance and runs `case.run()` with a `GoofTest` whose `say()`/`press()`/`advance()` drive the running goof (`simulated.inject`, `dispatchControl`, an overridable clock) instead of an in-memory fake, pausing between steps and streaming each assertion's result here. A case written with `test.beat(\"…\")` markers (a no-op in CI) paces beat to beat, so a loop of joins is one pause not twenty; a case without them paces every action, collapsing identical consecutive ones. If a take passes in rehearsal it passes in CI. The old self-driving cast, the burst and the LLM chatter are gone — see `docs/Rehearsal.md`. Built, not yet exercised against a real generated goof.",
     where: "runtime/src/goof/takePlayer.ts · packages/goof-sdk/src/testing.ts",

@@ -136,10 +136,18 @@ for (const description of descriptions) {
   // a sentence. Neither changes an assertion — read whether the vendor placed them sensibly.
   const beats = [...source.matchAll(/\.beat\s*\(/g)].length;
   const demonstrates = [...source.matchAll(/demonstrates:\s*\d/g)].length;
+  // The prompt asks for the first case to be the headline take — the signature moment with two
+  // or more beats, never the empty-state check. Count beats inside the first case only.
+  const nameStarts = [...source.matchAll(/^\s*name:\s*["'`]/gm)].map((m) => m.index ?? 0);
+  const firstCaseSrc =
+    nameStarts.length === 0
+      ? ""
+      : source.slice(nameStarts[0], nameStarts[1] ?? source.length);
+  const headlineBeats = [...firstCaseSrc.matchAll(/\.beat\s*\(/g)].length;
 
   console.log(JSON.stringify(description.slice(0, 78)));
   console.log(
-    `  ${cases} cases, ${assertions} assertions, ${beats} beats,` +
+    `  ${cases} cases, ${assertions} assertions, ${beats} beats (${headlineBeats} in case 1),` +
       ` ${demonstrates} demonstrates tags, ${source.split("\n").length} lines,` +
       ` ${Date.now() - started}ms, ${formatUsage(written.usage)}`
   );
@@ -158,6 +166,13 @@ for (const description of descriptions) {
   if (assertions === 0) {
     problems++;
     console.log("  ASSERTS NOTHING — a green suite that means nothing is the failure mode");
+  }
+  if (cases > 0 && headlineBeats < 2) {
+    problems++;
+    console.log(
+      "  NO HEADLINE TAKE — case 1 has under two beats; the streamer opens the panel on a" +
+        " situation that is not the one the goof is for"
+    );
   }
   console.log();
   console.log(source.split("\n").map((line) => `    ${line}`).join("\n"));

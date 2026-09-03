@@ -337,21 +337,37 @@ ${renderWatchableGuidance(scenarios.length > 0)}
  *
  * Kept out of the "what a case may do" list because it is not about what to assert; it is a
  * separate pass over cases that already assert the right thing.
+ *
+ * It also decides **order and prominence**. The streamer opens the panel and sees a list of
+ * takes; the first one is the one they play. If that is the empty-pool case they are watching
+ * nothing happen to decide whether to go live. So the first case is the *headline* — the
+ * signature moment start to finish, with the beats to pace it — and the empty/repeat/restart
+ * cases are lean and last. The panel reads the beat count back off each case to tell a show
+ * from a check (`apps/runtime/src/goof/manager.ts` → `rehearsalState`).
  */
 function renderWatchableGuidance(hasScenarios: boolean): string {
   return `
 ## Make the cases watchable
 
-Each case is also replayed live, one step at a time, while the streamer watches the overlay. Two
-markers make that watchable — neither changes what a case asserts, and both are optional on a
-case where they would add nothing:
+Each case is also replayed live, one step at a time, while the streamer watches the overlay. A
+case written only for CI is a bad take — a burst is two hundred silent \`say()\`s, an edge case
+is a blank overlay. These rules change nothing about what a case asserts:
 
-- **\`await test.beat("what just became true")\`** — a labelled pause point. Put one where the
-  overlay reaches a state worth looking at: *"three viewers have joined"*, *"the winner is on
-  screen"*, *"the board is back to empty"*. A live replay pauses on each beat; a case with none
-  pauses on every single action instead, which is wrong for anything that repeats.
+- **The first case is the headline take.** ${
+    hasScenarios
+      ? "The first approved sentence is the goof's signature moment, so"
+      : "Open with the goof's signature moment:"
+  } play it start to finish — someone joins, the thing fires, the payoff lands on the overlay —
+  with **two or more \`await test.beat("what just became true")\`** markers where the overlay
+  reaches something worth looking at. It is the case a streamer plays to decide whether to go
+  live, and it is never the empty-state case.
+- **\`await test.beat("…")\`** elsewhere — a labelled pause point: *"three viewers have joined"*,
+  *"the winner is on screen"*, *"the board is back to empty"*. A live replay pauses on each beat;
+  a case with none pauses on every single action, which is wrong for anything that repeats.
 - **Let loops run between beats.** If a case joins twenty viewers or jumps a cooldown, do the
   mechanical part in a plain loop with a beat before and after — not a beat per iteration.
+- **The empty / repeat / restart cases are checks, not shows.** Keep them short — assert what
+  they must and stop, no beat or one — and put them last, after the behaviour cases.
 ${
   hasScenarios
     ? `- **\`demonstrates: <n>\`** on the case object — the 1-based number of the approved sentence
@@ -566,7 +582,9 @@ a delay.
 ${renderWatchableGuidance(true)}
 
 Keep the \`test.beat(...)\` and \`demonstrates\` markers the previous file already has, and add
-them to any case you write or change.
+them to any case you write or change. If the previous file opens with an edge case rather than a
+headline take, moving the headline first is welcome — but rename nothing and change no assertion
+in a case whose sentence did not change.
 `.trim();
 }
 

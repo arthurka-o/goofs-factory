@@ -7,8 +7,8 @@ Last verified: 2026-09-02 on `master`, which is the working branch — all work 
 
 ## Gate
 
-`pnpm typecheck` — 12 tasks, clean. `pnpm test` — **343 passing, 0 failing** (codegen 122,
-runtime 105, platform-primitives 39, tts 19, llm 20, web 38). `pnpm test:browser` — 5 passing,
+`pnpm typecheck` — 12 tasks, clean. `pnpm test` — **344 passing, 0 failing** (codegen 122,
+runtime 106, platform-primitives 39, tts 19, llm 20, web 38). `pnpm test:browser` — 5 passing,
 separate because it needs Playwright's Chromium on the machine, which `pnpm test`'s "runs on a
 fresh checkout" promise cannot cover.
 
@@ -27,7 +27,7 @@ rather than the import graph.
 | M2 The contract | **Done.** All three "done when" conditions automated in `apps/runtime/test/contract.test.ts`, now against **three** structurally different goofs — `spotlight`, `bingo`, and `soundboard` (no view, no state, no capability; exists to hold the `audio` control kind honest). |
 | M3 Overlay host + panel + graphics library | **Done.** All three verified against both goofs on real processes. |
 | M4 TTS + audio-reactive animation | **Done.** Real speech via Azure; one speaker and two independent speakers both asserted by the browser harness. Every TTS and LLM call is metered per instance. |
-| M5 Dry-mode | **Done, reworked.** Rehearsal is now **takes** — a goof's own `logic.test.ts` cases replayed against its live instance, one step at a time, so the streamer watches each on the real overlay (auto-paced or click-stepped, assertions ticking). The self-driving cast, the burst and the LLM chatter are deleted; `SimulatedChatSource` is `inject` plus a canned filler toggle. Chat source is **per instance** (`goof_instances.panelMode` / `chatMode`) and every message the goof sees is pushed to the panel's feed. **Phase 2 landed** — `GoofTest.beat()` paces a take beat to beat, `GoofTestCase.demonstrates` tags a case with the sentence it shows, and the tests prompt asks for both; no assertion changes, no vendor run yet. `apps/runtime/test/rehearsal.test.ts`, `chatMode.test.ts`. Design and phased plan: `docs/Rehearsal.md`. Not yet run against a real generated goof (only the seeded fixtures). |
+| M5 Dry-mode | **Done, reworked.** Rehearsal is now **takes** — a goof's own `logic.test.ts` cases replayed against its live instance, one step at a time, so the streamer watches each on the real overlay (auto-paced or click-stepped, assertions ticking). The self-driving cast, the burst and the LLM chatter are deleted; `SimulatedChatSource` is `inject` plus a canned filler toggle. Chat source is **per instance** (`goof_instances.panelMode` / `chatMode`) and every message the goof sees is pushed to the panel's feed. **Phase 2 landed** — `GoofTest.beat()` paces a take beat to beat, `GoofTestCase.demonstrates` tags a case with the sentence it shows. **Phase 3 (streamer-authored takes) is deferred** (2026-09-03) — the work instead is *take quality*: the scenario prompt leads with the goof's signature moment and the tests prompt asks case one to be the headline take (signature moment start to finish, ≥2 beats), edge cases lean and last; the panel features takes with ≥2 beats (`InstanceSnapshot.rehearsal.takes[].beats`) and folds the rest into "quick checks"; `goofs/spotlight/logic.test.ts` reordered to match. `apps/runtime/test/rehearsal.test.ts`, `chatMode.test.ts`. Design: `docs/Rehearsal.md`. Not yet run against a real generated goof (only the seeded fixtures); `tests-probe` flags a beat-less case one. |
 | M6 LLM codegen pipeline | **Partial.** See below. |
 | M7 Feedback pass (step 13) | **Partial.** Revise-in-place is built: feedback → new approved sentence → tests rewrite → `reviseBundle` (round one) → repair rounds → version N+1 in the same definition, LLM changelog, `generation_runs.basis` set. Instance is not repinned; the streamer promotes or rolls back from a Versions panel on the control panel. Library goofs are forked first. Not yet run against a real vendor. See "Step 13 and the library" below. |
 | M8–M9 | Not started. |
@@ -651,10 +651,13 @@ production. Until then assume all of the above holds; after, assume none of it d
   `logic.test.ts` case against the live instance; it is verified end to end against the seeded
   fixtures (`rehearsal.test.ts`), but no goof generated through the web path has been rehearsed
   this way. **Phase 2 is built** (`docs/Rehearsal.md`): `GoofTest.beat()`,
-  `GoofTestCase.demonstrates`, and a tests-prompt pass that asks for both — no assertion
-  changes. What is unproven is a *vendor* writing a beat-paced file; the seeded spotlight
-  fixture has the markers by hand. **Phase 3** is streamer-authored takes (edit steps, "record
-  a take", replay a slice of real chat). Not built.
+  `GoofTestCase.demonstrates`. What is unproven is a *vendor* writing a beat-paced file with
+  the first case as a real headline take; the seeded spotlight fixture has the markers by hand
+  and is ordered headline-first. The scenario and tests prompts now ask for the signature
+  moment first and case one to carry ≥2 beats; the panel folds the sub-2-beat cases into
+  "quick checks". **Phase 3** (streamer-authored takes — edit steps, "record a take", replay a
+  slice of real chat) is **deferred**, not merely unbuilt: the decision is that good generated
+  takes cover the need.
 - **Take pacing.** A beat-paced case pauses on `test.beat(...)` only; a case with no beats paces
   every action and collapses a run of identical consecutive ones. Auto mode waits a fixed beat
   plus a rough bump when a line was spoken — idle detection is still the first cut
