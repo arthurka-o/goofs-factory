@@ -37,6 +37,13 @@ import { DRAFT_REASONING, MAX_GATE_OUTPUT_TOKENS } from "./triage";
  * to do. Stating the platform's answer as a fact was not enough: the sentence has to be
  * forbidden, because a model asked to cover the restart case will otherwise invent a policy for
  * it and the streamer has no way to know it was invented.
+ *
+ * **Order matters here, not just content.** Each sentence becomes a `logic.test.ts` case and
+ * each case is a *take* — replayed on the real overlay so the streamer can watch it
+ * (`docs/Rehearsal.md`). A list that opens with empty/repeat/restart gives the streamer three
+ * "nothing happens" situations to watch before the one the goof exists for. So the prompt asks
+ * for the signature moment first and the three skipped cases after it; `renderWatchableGuidance`
+ * in `prompt.ts` then tells the tests call to make that first case the headline take.
  */
 
 /**
@@ -135,9 +142,18 @@ it is silent, choose the obvious default and say what it is — the streamer is 
 this and can change any sentence they disagree with. A decision left out of the list is a
 decision nobody ever gets to see.
 
-## The three cases that must appear
+## Lead with what it is for
 
-Descriptions almost never mention them, and they are what a goof gets wrong:
+The first two or three sentences are the goof's **signature moment** — what a viewer sees when
+it does the thing it was built to do. Someone is picked and their name catches fire; the counter
+crosses a hundred and the overlay erupts; the board fills in and a line turns green. Write those
+in vivid, concrete, observable terms. Each of these sentences becomes a situation the streamer
+replays on the real overlay before going live, so it has to be worth watching.
+
+## Then the three cases that get skipped
+
+After the signature sentences, add one each for the situations descriptions never mention and
+goofs get wrong. Keep them plain — they are checks, not the show:
 
 - **Empty** — what happens before anyone has joined in, or before anything has been picked,
   written or answered. This is the ordinary state of a goof at the start of a stream, not an

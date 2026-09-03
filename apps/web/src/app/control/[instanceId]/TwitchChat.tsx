@@ -146,6 +146,17 @@ function TakeDeck({
 }) {
   const [mode, setMode] = useState<"auto" | "step">("auto");
 
+  // A take with two or more beats is a situation worth watching — the headline the pipeline is
+  // asked to lead with. One with fewer is an empty/repeat/restart check: real, but not a show.
+  // If nothing clears the bar (an older or weakly-generated goof) everything stays in the main
+  // list rather than hiding behind a disclosure.
+  const { featured, checks } = useMemo(() => {
+    const watchable = rehearsal.takes.filter((t) => t.beats >= 2);
+    return watchable.length === 0
+      ? { featured: rehearsal.takes, checks: [] as typeof rehearsal.takes }
+      : { featured: watchable, checks: rehearsal.takes.filter((t) => t.beats < 2) };
+  }, [rehearsal.takes]);
+
   const progress = useMemo(() => {
     const steps = takeEvents.filter((e) => e.phase === "step");
     return {
@@ -218,21 +229,29 @@ function TakeDeck({
       {rehearsal.takes.length === 0 ? (
         <p className="tc-empty">This goof ships no test cases to play.</p>
       ) : (
-        <ul className="tc-take-list">
-          {rehearsal.takes.map((take) => (
-            <li key={take.index}>
-              <button
-                className="tc-take"
-                onClick={() => onPlayTake(take.index, mode)}
-              >
-                <span className="tc-take-play">▶</span> {take.name}
-                {take.demonstrates ? (
-                  <span className="tc-take-demo">scenario {take.demonstrates}</span>
-                ) : null}
-              </button>
-            </li>
-          ))}
-        </ul>
+        <>
+          <ul className="tc-take-list">
+            {featured.map((take) => (
+              <TakeRow key={take.index} take={take} onPlay={() => onPlayTake(take.index, mode)} />
+            ))}
+          </ul>
+          {checks.length > 0 ? (
+            <details className="tc-take-checks">
+              <summary>
+                {checks.length} quick check{checks.length === 1 ? "" : "s"}
+              </summary>
+              <ul className="tc-take-list">
+                {checks.map((take) => (
+                  <TakeRow
+                    key={take.index}
+                    take={take}
+                    onPlay={() => onPlayTake(take.index, mode)}
+                  />
+                ))}
+              </ul>
+            </details>
+          ) : null}
+        </>
       )}
 
       <div className="tc-take-foot">
@@ -251,6 +270,25 @@ function TakeDeck({
         </span>
       </div>
     </>
+  );
+}
+
+function TakeRow({
+  take,
+  onPlay,
+}: {
+  take: InstanceSnapshot["rehearsal"]["takes"][number];
+  onPlay: () => void;
+}) {
+  return (
+    <li>
+      <button className="tc-take" onClick={onPlay}>
+        <span className="tc-take-play">▶</span> {take.name}
+        {take.demonstrates ? (
+          <span className="tc-take-demo">scenario {take.demonstrates}</span>
+        ) : null}
+      </button>
+    </li>
   );
 }
 

@@ -53,14 +53,15 @@ describe("playing a take", () => {
 
   /**
    * M5's actual "done when", hands-off: an empty pool → a join → a selection, every message
-   * fabricated by the platform. It is the spotlight goof's own second test case, run live.
+   * fabricated by the platform. It is the spotlight goof's own first test case — the headline
+   * take — run live.
    */
   test("drives the goof from empty to a spotlighted viewer, no typing", async () => {
     const { instanceId } = seededGoof(platform, SPOTLIGHT);
     const before = platform.events.length;
 
-    // Case 1: "a viewer who typed the join command can be spotlighted".
-    await platform.manager.playTake(instanceId, 1, "auto");
+    // Case 0: "a viewer who typed the join command can be spotlighted".
+    await platform.manager.playTake(instanceId, 0, "auto");
 
     await waitFor(
       () => takeEvents(platform.events.slice(before), instanceId).some((e) => e.phase === "done"),
@@ -96,7 +97,7 @@ describe("playing a take", () => {
     );
 
     const before = platform.events.length;
-    await platform.manager.playTake(instanceId, 1, "auto");
+    await platform.manager.playTake(instanceId, 0, "auto");
     await waitFor(
       () => takeEvents(platform.events.slice(before), instanceId).some((e) => e.phase === "done"),
       "the take never finished",
@@ -111,6 +112,28 @@ describe("playing a take", () => {
   });
 
   /**
+   * The snapshot reports a `beats` count per take, so the panel can lead with the watchable
+   * situations (two or more beats) and fold the lean edge-case checks away. The spotlight
+   * example is ordered headline-first, empty-pool check last.
+   */
+  test("reports a beat count per take, headline first", async () => {
+    const { instanceId } = seededGoof(platform, SPOTLIGHT);
+    const { rehearsal } = await platform.manager.snapshot(instanceId);
+
+    assert.equal(rehearsal.takes[0]?.name, "a viewer who typed the join command can be spotlighted");
+    assert.ok(rehearsal.takes[0].beats >= 2, "the headline take has beats to pace it");
+
+    const last = rehearsal.takes[rehearsal.takes.length - 1];
+    assert.match(last.name, /before anyone has opted in/, "the empty-pool check is last");
+    assert.ok(last.beats < 2, "and it is a lean check, not a show");
+
+    assert.ok(
+      rehearsal.takes.some((t) => t.beats >= 2),
+      "at least one take clears the watchable bar"
+    );
+  });
+
+  /**
    * Step mode: the runtime holds after each action until a `takeStep` arrives, so a human can
    * study one overlay moment before the next.
    */
@@ -118,7 +141,7 @@ describe("playing a take", () => {
     const { instanceId } = seededGoof(platform, SPOTLIGHT);
     const before = platform.events.length;
 
-    await platform.manager.playTake(instanceId, 1, "step");
+    await platform.manager.playTake(instanceId, 0, "step");
 
     // playTake returns once the take has started; it is now paused at the first step.
     await waitFor(
@@ -158,7 +181,7 @@ describe("playing a take", () => {
     const versionBefore = bingo.snapshot().version;
 
     const before = platform.events.length;
-    await platform.manager.playTake(spotlight, 1, "auto");
+    await platform.manager.playTake(spotlight, 0, "auto");
     await waitFor(
       () => takeEvents(platform.events.slice(before), spotlight).some((e) => e.phase === "done"),
       "the spotlight take never finished",

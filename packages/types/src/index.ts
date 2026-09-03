@@ -384,8 +384,10 @@ export interface InstanceSnapshot {
     /**
      * `demonstrates` is the 1-based approved scenario this take is the watchable demo of, when
      * the case carries the tag — the panel groups takes under the sentence they illustrate.
+     * `beats` is how many `test.beat(...)` pause points the case has: the panel features takes
+     * with two or more (the headline situations) and folds the rest away as quick checks.
      */
-    takes: { index: number; name: string; demonstrates?: number }[];
+    takes: { index: number; name: string; beats: number; demonstrates?: number }[];
     playing: { index: number; name: string; mode: "auto" | "step" } | null;
   };
   /**

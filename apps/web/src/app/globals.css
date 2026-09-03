@@ -615,6 +615,19 @@ p {
   font-size: 0.65rem;
   white-space: nowrap;
 }
+.tc-take-checks > summary {
+  cursor: pointer;
+  color: #8a8a94;
+  font-size: 0.72rem;
+  padding: 0.2rem 0;
+  list-style-position: inside;
+}
+.tc-take-checks > summary:hover {
+  color: #adadb8;
+}
+.tc-take-checks[open] > summary {
+  margin-bottom: 0.2rem;
+}
 .tc-take-foot {
   display: flex;
   flex-wrap: wrap;

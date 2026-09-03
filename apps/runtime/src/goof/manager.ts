@@ -253,6 +253,10 @@ export class GoofManager {
       takes: runtime.takeCases().map((testCase, index) => ({
         index,
         name: testCase.name,
+        // How many `test.beat(...)` markers the case has — the panel uses it to tell a
+        // watchable take (a headline the streamer plays) from a lean edge-case check. Source
+        // scan, the same heuristic `takePlayer.ts` uses for pacing.
+        beats: [...String(testCase.run).matchAll(/\.beat\s*\(/g)].length,
         ...(typeof testCase.demonstrates === "number"
           ? { demonstrates: testCase.demonstrates }
           : {}),
