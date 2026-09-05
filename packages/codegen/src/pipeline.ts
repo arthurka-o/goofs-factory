@@ -69,6 +69,19 @@ export interface GenerationResult {
   problems: ValidationProblem[];
   attempts: GenerationAttempt[];
   usage: TotalUsage;
+  /**
+   * A repair round reported the exact same `problems` its predecessor did — false when `ok`.
+   *
+   * The loop stopped before `attempts.length` reached `maxAttempts` because another round was
+   * never going to answer differently: a round is handed the previous round's failures and
+   * free to rewrite anything *but* `logic.test.ts`, so a repeat means the file, not the code,
+   * is what has to change — most often an assertion `logic.test.ts` cannot pass no matter what
+   * the bundle does (`goof.audio.play` with no clip ever assigned is the one seen so far). That
+   * is not the streamer's sentence being wrong, so a caller must not read `stuck` the way it
+   * reads an ordinary non-convergent `problems` list — see `failingScenarioNames` at the call
+   * site, which this is meant to bypass.
+   */
+  stuck: boolean;
 }
 
 /**
@@ -376,6 +389,7 @@ async function runRepairLoop(params: {
   const attempts: GenerationAttempt[] = [];
   let latest: GeneratedBundle | undefined;
   let problems: ValidationProblem[] = [];
+  let stuck = false;
 
   for (let round = 1; round <= params.maxAttempts; round++) {
     params.onPhase?.(latest === undefined ? params.firstPhase : "fixing", round);
@@ -431,6 +445,10 @@ async function runRepairLoop(params: {
     }
     latest = written;
 
+    // Snapshot before this round's own result overwrites it — the value a repair round was
+    // handed, not the value it produced, is what "no progress" compares against below.
+    const previousProblems = problems;
+
     params.onPhase?.("checking", round);
     problems = validateBundle(latest.files, { scenarios: params.scenarios }).problems;
 
@@ -452,6 +470,19 @@ async function runRepairLoop(params: {
     params.onAttempt?.(attempt);
 
     if (problems.length === 0) break;
+
+    /**
+     * A round is handed the previous round's `problems` and is free to rewrite every file but
+     * `logic.test.ts`. Coming back with the *exact same* `problems` means that freedom did not
+     * matter — no rewrite of the files a round is allowed to touch changed the outcome, which is
+     * the signature of an assertion `logic.test.ts` cannot pass regardless of the bundle (see
+     * `GenerationResult.stuck`). Spending the remaining rounds asks the same question again for
+     * the same answer, so this stops rather than exhausting `maxAttempts`.
+     */
+    if (round > 1 && sameProblems(previousProblems, problems)) {
+      stuck = true;
+      break;
+    }
   }
 
   /**
@@ -469,11 +500,13 @@ async function runRepairLoop(params: {
       problems,
       attempts,
       usage: totalUsage(attempts, params.tests, params.provider),
+      stuck: false,
     };
   }
 
   return {
     ok: problems.length === 0,
+    stuck,
     name: latest.name,
     summary: latest.summary,
     tests: params.tests,
@@ -482,6 +515,23 @@ async function runRepairLoop(params: {
     attempts,
     usage: totalUsage(attempts, params.tests, params.provider),
   };
+}
+
+/**
+ * Same problems, same order — rounds run deterministically enough (fixed test order, fixed
+ * validation order) that a real "no progress" case reproduces the list exactly, and a partial
+ * improvement does not. Order-sensitive is deliberate: treating a reshuffled list as identical
+ * would risk calling a round stuck when it just fixed one thing and broke another in the same
+ * position, which is progress of a kind and should get another attempt.
+ */
+function sameProblems(a: ValidationProblem[], b: ValidationProblem[]): boolean {
+  if (a.length !== b.length) return false;
+  return a.every(
+    (problem, i) =>
+      problem.file === b[i].file &&
+      problem.line === b[i].line &&
+      problem.message === b[i].message
+  );
 }
 
 /**

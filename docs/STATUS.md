@@ -3,12 +3,12 @@
 **The only place milestone status lives.** README and [Implementation Plan](Implementation%20Plan.md)
 link here rather than restating it. If you update state, update it here and nowhere else.
 
-Last verified: 2026-09-02 on `master`, which is the working branch — all work lands there directly.
+Last verified: 2026-09-04 on `master`, which is the working branch — all work lands there directly.
 
 ## Gate
 
-`pnpm typecheck` — 12 tasks, clean. `pnpm test` — **344 passing, 0 failing** (codegen 122,
-runtime 106, platform-primitives 39, tts 19, llm 20, web 38). `pnpm test:browser` — 5 passing,
+`pnpm typecheck` — 12 tasks, clean. `pnpm test` — **346 passing, 0 failing** (codegen 123,
+runtime 107, platform-primitives 39, tts 19, llm 20, web 38). `pnpm test:browser` — 5 passing,
 separate because it needs Playwright's Chromium on the machine, which `pnpm test`'s "runs on a
 fresh checkout" promise cannot cover.
 
@@ -50,11 +50,24 @@ from one sample.
 Every generated bundle now carries `logic.test.ts`, written by its own call before the code and
 run before a round is accepted — see "Generated tests" below. That closes the hole this section
 describes, and both halves have been through a real generation: a goof wrote its own tests first
-and the round that followed passed them. What has **not** happened is a round-one test *failure*
-— seven real generations through tests-first have all converged on round one (or, once, on
-round two off a *type* error), so a repair round handed a failing test it may not weaken is
-still exercised only by scripted tests, and is now judged structurally unreachable at these
-model tiers — see "Next". Measurements:
+and the round that followed passed them.
+
+**A repair round finally was handed a failing test — 2026-09-04, `generate-web` on a
+chat-vote-bars description — and it was not a code weakness.** Three rounds reported the
+identical unresolved problem: `Lock plays the fanfare control`, `actual: []`, byte-for-byte the
+same every round. The generated `logic.ts` called `goof.audio.play("fanfare")` correctly from
+round one; what never happened is the test assigning "fanfare" a clip first, which
+`goof.audio.play` requires to do anything (see `packages/goof-sdk/src/context.ts`'s `audio`
+doc). No round could ever have passed that assertion — the defect was in `logic.test.ts`, which
+no round may touch. Fixed two ways: `GoofTest.played()`'s doc comment
+(`packages/goof-sdk/src/testing.ts`, shipped to the model) now states the precondition
+explicitly, next to the worked example that already demonstrated it; and `runRepairLoop`
+(`packages/codegen/src/pipeline.ts`) now stops the moment a round reports the exact same
+`problems` its predecessor did (`GenerationResult.stuck`), rather than burning the rest of the
+cap on a repeat. A stuck run is a distinct outcome, `failed-stuck`, and does **not** populate
+`failingScenarios` — the streamer's sentence was fine, and telling them to reword it would send
+them chasing a defect a reword can't touch (`apps/runtime/src/goof/generation.ts`,
+`applyGenerationFailure`). Measurements:
 [`2026-08-29-failing-tests/`](../measurements/2026-08-29-failing-tests),
 [`2026-08-31-web-path-multi-feature/`](../measurements/2026-08-31-web-path-multi-feature).
 
@@ -776,15 +789,20 @@ production. Until then assume all of the above holds; after, assume none of it d
 
 ## Next, in dependency order
 
-**A run where a repair round is handed a failing test is looking structurally unreachable at
-these model tiers — dropped as the top item.** Seven real tests-first generations now and it has
-not happened: five converged on round one, the two trapped `generate-goof` runs on 2026-08-29
-converged anyway, and the 2026-08-31 web-path pair added a sixth round-one convergence
-(`deepseek-v4-pro`, 7 sentences) and a two-round `flash`/`low` run whose round one failed on a
-**type error**, before its tests ran. The pattern holds: a strong model conforms to the
-tests-fixed interface and passes round one; a weak one fails, but the tightly-pinned interface
-surfaces a type error upstream of any behavioural one. `packages/codegen/test/pipeline.test.ts`
-covers "a round may not weaken a test" with scripted providers, and that stays the coverage.
+**A run where a repair round is handed a failing test finally happened, 2026-09-04, and it was
+not the code — dropped as the top item.** Seven real tests-first generations converged on round
+one or two (five round-one, the 2026-08-29 pair, a sixth on 2026-08-31, and a two-round
+`flash`/`low` run that failed round one on a **type error** before its tests ever ran).
+The eighth, `generate-web` on a chat-vote-bars description, ran all three rounds against the
+identical unresolved assertion — see "M6, precisely" above for what it actually was
+(`goof.audio.play` with no clip ever assigned, an unwinnable test rather than weak code) and the
+fix (`GoofTest.played()`'s doc comment, and `runRepairLoop` stopping on stagnant `problems` as
+`GenerationResult.stuck` / `failed-stuck`, routed away from `failingScenarios`). The pattern
+otherwise holds: a strong model conforms to the tests-fixed interface and passes round one; a
+weak one fails, and the tightly-pinned interface surfaces a type error upstream of any
+behavioural one before this run. `packages/codegen/test/pipeline.test.ts` covers "a round may
+not weaken a test" and the two stagnation shapes (repeats immediately / keeps changing and
+still hits the cap) with scripted providers, and that stays the coverage.
 See [`measurements/2026-08-31-web-path-multi-feature/`](../measurements/2026-08-31-web-path-multi-feature).
 
 **Settled by the same runs:** the web path works headless (`generate-web`, which drives

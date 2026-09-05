@@ -10,6 +10,7 @@ import {
   triageScenarios,
   writeChangelog,
   type GenerationAttempt,
+  type GenerationResult,
   type TriageVerdict,
   type ValidationProblem,
 } from "@goofs/codegen";
@@ -449,13 +450,9 @@ export class GenerationJobs {
       job.summary = result.summary;
 
       if (!result.ok) {
-        job.status = "failed";
-        job.phase = undefined;
-        job.problems = formatValidationProblems(result.problems, MAX_SHOWN_PROBLEMS);
-        const failing = failingScenarioNames(result.problems, amended);
-        if (failing.length > 0) job.failingScenarios = failing;
+        const outcome = applyGenerationFailure(job, result, amended);
         job.finishedAt = Date.now();
-        this.log.finishRun(job.id, { outcome: "failed-nonconvergent" });
+        this.log.finishRun(job.id, { outcome });
         return;
       }
 
@@ -601,13 +598,9 @@ export class GenerationJobs {
       job.summary = result.summary;
 
       if (!result.ok) {
-        job.status = "failed";
-        job.phase = undefined;
-        job.problems = formatValidationProblems(result.problems, MAX_SHOWN_PROBLEMS);
-        const failing = failingScenarioNames(result.problems, scenarios);
-        if (failing.length > 0) job.failingScenarios = failing;
+        const outcome = applyGenerationFailure(job, result, scenarios);
         job.finishedAt = Date.now();
-        this.log.finishRun(job.id, { outcome: "failed-nonconvergent" });
+        this.log.finishRun(job.id, { outcome });
         return;
       }
 
@@ -973,6 +966,40 @@ function failingScenarioNames(
     if (texts.has(name)) failing.add(name);
   }
   return [...failing];
+}
+
+/**
+ * What a non-`ok` result means for the job screen — and the one place `result.stuck` changes
+ * the answer.
+ *
+ * An ordinary non-convergent run failed on the streamer's own words: `failingScenarioNames`
+ * names the approved sentence a round could not satisfy, and "reword it" is honest advice — a
+ * clearer sentence might genuinely help. A *stuck* run (`GenerationResult.stuck`) failed
+ * because a round came back with the identical `problems` its predecessor had, which points at
+ * `logic.test.ts` itself — an assertion no bundle could ever satisfy, most often — not at
+ * anything the streamer wrote. Telling them to reword their sentence would send them chasing a
+ * defect that survives the reword unchanged, so a stuck run gets no `failingScenarios` and a
+ * generic message instead, the same "something went wrong, try again" a compile error already
+ * gets.
+ */
+function applyGenerationFailure(
+  job: GenerationJob,
+  result: GenerationResult,
+  scenarios: Scenario[]
+): "failed-nonconvergent" | "failed-stuck" {
+  job.status = "failed";
+  job.phase = undefined;
+  job.problems = formatValidationProblems(result.problems, MAX_SHOWN_PROBLEMS);
+
+  if (result.stuck) {
+    job.error =
+      "Generating this failed on our side, not because of anything in your description. Try again.";
+    return "failed-stuck";
+  }
+
+  const failing = failingScenarioNames(result.problems, scenarios);
+  if (failing.length > 0) job.failingScenarios = failing;
+  return "failed-nonconvergent";
 }
 
 function toTriageReport(verdict: TriageVerdict): TriageReport | undefined {

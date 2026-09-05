@@ -670,6 +670,14 @@ export type GenerationOutcome =
   | "refused"
   | "failed-empty-draft"
   | "failed-nonconvergent"
+  /**
+   * A repair round came back with the identical `problems` its predecessor had — see
+   * `GenerationResult.stuck` in `@goofs/codegen`. Distinct from `failed-nonconvergent` because
+   * the cause is not the streamer's sentence: no round was ever going to satisfy an assertion
+   * `logic.test.ts` cannot pass, so the job carries no `failingScenarios` and the streamer is
+   * not told to reword anything.
+   */
+  | "failed-stuck"
   | "failed-compile"
   | "failed-error";
 

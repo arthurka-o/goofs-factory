@@ -53,6 +53,11 @@ const broken = answerFor({
   ...spotlight,
   "logic.ts": spotlight["logic.ts"].replace("state.get().selected", "state.get().nobody"),
 });
+/** A second, differently-broken answer — same shape of mistake, a different property name. */
+const brokenDifferently = answerFor({
+  ...spotlight,
+  "logic.ts": spotlight["logic.ts"].replace("state.get().selected", "state.get().someone"),
+});
 const working = answerFor(spotlight);
 
 /** What the tests call answers with, unless a test says otherwise: the real bundle's own file. */
@@ -374,17 +379,32 @@ describe("the repair loop", () => {
     );
   });
 
-  test("a model that never converges stops at the cap", async () => {
+  test("a model that repeats the same broken answer stops early, not at the cap", async () => {
     const scripted = scriptedProvider([broken]);
     const result = await run(scripted, 3);
 
     assert.equal(result.ok, false);
-    assert.equal(result.attempts.length, 3);
-    assert.equal(result.usage.calls, 4, "three rounds, and the tests they were held to");
+    // Round 2 fails on exactly what round 1 failed on — no round left could have answered
+    // differently, so the loop does not spend round 3 asking the same question again.
+    assert.equal(result.attempts.length, 2);
+    assert.equal(result.stuck, true, "the second round changed nothing about the failure");
+    assert.equal(result.usage.calls, 3, "two rounds, and the tests they were held to");
     assert.equal(result.problems.length > 0, true);
     // The closest miss is handed back rather than thrown away — it is what a streamer is
     // shown, and what the next round would start from.
     assert.match(result.files["logic.ts"], /nobody/);
+  });
+
+  test("a model whose mistakes keep changing still stops at the cap", async () => {
+    const scripted = scriptedProvider([broken, brokenDifferently, broken]);
+    const result = await run(scripted, 3);
+
+    assert.equal(result.ok, false);
+    // No two consecutive rounds report the same problems, so stagnation never trips and the
+    // loop runs the full budget — the cap is still a real limit, not just a name for stagnation.
+    assert.equal(result.stuck, false);
+    assert.equal(result.attempts.length, 3);
+    assert.equal(result.usage.calls, 4, "three rounds, and the tests they were held to");
   });
 
   test("every call is counted, including the ones that failed", async () => {
@@ -392,9 +412,9 @@ describe("the repair loop", () => {
     const result = await run(scripted, 3);
 
     assert.deepEqual(result.usage, {
-      calls: 4,
-      inputTokens: 310,
-      outputTokens: 620,
+      calls: 3,
+      inputTokens: 210,
+      outputTokens: 420,
       provider: "scripted",
       model: "scripted-1",
     });
@@ -513,14 +533,19 @@ describe("a bundle's own tests are part of converging", () => {
     assert.equal(seen.length, 1, "only the round that typechecked was run");
   });
 
-  /** A goof that never passes its own tests is a failed run, not an accepted one. */
-  test("tests that never pass stop at the cap like any other failure", async () => {
+  /**
+   * A goof that never passes its own tests is a failed run, not an accepted one — and here the
+   * bundle never changes either, so the same test failure repeats and the loop recognises it
+   * has nothing left to try before burning the third round on a repeat of the second.
+   */
+  test("tests that never pass stop early, same as any other stuck round", async () => {
     const scripted = scriptedProvider([working]);
     const result = await run(scripted, 3, async () => failure);
 
     assert.equal(result.ok, false);
-    assert.equal(result.attempts.length, 3, "a failing test costs a round, same as a type error");
-    assert.equal(result.usage.calls, 4);
+    assert.equal(result.attempts.length, 2, "the second round failed exactly like the first");
+    assert.equal(result.stuck, true);
+    assert.equal(result.usage.calls, 3);
     assert.deepEqual(result.problems, failure);
   });
 

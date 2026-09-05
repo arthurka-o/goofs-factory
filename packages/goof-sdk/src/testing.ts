@@ -96,6 +96,15 @@ export interface GoofTest<TState = unknown> {
    * Every clip the goof triggered through `goof.audio.play`, oldest first. Mirrors
    * {@link GoofTest.spoken}. A press on an `audio` control is *not* here — that is the streamer
    * playing it, and it is observable in the runtime, not the goof.
+   *
+   * **`goof.audio.play` is a no-op until the named control has a clip assigned** — a fresh
+   * instance starts with none. Asserting a non-empty `played()` therefore needs a `press(...)`
+   * first standing in for the streamer picking one, e.g. `await test.press("fanfare",
+   * "/api/assets/fanfare.mp3")`, *before* the action that is supposed to trigger the play. Skip
+   * that and the assertion can never pass — not because the goof is wrong, but because nothing
+   * ever gave it a clip to play. No round can fix this after the fact: `logic.test.ts` is fixed
+   * before a round is asked for, so an assertion written unwinnable stays unwinnable for every
+   * round that follows.
    */
   played(): PlayedClip[];
 
