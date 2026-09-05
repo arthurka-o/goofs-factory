@@ -61,6 +61,7 @@ function bundleAnswer(files: GoofBundleFiles) {
     logic: files["logic.ts"],
     capabilities: files["capabilities.ts"],
     view: files["view.tsx"] ?? "",
+    caveats: [] as string[],
   };
 }
 

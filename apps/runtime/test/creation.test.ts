@@ -337,6 +337,7 @@ function answerFor(files: GoofBundleFiles) {
     capabilities: files["capabilities.ts"],
     view: files["view.tsx"] ?? "",
     tests: files[BUNDLE_TEST] ?? "",
+    caveats: [] as string[],
   };
 }
 

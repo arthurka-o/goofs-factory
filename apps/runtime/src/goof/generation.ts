@@ -465,6 +465,7 @@ export class GenerationJobs {
           previousScenarios,
           scenarios: amended,
           feedback: job.description,
+          caveats: result.caveats,
         });
         changelog = written.lines;
         this.log.event(job.id, {
@@ -472,7 +473,11 @@ export class GenerationJobs {
           status: "ok",
           role: "draft",
           usage: written.usage,
-          payload: { version: def.fromVersion + 1, lines: written.lines },
+          payload: {
+            version: def.fromVersion + 1,
+            lines: written.lines,
+            ...(result.caveats.length > 0 ? { caveats: result.caveats } : {}),
+          },
         });
       } catch (err) {
         console.warn(

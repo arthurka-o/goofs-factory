@@ -6,6 +6,7 @@ import {
   MAX_BUNDLE_OUTPUT_TOKENS,
   bundleAnswerToFiles,
   bundleSchema,
+  normalizeCaveats,
 } from "./generate";
 import type { GeneratedBundle } from "./generate";
 import { buildRevisePrompt, buildSystemPrompt, type WorkedExample } from "./prompt";
@@ -81,6 +82,7 @@ async function reviseBundleOnce(
     name: result.object.name,
     summary: result.object.summary,
     files: bundleAnswerToFiles(result.object, options.tests),
+    caveats: normalizeCaveats(result.object.caveats),
     usage: result.usage,
   };
 }

@@ -600,7 +600,8 @@ in a case whose sentence did not change.
 export function buildChangelogPrompt(
   previousScenarios: Scenario[],
   amendedScenarios: Scenario[],
-  feedback: string
+  feedback: string,
+  caveats: string[] = []
 ): string {
   return `
 A streamer changed one of their goofs. Write the changelog for the new version: what someone
@@ -612,10 +613,35 @@ The change they asked for:
 
 ${renderScenarioDiff(previousScenarios, amendedScenarios)}
 
+${renderChangelogCaveats(caveats)}
 ## The changelog
 
 One to three short lines, each a plain sentence a streamer would say — what the goof does
 differently now, on screen or on the panel. No version numbers, no file names, no "the code
 now…". If the change is small, one line is right.
 `.trim();
+}
+
+/**
+ * What the build admitted it could not fully do, folded into the one call that ever writes a
+ * user-facing sentence about this version.
+ *
+ * Without this, the scenario diff above is read as ground truth — "the sentence now says X, so
+ * X is what happened" — because this call never sees the code and has no other way to know
+ * otherwise. A build can validate, pass every test, and still not be X; that gap is real and
+ * this is the one place left to say so instead of a changelog quietly restating the request as
+ * an accomplished fact.
+ */
+function renderChangelogCaveats(caveats: string[]): string {
+  if (caveats.length === 0) return "";
+  return `
+## Where it fell short
+
+The build could not fully do everything the change above asked for. Write the changelog around
+what is true, not around the request — if a line above would overclaim given what follows,
+say what actually changed instead, or say both: what changed and what still does not work the
+way they asked.
+
+${caveats.map((line) => `- ${line}`).join("\n")}
+`;
 }

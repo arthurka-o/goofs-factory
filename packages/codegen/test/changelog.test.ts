@@ -47,6 +47,18 @@ describe("buildChangelogPrompt", () => {
   test("asks for stream terms, not a code diff", () => {
     assert.match(prompt, /No version numbers, no file names/);
   });
+
+  test("says nothing about falling short when there are no caveats", () => {
+    assert.doesNotMatch(prompt, /fell short/);
+  });
+
+  test("tells the model to write around a caveat rather than the request", () => {
+    const withCaveat = buildChangelogPrompt(PREVIOUS, AMENDED, FEEDBACK, [
+      "The name is shown for as long as the platform can, not a fixed eight seconds.",
+    ]);
+    assert.match(withCaveat, /fell short/);
+    assert.match(withCaveat, /not a fixed eight seconds/);
+  });
 });
 
 describe("writeChangelog", () => {
@@ -80,5 +92,34 @@ describe("writeChangelog", () => {
       feedback: FEEDBACK,
     });
     assert.deepEqual(result.lines, []);
+  });
+
+  test("caveats reach the prompt the model actually answers", async () => {
+    let seenPrompt = "";
+    const capturing: LlmProvider = {
+      name: "scripted",
+      real: false,
+      model: "scripted-1",
+      async generateText(_opts: GenerateTextOptions) {
+        throw new Error("the changelog call should ask for an object");
+      },
+      async generateObject<T>(opts: GenerateObjectOptions<T>): Promise<LlmObjectCompletion<T>> {
+        seenPrompt = opts.prompt;
+        return {
+          object: opts.schema.parse({ lines: ["The name stays up as long as it can."] }),
+          usage: { provider: "scripted", model: "scripted-1", inputTokens: 8, outputTokens: 12 },
+        };
+      },
+    };
+
+    await writeChangelog({
+      provider: capturing,
+      previousScenarios: PREVIOUS,
+      scenarios: AMENDED,
+      feedback: FEEDBACK,
+      caveats: ["The platform has no fixed-duration display, only as-long-as-it-can."],
+    });
+
+    assert.match(seenPrompt, /no fixed-duration display/);
   });
 });
