@@ -92,10 +92,11 @@ async function main(): Promise<void> {
   const server = createServer(app);
   attachWsServer(server);
 
-  // The one thing the browser tells the runtime: a line stopped playing. Routed to the
-  // instance the socket belongs to, so an overlay can only ever report on its own speech.
+  // The one thing the browser tells the runtime: a line or a clip stopped playing. Routed to
+  // the instance the socket belongs to, so an overlay can only ever report on its own audio.
   setOverlayEventHandler((goofInstanceId, event) => {
     if (event.type === "speechEnded") manager?.get(goofInstanceId)?.speechEnded(event.speechId);
+    if (event.type === "audioEnded") manager?.get(goofInstanceId)?.audioEnded(event.clipId);
   });
 
   server.listen(env.httpPort, () => {

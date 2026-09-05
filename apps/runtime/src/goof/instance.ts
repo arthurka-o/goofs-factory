@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { Db, GoofDefinitionRow, GoofDefinitionVersionRow, GoofInstanceRow } from "@goofs/db";
 import {
   createGoofContext,
@@ -249,6 +250,7 @@ export class GoofInstanceRuntime {
           goofInstanceId: this.instanceId,
           url: clip.url,
           controlId: clip.controlId,
+          id: clip.id,
           ...(clip.gain === undefined ? {} : { gain: clip.gain }),
           ...(clip.loop ? { loop: true } : {}),
         });
@@ -383,11 +385,17 @@ export class GoofInstanceRuntime {
     if (descriptor?.kind === "audio" && typeof value === "string" && value !== "") {
       // Assigning a clip and replaying it are the same dispatch: the panel sends the clip's
       // URL to set it, and sends it again to fire it. Either way the overlay plays it.
+      //
+      // `id` is generated here rather than left off: nothing on this path ever awaits the
+      // clip, but the wire shape carries one id per dispatch regardless of source, and the
+      // overlay's `audioEnded` report for an id nobody registered is already the ordinary
+      // "unknown id" case `ClipDirector.audioEnded` tolerates — one shape, not two.
       this.deps.broadcast({
         type: "audio",
         goofInstanceId: this.instanceId,
         url: value,
         controlId,
+        id: randomUUID(),
       });
       return true;
     }
@@ -402,6 +410,11 @@ export class GoofInstanceRuntime {
    */
   speechEnded(speechId: string): void {
     this.handle?.speechEnded(speechId);
+  }
+
+  /** Same as {@link speechEnded}, for a clip played through `goof.audio.play`. */
+  audioEnded(clipId: string): void {
+    this.handle?.audioEnded(clipId);
   }
 
   /**

@@ -29,8 +29,8 @@ export function setOverlayEventHandler(
  * Written as a hand-rolled shape check rather than a cast, because this is the only place
  * browser-supplied data enters the runtime as a *message* rather than as a request body, and
  * the socket is reachable by anyone holding an overlay URL. It grants no authority either
- * way: the worst a forged `speechEnded` can do is let a goof's next scripted line start
- * early, which is a bit that looks wrong rather than a boundary that was crossed.
+ * way: the worst a forged `speechEnded` or `audioEnded` can do is let a goof's next scripted
+ * step start early, which is a bit that looks wrong rather than a boundary that was crossed.
  */
 function parseOverlayEvent(raw: unknown): OverlayEvent | null {
   if (typeof raw !== "string" || raw.length > 512) return null;
@@ -42,9 +42,15 @@ function parseOverlayEvent(raw: unknown): OverlayEvent | null {
   }
   if (typeof parsed !== "object" || parsed === null) return null;
   const event = parsed as Record<string, unknown>;
-  if (event.type !== "speechEnded") return null;
-  if (typeof event.speechId !== "string" || event.speechId.length === 0) return null;
-  return { type: "speechEnded", speechId: event.speechId };
+  if (event.type === "speechEnded") {
+    if (typeof event.speechId !== "string" || event.speechId.length === 0) return null;
+    return { type: "speechEnded", speechId: event.speechId };
+  }
+  if (event.type === "audioEnded") {
+    if (typeof event.clipId !== "string" || event.clipId.length === 0) return null;
+    return { type: "audioEnded", clipId: event.clipId };
+  }
+  return null;
 }
 
 export function attachWsServer(httpServer: HttpServer): void {

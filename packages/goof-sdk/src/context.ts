@@ -72,6 +72,26 @@ export interface AudioPlayOptions {
    * opposite state transition to the one that started it.
    */
   loop?: boolean;
+  /**
+   * Resolve when this clip has finished *playing*, rather than when it has been dispatched.
+   *
+   * Exists for the same shape `SpeakOptions.await` does: a goof that plays a fanfare and then
+   * wants to speak over the silence after it, not during it. Without it a goof can only fire
+   * both and hope, which is what left the streamer's original "TTS after the fanfare ends"
+   * ask half-done — the clip and the line started together because nothing let a goof wait
+   * for the clip.
+   *
+   * Off by default, and for the same reason `speak`'s is: a soundboard pad or an ambient
+   * stinger fired from a handler should not block that handler until the clip ends, and
+   * awaiting every clip by default would turn a fire-and-forget call into an accidental
+   * queue. A goof opts in only when it is actually sequencing.
+   *
+   * Resolves when the clip is done **one way or another** — played out, stopped via
+   * `goof.audio.stop`, superseded by a newer clip on the same control, or failed to load. A
+   * walker that awaits must never be left hanging by a closed overlay or a missing asset, so
+   * this is a completion signal, not a success signal.
+   */
+  await?: boolean;
 }
 
 export type LogLevel = "info" | "warn" | "error";
@@ -144,8 +164,14 @@ export interface GoofContext<TState = unknown> {
    * panel log.
    */
   audio: {
-    /** Play the clip assigned to this goof's `audio` control `controlId`. Fire-and-forget. */
-    play(controlId: string, opts?: AudioPlayOptions): void;
+    /**
+     * Play the clip assigned to this goof's `audio` control `controlId`.
+     *
+     * Resolves when the clip has been dispatched to the overlay, not when playback ends —
+     * unless `opts.await` asks otherwise. A control with no clip assigned, or an id that is
+     * not an `audio` control, resolves immediately and plays nothing.
+     */
+    play(controlId: string, opts?: AudioPlayOptions): Promise<void>;
     /**
      * Stop a clip this goof started for `controlId` — the loop case. A clip that already
      * finished, or was never playing, stops nothing.

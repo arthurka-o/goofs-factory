@@ -15,6 +15,7 @@ import type {
 } from "@goofs/goof-sdk";
 import type { SynthesisResult, TtsRegistry } from "@goofs/tts";
 import type { VoiceBinding } from "@goofs/types";
+import { ClipDirector } from "./audio";
 import { ControlRegistry } from "./controls";
 import { describeSpec, objectToZod } from "./schema";
 import { PoolRegistry } from "./pool";
@@ -105,9 +106,16 @@ export interface GoofContextDeps<TState> {
   /**
    * A goof triggered a clip through `goof.audio.play`. The clip URL is resolved here — from
    * the named control's assigned value — so the runtime only fans it out, exactly as it does
-   * for {@link GoofContextDeps.onSpeech}.
+   * for {@link GoofContextDeps.onSpeech}. Carries `id` so the overlay's `audioEnded` report can
+   * be correlated back to this dispatch, the same role `onSpeech`'s `id` plays.
    */
-  onAudio: (clip: { controlId: string; url: string; gain?: number; loop?: boolean }) => void;
+  onAudio: (clip: {
+    controlId: string;
+    url: string;
+    gain?: number;
+    loop?: boolean;
+    id: string;
+  }) => void;
   /** A goof called `goof.audio.stop`. */
   onAudioStop: (controlId: string) => void;
   onLog: (level: LogLevel, message: string) => void;
@@ -141,6 +149,9 @@ export interface GoofContextDeps<TState> {
   /** Test seams. Production leaves these unset. */
   storeAudio?: (result: SynthesisResult) => Promise<string>;
   estimateSpeechDurationMs?: (text: string) => number;
+  /** How long `audio.play({ await: true })` waits for an `audioEnded` before giving up —
+   *  `ClipDirectorOptions.awaitTimeoutMs`, threaded through for tests. */
+  awaitClipTimeoutMs?: number;
 }
 
 /** What the runtime keeps after handing the context to a goof. */
@@ -154,6 +165,8 @@ export interface GoofRuntimeHandle<TState> {
    * a goof asks to be sequenced and is never told how the platform knows.
    */
   speechEnded(speechId: string): void;
+  /** Same idea as {@link speechEnded}, for a clip played through `goof.audio.play`. */
+  audioEnded(clipId: string): void;
   currentControls(): ControlDescriptor[];
   currentControlValues(): Record<string, ControlValue>;
   /**
@@ -252,6 +265,11 @@ export function createGoofContext<TState>(
       }),
     onError: (err) =>
       deps.onLog("error", `TTS failed: ${err instanceof Error ? err.message : String(err)}`),
+  });
+
+  const clips = new ClipDirector({
+    deliver: deps.onAudio,
+    awaitTimeoutMs: deps.awaitClipTimeoutMs,
   });
 
   /**
@@ -409,7 +427,7 @@ export function createGoofContext<TState>(
             controlId,
             `audio.play("${controlId}"): that control is a ${descriptor.kind}, not an audio control`
           );
-          return;
+          return Promise.resolve();
         }
 
         const url = controls.value(controlId);
@@ -418,10 +436,13 @@ export function createGoofContext<TState>(
             controlId,
             `audio.play("${controlId}"): no clip is assigned to that control yet`
           );
-          return;
+          return Promise.resolve();
         }
 
-        deps.onAudio({ controlId, url, gain: opts?.gain, loop: opts?.loop });
+        return clips.play(
+          { controlId, url, gain: opts?.gain, loop: opts?.loop },
+          { await: opts?.await }
+        );
       },
       stop: (controlId) => {
         useCapability("audio");
@@ -498,6 +519,7 @@ export function createGoofContext<TState>(
     state,
     dispatchControl: (controlId, value) => controls.dispatch(controlId, value),
     speechEnded: (speechId) => speech.speechEnded(speechId),
+    audioEnded: (clipId) => clips.audioEnded(clipId),
     currentControls: () => controls.currentDescriptors(),
     currentControlValues: () => controls.currentValues(),
     replaceControlValues: (values) => controls.replace(values),
@@ -506,6 +528,7 @@ export function createGoofContext<TState>(
       for (const unsubscribe of subscriptions) unsubscribe();
       subscriptions.length = 0;
       speech.dispose();
+      clips.dispose();
       pools.dispose();
       controls.dispose();
     },

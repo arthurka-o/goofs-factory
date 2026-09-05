@@ -191,6 +191,9 @@ async function runOne<TState>(
   const spoken: { text: string; as: string }[] = [];
   const played: PlayedClip[] = [];
   const audioStopped: string[] = [];
+  /** The most recent clip id dispatched per control, so a `goof.audio.stop` can resolve an
+   *  awaiting loop the same way the real overlay's channel teardown does. */
+  const lastClipId = new Map<string, string>();
   const llmQueue: (string | object)[] = [];
   const chatHandlers = new Set<(msg: ChatMessage) => void>();
 
@@ -229,6 +232,12 @@ async function runOne<TState>(
     now: () => clock,
     storeAudio: async () => "test://audio",
     estimateSpeechDurationMs: () => 0,
+    // Nothing here is a real overlay, so nothing will ever call `handle.speechEnded` /
+    // `handle.audioEnded` on its own — a test using `{ await: true }` would otherwise sit out
+    // the full production grace timer in real wall-clock time for every single case. Instead,
+    // report each dispatch ended right after the director finishes arming it: a `queueMicrotask`
+    // rather than a same-tick call, because both directors call `deliver` *before* they record
+    // the id to await, and resolving before that registration would settle nothing.
     onPending: (work) => pending.push(work),
     onStateChange: (next) => {
       state = next;
@@ -236,14 +245,28 @@ async function runOne<TState>(
     onControlsChange: () => {},
     onControlValuesChange: () => {},
     onPoolChange: () => {},
-    onSpeech: (speech) => spoken.push({ text: speech.text, as: speech.speaker }),
-    onAudio: (clip) =>
+    onSpeech: (speech) => {
+      spoken.push({ text: speech.text, as: speech.speaker });
+      queueMicrotask(() => handle.speechEnded(speech.id));
+    },
+    onAudio: (clip) => {
       played.push({
         controlId: clip.controlId,
         ...(clip.gain === undefined ? {} : { gain: clip.gain }),
         ...(clip.loop ? { loop: true } : {}),
-      }),
-    onAudioStop: (controlId) => audioStopped.push(controlId),
+      });
+      lastClipId.set(clip.controlId, clip.id);
+      // A looping clip never ends on its own — real playback only stops it via
+      // `goof.audio.stop` or a newer clip on the same control — so simulating an immediate
+      // end here would let an awaiting loop resolve a test can never actually reach in
+      // production. Non-looping clips have nothing else to wait on, so they resolve now.
+      if (!clip.loop) queueMicrotask(() => handle.audioEnded(clip.id));
+    },
+    onAudioStop: (controlId) => {
+      audioStopped.push(controlId);
+      const id = lastClipId.get(controlId);
+      if (id) queueMicrotask(() => handle.audioEnded(id));
+    },
     onLog: (level, message) => logs.push({ level, message }),
   });
 
