@@ -53,6 +53,7 @@ export const OUTCOME_LABEL: Record<GenerationOutcome, string> = {
   refused: "Refused at triage",
   "failed-empty-draft": "Failed — nothing drafted",
   "failed-nonconvergent": "Failed — rounds ran out",
+  "failed-stuck": "Failed — stuck on our side, not the streamer's sentence",
   "failed-compile": "Failed — would not compile",
   "failed-error": "Failed — errored",
 };

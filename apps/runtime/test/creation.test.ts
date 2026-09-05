@@ -14,7 +14,6 @@ import {
   goofUsageEvents,
   type Db,
 } from "@goofs/db";
-import { DEFAULT_MAX_ATTEMPTS } from "@goofs/codegen";
 import { BUNDLE_TEST, type GoofBundleFiles } from "@goofs/goof-sdk";
 import type { RoundEventPayload } from "@goofs/types";
 import type {
@@ -262,6 +261,53 @@ function scriptedProvider(
 }
 
 /**
+ * Same shape as {@link scriptedProvider}, but the round answer cycles through several bundles
+ * instead of repeating one.
+ *
+ * Exists for the one case a single fixed answer cannot exercise: a run that genuinely never
+ * converges *without* two consecutive rounds ever reporting the identical failure — the loop's
+ * stagnation check only stops a round that repeated its predecessor exactly, so a script that
+ * always answers the same way stops early now (see the "stuck" describe block below) rather
+ * than running to the cap.
+ */
+function scriptedProviderVaryingRounds(
+  answers: ReturnType<typeof answerFor>[],
+  triage: object = PASSES_TRIAGE,
+  scenarios: object = DRAFTS_SCENARIOS,
+  judgement: object = SCENARIOS_PASS
+): LlmProvider {
+  const tests = answers[0].tests;
+  const bundles = answers.map(({ tests: _tests, ...bundle }) => bundle);
+  let call = 0;
+  return {
+    name: "scripted",
+    real: true,
+    model: "scripted-1",
+    async generateText(_options: GenerateTextOptions) {
+      throw new Error("the pipeline should never ask for prose");
+    },
+    async generateObject<T>(options: GenerateObjectOptions<T>): Promise<LlmObjectCompletion<T>> {
+      const scripted =
+        first(options, triage) ??
+        first(options, judgement) ??
+        first(options, scenarios) ??
+        first(options, { tests });
+      const object = scripted ?? options.schema.parse(bundles[Math.min(call, bundles.length - 1)]);
+      if (scripted === undefined) call++;
+      return {
+        object,
+        usage: {
+          provider: "scripted",
+          model: "scripted-1",
+          inputTokens: 100,
+          outputTokens: 200,
+        },
+      };
+    },
+  };
+}
+
+/**
  * The first script whose shape the asked-for schema accepts.
  *
  * Ordered narrowest first: the scenario-triage answer and the draft are both objects of
@@ -342,11 +388,10 @@ describe("a generation that never converges", () => {
 
     const rounds = roundEvents(job.id);
 
-    assert.equal(
-      rounds.length,
-      DEFAULT_MAX_ATTEMPTS,
-      "one event per round of the capped repair loop"
-    );
+    // The scripted answer never changes, so round 2 fails on the exact same reference error
+    // round 1 did — no round left could have answered differently, so the loop stops there
+    // rather than spending the rest of the cap repeating it.
+    assert.equal(rounds.length, 2, "stopped once a round changed nothing, short of the cap");
     assert.equal(rounds[0].status, "failed");
     assert.ok(
       rounds[0].files?.["logic.ts"]?.includes("nothingHere"),
@@ -364,7 +409,9 @@ describe("a generation that never converges", () => {
       "a goof that cannot be written",
       "a failed run has nowhere else to record what was asked"
     );
-    assert.equal(run.outcome, "failed-nonconvergent");
+    // Stuck, not merely non-convergent: a round that repeats the last round's failure exactly
+    // is not the streamer's sentence being hard, it is nothing left worth spending on.
+    assert.equal(run.outcome, "failed-stuck");
     assert.equal(run.definitionId, null, "nothing compiled, so there is no definition");
     assert.ok(run.finishedAt, "and the run is closed");
 
@@ -382,8 +429,9 @@ describe("a generation that never converges", () => {
     );
     assert.deepEqual(
       events.map((e) => e.kind),
-      ["decision", "triage-review", "write-tests", "round", "round", "round"],
-      "the steps that ran, in order — one edited sentence, so the review pass ran"
+      ["decision", "triage-review", "write-tests", "round", "round"],
+      "the steps that ran, in order — one edited sentence, so the review pass ran, and only" +
+        " two rounds since the loop stopped itself short of the cap"
     );
   });
 
@@ -396,8 +444,8 @@ describe("a generation that never converges", () => {
 
     assert.equal(
       rows.length,
-      DEFAULT_MAX_ATTEMPTS + 2,
-      "every round, plus the pass over the sentence the streamer changed and the call that" +
+      4,
+      "two rounds, plus the pass over the sentence the streamer changed and the call that" +
         " wrote the tests — a gate that spends unrecorded money is the same bug as a round" +
         " that does"
     );
@@ -952,19 +1000,34 @@ describe("the generation log's retention window", () => {
 describe("a failed run names the sentences it could not satisfy", () => {
   test("failingScenarios carries the approved sentence, not the assertion", async () => {
     const bundle = await readBundle("bingo");
-    // The first sentence's case now asserts something unsatisfiable. It still typechecks and
-    // the other cases still pass, so the round fails on behaviour, naming that one sentence.
-    bundle[BUNDLE_TEST] = bundle[BUNDLE_TEST].replace(
-      'test.assert(handled, "pressing a square must be wired to something");',
-      'test.assert(false, "unsatisfiable, for the escalation test");'
-    );
+    // The real, unmodified test file: it presses `board:7` and asserts `marked` becomes `[7]`.
+    // Two variants of `logic.ts` mark the wrong cell instead — a genuine code defect, not an
+    // unwinnable assertion — and mark a *different* wrong cell from each other, so the failure
+    // (`actual: [0]` vs `actual: [1]`) is never byte-identical two rounds running: the loop's
+    // stagnation check never trips and this exercises a run that genuinely runs out the cap.
+    // (A script that answered the same way every round would stop early instead — that path is
+    // the "stuck" describe block below, and belongs there, not here.) Only cell 7 is remapped,
+    // so no other case in the file is disturbed.
+    const marksWrongCell = (wrongIndex: number) =>
+      bundle["logic.ts"].replace(
+        "const index = Number(controlId.slice(CELL_PREFIX.length));",
+        `const parsedIndex = Number(controlId.slice(CELL_PREFIX.length));\n` +
+          `    const index = parsedIndex === 7 ? ${wrongIndex} : parsedIndex;`
+      );
+    const variantA = marksWrongCell(0);
+    const variantB = marksWrongCell(1);
 
     const jobs = new GenerationJobs({
       db,
       goofsDir: GOOFS_DIR,
       cacheRoot,
       streamerId: "escalation-streamer",
-      resolveProvider: () => scriptedProvider(answerFor(bundle)),
+      resolveProvider: () =>
+        scriptedProviderVaryingRounds([
+          answerFor({ ...bundle, "logic.ts": variantA }),
+          answerFor({ ...bundle, "logic.ts": variantB }),
+          answerFor({ ...bundle, "logic.ts": variantA }),
+        ]),
     });
 
     const job = jobs.start("a bingo board my chat can fill in", { scenarios: APPROVED });
@@ -984,6 +1047,48 @@ describe("a failed run names the sentences it could not satisfy", () => {
       runRow(job.id).outcome,
       "failed-nonconvergent",
       "and the run records why it ended"
+    );
+  });
+});
+
+describe("a run stuck on its own tests does not blame the streamer's sentence", () => {
+  test("an unsatisfiable assertion stops early as failed-stuck, with no failingScenarios", async () => {
+    const bundle = await readBundle("bingo");
+    // Unconditional — no bundle, however written, could ever make this pass. The scripted
+    // answer never changes either, so round 2 fails exactly as round 1 did: the signature of
+    // a test that is unwinnable by construction, not a hard-to-satisfy sentence.
+    bundle[BUNDLE_TEST] = bundle[BUNDLE_TEST].replace(
+      'test.assert(handled, "pressing a square must be wired to something");',
+      'test.assert(false, "unsatisfiable, for the stuck test");'
+    );
+
+    const jobs = new GenerationJobs({
+      db,
+      goofsDir: GOOFS_DIR,
+      cacheRoot,
+      streamerId: "stuck-streamer",
+      resolveProvider: () => scriptedProvider(answerFor(bundle)),
+    });
+
+    const job = jobs.start("a bingo board my chat can fill in", { scenarios: APPROVED });
+    await waitFor(
+      () => jobs.get(job.id)?.status === "failed",
+      "the generation gave up",
+      30_000
+    );
+
+    const settled = jobs.get(job.id)!;
+    assert.equal(
+      settled.failingScenarios,
+      undefined,
+      "not the streamer's sentence being wrong — nothing to reword"
+    );
+    assert.ok(settled.error?.length, "a generic reason is given instead");
+    assert.equal(runRow(job.id).outcome, "failed-stuck");
+    assert.equal(
+      roundEvents(job.id).length,
+      2,
+      "stopped once a round changed nothing, short of the cap"
     );
   });
 });
