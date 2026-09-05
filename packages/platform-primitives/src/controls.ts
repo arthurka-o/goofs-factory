@@ -89,6 +89,17 @@ export class ControlRegistry {
     this.deps.onValueChange({ ...this.values });
   }
 
+  /**
+   * Replace every value wholesale, no handler dispatch — for putting a snapshot back, not for
+   * a goof or a press. Unlike {@link set}, the caller is the platform restoring what a
+   * streamer had, not a goof reacting to one thing changing, so there is no single id to check
+   * against the current value first.
+   */
+  replace(values: Record<string, ControlValue>): void {
+    this.values = { ...values };
+    this.deps.onValueChange({ ...this.values });
+  }
+
   currentDescriptors(): ControlDescriptor[] {
     return this.descriptors;
   }

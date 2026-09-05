@@ -95,6 +95,25 @@ export class GoofInstanceRuntime {
   private takeSpoken: { text: string; as: string }[] | null = null;
   private takePlayed: PlayedClip[] | null = null;
   private takeAudioStopped: string[] | null = null;
+  /**
+   * Work a case's own step kicked off — a control handler's promise, most often, which is how
+   * `await goof.tts.speak(...)` inside it gets in here. `null` outside a take: the same hook
+   * production always leaves unset (`GoofContextDeps.onPending`'s own doc), because tracking
+   * every promise a goof ever starts would grow without bound on an instance that runs
+   * forever. A take is not forever — it starts and ends — so this arms the same tracking for
+   * exactly its length, and {@link settleTake} is what a live take's `press`/`say`/`advance`
+   * wait on instead of guessing with a fixed pause.
+   */
+  private takePending: Promise<unknown>[] | null = null;
+  /**
+   * The instance's real control values, snapshotted the moment a take starts. A take replays
+   * its case's own `press()` calls for real, and a case that assigns a valued control (a clip,
+   * a label) as its own precondition — the worked example does exactly this for an `audio`
+   * control — makes that assignment for real against the live instance. Restored by
+   * {@link endTake} so rehearsing a take cannot leave a streamer's real settings overwritten by
+   * whatever the case happened to press.
+   */
+  private takeControlValuesBefore: Record<string, ControlValue> | null = null;
   /** A short ring of the goof's own log lines, so a case's `logs()` has something to read. */
   private logRing: { level: string; message: string }[] = [];
   /** Broadcasts every message the goof sees to the panel's chat feed. */
@@ -239,6 +258,14 @@ export class GoofInstanceRuntime {
         this.deps.broadcast({ type: "audioStop", goofInstanceId: this.instanceId, controlId });
       },
       onLog: (level, message) => this.log(level, message),
+
+      // Unset outside a take (`this.takePending` is `null` then), same as production always
+      // leaves it — see the field's own doc. A handler's promise lands here already wrapped
+      // and rejection-safe (`guard` in `@goofs/platform-primitives`'s context builder), so
+      // pushing it is all `settleTake` needs to be able to wait on it.
+      onPending: (work) => {
+        if (this.takePending) this.takePending.push(work);
+      },
 
       // Written straight through, and wrapped, for two different reasons.
       //
@@ -473,6 +500,11 @@ export class GoofInstanceRuntime {
     this.takeSpoken = [];
     this.takePlayed = [];
     this.takeAudioStopped = [];
+    this.takePending = [];
+    // Taken *after* `resetState()` has already run (the caller's order): that resets the
+    // goof's own state but never touches control values, so this is still the streamer's real
+    // settings, not whatever `initialState` says.
+    this.takeControlValuesBefore = { ...this.controlValues };
   }
 
   /** Disarm it — back to the wall clock, real randomness, real model. */
@@ -483,6 +515,38 @@ export class GoofInstanceRuntime {
     this.takeSpoken = null;
     this.takePlayed = null;
     this.takeAudioStopped = null;
+    this.takePending = null;
+
+    if (this.takeControlValuesBefore) {
+      const restored = this.takeControlValuesBefore;
+      this.takeControlValuesBefore = null;
+      // Same mirror-then-persist as a real change (`onControlValuesChange` above), plus — when
+      // the goof is still running — pushing it into the live registry too, so the very next
+      // `audio.play`/press resolves the restored value rather than whatever the take's own
+      // script last wrote there.
+      this.controlValues = restored;
+      this.durable.update({ controlValues: restored });
+      this.handle?.replaceControlValues(restored);
+    }
+  }
+
+  /**
+   * Waits for whatever a take's last step actually started — a control handler's promise,
+   * chiefly, which is how a real `await goof.tts.speak(...)` inside it gets waited on here
+   * instead of guessed at with a fixed pause. Draining is repeated because a settled promise's
+   * continuation can register more work (`state.publish` after the `speak` that preceded it),
+   * the same shape `runGoofTests`'s own `settle()` loops on in CI. A no-op outside a take.
+   */
+  async settleTake(): Promise<void> {
+    if (!this.takePending) return;
+    for (let round = 0; round < 50; round++) {
+      const pending = this.takePending;
+      if (!pending) return;
+      const inflight = pending.splice(0);
+      await Promise.all(inflight);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      if (inflight.length === 0 && pending.length === 0) return;
+    }
   }
 
   advanceClock(ms: number): void {
