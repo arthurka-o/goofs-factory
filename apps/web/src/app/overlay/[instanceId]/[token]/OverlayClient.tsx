@@ -122,12 +122,23 @@ export function OverlayClient({
         if (message.type === "audio") {
           // A clip for an audio control — pressed on the panel, or triggered by the goof
           // itself (`goof.audio.play`), which is the only source of `gain`/`loop`. Same
-          // platform-owned playback path as speech, minus the analyser subscription and the
-          // end report. One channel per control, so a repeat restarts that clip while
-          // different controls overlap.
+          // platform-owned playback path as speech, minus the analyser subscription. One
+          // channel per control, so a repeat restarts that clip while different controls
+          // overlap.
+          //
+          // The report back up the socket happens for every dispatch, panel presses included
+          // — nothing is ever waiting on a panel press's id, and the runtime already has to
+          // tolerate an unknown id for the same reason `speechEnded` does, so there is no
+          // second code path here for "this one doesn't need reporting."
+          const { id } = message;
           void audio.play(`sfx:${message.controlId}`, message.url, {
             gain: message.gain,
             loop: message.loop,
+            onEnded: () => {
+              if (socket?.readyState === WebSocket.OPEN) {
+                socket.send(JSON.stringify({ type: "audioEnded", clipId: id }));
+              }
+            },
           });
           setBlocked(audio.isBlocked());
           return;

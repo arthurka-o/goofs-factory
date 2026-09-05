@@ -200,6 +200,14 @@ export type RuntimeEvent =
       gain?: number;
       /** Loop until an `audioStop` for the same `controlId`. Goof-triggered playback only. */
       loop?: boolean;
+      /**
+       * Correlates this clip with the `audioEnded` the overlay sends back when it stops.
+       * Generated per dispatch, same as `speech.speechId` — including a panel press, which
+       * nothing is ever waiting on. An id nobody registered against is exactly the "unknown
+       * id" case `audioEnded` already has to tolerate, so there is no second code path for
+       * "this dispatch doesn't need one."
+       */
+      id: string;
     }
   | {
       /** A goof called `goof.audio.stop(controlId)` — end whatever is playing on that channel. */
@@ -245,11 +253,11 @@ export type RuntimeEvent =
 /**
  * Overlay -> runtime, back up the same per-instance WebSocket.
  *
- * The one thing that travels this direction, and the reason it has to exist: **only the
- * overlay knows when a line finished playing.** The runtime dispatches audio and hears
- * nothing back, so before this it approximated playback duration from character count, and a
- * goof sequencing a cast could only sleep and hope. `tts.speak(text, { await: true })` is
- * what this event makes honest.
+ * The reason this direction has to exist at all: **only the overlay knows when a line or a
+ * clip finished playing.** The runtime dispatches audio and hears nothing back, so before
+ * `speechEnded` existed it approximated playback duration from character count, and a goof
+ * sequencing a cast could only sleep and hope. `tts.speak(text, { await: true })` is what that
+ * event makes honest; `audioEnded` does the same for `goof.audio.play(id, { await: true })`.
  *
  * Kept as its own union rather than folded into `RuntimeEvent` because the direction is the
  * point: anything here is *untrusted browser input* reaching a process that trusts its own
@@ -257,11 +265,17 @@ export type RuntimeEvent =
  * ignores anything it does not recognise — a Browser Source is reachable by anyone holding
  * the overlay URL.
  */
-export type OverlayEvent = {
-  type: "speechEnded";
-  /** The id from the `speech` event this is reporting the end of. */
-  speechId: string;
-};
+export type OverlayEvent =
+  | {
+      type: "speechEnded";
+      /** The id from the `speech` event this is reporting the end of. */
+      speechId: string;
+    }
+  | {
+      type: "audioEnded";
+      /** The id from the `audio` event this is reporting the end of. */
+      clipId: string;
+    };
 
 /**
  * Browser -> runtime (via the web app's API route). Open by construction: `controlId` is a
@@ -779,6 +793,9 @@ export interface ReviseEventPayload {
 export interface ChangelogEventPayload {
   version: number;
   lines: string[];
+  /** What the round admitted it could not fully do, if anything — `GenerationResult.caveats`,
+   *  carried here so a changelog that hedges is traceable to why. */
+  caveats?: string[];
 }
 
 export type GenerationEventPayload =

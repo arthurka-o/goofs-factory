@@ -19,7 +19,7 @@ export default function start(goof: GoofContext<State>) {
     });
     // A short sting to mark the new pick. The goof names its own control; the platform plays
     // whatever clip the streamer assigned to it, or nothing if they have not assigned one yet.
-    goof.audio.play("fanfare");
+    void goof.audio.play("fanfare");
   });
 
   goof.controls.on("clear", () => {
