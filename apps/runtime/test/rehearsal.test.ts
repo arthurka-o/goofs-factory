@@ -267,6 +267,11 @@ describe("TakePlayer", () => {
       resetState: async () => {},
       beginTake: noop,
       endTake: noop,
+      // Yields to the event loop, same as the real one always does at least once — a fake that
+      // resolved as a pure microtask starved a `setTimeout` in the "stop() cuts a running take
+      // short" test: a no-beat case pacing itself in a tight loop never gave the timer queue a
+      // turn, so the test's own delay before calling `stop()` never fired.
+      settleTake: () => new Promise<void>((resolve) => setImmediate(resolve)),
       currentState: () => ({}),
       currentControls: () => [],
       currentPool: () => ({}),

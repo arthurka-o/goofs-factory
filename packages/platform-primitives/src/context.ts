@@ -156,6 +156,13 @@ export interface GoofRuntimeHandle<TState> {
   speechEnded(speechId: string): void;
   currentControls(): ControlDescriptor[];
   currentControlValues(): Record<string, ControlValue>;
+  /**
+   * Put a snapshot of control values back, no handler dispatch. For the runtime restoring what
+   * a streamer had after a take borrowed the instance — a take replays its own `press()` calls
+   * for real, including any that assign a valued control (a clip, a label), so those become
+   * genuine changes to the live instance unless something puts the old ones back.
+   */
+  replaceControlValues(values: Record<string, ControlValue>): void;
   currentPool(): Record<string, Viewer[]>;
   dispose(): void;
 }
@@ -493,6 +500,7 @@ export function createGoofContext<TState>(
     speechEnded: (speechId) => speech.speechEnded(speechId),
     currentControls: () => controls.currentDescriptors(),
     currentControlValues: () => controls.currentValues(),
+    replaceControlValues: (values) => controls.replace(values),
     currentPool: () => pools.snapshot(),
     dispose() {
       for (const unsubscribe of subscriptions) unsubscribe();

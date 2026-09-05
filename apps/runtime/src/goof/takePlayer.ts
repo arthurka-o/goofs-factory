@@ -142,7 +142,10 @@ export class TakePlayer {
           if (this.active) this.active.resumeStep = resolve;
         });
       } else {
-        await settle();
+        // Waits for the step's own work to actually finish — a control handler's `await
+        // goof.tts.speak(...)` included — rather than guessing it is done after a fixed pause.
+        // See `GoofInstanceRuntime.settleTake`.
+        await runtime.settleTake();
         const spokeDuring = runtime.takeSpokenLines().length > spokenAtLastPace;
         await delay(this.stepBeatMs + (spokeDuring ? this.spokenBeatMs : 0));
       }
@@ -250,25 +253,25 @@ class LiveGoofTest implements GoofTest<unknown> {
 
   async press(controlId: string, value: ControlValue = null): Promise<boolean> {
     const handled = this.runtime.dispatchControl(controlId, value);
-    await settle();
+    await this.runtime.settleTake();
     await this.pace(`press ${controlId}`, "action");
     return handled;
   }
 
   async say(text: string, from = "test_viewer"): Promise<void> {
     this.simulated.inject(from, text);
-    await settle();
+    await this.runtime.settleTake();
     await this.pace(`${from}: ${text}`, "action");
   }
 
   async advance(ms: number): Promise<void> {
     this.runtime.advanceClock(ms);
-    await settle();
+    await this.runtime.settleTake();
     await this.pace(`${Math.round(ms / 1000)}s pass`, "action");
   }
 
   async beat(label: string): Promise<void> {
-    await settle();
+    await this.runtime.settleTake();
     await this.pace(label, "beat");
   }
 
@@ -310,13 +313,6 @@ function delay(ms: number): Promise<void> {
  */
 function usesBeatPacing(run: GoofTestCase<unknown>["run"]): boolean {
   return /\.beat\s*\(/.test(run.toString());
-}
-
-/** Drain the microtask queue a couple of times, so a handler's async work has run. */
-async function settle(): Promise<void> {
-  for (let i = 0; i < 3; i++) {
-    await new Promise((resolve) => setImmediate(resolve));
-  }
 }
 
 /** JSON-shaped deep equality, matching the CI harness — goof state is JSON by contract. */
