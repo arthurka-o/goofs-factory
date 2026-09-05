@@ -38,6 +38,13 @@ export interface ChangelogOptions {
   scenarios: Scenario[];
   /** The streamer's feedback, verbatim. */
   feedback: string;
+  /**
+   * What the round that produced this version admitted it could not fully do —
+   * `GenerationResult.caveats`. This is the one place that gap can still reach the streamer:
+   * this call never sees the code, only scenario text and this list, so a version that fell
+   * short of the amended scenario has no other route to an honest changelog.
+   */
+  caveats?: string[];
   reasoning?: ReasoningEffort;
   onRetry?: RetryOptions["onRetry"];
 }
@@ -58,7 +65,8 @@ export async function writeChangelog(options: ChangelogOptions): Promise<Written
         prompt: buildChangelogPrompt(
           options.previousScenarios,
           options.scenarios,
-          options.feedback
+          options.feedback,
+          options.caveats ?? []
         ) + retryCorrection,
         schema: changelogSchema,
         maxOutputTokens: MAX_CHANGELOG_OUTPUT_TOKENS,

@@ -771,6 +771,51 @@ production. Until then assume all of the above holds; after, assume none of it d
   assets. (The *asset*-management screen has landed — see the Asset library bullet; what stays
   deferred here is layered audio.) `tts.speak` and the `audio` kind are still the only two ways
   the platform makes sound.
+- **`goof.audio.play(controlId, { await? })`.** Mirrors `SpeakOptions.await`: resolves on
+  dispatch by default, or when the overlay reports the clip actually ended if a goof opts in —
+  what a revision to `Chat Vote Bars` needed and could not have (fanfare-then-announcement) came
+  from `audio.play` having no completion signal at all, only reordered dispatches. New
+  `ClipDirector` (`packages/platform-primitives/src/audio.ts`) plays the same role
+  `SpeechDirector` does for speech, minus the channel budget — nothing throttles a goof firing
+  its own clip the way chat volume throttles TTS — so it is just id issuance plus an
+  await-or-timeout. New wire types: `RuntimeEvent`'s `audio` variant carries an `id`, and
+  `OverlayEvent` gains `audioEnded` alongside `speechEnded`. `goofs/spotlight`'s fanfare call
+  updated to `void goof.audio.play(...)` since the call is now a promise; behavior unchanged.
+  Unit-tested in `packages/platform-primitives/test/audio.test.ts`. **Now used**: `revise-web`
+  re-run against `Chat Vote Bars` converged on round one and correctly wrote `await goof.audio
+  .play('fanfare', { await: true })` before the announcement.
+- **`bundleSchema.caveats`.** What the original `Chat Vote Bars` revision exposed one layer up
+  from the SDK gap above: the round that wrote it *knew* the fanfare-then-TTS ask exceeded what
+  `audio.play` could do at the time — its own code comment said so — but had no field to put
+  that in, only a bundle that had to converge to valid-and-passing. The changelog it produced
+  read as full success because `writeChangelog` (`packages/codegen/src/changelog.ts`) never
+  sees code, only the scenario diff and the streamer's feedback — and the scenario is the
+  streamer's own sentence, appended verbatim (`generation.ts`'s `runRevision`), never walked
+  back to match what was actually delivered. Triage does not catch this class of gap either:
+  it checks capability *namespaces* (`implementedCapabilities()`) against the request, and
+  `audio` existing as a namespace was never the problem — this needed reasoning at the
+  method-option level, which is exactly the depth triage is deliberately kept out of reaching
+  (`TRIAGE_REASONING = "none"`, ~3% of a round's cost). Only the round itself, reading the full
+  doc-commented SDK surface, was ever positioned to notice.
+  Every bundle-writing call (`generateBundle`/`repairBundle`/`reviseBundle`) now answers with a
+  required `caveats: string[]` alongside the files — empty means every approved sentence was
+  fully delivered, non-empty names what fell short, in the streamer's terms. Required rather
+  than `.default([])`, matching `bundleSchema`'s existing all-required convention: an optional
+  key is exactly the OpenAI-compatible-vendor risk that convention exists to avoid. Carried
+  through `GenerationResult.caveats` (the winning round's only) and, on a revision, into
+  `writeChangelog`'s prompt — a non-empty list gets its own "Where it fell short" section
+  instructing the changelog to hedge rather than restate the request as accomplished. Logged on
+  the `changelog` event for traceability. Not surfaced to the streamer as its own field yet —
+  folding it into the changelog text was the smallest change that fixes the overclaiming
+  without a schema migration; a dedicated caveats column is future work if a changelog line
+  turns out not to be visible enough.
+  **Does not reduce spend on a doomed run** — a round that ends up flagging a caveat still cost
+  what any round costs, since the model cannot know it's stuck until it has read the request
+  against the real SDK, which is what writing the round *is*. That is a different problem,
+  already handled elsewhere: triage keeps a wholly-impossible request from reaching a round at
+  all, and `GenerationResult.stuck` (identical `problems` two rounds running) stops the repair
+  loop from burning its full budget on a test that can never pass. Caveats is about not
+  overclaiming a round that *did* converge, not about controlling spend on one that can't.
 - **The logged-in home is a dashboard app shell** (`apps/web/src/app/_home/`): top bar with a
   goof-token pill and an account menu, a nav rail, one section at a time. Real: the goof list
   (with working start/stop and a live overlay thumbnail per card), the raw per-streamer usage

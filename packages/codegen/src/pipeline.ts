@@ -67,6 +67,13 @@ export interface GenerationResult {
   files: GoofBundleFiles;
   /** Why the last bundle is not acceptable. Empty when `ok`. */
   problems: ValidationProblem[];
+  /**
+   * What the round that produced `files` admitted it could not fully do, from
+   * `bundleSchema.caveats`. Only meaningful when `ok` — a bundle that still has `problems` is
+   * going to another round anyway, and whatever it disclosed about a request it did not even
+   * validate yet is not this run's last word on the subject.
+   */
+  caveats: string[];
   attempts: GenerationAttempt[];
   usage: TotalUsage;
   /**
@@ -498,6 +505,7 @@ async function runRepairLoop(params: {
       tests: params.tests,
       files: {},
       problems,
+      caveats: [],
       attempts,
       usage: totalUsage(attempts, params.tests, params.provider),
       stuck: false,
@@ -512,6 +520,7 @@ async function runRepairLoop(params: {
     tests: params.tests,
     files: latest.files,
     problems,
+    caveats: latest.caveats,
     attempts,
     usage: totalUsage(attempts, params.tests, params.provider),
   };

@@ -48,6 +48,22 @@ export const bundleSchema = z.object({
     .describe(
       `The contents of ${BUNDLE_VIEW}, or an empty string for a goof with no overlay presence.`
     ),
+  /**
+   * Required rather than optional for the same reason every other field here is: some
+   * OpenAI-compatible vendors get worse, not more lenient, about an absent key. Empty is how
+   * "nothing to disclose" is said, exactly like `changelogSchema.lines`.
+   */
+  caveats: z
+    .array(z.string())
+    .describe(
+      "Anything the request asked for that this bundle does not actually do — not a code" +
+        " detail, said the way you would say it to the streamer. Write one whenever what you" +
+        " built falls short of what was asked, even if the bundle validates and every test" +
+        " passes: a test passing means the bundle does what its own test checks, not that the" +
+        " test checked the thing that was hardest to build. If the platform has no way to do" +
+        " part of this at all, say what you did instead in its place. Empty only when every" +
+        " part of the request is fully met, not merely when nothing crashed."
+    ),
 });
 
 /**
@@ -65,7 +81,14 @@ export interface GeneratedBundle {
   name: string;
   summary: string;
   files: GoofBundleFiles;
+  /** See `bundleSchema.caveats`. Trimmed and stripped of empties; empty array means none. */
+  caveats: string[];
   usage: LlmUsage;
+}
+
+/** Shared by every call site that turns a `bundleSchema` answer into a `GeneratedBundle`. */
+export function normalizeCaveats(caveats: string[]): string[] {
+  return caveats.map((line) => line.trim()).filter((line) => line.length > 0);
 }
 
 /**
@@ -228,6 +251,7 @@ async function generateBundleOnce(
     name: result.object.name,
     summary: result.object.summary,
     files: bundleAnswerToFiles(result.object, options.tests ?? ""),
+    caveats: normalizeCaveats(result.object.caveats),
     usage: result.usage,
   };
 }
@@ -276,6 +300,7 @@ async function repairBundleOnce(
     name: result.object.name,
     summary: result.object.summary,
     files: bundleAnswerToFiles(result.object, options.tests ?? ""),
+    caveats: normalizeCaveats(result.object.caveats),
     usage: result.usage,
   };
 }
