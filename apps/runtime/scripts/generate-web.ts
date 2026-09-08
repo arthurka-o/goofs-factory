@@ -12,10 +12,17 @@
  *
  *   pnpm --filter @goofs/runtime generate-web "<description>"
  *   pnpm --filter @goofs/runtime generate-web --out /tmp/run -   # description on stdin
+ *   pnpm --filter @goofs/runtime generate-web --attempts 1 "<description>"   # one round, then stop
  *
- * Writes every round's files and errors under --out (default: apps/runtime/generated/web/<slug>),
- * the same reviewability the web path's `generation_events` rows give and the CLI's on-disk
- * bundle gives.
+ * Writes every round's files (with the acceptance tests alongside them, so a round dir is a
+ * complete bundle) and errors under --out (default: apps/runtime/generated/web/<slug>), the
+ * same reviewability the web path's `generation_events` rows give and the CLI's on-disk bundle
+ * gives.
+ *
+ * `--attempts 1` is the "stop and look" lever: it caps the repair loop at the first round, so
+ * a run that does not converge costs one round instead of three. Point `validate-bundle` at
+ * the written `round-1/` dir to see whether the failure is the contract's or the model's
+ * before spending more.
  */
 import "../src/env";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -33,6 +40,7 @@ interface Args {
   description: string;
   out: string | null;
   editAll: boolean;
+  attempts: number | null;
   model: string | null;
   reasoning: ReasoningEffort | null;
   testsReasoning: ReasoningEffort | null;
@@ -45,6 +53,9 @@ function usage(message: string): never {
 
   --out <dir>            where to write the round artifacts
   --edit-all             mark every scenario edited, forcing the second triage pass
+  --attempts <n>         cap the repair loop at n model calls (generation + rounds).
+                         --attempts 1 stops after the first round so a failure can be
+                         inspected before paying for more. Default: the pipeline's own.
   --model <id>           model id for the generation-side calls (triage, tests, rounds),
                          via LLM_MODEL — a measurement lever, mirrors generate-goof.
                          Drafting keeps its own LLM_MODEL_DRAFT.
@@ -67,6 +78,7 @@ function parseArgs(argv: string[]): Args {
     description: "",
     out: null,
     editAll: false,
+    attempts: null,
     model: null,
     reasoning: null,
     testsReasoning: null,
@@ -75,7 +87,12 @@ function parseArgs(argv: string[]): Args {
     const arg = argv[i];
     if (arg === "--edit-all") args.editAll = true;
     else if (arg === "--out") args.out = argv[++i] ?? usage("--out needs a directory");
-    else if (arg === "--model") args.model = argv[++i] ?? usage("--model needs an id");
+    else if (arg === "--attempts") {
+      const raw = argv[++i] ?? usage("--attempts needs a number");
+      const n = Number(raw);
+      if (!Number.isInteger(n) || n < 1) usage("--attempts needs a positive integer");
+      args.attempts = n;
+    } else if (arg === "--model") args.model = argv[++i] ?? usage("--model needs an id");
     else if (arg === "--reasoning") args.reasoning = effort(arg, argv[++i]);
     else if (arg === "--tests-reasoning") args.testsReasoning = effort(arg, argv[++i]);
     else if (arg.startsWith("--")) usage(`Unknown option ${arg}`);
@@ -118,6 +135,7 @@ const jobs = new GenerationJobs({
   streamerId: env.streamerId,
   ...(args.reasoning ? { bundleReasoning: args.reasoning } : {}),
   ...(args.testsReasoning ? { testsReasoning: args.testsReasoning } : {}),
+  ...(args.attempts ? { maxAttempts: args.attempts } : {}),
 });
 
 /** Poll one job to a terminal-for-this-phase state. */
@@ -139,7 +157,8 @@ async function settle(id: string): Promise<GenerationJob> {
 const started = Date.now();
 console.log(
   `model=${process.env.LLM_MODEL ?? "(vendor default)"}` +
-    ` reasoning=${args.reasoning ?? "default"} tests-reasoning=${args.testsReasoning ?? "default"}`
+    ` reasoning=${args.reasoning ?? "default"} tests-reasoning=${args.testsReasoning ?? "default"}` +
+    ` attempts=${args.attempts ?? "default"}`
 );
 console.log(`describing: ${description}\n`);
 
@@ -181,6 +200,16 @@ const rounds = db
   .where(and(eq(generationEvents.runId, buildJob.id), eq(generationEvents.kind, "round")))
   .all()
   .sort((a, b) => a.seq - b.seq);
+
+// The acceptance tests are written once, before round one, and handed to every round as fixed
+// input the round's answer has no field for — so they are not in a round's `files`. Pull them
+// out here so a written round dir is a complete bundle `validate-bundle` can check.
+const [testsEvent] = db
+  .select()
+  .from(generationEvents)
+  .where(and(eq(generationEvents.runId, buildJob.id), eq(generationEvents.kind, "write-tests")))
+  .all();
+const testFile = (testsEvent?.payload as { testFile?: string } | null)?.testFile ?? null;
 
 for (const r of rounds) {
   const problems = (r.payload as RoundEventPayload | null)?.problems ?? [];
@@ -236,7 +265,17 @@ for (const a of rounds) {
     await mkdir(dirname(join(roundDir, path)), { recursive: true });
     await writeFile(join(roundDir, path), contents, "utf8");
   }
+  if (testFile && !("logic.test.ts" in files)) {
+    await writeFile(join(roundDir, "logic.test.ts"), testFile, "utf8");
+  }
 }
 console.log(`\nwritten to ${outDir}`);
+if (buildJob.status !== "done") {
+  console.log(
+    `\nnot converged — inspect the last round with:\n` +
+      `  pnpm --filter @goofs/runtime validate-bundle ${join(outDir, `round-${rounds.at(-1)?.round ?? 1}`)}` +
+      ` --platform ${buildJob.platforms.includes("twitch") ? "twitch" : "none"}`
+  );
+}
 
 process.exit(buildJob.status === "done" ? 0 : 1);

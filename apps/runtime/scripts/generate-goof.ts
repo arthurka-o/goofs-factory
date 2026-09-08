@@ -1,15 +1,22 @@
 /**
- * Describes a goof in plain language and prints what comes back.
+ * Describes a goof in plain language and prints what comes back — the **codegen half only**.
  *
- * The headless half of [the creation flow](../../../docs/Goof%20Creation%20Flow.md): describe,
- * generate, validate, repair, compile. No screens, no triage, no storage — the pipeline on its
- * own, where it can be pointed at a description and watched, which is what the flow's later
- * steps need to already work before they are worth building around.
+ * Describe → generate → validate → repair → compile. No screens, no triage, no scenarios, and
+ * **no database**: it calls `generateGoof` directly rather than through `GenerationJobs`, so
+ * this is the pipeline on its own, pointed at a description and watched — what the creation
+ * flow's later steps needed working before they were worth building around
+ * ([the creation flow](../../../docs/Goof%20Creation%20Flow.md)).
  *
  * It compiles the result through the runtime's own `compileBundle` rather than stopping at
  * validation, because "compilation is a precondition of storage" is the property that moves
  * "it didn't build" off the stream — and a pipeline that has never once handed its output to
  * the real loader has not demonstrated it.
+ *
+ * **What it does NOT do, and Arthur's standing gripe:** the bundle is written to
+ * `apps/runtime/generated/<slug>` and nowhere else. No definition, no version, no instance —
+ * so after a run that spent real tokens there is nothing to open on the platform and poke at.
+ * `generate-web` is the end-to-end path that stores; use it when the goal is a working goof
+ * rather than a measurement of the rounds. (`docs/STATUS.md`.)
  *
  *   pnpm --filter @goofs/runtime generate-goof "a bingo board the streamer writes themselves"
  *   pnpm --filter @goofs/runtime generate-goof --attempts 6 --out /tmp/goof -

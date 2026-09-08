@@ -108,6 +108,13 @@ export interface GenerationDeps {
   bundleReasoning?: ReasoningEffort;
   testsReasoning?: ReasoningEffort;
   /**
+   * Total model calls the repair loop may make — the generation plus the rounds after it.
+   * Same spirit as the reasoning dials: a measurement/debugging lever, never set by the web
+   * app (which gets `DEFAULT_MAX_ATTEMPTS`). `generate-web --attempts 1` is the one caller,
+   * for stopping after the first round to inspect a failure before paying for the rest.
+   */
+  maxAttempts?: number;
+  /**
    * Where a run's history is written — `generation_runs`, `generation_events`, and the
    * `goof_usage_events` rows that pair with a model call. Overridable so a test can inspect
    * what was logged; defaults to the real `DbGenerationLog` over `deps.db`.
@@ -433,7 +440,7 @@ export class GenerationJobs {
         previousScenarios,
         scenarios: amended,
         currentFiles: version.files,
-        maxAttempts: DEFAULT_MAX_ATTEMPTS,
+        maxAttempts: this.deps.maxAttempts ?? DEFAULT_MAX_ATTEMPTS,
         ...(this.deps.bundleReasoning ? { reasoning: this.deps.bundleReasoning } : {}),
         ...(this.deps.testsReasoning ? { testsReasoning: this.deps.testsReasoning } : {}),
         runTests: runBundleTests,
@@ -575,7 +582,7 @@ export class GenerationJobs {
         description: job.description,
         platforms: job.platforms,
         scenarios,
-        maxAttempts: DEFAULT_MAX_ATTEMPTS,
+        maxAttempts: this.deps.maxAttempts ?? DEFAULT_MAX_ATTEMPTS,
         ...(this.deps.bundleReasoning ? { reasoning: this.deps.bundleReasoning } : {}),
         ...(this.deps.testsReasoning ? { testsReasoning: this.deps.testsReasoning } : {}),
         runTests: runBundleTests,

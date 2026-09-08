@@ -36,6 +36,8 @@ function usage(message: string): never {
 
   --reasoning <e>        none | low | high — effort for the revise/repair rounds
   --tests-reasoning <e>  the same for the tests rewrite
+  --attempts <n>         cap the repair loop at n model calls; --attempts 1 stops after
+                         the first round so a failure can be inspected before paying more
   --out <dir>            where to write the round artifacts`);
   process.exit(2);
 }
@@ -51,12 +53,17 @@ let feedback = "";
 let out: string | null = null;
 let reasoning: ReasoningEffort | null = null;
 let testsReasoning: ReasoningEffort | null = null;
+let attempts: number | null = null;
 for (let i = 0; i < argv.length; i++) {
   const arg = argv[i];
   if (arg === "--out") out = argv[++i] ?? usage("--out needs a directory");
   else if (arg === "--reasoning") reasoning = effort(arg, argv[++i]);
   else if (arg === "--tests-reasoning") testsReasoning = effort(arg, argv[++i]);
-  else if (arg.startsWith("--")) usage(`Unknown option ${arg}`);
+  else if (arg === "--attempts") {
+    const n = Number(argv[++i]);
+    if (!Number.isInteger(n) || n < 1) usage("--attempts needs a positive integer");
+    attempts = n;
+  } else if (arg.startsWith("--")) usage(`Unknown option ${arg}`);
   else if (!instanceId) instanceId = arg;
   else if (!feedback) feedback = arg;
   else usage("One instance id and one quoted feedback sentence.");
@@ -75,6 +82,7 @@ const jobs = new GenerationJobs({
   streamerId: env.streamerId,
   ...(reasoning ? { bundleReasoning: reasoning } : {}),
   ...(testsReasoning ? { testsReasoning } : {}),
+  ...(attempts ? { maxAttempts: attempts } : {}),
 });
 
 async function settle(id: string): Promise<GenerationJob> {
