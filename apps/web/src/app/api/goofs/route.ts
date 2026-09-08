@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import type { SubmittedScenario } from "@goofs/types";
+import type { PlatformId, SubmittedScenario } from "@goofs/types";
 import { RuntimeApiError, startGeneration } from "@/lib/runtime";
 import { sessionFromRequest } from "@/lib/auth";
 
@@ -21,6 +21,7 @@ export async function POST(req: NextRequest) {
     description?: unknown;
     override?: unknown;
     scenarios?: unknown;
+    platforms?: unknown;
   };
   const description = typeof body.description === "string" ? body.description.trim() : "";
 
@@ -39,7 +40,8 @@ export async function POST(req: NextRequest) {
       session.streamerId,
       description,
       body.override === true,
-      Array.isArray(body.scenarios) ? (body.scenarios as SubmittedScenario[]) : []
+      Array.isArray(body.scenarios) ? (body.scenarios as SubmittedScenario[]) : [],
+      Array.isArray(body.platforms) ? (body.platforms as PlatformId[]) : undefined
     );
     return NextResponse.json({ ok: true, job });
   } catch (err) {

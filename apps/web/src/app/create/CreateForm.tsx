@@ -68,7 +68,12 @@ export default function CreateForm({ context, initialDescription }: Props) {
       const res = await fetch("/api/goofs", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ description: text, override, scenarios }),
+        body: JSON.stringify({
+          description: text,
+          override,
+          scenarios,
+          platforms: context.platforms.default,
+        }),
       });
       const body = (await res.json()) as { ok: boolean; job?: GenerationJob; error?: string };
 
@@ -78,7 +83,7 @@ export default function CreateForm({ context, initialDescription }: Props) {
       }
       setJob(body.job);
     },
-    []
+    [context.platforms.default]
   );
 
   /**
@@ -224,17 +229,20 @@ export default function CreateForm({ context, initialDescription }: Props) {
             <li>Put a question to an AI and use the answer.</li>
             <li>Keep a list of viewers who opted in by typing a command.</li>
             <li>Show graphics on your stream, and give you buttons to press.</li>
+            <li>
+              React to your Twitch stream — the viewer count, going live or offline, raids,
+              follows, subs and cheers.
+            </li>
           </ul>
           {/*
-            Stated because the alternative is a streamer finding out on stream. `stats` is a
-            declared capability with nothing behind it and audio has no control kind at all, so
-            a description needing either produces a goof that cannot do the thing it was asked
-            for. The list above is what is wired, not what is designed.
+            Stated because the alternative is a streamer finding out on stream. The list above
+            is what is wired, not what is designed.
           */}
           <p className="muted hint">
-            Not yet: playing your own sounds or clips, and anything that needs to know how many
-            people are watching. A goof can also post in your chat under your name — that part
-            works, but has never been run on a real channel, so treat it as untested.
+            Not yet: playing your own sounds or clips on the goof&rsquo;s own initiative, and
+            Twitch channel points, predictions, polls or hype trains. A goof can also post in
+            your chat under your name — that part works, but has never been run on a real
+            channel, so treat it as untested.
           </p>
         </div>
       </section>

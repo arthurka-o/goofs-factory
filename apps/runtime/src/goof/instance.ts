@@ -17,7 +17,9 @@ import type {
   ControlValue,
   GoofTestCase,
   LogLevel,
+  PlatformId,
   PlayedClip,
+  TwitchSource,
   Unsubscribe,
   Viewer,
 } from "@goofs/goof-sdk";
@@ -42,6 +44,13 @@ export interface InstanceRuntimeDeps {
   version: GoofDefinitionVersionRow;
   compiled: CompiledBundle;
   chat: ChatSource;
+  /**
+   * The Twitch platform source behind `goof.twitch` — the per-instance router the manager
+   * owns, wired to the simulated source in `test`/`dry` and the real one in `live`, on the
+   * same axis as `chat`. Omitted for a context built without a manager (a bare test): every
+   * `goof.twitch` call then degrades to a logged no-op.
+   */
+  twitch?: TwitchSource;
   broadcast: (event: RuntimeEvent) => void;
   ttsRegistry: TtsRegistry;
   llm: LlmProvider;
@@ -166,6 +175,7 @@ export class GoofInstanceRuntime {
 
     const handle = createGoofContext<Record<string, unknown>>({
       chat: this.deps.chat,
+      twitch: this.deps.twitch,
       // Read off the compiled bundle rather than the version row: the row is where it is
       // stored for the platform to query, but the code about to run is the authority on what
       // it declared.
@@ -486,7 +496,7 @@ export class GoofInstanceRuntime {
   /* --- Take playback. Driven by TakePlayer; see docs/Rehearsal.md. ------------------- */
 
   /** This goof's `logic.test.ts` cases, in bundle order — the takes the panel can play. */
-  takeCases(): GoofTestCase<unknown>[] {
+  takeCases(): GoofTestCase<unknown, PlatformId>[] {
     return this.deps.compiled.tests;
   }
 

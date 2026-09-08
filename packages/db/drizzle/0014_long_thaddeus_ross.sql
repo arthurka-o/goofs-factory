@@ -1,0 +1,1 @@
+ALTER TABLE `goof_definitions` ADD `platforms` text DEFAULT '["twitch"]' NOT NULL;

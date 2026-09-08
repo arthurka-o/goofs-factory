@@ -17,6 +17,7 @@ import { streamers, decryptToken } from "@goofs/db";
 // Also imported for its side effect: it is what anchors `.env` to the repo root.
 import { env } from "../src/env";
 import { db } from "../src/db";
+import { TwitchAuthSession } from "@goofs/twitch/real";
 import { TWITCH_SCOPES, TwitchChatSource } from "../src/chatSource/twitch";
 
 /**
@@ -85,7 +86,14 @@ if (validateRes.ok) {
   console.log(`token expired or invalid (${validateRes.status}) — expecting the refresh to recover it`);
 }
 
-const source = new TwitchChatSource(db, env.streamerId);
+const source = new TwitchChatSource(
+  new TwitchAuthSession({
+    db,
+    streamerId: env.streamerId,
+    clientId: env.twitchClientId,
+    clientSecret: env.twitchClientSecret,
+  })
+);
 
 const connectStarted = Date.now();
 try {

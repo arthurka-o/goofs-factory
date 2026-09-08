@@ -25,6 +25,7 @@ import { goofDefinitionVersions, goofDefinitions, type Db } from "@goofs/db";
 import type {
   GenerationJob,
   GenerationOrigin,
+  PlatformId,
   Scenario,
   SubmittedScenario,
   TriageReport,
@@ -178,6 +179,8 @@ export class GenerationJobs {
       streamerId?: string;
       override?: boolean;
       scenarios?: SubmittedScenario[];
+      /** The step-0 platform pick. Defaults to Twitch — the only option in v1. */
+      platforms?: PlatformId[];
     } = {}
   ): TrackedJob {
     const streamerId = options.streamerId ?? this.deps.streamerId;
@@ -219,6 +222,7 @@ export class GenerationJobs {
       id: randomUUID(),
       streamerId,
       description,
+      platforms: options.platforms ?? ["twitch"],
       status: "running",
       round: 1,
       maxRounds: DEFAULT_MAX_ATTEMPTS,
@@ -291,6 +295,7 @@ export class GenerationJobs {
       id: randomUUID(),
       streamerId: params.streamerId,
       description: params.feedback,
+      platforms: definition.platforms,
       status: "running",
       round: 1,
       maxRounds: DEFAULT_MAX_ATTEMPTS,
@@ -308,6 +313,7 @@ export class GenerationJobs {
       origin: definition.origin,
       visibility: definition.visibility,
       kind: definition.kind,
+      platforms: definition.platforms,
     });
 
     return job;
@@ -325,6 +331,7 @@ export class GenerationJobs {
       origin: "generated" | "library";
       visibility: "private" | "library";
       kind: "static" | "llm-enabled";
+      platforms: PlatformId[];
     }
   ): Promise<void> {
     this.log.startRun({
@@ -365,6 +372,7 @@ export class GenerationJobs {
         description: def.livingDescription,
         scenarios: amended,
         changed: [changedIndex],
+        platforms: def.platforms,
         onRetry: (err) => console.warn(`[revision] ${job.id}: scenario triage — ${err.message}`),
       });
       job.phase = undefined;
@@ -420,6 +428,7 @@ export class GenerationJobs {
         provider,
         example,
         description: def.livingDescription,
+        platforms: def.platforms,
         feedback: job.description,
         previousScenarios,
         scenarios: amended,
@@ -499,7 +508,8 @@ export class GenerationJobs {
           kind: def.kind,
           origin: def.origin,
           visibility: def.visibility,
-          spec: { description: def.livingDescription, scenarios: amended },
+          platforms: def.platforms,
+          spec: { description: def.livingDescription, platforms: def.platforms, scenarios: amended },
           parentVersion: def.fromVersion,
           ...(changelog.length > 0 ? { changelog } : {}),
         }
@@ -563,6 +573,7 @@ export class GenerationJobs {
         provider,
         example,
         description: job.description,
+        platforms: job.platforms,
         scenarios,
         maxAttempts: DEFAULT_MAX_ATTEMPTS,
         ...(this.deps.bundleReasoning ? { reasoning: this.deps.bundleReasoning } : {}),
@@ -635,8 +646,10 @@ export class GenerationJobs {
            * scenarios are the half a person read and agreed to, and `overridden` is the one
            * fact reconstructible from nothing else — that this was built past a refusal.
            */
+          platforms: job.platforms,
           spec: {
             description: job.description,
+            platforms: job.platforms,
             scenarios: job.scenarios ?? [],
             ...(job.overridden ? { overridden: true } : {}),
           },
@@ -728,6 +741,7 @@ export class GenerationJobs {
       const verdict = await triageDescription({
         provider,
         description: job.description,
+        platforms: job.platforms,
         onRetry: (err) => console.warn(`[generation] ${job.id}: triage — ${err.message}`),
       });
 
@@ -762,6 +776,7 @@ export class GenerationJobs {
       // The one call that runs on the cheap model. Triage above it does not — see `LlmRole`.
       provider: draftWith,
       description: job.description,
+      platforms: job.platforms,
       onRetry: (err) => console.warn(`[generation] ${job.id}: drafting — ${err.message}`),
     });
 
@@ -850,6 +865,7 @@ export class GenerationJobs {
       description: job.description,
       scenarios,
       changed,
+      platforms: job.platforms,
     });
     job.phase = undefined;
 

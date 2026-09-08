@@ -4,13 +4,24 @@ import { env } from "./env";
 /**
  * Twitch OAuth, the sign-in side.
  *
- * The scope list is the same one `apps/runtime`'s chat source needs (`TWITCH_SCOPES` in
- * `apps/runtime/src/chatSource/twitch.ts`) — sign-in and chat authorization are one grant
- * ([Implementation Plan]: "Doubles as site login and chat authorization"). The two apps deploy
- * separately and cannot import each other; `twitch-probe` diffs the scopes actually granted
- * against the runtime's copy, which is what catches drift between these two lists.
+ * The full read roadmap is requested at sign-up (`docs/Platforms.md`), not per goof — re-auth
+ * to add a scope later is real friction. This must match `TWITCH_SCOPES` in `@goofs/twitch`
+ * (which `apps/runtime` reads); the two apps deploy separately and cannot import each other, so
+ * `twitch-probe` diffs the scopes actually granted against the runtime's copy to catch drift.
+ *
+ * **No write scopes beyond chat.** A goof observes the stream; it does not run it.
  */
-export const TWITCH_SCOPES = ["user:read:chat", "user:write:chat"];
+export const TWITCH_SCOPES = [
+  "user:read:chat",
+  "user:write:chat",
+  "moderator:read:followers",
+  "channel:read:subscriptions",
+  "bits:read",
+  "channel:read:redemptions",
+  "channel:read:predictions",
+  "channel:read:polls",
+  "channel:read:hype_train",
+];
 
 export const TWITCH_REDIRECT_PATH = "/api/auth/twitch/callback";
 

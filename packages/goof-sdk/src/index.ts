@@ -6,6 +6,7 @@
  * first build made, and what this rebuild exists to prevent.
  */
 export * from "./chat";
+export * from "./twitch";
 export * from "./viewer";
 export * from "./controls";
 export * from "./schema";

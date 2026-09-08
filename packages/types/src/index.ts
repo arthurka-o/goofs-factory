@@ -15,8 +15,11 @@ import type {
   ControlDescriptor,
   ControlValue,
   GoofCapability,
+  PlatformId,
   Viewer,
 } from "@goofs/goof-sdk";
+
+export type { PlatformId } from "@goofs/goof-sdk";
 
 export interface Streamer {
   id: string;
@@ -37,6 +40,8 @@ export interface GoofDefinition {
   origin: GoofOrigin;
   authorStreamerId: string | null;
   visibility: GoofVisibility;
+  /** The streaming platform(s) this goof targets — picked at step 0, fixed for the definition. */
+  platforms: PlatformId[];
   /**
    * The living copy of the approved scenarios — see `goof_definitions.scenarios`. Optional
    * because a snapshot does not always carry it and pre-step-13 definitions do not have one.
@@ -514,6 +519,13 @@ export interface TriageReport {
 export interface GoofSpec {
   /** The description this was built from — after any narrowing the streamer accepted. */
   description: string;
+  /**
+   * The platform(s) the goof targeted when this version was built. Frozen here beside the code,
+   * because the platform pick selects the surface the bundle was generated against. Omitted /
+   * empty on a bundle generated before step 0 existed — read as `["twitch"]`, which is what
+   * every such bundle actually targeted.
+   */
+  platforms?: PlatformId[];
   /** The sentences they approved. Empty for a bundle generated before or without them. */
   scenarios: Scenario[];
   /** True when this was built past a triage refusal, on the streamer's insistence. */
@@ -570,6 +582,8 @@ export interface GenerationJob {
   id: string;
   /** The streamer's own words, kept so a failed screen can offer them back for editing. */
   description: string;
+  /** The platform(s) picked at step 0, carried through both phases of the generation. */
+  platforms: PlatformId[];
   status: GenerationStatus;
   /** What it is doing now, so a minute inside one round is not a minute of silence. */
   phase?: GenerationPhase;
@@ -644,6 +658,11 @@ export interface CreateContext {
   provider: { name: string; model: string; real: boolean };
   /** A description known to produce a working goof, shown as the placeholder. */
   placeholder: string;
+  /**
+   * The platforms a goof can target — the step-0 pick. v1 is a 1-of-N with Twitch the only
+   * option; `default` is what a streamer who does not touch the control gets.
+   */
+  platforms: { options: { id: PlatformId; label: string }[]; default: PlatformId[] };
 }
 
 /**

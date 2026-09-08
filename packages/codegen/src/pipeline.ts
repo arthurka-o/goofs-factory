@@ -1,5 +1,5 @@
 import { LlmAnswerUnusableError, addUsage, type LlmProvider, type LlmUsage, type ReasoningEffort } from "@goofs/llm";
-import type { GoofBundleFiles } from "@goofs/goof-sdk";
+import type { GoofBundleFiles, PlatformId } from "@goofs/goof-sdk";
 import { BUNDLE_TEST } from "@goofs/goof-sdk";
 import type { Scenario } from "@goofs/types";
 import { generateBundle, repairBundle, type GeneratedBundle } from "./generate";
@@ -126,6 +126,12 @@ export interface PipelineOptions {
   example: WorkedExample;
   description: string;
   /**
+   * The platform(s) the streamer picked at step 0. Threaded into every prompt: it selects the
+   * platform surface (`goof.twitch` and the take steps for a Twitch goof), the `start`
+   * signature, and what triage/drafting count as buildable. Empty for the neutral core only.
+   */
+  platforms?: readonly PlatformId[];
+  /**
    * Overrides `BUNDLE_REASONING` for every round of this run. Exists so that the effort behind
    * the most expensive call in the system can be measured rather than assumed — see the table
    * on `BUNDLE_REASONING`.
@@ -228,6 +234,7 @@ export async function generateGoof(options: PipelineOptions): Promise<Generation
     provider: options.provider,
     example: options.example,
     description: options.description,
+    platforms: options.platforms,
     scenarios: options.scenarios,
     ...(options.testsReasoning === undefined ? {} : { reasoning: options.testsReasoning }),
     onRetry: options.onRetry,
@@ -238,6 +245,7 @@ export async function generateGoof(options: PipelineOptions): Promise<Generation
     maxAttempts,
     provider: options.provider,
     scenarios: options.scenarios,
+    platforms: options.platforms,
     tests,
     firstPhase: "writing",
     onRetry: options.onRetry,
@@ -250,6 +258,7 @@ export async function generateGoof(options: PipelineOptions): Promise<Generation
             provider: options.provider,
             example: options.example,
             description: options.description,
+            platforms: options.platforms,
             scenarios: options.scenarios,
             ...(options.reasoning === undefined ? {} : { reasoning: options.reasoning }),
             onRetry,
@@ -259,6 +268,7 @@ export async function generateGoof(options: PipelineOptions): Promise<Generation
             provider: options.provider,
             example: options.example,
             description: options.description,
+            platforms: options.platforms,
             scenarios: options.scenarios,
             ...(options.reasoning === undefined ? {} : { reasoning: options.reasoning }),
             onRetry,
@@ -284,6 +294,8 @@ export interface RevisePipelineOptions {
   example: WorkedExample;
   /** The living description on the definition. */
   description: string;
+  /** The platform(s) the definition targets — fixed at generation, carried on every version. */
+  platforms?: readonly PlatformId[];
   /** The streamer's feedback, verbatim. */
   feedback: string;
   /** The sentences the running version was built against. */
@@ -313,6 +325,7 @@ export async function reviseGoof(options: RevisePipelineOptions): Promise<Genera
     provider: options.provider,
     example: options.example,
     description: options.description,
+    platforms: options.platforms,
     scenarios: options.scenarios,
     previousScenarios: options.previousScenarios,
     previousTests,
@@ -325,6 +338,7 @@ export async function reviseGoof(options: RevisePipelineOptions): Promise<Genera
     maxAttempts,
     provider: options.provider,
     scenarios: options.scenarios,
+    platforms: options.platforms,
     tests,
     firstPhase: "revising",
     onRetry: options.onRetry,
@@ -337,6 +351,7 @@ export async function reviseGoof(options: RevisePipelineOptions): Promise<Genera
             provider: options.provider,
             example: options.example,
             description: options.description,
+            platforms: options.platforms,
             feedback: options.feedback,
             previousScenarios: options.previousScenarios,
             scenarios: options.scenarios,
@@ -349,6 +364,7 @@ export async function reviseGoof(options: RevisePipelineOptions): Promise<Genera
             provider: options.provider,
             example: options.example,
             description: options.description,
+            platforms: options.platforms,
             scenarios: options.scenarios,
             ...(options.reasoning === undefined ? {} : { reasoning: options.reasoning }),
             onRetry,
@@ -381,6 +397,7 @@ async function runRepairLoop(params: {
   maxAttempts: number;
   provider: LlmProvider;
   scenarios: Scenario[] | undefined;
+  platforms: readonly PlatformId[] | undefined;
   tests: WrittenTests;
   firstPhase: "writing" | "revising";
   produceRound: (args: {
@@ -457,7 +474,10 @@ async function runRepairLoop(params: {
     const previousProblems = problems;
 
     params.onPhase?.("checking", round);
-    problems = validateBundle(latest.files, { scenarios: params.scenarios }).problems;
+    problems = validateBundle(latest.files, {
+      scenarios: params.scenarios,
+      platforms: params.platforms,
+    }).problems;
 
     // Only once the static checks pass: a bundle that does not typecheck cannot be compiled,
     // and reporting "your tests did not run" alongside the type error that stopped them is

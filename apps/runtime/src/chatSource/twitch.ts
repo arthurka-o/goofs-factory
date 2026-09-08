@@ -1,4 +1,3 @@
-import { RefreshingAuthProvider } from "@twurple/auth";
 import { ApiClient, ChatMessageDroppedError } from "@twurple/api";
 import { EventSubWsListener } from "@twurple/eventsub-ws";
 import type {
@@ -7,9 +6,7 @@ import type {
   ChatSourceIdentity,
   Unsubscribe,
 } from "@goofs/goof-sdk";
-import { decryptToken, encryptToken, streamers, type Db } from "@goofs/db";
-import { eq } from "drizzle-orm";
-import { env } from "../env";
+import type { TwitchAuthSession } from "@goofs/twitch/real";
 
 /**
  * This provider's identity, stamped on every message it delivers.
@@ -21,19 +18,16 @@ import { env } from "../env";
 export const TWITCH_SOURCE: ChatSourceIdentity = { id: "twitch", label: "Twitch" };
 
 /**
- * The scopes this source needs, and the reason each one is asked for.
+ * The full Twitch OAuth roadmap requested at sign-in — chat plus the stream-event scopes
+ * `goof.twitch` needs — lives in `@goofs/twitch`, which both this source and the platform
+ * source read. `apps/web`'s connect route holds its own copy because the two apps deploy
+ * separately; `twitch-probe` diffs the granted scopes against this list, so drift is *detected*
+ * at the point it would otherwise cost a stream.
  *
- * `apps/web`'s connect route holds its own copy because the two apps deploy separately and
- * neither can import the other. Rather than pretend that stays in sync, `twitch-probe` reads
- * the scopes actually granted to the stored token and diffs them against this list — drift is
- * *detected* at the point it would otherwise cost a stream, instead of being assumed away.
+ * This source itself only *uses* `user:read:chat` + `user:write:chat`; the rest are granted at
+ * the same authorize step so a goof that reads raids or subs needs no re-auth later.
  */
-export const TWITCH_SCOPES = [
-  /** Receive `channel.chat.message` over EventSub. Without it no message ever arrives. */
-  "user:read:chat",
-  /** `sendMessage` — a goof talking back into the channel it is reading. */
-  "user:write:chat",
-] as const;
+export { TWITCH_SCOPES } from "@goofs/twitch/scopes";
 
 /**
  * Derived rather than imported: the class lives in `@twurple/eventsub-base`, which is a
@@ -66,10 +60,12 @@ export class TwitchChatSource implements ChatSource {
    */
   private confirmed = false;
 
-  constructor(
-    private db: Db,
-    private streamerId: string
-  ) {}
+  /**
+   * `authSession` is shared with the Twitch *platform* source — one `RefreshingAuthProvider`
+   * per streamer, so the two do not race each other persisting Twitch's rotated refresh token.
+   * See {@link TwitchAuthSession}.
+   */
+  constructor(private authSession: TwitchAuthSession) {}
 
   async connect(): Promise<void> {
     // Already connected and confirmed: the caller (an instance switching to live chat) just
@@ -84,67 +80,12 @@ export class TwitchChatSource implements ChatSource {
     // saying the same thing, which a poll or a vote counts rather than de-duplicates.
     this.disconnect();
 
-    const [row] = await this.db
-      .select()
-      .from(streamers)
-      .where(eq(streamers.id, this.streamerId))
-      .limit(1);
-
-    if (!row?.twitchAccessTokenEnc || !row.twitchRefreshTokenEnc || !row.twitchUserId) {
-      throw new Error(
-        `Streamer ${this.streamerId} has no stored Twitch tokens — sign in with Twitch first`
-      );
-    }
-
-    const refreshToken = decryptToken(row.twitchRefreshTokenEnc);
-    if (!refreshToken) {
-      throw new Error(
-        `Streamer ${this.streamerId} has no usable Twitch refresh token — sign in again`
-      );
-    }
-
-    const authProvider = new RefreshingAuthProvider({
-      clientId: env.twitchClientId,
-      clientSecret: env.twitchClientSecret,
-    });
-
-    // Registered before `addUserForToken`, which refreshes and emits synchronously below.
-    // Twitch rotates the refresh token on every use, so failing to persist what comes back
-    // makes the *stored* one invalid and the next connect unrecoverable without a re-auth.
-    authProvider.onRefresh(async (_userId, newTokenData) => {
-      if (!newTokenData.refreshToken) return;
-      await this.db
-        .update(streamers)
-        .set({
-          twitchAccessTokenEnc: encryptToken(newTokenData.accessToken),
-          twitchRefreshTokenEnc: encryptToken(newTokenData.refreshToken),
-        })
-        .where(eq(streamers.id, this.streamerId));
-    });
-
-    /**
-     * `expiresIn: 0` deliberately, not `null`.
-     *
-     * Twurple reads `null` as "this token never expires" (`accessTokenIsExpired` returns
-     * `false` when the expiry is unknown), so it would never refresh proactively — chat worked
-     * for the ~4 hours a Twitch user token lives and then went silent mid-stream with no error
-     * anywhere. `0` marks it already expired, so the refresh happens here at connect, the
-     * rotated pair is persisted by the hook above, and the in-memory token from then on carries
-     * a real expiry Twurple can keep ahead of. We do not store the expiry ourselves: one
-     * refresh per connect is cheaper than a schema column that can disagree with Twitch.
-     */
-    await authProvider.addUserForToken(
-      {
-        accessToken: decryptToken(row.twitchAccessTokenEnc),
-        refreshToken,
-        expiresIn: 0,
-        obtainmentTimestamp: 0,
-      },
-      ["chat"]
-    );
-
-    this.apiClient = new ApiClient({ authProvider });
-    this.broadcasterUserId = row.twitchUserId;
+    // The shared session refreshes the token once (`expiresIn: 0`), persists the rotated pair,
+    // and hands back a Helix client both Twitch sources use — see `TwitchAuthSession`. A
+    // missing/invalid token throws here, exactly as the inline handshake used to.
+    const session = await this.authSession.ensure();
+    this.apiClient = session.apiClient;
+    this.broadcasterUserId = session.broadcasterUserId;
 
     const listener = new EventSubWsListener({ apiClient: this.apiClient });
     this.listener = listener;
@@ -153,7 +94,7 @@ export class TwitchChatSource implements ChatSource {
     // channel that simply looks quiet. A dead subscription and an idle chat are the same
     // observation from the goof's side, so the transport has to say so itself.
     listener.onUserSocketConnect(() => {
-      console.log(`[twitch] socket connected for ${row.twitchLogin ?? row.twitchUserId}`);
+      console.log(`[twitch] socket connected for ${session.twitchLogin ?? session.broadcasterUserId}`);
     });
     listener.onUserSocketDisconnect((_userId, error) => {
       // Twurple reconnects on its own; this is here so the gap is visible in the log. Drop the
@@ -177,8 +118,8 @@ export class TwitchChatSource implements ChatSource {
     listener.start();
 
     const subscription = listener.onChannelChatMessage(
-      row.twitchUserId,
-      row.twitchUserId,
+      session.broadcasterUserId,
+      session.broadcasterUserId,
       (event) => {
         const msg: ChatMessage = {
           id: event.messageId,
@@ -242,7 +183,7 @@ export class TwitchChatSource implements ChatSource {
           reject(
             new Error(
               `Twitch refused the chat subscription: ${error.message}. The usual cause is a ` +
-                `token missing ${TWITCH_SCOPES.join(" / ")} — reconnect Twitch to re-grant.`
+                `token missing user:read:chat / user:write:chat — reconnect Twitch to re-grant.`
             )
           )
         );

@@ -39,7 +39,12 @@ describe("the library", () => {
   test("lists the seeded contract goofs", () => {
     const goofs = listLibrary(platform.db);
     const names = goofs.map((g) => g.name).sort();
-    assert.deepEqual(names, ["Bingo Board", "Soundboard", "Viewer Spotlight"]);
+    assert.deepEqual(names, [
+      "Bingo Board",
+      "Capacity Curtain",
+      "Soundboard",
+      "Viewer Spotlight",
+    ]);
     assert.ok(goofs.every((g) => g.latestVersion >= 1));
   });
 

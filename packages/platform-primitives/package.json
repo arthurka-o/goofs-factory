@@ -13,6 +13,7 @@
     "@goofs/goof-sdk": "workspace:*",
     "@goofs/llm": "workspace:*",
     "@goofs/tts": "workspace:*",
+    "@goofs/twitch": "workspace:*",
     "@goofs/types": "workspace:*",
     "zod": "^4.4.3"
   },

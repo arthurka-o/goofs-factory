@@ -5,9 +5,10 @@ import {
   goofInstances,
   type Db,
 } from "@goofs/db";
-import { BUNDLE_STATE, SDK_VERSION, type ChatSource } from "@goofs/goof-sdk";
+import { BUNDLE_STATE, SDK_VERSION, type ChatSource, type TwitchSource } from "@goofs/goof-sdk";
 import type { LlmProvider } from "@goofs/llm";
 import type { SynthesisResult, TtsRegistry } from "@goofs/tts";
+import { TwitchSourceRouter, type SimulatedTwitchSource } from "@goofs/twitch";
 import type { ChatMode, InstanceSnapshot, PanelMode, RuntimeEvent } from "@goofs/types";
 import { ChatSourceRouter } from "../chatSource/router";
 import { FilteredChatSource, resolveChatFilter } from "../chatSource/filter";
@@ -33,6 +34,16 @@ export interface GoofManagerDeps {
   twitch: ChatSource;
   /** Connect the shared platform source. Called when an instance switches to `live` chat. */
   connectTwitch: () => Promise<void>;
+
+  /**
+   * The Twitch *platform* sources (viewer count + events), the parallel of `simulated`/`twitch`
+   * one namespace over. Each instance's `TwitchSourceRouter` is wired to one of them by the
+   * same persisted `chatMode`; a take drives `simulatedTwitch` directly.
+   */
+  simulatedTwitch: SimulatedTwitchSource;
+  twitchPlatform: TwitchSource;
+  /** Connect the shared Twitch platform source. Called when an instance switches to `live`. */
+  connectTwitchPlatform: () => Promise<void>;
   broadcast: (event: RuntimeEvent) => void;
   cacheRoot: string;
   /** Resolved once at boot from config. Nothing above this line names a vendor. */
@@ -59,6 +70,8 @@ export class GoofManager {
   private runtimes = new Map<string, GoofInstanceRuntime>();
   /** One chat router per loaded instance, wired to the source its `chatMode` names. */
   private routers = new Map<string, ChatSourceRouter>();
+  /** The same, one namespace over: one Twitch platform router per loaded instance. */
+  private twitchRouters = new Map<string, TwitchSourceRouter>();
   /** One compiled module per bundle hash, shared by every instance running that code. */
   private compiled = new Map<string, CompiledBundle>();
   /** One take at a time, process-wide — see the class comment on `TakePlayer`. */
@@ -67,6 +80,7 @@ export class GoofManager {
   constructor(private readonly deps: GoofManagerDeps) {
     this.takePlayer = new TakePlayer(
       deps.simulated,
+      deps.simulatedTwitch,
       deps.takeBeatMs === undefined
         ? {}
         : { stepBeatMs: deps.takeBeatMs, spokenBeatMs: deps.takeBeatMs }
@@ -130,6 +144,11 @@ export class GoofManager {
     const router = new ChatSourceRouter(this.sourceFor(chatMode), chatMode);
     this.routers.set(instanceId, router);
 
+    // The Twitch platform router, on the same axis. A goof that did not pick Twitch simply
+    // never touches `goof.twitch`, so wiring one for every instance costs nothing.
+    const twitchRouter = new TwitchSourceRouter(this.twitchSourceFor(chatMode));
+    this.twitchRouters.set(instanceId, twitchRouter);
+
     const runtime = new GoofInstanceRuntime({
       db: this.deps.db,
       instance,
@@ -140,6 +159,7 @@ export class GoofManager {
       // than something each goof — or each future chat provider — has to remember. It passes
       // everything through today; see `chatSource/filter.ts`.
       chat: new FilteredChatSource(router, resolveChatFilter(instanceId)),
+      twitch: twitchRouter,
       broadcast: this.deps.broadcast,
       ttsRegistry: this.deps.ttsRegistry,
       llm: this.deps.llm,
@@ -157,6 +177,10 @@ export class GoofManager {
     return chatMode === "live" ? this.deps.twitch : this.deps.simulated;
   }
 
+  private twitchSourceFor(chatMode: ChatMode): TwitchSource {
+    return chatMode === "live" ? this.deps.twitchPlatform : this.deps.simulatedTwitch;
+  }
+
   /**
    * Re-wire one instance's router to the source `chatMode` names, mid-run and without a
    * restart, then persist it. Switching to `live` connects the shared platform source — and
@@ -164,7 +188,17 @@ export class GoofManager {
    */
   private async applyChatMode(instanceId: string, chatMode: ChatMode): Promise<void> {
     this.routers.get(instanceId)?.setActive(this.sourceFor(chatMode), chatMode);
-    if (chatMode === "live") await this.deps.connectTwitch();
+    this.twitchRouters.get(instanceId)?.setActive(this.twitchSourceFor(chatMode));
+    if (chatMode === "live") {
+      await this.deps.connectTwitch();
+      // Best-effort: a goof reading chat must not be blocked by the stream-events connection.
+      // A `twitch:*` goof with this down just reads no events / a null count until it returns.
+      try {
+        await this.deps.connectTwitchPlatform();
+      } catch (err) {
+        console.error(`[runtime] could not connect Twitch platform source:`, err);
+      }
+    }
   }
 
   /** The chat-source sub-switch, valid while an instance's panel is in `test`. */
@@ -207,6 +241,11 @@ export class GoofManager {
         await this.deps.connectTwitch();
       } catch (err) {
         console.error(`[runtime] could not reconnect live chat on boot:`, err);
+      }
+      try {
+        await this.deps.connectTwitchPlatform();
+      } catch (err) {
+        console.error(`[runtime] could not reconnect Twitch platform source on boot:`, err);
       }
     }
 
@@ -327,6 +366,8 @@ export class GoofManager {
     }
     this.routers.get(instanceId)?.dispose();
     this.routers.delete(instanceId);
+    this.twitchRouters.get(instanceId)?.dispose();
+    this.twitchRouters.delete(instanceId);
   }
 
   /**
@@ -388,6 +429,8 @@ export class GoofManager {
     // The rebuilt instance gets a fresh router from `load()`; drop the old one's subscription.
     this.routers.get(instanceId)?.dispose();
     this.routers.delete(instanceId);
+    this.twitchRouters.get(instanceId)?.dispose();
+    this.twitchRouters.delete(instanceId);
 
     this.deps.db
       .update(goofInstances)
@@ -496,6 +539,7 @@ export class GoofManager {
         origin: definition!.origin,
         authorStreamerId: definition!.authorStreamerId,
         visibility: definition!.visibility,
+        platforms: definition!.platforms,
       },
       state: runtime.snapshot(),
       running: runtime.isRunning(),
@@ -542,6 +586,8 @@ export class GoofManager {
     }
     for (const router of this.routers.values()) router.dispose();
     this.routers.clear();
+    for (const router of this.twitchRouters.values()) router.dispose();
+    this.twitchRouters.clear();
     this.runtimes.clear();
     this.compiled.clear();
   }

@@ -194,27 +194,35 @@ describe("triage", () => {
 
 describe("what triage is told the platform can do", () => {
   test("the capability list is the one with something behind it", () => {
-    const capabilities = implementedCapabilities();
+    const neutral = implementedCapabilities();
 
-    assert.ok(capabilities.includes("chat:read"));
-    assert.ok(capabilities.includes("tts"));
-    // `stats` is in `ALL_CAPABILITIES` and has no namespace on `GoofContext`. Triage asking
-    // about the union rather than the implementation is how a viewer-count goof gets built
-    // and then cannot count viewers.
-    assert.ok(
-      !capabilities.includes("stats"),
-      "a reserved capability is not one the platform can offer"
-    );
+    assert.ok(neutral.includes("chat:read"));
+    assert.ok(neutral.includes("tts"));
+    // A goof that picked no platform is never told about `twitch:*`.
+    assert.ok(!neutral.some((c) => c.startsWith("twitch:")));
+
+    const twitch = implementedCapabilities(["twitch"]);
+    assert.ok(twitch.includes("twitch:viewers"), "a Twitch goof can reach the viewer count");
+    assert.ok(twitch.includes("twitch:events"));
+    // Reserved `twitch:*` tokens are in the union but have no namespace, so triage is never
+    // told they are available — that is how a viewer-count goof gets built and then cannot
+    // do the thing a reserved token names.
+    assert.ok(!twitch.includes("twitch:polls"));
+    assert.ok(!twitch.includes("twitch:channel-points"));
   });
 
   test("the prompt states the reach it was derived from, and the description as data", async () => {
     const { provider, prompts } = scripted(answer());
-    await triageDescription({ provider, description: "Read chat out loud." });
+    await triageDescription({
+      provider,
+      description: "Read chat out loud.",
+      platforms: ["twitch"],
+    });
 
-    for (const capability of implementedCapabilities()) {
+    for (const capability of implementedCapabilities(["twitch"])) {
       assert.match(prompts[0], new RegExp(`- ${capability.replace(":", ":")}`));
     }
-    assert.doesNotMatch(prompts[0], /- stats$/m);
+    assert.doesNotMatch(prompts[0], /- twitch:polls$/m);
     // The streamer's words are untrusted text inside a prompt that decides whether to spend.
     assert.match(prompts[0], /<description>\nRead chat out loud\.\n<\/description>/);
   });

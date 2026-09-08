@@ -7,5 +7,5 @@
     "jsx": "react-jsx",
     "lib": ["ES2022", "DOM"]
   },
-  "include": ["spotlight", "bingo", "soundboard"]
+  "include": ["spotlight", "bingo", "soundboard", "curtain"]
 }

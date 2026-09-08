@@ -154,6 +154,7 @@ goof are not built.
 - [Vision](docs/Vision.md) — problem, solution, audience
 - [Architecture](docs/Architecture.md) — components, the platform/goof boundary, security model
 - [MVP](docs/MVP.md) — scope of the first shippable thing
+- [Beta](docs/Beta.md) — the path to a closed beta with real streamers (M8)
 - [Implementation Plan](docs/Implementation%20Plan.md) — the contract, stack, storage, build sequence
 - [Goof Catalog](docs/Goof%20Catalog.md) — concrete goofs shaping what primitives we need
 - [Contract Dry-Run](docs/Contract%20Dry-Run.md) — what three catalog goofs found missing in the contract

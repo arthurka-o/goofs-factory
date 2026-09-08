@@ -7,6 +7,7 @@ import type {
   InstanceSnapshot,
   LibraryGoofSummary,
   PlatformAction,
+  PlatformId,
   SubmittedScenario,
   VersionSummary,
 } from "@goofs/types";
@@ -80,8 +81,10 @@ export async function dispatchPlatformAction(
  * a round trip of its own.
  */
 export async function fetchCreateContext(): Promise<CreateContext> {
-  const { provider, placeholder } = await call<CreateContext & { ok: true }>("/goofs/new");
-  return { provider, placeholder };
+  const { provider, placeholder, platforms } = await call<CreateContext & { ok: true }>(
+    "/goofs/new"
+  );
+  return { provider, placeholder, platforms };
 }
 
 /**
@@ -92,11 +95,12 @@ export async function startGeneration(
   streamerId: string,
   description: string,
   override = false,
-  scenarios: SubmittedScenario[] = []
+  scenarios: SubmittedScenario[] = [],
+  platforms?: PlatformId[]
 ): Promise<GenerationJob> {
   const { job } = await call<{ job: GenerationJob }>("/goofs", {
     method: "POST",
-    body: JSON.stringify({ streamerId, description, override, scenarios }),
+    body: JSON.stringify({ streamerId, description, override, scenarios, platforms }),
   });
   return job;
 }
