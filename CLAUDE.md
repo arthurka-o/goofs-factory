@@ -98,9 +98,17 @@ Probes, which exist because a degraded provider is hard to distinguish from a wo
 - `pnpm --filter @goofs/runtime llm-probe` — one prompt and one schema through the *configured*
   vendor. Exits non-zero if it fell back to the fixture.
 - `pnpm --filter @goofs/runtime tts-probe -- <out-dir> [text]`
-- `pnpm --filter @goofs/runtime twitch-probe -- [seconds] [--send]` — read-only unless `--send`,
-  which posts into a real channel. Twitch degrades to *silence*, which looks exactly like an idle
-  channel, so confirming the subscription was accepted is the probe's actual job.
+- `pnpm --filter @goofs/runtime twitch-probe -- [seconds] [--send]` — chat. Read-only unless
+  `--send`, which posts into a real channel. Twitch degrades to *silence*, which looks exactly
+  like an idle channel, so confirming the subscription was accepted is the probe's actual job.
+- `pnpm --filter @goofs/runtime platform-probe -- [seconds] [--trigger]` — the `goof.twitch`
+  side: token scopes, one real Helix `/streams` read, then subscribes to every EventSub type
+  `TwitchPlatformSource.subscribeAll()` does and reports the create-success `status` per type
+  (**not** `subscription.verified` — that is a webhook-only flag, always `false` over the WS
+  transport). Cannot *simulate* a raid/sub against production — the Twitch CLI's `event trigger`
+  only reaches its own mock server — so `--trigger` just lists the real operator actions.
+  Verified green 2026-09-08: all 8 subscriptions `enabled`. Same silence-vs-broken job as
+  `twitch-probe`, one axis over.
 - `pnpm --filter @goofs/runtime generate-goof "<description>"` — the M6 pipeline end to end.
   `--print-prompt` dumps the real prompt for free.
 - `pnpm --filter @goofs/runtime generate-web "<description>"` — the same end to end, but the
