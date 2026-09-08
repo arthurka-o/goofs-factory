@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import type { GoofBundleFiles } from "@goofs/goof-sdk";
 import { formatValidationProblems, validateBundle } from "../src/validate";
-import { readBundle } from "./bundles";
+import { readBundle, SHIPPED_BUNDLES } from "./bundles";
 
 /**
  * Every rejection is asserted by *mutating* one of the two real bundles, so each check is
@@ -12,22 +12,33 @@ import { readBundle } from "./bundles";
 
 const spotlight = readBundle("spotlight");
 const bingo = readBundle("bingo");
+const curtain = readBundle("curtain");
 
 const messagesFor = (files: GoofBundleFiles) =>
   formatValidationProblems(validateBundle(files).problems).join(" | ");
 
 describe("the bundles that exist today", () => {
-  test("spotlight validates", () => {
-    assert.deepEqual(validateBundle(spotlight).problems, []);
-  });
-
-  test("bingo validates", () => {
-    assert.deepEqual(validateBundle(bingo).problems, []);
-  });
+  // `validateBundle` is the gate every generation round is put through. A bundle that ships in
+  // the repo but fails it is a repair loop that can never converge — the shape the synthesized
+  // `__platform-contract.ts` drifting from the goof's picked platform produced, unseen, because
+  // no fixture here was a Twitch goof. Every shipped bundle, at the platform it picked.
+  for (const { slug, platforms } of SHIPPED_BUNDLES) {
+    test(`${slug} validates${platforms.length ? ` (${platforms.join(", ")})` : ""}`, () => {
+      assert.deepEqual(validateBundle(readBundle(slug), { platforms }).problems, []);
+    });
+  }
 
   test("a goof with no overlay is not a broken goof", () => {
     const { "view.tsx": _view, ...headless } = spotlight;
     assert.deepEqual(validateBundle(headless).problems, []);
+  });
+
+  test("the plain `GoofContext<State>` signature is also fine for a Twitch goof", () => {
+    assert.deepEqual(validateBundle(bingo, { platforms: ["twitch"] }).problems, []);
+  });
+
+  test("a `GoofContext<State, \"twitch\">` bundle is rejected when no platform was picked", () => {
+    assert.match(messagesFor(curtain), /not assignable to type 'GoofStart<State>'/);
   });
 });
 

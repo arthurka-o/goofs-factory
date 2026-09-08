@@ -423,6 +423,48 @@ describe("the repair loop", () => {
 });
 
 /**
+ * A goof that picked Twitch, through the loop the way a neutral goof goes through it.
+ *
+ * The synthesized `__platform-contract.ts` loads `start` and the tests at the arity the goof
+ * picked — and when that arity was not threaded here, a bundle written against
+ * `GoofContext<State, "twitch">` failed validation every round on the contract file alone, with
+ * no round able to fix it. A scripted run that answers with the real `curtain` bundle is that
+ * regression as a free, deterministic test: it converges in one round, or the contract drifted
+ * again.
+ */
+describe("a Twitch goof converges like any other", () => {
+  const curtain = readBundle("curtain");
+
+  test("the typed `GoofContext<State, \"twitch\">` bundle validates first time", async () => {
+    const scripted = scriptedProvider([answerFor(curtain)], curtain[BUNDLE_TEST].trim());
+    const result = await generateGoof({
+      provider: scripted.provider,
+      example,
+      description: "An animated curtain drops over the stream when it fills up.",
+      platforms: ["twitch"],
+      maxAttempts: 4,
+    });
+
+    assert.equal(result.ok, true);
+    assert.deepEqual(result.problems, []);
+    assert.equal(result.attempts.length, 1, "no repair round — the contract accepted it as-is");
+  });
+
+  test("the contract shown to the model matches what validation enforces", async () => {
+    const scripted = scriptedProvider([answerFor(curtain)], curtain[BUNDLE_TEST].trim());
+    await generateGoof({
+      provider: scripted.provider,
+      example,
+      description: "An animated curtain drops over the stream when it fills up.",
+      platforms: ["twitch"],
+      maxAttempts: 4,
+    });
+
+    assert.match(scripted.systems[0], /GoofStart<typeof initialState, "twitch">/);
+  });
+});
+
+/**
  * The dynamic half of the gate.
  *
  * `runTests` is injected rather than imported — running a bundle means compiling it, and this
