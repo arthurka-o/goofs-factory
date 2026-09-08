@@ -72,7 +72,7 @@ export function validateBundle(
 
   const problems: ValidationProblem[] = [
     ...lintBundle(files),
-    ...typecheckBundle(files).map(toValidationProblem),
+    ...typecheckBundle(files, options.platforms ?? []).map(toValidationProblem),
     ...checkScenarios(files, options.scenarios ?? []),
     ...checkCapabilities(files, options.platforms ?? []),
   ];

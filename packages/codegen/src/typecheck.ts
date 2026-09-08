@@ -2,7 +2,12 @@ import { createRequire } from "node:module";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
-import { BUNDLE_TEST, BUNDLE_VIEW, type GoofBundleFiles } from "@goofs/goof-sdk";
+import {
+  BUNDLE_TEST,
+  BUNDLE_VIEW,
+  type GoofBundleFiles,
+  type PlatformId,
+} from "@goofs/goof-sdk";
 
 /**
  * `tsc --noEmit` over a generated bundle, without the bundle ever touching a disk.
@@ -49,12 +54,28 @@ const VIRTUAL_DIR = join(dirname(fileURLToPath(import.meta.url)), "__bundle__");
  * Cross-file coherence, in other words, is not a separate pass here. It is what happens when
  * the four files are checked as the one module the platform actually assembles.
  */
-function contractSource(hasView: boolean, hasTests: boolean): string {
+function contractSource(
+  hasView: boolean,
+  hasTests: boolean,
+  platforms: readonly PlatformId[] = []
+): string {
+  // A Twitch goof may write `start` and its tests against `GoofContext<State, "twitch">` to
+  // reach `goof.twitch` — or against the plain `GoofContext<State>` if it never needs the
+  // namespace. Both are valid, so for a Twitch goof the contract accepts either arity; without
+  // this a goof that took the typed signature failed every repair round here. A goof that
+  // picked no platform gets the neutral shape only — a stray `"twitch"` generic is a mistake.
+  const startType = platforms.includes("twitch")
+    ? `GoofStart<typeof initialState> | GoofStart<typeof initialState, "twitch">`
+    : `GoofStart<typeof initialState>`;
+  const testsType = platforms.includes("twitch")
+    ? `GoofTestCase<typeof initialState>[] | GoofTestCase<typeof initialState, "twitch">[]`
+    : `GoofTestCase<typeof initialState>[]`;
+
   const tests = `
 import cases from "./logic.test";
 
 /* Tests drive this goof's own state, or they are testing something else. */
-const _tests: GoofTestCase<typeof initialState>[] = cases;
+const _tests: ${testsType} = cases;
 void _tests;
 `;
 
@@ -81,7 +102,7 @@ import { controls } from "./controls";
 import { capabilities } from "./capabilities";
 
 /* What the platform loads out of a compiled bundle, and the shapes it loads them as. */
-const _start: GoofStart<typeof initialState> = start;
+const _start: ${startType} = start;
 const _controls: ControlDescriptor[] = controls;
 const _capabilities: GoofCapabilityManifest = capabilities;
 void _start;
@@ -100,8 +121,12 @@ export const CONTRACT_FILE = "__platform-contract.ts";
  * before the model has decided whether to write either, and the optional halves are exactly
  * the ones it needs to see the shape of.
  */
-export function contractModuleSource(hasView = true, hasTests = true): string {
-  return contractSource(hasView, hasTests);
+export function contractModuleSource(
+  hasView = true,
+  hasTests = true,
+  platforms: readonly PlatformId[] = []
+): string {
+  return contractSource(hasView, hasTests, platforms);
 }
 
 export interface TypeProblem {
@@ -135,14 +160,17 @@ const OPTIONS: ts.CompilerOptions = {
  * Returns problems rather than throwing: this feeds a repair loop, and every problem it can
  * report in one pass is a round the model does not have to spend rediscovering the next one.
  */
-export function typecheckBundle(files: GoofBundleFiles): TypeProblem[] {
+export function typecheckBundle(
+  files: GoofBundleFiles,
+  platforms: readonly PlatformId[] = []
+): TypeProblem[] {
   const hasView = typeof files[BUNDLE_VIEW] === "string";
   const hasTests = typeof files[BUNDLE_TEST] === "string";
   const virtual = new Map<string, string>();
   for (const [path, contents] of Object.entries(files)) {
     virtual.set(join(VIRTUAL_DIR, path), contents);
   }
-  virtual.set(join(VIRTUAL_DIR, CONTRACT_FILE), contractSource(hasView, hasTests));
+  virtual.set(join(VIRTUAL_DIR, CONTRACT_FILE), contractSource(hasView, hasTests, platforms));
 
   const host = ts.createCompilerHost(OPTIONS, true);
   const readRealFile = host.readFile.bind(host);

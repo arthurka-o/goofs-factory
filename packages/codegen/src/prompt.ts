@@ -126,7 +126,7 @@ with \`test.random\` whenever the outcome depends on chance — an assertion tha
 usually true is worse than none, because it can pass on a rerun of code that is still broken.
 `.trim();
 
-const FILE_CONTRACT = `
+const fileContract = (platforms: readonly PlatformId[]) => `
 ## What you produce
 
 A bundle of files. Exact names, exact exports:
@@ -152,7 +152,7 @@ it, but every error it reports is yours to fix:
 
 \`\`\`ts
 // ${CONTRACT_FILE}
-${contractModuleSource().trim()}
+${contractModuleSource(true, true, platforms).trim()}
 \`\`\`
 `.trim();
 
@@ -209,7 +209,7 @@ A goof is not an app. It runs beside a stream the streamer is already busy runni
 operated from a control panel with a few controls on it, it shows what it needs to on a
 transparent overlay, and it keeps whatever it knows across a restart without being asked.
 
-${FILE_CONTRACT}
+${fileContract(platforms)}
 
 ${AUTHORING_RULES}
 
