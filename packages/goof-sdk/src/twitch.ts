@@ -113,19 +113,24 @@ export type StreamPhase = "online" | "offline" | "unknown";
 /* --------------------------------------------------------------------------------------- */
 
 /**
- * The debounced viewer count, and a gate helper that owns the hysteresis so generated code is
- * not reimplementing debounce badly.
+ * The polled viewer count, and a gate helper that owns the threshold hysteresis so generated
+ * code is not reimplementing the flap-guard badly.
  *
  * Twitch has no "viewer count changed" event — the number comes from polling Helix `GET
  * /streams` every ~45s — so the value here lags real time by up to that, and is `null` before
- * the first poll (and whenever the stream is offline). A goof that wants "when the count crosses
- * N" should use {@link gate} rather than comparing {@link current} itself: the raw number is
- * noisy near a threshold and a naive compare fires a dozen times as it wobbles across.
+ * the first poll (and whenever the stream is offline). It is **not** smoothed: what a poll
+ * returns is what you get, deduplicated only against an unchanged value. A goof that wants "when
+ * the count crosses N" should therefore use {@link gate} rather than comparing {@link current}
+ * itself — the count wobbles a few viewers poll to poll, and a naive compare flips state on
+ * every wobble across the line.
  */
 export interface TwitchViewers {
   /** The most recent polled count, or `null` before the first poll / while offline. */
   current(): number | null;
-  /** Fires when the debounced count settles on a new value. Not once per poll. */
+  /**
+   * Fires on each ~45s poll whose count differs from the last — an unchanged count is not
+   * re-emitted, but the value is otherwise raw, not debounced or averaged.
+   */
   onChange(handler: (count: number) => void): Unsubscribe;
   /**
    * Calls `handler(open)` only when the count *crosses* a threshold, with hysteresis so a
@@ -137,8 +142,8 @@ export interface TwitchViewers {
    * curtain goof ("only N people can watch this stream") is the shape this exists for.
    *
    * `hysteresis` is how far the count must move back before the gate flips again, in viewers;
-   * it defaults to a small fraction of the threshold. `handler` is called once on subscribe
-   * with the current state so a fresh instance renders correctly.
+   * it defaults to 2% of the threshold (at least 1). `handler` is called once on subscribe with
+   * the current state so a fresh instance renders correctly.
    */
   gate(
     opts: { control: string; direction: "above" | "below"; hysteresis?: number },
@@ -201,7 +206,7 @@ export interface TwitchTestSteps {
   /**
    * Sets the viewer count the goof reads through `goof.twitch.viewers`, and settles.
    *
-   * The count is normally polled and debounced; here it moves the instant you set it, so a
+   * The count is normally polled every ~45s; here it moves the instant you set it, so a
    * case can drive it across a threshold deterministically. Pass a number to set it, or `null`
    * to model the stream going offline / the count being unavailable.
    */
