@@ -290,12 +290,6 @@ export function createGoofContext<TState>(
     source: deps.twitch,
     useCapability,
     onLog: deps.onLog,
-    readControl: (id) => controls.value(id),
-    onControlChange: (id, handler) => {
-      const unsubscribe = controls.on(id, handler);
-      subscriptions.push(unsubscribe);
-      return unsubscribe;
-    },
   });
 
   /**

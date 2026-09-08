@@ -1,5 +1,4 @@
 import type {
-  ControlValue,
   GoofCapability,
   LogLevel,
   TwitchContext,
@@ -9,28 +8,19 @@ import type {
 } from "@goofs/goof-sdk";
 
 /**
- * Builds the `goof.twitch` object from an injected {@link TwitchSource}.
+ * Builds the `goof.twitch` object from an injected {@link TwitchSource}. Pure fan-out: the
+ * viewer count and the event streams, normalized, with nothing decided on the goof's behalf.
  *
  * **No source injected → every method is a logged no-op.** That is the "before the streamer
  * finished connecting Twitch" case (`docs/Platforms.md` open question 2): consistent with
  * `goof.audio.play` on an unassigned control, the goof degrades to doing nothing visible and
  * the streamer sees why in the panel log, once, rather than a crash. The warning is deduped
  * the same way `useCapability` and `warnOnceAboutClip` are.
- *
- * The `gate` helper is the reason this is not just fan-out: viewer count is noisy near a
- * threshold and polled slowly, so a goof comparing the raw number itself would flap. The gate
- * owns the hysteresis and reads the threshold from a goof-declared control, so generated code
- * for the curtain goof is `goof.twitch.viewers.gate({ control: "threshold", direction }, open
- * => goof.state.publish({ open }))` and nothing more.
  */
 export interface TwitchDirectorDeps {
   source?: TwitchSource;
   useCapability: (name: GoofCapability) => void;
   onLog: (level: LogLevel, message: string) => void;
-  /** Reads a valued control's current value — the gate's threshold lives on one. */
-  readControl: (id: string) => ControlValue | undefined;
-  /** Notifies when a control's value changes, so a gate re-evaluates when the streamer edits it. */
-  onControlChange: (id: string, handler: (value: ControlValue) => void) => Unsubscribe;
 }
 
 export interface TwitchDirectorHandle {
@@ -112,62 +102,6 @@ export function createTwitchDirector(deps: TwitchDirectorDeps): TwitchDirectorHa
         const unsubscribe = deps.source.onViewerCount((count) => {
           if (count !== null) handler(count);
         });
-        subscriptions.push(unsubscribe);
-        return unsubscribe;
-      },
-
-      gate(opts, handler) {
-        deps.useCapability("twitch:viewers");
-
-        const readThreshold = (): number | null => {
-          const raw = deps.readControl(opts.control);
-          const value = typeof raw === "string" ? Number(raw) : raw;
-          return typeof value === "number" && Number.isFinite(value) ? value : null;
-        };
-
-        let open = false;
-        const evaluate = (count: number | null): void => {
-          const threshold = readThreshold();
-          if (threshold === null) return;
-          const hysteresis =
-            opts.hysteresis ?? Math.max(1, Math.round(Math.abs(threshold) * 0.02));
-          // `null` (offline / not yet polled) reads as zero viewers.
-          const n = count ?? 0;
-          // Cross the threshold to flip on; retreat past threshold ∓ hysteresis to flip back.
-          const next =
-            opts.direction === "above"
-              ? open
-                ? n >= threshold - hysteresis
-                : n >= threshold
-              : open
-                ? n <= threshold + hysteresis
-                : n <= threshold;
-          if (next !== open) {
-            open = next;
-            handler(open);
-          }
-        };
-
-        // Initial state, then react to the count moving and to the streamer editing the
-        // threshold. Everything this gate creates is torn down by its own returned unsubscribe,
-        // so re-arming a gate (a curtain goof flipping direction) does not leak source handlers.
-        const own: Unsubscribe[] = [];
-        if (deps.source) {
-          evaluate(deps.source.viewerCount());
-          own.push(deps.source.onViewerCount((count) => evaluate(count)));
-        } else {
-          warnNoSource();
-          handler(false);
-        }
-        own.push(
-          deps.onControlChange(opts.control, () =>
-            evaluate(deps.source?.viewerCount() ?? null)
-          )
-        );
-
-        const unsubscribe = () => {
-          for (const off of own.splice(0)) off();
-        };
         subscriptions.push(unsubscribe);
         return unsubscribe;
       },

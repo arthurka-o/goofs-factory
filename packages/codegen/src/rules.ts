@@ -157,16 +157,21 @@ const VIEW_RULES: Linter.RulesRecord = {
  * enclosing function is `start` itself, or a plain helper `function`, or that is at module
  * scope, is a load-time write.
  *
- * Known gap: a handler hoisted to a name and passed by reference —
- * `const reset = () => goof.state.publish(...); goof.controls.on("reset", reset)` — is a
- * false positive, because the arrow's parent is a declarator rather than a call. The worked
- * example and the authoring prompt both inline their handlers, so this is a shape the
- * generator does not produce; it is a shape, not an impossibility. Tracing it would need a
- * call graph, which is more machinery than one observed failure justifies.
+ * A handler hoisted to a name and passed by reference —
+ * `const evaluate = () => goof.state.publish(...); goof.twitch.viewers.onChange(evaluate)` —
+ * counts as reactive too: the check collects every identifier handed as a call argument and a
+ * named handler among them is treated the same as an inline one. This is not a full call
+ * graph — a name that is both passed somewhere and also invoked at load time would slip
+ * through — but it covers the shape a shared reaction (one handler, three triggers) actually
+ * takes, which the curtain contract goof needs.
  */
 const NO_RESET_ON_START: Rule.RuleModule = {
   create(context) {
     const functions: Rule.Node[] = [];
+    /** Identifiers handed as an argument to some call — `onChange(evaluate)`, `on(id, evaluate)`. */
+    const passedByName = new Set<string>();
+    /** Publish sites that were not inline-reactive, checked against `passedByName` at the end. */
+    const deferred: { node: Rule.Node; handlerName: string | null }[] = [];
 
     const enter = (node: Rule.Node) => {
       functions.push(node);
@@ -184,6 +189,10 @@ const NO_RESET_ON_START: Rule.RuleModule = {
       "ArrowFunctionExpression:exit": exit,
 
       CallExpression(node) {
+        for (const arg of node.arguments) {
+          if (arg.type === "Identifier") passedByName.add(arg.name);
+        }
+
         const callee = node.callee;
         const isStatePublish =
           callee.type === "MemberExpression" &&
@@ -194,24 +203,39 @@ const NO_RESET_ON_START: Rule.RuleModule = {
           callee.object.property.name === "state";
         if (!isStatePublish) return;
 
-        // The publish is reactive only if the function it sits in was itself handed to a call
-        // — `controls.on(id, () => …)`, `chat.onMessage(async () => …)`, `setTimeout(…)`.
+        // The publish is reactive if the function it sits in was itself handed to a call —
+        // `controls.on(id, () => …)`, `chat.onMessage(async () => …)`, `setTimeout(…)`.
         const enclosing = functions[functions.length - 1];
-        const reactive =
+        if (
           enclosing !== undefined &&
           (enclosing.type === "ArrowFunctionExpression" ||
             enclosing.type === "FunctionExpression") &&
           enclosing.parent.type === "CallExpression" &&
-          enclosing.parent.arguments.includes(enclosing);
-        if (reactive) return;
+          enclosing.parent.arguments.includes(enclosing)
+        ) {
+          return;
+        }
 
-        context.report({
-          node,
-          message:
-            "goof.state.publish() here runs on every restart and resets the goof. A goof keeps" +
-            " what it knows across a restart; clearing is a control the streamer presses. Publish" +
-            " only from a handler — a control press, a chat message, an event.",
-        });
+        // …or the function is named and that name is passed to a call somewhere in the file.
+        const parent = enclosing?.parent;
+        const handlerName =
+          parent?.type === "VariableDeclarator" && parent.id.type === "Identifier"
+            ? parent.id.name
+            : null;
+        deferred.push({ node, handlerName });
+      },
+
+      "Program:exit"() {
+        for (const { node, handlerName } of deferred) {
+          if (handlerName !== null && passedByName.has(handlerName)) continue;
+          context.report({
+            node,
+            message:
+              "goof.state.publish() here runs on every restart and resets the goof. A goof keeps" +
+              " what it knows across a restart; clearing is a control the streamer presses." +
+              " Publish only from a handler — a control press, a chat message, an event.",
+          });
+        }
       },
     };
   },

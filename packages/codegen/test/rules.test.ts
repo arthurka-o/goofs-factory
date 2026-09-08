@@ -120,6 +120,39 @@ describe("banned APIs in generated logic", () => {
     assert.deepEqual(lintGeneratedFile("logic.ts", source), []);
   });
 
+  /**
+   * One reaction, several triggers: a named handler passed by reference to `onChange` and two
+   * `controls.on` calls is reactive, same as if it were inlined three times. `curtain` is the
+   * shape — a threshold compared against a live viewer count.
+   */
+  test("a named handler passed by reference to subscriptions is fine", () => {
+    const source = `
+      export default function start(goof) {
+        goof.controls.declare([]);
+        const evaluate = () => {
+          void goof.state.publish({ covered: goof.twitch.viewers.current() >= 5 });
+        };
+        goof.twitch.viewers.onChange(evaluate);
+        goof.controls.on("threshold", evaluate);
+        goof.controls.on("direction", evaluate);
+      }
+    `;
+    assert.deepEqual(lintGeneratedFile("logic.ts", source), []);
+  });
+
+  test("a named helper that is only called at load time is still blocked", () => {
+    assert.match(
+      messagesFor(
+        "logic.ts",
+        `export default function start(goof) {
+           const wipe = () => { void goof.state.publish({ entries: [] }); };
+           wipe();
+         }`
+      ),
+      /runs on every restart and resets the goof/
+    );
+  });
+
   /** The check is entry-only: no other bundle file is handed a `goof`. */
   test("no-reset-on-start does not run outside logic.ts", () => {
     assert.deepEqual(

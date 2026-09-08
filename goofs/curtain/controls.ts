@@ -1,13 +1,13 @@
 import type { ControlDescriptor } from "@goofs/goof-sdk";
 
 /**
- * Two controls, and both feed the gate rather than the goof's logic directly.
+ * Two controls the streamer sets from the panel; `logic.ts` reads both on every viewer poll
+ * and whenever either one changes, so dragging the threshold mid-stream re-evaluates the
+ * curtain without a restart.
  *
  * `threshold` is the number the curtain reacts to; `direction` is which side of it drops the
  * curtain — `above` for "only N people can watch this" (curtain falls when the room gets too
- * big), `below` for the inverse. `goof.twitch.viewers.gate` reads `threshold` by id every time
- * the count moves, so the streamer can drag it mid-stream and the curtain re-evaluates without
- * a restart.
+ * big), `below` for the inverse.
  */
 export const THRESHOLD_CONTROL = "threshold";
 export const DIRECTION_CONTROL = "direction";

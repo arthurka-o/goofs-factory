@@ -828,8 +828,8 @@ describe("the twitch:viewers capability reaches a live fact about the stream", (
       "the curtain fell when the room got too big"
     );
 
-    // And back up when it clears — well clear, past the gate's hysteresis.
-    platform.simulatedTwitch.setViewers(3000);
+    // And back up the moment it drops below again — a plain comparison, no flap-guard.
+    platform.simulatedTwitch.setViewers(7999);
     await waitFor(
       () => (runtime.snapshot().data as CurtainState).covered === false,
       "the curtain lifted when the room emptied"
