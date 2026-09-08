@@ -142,12 +142,15 @@ EventSub wiring + simulated support + a take step + a test seam + a triage token
 `stream.online` / `stream.offline` (EventSub, no scope) + **viewer count** (Helix `GET /streams`,
 polled ~30–60s, no scope — `/streams` has no "count changed" event, polling is the only way).
 
-Surface: a smoothed value stream plus a hysteresis helper — `goof.twitch.viewers()` /
-`onViewers()` give the debounced count, and a platform-provided gate helper owns
-threshold/direction/hysteresis so generated code isn't reimplementing debounce badly. Threshold
-and direction come from goof-declared controls (the curtain panel: "set the threshold, flip the
-direction"). Backs the [curtain goof](Goof%20Catalog.md#only-8000-people-can-watch-this-stream) —
-the one catalog entry that needs stats, and the one that "forces the shape honestly."
+Surface (as built): `goof.twitch.viewers.current()` / `.onChange()` give the raw polled count
+(deduplicated on an unchanged value, not smoothed), and `goof.twitch.viewers.gate({ control,
+direction, hysteresis? })` owns the threshold flap-guard so generated code isn't reimplementing
+it badly. Threshold and direction come from goof-declared controls (the curtain panel: "set the
+threshold, flip the direction"). Hysteresis defaults to 2% of the threshold. **No time-based
+smoothing was built** — the gate's hysteresis turned out to be enough for the curtain bundle;
+see open question 3. Backs the
+[curtain goof](Goof%20Catalog.md#only-8000-people-can-watch-this-stream) — the one catalog entry
+that needs stats, and the one that "forces the shape honestly."
 
 ### Tier B — cheap follow-ons, same pattern, do together
 
@@ -210,21 +213,29 @@ This is bigger than the M8 one-primitive slot — it's the architecture the prim
 
 ## Open questions
 
-1. **Sub-namespace granularity.** Does `goof.twitch` carry `goof.twitch.viewers` /
-   `goof.twitch.events` sub-objects (so `implementedCapabilities()` and the reserved-token check
-   stay mechanical), or is it flat with the derivation reading deeper?
-2. **`goof.twitch` when the goof picked Twitch but the streamer hasn't finished OAuth.** Throw at
-   the call site, or a no-op that logs to the panel (like `goof.audio.play` on an unassigned
-   control)? Leaning no-op-with-log — consistent with the rest of the context.
-3. **Viewer-count smoothing window.** `/streams` lags ~1min and is noisy; what's the default
-   debounce, and is it goof-tunable or fixed? Decide while writing the curtain bundle.
-4. **Does the platform pick ever allow multi-select pre-YouTube?** Leaning no — ship 1-of-N,
-   revisit when `goof.youtube` is real.
-5. **Does `ChatMessage.source.id` stay opaque?** This is the one place the TTS/LLM vocab ban and
-   the (lifted) platform ban touch. Keeping chat neutral means goof code must never write
-   `if (msg.source.id === "twitch")` — a goof that does silently does nothing on any other
-   connected channel, and the versus goof (Twitch chat vs YouTube chat, scored against each
-   other) needs the unified `source`-tagged stream. The alternative — chat also goes per-platform
-   (`goof.twitch.onChat` / `goof.youtube.onChat`), versus goof merges by hand — is defensible now
-   that everything else is per-platform, but costs the one genuinely isomorphic abstraction we
-   have. Leaning: keep it opaque. Undecided.
+Four of the five were settled building Tier A/B (2026-09-07/08); the resolutions are in the code
+and summarised here.
+
+1. **Sub-namespace granularity.** *Resolved: sub-objects.* `goof.twitch` carries
+   `viewers` / `stream` / `events` (`TwitchContext` in `packages/goof-sdk/src/twitch.ts`), so
+   `implementedCapabilities(platforms)` and the reserved-token check read one level deeper and
+   stay mechanical.
+2. **`goof.twitch` before the streamer has finished OAuth.** *Resolved: no-op that logs once to
+   the panel*, deduped like `warnOnceAboutClip` (`createTwitchDirector` in
+   `packages/platform-primitives/src/twitch.ts`). `viewers.current()` returns `null`,
+   `stream.status()` returns `"unknown"`, no handler fires. Consistent with the rest of the
+   context.
+3. **Viewer-count smoothing window.** *Partly open.* No time-based debounce was built:
+   `onChange` emits the raw poll value (deduped on an unchanged count) and `gate` applies
+   threshold hysteresis (default 2% of the threshold, `hysteresis?`-tunable). That was enough
+   for the curtain bundle. Revisit only if a real channel shows the gate flapping through the
+   hysteresis band — then a short debounce goes on the count stream, not in each goof.
+4. **Multi-select platform pick pre-YouTube.** *Resolved: no.* Ships 1-of-N (`PlatformId =
+   "twitch"`); revisit when `goof.youtube` is real.
+5. **Does `ChatMessage.source.id` stay opaque?** *Resolved: yes, kept opaque* — no code change,
+   the rule is stated in prose on `ChatSource`'s doc comment (`packages/goof-sdk/src/chat.ts`):
+   generated code must never write `if (msg.source.id === "twitch")`. A goof that does silently
+   does nothing on any other connected channel, and the versus goof (Twitch chat vs YouTube
+   chat, scored against each other) needs the unified `source`-tagged stream. The per-platform
+   alternative (`goof.twitch.onChat` / `goof.youtube.onChat`, versus goof merges by hand) was
+   considered and rejected: it costs the one genuinely isomorphic abstraction we have.

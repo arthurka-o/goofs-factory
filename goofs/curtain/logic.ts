@@ -5,8 +5,8 @@ import type { State } from "./state";
 /**
  * The whole goof: watch the viewer count, drop the curtain when it crosses the threshold.
  *
- * `goof.twitch.viewers.gate` owns the hard part — debounce and hysteresis so a count wobbling
- * at the boundary does not flap the curtain — and reads the threshold from the `threshold`
+ * `goof.twitch.viewers.gate` owns the hard part — hysteresis so a count wobbling at the
+ * boundary does not flap the curtain — and reads the threshold from the `threshold`
  * control every time the count moves, so the streamer can drag it live. All this bundle does is
  * turn the gate's `open` into `state.covered` and keep a caption current.
  *

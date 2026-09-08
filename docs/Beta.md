@@ -76,20 +76,27 @@ Only these.
 Exactly one new primitive before beta. Timeboxed to one week. Built only if Phase 0's decision
 rule calls for it. Not two. Not "and while I'm in there" — that is the burnout pattern.
 
-If Phase 0 says add a capability, it is **Twitch viewer count** — `twitch:viewers` in the
-architecture [Platforms.md](Platforms.md) settles (which revises the "`stats`, no Twitch
-vocabulary" framing this section originally had — platform reach beyond chat is now per-platform,
-not a neutral abstraction):
+**Already spent, ahead of schedule (2026-09-07/08).** The one-primitive slot went to **Twitch
+viewer count** — `twitch:viewers`, the shape [Platforms.md](Platforms.md) settles (revising the
+"`stats`, no Twitch vocabulary" framing this section originally had — platform reach beyond chat
+is now per-platform, not a neutral abstraction). It landed as **Tier A + Tier B** together:
+viewer count / stream lifecycle *and* raid/follow/sub/gift/resub/cheer, plus the whole
+per-platform pattern (`@goofs/twitch`, simulated source, per-instance router, take steps,
+step-0 platform pick, `goofs/curtain`, `SDK_VERSION 6`). The Twitch API half is verified against
+a real channel (`platform-probe`); a real vendor generation using `goof.twitch` is not yet run.
+Tier B alongside Tier A is the "and while I'm in there" the rule warns against — noted so the
+next primitive ask gets the pushback this one didn't.
+
+Why it was a safe pick regardless of Phase 0:
 
 - Distinct DougDoug archetype (viewer-count threshold goofs) that is mechanically simple — the
   goofs are trivial, the primitive is the only missing piece.
-- Already anticipated: the capability name is reserved; triage excludes it pending a namespace.
+- Already anticipated: the capability name was reserved; triage excluded it pending a namespace.
 - Constraints: Twitch-only. Threshold + direction + hysteresis, per the
-  [Goof Catalog](Goof%20Catalog.md). Needs a 4th contract goof (`goofs/curtain`) — tiny.
-- Scope-wise this is **Tier A** in Platforms.md; it lands the whole per-platform pattern
-  (`packages/twitch`, simulated source, router, take steps, the platform-pick step). **Tier B**
-  (raid/follow/sub/cheer events) is a cheap follow-on, in scope for M8 only if Tier A lands
-  clean.
+  [Goof Catalog](Goof%20Catalog.md). Needed a 4th contract goof (`goofs/curtain`) — tiny.
+
+So Phase 0's decision rule now chooses between "nothing more" and the test-observability fixes
+(`outward` sentences, overlay-derived state) — the capability path is closed.
 
 ## Cut list
 
@@ -106,7 +113,7 @@ work now, not a cleanup pass.
 | When | What |
 |---|---|
 | Weeks 1–2 | Phase 0 measurement (low-effort, fits around other work). Vendor pick: Kimi M3 vs DeepSeek. Start weekly Twitter clips. |
-| Week 3 | The one primitive (`stats`, Twitch-only, 4th contract goof) — or the test-gap fixes if Phase 0 says so. Hard stop at end of week. |
+| Week 3 | ~~The one primitive (`twitch:viewers`, Twitch-only, 4th contract goof)~~ — **done early, 2026-09-07/08** (Tier A+B). Slot now spends on the test-gap fixes only if Phase 0 says so. |
 | Weeks 4–7 | Deploy + tenancy fixes + spend guard + access control + the self-serve first-run flow. Arthur dogfoods it as it comes together — runs generated goofs end to end as a streamer would, no shortcuts — and fixes what breaks. |
 | Weeks 7–9 | Cold outreach to small streamers in adjacent communities. Grant access one at a time, watch each onboarding land unattended via `/dev/requests`, step in only when someone is genuinely stuck. |
 

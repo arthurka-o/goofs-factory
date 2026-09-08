@@ -133,7 +133,7 @@ The goof's input is the stream itself, not chat content.
 - **Overlay**: the curtain/blocker graphic, live count against the threshold, and how close it is.
 - **Backend**: polls viewer count, compares against a threshold with a configurable direction (above/below) and hysteresis so it doesn't strobe on the boundary, toggles the gate.
 - **Control panel**: set the threshold, flip the direction, force open/closed, set hysteresis.
-- **Gap this exposes**: **direction is the whole goof** — the same primitive with the comparison flipped produces two entirely different bits. Confirms the viewer-count primitive should expose thresholds with direction and debounce, not just a raw number. Also: real viewer counts are noisy and lag, so hysteresis isn't optional polish.
+- **Gap this exposes**: **direction is the whole goof** — the same primitive with the comparison flipped produces two entirely different bits. Confirms the viewer-count primitive should expose thresholds with direction and a flap-guard, not just a raw number. Also: real viewer counts are noisy and lag, so the hysteresis in `goof.twitch.viewers.gate` isn't optional polish.
 
 ### I let Twitch Chat fill a Bingo Board - now we race to beat it
 
