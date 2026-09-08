@@ -60,6 +60,12 @@ that direction. Why it resolves on *every* way a line can end, not just success:
 
 ### 2. There was no `stats` — **half fixed, deliberately**
 
+> **Superseded in part (2026-09-07), [Platforms.md](Platforms.md).** The reserved name is now
+> `twitch:viewers`, not neutral `stats` — platform reach beyond chat goes per-platform under
+> `goof.twitch` rather than behind one cross-platform interface. The reasoning below (a fake as
+> the only implementation is the `selectedViewer` trap; the shape gets forced honestly by the
+> curtain goof) is unchanged and is why the primitive still isn't built yet.
+
 The curtain goof's entire input is a number nothing on the context can produce. Worse, its honest
 declaration was `["stats"]`, which was not a `GoofCapability` — so the only expressible
 declaration was `[]`, the empty array bingo uses to mean *I touch nothing external*, on a goof

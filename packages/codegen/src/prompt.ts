@@ -7,6 +7,7 @@ import {
   BUNDLE_VIEW,
   type GoofBundleFiles,
 } from "@goofs/goof-sdk";
+import type { PlatformId } from "@goofs/goof-sdk";
 import type { Scenario } from "@goofs/types";
 import { contractSurface } from "./surface";
 import { CONTRACT_FILE, contractModuleSource } from "./typecheck";
@@ -172,7 +173,34 @@ function renderBundle(files: GoofBundleFiles): string {
  * stay a decision: once definitions live in a library, the example worth showing is one near
  * what was asked for, not whichever bundle happened to be checked into the repo.
  */
-export function buildSystemPrompt(example: WorkedExample): string {
+/**
+ * The block that states which platform namespace(s) this goof may reach, and the exact
+ * signature to write. Empty for a goof that picked no platform — the neutral core is the whole
+ * of what it gets, and `GoofContext<State>` is already the signature the file contract names.
+ */
+function renderPlatformNote(platforms: readonly PlatformId[]): string {
+  if (!platforms.includes("twitch")) return "";
+  return `
+## This goof targets Twitch
+
+The surface above includes \`goof.twitch\` — viewer count, stream lifecycle, and channel events
+(raid, follow, sub, gift, resub, cheer). Because this goof picked Twitch:
+
+- Write \`${BUNDLE_ENTRY}\` as \`export default function start(goof: GoofContext<State, "twitch">)\`.
+- Write \`${BUNDLE_TEST}\` as \`GoofTestCase<State, "twitch">[]\`.
+- \`goof.twitch\` degrades to a logged no-op until the streamer finishes connecting Twitch, so
+  never guard for it — just use it.
+- For "when the viewer count crosses N", use \`goof.twitch.viewers.gate({ control, direction })\`
+  rather than comparing \`current()\` yourself: it owns the hysteresis and reads the threshold
+  from one of your \`number\` controls.
+`.trim();
+}
+
+export function buildSystemPrompt(
+  example: WorkedExample,
+  platforms: readonly PlatformId[] = []
+): string {
+  const platformNote = renderPlatformNote(platforms);
   return `
 You write **goofs**: small interactive bits that run on a live Twitch stream. A streamer
 describes what they want in their own words and you produce the code for it.
@@ -191,9 +219,9 @@ Everything below is the real type surface of the two packages a bundle may impor
 generated from those packages, so it is what is actually there.
 
 \`\`\`ts
-${contractSurface()}
+${contractSurface({ platforms })}
 \`\`\`
-
+${platformNote === "" ? "" : `\n${platformNote}\n`}
 ## A complete bundle
 
 Asked for: "${example.description}"
@@ -264,7 +292,11 @@ function renderOutwardRule(scenarios: Scenario[]): string {
  * why the prompt below spends words on plain names and on not reaching for files that are not
  * written yet.
  */
-export function buildTestsPrompt(description: string, scenarios: Scenario[] = []): string {
+export function buildTestsPrompt(
+  description: string,
+  scenarios: Scenario[] = [],
+  platforms: readonly PlatformId[] = []
+): string {
   return `
 Write \`${BUNDLE_TEST}\` for this goof, and nothing else. The implementation does not exist
 yet: you are writing what it will have to satisfy, and it will be written against your file.
@@ -273,7 +305,9 @@ yet: you are writing what it will have to satisfy, and it will be written agains
 ${scenarios.length === 0 ? "" : `\n${renderScenarios(scenarios)}\n`}
 ## The file
 
-A **default** export of \`GoofTestCase<State>[]\`. It may import exactly two things:
+A **default** export of \`GoofTestCase<State${
+    platforms.includes("twitch") ? ', "twitch"' : ""
+  }>[]\`. It may import exactly two things:
 
 \`\`\`ts
 import type { GoofTestCase } from "@goofs/goof-sdk";
@@ -308,6 +342,14 @@ Drive the goof from outside, exactly as the streamer and chat do — \`press\`, 
 \`advance\` — and assert what the platform observed: \`state()\`, \`spoken()\`,
 \`pool()\`, \`controls()\`, \`logs()\`. Never reach inside the implementation; the repair
 loop is free to rewrite it and a test that knows how it works will fail a correct rewrite.
+${
+  platforms.includes("twitch")
+    ? "- This goof targets Twitch, so the test handle also has `test.setViewers(n)`, " +
+      "`test.raid({ from, viewers })`, `test.follow()`, `test.sub()`, `test.resub()`, " +
+      "`test.gift()`, `test.cheer({ bits })`, `test.streamOnline()`, `test.streamOffline()` — " +
+      "each async and settling like `say()`. Drive a viewer-count crossing with `setViewers`.\n"
+    : ""
+}
 
 - **Pin every draw** with \`test.random\` when the outcome depends on chance. A test that is
   only usually true is worse than none: it can pass by luck on code that is broken.
@@ -545,7 +587,8 @@ export function buildReviseTestsPrompt(
   description: string,
   previousScenarios: Scenario[],
   amendedScenarios: Scenario[],
-  previousTests: string
+  previousTests: string,
+  platforms: readonly PlatformId[] = []
 ): string {
   return `
 Rewrite \`${BUNDLE_TEST}\` for this goof after a change the streamer asked for. The
@@ -578,6 +621,14 @@ Unchanged from the first time: drive the goof from outside (\`press\`, \`say\`, 
 assert what the platform observed (\`state()\`, \`spoken()\`, \`pool()\`, \`controls()\`,
 \`logs()\`), pin every draw with \`test.random\`, never assert something fires on its own after
 a delay.
+${
+  platforms.includes("twitch")
+    ? "\nThis goof targets Twitch, so the handle also has `test.setViewers(n)`, " +
+      "`test.raid({ from, viewers })`, `test.follow()`, `test.sub()`, `test.resub()`, " +
+      "`test.gift()`, `test.cheer({ bits })`, `test.streamOnline()`, `test.streamOffline()` — " +
+      "each async and settling like `say()`. Drive a viewer-count crossing with `setViewers`.\n"
+    : ""
+}
 
 ${renderWatchableGuidance(true)}
 

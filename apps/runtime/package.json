@@ -26,6 +26,7 @@
     "@goofs/overlay-primitives": "workspace:*",
     "@goofs/platform-primitives": "workspace:*",
     "@goofs/tts": "workspace:*",
+    "@goofs/twitch": "workspace:*",
     "@goofs/types": "workspace:*",
     "@twurple/api": "^8.1.4",
     "@twurple/auth": "^8.1.4",

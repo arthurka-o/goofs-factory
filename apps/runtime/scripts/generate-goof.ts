@@ -30,6 +30,7 @@ import {
   type WorkedExample,
 } from "@goofs/codegen";
 import { formatUsage, resolveLlmProvider, type ReasoningEffort } from "@goofs/llm";
+import type { PlatformId } from "@goofs/goof-sdk";
 import { env } from "../src/env";
 import { loadWorkedExample, NoSuchExampleError } from "../src/goof/example";
 import { compileBundle, BundleCompileError } from "../src/goof/loader";
@@ -43,6 +44,7 @@ interface Args {
   printPrompt: boolean;
   reasoning: ReasoningEffort | null;
   testsReasoning: ReasoningEffort | null;
+  platforms: PlatformId[];
 }
 
 function usage(message: string): never {
@@ -63,6 +65,8 @@ function usage(message: string): never {
                      the same dial for the call that writes the acceptance tests,
                      overriding TESTS_REASONING. Held separate because measuring one
                      means holding the other still.
+  --platform <p>     twitch | none — the step-0 platform pick (default: twitch).
+                     "none" is the neutral core only, no goof.twitch
   --print-prompt     print exactly what the model would be sent and exit, contacting
                      nothing and spending nothing
 
@@ -79,11 +83,17 @@ function parseArgs(argv: string[]): Args {
     printPrompt: false,
     reasoning: null,
     testsReasoning: null,
+    platforms: ["twitch"],
   };
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--print-prompt") args.printPrompt = true;
+    else if (arg === "--platform") {
+      const p = argv[++i];
+      if (p !== "twitch" && p !== "none") usage("--platform needs one of: twitch, none");
+      args.platforms = p === "none" ? [] : ["twitch"];
+    }
     else if (arg === "--example") args.example = argv[++i] ?? usage("--example needs a slug");
     else if (arg === "--out") args.out = argv[++i] ?? usage("--out needs a directory");
     else if (arg === "--reasoning" || arg === "--tests-reasoning") {
@@ -145,11 +155,11 @@ if (!description) usage("Nothing arrived on stdin.");
  */
 if (args.printPrompt) {
   const example = await loadExample(args.example);
-  console.log(buildSystemPrompt(example));
+  console.log(buildSystemPrompt(example, args.platforms));
   // Two user turns now, on one shared system prompt: the tests are written first and by their
   // own call, and the round that writes the code is shown them as input it may not change.
   console.log(`\n${"=".repeat(78)}\n=== user turn 1: the tests ===\n`);
-  console.log(buildTestsPrompt(description));
+  console.log(buildTestsPrompt(description, [], args.platforms));
   console.log(`\n${"=".repeat(78)}\n=== user turn 2: the bundle ===\n`);
   console.log(buildGenerationPrompt(description, [], "// logic.test.ts, as written by the call above"));
   process.exit(0);
@@ -184,6 +194,7 @@ const result = await generateGoof({
   provider,
   example,
   description,
+  platforms: args.platforms,
   maxAttempts: args.attempts,
   ...(args.reasoning === null ? {} : { reasoning: args.reasoning }),
   ...(args.testsReasoning === null ? {} : { testsReasoning: args.testsReasoning }),

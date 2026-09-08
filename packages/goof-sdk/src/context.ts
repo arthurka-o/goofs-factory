@@ -2,6 +2,7 @@ import type { ChatMessage, Unsubscribe } from "./chat";
 import type { Pool, Viewer } from "./viewer";
 import type { ControlDescriptor, ControlValue } from "./controls";
 import type { InferObject, ObjectSpec } from "./schema";
+import type { PlatformId, TwitchContext } from "./twitch";
 
 export interface LlmOptions {
   system?: string;
@@ -109,8 +110,14 @@ export type LogLevel = "info" | "warn" | "error";
  *
  * Note what is absent: no `streamerId` parameter anywhere. The context is already scoped to
  * one instance for one streamer, so a goof cannot name another streamer to reach them.
+ *
+ * `TPlatform` is the platform(s) the goof picked at generation time. It gates the
+ * platform-specific namespaces: `goof.twitch` is on the type only for a goof that picked
+ * `"twitch"`, and a bundle that picked no platform (`TPlatform = never`, the default) never
+ * sees it. The generation prompt only shows a goof the namespaces its `TPlatform` includes,
+ * so this is the type-level half of the same "fewer irrelevant primitives" rule.
  */
-export interface GoofContext<TState = unknown> {
+export interface GoofContext<TState = unknown, TPlatform extends PlatformId = never> {
   chat: {
     /**
      * Messages cross the platform's content filter before reaching a handler — applied on
@@ -178,6 +185,17 @@ export interface GoofContext<TState = unknown> {
      */
     stop(controlId: string): void;
   };
+
+  /**
+   * Twitch-specific reach: viewer count, stream lifecycle, and channel events (raid, follow,
+   * sub, gift, resub, cheer). Present only for a goof that picked `"twitch"` as its platform;
+   * `never` otherwise, so a bundle that reaches for it without picking the platform is a type
+   * error rather than a runtime surprise.
+   *
+   * See {@link TwitchContext}. Every method degrades to a logged no-op until the streamer has
+   * finished connecting Twitch.
+   */
+  twitch: "twitch" extends TPlatform ? TwitchContext : never;
 
   state: {
     /** Rehydrated from storage on restart; the goof's declared initial state when fresh. */
@@ -277,6 +295,6 @@ export interface GoofContext<TState = unknown> {
  * calls when the instance is stopped — that is where a goof releases anything `start()`
  * created that the platform can't see, such as a timer.
  */
-export type GoofStart<TState = unknown> = (
-  goof: GoofContext<TState>
+export type GoofStart<TState = unknown, TPlatform extends PlatformId = never> = (
+  goof: GoofContext<TState, TPlatform>
 ) => void | (() => void) | Promise<void | (() => void)>;

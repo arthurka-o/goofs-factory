@@ -6,10 +6,13 @@ import type {
   GoofStart,
   GoofTest,
   GoofTestCase,
+  PlatformId,
   PlayedClip,
+  TwitchTestSteps,
   Unsubscribe,
 } from "@goofs/goof-sdk";
 import type { TtsProvider, TtsRegistry } from "@goofs/tts";
+import { SimulatedTwitchSource } from "@goofs/twitch";
 import { createGoofContext } from "./context";
 
 /**
@@ -36,11 +39,15 @@ export interface GoofTestResult {
 }
 
 export interface RunGoofTestsOptions<TState> {
-  /** The compiled bundle's `logic.ts` default export. */
-  start: GoofStart<TState>;
+  /**
+   * The compiled bundle's `logic.ts` default export. Typed at the widest platform because the
+   * harness always builds a full context (including a simulated `goof.twitch`); a bundle that
+   * picked a narrower platform is a subtype and assigns fine.
+   */
+  start: GoofStart<TState, PlatformId>;
   /** Its `state.ts` initial state. Each case starts from a fresh copy. */
   initialState: TState;
-  cases: GoofTestCase<TState>[];
+  cases: GoofTestCase<TState, PlatformId>[];
   /**
    * Called as each case begins, before the goof's `start` runs for it.
    *
@@ -183,7 +190,7 @@ export async function runGoofTests<TState>(
 }
 
 async function runOne<TState>(
-  testCase: GoofTestCase<TState>,
+  testCase: GoofTestCase<TState, PlatformId>,
   options: RunGoofTestsOptions<TState>
 ): Promise<GoofTestResult> {
   const pending: Promise<unknown>[] = [];
@@ -196,6 +203,10 @@ async function runOne<TState>(
   const lastClipId = new Map<string, string>();
   const llmQueue: (string | object)[] = [];
   const chatHandlers = new Set<(msg: ChatMessage) => void>();
+
+  // Always present, so a goof that picked Twitch runs against a real (simulated) source rather
+  // than the logged-no-op path. A goof that did not pick Twitch simply never touches it.
+  const twitch = new SimulatedTwitchSource({ source: { id: "twitch", label: "Twitch" } });
 
   let clock = TEST_EPOCH;
   let draws: number[] = [];
@@ -217,6 +228,7 @@ async function runOne<TState>(
 
   const handle = createGoofContext<TState>({
     chat,
+    twitch,
     llm: stubLlm(llmQueue),
     initialState: state,
     controlValues: {},
@@ -287,7 +299,10 @@ async function runOne<TState>(
     }
   }
 
-  const test: GoofTest<TState> = {
+  // Built at the widest handle — base plus the Twitch steps — because the harness always
+  // provides a simulated `goof.twitch`. A case for a goof that did not pick Twitch just never
+  // calls them; `GoofTestCase.run`'s parameter type is what gates them per goof.
+  const test: GoofTest<TState> & TwitchTestSteps = {
     state: () => state,
     controls: () => handle.currentControls(),
     logs: () => logs.map((entry) => ({ ...entry })),
@@ -316,6 +331,45 @@ async function runOne<TState>(
     llm(answers: (string | object)[]) {
       llmQueue.length = 0;
       llmQueue.push(...answers);
+    },
+
+    async setViewers(count: number | null) {
+      twitch.setViewers(count);
+      await settle();
+    },
+    async raid(opts: { from?: string; viewers: number }) {
+      twitch.raid(opts);
+      await settle();
+    },
+    async follow(from?: string) {
+      twitch.follow(from);
+      await settle();
+    },
+    async sub(opts: { from?: string; tier?: 1 | 2 | 3; gifted?: boolean } = {}) {
+      twitch.subscribe(opts);
+      await settle();
+    },
+    async resub(
+      opts: { from?: string; tier?: 1 | 2 | 3; cumulativeMonths?: number; message?: string } = {}
+    ) {
+      twitch.resub(opts);
+      await settle();
+    },
+    async gift(opts: { gifter?: string | null; tier?: 1 | 2 | 3; total?: number } = {}) {
+      twitch.gift(opts);
+      await settle();
+    },
+    async cheer(opts: { user?: string | null; bits: number; message?: string }) {
+      twitch.cheer(opts);
+      await settle();
+    },
+    async streamOnline() {
+      twitch.streamOnline();
+      await settle();
+    },
+    async streamOffline() {
+      twitch.streamOffline();
+      await settle();
     },
 
     async advance(ms: number) {

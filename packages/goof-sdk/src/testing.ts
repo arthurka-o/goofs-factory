@@ -1,5 +1,6 @@
 import type { ControlDescriptor, ControlValue } from "./controls";
 import type { Viewer } from "./viewer";
+import type { PlatformId, TwitchTestStepsFor } from "./twitch";
 
 /**
  * What a bundle's optional `logic.test.ts` is written against.
@@ -15,7 +16,7 @@ import type { Viewer } from "./viewer";
  * is the whole of what a goof is. Reaching inside would test the implementation the repair loop
  * is free to rewrite.
  */
-export interface GoofTestCase<TState = unknown> {
+export interface GoofTestCase<TState = unknown, TPlatform extends PlatformId = never> {
   /** What is being asserted, in a sentence. Shown as-is when the test fails. */
   name: string;
   /**
@@ -32,7 +33,7 @@ export interface GoofTestCase<TState = unknown> {
    * whether it passes.
    */
   demonstrates?: number;
-  run(test: GoofTest<TState>): void | Promise<void>;
+  run(test: GoofTest<TState> & TwitchTestStepsFor<TPlatform>): void | Promise<void>;
 }
 
 /** One line the goof asked the platform to speak. */
@@ -146,6 +147,12 @@ export interface GoofTest<TState = unknown> {
    * would care.
    */
   llm(answers: (string | object)[]): void;
+
+  /*
+   * Twitch-specific steps (`setViewers`, `raid`, `sub`, …) are not on this neutral handle: they
+   * live in `TwitchTestSteps` and are intersected onto the handle a case receives only when the
+   * goof picked Twitch. That keeps a non-Twitch goof's generation surface free of them.
+   */
 
   /**
    * A named pause point, for when this case is replayed as a **take** and a human is watching

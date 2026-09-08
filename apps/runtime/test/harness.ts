@@ -7,6 +7,7 @@ import type { SynthesisRequest, TtsProvider, TtsRegistry } from "@goofs/tts";
 import type { RuntimeEvent } from "@goofs/types";
 import { SimulatedChatSource } from "../src/chatSource/simulated";
 import { TWITCH_SOURCE } from "../src/chatSource/twitch";
+import { SimulatedTwitchSource } from "@goofs/twitch";
 import { createFixtureProvider } from "@goofs/llm";
 import { GoofManager } from "../src/goof/manager";
 import { seedContractGoofs, type SeededGoof } from "../src/goof/seed";
@@ -50,6 +51,13 @@ export interface TestPlatform {
    * instances the manager has routed to `live`.
    */
   twitch: SimulatedChatSource;
+  /**
+   * The Twitch platform source (`goof.twitch`) behind every instance in `test`/`dry`. Drive it
+   * — `setViewers`, `raid`, `subscribe`, … — to exercise a goof's `goof.twitch` reach.
+   */
+  simulatedTwitch: SimulatedTwitchSource;
+  /** The `live`-routed Twitch platform source, the parallel of `twitch` for chat. */
+  twitchPlatform: SimulatedTwitchSource;
   seeded: SeededGoof[];
   events: RuntimeEvent[];
   eventsFor(instanceId: string): RuntimeEvent[];
@@ -81,6 +89,12 @@ export async function createTestPlatform(dir: string): Promise<TestPlatform> {
   // channel, so a goof reading `msg.source` cannot tell rehearsal from live.
   const simulated = new SimulatedChatSource({ source: TWITCH_SOURCE });
   const twitch = new SimulatedChatSource({ source: TWITCH_SOURCE });
+
+  // The Twitch platform sources, both simulated: a test exercises `goof.twitch` without
+  // credentials by driving `platform.simulatedTwitch` directly (viewer count, raids, subs),
+  // exactly as it drives `platform.simulated` for chat. Both wear the Twitch identity.
+  const simulatedTwitch = new SimulatedTwitchSource({ source: TWITCH_SOURCE });
+  const twitchPlatform = new SimulatedTwitchSource({ source: TWITCH_SOURCE });
   const events: RuntimeEvent[] = [];
 
   /**
@@ -117,6 +131,9 @@ export async function createTestPlatform(dir: string): Promise<TestPlatform> {
     simulated,
     twitch,
     connectTwitch: async () => {},
+    simulatedTwitch,
+    twitchPlatform,
+    connectTwitchPlatform: async () => {},
     broadcast: (event) => events.push(event),
     cacheRoot,
     ttsRegistry,
@@ -147,6 +164,8 @@ export async function createTestPlatform(dir: string): Promise<TestPlatform> {
     manager,
     simulated,
     twitch,
+    simulatedTwitch,
+    twitchPlatform,
     seeded,
     events,
     spoken,

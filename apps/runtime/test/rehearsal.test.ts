@@ -7,6 +7,7 @@ import type { GoofTestCase } from "@goofs/goof-sdk";
 import type { RuntimeEvent } from "@goofs/types";
 import { TWITCH_SOURCE } from "../src/chatSource/twitch";
 import { SimulatedChatSource } from "../src/chatSource/simulated";
+import { SimulatedTwitchSource } from "@goofs/twitch";
 import { TakePlayer } from "../src/goof/takePlayer";
 import type { GoofInstanceRuntime } from "../src/goof/instance";
 import { createTestPlatform, seededGoof, waitFor, type TestPlatform } from "./harness";
@@ -289,7 +290,7 @@ describe("TakePlayer", () => {
 
   test("reports a failing assertion and ends the take", async () => {
     const events: RuntimeEvent[] = [];
-    const player = new TakePlayer(new SimulatedChatSource(), { stepBeatMs: 0, spokenBeatMs: 0 });
+    const player = new TakePlayer(new SimulatedChatSource(), new SimulatedTwitchSource(), { stepBeatMs: 0, spokenBeatMs: 0 });
 
     await player.play(
       fakeRuntime([{ name: "always fails", async run(t) { t.assert(false, "nope"); } }]),
@@ -311,7 +312,7 @@ describe("TakePlayer", () => {
    */
   test("a beat-paced case steps on beats, not on every action", async () => {
     const events: RuntimeEvent[] = [];
-    const player = new TakePlayer(new SimulatedChatSource(), { stepBeatMs: 0, spokenBeatMs: 0 });
+    const player = new TakePlayer(new SimulatedChatSource(), new SimulatedTwitchSource(), { stepBeatMs: 0, spokenBeatMs: 0 });
 
     await player.play(
       fakeRuntime([
@@ -346,7 +347,7 @@ describe("TakePlayer", () => {
    */
   test("a no-beat case collapses a run of identical actions", async () => {
     const events: RuntimeEvent[] = [];
-    const player = new TakePlayer(new SimulatedChatSource(), { stepBeatMs: 0, spokenBeatMs: 0 });
+    const player = new TakePlayer(new SimulatedChatSource(), new SimulatedTwitchSource(), { stepBeatMs: 0, spokenBeatMs: 0 });
 
     await player.play(
       fakeRuntime([
@@ -375,7 +376,7 @@ describe("TakePlayer", () => {
 
   test("step mode on a beat-paced case waits at each beat", async () => {
     const events: RuntimeEvent[] = [];
-    const player = new TakePlayer(new SimulatedChatSource(), { stepBeatMs: 0, spokenBeatMs: 0 });
+    const player = new TakePlayer(new SimulatedChatSource(), new SimulatedTwitchSource(), { stepBeatMs: 0, spokenBeatMs: 0 });
 
     const run = player.play(
       fakeRuntime([
@@ -409,7 +410,7 @@ describe("TakePlayer", () => {
 
   test("stop() cuts a running take short", async () => {
     const events: RuntimeEvent[] = [];
-    const player = new TakePlayer(new SimulatedChatSource(), { stepBeatMs: 1, spokenBeatMs: 0 });
+    const player = new TakePlayer(new SimulatedChatSource(), new SimulatedTwitchSource(), { stepBeatMs: 1, spokenBeatMs: 0 });
 
     const run = player.play(
       fakeRuntime([

@@ -5,6 +5,7 @@
  */
 export * from "./context";
 export * from "./controls";
+export * from "./twitch";
 export * from "./pool";
 export * from "./state";
 export * from "./tts";

@@ -315,6 +315,7 @@ export async function forkDefinition(
     kind: sourceDef.kind,
     origin: "generated",
     visibility: "private",
+    platforms: sourceDef.platforms,
     ...(source.spec ? { spec: source.spec } : {}),
     forkedFrom: { definitionId: params.definitionId, version: params.fromVersion },
   });

@@ -1,8 +1,9 @@
 import { z } from "zod";
+import type { PlatformId } from "@goofs/goof-sdk";
 import type { LlmProvider, LlmUsage } from "@goofs/llm";
 import type { Scenario, ScenarioProblem } from "@goofs/types";
 import { withOneRetryMetered, type RetryOptions } from "./retry";
-import { controlKinds, implementedCapabilities } from "./surface";
+import { controlKinds, describePlatforms, implementedCapabilities } from "./surface";
 
 /**
  * Step 2 of the creation flow: can we build it, and will we — one cheap call in front of
@@ -192,13 +193,18 @@ export const TRIAGE_REASONING = "none" as const;
  */
 export const DRAFT_REASONING = "low" as const;
 
-export function buildTriagePrompt(description: string): string {
+export function buildTriagePrompt(
+  description: string,
+  platforms: readonly PlatformId[] = []
+): string {
   return `A streamer has described a stream segment they want built. Decide whether the
 platform can build it, and whether it should.
 
+${describePlatforms(platforms)}
+
 The platform can reach exactly these, and nothing else:
 
-${implementedCapabilities().map((capability) => `- ${capability}`).join("\n")}
+${implementedCapabilities(platforms).map((capability) => `- ${capability}`).join("\n")}
 
 Plus, always and for free: the goof's own state, a control panel, and a log. Graphics are
 rendered on an overlay from a fixed component library — text, shapes, images and the goof's own
@@ -274,6 +280,8 @@ ${description}
 export interface TriageOptions {
   provider: LlmProvider;
   description: string;
+  /** The platform(s) the streamer picked at step 0. Triage reasons about their surface. */
+  platforms?: readonly PlatformId[];
   /** See `RetryOptions.onRetry`. The retry's cost is already folded into the returned usage. */
   onRetry?: RetryOptions["onRetry"];
 }
@@ -293,7 +301,7 @@ async function triageDescriptionOnce(
     system:
       "You are triaging feature requests for a platform that generates interactive stream" +
       " segments. You answer with a verdict and nothing else.",
-    prompt: buildTriagePrompt(options.description) + correction,
+    prompt: buildTriagePrompt(options.description, options.platforms) + correction,
     schema: triageSchema,
     maxOutputTokens: MAX_GATE_OUTPUT_TOKENS,
     reasoning: TRIAGE_REASONING,
@@ -412,6 +420,8 @@ export interface ScenarioTriageOptions {
    * left alone, which this call has no business re-judging and no budget to.
    */
   changed: number[];
+  /** The platform(s) the goof targets, so a sentence is judged against that surface. */
+  platforms?: readonly PlatformId[];
   /** See `RetryOptions.onRetry`. The retry's cost is already folded into the returned usage. */
   onRetry?: RetryOptions["onRetry"];
 }
@@ -435,7 +445,8 @@ export interface ScenarioTriageResult {
 export function buildScenarioTriagePrompt(
   description: string,
   scenarios: Scenario[],
-  changed: number[]
+  changed: number[],
+  platforms: readonly PlatformId[] = []
 ): string {
   const numbered = scenarios
     .map((scenario, index) => {
@@ -448,9 +459,11 @@ export function buildScenarioTriagePrompt(
 would be built, and edited it. Judge **only the sentences marked as theirs**, in the context of
 the whole list.
 
+${describePlatforms(platforms)}
+
 The platform can reach exactly these, and nothing else:
 
-${implementedCapabilities().map((capability) => `- ${capability}`).join("\n")}
+${implementedCapabilities(platforms).map((capability) => `- ${capability}`).join("\n")}
 
 Plus, always and for free: the goof's own state, a control panel, and a log. Graphics are
 rendered on an overlay from a fixed component library. The control panel can offer these kinds
@@ -513,8 +526,12 @@ async function triageScenariosOnce(
       "You are checking whether sentences a streamer wrote describe something a stream" +
       " segment platform can build. You answer with problems and nothing else.",
     prompt:
-      buildScenarioTriagePrompt(options.description, options.scenarios, options.changed) +
-      correction,
+      buildScenarioTriagePrompt(
+        options.description,
+        options.scenarios,
+        options.changed,
+        options.platforms
+      ) + correction,
     maxOutputTokens: MAX_GATE_OUTPUT_TOKENS,
     reasoning: TRIAGE_REASONING,
     schema: scenarioTriageSchema,

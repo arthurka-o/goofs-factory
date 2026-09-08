@@ -11,6 +11,7 @@ import type {
   ControlDescriptor,
   ControlValue,
   GoofCapability,
+  PlatformId,
   Viewer,
 } from "@goofs/goof-sdk";
 import type {
@@ -120,6 +121,19 @@ export const goofDefinitions = sqliteTable("goof_definitions", {
   origin: text("origin").$type<"generated" | "library">().notNull().default("generated"),
   authorStreamerId: text("author_streamer_id").references(() => streamers.id),
   visibility: text("visibility").$type<"private" | "library">().notNull().default("private"),
+  /**
+   * The streaming platform(s) this goof targets, picked at step 0 and **fixed for the life of
+   * the definition** — a port to another platform is a regeneration, not an edit. Drives which
+   * platform namespace (`goof.twitch`) the bundle was written against, so it is carried on
+   * every version's `spec` too; this column is the definition-level convenience copy.
+   *
+   * Defaults to `["twitch"]`: v1 is Twitch-only, and every goof generated before step 0 existed
+   * was a Twitch goof.
+   */
+  platforms: text("platforms", { mode: "json" })
+    .$type<PlatformId[]>()
+    .notNull()
+    .default(sql`'["twitch"]'`),
   /**
    * The **living** copy of the approved scenarios — the ones a step-13 revision accrues to.
    *

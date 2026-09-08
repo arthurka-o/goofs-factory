@@ -10,6 +10,8 @@ import type {
   LlmOptions,
   LogLevel,
   ObjectSpec,
+  PlatformId,
+  TwitchSource,
   Unsubscribe,
   Viewer,
 } from "@goofs/goof-sdk";
@@ -17,6 +19,7 @@ import type { SynthesisResult, TtsRegistry } from "@goofs/tts";
 import type { VoiceBinding } from "@goofs/types";
 import { ClipDirector } from "./audio";
 import { ControlRegistry } from "./controls";
+import { createTwitchDirector } from "./twitch";
 import { describeSpec, objectToZod } from "./schema";
 import { PoolRegistry } from "./pool";
 import { GoofStateHandle } from "./state";
@@ -63,6 +66,17 @@ export interface MeteredUsage {
 
 export interface GoofContextDeps<TState> {
   chat: ChatSource;
+  /**
+   * The platform-side source behind `goof.twitch` — the real EventSub + Helix source, the
+   * simulated one a rehearsal drives, or the per-instance router between them.
+   *
+   * Optional, and **absent means the goof picked no platform, or Twitch is not connected yet**:
+   * every `goof.twitch` method becomes a logged no-op (`docs/Platforms.md` open question 2), the
+   * same shape as `goof.audio.play` on an unassigned control. A goof that did pick Twitch but
+   * whose streamer has not finished OAuth still gets a context built without this, so nothing
+   * needs to special-case it.
+   */
+  twitch?: TwitchSource;
   /**
    * The model behind `goof.llm.complete`, **passed in** rather than imported.
    *
@@ -156,7 +170,7 @@ export interface GoofContextDeps<TState> {
 
 /** What the runtime keeps after handing the context to a goof. */
 export interface GoofRuntimeHandle<TState> {
-  context: GoofContext<TState>;
+  context: GoofContext<TState, PlatformId>;
   state: GoofStateHandle<TState>;
   dispatchControl(controlId: string, value: ControlValue): boolean;
   /**
@@ -272,6 +286,18 @@ export function createGoofContext<TState>(
     awaitTimeoutMs: deps.awaitClipTimeoutMs,
   });
 
+  const twitchDirector = createTwitchDirector({
+    source: deps.twitch,
+    useCapability,
+    onLog: deps.onLog,
+    readControl: (id) => controls.value(id),
+    onControlChange: (id, handler) => {
+      const unsubscribe = controls.on(id, handler);
+      subscriptions.push(unsubscribe);
+      return unsubscribe;
+    },
+  });
+
   /**
    * Written as a named generic rather than inline on the context object so the descriptor's
    * type parameter survives: the provider hands back a value typed by the Zod schema we
@@ -373,7 +399,7 @@ export function createGoofContext<TState>(
     };
   }
 
-  const context: GoofContext<TState> = {
+  const context: GoofContext<TState, PlatformId> = {
     chat: {
       onMessage(handler) {
         useCapability("chat:read");
@@ -449,6 +475,8 @@ export function createGoofContext<TState>(
         deps.onAudioStop(controlId);
       },
     },
+
+    twitch: twitchDirector.context,
 
     state: {
       get: () => state.get(),
@@ -529,6 +557,7 @@ export function createGoofContext<TState>(
       subscriptions.length = 0;
       speech.dispose();
       clips.dispose();
+      twitchDirector.dispose();
       pools.dispose();
       controls.dispose();
     },

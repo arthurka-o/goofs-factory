@@ -5,6 +5,8 @@ import { env } from "./env";
 import { db } from "./db";
 import { SimulatedChatSource } from "./chatSource/simulated";
 import { TWITCH_SOURCE, TwitchChatSource } from "./chatSource/twitch";
+import { SimulatedTwitchSource } from "@goofs/twitch";
+import { TwitchAuthSession, TwitchPlatformSource } from "@goofs/twitch/real";
 import { GoofManager } from "./goof/manager";
 import { GenerationJobs } from "./goof/generation";
 import { pruneGenerationHistory } from "./goof/generationRetention";
@@ -37,15 +39,31 @@ async function main(): Promise<void> {
   // `msg.source` in rehearsal sees exactly what it will see live; announcing itself as a
   // simulator would hand generated code a way to detect that it is being rehearsed.
   const simulated = new SimulatedChatSource({ source: TWITCH_SOURCE });
-  // Constructed eagerly (the constructor only stores db + streamerId) so the manager always
-  // has a source object to route `live` instances to; `connectTwitch` opens the socket.
-  const twitch = new TwitchChatSource(db, env.streamerId);
+  // One auth session for the streamer, shared by both real Twitch sources so they do not race
+  // each other persisting Twitch's rotated refresh token. Nothing connects until an instance
+  // goes `live`; `connectTwitch` / `connectTwitchPlatform` open their sockets.
+  const twitchAuth = new TwitchAuthSession({
+    db,
+    streamerId: env.streamerId,
+    clientId: env.twitchClientId,
+    clientSecret: env.twitchClientSecret,
+  });
+  // Constructed eagerly (the constructors only stash the session) so the manager always has a
+  // source object to route `live` instances to.
+  const twitch = new TwitchChatSource(twitchAuth);
+
+  // The same pair one namespace over — Twitch viewer count + stream events behind `goof.twitch`.
+  const simulatedTwitch = new SimulatedTwitchSource({ source: TWITCH_SOURCE });
+  const twitchPlatform = new TwitchPlatformSource({ authSession: twitchAuth });
 
   const manager = new GoofManager({
     db,
     simulated,
     twitch,
     connectTwitch: () => twitch.connect(),
+    simulatedTwitch,
+    twitchPlatform,
+    connectTwitchPlatform: () => twitchPlatform.connect(),
     broadcast: (event) => broadcast(event.goofInstanceId, event),
     cacheRoot: env.goofCacheDir,
     ttsRegistry,
@@ -108,6 +126,7 @@ async function main(): Promise<void> {
     // Suspend rather than stop: `running` must survive, or boot comes back up with nothing.
     await manager.shutdown();
     twitch.disconnect();
+    twitchPlatform.disconnect();
     server.close(() => process.exit(0));
     setTimeout(() => process.exit(0), 5000).unref();
   };

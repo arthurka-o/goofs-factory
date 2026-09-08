@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { addUsage, type LlmProvider, type LlmUsage, type ReasoningEffort } from "@goofs/llm";
-import { BUNDLE_TEST } from "@goofs/goof-sdk";
+import { BUNDLE_TEST, type PlatformId } from "@goofs/goof-sdk";
 import type { Scenario } from "@goofs/types";
 import { stripFence } from "./generate";
 import {
@@ -115,6 +115,8 @@ export interface WriteTestsOptions {
   provider: LlmProvider;
   example: WorkedExample;
   description: string;
+  /** The platform(s) the goof targets — selects the surface and the take steps. */
+  platforms?: readonly PlatformId[];
   /** What the streamer approved. Empty for the CLI path: the description is then all there is. */
   scenarios?: Scenario[];
   /** Overrides `TESTS_REASONING`. Exists so the effort can be measured rather than assumed. */
@@ -179,18 +181,28 @@ async function ask(
   options: WriteTestsOptions,
   correction: string
 ): Promise<{ tests: string; usage: LlmUsage }> {
-  return askWith(options, buildTestsPrompt(options.description, options.scenarios ?? []), correction);
+  return askWith(
+    options,
+    buildTestsPrompt(options.description, options.scenarios ?? [], options.platforms),
+    correction
+  );
 }
 
 async function askWith(
-  options: { provider: LlmProvider; example: WorkedExample; reasoning?: ReasoningEffort; onRetry?: RetryOptions["onRetry"] },
+  options: {
+    provider: LlmProvider;
+    example: WorkedExample;
+    platforms?: readonly PlatformId[];
+    reasoning?: ReasoningEffort;
+    onRetry?: RetryOptions["onRetry"];
+  },
   userPrompt: string,
   correction: string
 ): Promise<{ tests: string; usage: LlmUsage }> {
   return withOneRetryMetered(
     async (retryCorrection) => {
       const result = await options.provider.generateObject({
-        system: buildSystemPrompt(options.example),
+        system: buildSystemPrompt(options.example, options.platforms),
         prompt: userPrompt + correction + retryCorrection,
         schema: testsSchema,
         maxOutputTokens: MAX_TESTS_OUTPUT_TOKENS,
@@ -206,6 +218,8 @@ export interface ReviseTestsOptions {
   provider: LlmProvider;
   example: WorkedExample;
   description: string;
+  /** The platform(s) the goof targets. */
+  platforms?: readonly PlatformId[];
   /** The sentences the streamer had approved, with their change merged in. */
   scenarios: Scenario[];
   /** Those sentences before the change — the anchor for cases that must not shift. */
@@ -231,7 +245,8 @@ export async function reviseTests(options: ReviseTestsOptions): Promise<WrittenT
     options.description,
     options.previousScenarios,
     options.scenarios,
-    options.previousTests
+    options.previousTests,
+    options.platforms
   );
 
   const first = await askWith(options, basePrompt, "");

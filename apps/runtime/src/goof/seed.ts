@@ -9,7 +9,12 @@ import {
   streamers,
   type Db,
 } from "@goofs/db";
-import { SDK_VERSION, type ControlDescriptor, type GoofBundleFiles } from "@goofs/goof-sdk";
+import {
+  SDK_VERSION,
+  type ControlDescriptor,
+  type GoofBundleFiles,
+  type PlatformId,
+} from "@goofs/goof-sdk";
 import type { GoofSpec } from "@goofs/types";
 import { asDescriptors, pruneControlValues } from "./controlValues";
 import { compileBundle } from "./loader";
@@ -42,6 +47,14 @@ export const CONTRACT_GOOFS = [
     name: "Soundboard",
     description:
       "Twelve pads the streamer assigns their own sound clips to, then plays from the control panel or the number-row hotkeys.",
+    kind: "static" as const,
+  },
+  {
+    slug: "curtain",
+    definitionId: "def-curtain",
+    name: "Capacity Curtain",
+    description:
+      "A curtain falls over the whole stream when the viewer count crosses a threshold the streamer sets — for a bit like 'only 8,000 people can watch this stream'.",
     kind: "static" as const,
   },
 ];
@@ -121,6 +134,11 @@ export interface StoreVersionIdentity {
   name: string;
   description: string;
   /**
+   * The platform(s) this goof targets. Written to the definition column and frozen onto the
+   * version's `spec`. Defaults to `["twitch"]` when omitted — the CLI and pre-step-0 callers.
+   */
+  platforms?: PlatformId[];
+  /**
    * Omit to derive it from what the bundle declared.
    *
    * A generated goof has no one to ask — nobody has read the code, and the streamer described
@@ -192,6 +210,9 @@ export async function seedGoofBundle(
     kind: fixture.kind,
     origin: "library",
     visibility: "library",
+    // Every contract goof targets Twitch — the only platform, and the one `goof.twitch` (which
+    // the curtain goof exercises) lives under.
+    platforms: ["twitch"],
     panelMode: "test",
     chatMode: "dry",
   });
@@ -228,6 +249,7 @@ export async function storeGoofVersion(
   db.insert(streamers).values({ id: streamerId }).onConflictDoNothing().run();
 
   const compiled = await compileBundle(files, { cacheRoot: options.cacheRoot });
+  const platforms = identity.platforms ?? identity.spec?.platforms ?? ["twitch"];
 
   db.insert(goofDefinitions)
     .values({
@@ -237,6 +259,7 @@ export async function storeGoofVersion(
       kind: identity.kind ?? (compiled.capabilities.includes("llm") ? "llm-enabled" : "static"),
       origin: identity.origin,
       visibility: identity.visibility,
+      platforms,
       authorStreamerId: identity.origin === "generated" ? streamerId : null,
       // Set once, on the insert; `onConflictDoNothing` leaves an existing definition's alone.
       forkedFrom: identity.forkedFrom ?? null,

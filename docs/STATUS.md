@@ -7,8 +7,8 @@ Last verified: 2026-09-04 on `master`, which is the working branch — all work 
 
 ## Gate
 
-`pnpm typecheck` — 12 tasks, clean. `pnpm test` — **346 passing, 0 failing** (codegen 123,
-runtime 107, platform-primitives 39, tts 19, llm 20, web 38). `pnpm test:browser` — 5 passing,
+`pnpm typecheck` — 13 tasks, clean. `pnpm test` — **362 passing, 0 failing** (codegen 126,
+runtime 109, platform-primitives 50, tts 19, llm 20, web 38, twitch 4). `pnpm test:browser` — 5 passing,
 separate because it needs Playwright's Chromium on the machine, which `pnpm test`'s "runs on a
 fresh checkout" promise cannot cover.
 
@@ -24,13 +24,14 @@ rather than the import graph.
 |---|---|
 | M0 Foundations | **Partial.** Scaffold, SQLite, secrets, both processes run. No `litestream`, nothing deployed, `docker compose build` still never run. |
 | M1 Twitch auth + chat | **Done.** OAuth against a real Twitch app; a real message from a real channel arrived. The same OAuth is now site sign-in (`apps/web/src/lib/auth.ts`) — DB-backed sessions, per-tenant scoping. `sendMessage` is the one part unexercised — it posts into a live channel, so it sits behind `twitch-probe --send`. |
-| M2 The contract | **Done.** All three "done when" conditions automated in `apps/runtime/test/contract.test.ts`, now against **three** structurally different goofs — `spotlight`, `bingo`, and `soundboard` (no view, no state, no capability; exists to hold the `audio` control kind honest). |
+| M2 The contract | **Done.** All three "done when" conditions automated in `apps/runtime/test/contract.test.ts`, now against **four** structurally different goofs — `spotlight`, `bingo`, `soundboard` (no view, no state, no capability; holds the `audio` control kind honest), and `curtain` (view + `twitch:viewers`, no chat/pool/metered call; holds the per-platform reach honest). |
 | M3 Overlay host + panel + graphics library | **Done.** All three verified against both goofs on real processes. |
 | M4 TTS + audio-reactive animation | **Done.** Real speech via Azure; one speaker and two independent speakers both asserted by the browser harness. Every TTS and LLM call is metered per instance. |
 | M5 Dry-mode | **Done, reworked.** Rehearsal is now **takes** — a goof's own `logic.test.ts` cases replayed against its live instance, one step at a time, so the streamer watches each on the real overlay (auto-paced or click-stepped, assertions ticking). The self-driving cast, the burst and the LLM chatter are deleted; `SimulatedChatSource` is `inject` plus a canned filler toggle. Chat source is **per instance** (`goof_instances.panelMode` / `chatMode`) and every message the goof sees is pushed to the panel's feed. **Phase 2 landed** — `GoofTest.beat()` paces a take beat to beat, `GoofTestCase.demonstrates` tags a case with the sentence it shows. **Phase 3 (streamer-authored takes) is deferred** (2026-09-03) — the work instead is *take quality*: the scenario prompt leads with the goof's signature moment and the tests prompt asks case one to be the headline take (signature moment start to finish, ≥2 beats), edge cases lean and last; the panel features takes with ≥2 beats (`InstanceSnapshot.rehearsal.takes[].beats`) and folds the rest into "quick checks"; `goofs/spotlight/logic.test.ts` reordered to match. `apps/runtime/test/rehearsal.test.ts`, `chatMode.test.ts`. Design: `docs/Rehearsal.md`. Not yet run against a real generated goof (only the seeded fixtures); `tests-probe` flags a beat-less case one. |
 | M6 LLM codegen pipeline | **Partial.** See below. |
 | M7 Feedback pass (step 13) | **Partial.** Revise-in-place is built: feedback → new approved sentence → tests rewrite → `reviseBundle` (round one) → repair rounds → version N+1 in the same definition, LLM changelog, `generation_runs.basis` set. Instance is not repinned; the streamer promotes or rolls back from a Versions panel on the control panel. Library goofs are forked first. Not yet run against a real vendor. See "Step 13 and the library" below. |
-| M8–M9 | Not started. |
+| M8 Closed beta | **Not started.** Full plan and sequence in [Beta.md](Beta.md): Phase 0 measurement (score the pipeline, pick Kimi M3 vs DeepSeek) → one primitive (Twitch viewer count, or test-gap fixes) → deploy + tenancy fixes + spend guard + access control + self-serve first-run flow → dogfood → cold outreach. Onboarding is fully self-serve, allowlist-gated; no metering, no payment. Target: first external streamer live early Nov 2026. **Platform-integration architecture + Tier A/B built** (2026-09-07, [Platforms.md](Platforms.md)): `GoofContext<TState, TPlatform>`, `goof.twitch` (viewer count, stream lifecycle, raid/follow/sub/gift/resub/cheer), `@goofs/twitch` (real EventSub + Helix, simulated source, per-instance router on the `chatMode` axis), step-0 platform pick, take steps (`test.setViewers` / `test.raid` / …), `goofs/curtain`, `SDK_VERSION 6`. Tier C (channel points / predictions / polls / hype train) is names-only in the capability union + OAuth scope list. **Not yet run against a real Twitch channel or a real vendor generation.** |
+| M9 Remaining unit tests | **Not started.** platform-primitives (pool selection, state merging, coalesced writes) and codegen (validation + repair against a mocked LLM). |
 
 ## M6, precisely
 

@@ -9,6 +9,7 @@ import {
   BUNDLE_TEST,
   BUNDLE_VIEW,
   type GoofBundleFiles,
+  type PlatformId,
 } from "@goofs/goof-sdk";
 import type { Scenario } from "@goofs/types";
 import {
@@ -188,6 +189,8 @@ export interface GenerateOptions {
   onRetry?: (err: LlmAnswerUnusableError) => void;
   example: WorkedExample;
   description: string;
+  /** The platform(s) the goof targets — selects the surface and the `start` signature. */
+  platforms?: readonly PlatformId[];
   /** What the streamer approved, when there is anything. See `PipelineOptions.scenarios`. */
   scenarios?: Scenario[];
   /**
@@ -239,7 +242,7 @@ async function generateBundleOnce(
   correction: string
 ): Promise<GeneratedBundle> {
   const result = await options.provider.generateObject({
-    system: buildSystemPrompt(options.example),
+    system: buildSystemPrompt(options.example, options.platforms),
     prompt:
       buildGenerationPrompt(options.description, options.scenarios, options.tests) + correction,
     schema: bundleSchema,
@@ -282,7 +285,7 @@ async function repairBundleOnce(
   correction: string
 ): Promise<GeneratedBundle> {
   const result = await options.provider.generateObject({
-    system: buildSystemPrompt(options.example),
+    system: buildSystemPrompt(options.example, options.platforms),
     prompt:
       buildRepairPrompt(
         options.description,

@@ -1,7 +1,11 @@
 import { createRequire } from "node:module";
 import { dirname, relative } from "node:path";
 import ts from "typescript";
-import { ALL_CAPABILITIES, type GoofCapability } from "@goofs/goof-sdk";
+import {
+  IMPLEMENTED_CAPABILITIES,
+  type GoofCapability,
+  type PlatformId,
+} from "@goofs/goof-sdk";
 
 /**
  * The half of the prompt that describes the platform: every type a bundle is written
@@ -88,24 +92,50 @@ function emitDeclarations(packageName: string): Map<string, string> {
   return emitted;
 }
 
-function renderPackage(packageName: string): string {
+/**
+ * Declaration files that describe a platform-specific namespace, keyed by the `PlatformId` they
+ * belong to. Rendered into the surface only when a goof picked that platform — a Twitch+YouTube
+ * goof (or a no-platform one) sees only the neutral core, which is strictly better generation
+ * (`docs/Platforms.md`: "fewer irrelevant primitives").
+ */
+const PLATFORM_FILES: Record<PlatformId, readonly string[]> = {
+  twitch: ["twitch.ts", "twitch.d.ts"],
+};
+
+function renderPackage(packageName: string, skip: ReadonlySet<string>): string {
   const emitted = emitDeclarations(packageName);
   // Sorted, so the same tree always produces byte-identical prompt text. Prompt caching and
   // any future comparison between two generation runs both depend on it.
   return [...emitted.keys()]
+    .filter((path) => !skip.has(path))
     .sort()
     .map((path) => `// ===== ${packageName}/${path} =====\n${emitted.get(path)!.trim()}`)
     .join("\n\n");
 }
 
-let cached: string | undefined;
+const cachedByPlatforms = new Map<string, string>();
 
 /**
- * The full platform surface, as TypeScript declarations. Memoized: it costs a compiler
- * program per package and cannot change while the process is alive.
+ * The platform surface a goof is written against, as TypeScript declarations — the neutral
+ * core always, plus the namespace for each platform this goof picked.
+ *
+ * Memoized per platform set: it costs a compiler program per package and cannot change while
+ * the process is alive.
  */
-export function contractSurface(): string {
-  cached ??= CONTRACT_PACKAGES.map(renderPackage).join("\n\n");
+export function contractSurface(opts: { platforms?: readonly PlatformId[] } = {}): string {
+  const platforms = [...(opts.platforms ?? [])].sort();
+  const key = platforms.join(",");
+  let cached = cachedByPlatforms.get(key);
+  if (cached === undefined) {
+    const skip = new Set<string>();
+    for (const [platform, files] of Object.entries(PLATFORM_FILES)) {
+      if (!platforms.includes(platform as PlatformId)) {
+        for (const file of files) skip.add(file);
+      }
+    }
+    cached = CONTRACT_PACKAGES.map((pkg) => renderPackage(pkg, skip)).join("\n\n");
+    cachedByPlatforms.set(key, cached);
+  }
   return cached;
 }
 
@@ -113,10 +143,10 @@ export function contractSurface(): string {
  * The member names declared on `GoofContext`, read out of the SDK's own source.
  *
  * Triage needs to know what the platform can actually do, and the union in `capabilities.ts`
- * does not answer that: `stats` is in `ALL_CAPABILITIES` and has no namespace behind it. A
- * hand-kept second list would be wrong the week after a capability lands, and it fails in the
- * direction that costs most — refusing goofs we can now build, silently, with no test able to
- * tell because both lists were written by the same hand on the same day.
+ * does not answer that: the reserved `twitch:*` tokens are in the union with no namespace
+ * behind them. A hand-kept second list would be wrong the week after a capability lands, and it
+ * fails in the direction that costs most — refusing goofs we can now build, silently, with no
+ * test able to tell because both lists were written by the same hand on the same day.
  *
  * So this reads the interface. It is the same derivation the prompt already runs on, one
  * question narrower.
@@ -155,24 +185,64 @@ function declaredMembers(packageName: string, typeName: string): Set<string> {
   return names;
 }
 
-let cachedCapabilities: GoofCapability[] | undefined;
+const cachedCapabilities = new Map<string, GoofCapability[]>();
 
 /**
- * The capabilities that have something behind them, as opposed to the ones that have a name.
+ * The capabilities that have something behind them, for the platform(s) a goof picked — as
+ * opposed to the ones that have a name.
  *
  * `chat:read` and `chat:send` both resolve to the `chat` namespace, which is the right
  * granularity for this question: triage asks whether the platform can reach chat at all, and
  * the read/write split is a declaration a bundle makes about itself, not a thing that can be
  * missing.
+ *
+ * The `twitch:*` tokens need one notch finer: they all live under `goof.twitch`, so mapping on
+ * `split(":")[0]` would read a reserved `twitch:polls` as implemented the moment the namespace
+ * exists. Instead the check reads one level deeper — `twitch:viewers` is implemented iff
+ * `TwitchContext` declares a `viewers` member — and only for a goof that actually picked Twitch.
  */
-export function implementedCapabilities(): GoofCapability[] {
-  if (cachedCapabilities === undefined) {
+export function implementedCapabilities(
+  platforms: readonly PlatformId[] = []
+): GoofCapability[] {
+  const key = [...platforms].sort().join(",");
+  let cached = cachedCapabilities.get(key);
+  if (cached === undefined) {
     const members = declaredMembers("@goofs/goof-sdk", "GoofContext");
-    cachedCapabilities = ALL_CAPABILITIES.filter((capability) =>
-      members.has(capability.split(":")[0])
-    );
+    const twitchMembers = members.has("twitch")
+      ? declaredMembers("@goofs/goof-sdk", "TwitchContext")
+      : new Set<string>();
+
+    cached = IMPLEMENTED_CAPABILITIES.filter((capability) => {
+      if (capability.startsWith("twitch:")) {
+        if (!platforms.includes("twitch")) return false;
+        const sub = capability.slice("twitch:".length);
+        return (
+          twitchMembers.has(sub) || (sub === "events" && twitchMembers.has("stream"))
+        );
+      }
+      return members.has(capability.split(":")[0]);
+    });
+    cachedCapabilities.set(key, cached);
   }
-  return cachedCapabilities;
+  return cached;
+}
+
+/** Human-readable label per platform, for the one prompt line that states the pick. */
+const PLATFORM_LABELS: Record<PlatformId, string> = {
+  twitch: "Twitch",
+};
+
+/**
+ * The sentence a prompt uses to state which platform the goof targets, so triage and drafting
+ * reason about the picked platform's surface — "reacts to a raid" is buildable for a Twitch
+ * goof and out of reach for one that picked nothing.
+ */
+export function describePlatforms(platforms: readonly PlatformId[]): string {
+  if (platforms.length === 0) {
+    return "This goof targets no specific streaming platform — only the neutral core (chat, its own state, controls, voice, and the language model) is available.";
+  }
+  const names = platforms.map((p) => PLATFORM_LABELS[p]).join(" and ");
+  return `This goof targets ${names}. ${names}-specific reach (viewer count, stream lifecycle, raids, follows, subs, cheers) is available; anything specific to another platform is not.`;
 }
 
 let cachedControlKinds: string[] | undefined;

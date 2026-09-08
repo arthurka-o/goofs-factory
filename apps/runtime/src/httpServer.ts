@@ -4,7 +4,12 @@ import { basename, join } from "node:path";
 import { eq } from "drizzle-orm";
 import { goofDefinitions, goofInstances, type Db } from "@goofs/db";
 import { resolveLlmProvider } from "@goofs/llm";
-import type { ControlDispatch, PlatformAction, SubmittedScenario } from "@goofs/types";
+import type {
+  ControlDispatch,
+  PlatformAction,
+  PlatformId,
+  SubmittedScenario,
+} from "@goofs/types";
 import { env } from "./env";
 import { placeholderDescription } from "./goof/example";
 import {
@@ -85,6 +90,9 @@ export function createHttpServer(deps: HttpServerDeps) {
       ok: true,
       provider: { name: provider.name, model: provider.model, real: provider.real },
       placeholder: placeholderDescription(),
+      // v1 is a 1-of-N pick with Twitch the only option (`docs/Platforms.md`). The list is here
+      // rather than hardcoded in the web app so adding `youtube` is a runtime change.
+      platforms: { options: [{ id: "twitch", label: "Twitch" }], default: ["twitch"] },
     });
   });
 
@@ -98,6 +106,7 @@ export function createHttpServer(deps: HttpServerDeps) {
       description?: unknown;
       override?: unknown;
       scenarios?: unknown;
+      platforms?: unknown;
     };
     const description = String(body.description ?? "").trim();
     if (!description) {
@@ -122,6 +131,7 @@ export function createHttpServer(deps: HttpServerDeps) {
         streamerId,
         override: body.override === true,
         scenarios: toSubmittedScenarios(body.scenarios),
+        platforms: toPlatforms(body.platforms),
       });
       res.json({ ok: true, job: toJobView(job) });
     } catch (err) {
@@ -416,6 +426,14 @@ export function createHttpServer(deps: HttpServerDeps) {
  * browser is a hint that the second pass re-derives for anything the streamer touched, so a
  * client lying about it buys nothing; `edited` only ever costs an extra small call.
  */
+/** The step-0 pick, validated. Anything unrecognised falls back to Twitch — the v1 default. */
+function toPlatforms(raw: unknown): PlatformId[] {
+  const known: PlatformId[] = ["twitch"];
+  if (!Array.isArray(raw)) return ["twitch"];
+  const picked = raw.filter((p): p is PlatformId => known.includes(p as PlatformId));
+  return picked.length > 0 ? picked : ["twitch"];
+}
+
 function toSubmittedScenarios(raw: unknown): SubmittedScenario[] {
   if (!Array.isArray(raw)) return [];
 

@@ -1,7 +1,8 @@
 import { z } from "zod";
 import type { LlmProvider, LlmUsage } from "@goofs/llm";
 import type { Scenario } from "@goofs/types";
-import { controlKinds, implementedCapabilities } from "./surface";
+import type { PlatformId } from "@goofs/goof-sdk";
+import { controlKinds, describePlatforms, implementedCapabilities } from "./surface";
 import { withOneRetryMetered, type RetryOptions } from "./retry";
 import { DRAFT_REASONING, MAX_GATE_OUTPUT_TOKENS } from "./triage";
 
@@ -95,6 +96,8 @@ const scenariosSchema = z.object({
 export interface DraftScenariosOptions {
   provider: LlmProvider;
   description: string;
+  /** The platform(s) the goof targets — the draft is held to that surface. */
+  platforms?: readonly PlatformId[];
   /** See `RetryOptions.onRetry`. The retry's cost is already folded into the returned usage. */
   onRetry?: RetryOptions["onRetry"];
 }
@@ -113,14 +116,19 @@ export interface ScenarioDraft {
  * what the generation prompt is later held to, so a sentence promising something the platform
  * cannot do becomes a repair loop arguing with the contract.
  */
-export function buildScenariosPrompt(description: string): string {
+export function buildScenariosPrompt(
+  description: string,
+  platforms: readonly PlatformId[] = []
+): string {
   return `A streamer has described a stream segment they want built. Write the short list of
 sentences they will be shown before it is built, so they can catch a misunderstanding now
 rather than after it is code.
 
+${describePlatforms(platforms)}
+
 The platform can reach exactly these, and nothing else:
 
-${implementedCapabilities().map((capability) => `- ${capability}`).join("\n")}
+${implementedCapabilities(platforms).map((capability) => `- ${capability}`).join("\n")}
 
 Plus, always and for free: the goof's own state, a control panel, and a log. Graphics are
 rendered on an overlay from a fixed component library. The control panel can offer these kinds
@@ -206,7 +214,7 @@ async function draftScenariosOnce(
     system:
       "You describe what a stream segment will do, in short plain sentences a streamer can" +
       " read and correct. You answer with the sentences and nothing else.",
-    prompt: buildScenariosPrompt(options.description) + correction,
+    prompt: buildScenariosPrompt(options.description, options.platforms) + correction,
     schema: scenariosSchema,
     maxOutputTokens: MAX_GATE_OUTPUT_TOKENS,
     reasoning: DRAFT_REASONING,

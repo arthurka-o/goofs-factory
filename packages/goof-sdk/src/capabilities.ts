@@ -12,19 +12,17 @@
  * `controls` and `log` are universal, free, and always present; declaring them would be
  * ceremony that every bundle repeats and nobody reads.
  *
- * **`stats` is reserved and has no namespace on `GoofContext` yet.** The pre-M6
- * [contract dry-run](../../../docs/Contract%20Dry-Run.md) found that the viewer-count goofs
- * cannot state what they are: their whole input is the stream's own state, and the only
- * declaration available to them was `[]` — the empty array bingo uses to mean *I touch
- * nothing external*. A declaration that can assert the exact opposite of the truth is worse
- * than no declaration, which is why `capabilities.ts` is required in the first place.
- *
- * The name is reserved rather than implemented because there is still no viewer-count
- * provider to design against, and an interface whose only implementation is a fake is how the
- * first build shipped `selectedViewer`. Reserving costs nothing and is worth doing now
- * specifically because this value is stored on every definition version: a union that grows
- * later means every bundle generated before then predates it. The namespace arrives with
- * *Only N people can watch this stream*, which forces its shape honestly.
+ * **Platform reach is per-platform, under a `twitch:` prefix.** `docs/Platforms.md` replaced
+ * the reserved single `stats` token — which the contract dry-run found could only ever be `[]`
+ * for a viewer-count goof, i.e. the exact opposite of the truth — with tokens named for the
+ * platform the reach belongs to. `twitch:viewers` (the polled count) and `twitch:events`
+ * (raid / follow / sub / gift / resub / cheer, and stream online/offline) are **implemented**:
+ * they have `goof.twitch.viewers` and `goof.twitch.events` / `goof.twitch.stream` behind them.
+ * `twitch:channel-points`, `twitch:predictions`, `twitch:polls` and `twitch:hype-train` are
+ * **reserved** — the names are in the union so a bundle stored now does not predate them, but
+ * there is no namespace yet and `capabilities.ts` declaring one is a validation error until a
+ * specific goof forces each shape. A `twitch:*` token is only valid at all for a goof that
+ * picked Twitch as its platform.
  *
  * **Reading chat and writing to it are separate capabilities**, and the asymmetry is the point.
  * `chat:read` observes; `chat:send` posts into the streamer's channel *under the streamer's own
@@ -58,16 +56,42 @@ export type GoofCapability =
   | "tts"
   | "llm"
   | "audio"
-  | "stats";
+  | "twitch:viewers"
+  | "twitch:events"
+  | "twitch:channel-points"
+  | "twitch:predictions"
+  | "twitch:polls"
+  | "twitch:hype-train";
 
-export const ALL_CAPABILITIES: readonly GoofCapability[] = [
+/**
+ * Capabilities with something behind them right now — a namespace on `GoofContext` a bundle
+ * can actually call. This is what a declaration in `capabilities.ts` may name.
+ */
+export const IMPLEMENTED_CAPABILITIES: readonly GoofCapability[] = [
   "chat:read",
   "chat:send",
   "pool",
   "tts",
   "llm",
   "audio",
-  "stats",
+  "twitch:viewers",
+  "twitch:events",
+];
+
+/**
+ * Names held in the union but not yet wired. Reserved so a bundle stored today does not predate
+ * them; declaring one is a validation error until a specific goof forces its shape.
+ */
+export const RESERVED_CAPABILITIES: readonly GoofCapability[] = [
+  "twitch:channel-points",
+  "twitch:predictions",
+  "twitch:polls",
+  "twitch:hype-train",
+];
+
+export const ALL_CAPABILITIES: readonly GoofCapability[] = [
+  ...IMPLEMENTED_CAPABILITIES,
+  ...RESERVED_CAPABILITIES,
 ];
 
 /**

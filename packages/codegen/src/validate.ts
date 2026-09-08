@@ -2,7 +2,9 @@ import {
   BUNDLE_CAPABILITIES,
   BUNDLE_TEST,
   checkBundleShape,
+  RESERVED_CAPABILITIES,
   type GoofBundleFiles,
+  type PlatformId,
 } from "@goofs/goof-sdk";
 import type { Scenario } from "@goofs/types";
 import { lintBundle } from "./rules";
@@ -50,6 +52,11 @@ export interface ValidateOptions {
    * existed, or from the CLI, is validated against the static checks alone.
    */
   scenarios?: Scenario[];
+  /**
+   * The platform(s) the goof picked at step 0. A `twitch:*` capability is only valid for a goof
+   * that picked Twitch; absent / empty means the neutral core only.
+   */
+  platforms?: readonly PlatformId[];
 }
 
 export function validateBundle(
@@ -67,9 +74,58 @@ export function validateBundle(
     ...lintBundle(files),
     ...typecheckBundle(files).map(toValidationProblem),
     ...checkScenarios(files, options.scenarios ?? []),
+    ...checkCapabilities(files, options.platforms ?? []),
   ];
 
   return { ok: problems.length === 0, problems };
+}
+
+/**
+ * The two ways a `capabilities.ts` declaration can name a token that typechecks but is not
+ * actually available: a **reserved** `twitch:*` name (in the union so a stored bundle does not
+ * predate it, but with no namespace yet), or a `twitch:*` name on a goof that did not pick
+ * Twitch as its platform. Both are a repair round, not a compile error — the token is a valid
+ * `GoofCapability` string.
+ */
+function checkCapabilities(
+  files: GoofBundleFiles,
+  platforms: readonly PlatformId[]
+): ValidationProblem[] {
+  const declared = declaredCapabilityTokens(files);
+  const problems: ValidationProblem[] = [];
+
+  for (const token of declared) {
+    if ((RESERVED_CAPABILITIES as readonly string[]).includes(token)) {
+      problems.push({
+        file: BUNDLE_CAPABILITIES,
+        line: 0,
+        message:
+          `\`${token}\` is a reserved capability with nothing behind it yet — there is no ` +
+          `\`goof.${token.replace(":", ".")}\` to call. Drop it.`,
+      });
+      continue;
+    }
+    if (token.startsWith("twitch:") && !platforms.includes("twitch")) {
+      problems.push({
+        file: BUNDLE_CAPABILITIES,
+        line: 0,
+        message:
+          `\`${token}\` is a Twitch capability, but this goof did not pick Twitch as its ` +
+          `platform, so \`goof.twitch\` is not available. Drop it.`,
+      });
+    }
+  }
+
+  return problems;
+}
+
+/** The bare string tokens in the `capabilities` array literal, comments stripped. */
+function declaredCapabilityTokens(files: GoofBundleFiles): string[] {
+  const source = files[BUNDLE_CAPABILITIES] ?? "";
+  const literal = /capabilities[^=]*=\s*\[([^\]]*)\]/s.exec(source);
+  if (literal === null) return [];
+  const body = literal[1].replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
+  return [...body.matchAll(/["'`]([^"'`]+)["'`]/g)].map((match) => match[1]);
 }
 
 /**

@@ -17,6 +17,7 @@ import {
   type GoofCapability,
   type GoofStart,
   type GoofTestCase,
+  type PlatformId,
 } from "@goofs/goof-sdk";
 
 const RUNTIME_PKG_DIR = resolve(
@@ -46,7 +47,7 @@ export class BundleCompileError extends Error {
 
 export interface CompiledBundle {
   bundleHash: string;
-  start: GoofStart<unknown>;
+  start: GoofStart<unknown, PlatformId>;
   /**
    * What `logic.test.ts` exported, or empty when the bundle has none.
    *
@@ -55,7 +56,7 @@ export interface CompiledBundle {
    * whichever variant was cached first. The cost is some dead code inside a compiled module
    * that no running instance ever calls.
    */
-  tests: GoofTestCase<unknown>[];
+  tests: GoofTestCase<unknown, PlatformId>[];
   /** The goof's declared starting state, used when an instance has no snapshot yet. */
   initialState: unknown;
   /** Stored on the version row so the panel can render before the goof has ever run. */
@@ -268,11 +269,11 @@ export async function compileBundle(
   const specifier =
     pathToFileURL(logicOut).href + (options.force ? `?t=${Date.now()}` : "");
   const module = (await import(specifier)) as {
-    start?: GoofStart<unknown>;
+    start?: GoofStart<unknown, PlatformId>;
     initialState?: unknown;
     controls?: ControlDescriptor[];
     capabilities?: GoofCapability[];
-    tests?: GoofTestCase<unknown>[];
+    tests?: GoofTestCase<unknown, PlatformId>[];
   };
 
   if (typeof module.start !== "function") {

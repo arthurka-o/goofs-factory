@@ -1,5 +1,5 @@
 import type { LlmAnswerUnusableError, LlmProvider, ReasoningEffort } from "@goofs/llm";
-import type { GoofBundleFiles } from "@goofs/goof-sdk";
+import type { GoofBundleFiles, PlatformId } from "@goofs/goof-sdk";
 import type { Scenario } from "@goofs/types";
 import {
   BUNDLE_REASONING,
@@ -37,6 +37,8 @@ export interface ReviseOptions {
   example: WorkedExample;
   /** The living description on the definition. */
   description: string;
+  /** The platform(s) the goof targets. */
+  platforms?: readonly PlatformId[];
   /** The streamer's feedback, verbatim. */
   feedback: string;
   /** The sentences the running version was built against. */
@@ -63,7 +65,7 @@ async function reviseBundleOnce(
   correction: string
 ): Promise<GeneratedBundle> {
   const result = await options.provider.generateObject({
-    system: buildSystemPrompt(options.example),
+    system: buildSystemPrompt(options.example, options.platforms),
     prompt:
       buildRevisePrompt(
         options.description,

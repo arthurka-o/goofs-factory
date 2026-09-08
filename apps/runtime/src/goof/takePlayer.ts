@@ -1,4 +1,11 @@
-import type { ControlValue, GoofTest, GoofTestCase } from "@goofs/goof-sdk";
+import type {
+  ControlValue,
+  GoofTest,
+  GoofTestCase,
+  PlatformId,
+  TwitchTestSteps,
+} from "@goofs/goof-sdk";
+import type { SimulatedTwitchSource } from "@goofs/twitch";
 import type { RuntimeEvent } from "@goofs/types";
 import type { GoofInstanceRuntime } from "./instance";
 import type { SimulatedChatSource } from "../chatSource/simulated";
@@ -58,6 +65,7 @@ export class TakePlayer {
 
   constructor(
     private readonly simulated: SimulatedChatSource,
+    private readonly simulatedTwitch: SimulatedTwitchSource,
     options: TakePlayerOptions = {}
   ) {
     this.stepBeatMs = options.stepBeatMs ?? STEP_BEAT_MS;
@@ -87,7 +95,9 @@ export class TakePlayer {
   ): Promise<void> {
     if (this.active) await this.stop();
 
-    const testCase = runtime.takeCases()[index] as GoofTestCase<unknown> | undefined;
+    const testCase = runtime.takeCases()[index] as
+      | GoofTestCase<unknown, PlatformId>
+      | undefined;
     if (!testCase) throw new Error(`This goof has no take at index ${index}`);
 
     const instanceId = runtime.instanceId;
@@ -165,7 +175,13 @@ export class TakePlayer {
       });
     };
 
-    const adapter = new LiveGoofTest(runtime, this.simulated, pace, reportAssert);
+    const adapter = new LiveGoofTest(
+      runtime,
+      this.simulated,
+      this.simulatedTwitch,
+      pace,
+      reportAssert
+    );
 
     try {
       await testCase.run(adapter);
@@ -221,10 +237,11 @@ export class TakePlayer {
  * action fires against the real goof, then hands control to `pace` so the streamer sees it
  * land before the next one.
  */
-class LiveGoofTest implements GoofTest<unknown> {
+class LiveGoofTest implements GoofTest<unknown>, TwitchTestSteps {
   constructor(
     private readonly runtime: GoofInstanceRuntime,
     private readonly simulated: SimulatedChatSource,
+    private readonly simulatedTwitch: SimulatedTwitchSource,
     private readonly pace: (label: string, kind: "action" | "beat") => Promise<void>,
     private readonly reportAssert: (passed: boolean, label: string) => void
   ) {}
@@ -270,6 +287,56 @@ class LiveGoofTest implements GoofTest<unknown> {
     await this.pace(`${Math.round(ms / 1000)}s pass`, "action");
   }
 
+  /* --- Twitch platform steps: drive the shared simulated source, then settle and pace. --- */
+
+  private async twitchStep(drive: () => void, label: string): Promise<void> {
+    drive();
+    await this.runtime.settleTake();
+    await this.pace(label, "action");
+  }
+
+  async setViewers(count: number | null): Promise<void> {
+    await this.twitchStep(
+      () => this.simulatedTwitch.setViewers(count),
+      count === null ? "viewer count unavailable" : `${count} viewers watching`
+    );
+  }
+  async raid(opts: { from?: string; viewers: number }): Promise<void> {
+    await this.twitchStep(
+      () => this.simulatedTwitch.raid(opts),
+      `${opts.from ?? "a channel"} raids with ${opts.viewers}`
+    );
+  }
+  async follow(from?: string): Promise<void> {
+    await this.twitchStep(() => this.simulatedTwitch.follow(from), `${from ?? "someone"} follows`);
+  }
+  async sub(opts: { from?: string; tier?: 1 | 2 | 3; gifted?: boolean } = {}): Promise<void> {
+    await this.twitchStep(() => this.simulatedTwitch.subscribe(opts), `${opts.from ?? "someone"} subscribes`);
+  }
+  async resub(
+    opts: { from?: string; tier?: 1 | 2 | 3; cumulativeMonths?: number; message?: string } = {}
+  ): Promise<void> {
+    await this.twitchStep(() => this.simulatedTwitch.resub(opts), `${opts.from ?? "someone"} resubscribes`);
+  }
+  async gift(opts: { gifter?: string | null; tier?: 1 | 2 | 3; total?: number } = {}): Promise<void> {
+    await this.twitchStep(
+      () => this.simulatedTwitch.gift(opts),
+      `${opts.gifter ?? "someone"} gifts ${opts.total ?? 1} sub(s)`
+    );
+  }
+  async cheer(opts: { user?: string | null; bits: number; message?: string }): Promise<void> {
+    await this.twitchStep(
+      () => this.simulatedTwitch.cheer(opts),
+      `${opts.user ?? "someone"} cheers ${opts.bits} bits`
+    );
+  }
+  async streamOnline(): Promise<void> {
+    await this.twitchStep(() => this.simulatedTwitch.streamOnline(), "the stream goes live");
+  }
+  async streamOffline(): Promise<void> {
+    await this.twitchStep(() => this.simulatedTwitch.streamOffline(), "the stream ends");
+  }
+
   async beat(label: string): Promise<void> {
     await this.runtime.settleTake();
     await this.pace(label, "beat");
@@ -311,7 +378,7 @@ function delay(ms: number): Promise<void> {
  * generator never reaches the handle through an alias. Wrong only for a hand-written case that
  * does, which then just paces per action: the safe direction.
  */
-function usesBeatPacing(run: GoofTestCase<unknown>["run"]): boolean {
+function usesBeatPacing(run: GoofTestCase<unknown, PlatformId>["run"]): boolean {
   return /\.beat\s*\(/.test(run.toString());
 }
 

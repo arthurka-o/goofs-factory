@@ -50,7 +50,15 @@ This also raises the stakes on the sandbox below: shared code running for many t
 
 ## Data sources & dry-mode
 
-**Chat is a provider abstraction, not "Twitch".** Twitch is the first implementation; YouTube, Kick, and whatever comes next are additional ones behind the same interface. The same holds for stats (viewer count and friends) and, when we build them, polls — a goof asks for a poll on some options and never learns which platform ran it. This is the same posture as speech synthesis and LLM inference below, for the same reason: a platform's vocabulary leaking into the goof contract makes it unswappable exactly when adding a second one becomes attractive. A goof reads `chat`, not `twitch`, and one definition then runs unchanged for a streamer on any supported service.
+**Chat is a provider abstraction, not "Twitch".** Twitch is the first implementation; YouTube, Kick, and whatever comes next are additional ones behind the same interface. A goof reads `chat`, not `twitch`, and one definition then runs unchanged for a streamer on any supported service. This is the same posture as speech synthesis and LLM inference below — a vendor's vocabulary leaking into the goof contract makes it unswappable exactly when adding a second one becomes attractive.
+
+> **Under revision (2026-09-07), [Platforms.md](Platforms.md).** The "same holds for stats and
+> polls" extension is being reversed: platforms have no parity and never will (channel points,
+> hype trains, bits are Twitch-only), so everything platform-specific beyond chat goes
+> *per-platform* under a `goof.twitch` namespace rather than a neutral abstraction — the streamer
+> picks the target platform before describing. Chat stays neutral (it's genuinely isomorphic and
+> the versus goof needs the unified stream). The speech/LLM vendor ban is unaffected: those are
+> swappable backends, not product choices.
 
 Dry-mode falls out of this rather than being a separate mechanism: **simulated chat is just another provider.** It isn't a sandboxed environment — it's the same live goof runtime with the simulated source bound instead of a real one. A goof shouldn't need to know or care whether its chat/stats input is real, simulated, or from a different platform than last stream; that's the runtime's business, not something the goof's code branches on.
 
@@ -70,7 +78,9 @@ This is deliberately broader than the TTS path, which is only the most obvious h
 
 ## Primitives & hosting
 
-Primitives are the ready-to-go TS scripts/types we build and maintain (chat, stats, speech synthesis, LLMs, others). LLMs combine them to produce a goof; they're the only way a goof's code touches the outside world. Where a primitive fronts a commodity service with several vendors or platforms — chat and stats (Twitch, YouTube, Kick), speech synthesis, LLM inference — that vendor sits behind a provider interface in its own package, and **no vendor's name or vocabulary appears anywhere else**. That spend is metered and marked up ([Business Model](Business%20Model.md)), so being able to shop cost and quality per vendor is a business capability; and a vendor's vocabulary leaking into the goof contract would make it unswappable exactly when leaving becomes attractive. They come in two halves: **server-side primitives**, reached through the context object passed into a goof's backend logic, and **overlay primitives**, the client-side components a goof's view composes.
+Primitives are the ready-to-go TS scripts/types we build and maintain (chat, speech synthesis, LLMs, platform reach, others). LLMs combine them to produce a goof; they're the only way a goof's code touches the outside world. Where a primitive fronts a **commodity service with interchangeable vendors** — speech synthesis, LLM inference, and chat (Twitch/YouTube/Kick chat really is the same message shape everywhere) — that vendor sits behind a provider interface in its own package, and **no vendor's name or vocabulary appears anywhere else**. That spend is metered and marked up ([Business Model](Business%20Model.md)), so being able to shop cost and quality per vendor is a business capability; and a vendor's vocabulary leaking into the goof contract would make it unswappable exactly when leaving becomes attractive. They come in two halves: **server-side primitives**, reached through the context object passed into a goof's backend logic, and **overlay primitives**, the client-side components a goof's view composes.
+
+Platform *reach beyond chat* — viewer count, follows/subs/raids, channel points — is the exception, and deliberately: those aren't interchangeable (see the revision note under "Data sources & dry-mode"). They live in a per-platform package (`packages/twitch`) that owns the platform's vocabulary, surfaced to goofs as `goof.twitch.*`. [Platforms.md](Platforms.md) is the design.
 
 Primitives should stay high-level (not thin `fetch` wrappers): the narrower the surface, the less the LLM has room to reinvent. The test is whether every caller has to finish the job by hand — if they do, the primitive stopped one step short, and each generated goof will finish it differently in code nothing can check. Asking a model for structured data is the clearest case: handed only a string, every goof re-invents prompting for JSON, parsing it, and validating it, so a goof declares the *shape* it wants instead and gets it back typed.
 
