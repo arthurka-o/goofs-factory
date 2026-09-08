@@ -92,8 +92,10 @@ Why it was a safe pick regardless of Phase 0:
 - Distinct DougDoug archetype (viewer-count threshold goofs) that is mechanically simple — the
   goofs are trivial, the primitive is the only missing piece.
 - Already anticipated: the capability name was reserved; triage excluded it pending a namespace.
-- Constraints: Twitch-only. Threshold + direction + hysteresis, per the
-  [Goof Catalog](Goof%20Catalog.md). Needed a 4th contract goof (`goofs/curtain`) — tiny.
+- Constraints: Twitch-only. The platform exposes the raw polled count (`goof.twitch.viewers`);
+  the threshold comparison and direction are the goof's own logic (a `gate` helper was built
+  and then removed 2026-09-08 — see [Goof Catalog](Goof%20Catalog.md)). Needed a 4th contract
+  goof (`goofs/curtain`) — tiny.
 
 So Phase 0's decision rule now chooses between "nothing more" and the test-observability fixes
 (`outward` sentences, overlay-derived state) — the capability path is closed.

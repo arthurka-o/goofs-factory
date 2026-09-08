@@ -131,9 +131,9 @@ The goof's input is the stream itself, not chat content.
 - **What it actually was**: two inversions of the same mechanic. In the first, Doug attempted a Cooking Simulator challenge that only functioned while the stream was **under** 8,000 viewers — chat's presence sabotaged him, and the attempt failed. He then flipped it: the stream would end the moment viewership dropped **below** 10,000, and he spent the stream actively trying to get people to leave so he could stop. Chat refused and "held the line" for the duration, which spawned a commemorative channel (DougDougLine).
 - **Needs**: Twitch Stats (live viewer count)
 - **Overlay**: the curtain/blocker graphic, live count against the threshold, and how close it is.
-- **Backend**: polls viewer count, compares against a threshold with a configurable direction (above/below) and hysteresis so it doesn't strobe on the boundary, toggles the gate.
-- **Control panel**: set the threshold, flip the direction, force open/closed, set hysteresis.
-- **Gap this exposes**: **direction is the whole goof** — the same primitive with the comparison flipped produces two entirely different bits. Confirms the viewer-count primitive should expose thresholds with direction and a flap-guard, not just a raw number. Also: real viewer counts are noisy and lag, so the hysteresis in `goof.twitch.viewers.gate` isn't optional polish.
+- **Backend**: reads the polled viewer count, compares it against a threshold with a configurable direction (above/below), toggles the curtain.
+- **Control panel**: set the threshold, flip the direction, force open/closed.
+- **Gap this exposes**: **direction is the whole goof** — the same primitive with the comparison flipped produces two entirely different bits. The platform exposes the raw count (`goof.twitch.viewers`) and nothing more: an early `gate` helper that bundled threshold + direction + hysteresis was tried and removed (2026-09-08) — it was one goof's logic in a shared package, and the "at least 1 viewer" hysteresis floor broke a real request for a threshold of 5. The comparison, and any flap-guard, are the goof's own few lines.
 
 ### I let Twitch Chat fill a Bingo Board - now we race to beat it
 
@@ -216,9 +216,8 @@ So the submission-pool primitive should expose all three and let the goof (or th
 - *Chat submission pool* — collect into a live pool, then select by streamer pick / random / LLM, per above. Recurs in Bingo, AI Invasion, Garfield, and any goof taking suggestions.
 - *Chat aggregation window* — buffer chat over an open/close window, hand the whole buffer to an LLM, commit one synthesised decision. GeoGuessr and TABS. Distinct from selecting an existing submission.
 - *Cast + script player* — named roles bound to voices by the streamer, and a sequential walker over `{speaker, line}` pairs. Garfield, D&D, Endless Debate, Jokebot.
-- *Threshold on a stream stat* — with direction and hysteresis, not a raw number.
-
 **Not a primitive — a property of one we already have**
+- *Threshold on a stream stat*. Tried as `goof.twitch.viewers.gate({ control, direction, hysteresis? })`; removed 2026-09-08. It is `count >= threshold` against a control's value — goof logic, ~6 lines, and the flap-guard (if any) is a per-goof choice, not one the platform should pick. The platform's job is the raw number.
 - *Persona*. The LLM primitive takes an initial prompt; that prompt is the persona. It needs to be streamer-editable at runtime (live prompt tweaking is half the entertainment in the GeoGuessr and TABS goofs) and it should carry the optional presentation bits a persona implies — a display name, a portrait, a voice alias. But there is no separate "persona primitive" to build.
 
 **Missing entirely from the current model**

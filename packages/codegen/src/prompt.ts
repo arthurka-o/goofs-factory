@@ -190,9 +190,9 @@ The surface above includes \`goof.twitch\` — viewer count, stream lifecycle, a
 - Write \`${BUNDLE_TEST}\` as \`GoofTestCase<State, "twitch">[]\`.
 - \`goof.twitch\` degrades to a logged no-op until the streamer finishes connecting Twitch, so
   never guard for it — just use it.
-- For "when the viewer count crosses N", use \`goof.twitch.viewers.gate({ control, direction })\`
-  rather than comparing \`current()\` yourself: it owns the hysteresis and reads the threshold
-  from one of your \`number\` controls.
+- \`goof.twitch.viewers\` is a raw number: \`current()\` and \`onChange\`. "When the count
+  crosses N" is your own \`>=\` against a \`number\` control's value — recompute it on
+  \`viewers.onChange\` *and* on that control changing, so dragging the threshold live re-checks.
 `.trim();
 }
 

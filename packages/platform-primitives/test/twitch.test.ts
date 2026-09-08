@@ -1,32 +1,20 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { ControlValue, GoofCapability, LogLevel } from "@goofs/goof-sdk";
+import type { GoofCapability, LogLevel } from "@goofs/goof-sdk";
 import { SimulatedTwitchSource } from "@goofs/twitch";
 import { createTwitchDirector } from "../src/twitch";
 
 interface Harness {
   logs: { level: LogLevel; message: string }[];
   used: GoofCapability[];
-  controls: Map<string, ControlValue>;
-  controlHandlers: Map<string, (v: ControlValue) => void>;
 }
 
 function makeDirector(source?: SimulatedTwitchSource) {
-  const h: Harness = {
-    logs: [],
-    used: [],
-    controls: new Map(),
-    controlHandlers: new Map(),
-  };
+  const h: Harness = { logs: [], used: [] };
   const handle = createTwitchDirector({
     source,
     useCapability: (name) => h.used.push(name),
     onLog: (level, message) => h.logs.push({ level, message }),
-    readControl: (id) => h.controls.get(id),
-    onControlChange: (id, handler) => {
-      h.controlHandlers.set(id, handler);
-      return () => h.controlHandlers.delete(id);
-    },
   });
   return { ...handle, h };
 }
@@ -65,51 +53,17 @@ test("events fan out per kind from the single source subscription", () => {
   assert.deepEqual(cheers, [300]);
 });
 
-test("the gate crosses on the threshold and needs hysteresis to flip back", () => {
+test("viewers.onChange delivers each poll raw, and current() tracks the latest", () => {
   const source = new SimulatedTwitchSource();
-  const { context, h } = makeDirector(source);
-  h.controls.set("threshold", 8000);
+  const { context } = makeDirector(source);
 
-  const states: boolean[] = [];
-  context.viewers.gate({ control: "threshold", direction: "above" }, (open) => states.push(open));
+  const seen: number[] = [];
+  context.viewers.onChange((count) => seen.push(count));
 
-  assert.deepEqual(states, [], "no crossing yet — handler not called on subscribe below");
+  source.setViewers(5);
+  source.setViewers(6);
+  source.setViewers(4);
 
-  source.setViewers(7900);
-  assert.deepEqual(states, []);
-  source.setViewers(8000);
-  assert.deepEqual(states, [true], "crosses on the threshold");
-  source.setViewers(7950);
-  assert.deepEqual(states, [true], "within hysteresis (2% ≈ 160) — stays open");
-  source.setViewers(7700);
-  assert.deepEqual(states, [true, false], "past threshold - hysteresis — flips back");
-});
-
-test("the gate re-evaluates when the streamer edits the threshold control", () => {
-  const source = new SimulatedTwitchSource();
-  const { context, h } = makeDirector(source);
-  h.controls.set("threshold", 8000);
-  source.setViewers(5000);
-
-  const states: boolean[] = [];
-  context.viewers.gate({ control: "threshold", direction: "above" }, (open) => states.push(open));
-
-  // Drop the threshold below the current count: the gate should open without the count moving.
-  h.controls.set("threshold", 4000);
-  h.controlHandlers.get("threshold")!(4000);
-  assert.deepEqual(states, [true]);
-});
-
-test('direction "below" inverts the gate', () => {
-  const source = new SimulatedTwitchSource();
-  const { context, h } = makeDirector(source);
-  h.controls.set("threshold", 100);
-
-  const states: boolean[] = [];
-  context.viewers.gate({ control: "threshold", direction: "below" }, (open) => states.push(open));
-
-  source.setViewers(50);
-  assert.deepEqual(states, [true], "below the threshold — open");
-  source.setViewers(500);
-  assert.deepEqual(states, [true, false]);
+  assert.deepEqual(seen, [5, 6, 4], "no smoothing, no gating — the goof gets the numbers");
+  assert.equal(context.viewers.current(), 4);
 });

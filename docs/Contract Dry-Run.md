@@ -78,8 +78,10 @@ fake would be the only implementation of an interface designed against nothing, 
 how the first build shipped `selectedViewer`. It arrives with *Only N people can watch this
 stream*, which forces its shape honestly. See `packages/goof-sdk/src/capabilities.ts:15`.
 
-The catalog already sharpens what it wants: a threshold with **direction and hysteresis**, not a
-raw number — the same primitive with the comparison flipped is two entirely different bits.
+The catalog wanted the platform to own the threshold comparison (direction, a flap-guard). It
+was built that way (`goof.twitch.viewers.gate`) and then removed 2026-09-08 — that is one goof's
+logic in a shared package, and its hysteresis floor broke a real "threshold of 5" request. The
+platform gives the raw count; `count >= threshold` is the goof's own few lines.
 
 ### 3. `llm.complete` returned only a string — **fixed**
 

@@ -113,16 +113,14 @@ export type StreamPhase = "online" | "offline" | "unknown";
 /* --------------------------------------------------------------------------------------- */
 
 /**
- * The polled viewer count, and a gate helper that owns the threshold hysteresis so generated
- * code is not reimplementing the flap-guard badly.
+ * The polled viewer count. A live number and nothing else — what a goof does with it (compare
+ * it to a threshold, invert on a direction control, debounce, drive an animation) is the goof's
+ * own logic, not a platform helper.
  *
  * Twitch has no "viewer count changed" event — the number comes from polling Helix `GET
  * /streams` every ~45s — so the value here lags real time by up to that, and is `null` before
  * the first poll (and whenever the stream is offline). It is **not** smoothed: what a poll
- * returns is what you get, deduplicated only against an unchanged value. A goof that wants "when
- * the count crosses N" should therefore use {@link gate} rather than comparing {@link current}
- * itself — the count wobbles a few viewers poll to poll, and a naive compare flips state on
- * every wobble across the line.
+ * returns is what you get, deduplicated only against an unchanged value.
  */
 export interface TwitchViewers {
   /** The most recent polled count, or `null` before the first poll / while offline. */
@@ -130,25 +128,14 @@ export interface TwitchViewers {
   /**
    * Fires on each ~45s poll whose count differs from the last — an unchanged count is not
    * re-emitted, but the value is otherwise raw, not debounced or averaged.
+   *
+   * The rawness matters if you compare the count to a threshold: a stream sitting right on the
+   * line will read a few viewers either side of it poll to poll, so a plain `count >= threshold`
+   * flips state every poll. If that flicker matters for your goof, debounce inside the handler
+   * (e.g. require the same side twice, or hold a short timer); a stream nowhere near the
+   * threshold never notices either way.
    */
   onChange(handler: (count: number) => void): Unsubscribe;
-  /**
-   * Calls `handler(open)` only when the count *crosses* a threshold, with hysteresis so a
-   * wobble at the boundary does not flap.
-   *
-   * `control` names one of this goof's own declared `number` controls — the threshold is the
-   * streamer's to set from the panel, not a constant in the bundle. `direction: "above"` means
-   * `open` becomes true when the count rises past the threshold; `"below"` inverts it. The
-   * curtain goof ("only N people can watch this stream") is the shape this exists for.
-   *
-   * `hysteresis` is how far the count must move back before the gate flips again, in viewers;
-   * it defaults to 2% of the threshold (at least 1). `handler` is called once on subscribe with
-   * the current state so a fresh instance renders correctly.
-   */
-  gate(
-    opts: { control: string; direction: "above" | "below"; hysteresis?: number },
-    handler: (open: boolean) => void
-  ): Unsubscribe;
 }
 
 /** Stream lifecycle. `status()` is also readable synchronously for a view that renders it. */

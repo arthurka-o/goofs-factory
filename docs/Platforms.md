@@ -143,14 +143,14 @@ EventSub wiring + simulated support + a take step + a test seam + a triage token
 polled ~30–60s, no scope — `/streams` has no "count changed" event, polling is the only way).
 
 Surface (as built): `goof.twitch.viewers.current()` / `.onChange()` give the raw polled count
-(deduplicated on an unchanged value, not smoothed), and `goof.twitch.viewers.gate({ control,
-direction, hysteresis? })` owns the threshold flap-guard so generated code isn't reimplementing
-it badly. Threshold and direction come from goof-declared controls (the curtain panel: "set the
-threshold, flip the direction"). Hysteresis defaults to 2% of the threshold. **No time-based
-smoothing was built** — the gate's hysteresis turned out to be enough for the curtain bundle;
-see open question 3. Backs the
-[curtain goof](Goof%20Catalog.md#only-8000-people-can-watch-this-stream) — the one catalog entry
-that needs stats, and the one that "forces the shape honestly."
+(deduplicated on an unchanged value, not smoothed) and **nothing else** — comparing the count
+to a threshold, inverting on a direction control, and any flap-guard are the goof's own logic.
+A `gate({ control, direction, hysteresis? })` helper was built first and **removed 2026-09-08**:
+it was one goof's logic (`curtain`) living in `@goofs/platform-primitives`, its baked-in
+hysteresis (floor of 1 viewer) broke a real "stream full at 5" request, and the right flap
+policy is per-goof anyway. The threshold/direction comparison is ~6 lines in `goofs/curtain/logic.ts`.
+Backs the [curtain goof](Goof%20Catalog.md#only-8000-people-can-watch-this-stream) — the one
+catalog entry that needs stats, and the one that "forces the shape honestly."
 
 ### Tier B — cheap follow-ons, same pattern, do together
 
@@ -225,11 +225,12 @@ and summarised here.
    `packages/platform-primitives/src/twitch.ts`). `viewers.current()` returns `null`,
    `stream.status()` returns `"unknown"`, no handler fires. Consistent with the rest of the
    context.
-3. **Viewer-count smoothing window.** *Partly open.* No time-based debounce was built:
-   `onChange` emits the raw poll value (deduped on an unchanged count) and `gate` applies
-   threshold hysteresis (default 2% of the threshold, `hysteresis?`-tunable). That was enough
-   for the curtain bundle. Revisit only if a real channel shows the gate flapping through the
-   hysteresis band — then a short debounce goes on the count stream, not in each goof.
+3. **Viewer-count smoothing window.** *Resolved: none, and not the platform's problem.*
+   `onChange` emits the raw poll value (deduped on an unchanged count). The `gate` helper that
+   used to apply threshold hysteresis was removed (see Tier A) — flap policy is per-goof, and
+   `curtain` at its default 8,000 threshold doesn't need one. If a real channel ever shows a
+   goof flapping, a debounce goes *in that goof's `onChange` handler*; a platform-wide
+   time-based debounce only lands here if many goofs independently need the same one.
 4. **Multi-select platform pick pre-YouTube.** *Resolved: no.* Ships 1-of-N (`PlatformId =
    "twitch"`); revisit when `goof.youtube` is real.
 5. **Does `ChatMessage.source.id` stay opaque?** *Resolved: yes, kept opaque* — no code change,

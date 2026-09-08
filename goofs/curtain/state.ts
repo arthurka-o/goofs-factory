@@ -10,10 +10,11 @@
  * a shared package.
  *
  * It is the catalog's "Only 8,000 people can watch this stream" (`docs/Goof Catalog.md`): when
- * the viewer count crosses the streamer's threshold, a curtain falls over the whole overlay.
- * The threshold and the direction are the streamer's, set from the panel — the bundle holds
- * neither as a constant. The count comes from `goof.twitch.viewers`, which the platform polls
- * from Twitch; the bundle never sees an API.
+ * the viewer count is on the wrong side of the streamer's threshold, a curtain falls over the
+ * whole overlay. The threshold and the direction are the streamer's, set from the panel — the
+ * bundle holds neither as a constant. The count comes from `goof.twitch.viewers`, which the
+ * platform polls from Twitch; the bundle never sees an API, and does its own comparing —
+ * `viewers` is a number, not a threshold helper (`logic.ts`).
  */
 export interface State {
   /** True when the curtain is down — the count is on the wrong side of the threshold. */
