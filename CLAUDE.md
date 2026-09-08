@@ -109,18 +109,28 @@ Probes, which exist because a degraded provider is hard to distinguish from a wo
   only reaches its own mock server — so `--trigger` just lists the real operator actions.
   Verified green 2026-09-08: all 8 subscriptions `enabled`. Same silence-vs-broken job as
   `twitch-probe`, one axis over.
-- `pnpm --filter @goofs/runtime generate-goof "<description>"` — the M6 pipeline end to end.
-  `--print-prompt` dumps the real prompt for free.
-- `pnpm --filter @goofs/runtime generate-web "<description>"` — the same end to end, but the
-  **web path**: triage → drafted scenarios (auto-approved untouched) → build, driving
-  `GenerationJobs` exactly as `POST /goofs` does, and storing a real definition + instance.
-  `--model`, `--reasoning`, `--tests-reasoning` are measurement dials like `generate-goof`'s;
-  `--edit-all` forces the second triage pass.
+- `pnpm --filter @goofs/runtime generate-goof "<description>"` — the **codegen half only**:
+  generate → validate → repair → compile, tests written from the bare description. No triage,
+  no scenarios, **no DB** — it writes the bundle to `apps/runtime/generated/<slug>` and nothing
+  is stored, so a `generate-goof` bundle **can't be opened on the platform** (Arthur's standing
+  gripe: real tokens spent, nothing to click; `generate-web` is the answer). Use it to measure
+  the rounds in isolation. `--print-prompt` dumps the prompt for free.
+- `pnpm --filter @goofs/runtime generate-web "<description>"` — **the real path, end to end**:
+  triage → drafted scenarios (auto-approved untouched) → build → `runBundleTests` → compile →
+  store a real definition + version + instance, driving `GenerationJobs` exactly as `POST
+  /goofs` does. `--attempts <n>` caps the repair rounds — `--attempts 1` is one round then
+  stop, for inspecting a failure before paying for more. `--model`, `--reasoning`,
+  `--tests-reasoning` are measurement dials; `--edit-all` forces the second triage pass.
+- `pnpm --filter @goofs/runtime validate-bundle <dir> [--platform twitch]` — **free**, no
+  vendor: `validateBundle` + `compileBundle` + `runBundleTests` against a bundle on disk (e.g.
+  a `generate-web` round dir). The oracle for "is a non-converging round the platform's fault
+  or the model's" — fix the contract, re-run this until the same bundle passes, then spend one
+  real round to confirm.
 - `pnpm --filter @goofs/runtime revise-web <instanceId> "<feedback>"` — **step 13** headless:
   `GenerationJobs.startRevision` the way `POST /api/instances/:id/revise` does. Rewrites the
   tests, edits the running bundle, stores version N+1 in the same definition, writes the
-  changelog; leaves the instance pinned where it was. Same `--reasoning` / `--tests-reasoning`
-  dials.
+  changelog; leaves the instance pinned where it was. Same `--reasoning` / `--tests-reasoning` /
+  `--attempts` dials.
 - `pnpm --filter @goofs/runtime triage-probe` — ten descriptions with expected verdicts through
   the configured vendor, because nothing in `pnpm test` exercises triage's *judgment*. One
   description as an argument, or `--print-prompt` for free.

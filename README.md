@@ -83,13 +83,17 @@ side exactly as they are on the backend side.
   *configured* LLM vendor and print what came back. Exits non-zero if the provider fell back to
   the fixture, which is the only way to tell a working key from a missing one: resolution
   degrades silently by design. Runs credential-free against `LLM_PROVIDER=fixture` too.
-- `pnpm --filter @goofs/runtime generate-goof "<description>"` — the M6 pipeline headless, for
-  when a browser is the wrong place to watch it. `/create` is the same pipeline with a screen and
-  storage in front of it; this one writes to disk and stores nothing. Generate, validate, repair,
-  compile, and write the bundle to
-  `apps/runtime/generated/<slug>`. `--example <slug>` picks the worked example shown to the
-  model (default `spotlight`), `--attempts <n>` sets the round budget. Refuses to run against
-  the fixture provider, which returns canned text and would only look like a failed generation.
+- `pnpm --filter @goofs/runtime generate-goof "<description>"` — the **codegen half** on its
+  own: generate, validate, repair, compile, write the bundle to `apps/runtime/generated/<slug>`.
+  No triage, no scenarios, and **nothing reaches the DB**, so the result cannot be opened on the
+  platform — use `generate-web` for anything end to end. `--example <slug>` picks the worked
+  example (default `spotlight`), `--attempts <n>` the round budget. Refuses the fixture provider.
+- `pnpm --filter @goofs/runtime generate-web "<description>"` — the **full path** a browser
+  drives: triage → scenarios → build → compile → store a real definition + instance.
+  `--attempts <n>` caps the rounds (`--attempts 1` stops after one, to inspect a failure first).
+- `pnpm --filter @goofs/runtime validate-bundle <dir> [--platform twitch]` — free, no vendor:
+  runs the platform's own checks (`validateBundle` + `compileBundle` + `runBundleTests`) against
+  a bundle on disk. Tells you whether a failed round is the contract's fault or the model's.
 - `pnpm --filter @goofs/runtime tts-probe -- <out-dir> [text]` — the same check for speech
 - `pnpm --filter @goofs/runtime twitch-probe -- [seconds] [--send]` — connect to real Twitch
   chat with the stored credentials, confirm Twitch *accepted* the subscription, and print the

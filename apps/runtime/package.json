@@ -8,6 +8,7 @@
     "start": "tsx src/index.ts",
     "generate-goof": "tsx scripts/generate-goof.ts",
     "generate-web": "tsx scripts/generate-web.ts",
+    "validate-bundle": "tsx scripts/validate-bundle.ts",
     "revise-web": "tsx scripts/revise-web.ts",
     "llm-probe": "tsx scripts/llm-probe.ts",
     "scenario-probe": "tsx scripts/scenario-probe.ts",

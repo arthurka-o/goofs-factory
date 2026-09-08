@@ -36,7 +36,8 @@ rather than the import graph.
 ## M6, precisely
 
 Describe → generate → validate → repair → compile runs headless against a real vendor.
-`generate-goof` drives it end to end and compiles the result through the real loader.
+`generate-goof` drives that sequence (no triage, no scenarios, no storage — those are the web
+path) and compiles the result through the real loader.
 
 Given bingo's own seed description — bingo being deliberately *not* the worked example —
 `deepseek-v4-pro` produced a plausibly usable bingo on the first round with no repair;
@@ -701,7 +702,11 @@ production. Until then assume all of the above holds; after, assume none of it d
   description triage would refuse is a thing to be able to do — but it is a divergence, not an
   exemption someone decided on. `generate-web` is the headless path that *does* go through
   `GenerationJobs` — triaged, scenario-gated, metered, logged — for measuring the web path
-  without a browser.
+  without a browser. **Arthur's standing objection (2026-09-08):** a `generate-goof` run spends
+  real tokens writing a bundle and then leaves nothing to open — no definition, no instance, no
+  panel — so the one thing you'd want after a paid generation, poking the goof on the platform,
+  is exactly what it can't give you. `generate-web` is the workaround, not a fix; the CLI path
+  storing its result (behind a flag, unlisted) is still unbuilt.
 - **A round that throws is metered when the vendor says what it cost.** An unusable answer now
   arrives as `LlmAnswerUnusableError` carrying its usage, is retried once, and is recorded as a
   billed round if the retry fails too — see the costs section. What is still uncovered is a
