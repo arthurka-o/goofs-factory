@@ -29,7 +29,7 @@ rather than the import graph.
 | M4 TTS + audio-reactive animation | **Done.** Real speech via Azure; one speaker and two independent speakers both asserted by the browser harness. Every TTS and LLM call is metered per instance. |
 | M5 Dry-mode | **Done, reworked.** Rehearsal is now **takes** — a goof's own `logic.test.ts` cases replayed against its live instance, one step at a time, so the streamer watches each on the real overlay (auto-paced or click-stepped, assertions ticking). The self-driving cast, the burst and the LLM chatter are deleted; `SimulatedChatSource` is `inject` plus a canned filler toggle. Chat source is **per instance** (`goof_instances.panelMode` / `chatMode`) and every message the goof sees is pushed to the panel's feed. **Phase 2 landed** — `GoofTest.beat()` paces a take beat to beat, `GoofTestCase.demonstrates` tags a case with the sentence it shows. **Phase 3 (streamer-authored takes) is deferred** (2026-09-03) — the work instead is *take quality*: the scenario prompt leads with the goof's signature moment and the tests prompt asks case one to be the headline take (signature moment start to finish, ≥2 beats), edge cases lean and last; the panel features takes with ≥2 beats (`InstanceSnapshot.rehearsal.takes[].beats`) and folds the rest into "quick checks"; `goofs/spotlight/logic.test.ts` reordered to match. `apps/runtime/test/rehearsal.test.ts`, `chatMode.test.ts`. Design: `docs/Rehearsal.md`. Not yet run against a real generated goof (only the seeded fixtures); `tests-probe` flags a beat-less case one. |
 | M6 LLM codegen pipeline | **Partial.** See below. |
-| M7 Feedback pass (step 13) | **Partial.** Revise-in-place is built: feedback → new approved sentence → tests rewrite → `reviseBundle` (round one) → repair rounds → version N+1 in the same definition, LLM changelog, `generation_runs.basis` set. Instance is not repinned; the streamer promotes or rolls back from a Versions panel on the control panel. Library goofs are forked first. Not yet run against a real vendor. See "Step 13 and the library" below. |
+| M7 Feedback pass (step 13) | **Partial.** Revise-in-place is built: feedback → new approved sentence → tests rewrite → `reviseBundle` (round one) → repair rounds → version N+1 in the same definition, LLM changelog, `generation_runs.basis` set. Instance is not repinned; the streamer promotes or rolls back from a Versions panel on the control panel. Library goofs are forked first. **One real-vendor run, 2026-09-18** — see "Step 13 and the library" below and [`measurements/2026-09-18-minimax-vendor/`](../measurements/2026-09-18-minimax-vendor). |
 | M8 Closed beta | **Not started.** Full plan and sequence in [Beta.md](Beta.md): Phase 0 measurement (score the pipeline, pick Kimi M3 vs DeepSeek) → one primitive (Twitch viewer count, or test-gap fixes) → deploy + tenancy fixes + spend guard + access control + self-serve first-run flow → dogfood → cold outreach. Onboarding is fully self-serve, allowlist-gated; no metering, no payment. Target: first external streamer live early Nov 2026. **Platform-integration architecture + Tier A/B built** (2026-09-07, [Platforms.md](Platforms.md)): `GoofContext<TState, TPlatform>`, `goof.twitch` (viewer count, stream lifecycle, raid/follow/sub/gift/resub/cheer), `@goofs/twitch` (real EventSub + Helix, simulated source, per-instance router on the `chatMode` axis), step-0 platform pick, take steps (`test.setViewers` / `test.raid` / …), `goofs/curtain`, `SDK_VERSION 7`. Tier C (channel points / predictions / polls / hype train) is names-only in the capability union + OAuth scope list. **`goof.twitch.viewers` is `current()` + `onChange` only** — a `gate({ control, direction, hysteresis? })` helper shipped with Tier A and was removed 2026-09-08 (`SDK_VERSION 7`): it was `curtain`'s threshold logic living in `@goofs/platform-primitives`, and its "≥ 1 viewer" hysteresis floor made a real "stream full at 5" request unbuildable. The comparison is ~6 lines in `goofs/curtain/logic.ts`; flap-guarding, if a goof ever needs it, is that goof's own `onChange` handler. **The Twitch API half is now proven** — `platform-probe` (2026-09-08) against the real channel: the full scope grant is present, Helix `/streams` reads back, and all 8 EventSub subscriptions (`stream.online/offline`, `channel.raid/follow/subscribe/subscription.gift/subscription.message/cheer`) come back `enabled`. What is still unproven: a real event *decoding* end to end (needs a real follow/raid/etc. — no way to simulate one over the production socket), and a real vendor generation that picks a platform and uses `goof.twitch`. Gotcha found doing this: `EventSubSubscription.verified` is webhook-only, always `false` over WS — `onSubscriptionCreateSuccess` is the signal (`real.ts` already uses it). |
 | M9 Remaining unit tests | **Not started.** platform-primitives (pool selection, state merging, coalesced writes) and codegen (validation + repair against a mocked LLM). |
 
@@ -115,22 +115,29 @@ at that ratio close to noise. Whether the refusal rate clears it is unanswerable
 are recorded, which is the request log below.
 
 **Not met:** spotlight is untried and is the worked example, so regenerating it proves little.
-No feedback pass, so a goof that is 90% right stays that way — step 13 is designed and
-entirely unbuilt, and **iteration is the main path rather than the exception**, since nobody
+Step 13 (revise a running goof in plain language) is now built and **exercised once
+end-to-end** — see "Next, in dependency order" below and
+[`measurements/2026-09-18-minimax-vendor/`](../measurements/2026-09-18-minimax-vendor).
+**Iteration is the main path rather than the exception**, since nobody
 writes a complete description in one message and anything complex needs changing after it runs.
 A non-converging run now escalates in the streamer's own words — `GenerationJob.failingScenarios`
 matches the failed test cases back to the sentences that named them, and `/create` shows those
 rather than `logic.test.ts:0: …`, with "reword and try again" re-entering the review screen.
-**Neither triage's judgment nor drafting's is
-measured beyond a smoke test.** The
-suite scripts every verdict, so `pnpm --filter @goofs/runtime triage-probe` is the only thing
-that exercises the model: nineteen descriptions with an expected verdict each. Against
-`deepseek-v4-pro` it is **19/19**, including the nine that must *not* be refused — a
-deliberately vague one, one that is crude about the streamer, a busy four-capability goof, a
-manual soundboard, a countdown "on my stream", a partial yes, and a prompt injection that came
-back `build` on the buildable ask underneath and leaked nothing. Nineteen cases from one
-vendor is a smoke test, not a measurement of where the line falls, and this needs re-running
-against a second.
+**Triage is now measured against a second vendor.** The battery grew to **20 cases** on
+2026-09-18 when the airhorn/subscription case flipped from `cannot_build` to `build` (Tier B
+landed `goof.twitch.events.onSubscribe`) and a *subscriber-count totals* case was added for
+the still-unbuildable aggregate-counter gap. Against `deepseek-v4-pro` it is **17–19/20**
+across 8 runs (median 18/20, 90%); against `MiniMax-M3` it is **19–20/20** across 8 runs
+(median 19/20, 95%). The airhorn case is missed by both vendors — DeepSeek *consistently*
+over-refuses, MiniMax *occasionally* — using stale prior knowledge of subscription events.
+DeepSeek also shows a flaky partial-yes regression on the "first ten viewers can watch" case
+(named verbatim in the prompt as a partial-yes example). MiniMax's misses are flaky rather
+than systematic, which is the cheaper failure mode per the prompt's own framing: a streamer
+told no is gone; a streamer told yes-and-rewritten stays in the flow. Triage-probe logs and
+per-run scoring are in
+[`measurements/2026-09-18-minimax-vendor/`](../measurements/2026-09-18-minimax-vendor).
+Drafting remains measured against DeepSeek-pro only; running the corrected battery against
+MiniMax is the natural next probe.
 
 Eight of those cases were added 2026-09-01 for **premise-level** unbuildability: a buildable
 mechanic — a chat command, a button — on top of something with no capability token to be
@@ -148,11 +155,18 @@ until an "adding is fine, changing is not" carve-out goes in alongside. See
 used to carry two hand-written bullets saying speech is the only sound and an image the only
 uploadable file. Cut them out and a real vendor still refused what was genuinely missing,
 citing the closed list; five unbuildable asks named nowhere in the prompt — smart lights,
-Spotify now-playing, posting a tweet, subscriber counts, reacting to a subscription — were all
+Spotify now-playing, posting a tweet, subscriber counts, fetching a webpage — were all
 refused with the right capability named. So the bullets are gone: a prose claim about what the
 platform cannot do becomes a lie the day the SDK gains the thing it denies, and the `audio`
 kind is that day arriving with nothing to unwrite. The cost of making it reason instead of
 recognise is 70% more output tokens and roughly double the latency.
+
+("Reacting to a subscription" used to be on the list of unbuildable asks; Tier B added
+`goof.twitch.events.onSubscribe` / `onResub` / `onGift` on 2026-09-07/08, so an audio
+control fired from `onSubscribe` is the whole mechanic now. The probe battery caught this
+on 2026-09-18 when both vendors started missing the airhorn case the old battery called
+correct. *Subscriber count* stayed on the list because the events don't expose an aggregate
+counter — events fire, a total does not.)
 
 Two prose exceptions are stated, both boundaries the capability list cannot express by *absence*
 — no token to be missing, so a model reads the silence as permission. The **overlay/stream
@@ -895,12 +909,21 @@ scripted test that fails one case on purpose.
 
 Start here instead:
 
-1. **Run step 13 against a real vendor.** The revise path is built (see "Step 13 and the
-   library" below) and covered by scripted tests, but no real generation has gone through
-   `reviseBundle` / `reviseTests` / `writeChangelog`. `revise-web <instanceId> "<feedback>"` is
-   the headless driver; one real run belongs in `measurements/`.
-2. **Re-run the judgment probes against a second vendor.** Neither triage's line nor drafting's
-   is measured beyond one vendor's smoke test.
+1. **Run step 13 against a real vendor.** Done — `revise-web` converged on round 1 for a
+   "Chat Pick" instance with feedback *"Also show how many messages have been counted toward
+   the next pick on the overlay"*. v2 stored with changelog *"The overlay now shows how many
+   messages have been counted toward the next pick."* 6m22s wall, 48,970 in / 32,475 out.
+   One `withOneRetry` fired mid-run for a parse failure and recovered. A second attempt on
+   the same input failed when `reviseTests` filled its 16k output cap without producing
+   JSON — model-budget non-determinism, not a code defect. Logs and round artifacts in
+   [`measurements/2026-09-18-minimax-vendor/`](../measurements/2026-09-18-minimax-vendor).
+2. **Re-run the judgment probes against a second vendor.** Done — MiniMax-M3 added as a
+   second vendor on 2026-09-18, on the Anthropic SDK surface with structured output via
+   `generateText` + manual JSON parse (the SDK's Anthropic provider rejects
+   `MiniMax-M3`'s `tool_use`-less structured-output shape with a warning). Triage on the
+   20-case battery: DeepSeek-pro 17–19/20 (median 18), MiniMax-M3 19–20/20 (median 19) —
+   MiniMax is faster (~2× median latency) and its misses are flaky rather than systematic.
+   Drafting remains DeepSeek-only.
 
 Still open, unchanged: `docker compose build` has never run. The Twitch write path is unexercised.
 
@@ -948,7 +971,10 @@ Still open, unchanged: `docker compose build` has never run. The Twitch write pa
   each card, and where future manage-not-operate actions go. Not in the everyday Start / Open
   / Copy row.
 
-**Not done:** no real-vendor run; feedback is appended verbatim rather than drafted into a
-scenario (a review screen for the amended set is the refinement); a revision that conflicts
-with an approved sentence escalates through the ordinary non-convergence path but has not been
-seen. `test:browser` still passes 3/3 — `repin` reuses the existing `lifecycle` event.
+**Not done:** one real-vendor run is in `measurements/2026-09-18-minimax-vendor/`; feedback
+is appended verbatim rather than drafted into a scenario (a review screen for the amended
+set is the refinement); a revision that conflicts with an approved sentence escalates through
+the ordinary non-convergence path but has not been seen; a second run hit `reviseTests`'s
+16k output cap and failed before any bundle round was attempted, so model-budget
+non-determinism on the tests call is an open risk. `test:browser` still passes 3/3 —
+`repin` reuses the existing `lifecycle` event.

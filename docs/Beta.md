@@ -27,7 +27,12 @@ DeepSeek. Before spending engineering weeks on a beta, get a number.
   identity or command parsing.
 - Run each through `generate-web`. Score: **ships as-is / ships after one revision / needs
   hand-holding / can't build.**
-- Run the same 25 through Kimi M3 and DeepSeek. Pick one vendor from the score.
+- Run the same 25 through **MiniMax-M3 and DeepSeek-pro**. Pick one vendor from the score.
+  Triage-probe stand-ins are already on record
+  ([`measurements/2026-09-18-minimax-vendor/`](../measurements/2026-09-18-minimax-vendor)):
+  MiniMax-M3 19–20/20 (median 19), DeepSeek-pro 17–19/20 (median 18), MiniMax-M3 ~2× faster
+  median latency. The 25-description measurement is the actual decision-rule input; the
+  probe is a stand-in.
 - Output: *"X% of realistic descriptions produce something a streamer would use within one
   revision."*
 
@@ -114,7 +119,7 @@ work now, not a cleanup pass.
 
 | When | What |
 |---|---|
-| Weeks 1–2 | Phase 0 measurement (low-effort, fits around other work). Vendor pick: Kimi M3 vs DeepSeek. Start weekly Twitter clips. |
+| Weeks 1–2 | Phase 0 measurement (low-effort, fits around other work). Vendor pick: **MiniMax-M3 vs DeepSeek-pro** (MiniMax-M3 added 2026-09-18; triage-probe stand-ins already show it ahead on reliability and latency). Start weekly Twitter clips. |
 | Week 3 | ~~The one primitive (`twitch:viewers`, Twitch-only, 4th contract goof)~~ — **done early, 2026-09-07/08** (Tier A+B). Slot now spends on the test-gap fixes only if Phase 0 says so. |
 | Weeks 4–7 | Deploy + tenancy fixes + spend guard + access control + the self-serve first-run flow. Arthur dogfoods it as it comes together — runs generated goofs end to end as a streamer would, no shortcuts — and fixes what breaks. |
 | Weeks 7–9 | Cold outreach to small streamers in adjacent communities. Grant access one at a time, watch each onboarding land unattended via `/dev/requests`, step in only when someone is genuinely stuck. |
