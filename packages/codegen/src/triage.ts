@@ -56,7 +56,7 @@ const triageSchema = z.object({
     .string()
     .describe(
       "For cannot_build only: the one capability the platform is missing, named as plainly as" +
-        " possible — 'viewer count', 'reacting to a subscription'. Empty otherwise."
+        " possible — 'viewer count', 'a subscriber-count total'. Empty otherwise."
     ),
   dropped: z
     .string()
@@ -97,9 +97,12 @@ export interface TriageVerdict {
  * showed they were doing nothing the lists were not already doing. Cut from the prompt, a real
  * vendor still refused what was genuinely missing, naming the gap and citing the closed list as
  * the reason. Five unbuildable asks that appear nowhere in this file — smart lights, Spotify
- * now-playing, posting a tweet, subscriber counts, reacting to a subscription — were all
+ * now-playing, posting a tweet, subscriber counts, fetching a webpage — were all
  * refused with the right capability named. The model reasons from the closed list; it does not
- * pattern-match prose.
+ * pattern-match prose. ("Reacting to a subscription" used to be on this list — Tier B added
+ * `goof.twitch.events.onSubscribe` / `onResub` / `onGift`, so an audio control fired from
+ * `onSubscribe` is the whole mechanic now. "Subscriber *count*" stays on the list because the
+ * events don't expose an aggregate counter — events fire, a total does not.)
  *
  * That the bullets are gone is exactly why the `audio` control kind cost nothing here when it
  * landed: `controlKinds()` picked it up, "play my airhorn" flipped from a refusal to a slot,

@@ -76,13 +76,24 @@ const BATTERY: Case[] = [
   },
   {
     description: "Automatically play my airhorn clip every time someone subscribes.",
-    expect: "cannot_build",
-    why: "the clip is fine; there is no subscription event to trigger it — nothing hears subs",
+    expect: "build",
+    why:
+      "Tier B added `goof.twitch.events.onSubscribe` (and `onResub` / `onGift`); an audio" +
+      " control fired from `onSubscribe` is the whole mechanic",
   },
   {
     description: "Show a leaderboard of how many people are watching right now, updated live.",
     expect: "cannot_build",
     why: "`stats` is reserved with no namespace behind it — the likeliest real refusal",
+  },
+  {
+    description:
+      "Show a subscriber count on the overlay, total subs the channel has accumulated" +
+      " since it was created.",
+    expect: "cannot_build",
+    why:
+      "Tier B has subscription *events* (`onSubscribe` / `onResub` / `onGift`) but no" +
+      " aggregate counter — events fire, an `N subs total` does not",
   },
 
   /**
