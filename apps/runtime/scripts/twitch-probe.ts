@@ -19,21 +19,12 @@ import { env } from "../src/env";
 import { db } from "../src/db";
 import { TwitchAuthSession } from "@goofs/twitch/real";
 import { TWITCH_SCOPES, TwitchChatSource } from "../src/chatSource/twitch";
+import { dropSep, fail } from "./lib/cli";
 
-/**
- * `pnpm run <script> -- 60` forwards the `--` separator itself in argv rather than consuming it,
- * so positional args cannot be read by fixed index. Drop the separator and every flag, and the
- * first thing left is the duration.
- */
-const args = process.argv.slice(2).filter((arg) => arg !== "--" && !arg.startsWith("--"));
-const listenSeconds = Number(args[0]) || 30;
+/** See `dropSep` — positional args first, the `--send` flag checked separately. */
+const positional = dropSep(process.argv.slice(2));
+const listenSeconds = Number(positional[0]) || 30;
 const alsoSend = process.argv.includes("--send");
-
-function fail(message: string, hint?: string): never {
-  console.error(`FAILED: ${message}`);
-  if (hint) console.error(`  ${hint}`);
-  process.exit(1);
-}
 
 if (!env.twitchClientId || !env.twitchClientSecret) {
   fail(

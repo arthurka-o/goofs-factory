@@ -29,6 +29,7 @@
 import "../src/env";
 import { buildScenariosPrompt, draftScenarios } from "@goofs/codegen";
 import { formatUsage, readLlmProviderName, resolveLlmProvider } from "@goofs/llm";
+import { dropSep } from "./lib/cli";
 
 /**
  * Descriptions known to be buildable, so nothing here is measuring triage by accident. Two of
@@ -66,7 +67,7 @@ const CASES: { name: string; pattern: RegExp }[] = [
   },
 ];
 
-const args = process.argv.slice(2).filter((arg) => arg !== "--");
+const args = dropSep(process.argv.slice(2));
 
 if (args[0] === "--print-prompt") {
   console.log(buildScenariosPrompt(args[1] ?? BATTERY[0]));

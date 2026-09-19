@@ -153,7 +153,4 @@ rehearsal loop left running against a paid vendor costs exactly as much as a liv
 deployed and there are no users, so **breaking changes are free** (see `docs/STATUS.md`); that is
 a licence to change shapes, not to spend.
 
-## Conventions
-
-- Conventional commits (`feat:`, `fix:`, `docs:`, `refactor:`, `chore:`).
-- No "Co-Authored-By" lines.
+(Conventional commits and no-Co-Authored-By are in `~/.claude/CLAUDE.md` — global preferences apply here too.)

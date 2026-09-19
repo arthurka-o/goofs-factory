@@ -35,6 +35,7 @@ import type { GenerationJob, RoundEventPayload, SubmittedScenario } from "@goofs
 import { env } from "../src/env";
 import { db } from "../src/db";
 import { GenerationJobs } from "../src/goof/generation";
+import { effort, readStdin, settle, slugify } from "./lib/cli";
 
 interface Args {
   description: string;
@@ -64,13 +65,6 @@ function usage(message: string): never {
 
   A description of "-" is read from stdin.`);
   process.exit(2);
-}
-
-function effort(arg: string, raw: string | undefined): ReasoningEffort {
-  if (raw !== "none" && raw !== "low" && raw !== "high") {
-    usage(`${arg} needs one of: none, low, high`);
-  }
-  return raw;
 }
 
 function parseArgs(argv: string[]): Args {
@@ -103,24 +97,6 @@ function parseArgs(argv: string[]): Args {
   return args;
 }
 
-async function readStdin(): Promise<string> {
-  const chunks: Buffer[] = [];
-  for await (const chunk of process.stdin) chunks.push(chunk as Buffer);
-  return Buffer.concat(chunks).toString("utf8").trim();
-}
-
-function slugify(name: string): string {
-  return (
-    name
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-|-$/g, "")
-      .slice(0, 48) || "goof"
-  );
-}
-
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
 const args = parseArgs(process.argv.slice(2));
 const description = args.description === "-" ? await readStdin() : args.description;
 if (!description) usage("Nothing arrived on stdin.");
@@ -139,19 +115,10 @@ const jobs = new GenerationJobs({
 });
 
 /** Poll one job to a terminal-for-this-phase state. */
-async function settle(id: string): Promise<GenerationJob> {
-  let last = "";
-  for (;;) {
-    const job = jobs.get(id);
-    if (!job) throw new Error(`job ${id} vanished`);
-    const where = job.phase ? `${job.status}/${job.phase} (round ${job.round})` : job.status;
-    if (where !== last) {
-      console.log(`  · ${where}`);
-      last = where;
-    }
-    if (job.status !== "running") return { ...job } as GenerationJob;
-    await sleep(500);
-  }
+async function waitForJob(id: string): Promise<GenerationJob> {
+  return settle(() => jobs.get(id) as GenerationJob | undefined, new Set([
+    "scenarios", "done", "blocked", "failed",
+  ]));
 }
 
 const started = Date.now();
@@ -164,7 +131,7 @@ console.log(`describing: ${description}\n`);
 
 // ---- phase 1: triage + draft ------------------------------------------------
 console.log("phase 1 — triage and draft");
-const draftJob = await settle(jobs.start(description).id);
+const draftJob = await waitForJob(jobs.start(description).id);
 
 if (draftJob.status === "blocked") {
   console.log(`\nBLOCKED by triage (${draftJob.triage?.outcome}):`);
@@ -186,7 +153,7 @@ drafted.forEach((s, i) =>
 // ---- phase 2: approve + build ---------------------------------------------
 const approved: SubmittedScenario[] = drafted.map((s) => ({ ...s, edited: args.editAll }));
 console.log(`\nphase 2 — approving all ${approved.length} untouched, building`);
-const buildJob = await settle(jobs.start(description, { scenarios: approved }).id);
+const buildJob = await waitForJob(jobs.start(description, { scenarios: approved }).id);
 
 // ---- report -------------------------------------------------------------
 const wall = ((Date.now() - started) / 1000).toFixed(1);
