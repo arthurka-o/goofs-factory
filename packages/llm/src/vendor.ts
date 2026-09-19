@@ -36,7 +36,7 @@ import {
  * vendor is added and only two of them get edited.
  */
 
-type VendorName = "anthropic" | "openai" | "deepseek";
+type VendorName = "anthropic" | "openai" | "deepseek" | "minimax";
 
 /**
  * The shape `ai` forwards to a vendor untouched: one bag of settings per provider id.
@@ -127,6 +127,56 @@ const VENDORS: Record<VendorName, VendorSpec> = {
           : { thinking: { type: "enabled" }, reasoningEffort: effort },
     }),
   },
+  /**
+   * MiniMax documents two SDK surfaces; this uses the Anthropic one — the vendor marks it
+   * "Recommended", which matches the model's design (interleaved thinking, tool-use-first).
+   * Reached through `@ai-sdk/anthropic` with a `baseURL` override. The model id on the wire
+   * is `MiniMax-M3`; the namespace prefix that appears in some surfaces (`minimax/MiniMax-M3`)
+   * is a routing hint, not the id the API expects.
+   *
+   * Two properties of this surface make it the better default than the OpenAI-compat one:
+   *
+   * - **Structured output goes via Anthropic's tool use**, so `generateObject` constrains
+   *   decoding without a `response_format` round-trip. `schemaLeadsTheRequest` is left
+   *   unset — the SDK does the right thing here, the way it does for Anthropic proper.
+   * - **Thinking is off by default on this surface** (opposite of the OpenAI-compat one),
+   *   which is the cleaner mapping for our `ReasoningEffort`: an unset effort means "no
+   *   thinking", and any non-`none` effort means "thinking on". `reasoningOptions` is
+   *   spelled with the vendor's own `thinking.type` (`adaptive` / `disabled`); the SDK
+   *   forwards `providerOptions.anthropic.thinking` untouched, so MiniMax-specific values
+   *   pass through.
+   */
+  minimax: {
+    apiKeyEnv: "MINIMAX_API_KEY",
+    defaultModel: "MiniMax-M3",
+    createModel: (apiKey, modelId) =>
+      createAnthropic({
+        apiKey,
+        baseURL: "https://api.minimax.io/anthropic/v1",
+        // `name` is what the AI SDK stamps on warnings and telemetry — the default would be
+        // `anthropic.messages`, which reads as if MiniMax were Anthropic. The vendor is its own
+        // thing; the name should say so.
+        name: "minimax.messages",
+      })(modelId),
+    reasoningOptions: (effort): ProviderOptions =>
+      effort === "none"
+        ? { anthropic: { thinking: { type: "disabled" } } }
+        : { anthropic: { thinking: { type: "adaptive" } } },
+    /**
+     * The Anthropic surface documents `tools` as fully supported, but in practice `MiniMax-M3`
+     * returns JSON as plain `text` content rather than as a `tool_use` block — same shape of
+     * mismatch DeepSeek had on its OpenAI-compat path. The same fix applies: ask for JSON
+     * without a tool, put the schema at the tail of the prompt, validate the answer here.
+     *
+     * `generateObject` for Anthropic always sends a `tools` payload when a schema is set, and
+     * with `output: "no-schema"` it sends `responseFormat: { type: "json", schema: undefined }`
+     * — which the Anthropic provider flags as unsupported (every call, ~no value). The path
+     * `generateObject` actually exercises here is the same shape either way, so the cleanest
+     * fix is to skip it: call `generateText` with the schema in the prompt footer and parse the
+     * answer here. Same `LlmAnswerUnusableError` contract, same usage reporting, no warning.
+     */
+    schemaLeadsTheRequest: true,
+  },
 };
 
 export function createAnthropicProvider(model?: string): LlmProvider {
@@ -139,6 +189,10 @@ export function createOpenAiProvider(model?: string): LlmProvider {
 
 export function createDeepSeekProvider(model?: string): LlmProvider {
   return createVendorProvider("deepseek", model);
+}
+
+export function createMinimaxProvider(model?: string): LlmProvider {
+  return createVendorProvider("minimax", model);
 }
 
 function createVendorProvider(vendor: VendorName, override?: string): LlmProvider {
@@ -180,95 +234,39 @@ function createVendorProvider(vendor: VendorName, override?: string): LlmProvide
 
     /**
      * Not every vendor enforces the schema the same way, and the difference is visible to
-     * callers. Anthropic and OpenAI constrain decoding to the schema itself; DeepSeek is put
-     * into plain JSON mode with the schema stated in words, so it can return well-formed JSON
-     * of the wrong shape and fail validation here. Nothing is retried at this layer — retry and
-     * repair are platform policy, per this package's contract — but a caller that treats a
-     * schema violation as impossible is wrong on DeepSeek.
+     * callers. Anthropic and OpenAI constrain decoding to the schema itself; DeepSeek and
+     * MiniMax (on its Anthropic-compat surface) return JSON as plain text and need the answer
+     * validated here. Nothing is retried at this layer — retry and repair are platform policy,
+     * per this package's contract — but a caller that treats a schema violation as impossible
+     * is wrong on a `schemaLeadsTheRequest` vendor.
      *
      * **Where the schema is stated is a cost decision**, which is why this branches. See
      * `VendorSpec.schemaLeadsTheRequest`: left to the SDK, a schema-less vendor gets the schema
      * as the first system message, and the request's leading bytes — the only thing a prefix
-     * cache keys on — become this call's schema rather than the caller's prompt. Asking for
-     * JSON with no schema and appending the schema ourselves puts the caller's system prompt at
-     * the front, where two calls that share one can share its cache.
+     * cache keys on — become this call's schema rather than the caller's prompt. Putting the
+     * schema at the tail of the prompt ourselves leaves the caller's system prompt at the
+     * front, where two calls that share one can share its cache.
      *
      * Measured on a cold generation, which is the case that matters: a tests call and the
      * generation round behind it carry the same ~16k system prompt and used to pay for it
      * twice. Cache-miss input is 30x a hit and is roughly two thirds of a cold generation's
      * bill, output being the other third — the reverse of the warm case everything else here
      * was reasoned about.
+     *
+     * **Why `aiGenerateText` rather than `aiGenerateObject({ output: "no-schema" })`** on the
+     * `schemaLeadsTheRequest` path: the SDK still passes
+     * `responseFormat: { type: "json", schema: undefined }` to the Anthropic provider, which
+     * flags it as unsupported on every call — pure noise, no information. The two paths do
+     * the same work end to end (call → parse text → validate schema → return); `generateText`
+     * skips the SDK's `responseFormat` machinery and saves the warning.
      */
     async generateObject<T>(
       opts: GenerateObjectOptions<T>
     ): Promise<LlmObjectCompletion<T>> {
-      try {
-        const result = await aiGenerateObject({
-          model,
-          system: opts.system,
-          ...(spec.schemaLeadsTheRequest
-            ? // `no-schema` makes the SDK's injected system message the constant "Return JSON."
-              // — identical for every call, so it costs one cache block and never splits the
-              // prefix. The shape goes at the *end* of the prompt, after everything cacheable.
-              { output: "no-schema" as const, prompt: opts.prompt + schemaFooter(opts.schema) }
-            : { schema: opts.schema, prompt: opts.prompt }),
-          ...reasoningFor(spec, opts.reasoning),
-          // No `?? 4096` fallback, unlike `generateText`. That default is right for a goof
-          // asking for a line of speech and catastrophic for a bundle, which legitimately runs
-          // to five figures — every caller of this method decides its own ceiling or gets the
-          // vendor's, and none of them should silently get a text-shaped one.
-          maxOutputTokens: opts.maxOutputTokens,
-        });
-
-        /**
-         * Validated here rather than by the SDK, on the path where the SDK was never doing it:
-         * a vendor in plain JSON mode is not constrained to the schema, so `generateObject`
-         * with a schema was checking an answer the vendor had already been free to get wrong.
-         * The check is the same one, moved — and a failure is the same billed-but-unusable
-         * answer `LlmAnswerUnusableError` exists for, carrying what the vendor charged for it.
-         */
-        if (spec.schemaLeadsTheRequest) {
-          const parsed = opts.schema.safeParse(result.object);
-          if (!parsed.success) {
-            throw new LlmAnswerUnusableError(
-              `${vendor}/${modelId} answered outside the requested schema`,
-              {
-                cause: parsed.error,
-                text: JSON.stringify(result.object),
-                usage: usageOf(vendor, modelId, result),
-              }
-            );
-          }
-          return { object: parsed.data, usage: usageOf(vendor, modelId, result) };
-        }
-
-        return { object: result.object as T, usage: usageOf(vendor, modelId, result) };
-      } catch (err) {
-        // Ours already, and already carrying its usage — rethrowing it through the translation
-        // below would strip that and report a billed call as having cost nothing.
-        if (err instanceof LlmAnswerUnusableError) throw err;
-        /**
-         * A completed call whose answer did not parse. Translated rather than propagated: this
-         * is the only file allowed to know a vendor SDK's error classes, and the usage riding on
-         * this one is the difference between recorded spend and money that vanishes.
-         *
-         * Everything else — auth, balance, transport — is rethrown untouched. Those produced no
-         * tokens, and dressing them up as a billed failure would put rows in the ledger for
-         * calls that never ran.
-         */
-        if (!NoObjectGeneratedError.isInstance(err)) throw err;
-        throw new LlmAnswerUnusableError(
-          `${vendor}/${modelId} answered outside the requested schema`,
-          {
-            cause: err,
-            text: err.text,
-            usage:
-              err.usage === undefined || err.response === undefined
-                ? undefined
-                : usageOf(vendor, modelId, { usage: err.usage, response: err.response }),
-          }
-        );
+      if (spec.schemaLeadsTheRequest) {
+        return generateObjectAsText(vendor, modelId, opts, model, spec);
       }
+      return generateObjectViaSchema(vendor, modelId, opts, model, spec);
     },
   };
 }
@@ -289,6 +287,109 @@ function reasoningFor(
   if (effort === undefined || spec.reasoningOptions === undefined) return {};
   const options = spec.reasoningOptions(effort);
   return options === undefined ? {} : { providerOptions: options };
+}
+
+/**
+ * Structured output via `generateText` + manual parse, for vendors that return JSON as plain
+ * text rather than via tool calls or `responseFormat`. Schema goes at the tail of the prompt;
+ * the answer is parsed here and validated against the zod schema. Any failure — malformed
+ * JSON, valid JSON that doesn't match the schema — surfaces as `LlmAnswerUnusableError`
+ * carrying the usage, same as the SDK path would for an `AI_NoObjectGeneratedError`.
+ *
+ * Plain `JSON.parse` rather than `@ai-sdk/provider-utils`' `safeParseJSON`: the schema footer
+ * asks for "JSON conforming to this schema, and nothing else", and `@ai-sdk/provider-utils`
+ * is in the tree only transitively — see the `ProviderOptions` comment for why we don't take
+ * a direct dependency on a sub-package for one helper.
+ */
+async function generateObjectAsText<T>(
+  vendor: string,
+  modelId: string,
+  opts: GenerateObjectOptions<T>,
+  model: LanguageModel,
+  spec: VendorSpec
+): Promise<LlmObjectCompletion<T>> {
+  const result = await aiGenerateText({
+    model,
+    system: opts.system,
+    prompt: opts.prompt + schemaFooter(opts.schema),
+    ...reasoningFor(spec, opts.reasoning),
+    maxOutputTokens: opts.maxOutputTokens,
+  });
+
+  const usage = usageOf(vendor, modelId, result);
+
+  let parsedJson: unknown;
+  try {
+    parsedJson = JSON.parse(result.text);
+  } catch (err) {
+    throw new LlmAnswerUnusableError(
+      `${vendor}/${modelId} answered outside the requested schema`,
+      { cause: err, text: result.text, usage }
+    );
+  }
+
+  const parsed = opts.schema.safeParse(parsedJson);
+  if (!parsed.success) {
+    throw new LlmAnswerUnusableError(
+      `${vendor}/${modelId} answered outside the requested schema`,
+      { cause: parsed.error, text: result.text, usage }
+    );
+  }
+
+  return { object: parsed.data, usage };
+}
+
+/**
+ * Structured output via the SDK's `generateObject`, for vendors that constrain decoding to
+ * the schema themselves (Anthropic, OpenAI). The SDK enforces the schema; on failure it
+ * throws `AI_NoObjectGeneratedError`, which this function catches and re-throws as
+ * `LlmAnswerUnusableError` so callers see one error type across vendors.
+ *
+ * `reasoningFor` is passed the full `spec` so vendor-specific reasoning options apply; on
+ * the text path above, reasoning is a no-op because the spec has already been consulted
+ * upstream — see the `generateObject` dispatcher.
+ */
+async function generateObjectViaSchema<T>(
+  vendor: string,
+  modelId: string,
+  opts: GenerateObjectOptions<T>,
+  model: LanguageModel,
+  spec: VendorSpec
+): Promise<LlmObjectCompletion<T>> {
+  try {
+    const result = await aiGenerateObject({
+      model,
+      system: opts.system,
+      schema: opts.schema,
+      prompt: opts.prompt,
+      ...reasoningFor(spec, opts.reasoning),
+      maxOutputTokens: opts.maxOutputTokens,
+    });
+    return { object: result.object as T, usage: usageOf(vendor, modelId, result) };
+  } catch (err) {
+    if (err instanceof LlmAnswerUnusableError) throw err;
+    /**
+     * A completed call whose answer did not parse. Translated rather than propagated: this
+     * is the only file allowed to know a vendor SDK's error classes, and the usage riding on
+     * this one is the difference between recorded spend and money that vanishes.
+     *
+     * Everything else — auth, balance, transport — is rethrown untouched. Those produced no
+     * tokens, and dressing them up as a billed failure would put rows in the ledger for
+     * calls that never ran.
+     */
+    if (!NoObjectGeneratedError.isInstance(err)) throw err;
+    throw new LlmAnswerUnusableError(
+      `${vendor}/${modelId} answered outside the requested schema`,
+      {
+        cause: err,
+        text: err.text,
+        usage:
+          err.usage === undefined || err.response === undefined
+            ? undefined
+            : usageOf(vendor, modelId, { usage: err.usage, response: err.response }),
+      }
+    );
+  }
 }
 
 /**

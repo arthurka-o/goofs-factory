@@ -14,6 +14,7 @@ const LLM_ENV = [
   "ANTHROPIC_API_KEY",
   "OPENAI_API_KEY",
   "DEEPSEEK_API_KEY",
+  "MINIMAX_API_KEY",
 ];
 
 const saved = new Map<string, string | undefined>();
@@ -84,6 +85,25 @@ describe("provider resolution", () => {
   test("deepseek with no key degrades to the fixture like any other paid vendor", () => {
     clearEnv();
     process.env.LLM_PROVIDER = "deepseek";
+    const provider = resolveLlmProvider();
+    assert.equal(provider.name, "fixture");
+    assert.equal(provider.real, false);
+  });
+
+  test("infers minimax from its key, and resolves it as a real vendor", () => {
+    clearEnv();
+    process.env.MINIMAX_API_KEY = "test-key";
+    assert.equal(readLlmProviderName(), "minimax");
+
+    const provider = resolveLlmProvider();
+    assert.equal(provider.name, "minimax");
+    assert.equal(provider.real, true);
+    assert.equal(provider.model, "MiniMax-M3", "the vendor's own default, not another's");
+  });
+
+  test("minimax with no key degrades to the fixture like any other paid vendor", () => {
+    clearEnv();
+    process.env.LLM_PROVIDER = "minimax";
     const provider = resolveLlmProvider();
     assert.equal(provider.name, "fixture");
     assert.equal(provider.real, false);

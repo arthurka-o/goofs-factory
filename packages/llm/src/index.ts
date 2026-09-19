@@ -2,6 +2,7 @@ import { createFixtureProvider } from "./fixture";
 import {
   createAnthropicProvider,
   createDeepSeekProvider,
+  createMinimaxProvider,
   createOpenAiProvider,
 } from "./vendor";
 import { LlmNotConfiguredError, type LlmProvider } from "./types";
@@ -11,11 +12,12 @@ export { createFixtureProvider } from "./fixture";
 export {
   createAnthropicProvider,
   createDeepSeekProvider,
+  createMinimaxProvider,
   createOpenAiProvider,
   schemaFooter,
 } from "./vendor";
 
-export type LlmProviderName = "anthropic" | "openai" | "deepseek" | "fixture";
+export type LlmProviderName = "anthropic" | "openai" | "deepseek" | "minimax" | "fixture";
 
 /**
  * What a call is *for*, which is the platform's own vocabulary and deliberately not a model id.
@@ -49,6 +51,7 @@ const PROVIDERS: Record<LlmProviderName, ProviderSpec> = {
   anthropic: { create: createAnthropicProvider, credentialed: true },
   openai: { create: createOpenAiProvider, credentialed: true },
   deepseek: { create: createDeepSeekProvider, credentialed: true },
+  minimax: { create: createMinimaxProvider, credentialed: true },
   // The fixture has one canned bank and no model to choose; a role means nothing to it.
   fixture: { create: () => createFixtureProvider(), credentialed: false },
 };
@@ -70,6 +73,7 @@ export function readLlmProviderName(): LlmProviderName {
   if (process.env.ANTHROPIC_API_KEY) return "anthropic";
   if (process.env.OPENAI_API_KEY) return "openai";
   if (process.env.DEEPSEEK_API_KEY) return "deepseek";
+  if (process.env.MINIMAX_API_KEY) return "minimax";
   return "fixture";
 }
 
