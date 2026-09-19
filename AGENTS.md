@@ -1,0 +1,18 @@
+- [Goof Catalog purpose](memory/goof-catalog-purpose.md) — the catalog is real DougDoug videos with verified links, not invented generic goofs.
+- [Goof implementation notes](memory/goof-catalog-implementation-notes.md) — describe goofs in our architecture's terms; DougDoug's code is evidence, not a template.
+- [Manual curation is first-class](memory/manual-curation-is-first-class.md) — streamer hand-picks from chat by default; persona isn't a primitive; polls go per-platform now (not a neutral abstraction — reversed 2026-09-07).
+- [Codegen contract vs loader drift](memory/codegen-contract-vs-loader-drift.md) — the generated-bundle contract is synthesized twice (loader ENTRY_SOURCE, typecheck.ts contractSource); only contractSource typechecks; keep it + SHIPPED_BUNDLES updated when bundle shape changes.
+- [Pre-deployment: breaking changes are free](memory/predeployment-breaking-changes-free.md) — local-only, undeployed; wipe the DB freely until Arthur says staging/prod.
+- [Terse output](memory/terse-responses.md) — short chat replies AND short docs; state the decision, reason once, cut the rest.
+- [vedal.local claude-proxy](memory/vedal-claude-proxy.md) — it's a Claude Code agent with shell access behind an OpenAI façade, not a model endpoint; unusable for @goofs/llm.
+- [Iteration is the main path](memory/iteration-is-the-main-path.md) — streamers won't specify up front; price the tweak, not the first build.
+- [Closed beta plan](memory/closed-beta-plan.md) — M8 = docs/Beta.md; self-serve onboarding but allowlist-gated; measure first, one primitive max, first streamer early Nov; push back on pre-beta scope creep (anti-burnout).
+- [Auth is real Twitch OAuth](memory/auth-is-real-twitch-oauth.md) — since 2026-08-30: OAuth sign-in + DB sessions + per-tenant scoping; not the old single seeded streamer. Twitch redirect URL changed.
+- [Dashboard has mocked sections](memory/dashboard-mocked-sections.md) — logged-in home is an app shell; token balance and Settings are deliberate mocks. Library and Assets are real now.
+- [Step 13 + library + versioning built](memory/step-13-library-versioning.md) — 2026-09-01: revise-in-place (repair, not regenerate), no version tree, library fork-to-customize, LLM changelog. Details in docs.
+- [Audio layering is an open question](memory/audio-layering-open-question.md) — research what streamers want from goof audio (likely parallel simultaneous tracks) before building the `overlap: "layer"` flag.
+- [Drafted-sentence capability check deferred](memory/drafted-sentence-capability-check-deferred.md) — not building it; one sample, blocked on the request log. Don't re-propose without data.
+- [Triage premise-level blind spot](memory/triage-premise-level-blind-spot.md) — triage missed buildable-mechanic-on-{live-video, internet}; fixed 2026-09-01 by prompt boundaries (not reasoning), 11/16→19/19; tightening a "can't touch X" boundary over-refuses unless you carve out "adding is fine".
+- [Control panel Live/Test mode](memory/control-panel-live-test-mode.md) — per-goof panelMode+chatMode; Test = preview+TwitchChat stage; Setup/Developer are drawers; Rail.tsx deleted. Open: wire the emulated chat feed.
+- [Never rm the dev DB while pnpm dev runs](memory/never-rm-dev-db-while-dev-running.md) — data/goofs.db holds unreproducible generated-goof work; test migrations on a throwaway path. Recovery via /proc/<pid>/fd if it happens.
+- [Revision caveats + deferred early-exit idea](memory/revision-caveats-early-exit-idea.md) — 2026-09-05: `bundleSchema.caveats` fixes changelog overclaiming after a round runs. DEFERRED: refusing before the round (reviseTests verdict) — don't reopen without a concrete wasted-round case.
