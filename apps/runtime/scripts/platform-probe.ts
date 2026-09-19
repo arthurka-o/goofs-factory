@@ -38,19 +38,14 @@ import { env } from "../src/env";
 import { db } from "../src/db";
 import { TwitchAuthSession } from "@goofs/twitch/real";
 import { TWITCH_SCOPES } from "../src/chatSource/twitch";
+import { dropSep, fail } from "./lib/cli";
 
-const args = process.argv.slice(2).filter((arg) => arg !== "--" && !arg.startsWith("--"));
-const listenSeconds = Number(args[0]) || 45;
+const positional = dropSep(process.argv.slice(2));
+const listenSeconds = Number(positional[0]) || 45;
 const showTriggers = process.argv.includes("--trigger");
 
 /** Matches `SUBSCRIPTION_TIMEOUT_MS` in `@goofs/twitch/real` — the runtime's own patience. */
 const ACCEPT_TIMEOUT_MS = 15_000;
-
-function fail(message: string, hint?: string): never {
-  console.error(`FAILED: ${message}`);
-  if (hint) console.error(`  ${hint}`);
-  process.exit(1);
-}
 
 if (!env.twitchClientId || !env.twitchClientSecret) {
   fail(

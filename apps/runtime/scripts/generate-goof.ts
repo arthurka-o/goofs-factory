@@ -42,6 +42,7 @@ import { env } from "../src/env";
 import { loadWorkedExample, NoSuchExampleError } from "../src/goof/example";
 import { compileBundle, BundleCompileError } from "../src/goof/loader";
 import { runBundleTests } from "../src/goof/testRunner";
+import { readStdin, slugify } from "./lib/cli";
 
 interface Args {
   description: string;
@@ -125,12 +126,6 @@ function parseArgs(argv: string[]): Args {
   return args;
 }
 
-async function readStdin(): Promise<string> {
-  const chunks: Buffer[] = [];
-  for await (const chunk of process.stdin) chunks.push(chunk as Buffer);
-  return Buffer.concat(chunks).toString("utf8").trim();
-}
-
 async function loadExample(slug: string): Promise<WorkedExample> {
   try {
     return await loadWorkedExample(env.goofsDir, slug);
@@ -138,16 +133,6 @@ async function loadExample(slug: string): Promise<WorkedExample> {
     if (err instanceof NoSuchExampleError) usage(err.message);
     throw err;
   }
-}
-
-function slugify(name: string): string {
-  return (
-    name
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-|-$/g, "")
-      .slice(0, 48) || "goof"
-  );
 }
 
 const args = parseArgs(process.argv.slice(2));

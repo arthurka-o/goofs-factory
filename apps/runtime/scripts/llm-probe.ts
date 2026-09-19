@@ -19,6 +19,7 @@
 import "../src/env";
 import { z } from "zod";
 import { formatUsage, readLlmProviderName, resolveLlmProvider } from "@goofs/llm";
+import { fail } from "./lib/cli";
 
 const requested = readLlmProviderName();
 const provider = resolveLlmProvider();
@@ -29,8 +30,7 @@ console.log(
 // The gap between the two is the whole point: a missing or rejected key resolves to the fixture,
 // and without this the only symptom is scripted text that looks like it worked.
 if (provider.name !== requested) {
-  console.error(`FAILED: fell back to ${provider.name} — ${requested} credentials not usable`);
-  process.exit(1);
+  fail(`fell back to ${provider.name} — ${requested} credentials not usable`);
 }
 
 const started = Date.now();
@@ -58,8 +58,7 @@ console.log(`  ${JSON.stringify(text.text)}`);
 // produced no text. DeepSeek documents JSON mode as able to return empty content, and a
 // thinking model can also simply run out of ceiling before it starts writing.
 if (text.text.trim().length === 0) {
-  console.error("FAILED: the call succeeded and returned no text at all");
-  process.exit(1);
+  fail("the call succeeded and returned no text at all");
 }
 
 /**
@@ -91,9 +90,9 @@ console.log(
 // prompt-injected rather than API-enforced fails here, which is exactly what is worth knowing.
 const parsed = schema.safeParse(result.object);
 if (!parsed.success) {
-  console.error("FAILED: returned an object that does not match the schema");
-  console.error(JSON.stringify(result.object, null, 2));
-  console.error(parsed.error.issues);
-  process.exit(1);
+  fail(
+    "returned an object that does not match the schema",
+    `${JSON.stringify(result.object, null, 2)}\n${JSON.stringify(parsed.error.issues, null, 2)}`
+  );
 }
 console.log(`  ${JSON.stringify(result.object)}`);

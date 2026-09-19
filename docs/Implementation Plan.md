@@ -209,9 +209,7 @@ It's worth keeping because three later things need it: M7's debugging UX (showin
 
 ## Build sequence
 
-**Current status is in [Status](STATUS.md)**, not here — it changes every session and must only
-be stale in one place. What follows is what each milestone *is*, and the "done when" that
-defines it.
+Milestone status (what is done, what is partial, what is not started) lives in [STATUS.md](STATUS.md) — the only place that changes every session. The original definitions of M0–M9 (what each milestone *is* and its "done when") are below for orientation; cross-reference to STATUS.md for current state.
 
 - **M0 — Foundations.** Turborepo scaffold, Docker + Caddy on the box, Twitch dev app, SQLite +
   `litestream`, secrets. *Done when*: web app and runtime both deploy on the box and can make one
@@ -236,14 +234,6 @@ defines it.
   animate independently; and bingo still renders alongside, proving the host isn't TTS-shaped.
 - **M5 — Dry-mode.** `ChatSourceRouter` + simulated injection + description-aware chatter.
   *Done when*: the full M4 flow works with zero real viewers.
-
-  Two things worth carrying forward. **Dry-mode turned out to be a property, not a feature**: any
-  capability behind a provider abstraction gets rehearsal for free by swapping the implementation,
-  so wherever rehearsal was hard to build, that was a missing abstraction reporting itself — which
-  is what surfaced the one place the capability-passing rule was still broken. And **stats and
-  polls were deliberately not faked**: neither has a real provider, so the fake would have been the
-  only implementation of an interface designed against nothing, which is precisely how the first
-  build shipped `selectedViewer`.
 - **M6 — LLM codegen pipeline.** Prompting, generation, validation incl. cross-file coherence, the
   repair loop, storage, esbuild compilation of both halves. The user-facing flow it builds is
   [Goof Creation Flow](Goof%20Creation%20Flow.md), which supersedes the sketch above on two points:
@@ -321,14 +311,9 @@ Deferred, but it needs no new infrastructure — dry-mode plus the metering hook
 
 ## Risks
 
-- **The contract is still too narrow, discovered on goof #3.** Mitigated by the pre-M6 dry-run
-  against three unlike catalog goofs — four gaps found, three fixed. See
-  [Contract Dry-Run](Contract%20Dry-Run.md). Residual risk unchanged in kind: bundles that never
-  ran find gaps in the contract's *shape*, not the ones that appear at a real chat rate.
+- **Bundles that never ran find gaps in the contract's shape, not the ones at a real chat rate.** The pre-M6 dry-run (see [Contract Dry-Run](Contract%20Dry-Run.md)) found four gaps; the residual class of risk stays — a contract that compiles and lints can still leave the loader facing a shape it has never seen.
 - **Generated views are an XSS surface** — chat text is attacker-controlled and generated code renders it. Mitigated structurally (React escaping + lint bans), but this is the one place where "the LLM wrote something weird" has a security consequence rather than just a broken goof.
 - **The graphics library ossifies too early.** A component vocabulary drawn from six catalog entries will be wrong for the seventh, and a too-rigid library recreates the plugin-system failure [Vision](Vision.md) rejects — just at the view layer instead of the logic layer. Mitigation: the enforcement rules are warn-level for "you could have used a component," hard-fail only for raw values and unsafe rendering; and the vocabulary is expected to grow as catalog goofs get built, not to be right on the first pass.
-- **EventSub reconnect races** dropping chat mid-stream — dual-socket reconnect handoff, plus basic alerting on the runtime.
-- **TTS concurrency ceiling** under bursty chat — our own 5-channel budget plus a drop policy sits inside `tts.speak` from the start, never a goof's responsibility. Ceilings differ per provider and per plan, so the channel count is worth re-checking against whichever provider is configured before raising it; it belongs on the provider, not hardcoded in the director.
 - **Self-repair loop not converging** on M6, now harder than v1 because the LLM writes four coordinated files instead of one. Mitigations: the worked example in the prompt, the cross-file coherence checks, and overlay-primitives being high-level enough that view code stays short. Watch this closely — if it doesn't converge, the fallback is generating `view.tsx` against a tighter component vocabulary, not going back to a fixed overlay.
 - **Self-hosting means no managed platform safety net** — we own uptime, TLS, backups, monitoring. Acceptable for margin at dogfood scale.
 - **Single VPS is a single point of failure** — fine for a self-dogfooded stream, not a shape to carry into a paying multi-tenant product without re-costing redundancy.

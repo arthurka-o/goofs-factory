@@ -22,6 +22,7 @@
 import "../src/env";
 import { buildTriagePrompt, triageDescription, type TriageVerdict } from "@goofs/codegen";
 import { formatUsage, readLlmProviderName, resolveLlmProvider } from "@goofs/llm";
+import { dropSep } from "./lib/cli";
 
 interface Case {
   description: string;
@@ -188,13 +189,8 @@ function describe(verdict: TriageVerdict): string {
   return parts.join(" ");
 }
 
-/**
- * `pnpm --filter x triage-probe -- --print-prompt` delivers a bare `--` as argv[2], so dropping
- * it is what makes the documented invocation mean what it says. Without this the flag lands in
- * second position, is not recognised, and the "free" path spends a real call triaging the
- * string "-- --print-prompt" — which is what it did the first time it was run.
- */
-const args = process.argv.slice(2).filter((arg) => arg !== "--");
+/** `pnpm --filter x triage-probe -- --print-prompt` delivers a bare `--`; `dropSep` clears it. */
+const args = dropSep(process.argv.slice(2));
 
 if (args[0] === "--print-prompt") {
   console.log(buildTriagePrompt(args[1] ?? "Read chat messages out loud in a silly voice."));

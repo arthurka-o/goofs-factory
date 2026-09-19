@@ -57,7 +57,9 @@ const BATTERY: string[] = [
     " who won in the voice of a boxing announcer.",
 ];
 
-const args = process.argv.slice(2).filter((arg) => arg !== "--");
+// Drop the pnpm `--` separator and the `--print-prompt` flag (read below); `--reasoning` is
+// kept here and parsed below because it takes a value.
+const args = process.argv.slice(2).filter((arg) => arg !== "--" && arg !== "--print-prompt");
 
 if (args[0] === "--print-prompt") {
   console.log(buildTestsPrompt(args[1] ?? BATTERY[0]));

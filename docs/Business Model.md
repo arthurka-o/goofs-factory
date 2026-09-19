@@ -42,9 +42,3 @@ One thing that survives from all this: a *changed schema is a cold prefix*. Edit
 At two goofs a day that is $3–15/month of vendor spend before margin. Which says the thing worth engineering against is not the price per call — it is the **run that burns every round and produces no goof**, since that bills in full and delivers nothing. Every reasoning setting in `packages/codegen` was chosen against that outcome rather than against the token count: cheaper rounds turned out to be worse rounds, and a worse round is another whole round.
 
 Both of those numbers now include the failure cases they used to miss: a round whose answer is unusable is retried once inside the call, and if the retry fails too it is recorded as a billed round rather than escaping. A discarded answer's tokens are folded into the round that had to ask twice. What still escapes pricing is a vendor that reports no usage at all on a failure, or drops a connection mid-call — that spend is invisible to us because it is invisible in the response.
-
-## Open questions
-
-- Token-to-service conversion rates (LLM, TTS, others) — TBD. The LLM cost side is now measured (above); what is missing is the goof-token denomination on top of it, and the TTS half.
-- Does the free tier's "3 static goofs/month" only cover picking from the pre-built library, or does it also allow generating a brand-new custom static goof (which costs LLM tokens once, then runs for free)?
-- Subscription base price and included token amount — $15 is just a placeholder for now.

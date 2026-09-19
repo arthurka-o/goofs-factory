@@ -28,6 +28,7 @@ import type { GenerationJob, RoundEventPayload } from "@goofs/types";
 import { env } from "../src/env";
 import { db } from "../src/db";
 import { GenerationJobs } from "../src/goof/generation";
+import { effort, settle } from "./lib/cli";
 
 function usage(message: string): never {
   console.error(`${message}
@@ -40,11 +41,6 @@ function usage(message: string): never {
                          the first round so a failure can be inspected before paying more
   --out <dir>            where to write the round artifacts`);
   process.exit(2);
-}
-
-function effort(arg: string, raw: string | undefined): ReasoningEffort {
-  if (raw !== "none" && raw !== "low" && raw !== "high") usage(`${arg} needs: none, low, high`);
-  return raw;
 }
 
 const argv = process.argv.slice(2);
@@ -85,26 +81,17 @@ const jobs = new GenerationJobs({
   ...(attempts ? { maxAttempts: attempts } : {}),
 });
 
-async function settle(id: string): Promise<GenerationJob> {
-  let last = "";
-  for (;;) {
-    const job = jobs.get(id);
-    if (!job) throw new Error(`job ${id} vanished`);
-    const where = job.phase ? `${job.status}/${job.phase} (round ${job.round})` : job.status;
-    if (where !== last) {
-      console.log(`  · ${where}`);
-      last = where;
-    }
-    if (job.status !== "running") return { ...job } as GenerationJob;
-    await sleep(500);
-  }
+async function waitForJob(id: string): Promise<GenerationJob> {
+  return settle(() => jobs.get(id) as GenerationJob | undefined, new Set([
+    "done", "blocked", "failed",
+  ]));
 }
 
 const started = Date.now();
 console.log(`instance ${instanceId} — definition ${instance.goofDefinitionId} v${instance.pinnedVersion}`);
 console.log(`feedback: ${feedback}\n`);
 
-const job = await settle(
+const job = await waitForJob(
   jobs.startRevision({
     streamerId: instance.streamerId,
     definitionId: instance.goofDefinitionId,
