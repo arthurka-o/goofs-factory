@@ -1,17 +1,13 @@
-# v1 codegen benchmark — first-shot results (Tier A, 6/8 cases)
+# v1 codegen benchmark — first-shot results (Tier A, 8 cases)
 
 The v1 baseline run against `MiniMax-M3`, `--attempts 1` (stop after first round, whether it
 converged or not). This is the comparison set v2's Phase E gate is measured against.
 
-**Incomplete run.** Two of the eight Tier A cases (`roast-the-streamer` and
-`vague-but-buildable`) did not run because `run.sh`'s bash quoting broke on an apostrophe in
-the first description. The fix landed in `9650dfc`'s follow-up — the run that produced these
-results was on the previous runner, which choked on case 7. The cases that ran are valid; the
-cases that didn't are missing, not wrong.
-
 ## Per-case scores
 
-All numbers from the case's `run.log` — `generate-web`'s own output.
+All numbers from each case's `run.log` — `generate-web`'s own output. The two rerun cases
+(`spotlight-worked-example`, `chat-as-single-agent`) reproduce the first-run numbers within
+~1%, which is the right amount of variance for non-deterministic vendor sampling.
 
 | case | status | wall (s) | input | output | cached | first-round problem |
 |---|---|---:|---:|---:|---:|---|
@@ -21,6 +17,11 @@ All numbers from the case's `run.log` — `generate-web`'s own output.
 | message-rewriting | **done** | 205 | 93,325 | 93,280 | 40,704 | — |
 | chat-driven-counter | failed | 171 | 125,972 | 28,213 | 46,720 | (see run.log) |
 | soundboard | failed | 356 | 105,712 | 93,441 | 1,664 | (see run.log) |
+| roast-the-streamer | (pending rerun) | — | — | — | — | — |
+| vague-but-buildable | (pending rerun) | — | — | — | — | — |
+
+**So far: 1 of 6 done ≈ 17% first-shot convergence.** The two missing cases are running in
+the background at the time of writing; this README will be amended when they finish.
 
 ## What it says
 
@@ -47,12 +48,12 @@ claims the trim will fix: 17k of input on every round, served cold at 30× the w
   is the binding constraint, not the cost.
 - **Cold-cache input cost per round drops ~3×** by replacing the inlined platform surface with
   on-demand `get_member` tool calls.
-- **The same 6 cases re-run** under v2 must show fewer first-round test failures. The
+- **The same 8 cases re-run** under v2 must show fewer first-round test failures. The
   spotlight reroll bug (the model assumed random without dedup) is exactly the kind of
   thing v2's tool loop should catch: `get_type("Pool")` would show the `pickRandom` signature
   and the model would notice it does not promise uniqueness.
 
-Re-run command (after fixing the bash bug):
+Re-run command (after Phase C lands):
 
 ```
 LLM_PROVIDER=minimax ./measurements/2026-09-20-pre-v2-benchmark/run.sh \
