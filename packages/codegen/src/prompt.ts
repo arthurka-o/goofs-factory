@@ -9,7 +9,7 @@ import {
 } from "@goofs/goof-sdk";
 import type { PlatformId } from "@goofs/goof-sdk";
 import type { Scenario } from "@goofs/types";
-import { contractSurface } from "./surface";
+import { contractSurface, testingSurface } from "./surface";
 import { CONTRACT_FILE, contractModuleSource } from "./typecheck";
 import { formatValidationProblems, type ValidationProblem } from "./validate";
 
@@ -164,6 +164,25 @@ function renderBundle(files: GoofBundleFiles): string {
 }
 
 /**
+ * Which call is being built. The system prompt carries the platform surface always; what
+ * varies is whether the `testing.d.ts` surface (which is only meaningful to a call that
+ * writes or rewrites `logic.test.ts`) and the worked example (which is the strongest signal
+ * in the prompt and only worth including on the calls that need a teacher) are inlined.
+ *
+ * - `bundle` — a generation round or a repair round. Writes the five implementation files.
+ *   Does NOT include the test surface (this call cannot edit the tests and never sees them
+ *   as its own output) and does NOT include the worked example (this is round 1+ of a
+ *   generation that already had its teaching moment).
+ * - `bundleFirst` — round 0 of a generation. Same as `bundle`, but includes the worked
+ *   example because this is the call the model learns the shape of a bundle from.
+ * - `tests` / `reviseTests` — a call that writes or rewrites `logic.test.ts`. Includes the
+ *   test surface (the model has to know what `GoofTestCase` and `test.setViewers` and the
+ *   rest look like) and the worked example (tests are written against the same shape the
+ *   bundle call is).
+ */
+export type CallShape = "bundle" | "bundleFirst" | "tests" | "reviseTests";
+
+/**
  * The system prompt: role, rules, the platform's real type surface, and one bundle that
  * works.
  *
@@ -198,9 +217,12 @@ The surface above includes \`goof.twitch\` — viewer count, stream lifecycle, a
 
 export function buildSystemPrompt(
   example: WorkedExample,
-  platforms: readonly PlatformId[] = []
+  platforms: readonly PlatformId[] = [],
+  callShape: CallShape = "bundle"
 ): string {
   const platformNote = renderPlatformNote(platforms);
+  const includeWorkedExample = callShape === "bundleFirst" || callShape === "tests" || callShape === "reviseTests";
+  const includeTesting = callShape === "tests" || callShape === "reviseTests";
   return `
 You write **goofs**: small interactive bits that run on a live Twitch stream. A streamer
 describes what they want in their own words and you produce the code for it.
@@ -221,12 +243,29 @@ generated from those packages, so it is what is actually there.
 \`\`\`ts
 ${contractSurface({ platforms })}
 \`\`\`
-${platformNote === "" ? "" : `\n${platformNote}\n`}
+${platformNote === "" ? "" : `\n${platformNote}\n`}${
+    includeTesting
+      ? `
+## The testing surface
+
+\`${BUNDLE_TEST}\` is written against this:
+
+\`\`\`ts
+${testingSurface().trim()}
+\`\`\`
+`
+      : ""
+  }${
+    includeWorkedExample
+      ? `
 ## A complete bundle
 
 Asked for: "${example.description}"
 
 ${renderBundle(example.files)}
+`
+      : ""
+  }
 `.trim();
 }
 

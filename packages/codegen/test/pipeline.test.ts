@@ -140,6 +140,20 @@ const run = (
  * `LlmAnswerUnusableError` and not a plain `Error`, because the difference is the whole point:
  * one is a billed call whose answer could not be read, the other is a call that never ran.
  */
+/**
+ * Pulls the platform-surface block out of a system prompt — the bytes between
+ * `## The platform` and the next `##` heading, trimmed. Used to check that the derived
+ * surface is one block across call shapes, regardless of which callShape-gated sections
+ * (`## The testing surface`, `## A complete bundle`) wrap it.
+ */
+function extractSurfaceBlock(system: string): string {
+  const start = system.indexOf("## The platform");
+  if (start === -1) throw new Error("no platform block in system prompt");
+  const rest = system.slice(start + "## The platform".length);
+  const end = rest.search(/\n## /);
+  return (end === -1 ? rest : rest.slice(0, end)).trim();
+}
+
 function throwingProvider(
   failOn: number[],
   error: (call: number) => Error = (call) =>
@@ -366,17 +380,24 @@ describe("the repair loop", () => {
     assert.match(repair, /state\.ts/);
   });
 
-  test("the contract half of the prompt is identical across rounds, so it can be cached", async () => {
+  test("the platform surface block is identical across rounds; the worked example and test surface are not", async () => {
     const scripted = scriptedProvider([broken, working]);
     await run(scripted);
 
     assert.equal(scripted.systems.length, 3, "the tests call and two rounds");
+
+    // Each call shape has a different system prompt by design now: tests / reviseTests
+    // include the testing surface, bundleFirst includes the worked example, bundle
+    // (round 1+) includes neither. What stays identical across all of them is the
+    // platform-surface block — the prefix cache can key on that, and the
+    // callShape-gated extras are added after.
+    const surfaces = scripted.systems.map((s) => extractSurfaceBlock(s));
     assert.equal(
-      new Set(scripted.systems).size,
+      new Set(surfaces).size,
       1,
-      "one derived description of the platform, for the tests and the code alike — note this" +
-        " buys no shared prefix cache, the vendor putting its schema in front of ours, and" +
-        " measurably does not need to: each shape warms its own"
+      "the platform surface is one block, derived once — what varies by call shape is what" +
+        " wraps it (testing surface, worked example). The old assertion was stricter than" +
+        " the design allows now."
     );
   });
 
@@ -606,7 +627,10 @@ describe("a bundle's own tests are part of converging", () => {
 });
 
 describe("the prompt", () => {
-  const system = buildSystemPrompt(example);
+  // The "teaching" prompt — round 0 of a generation, where the worked example is the model
+  // learning the shape of a bundle. Tests below assert things that are true of the prompt
+  // only on this call shape, plus a couple of cross-shape ones (`extractSurfaceBlock`).
+  const system = buildSystemPrompt(example, [], "bundleFirst");
 
   test("states the real contract, not a transcription of it", () => {
     // Straight out of the SDK's own doc comments — if these stop appearing, the surface has
@@ -622,8 +646,18 @@ describe("the prompt", () => {
   });
 
   test("shows one bundle that works, with the words that would have asked for it", () => {
-    assert.match(system, /A randomly chosen viewer gets their name on stream/);
-    assert.ok(system.includes(spotlight["logic.ts"].trim()));
+    // `bundleFirst` is the only shape that carries the worked example inline; `bundle`
+    // (round 1+) omits it because the model already had its teaching moment on round 0.
+    const teachingPrompt = buildSystemPrompt(example, [], "bundleFirst");
+    assert.match(teachingPrompt, /A randomly chosen viewer gets their name on stream/);
+    assert.ok(teachingPrompt.includes(spotlight["logic.ts"].trim()));
+
+    // A repair round (`bundle`) does not pay for the example again.
+    const repairPrompt = buildSystemPrompt(example, [], "bundle");
+    assert.ok(
+      !repairPrompt.includes("A randomly chosen viewer gets their name on stream"),
+      "the worked example is a teaching cost, not a per-round one — only bundleFirst pays for it"
+    );
   });
 
   /**
@@ -631,15 +665,30 @@ describe("the prompt", () => {
    * somewhere to put it, which `answerFor` above holds to the same shape.
    */
   test("asks for the tests it shows an example of", () => {
-    assert.match(system, new RegExp(`\\| \`${BUNDLE_TEST.replace(".", "\\.")}\``));
+    // The tests call shape carries the testing surface and the worked example's own test
+    // file as the model that writes logic.test.ts's only sample of the shape. Bundle and
+    // bundleFirst do not — they cannot edit the tests, so the surface is tokens they pay
+    // for and never use.
+    const testsPrompt = buildSystemPrompt(example, [], "tests");
+    assert.match(testsPrompt, new RegExp(`\\| \`${BUNDLE_TEST.replace(".", "\\.")}\``));
     assert.ok(
-      system.includes(spotlight[BUNDLE_TEST].trim()),
+      testsPrompt.includes(spotlight[BUNDLE_TEST].trim()),
       "the worked example's own test file is the model's only sample of the shape"
+    );
+
+    const bundlePrompt = buildSystemPrompt(example, [], "bundle");
+    assert.ok(
+      !bundlePrompt.includes(spotlight[BUNDLE_TEST].trim()),
+      "the bundle calls do not see the test surface — they cannot edit the tests"
     );
   });
 
   test("is byte-identical for the same inputs", () => {
-    assert.equal(buildSystemPrompt(example), system);
+    // `bundleFirst` matches what `buildSystemPrompt(example)` used to return: same shape, same
+    // bytes, same cache key. The default became `"bundle"` only because round 1+ is the more
+    // common call site and the cheaper one; a caller that wants the old behaviour gets it
+    // by passing the shape explicitly.
+    assert.equal(buildSystemPrompt(example, [], "bundleFirst"), system);
   });
 });
 

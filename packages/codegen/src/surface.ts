@@ -233,6 +233,32 @@ const PLATFORM_LABELS: Record<PlatformId, string> = {
 };
 
 /**
+ * The `GoofTestCase` and friends surface, declared in `packages/goof-sdk/src/testing.ts`,
+ * emitted as a single `.d.ts` block.
+ *
+ * Used by the tests call shapes (`tests`, `reviseTests`) only. Generation and repair rounds
+ * do not see it: a round cannot edit the test file and has no business learning the test
+ * API in detail, and the test surface is ~2k tokens that nothing else uses.
+ *
+ * Memoized per process. Same reasoning as `contractSurface`: it costs a compiler program
+ * and cannot change while the process is alive.
+ */
+let cachedTestingSurface: string | undefined;
+export function testingSurface(): string {
+  if (cachedTestingSurface === undefined) {
+    const emitted = emitDeclarations("@goofs/goof-sdk");
+    const source = emitted.get("testing.d.ts");
+    if (!source) {
+      throw new Error(
+        "Cannot describe the testing surface — @goofs/goof-sdk no longer emits testing.d.ts."
+      );
+    }
+    cachedTestingSurface = source.trim();
+  }
+  return cachedTestingSurface;
+}
+
+/**
  * The sentence a prompt uses to state which platform the goof targets, so triage and drafting
  * reason about the picked platform's surface — "reacts to a raid" is buildable for a Twitch
  * goof and out of reach for one that picked nothing.

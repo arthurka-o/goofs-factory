@@ -16,6 +16,7 @@ import {
   buildGenerationPrompt,
   buildRepairPrompt,
   buildSystemPrompt,
+  type CallShape,
   type WorkedExample,
 } from "./prompt";
 import type { ValidationProblem } from "./validate";
@@ -201,6 +202,12 @@ export interface GenerateOptions {
    * writing tests first, which is no longer any caller the pipeline has.
    */
   tests?: string;
+  /**
+   * Which system-prompt shape this call is. Defaults to `"bundleFirst"` so a caller that
+   * does not pass it still gets the worked example (the old behaviour); the pipeline thread
+   * it explicitly to `"bundle"` for repair rounds and to `"tests"` for the tests call.
+   */
+  callShape?: CallShape;
 }
 
 /**
@@ -242,7 +249,11 @@ async function generateBundleOnce(
   correction: string
 ): Promise<GeneratedBundle> {
   const result = await options.provider.generateObject({
-    system: buildSystemPrompt(options.example, options.platforms),
+    system: buildSystemPrompt(
+      options.example,
+      options.platforms,
+      options.callShape ?? "bundleFirst"
+    ),
     prompt:
       buildGenerationPrompt(options.description, options.scenarios, options.tests) + correction,
     schema: bundleSchema,
@@ -262,6 +273,12 @@ async function generateBundleOnce(
 export interface RepairOptions extends GenerateOptions {
   files: GoofBundleFiles;
   problems: ValidationProblem[];
+  /**
+   * Which system-prompt shape this call is. Defaults to `"bundle"` (a repair round after
+   * the first). The pipeline threads it explicitly; a caller that does not pass one gets
+   * the no-worked-example repair prompt, which is what most callers want.
+   */
+  callShape?: Exclude<CallShape, "tests" | "reviseTests">;
 }
 
 /**
@@ -285,7 +302,11 @@ async function repairBundleOnce(
   correction: string
 ): Promise<GeneratedBundle> {
   const result = await options.provider.generateObject({
-    system: buildSystemPrompt(options.example, options.platforms),
+    system: buildSystemPrompt(
+      options.example,
+      options.platforms,
+      options.callShape ?? "bundle"
+    ),
     prompt:
       buildRepairPrompt(
         options.description,
