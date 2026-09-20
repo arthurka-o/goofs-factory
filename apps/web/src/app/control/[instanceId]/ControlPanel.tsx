@@ -54,13 +54,10 @@ export function ControlPanel({
   snapshot,
   overlayUrl,
   wsUrl,
-  plumbingHref = null,
 }: {
   snapshot: InstanceSnapshot;
   overlayUrl: string;
   wsUrl: string;
-  /** Dev-only link into the plumbing pages. Null in production, and gated at the route too. */
-  plumbingHref?: string | null;
 }) {
   const instanceId = snapshot.instance.id;
 
@@ -509,12 +506,7 @@ export function ControlPanel({
               Developer
             </button>
           </G>
-          {plumbingHref ? (
-            <a className="btn-quiet" href={plumbingHref}>
-              Plumbing
-            </a>
-          ) : null}
-          <GuideToggle />
+<GuideToggle />
           <G id="startstop" as="span">
             {running ? (
               <button onClick={() => void platform({ type: "stop" })}>Stop</button>

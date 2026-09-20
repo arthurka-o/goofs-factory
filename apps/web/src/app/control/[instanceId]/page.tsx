@@ -3,7 +3,6 @@ import Link from "next/link";
 import { eq, sql } from "drizzle-orm";
 import { goofInstances } from "@goofs/db";
 import { db } from "@/lib/db";
-import { devPagesEnabled } from "@/lib/dev";
 import { env } from "@/lib/env";
 import { requireInstanceOwnership } from "@/lib/require-session";
 import { fetchSnapshot } from "@/lib/runtime";
@@ -44,7 +43,6 @@ export default async function ControlPage({
     <ControlShell
       account={account}
       goofCount={goofCount}
-      devPages={devPagesEnabled}
     >
       <Link href="/?s=goofs" className="control-back">
         <span aria-hidden>←</span> Your goofs
@@ -79,9 +77,6 @@ export default async function ControlPage({
       snapshot={snapshot}
       overlayUrl={`${env.siteUrl}/overlay/${instance.id}/${instance.overlayToken}`}
       wsUrl={env.runtimeWsUrl}
-      // The guide layer explains this panel; the plumbing pages explain the machine behind
-      // it. Dev-only, and gated at the route too — this is a shortcut, not the gate.
-      plumbingHref={devPagesEnabled ? `/dev/live/${instance.id}` : null}
     />
   );
 }

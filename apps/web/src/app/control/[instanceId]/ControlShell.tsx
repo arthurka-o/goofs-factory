@@ -22,12 +22,10 @@ const HREF: Record<SectionId, string> = {
 export function ControlShell({
   account,
   goofCount,
-  devPages,
   children,
 }: {
   account: Account;
   goofCount: number;
-  devPages: boolean;
   children: ReactNode;
 }) {
   const router = useRouter();
@@ -36,7 +34,6 @@ export function ControlShell({
     <ShellChrome
       account={account}
       goofCount={goofCount}
-      devPages={devPages}
       active="goofs"
       onSelect={(id) => router.push(HREF[id])}
     >

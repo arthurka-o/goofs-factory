@@ -3,7 +3,6 @@ import { eq } from "drizzle-orm";
 import { goofDefinitions, goofInstances } from "@goofs/db";
 import { db } from "@/lib/db";
 import { env } from "@/lib/env";
-import { devPagesEnabled } from "@/lib/dev";
 import { getSession } from "@/lib/auth";
 import { dailyStreamerUsage, streamerUsage } from "@/lib/usage";
 import { assetUsage, listAssets } from "@/lib/assets";
@@ -95,7 +94,6 @@ export default async function Home({
     <DashboardShell
       account={{ name, login: streamer.twitchLogin, avatar: streamer.twitchProfileImageUrl }}
       goofCount={goofs.length}
-      devPages={devPagesEnabled}
       sections={sections}
       initialSection={initialSection}
     />
