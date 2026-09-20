@@ -128,6 +128,11 @@ export interface SpeechDirectorOptions {
   onMetered?: (usage: SpeechUsage) => void;
   /** Lets the panel offer bindings for aliases a goof actually uses. */
   onVoiceRequested?: (alias: string) => void;
+  /**
+   * Closed-beta spend guard. Fires before each `synthesize`, throws on the streamer's daily
+   * token limit. Optional; tests leave it unset.
+   */
+  onPreCall?: () => void;
   onError?: (err: unknown) => void;
 }
 
@@ -247,6 +252,11 @@ export class SpeechDirector {
       const provider = this.options.registry.get(binding?.provider);
       const voiceId = binding?.voiceId || undefined;
 
+      // Closed-beta spend guard. Throws on the streamer's daily token limit so a long-running
+      // goof stops cleanly. Caught by the surrounding `try` and routed through `onError`,
+      // matching how synthesis failures already surface — a quota hit is a vendor-shaped
+      // failure from the goof's perspective.
+      this.options.onPreCall?.();
       const result = await provider.synthesize({ text, voiceId });
       const audioUrl = await this.storeAudio(result);
 

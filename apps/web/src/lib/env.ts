@@ -53,4 +53,34 @@ export const env = {
 
   /** Backs the `image` control kind. Same-origin, so overlays need no CORS for pictures. */
   uploadsDir: fromRepoRoot(process.env.UPLOADS_DIR ?? "data/uploads"),
+  /**
+   * Resolved against the repo root, mirroring what `apps/runtime/src/env.ts` does on boot —
+   * so the platform-total storage check (web side) and the TTS cache prune (runtime side)
+   * see the same directory, even though each process starts from its own cwd.
+   */
+  ttsAudioDir: fromRepoRoot(process.env.TTS_AUDIO_DIR ?? "data/tts"),
+
+  // --- Closed-beta limits. Env-driven so they can be tuned per deployment without a rebuild.
+  // All have safe defaults; the closed-beta caps in `docs/Beta.md`. The two processes read the
+  // same env file, but only this app opens `uploadsDir` for writes — the runtime uses its own
+  // `ttsPrune` for the TTS cache.
+  //
+  /** Per-streamer upload ceiling. Total `assets.bytes` for one streamer cannot exceed this. */
+  assetQuotaPerUserBytes: Number(process.env.BETA_ASSET_QUOTA_PER_USER_BYTES ?? 50 * 1024 * 1024),
+  /**
+   * Combined platform ceiling for user content: total `assets.bytes` across every streamer
+   * plus the on-disk size of `data/tts/`. The runtime prunes the TTS cache at boot to keep it
+   * in budget; this app refuses new uploads when both together would exceed the cap.
+   */
+  storageTotalBytes: Number(process.env.BETA_STORAGE_TOTAL_BYTES ?? 20 * 1024 * 1024 * 1024),
+  /** Daily LLM tokens one streamer may spend, summed across pre-install + runtime calls. */
+  tokensPerUserPerDay: Number(process.env.BETA_TOKENS_PER_USER_PER_DAY ?? 500_000),
+  /** Platform-wide daily LLM token ceiling across every streamer. */
+  tokensTotalPerDay: Number(process.env.BETA_TOKENS_TOTAL_PER_DAY ?? 20_000_000),
+  /**
+   * Twitch login that may view `/admin/*`. Closed-beta has one admin — Arthur. Compared
+   * case-insensitively against the signed-in session's `twitchLogin`. Empty disables admin
+   * routes even if env is present locally.
+   */
+  adminTwitchLogin: process.env.ADMIN_TWITCH_LOGIN ?? "",
 };

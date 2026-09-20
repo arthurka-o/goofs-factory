@@ -7,7 +7,6 @@ import { devPagesEnabled } from "@/lib/dev";
 import { env } from "@/lib/env";
 import { requireInstanceOwnership } from "@/lib/require-session";
 import { fetchSnapshot } from "@/lib/runtime";
-import { mockTokenBalance, streamerUsage } from "@/lib/usage";
 import { ControlPanel } from "./ControlPanel";
 import { ControlShell } from "./ControlShell";
 import { RuntimeWaiting } from "./RuntimeWaiting";
@@ -34,7 +33,6 @@ export default async function ControlPage({
     login: streamer.twitchLogin,
     avatar: streamer.twitchProfileImageUrl,
   };
-  const tokensLeft = mockTokenBalance(streamerUsage(session.streamerId)).left;
   const goofCount =
     db
       .select({ n: sql<number>`count(*)` })
@@ -45,7 +43,6 @@ export default async function ControlPage({
   const shell = (children: ReactNode) => (
     <ControlShell
       account={account}
-      tokensLeft={tokensLeft}
       goofCount={goofCount}
       devPages={devPagesEnabled}
     >

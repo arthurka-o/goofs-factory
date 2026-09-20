@@ -135,6 +135,16 @@ export interface GoofContextDeps<TState> {
   onLog: (level: LogLevel, message: string) => void;
   /** Every metered call routes through here, attributed to one instance. */
   onMetered?: (usage: MeteredUsage) => void;
+  /**
+   * Fires *before* every metered call — LLM `complete`, LLM `generateObject`, and every TTS
+   * `speak`. The platform wires this to the closed-beta spend guard: a streamer who has used
+   * their daily token limit sees this throw, and the call never reaches the vendor.
+   *
+   * Optional. A test or a `fixture` deployment leaves it unset and every call goes through.
+   * The shape is intentional: throwing is the action, and the context's existing `guard`
+   * wrapper turns the throw into the right kind of log + error surface for the goof.
+   */
+  onPreCall?: (kind: "llm" | "tts") => void;
   /** Voice aliases this goof has actually asked for, so the panel can offer bindings. */
   onVoiceRequested?: (alias: string) => void;
 
@@ -269,6 +279,7 @@ export function createGoofContext<TState>(
     storeAudio: deps.storeAudio,
     estimateDurationMs: deps.estimateSpeechDurationMs,
     onVoiceRequested: deps.onVoiceRequested,
+    onPreCall: () => deps.onPreCall?.("tts"),
     onMetered: (usage) =>
       deps.onMetered?.({
         kind: "tts",
@@ -318,6 +329,9 @@ export function createGoofContext<TState>(
     let lastError: unknown;
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
+        // Pre-call spend guard — closed-beta limit. Throws on the streamer's daily cap so a
+        // long-running goof stops cleanly rather than running up the bill.
+        deps.onPreCall?.("llm");
         const result = await deps.llm.generateObject({
           prompt: withShape,
           system: opts?.system,
@@ -507,6 +521,10 @@ export function createGoofContext<TState>(
         //
         // The goof still gets a string back. Usage is the platform's business and naming it in
         // the SDK would invite generated code to reason about its own cost.
+        //
+        // `onPreCall` is the closed-beta spend guard: throws on the streamer's daily cap so
+        // a long-running goof stops cleanly rather than running up the bill.
+        deps.onPreCall?.("llm");
         const result = await deps.llm.generateText({
           prompt,
           system: opts?.system,

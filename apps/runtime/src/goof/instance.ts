@@ -27,6 +27,7 @@ import type { GoofStateSnapshot, RuntimeEvent, VoiceBinding } from "@goofs/types
 import type { CompiledBundle } from "./loader";
 import { InstancePersistence } from "./persistence";
 import { recordUsage, type UsageAttribution } from "./usage";
+import { tokenBudgetError } from "../limits";
 
 /**
  * State pushes are coalesced to roughly frame rate. A goof publishing per chat message means
@@ -202,6 +203,18 @@ export class GoofInstanceRuntime {
       storeAudio: this.deps.storeAudio,
       estimateSpeechDurationMs: this.deps.estimateSpeechDurationMs,
       onVoiceRequested: (alias) => this.requestedVoices.add(alias),
+
+      // Closed-beta spend guard. Fires before every LLM call and every TTS synthesis from
+      // generated code; throws on the streamer's daily cap. Surfaced to the goof through the
+      // same `onLog` path that already turns LLM shape errors into recoverable failures —
+      // generated code is not expected to catch quota errors, but a long-running loop is.
+      onPreCall: () => {
+        const err = tokenBudgetError(this.deps.db, this.attribution().streamerId);
+        if (err) {
+          this.log("error", err);
+          throw new Error(err);
+        }
+      },
 
       // Every durable callback is now the same three steps in the same order — mirror into
       // memory, hand the change to the one writer, fan out if the change is visible. Where it
