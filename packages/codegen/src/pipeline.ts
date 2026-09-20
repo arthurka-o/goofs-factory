@@ -263,6 +263,7 @@ export async function generateGoof(options: PipelineOptions): Promise<Generation
             ...(options.reasoning === undefined ? {} : { reasoning: options.reasoning }),
             onRetry,
             tests: tests.tests,
+            callShape: "bundleFirst",
           })
         : repairBundle({
             provider: options.provider,
@@ -275,6 +276,7 @@ export async function generateGoof(options: PipelineOptions): Promise<Generation
             tests: tests.tests,
             files: latest.files,
             problems,
+            callShape: "bundle",
           }),
   });
 }

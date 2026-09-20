@@ -182,7 +182,7 @@ async function ask(
   correction: string
 ): Promise<{ tests: string; usage: LlmUsage }> {
   return askWith(
-    options,
+    { ...options, callShape: "tests" },
     buildTestsPrompt(options.description, options.scenarios ?? [], options.platforms),
     correction
   );
@@ -195,6 +195,13 @@ async function askWith(
     platforms?: readonly PlatformId[];
     reasoning?: ReasoningEffort;
     onRetry?: RetryOptions["onRetry"];
+    /**
+     * Which system-prompt shape this call is. `"tests"` for `writeTests`,
+     * `"reviseTests"` for `reviseTests` — the two are not the same call from the
+     * model's point of view (revise sees the running file as anchor) but they
+     * share the testing surface.
+     */
+    callShape?: "tests" | "reviseTests";
   },
   userPrompt: string,
   correction: string
@@ -202,7 +209,11 @@ async function askWith(
   return withOneRetryMetered(
     async (retryCorrection) => {
       const result = await options.provider.generateObject({
-        system: buildSystemPrompt(options.example, options.platforms),
+        system: buildSystemPrompt(
+          options.example,
+          options.platforms,
+          options.callShape ?? "tests"
+        ),
         prompt: userPrompt + correction + retryCorrection,
         schema: testsSchema,
         maxOutputTokens: MAX_TESTS_OUTPUT_TOKENS,
@@ -258,7 +269,7 @@ export async function reviseTests(options: ReviseTestsOptions): Promise<WrittenT
     options.platforms
   );
 
-  const first = await askWith(options, basePrompt, "");
+  const first = await askWith({ ...options, callShape: "reviseTests" }, basePrompt, "");
   if (first.tests.trim().length === 0) {
     throw new NoTestsWrittenError(
       "Nothing came back for the revised checks, so there is nothing to build the change" +
@@ -269,7 +280,7 @@ export async function reviseTests(options: ReviseTestsOptions): Promise<WrittenT
   const missing = missingScenarioCases(first.tests, options.scenarios);
   if (missing.length === 0) return { ...first, missing };
 
-  const second = await askWith(options, basePrompt, correctionFor(missing));
+  const second = await askWith({ ...options, callShape: "reviseTests" }, basePrompt, correctionFor(missing));
   const usage = addUsage(second.usage, [first.usage]);
   return second.tests.trim().length === 0
     ? { tests: first.tests, missing, usage }

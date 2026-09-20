@@ -10,6 +10,7 @@ import {
 } from "./generate";
 import type { GeneratedBundle } from "./generate";
 import { buildRevisePrompt, buildSystemPrompt, type WorkedExample } from "./prompt";
+import type { CallShape } from "./prompt";
 import { ANSWER_AGAIN, withOneRetry } from "./retry";
 
 /**
@@ -65,7 +66,10 @@ async function reviseBundleOnce(
   correction: string
 ): Promise<GeneratedBundle> {
   const result = await options.provider.generateObject({
-    system: buildSystemPrompt(options.example, options.platforms),
+    // A revise is round one of a fresh pipeline run, so the worked example is the same
+    // teacher it would be for a generation. The pipeline threads `"bundleFirst"`; defaulting
+    // to it here keeps a caller that does not pass one behaving the same way it always has.
+    system: buildSystemPrompt(options.example, options.platforms, "bundleFirst" as CallShape),
     prompt:
       buildRevisePrompt(
         options.description,
