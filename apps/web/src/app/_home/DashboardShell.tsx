@@ -24,13 +24,11 @@ export type { SectionId } from "./ShellChrome";
 export function DashboardShell({
   account,
   goofCount,
-  devPages,
   sections,
   initialSection = "make",
 }: {
   account: Account;
   goofCount: number;
-  devPages: boolean;
   sections: Record<SectionId, ReactNode>;
   initialSection?: SectionId;
 }) {
@@ -47,13 +45,7 @@ export function DashboardShell({
 
   return (
     <>
-      <ShellChrome
-        account={account}
-        goofCount={goofCount}
-        devPages={devPages}
-        active={active}
-        onSelect={handleSelect}
-      >
+      <ShellChrome account={account} goofCount={goofCount} active={active} onSelect={handleSelect}>
         {sections[active]}
       </ShellChrome>
       <FirstRun />

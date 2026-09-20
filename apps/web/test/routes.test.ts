@@ -43,7 +43,6 @@ const uploads = await import("@/app/api/uploads/[file]/route");
 const assetsRoute = await import("@/app/api/assets/route");
 const assetFileRoute = await import("@/app/api/assets/[file]/route");
 const goofs = await import("@/app/api/goofs/route");
-const devRequestDelete = await import("@/app/api/dev/requests/[runId]/route");
 const libraryRoute = await import("@/app/api/library/route");
 const installRoute = await import("@/app/api/library/[definitionId]/install/route");
 const versionsRoute = await import("@/app/api/instances/[id]/versions/route");
@@ -433,41 +432,6 @@ describe("starting a generation", () => {
     await post({ description: "a spotlight goof" });
 
     assert.deepEqual(JSON.parse(sent[0]).scenarios, []);
-  });
-});
-
-describe("deleting a generation run from the dev reader", () => {
-  const del = (runId: string) =>
-    devRequestDelete.DELETE(new Request("http://web.test/api/dev/requests/x", { method: "DELETE" }) as never, {
-      params: Promise.resolve({ runId }),
-    });
-
-  test("removes the run and cascades its events, then 404s on the second try", async () => {
-    db.insert(generationRuns)
-      .values({ id: "run-web-del", streamerId: "streamer-1", description: "a goof" })
-      .run();
-    db.insert(generationEvents)
-      .values({ id: "ev-web-del", runId: "run-web-del", seq: 1, kind: "triage", status: "ok" })
-      .run();
-
-    const first = await del("run-web-del");
-    assert.equal(first.status, 200);
-    assert.equal(
-      db.select().from(generationRuns).where(eq(generationRuns.id, "run-web-del")).all().length,
-      0
-    );
-    assert.equal(
-      db
-        .select()
-        .from(generationEvents)
-        .where(eq(generationEvents.runId, "run-web-del"))
-        .all().length,
-      0,
-      "the events go with the run"
-    );
-
-    const second = await del("run-web-del");
-    assert.equal(second.status, 404);
   });
 });
 

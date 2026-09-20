@@ -35,14 +35,12 @@ const NAV: NavItem[] = [
 export function ShellChrome({
   account,
   goofCount,
-  devPages,
   active,
   onSelect,
   children,
 }: {
   account: Account;
   goofCount: number;
-  devPages: boolean;
   /** Which nav item is lit. `null` when the screen belongs to none of them. */
   active: SectionId | null;
   /** A nav item (or the "make" CTA, or Settings from the account menu) was chosen. */
@@ -65,7 +63,6 @@ export function ShellChrome({
               here. Daily spend is visible on the Usage panel for the streamer who wants it. */}
           <AccountMenu
             account={account}
-            devPages={devPages}
             onSettings={() => onSelect("settings")}
           />
         </div>
@@ -109,11 +106,9 @@ export function ShellChrome({
 
 function AccountMenu({
   account,
-  devPages,
   onSettings,
 }: {
   account: Account;
-  devPages: boolean;
   onSettings: () => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -173,11 +168,6 @@ function AccountMenu({
           >
             Settings <span className="tag-mock">soon</span>
           </button>
-          {devPages ? (
-            <a role="menuitem" className="accountmenu-row" href="/dev">
-              Plumbing
-            </a>
-          ) : null}
           <form action="/api/auth/logout" method="post" className="accountmenu-row-form">
             <button type="submit" role="menuitem" className="accountmenu-row">
               Sign out
