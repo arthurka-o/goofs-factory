@@ -21,13 +21,11 @@ const HREF: Record<SectionId, string> = {
 
 export function ControlShell({
   account,
-  tokensLeft,
   goofCount,
   devPages,
   children,
 }: {
   account: Account;
-  tokensLeft: number;
   goofCount: number;
   devPages: boolean;
   children: ReactNode;
@@ -37,7 +35,6 @@ export function ControlShell({
   return (
     <ShellChrome
       account={account}
-      tokensLeft={tokensLeft}
       goofCount={goofCount}
       devPages={devPages}
       active="goofs"

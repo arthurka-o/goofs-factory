@@ -13,6 +13,7 @@ import { pruneGenerationHistory } from "./goof/generationRetention";
 import { seedContractGoofs } from "./goof/seed";
 import { createHttpServer } from "./httpServer";
 import { attachWsServer, broadcast, setOverlayEventHandler } from "./wsServer";
+import { pruneTtsCache } from "./ttsPrune";
 
 async function main(): Promise<void> {
   // Resolved once, here, and passed down from this point. Everything downstream sees a
@@ -89,6 +90,22 @@ async function main(): Promise<void> {
   const pruned = pruneGenerationHistory(db, { olderThanDays: env.generationRetentionDays });
   if (pruned.redactedRuns > 0) {
     console.log(`[runtime] redacted ${pruned.redactedRuns} generation run(s) past the retention window`);
+  }
+
+  // TTS audio cache — oldest-first eviction to stay under `BETA_TTS_CACHE_BYTES`. TTS files
+  // are not a replay path, so losing a stale file is free; we boot more often than the cache
+  // could plausibly need sweeping, and the check is O(n) over a directory that is bounded by
+  // its own cap.
+  const ttsDir = process.env.TTS_AUDIO_DIR ?? "";
+  if (ttsDir) {
+    const ttsPrune = await pruneTtsCache(ttsDir, env.ttsCacheBytes);
+    if (ttsPrune.deletedFiles > 0) {
+      console.log(
+        `[runtime] pruned ${ttsPrune.deletedFiles} TTS file(s) ` +
+          `(${(ttsPrune.bytesBefore / 1024 / 1024).toFixed(1)} MB → ` +
+          `${(ttsPrune.bytesAfter / 1024 / 1024).toFixed(1)} MB)`
+      );
+    }
   }
 
   // Resumes whatever was live when the process last went away — a mid-stream deploy or

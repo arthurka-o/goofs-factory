@@ -34,7 +34,6 @@ const NAV: NavItem[] = [
 
 export function ShellChrome({
   account,
-  tokensLeft,
   goofCount,
   devPages,
   active,
@@ -42,7 +41,6 @@ export function ShellChrome({
   children,
 }: {
   account: Account;
-  tokensLeft: number;
   goofCount: number;
   devPages: boolean;
   /** Which nav item is lit. `null` when the screen belongs to none of them. */
@@ -61,14 +59,10 @@ export function ShellChrome({
         <div className="topbar-brand">Goofs Factory</div>
 
         <div className="topbar-right">
-          <span className="token-pill" title="Placeholder — billing is not wired up yet">
-            <span className="token-coin" aria-hidden>
-              ◈
-            </span>
-            {tokensLeft.toLocaleString()}
-            <span className="muted">tokens</span>
-          </span>
-
+          {/* No token pill. "Goof tokens" is the future credit / monetization unit and will
+              aggregate across vendors (LLM, TTS, later integrations) — it does not map 1:1
+              to raw LLM tokens. Until monetization lands there is no honest number to put
+              here. Daily spend is visible on the Usage panel for the streamer who wants it. */}
           <AccountMenu
             account={account}
             devPages={devPages}

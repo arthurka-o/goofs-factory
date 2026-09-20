@@ -13,10 +13,10 @@ import type {
 import { env } from "./env";
 import { placeholderDescription } from "./goof/example";
 import {
-  GenerationUnavailableError,
   toJobView,
   type GenerationJobs,
 } from "./goof/generation";
+import { GenerationUnavailableError } from "./goof/errors";
 import {
   canReviseInPlace,
   deleteImpact,

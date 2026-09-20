@@ -12,6 +12,8 @@ import type {
 import { canReviseInPlace } from "./library";
 import { DbGenerationLog, type GenerationLog } from "./generationLog";
 import { runGeneration, runRevision, resolveProviders } from "./generationRun";
+import { GenerationUnavailableError } from "./errors";
+import { assertWithinTokenBudget } from "../limits";
 
 /**
  * The wire shape plus the two fields the browser has no business seeing.
@@ -37,9 +39,6 @@ export function toJobView(job: TrackedJob): GenerationJob {
   const { streamerId: _streamerId, submitted: _submitted, ...view } = job;
   return view;
 }
-
-/** Thrown before anything is spent, so the screen can say why rather than showing a failure. */
-export class GenerationUnavailableError extends Error {}
 
 export interface GenerationDeps {
   db: Db;
@@ -154,6 +153,12 @@ export class GenerationJobs {
       );
     }
 
+    // Daily token budget — per-streamer first (the message a streamer can act on), then
+    // platform-wide (the message that means "come back tomorrow"). Both throw 409. A failed
+    // check here costs nothing; the alternative — letting a generation start and discovering
+    // the cap after round one — would have billed at least one triage call already.
+    assertWithinTokenBudget(this.deps.db, streamerId);
+
     const { provider, draftWith } = resolveProviders(this.deps);
 
     this.prune();
@@ -220,6 +225,10 @@ export class GenerationJobs {
         "This goof is from the library. Make your own copy of it first, then change that."
       );
     }
+
+    // Same daily-budget gate as a fresh build. A revision that fails this check never spends
+    // its first LLM call.
+    assertWithinTokenBudget(this.deps.db, params.streamerId);
 
     const { provider, draftWith } = resolveProviders(this.deps);
 

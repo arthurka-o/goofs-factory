@@ -1,23 +1,50 @@
-import { mockTokenBalance, type StreamerUsage } from "@/lib/usage";
+import {
+  hoursUntilReset,
+  type StreamerUsage,
+  type DailyStreamerUsage,
+} from "@/lib/usage";
+import { env } from "@/lib/env";
 
 /**
- * Plan and usage. The **balance bar is a mock** — there is no billing period, no token
- * denomination and no subscription (`docs/Business Model.md` open questions), and a real
- * currency figure here would be believed. Everything below the bar is real: raw counts
- * straight off `goof_usage_events`, the same units vendors bill on.
+ * Plan and usage. Raw numbers — vendor-billed units straight off `goof_usage_events`.
+ *
+ * **Important distinction:** everything here is raw spend (LLM tokens, TTS characters) — NOT
+ * "Goof tokens". Goof tokens are the future credit/monetization unit that will aggregate
+ * across vendors and integrations; they will live in the topbar pill, not here. Until that
+ * exists, this panel shows what the streamer is actually spending, and the limiter's daily
+ * cap tells them what they will hit. The numbers are honest because they are not pretending
+ * to be currency.
  */
 function fmt(n: number): string {
   return n.toLocaleString();
 }
 
-export function UsagePanel({ usage, goofCount }: { usage: StreamerUsage; goofCount: number }) {
-  const balance = mockTokenBalance(usage);
+function pct(spent: number, cap: number): number {
+  return cap > 0 ? Math.min(100, Math.round((spent / cap) * 100)) : 0;
+}
+
+export function UsagePanel({
+  usage,
+  daily,
+  assetBytes,
+  goofCount,
+}: {
+  usage: StreamerUsage;
+  daily: DailyStreamerUsage;
+  assetBytes: number;
+  goofCount: number;
+}) {
+  const tokenCap = env.tokensPerUserPerDay;
+  const tokenPct = pct(daily.tokens, tokenCap);
+  const assetCap = env.assetQuotaPerUserBytes;
+  const assetPct = pct(assetBytes, assetCap);
+  const resetHours = hoursUntilReset();
 
   return (
     <section className="usage">
       <div className="usage-head">
         <h2>Plan &amp; usage</h2>
-        <span className="tag-mock">preview</span>
+        <span className="tag-mock">closed beta</span>
       </div>
 
       <div className="usage-plan">
@@ -25,32 +52,57 @@ export function UsagePanel({ usage, goofCount }: { usage: StreamerUsage; goofCou
           <span>
             <strong>Free plan</strong> · {goofCount} goof{goofCount === 1 ? "" : "s"} installed
           </span>
-          <button type="button" className="btn-quiet" disabled>
-            Manage plan
-          </button>
         </div>
-        <div className="meter" aria-hidden>
-          <span style={{ width: `${balance.pct}%` }} />
+
+        <div className="usage-meters">
+          <div className="usage-meter">
+            <div className="usage-meter-row">
+              <span>
+                <strong>Tokens today</strong>
+              </span>
+              <span className="muted">
+                {fmt(daily.tokens)} / {fmt(tokenCap)}
+              </span>
+            </div>
+            <div className="meter" aria-hidden>
+              <span style={{ width: `${tokenPct}%` }} />
+            </div>
+            <p className="muted">
+              Resets as your oldest call in the last 24h ages out
+              {resetHours < 24 ? ` (in ~${resetHours}h)` : ""}
+            </p>
+          </div>
+
+          <div className="usage-meter">
+            <div className="usage-meter-row">
+              <span>
+                <strong>Asset storage</strong>
+              </span>
+              <span className="muted">
+                {fmt(assetBytes / 1024 / 1024)} MB / {fmt(assetCap / 1024 / 1024)} MB
+              </span>
+            </div>
+            <div className="meter" aria-hidden>
+              <span style={{ width: `${assetPct}%` }} />
+            </div>
+            <p className="muted">Uploads you have saved across your goofs</p>
+          </div>
         </div>
-        <p className="muted">
-          {fmt(balance.left)} of {fmt(balance.allowance)} goof tokens left this month{" "}
-          <span className="muted">— placeholder, not billed</span>
-        </p>
       </div>
 
       <dl className="usage-real">
         <div>
-          <dt>Generation</dt>
+          <dt>Today</dt>
           <dd>
-            {fmt(usage.generationCalls)} model call{usage.generationCalls === 1 ? "" : "s"} ·{" "}
-            {fmt(usage.llm.inputTokens)} in / {fmt(usage.llm.outputTokens)} out
+            {fmt(daily.calls)} metered call{daily.calls === 1 ? "" : "s"} ·{" "}
+            {fmt(daily.ttsCharacters)} TTS characters
           </dd>
         </div>
         <div>
-          <dt>Speech</dt>
+          <dt>All time</dt>
           <dd>
-            {fmt(usage.tts.characters)} characters over {fmt(usage.tts.calls)} line
-            {usage.tts.calls === 1 ? "" : "s"}
+            {fmt(usage.llm.inputTokens + usage.llm.outputTokens)} total LLM tokens ·{" "}
+            {fmt(usage.tts.characters)} TTS characters
           </dd>
         </div>
         <div>

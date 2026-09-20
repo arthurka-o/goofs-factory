@@ -1,7 +1,7 @@
 import "server-only";
-import { mkdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, stat, unlink, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { and, eq, sql } from "drizzle-orm";
 import { assets, type AssetRow } from "@goofs/db";
 import { db } from "./db";
@@ -47,15 +47,41 @@ const CONTENT_TYPE_BY_EXT: Record<string, string> = {
 const MAX_BYTES = 12 * 1024 * 1024;
 
 /**
- * Per-streamer ceiling. The old `/api/uploads` had a single 500MB limit across every account,
- * so one signed-in streamer could fill it for everyone; a row with an owner is what lets this
- * be per-account. Not a billing construct — a floor to stop a single upload loop from filling
- * the disk.
+ * Per-streamer ceiling, env-driven. The closed-beta default is 50 MB. A row with an owner is
+ * what lets this be per-account — the old `/api/uploads` had a single 500 MB ceiling across
+ * every account, so one signed-in streamer could fill it for everyone.
  */
-const MAX_TOTAL_BYTES_PER_STREAMER = 250 * 1024 * 1024;
+const MAX_TOTAL_BYTES_PER_STREAMER = env.assetQuotaPerUserBytes;
 
 /** The quota, exported for the library screen's meter. */
 export const ASSET_QUOTA_BYTES = MAX_TOTAL_BYTES_PER_STREAMER;
+
+/** TTS cache directory: same path the runtime's `TTS_AUDIO_DIR` resolves to. */
+const TTS_DIR = env.ttsAudioDir;
+
+/**
+ * Bytes on disk in the TTS audio cache. Files are content-shaped but not content-addressed —
+ * the only thing the runtime does with them is hand them out to the overlay — so this walks
+ * the directory every check, which is fine: uploads are the rare event, not the hot one.
+ *
+ * Returns 0 if the directory does not yet exist (fresh clone, no goofs synthesized yet).
+ */
+async function ttsCacheBytes(): Promise<number> {
+  let total = 0;
+  let entries;
+  try {
+    entries = await readdir(TTS_DIR, { withFileTypes: true });
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return 0;
+    throw err;
+  }
+  for (const entry of entries) {
+    if (!entry.isFile()) continue;
+    const fileStat = await stat(join(TTS_DIR, entry.name));
+    total += fileStat.size;
+  }
+  return total;
+}
 
 /** Longest a streamer-facing label is allowed to get, on upload or rename. */
 const MAX_NAME_LENGTH = 60;
@@ -116,6 +142,7 @@ export async function storeUpload(streamerId: string, file: File): Promise<Uploa
     return { ok: false, status: 413, error: "File is over 12MB" };
   }
 
+  // Per-streamer cap first — the message a streamer can act on. Then platform total.
   const used = db
     .select({ total: sql<number>`coalesce(sum(${assets.bytes}), 0)` })
     .from(assets)
@@ -126,6 +153,26 @@ export async function storeUpload(streamerId: string, file: File): Promise<Uploa
       ok: false,
       status: 507,
       error: "Your asset storage is full — remove some files first",
+    };
+  }
+
+  // Platform total: assets bytes across all streamers + TTS cache on disk. The TTS side is
+  // pruned at runtime boot; this is the floor under it. Both together cannot exceed the cap.
+  const [totalRow, ttsBytes] = await Promise.all([
+    Promise.resolve(
+      db
+        .select({ total: sql<number>`coalesce(sum(${assets.bytes}), 0)` })
+        .from(assets)
+        .get()
+    ),
+    ttsCacheBytes(),
+  ]);
+  const platformUsed = (totalRow?.total ?? 0) + ttsBytes;
+  if (platformUsed + file.size > env.storageTotalBytes) {
+    return {
+      ok: false,
+      status: 507,
+      error: "Upload storage is full — try again later",
     };
   }
 

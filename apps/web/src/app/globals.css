@@ -3364,6 +3364,129 @@ a.rl-run:hover {
   font-size: 13px;
 }
 
+.usage-meters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+  gap: 1rem;
+  margin-top: 0.5rem;
+}
+.usage-meter {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding: 0.75rem 0.9rem;
+  background: var(--raised);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-md);
+}
+.usage-meter-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-size: 13px;
+}
+.usage-meter p.muted {
+  margin: 0;
+  font-size: 12px;
+}
+
+/* --- /admin/usage --- */
+.admin {
+  max-width: 980px;
+  margin: 0 auto;
+  padding: 2rem 1.5rem 3rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+}
+.admin-head h1 {
+  margin: 0 0 0.25rem;
+  font-size: 22px;
+}
+.admin-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+  gap: 1rem;
+}
+.admin-card {
+  padding: 1rem 1.1rem;
+  background: var(--raised);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-md);
+}
+.admin-card h2 {
+  margin: 0 0 0.5rem;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--faint);
+}
+.admin-card-big {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 600;
+}
+.admin-card-big .muted {
+  font-size: 14px;
+  font-weight: 400;
+  margin-left: 0.25rem;
+}
+.admin-card.warn {
+  border-color: var(--warn, #c97b1c);
+}
+.admin-card .meter {
+  margin: 0.6rem 0;
+}
+.admin-section h2 {
+  margin: 0 0 0.6rem;
+  font-size: 14px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--faint);
+}
+.admin-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.admin-table th,
+.admin-table td {
+  padding: 0.5rem 0.6rem;
+  text-align: left;
+  border-bottom: 1px solid var(--border-soft);
+}
+.admin-table th.num,
+.admin-table td.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.admin-table td.warn {
+  color: var(--warn, #c97b1c);
+}
+.admin-sparkline {
+  width: 100%;
+  height: auto;
+  background: var(--raised);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-md);
+}
+.admin-sparkline-line {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.5;
+}
+.admin-sparkline-area {
+  fill: var(--accent);
+  opacity: 0.12;
+}
+.admin-sparkline-dot {
+  fill: var(--accent);
+}
+.admin-sparkline-label {
+  fill: var(--faint);
+  font-size: 9px;
+}
+
 /* --- library (mock) --- */
 .library-grid {
   list-style: none;

@@ -18,14 +18,12 @@ export type { SectionId } from "./ShellChrome";
 
 export function DashboardShell({
   account,
-  tokensLeft,
   goofCount,
   devPages,
   sections,
   initialSection = "make",
 }: {
   account: Account;
-  tokensLeft: number;
   goofCount: number;
   devPages: boolean;
   sections: Record<SectionId, ReactNode>;
@@ -37,7 +35,6 @@ export function DashboardShell({
     <>
       <ShellChrome
         account={account}
-        tokensLeft={tokensLeft}
         goofCount={goofCount}
         devPages={devPages}
         active={active}

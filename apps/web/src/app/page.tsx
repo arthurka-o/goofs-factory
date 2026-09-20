@@ -5,7 +5,7 @@ import { db } from "@/lib/db";
 import { env } from "@/lib/env";
 import { devPagesEnabled } from "@/lib/dev";
 import { getSession } from "@/lib/auth";
-import { mockTokenBalance, streamerUsage } from "@/lib/usage";
+import { dailyStreamerUsage, streamerUsage } from "@/lib/usage";
 import { assetUsage, listAssets } from "@/lib/assets";
 import { fetchCreateContext } from "@/lib/runtime";
 import { SignIn } from "./SignIn";
@@ -62,7 +62,8 @@ export default async function Home({
     .all();
 
   const usage = streamerUsage(session.streamerId);
-  const balance = mockTokenBalance(usage);
+  const daily = dailyStreamerUsage(session.streamerId);
+  const asset = assetUsage(session.streamerId);
 
   // The builder placeholder lives in the runtime (it is the worked example the model is taught
   // from). If the runtime is down the dashboard still renders — the builder screen handles that.
@@ -72,7 +73,14 @@ export default async function Home({
   const sections: Record<SectionId, ReactNode> = {
     make: <NewGoofBox placeholder={placeholder} />,
     goofs: <YourGoofs goofs={goofs} siteUrl={env.siteUrl} />,
-    usage: <UsagePanel usage={usage} goofCount={goofs.length} />,
+    usage: (
+      <UsagePanel
+        usage={usage}
+        daily={daily}
+        assetBytes={asset.bytes}
+        goofCount={goofs.length}
+      />
+    ),
     assets: (
       <AssetLibraryView
         assets={listAssets(session.streamerId)}
@@ -86,7 +94,6 @@ export default async function Home({
   return (
     <DashboardShell
       account={{ name, login: streamer.twitchLogin, avatar: streamer.twitchProfileImageUrl }}
-      tokensLeft={balance.left}
       goofCount={goofs.length}
       devPages={devPagesEnabled}
       sections={sections}

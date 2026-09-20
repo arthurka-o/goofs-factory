@@ -83,4 +83,18 @@ export const env = {
   goofsDir: process.env.GOOFS_DIR ?? resolve(REPO_ROOT, "goofs"),
   /** Compiled bundles. Content-addressed and disposable — everything re-derives from source. */
   goofCacheDir: process.env.GOOF_CACHE_DIR ?? resolve(RUNTIME_PKG_DIR, ".goof-cache"),
+
+  // --- Closed-beta limits. Mirrored from apps/web/src/lib/env.ts so the runtime's
+  // pre-flight checks agree with the web app's storage totals without a shared package.
+  /** Daily LLM tokens one streamer may spend; same default as the web env. */
+  tokensPerUserPerDay: Number(process.env.BETA_TOKENS_PER_USER_PER_DAY ?? 500_000),
+  /** Platform-wide daily LLM token ceiling. */
+  tokensTotalPerDay: Number(process.env.BETA_TOKENS_TOTAL_PER_DAY ?? 20_000_000),
+  /**
+   * On-disk ceiling for `TTS_AUDIO_DIR`. Oldest files are deleted at boot until the directory
+   * fits. Default 5 GB; combined with the assets cap this fits the 40 GB Hetzner box with
+   * headroom for code, runtime, DB, and the compiled-bundle cache. TTS audio is cache only —
+   * no replay path exists yet, so oldest-first loss is fine.
+   */
+  ttsCacheBytes: Number(process.env.BETA_TTS_CACHE_BYTES ?? 5 * 1024 * 1024 * 1024),
 };
