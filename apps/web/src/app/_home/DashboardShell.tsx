@@ -2,6 +2,7 @@
 
 import { useState, type ReactNode } from "react";
 import { ShellChrome, type Account, type SectionId } from "./ShellChrome";
+import { FirstRun } from "./FirstRun";
 
 export type { SectionId } from "./ShellChrome";
 
@@ -33,15 +34,18 @@ export function DashboardShell({
   const [active, setActive] = useState<SectionId>(initialSection);
 
   return (
-    <ShellChrome
-      account={account}
-      tokensLeft={tokensLeft}
-      goofCount={goofCount}
-      devPages={devPages}
-      active={active}
-      onSelect={setActive}
-    >
-      {sections[active]}
-    </ShellChrome>
+    <>
+      <ShellChrome
+        account={account}
+        tokensLeft={tokensLeft}
+        goofCount={goofCount}
+        devPages={devPages}
+        active={active}
+        onSelect={setActive}
+      >
+        {sections[active]}
+      </ShellChrome>
+      <FirstRun />
+    </>
   );
 }
