@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { fetchGenerationJob, RuntimeApiError } from "@/lib/runtime";
+import { cancelGeneration, fetchGenerationJob, RuntimeApiError } from "@/lib/runtime";
+import { sessionFromRequest } from "@/lib/auth";
 
 /**
  * Polled by the create screen while a generation runs.
@@ -12,6 +13,10 @@ export async function GET(
   _req: Request,
   { params }: { params: Promise<{ jobId: string }> }
 ) {
+  const session = sessionFromRequest(_req);
+  if (!session) {
+    return NextResponse.json({ ok: false, error: "Sign in first." }, { status: 401 });
+  }
   const { jobId } = await params;
 
   try {
@@ -24,3 +29,26 @@ export async function GET(
     );
   }
 }
+
+/**
+ * Stop a running generation. The streamer id is taken from the session — a request body
+ * could lie about ownership, and the runtime's `cancel` re-checks, so this is the only
+ * field worth pulling from the cookie.
+ *
+ * Status mapping mirrors the runtime: 200 (cancelled), 404 (gone / not yours), 409 (already
+ * finished — the screen stops polling either way and lets the next refresh show the result).
+ */
+export async function DELETE(
+  req: Request,
+  { params }: { params: Promise<{ jobId: string }> }
+) {
+  const session = sessionFromRequest(req);
+  if (!session) {
+    return NextResponse.json({ ok: false, error: "Sign in first." }, { status: 401 });
+  }
+  const { jobId } = await params;
+
+  const { status } = await cancelGeneration(session.streamerId, jobId);
+  return NextResponse.json({ ok: status === 200, status }, { status });
+}
+

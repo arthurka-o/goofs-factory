@@ -156,6 +156,32 @@ export function createHttpServer(deps: HttpServerDeps) {
     res.json({ ok: true, job: toJobView(job) });
   });
 
+  /**
+   * Stop a running generation. The run loop checks the cancel signal at every phase
+   * boundary (triage, draft, repair round, store), so an aborted job unwinds without
+   * spending the next phase. A vendor call already in flight when the streamer hits Stop
+   * still finishes on the vendor side — that cost is real.
+   *
+   * 404 covers both "no such job" and "not yours". 409 means the job has already
+   * finished — the run loop is no longer listening, but the streamer still sees their
+   * completed result via the normal poll.
+   */
+  app.delete("/goofs/jobs/:id", (req, res) => {
+    const streamerId =
+      typeof req.query.streamerId === "string" ? req.query.streamerId : "";
+    if (!streamerId) {
+      res.status(400).json({ ok: false, error: "streamerId is required" });
+      return;
+    }
+    const result = deps.generation.cancel(req.params.id, streamerId);
+    if (!result.ok) {
+      const status = result.reason === "already finished" ? 409 : 404;
+      res.status(status).json({ ok: false, error: result.reason ?? "cancel failed" });
+      return;
+    }
+    res.json({ ok: true });
+  });
+
   // --- Library, versions, forking, and step 13 ----------------------------------------------
   //
   // Ownership is the web layer's job: `/api/instances/*` there runs `instanceGuardFromRequest`
