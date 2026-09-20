@@ -1,0 +1,179 @@
+{
+  "description": "Show how many times the streamer has died in the game today on the overlay, with a button to add one and chat typing !die to add one.",
+  "drafted": [
+    {
+      "text": "A death counter sits on the overlay and ticks up each time the streamer dies in the game.",
+      "outward": false
+    },
+    {
+      "text": "Pressing the \"add a death\" button on the control panel moves the counter up by one.",
+      "outward": false
+    },
+    {
+      "text": "Typing !die in chat moves the counter up by one.",
+      "outward": false
+    },
+    {
+      "text": "At the start, before any deaths have been counted, the counter shows 0.",
+      "outward": false
+    },
+    {
+      "text": "Every !die in chat and every button press adds one, even if fired back-to-back.",
+      "outward": false
+    },
+    {
+      "text": "The death count survives a stream restart — it is still there the next time the stream comes back.",
+      "outward": false
+    }
+  ],
+  "approved": [
+    {
+      "text": "A death counter sits on the overlay and ticks up each time the streamer dies in the game.",
+      "outward": false,
+      "edited": false
+    },
+    {
+      "text": "Pressing the \"add a death\" button on the control panel moves the counter up by one.",
+      "outward": false,
+      "edited": false
+    },
+    {
+      "text": "Typing !die in chat moves the counter up by one.",
+      "outward": false,
+      "edited": false
+    },
+    {
+      "text": "At the start, before any deaths have been counted, the counter shows 0.",
+      "outward": false,
+      "edited": false
+    },
+    {
+      "text": "Every !die in chat and every button press adds one, even if fired back-to-back.",
+      "outward": false,
+      "edited": false
+    },
+    {
+      "text": "The death count survives a stream restart — it is still there the next time the stream comes back.",
+      "outward": false,
+      "edited": false
+    }
+  ],
+  "job": {
+    "id": "04051046-bc5d-4bf0-bc5f-3ba34b658d7c",
+    "streamerId": "dev-streamer",
+    "description": "Show how many times the streamer has died in the game today on the overlay, with a button to add one and chat typing !die to add one.",
+    "platforms": [
+      "twitch"
+    ],
+    "status": "failed",
+    "round": 1,
+    "maxRounds": 3,
+    "rounds": [
+      {
+        "round": 1,
+        "problems": [
+          "logic.ts:9: goof.state.publish() here runs on every restart and resets the goof. A goof keeps what it knows across a restart; clearing is a control the streamer presses. Publish only from a handler — a control press, a chat message, an event."
+        ],
+        "inputTokens": 47986,
+        "outputTokens": 13389
+      }
+    ],
+    "startedAt": 1789943619480,
+    "submitted": [
+      {
+        "text": "A death counter sits on the overlay and ticks up each time the streamer dies in the game.",
+        "outward": false,
+        "edited": false
+      },
+      {
+        "text": "Pressing the \"add a death\" button on the control panel moves the counter up by one.",
+        "outward": false,
+        "edited": false
+      },
+      {
+        "text": "Typing !die in chat moves the counter up by one.",
+        "outward": false,
+        "edited": false
+      },
+      {
+        "text": "At the start, before any deaths have been counted, the counter shows 0.",
+        "outward": false,
+        "edited": false
+      },
+      {
+        "text": "Every !die in chat and every button press adds one, even if fired back-to-back.",
+        "outward": false,
+        "edited": false
+      },
+      {
+        "text": "The death count survives a stream restart — it is still there the next time the stream comes back.",
+        "outward": false,
+        "edited": false
+      }
+    ],
+    "scenarios": [
+      {
+        "text": "A death counter sits on the overlay and ticks up each time the streamer dies in the game.",
+        "outward": false
+      },
+      {
+        "text": "Pressing the \"add a death\" button on the control panel moves the counter up by one.",
+        "outward": false
+      },
+      {
+        "text": "Typing !die in chat moves the counter up by one.",
+        "outward": false
+      },
+      {
+        "text": "At the start, before any deaths have been counted, the counter shows 0.",
+        "outward": false
+      },
+      {
+        "text": "Every !die in chat and every button press adds one, even if fired back-to-back.",
+        "outward": false
+      },
+      {
+        "text": "The death count survives a stream restart — it is still there the next time the stream comes back.",
+        "outward": false
+      }
+    ],
+    "name": "Death counter",
+    "summary": "Counts deaths in today's stream — overlay ticks up on a button press or anyone typing !die.",
+    "problems": [
+      "logic.ts:9: goof.state.publish() here runs on every restart and resets the goof. A goof keeps what it knows across a restart; clearing is a control the streamer presses. Publish only from a handler — a control press, a chat message, an event."
+    ],
+    "finishedAt": 1789943755691
+  },
+  "rounds": [
+    {
+      "id": "64c1f1d0-9118-4d1e-bdb3-5cbfd9a0ee80",
+      "runId": "04051046-bc5d-4bf0-bc5f-3ba34b658d7c",
+      "seq": 4,
+      "kind": "round",
+      "status": "failed",
+      "round": 1,
+      "model": "MiniMax-M3",
+      "role": "generate",
+      "inputTokens": 47986,
+      "outputTokens": 13389,
+      "cachedInputTokens": 22272,
+      "reasoningTokens": 12001,
+      "latencyMs": null,
+      "retries": 0,
+      "payload": {
+        "problems": [
+          "logic.ts:9: goof.state.publish() here runs on every restart and resets the goof. A goof keeps what it knows across a restart; clearing is a control the streamer presses. Publish only from a handler — a control press, a chat message, an event."
+        ]
+      },
+      "files": {
+        "state.ts": "export interface State {\n  count: number;\n}\n\nexport const initialState: State = {\n  count: 0,\n};",
+        "controls.ts": "import type { ControlDescriptor } from \"@goofs/goof-sdk\";\n\nexport const controls: ControlDescriptor[] = [\n  { id: \"addDeath\", kind: \"button\", label: \"Add a death\" },\n];",
+        "logic.ts": "import type { GoofContext } from \"@goofs/goof-sdk\";\nimport { controls } from \"./controls\";\nimport type { State } from \"./state\";\n\nexport default function start(goof: GoofContext<State, \"twitch\">) {\n  goof.controls.declare(controls);\n\n  const addDeath = () => {\n    void goof.state.publish({ count: goof.state.get().count + 1 });\n  };\n\n  goof.controls.on(\"addDeath\", () => {\n    addDeath();\n  });\n\n  goof.chat.onMessage((msg) => {\n    if (msg.text === \"!die\") {\n      addDeath();\n    }\n  });\n}",
+        "capabilities.ts": "import type { GoofCapabilityManifest } from \"@goofs/goof-sdk\";\n\nexport const capabilities: GoofCapabilityManifest = [\"chat:read\"];",
+        "view.tsx": "import { Anchor, Callout, Stage } from \"@goofs/overlay-primitives\";\nimport type { GoofViewProps } from \"@goofs/goof-sdk\";\nimport type { State } from \"./state\";\n\nexport default function View({ state }: GoofViewProps<State>) {\n  return (\n    <Stage>\n      <Anchor at=\"top-right\">\n        <Callout label=\"Deaths today\" value={state.count} />\n      </Anchor>\n    </Stage>\n  );\n}",
+        "logic.test.ts": "import type { GoofTestCase } from \"@goofs/goof-sdk\";\nimport type { State } from \"./state\";\n\n/**\n * Death counter — what it is on the overlay, asserted from outside.\n *\n * Each approved sentence is its own case, named with that sentence exactly so a failing case\n * traces back to what the streamer agreed to.\n */\nconst tests: GoofTestCase<State, \"twitch\">[] = [\n  {\n    name: \"A death counter sits on the overlay and ticks up each time the streamer dies in the game.\",\n    demonstrates: 1,\n    async run(test) {\n      await test.beat(\"stream has just started — no deaths yet\");\n      test.assertEqual(test.state().count, 0, \"the counter shows 0 before any deaths\");\n\n      // The sentence is about the counter ticking up, not about who triggers it — drive it\n      // through chat so the case shows the headline behaviour end to end.\n      await test.say(\"!die\");\n      await test.beat(\"one death — the counter has ticked up\");\n      test.assertEqual(test.state().count, 1, \"one !die moved the counter to 1\");\n\n      await test.say(\"!die\");\n      await test.beat(\"a second death — the counter has ticked again\");\n      test.assertEqual(test.state().count, 2, \"another !die moved the counter to 2\");\n    },\n  },\n\n  {\n    name: \"Pressing the \\\"add a death\\\" button on the control panel moves the counter up by one.\",\n    demonstrates: 2,\n    async run(test) {\n      await test.beat(\"starting fresh\");\n      test.assertEqual(test.state().count, 0, \"the counter starts at 0\");\n\n      const handled = await test.press(\"addDeath\");\n      await test.beat(\"the streamer pressed the button — counter moved\");\n      test.assert(handled, \"the add-a-death button must be wired to something\");\n      test.assertEqual(test.state().count, 1, \"one button press moved the counter to 1\");\n    },\n  },\n\n  {\n    name: \"Typing !die in chat moves the counter up by one.\",\n    demonstrates: 3,\n    async run(test) {\n      await test.beat(\"stream is live, no deaths yet\");\n      test.assertEqual(test.state().count, 0, \"the counter starts at 0\");\n\n      await test.say(\"!die\");\n      await test.beat(\"a viewer typed !die — counter moved\");\n      test.assertEqual(test.state().count, 1, \"one !die in chat moved the counter to 1\");\n    },\n  },\n\n  {\n    name: \"At the start, before any deaths have been counted, the counter shows 0.\",\n    async run(test) {\n      await test.beat(\"fresh instance — nothing has happened yet\");\n      test.assertEqual(test.state().count, 0, \"the counter starts at 0\");\n    },\n  },\n\n  {\n    name: \"Every !die in chat and every button press adds one, even if fired back-to-back.\",\n    demonstrates: 5,\n    async run(test) {\n      await test.beat(\"burst of deaths — chat and button alternating\");\n\n      await test.say(\"!die\");\n      await test.say(\"!die\");\n      await test.press(\"addDeath\");\n      await test.say(\"!die\");\n      await test.press(\"addDeath\");\n      await test.press(\"addDeath\");\n\n      await test.beat(\"six triggers fired back-to-back — every one added one\");\n      test.assertEqual(\n        test.state().count,\n        6,\n        \"six triggers in a row move the counter to 6 — none dropped\"\n      );\n    },\n  },\n\n  {\n    name: \"The death count survives a stream restart — it is still there the next time the stream comes back.\",\n    demonstrates: 6,\n    async run(test) {\n      await test.beat(\"deaths accumulate before the restart\");\n\n      await test.say(\"!die\");\n      await test.press(\"addDeath\");\n      await test.say(\"!die\");\n\n      test.assertEqual(test.state().count, 3, \"three deaths recorded so far\");\n\n      // A restart runs the goof again — `start()` is called, but the state survives. The\n      // platform contract is that what `start()` reads off `goof.state.get()` is the\n      // previously published state, so re-asserting the count after the simulated restart\n      // is what \"survives a restart\" means.\n      await test.advance(0);\n\n      await test.beat(\"stream is back — the counter remembers\");\n      test.assertEqual(\n        test.state().count,\n        3,\n        \"the counter is still 3 after the restart — nothing was reset\"\n      );\n    },\n  },\n];\n\nexport default tests;"
+      },
+      "createdAt": "2026-09-20T22:35:55.690Z"
+    }
+  ]
+}
