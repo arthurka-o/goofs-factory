@@ -11,6 +11,7 @@ import { SimulatedTwitchSource } from "@goofs/twitch";
 import { createFixtureProvider } from "@goofs/llm";
 import { GoofManager } from "../src/goof/manager";
 import { seedContractGoofs, type SeededGoof } from "../src/goof/seed";
+import { TwitchSources } from "../src/twitch/registry";
 
 const TEST_DIR = dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = resolve(TEST_DIR, "..", "..", "..");
@@ -88,13 +89,35 @@ export async function createTestPlatform(dir: string): Promise<TestPlatform> {
   // Both wear the Twitch identity, exactly as production does: dry-mode stands in for the real
   // channel, so a goof reading `msg.source` cannot tell rehearsal from live.
   const simulated = new SimulatedChatSource({ source: TWITCH_SOURCE });
+  /**
+   * Stands in for the real Twitch chat source. The harness plugs it into the registry as the
+   * `chat` factory output, so when the manager asks for the chat source for any streamer id
+   * the registry hands back this same `SimulatedChatSource`. Tests call `inject` on it to
+   * drive `live`-routed goofs without credentials.
+   */
   const twitch = new SimulatedChatSource({ source: TWITCH_SOURCE });
 
   // The Twitch platform sources, both simulated: a test exercises `goof.twitch` without
   // credentials by driving `platform.simulatedTwitch` directly (viewer count, raids, subs),
-  // exactly as it drives `platform.simulated` for chat. Both wear the Twitch identity.
+  // exactly as it drives `platform.simulated` for chat. `twitchPlatform` plays the same role
+  // for `live`-routed goofs and is exposed on `platform.twitchPlatform` so tests can drive it.
   const simulatedTwitch = new SimulatedTwitchSource({ source: TWITCH_SOURCE });
   const twitchPlatform = new SimulatedTwitchSource({ source: TWITCH_SOURCE });
+
+  /**
+   * One registry for every test, with simulated sources plugged in for both factories. Every
+   * streamer id resolves to the same `twitch` / `twitchPlatform` singletons, which is fine
+   * because nothing here distinguishes one streamer from another at the source level —
+   * `msg.source` is what a goof keys off, and that is the same on both.
+   */
+  const twitchSources = new TwitchSources({
+    db,
+    clientId: "",
+    clientSecret: "",
+    createChat: () => twitch,
+    createPlatform: () => twitchPlatform,
+  });
+
   const events: RuntimeEvent[] = [];
 
   /**
@@ -129,11 +152,8 @@ export async function createTestPlatform(dir: string): Promise<TestPlatform> {
   const manager = new GoofManager({
     db,
     simulated,
-    twitch,
-    connectTwitch: async () => {},
+    twitchSources,
     simulatedTwitch,
-    twitchPlatform,
-    connectTwitchPlatform: async () => {},
     broadcast: (event) => events.push(event),
     cacheRoot,
     ttsRegistry,

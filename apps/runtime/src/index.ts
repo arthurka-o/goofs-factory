@@ -4,10 +4,10 @@ import { resolveTtsRegistry } from "@goofs/tts";
 import { env } from "./env";
 import { db } from "./db";
 import { SimulatedChatSource } from "./chatSource/simulated";
-import { TWITCH_SOURCE, TwitchChatSource } from "./chatSource/twitch";
+import { TWITCH_SOURCE } from "./chatSource/twitch";
 import { SimulatedTwitchSource } from "@goofs/twitch";
-import { TwitchAuthSession, TwitchPlatformSource } from "@goofs/twitch/real";
 import { GoofManager } from "./goof/manager";
+import { TwitchSources } from "./twitch/registry";
 import { GenerationJobs } from "./goof/generation";
 import { pruneGenerationHistory } from "./goof/generationRetention";
 import { seedContractGoofs } from "./goof/seed";
@@ -40,31 +40,28 @@ async function main(): Promise<void> {
   // `msg.source` in rehearsal sees exactly what it will see live; announcing itself as a
   // simulator would hand generated code a way to detect that it is being rehearsed.
   const simulated = new SimulatedChatSource({ source: TWITCH_SOURCE });
-  // One auth session for the streamer, shared by both real Twitch sources so they do not race
-  // each other persisting Twitch's rotated refresh token. Nothing connects until an instance
-  // goes `live`; `connectTwitch` / `connectTwitchPlatform` open their sockets.
-  const twitchAuth = new TwitchAuthSession({
+  /**
+   * Per-streamer Twitch wiring. Constructed eagerly because it owns no sockets of its own —
+   * nothing connects until an instance goes `live`, at which point the manager asks the
+   * registry for the source pair belonging to that instance's `streamerId`. Two streamers
+   * mean two auth sessions, two chat sockets, two platform sockets; one streamer's two
+   * instances share all three, which is what keeps the `live` switch fast.
+   */
+  const twitchSources = new TwitchSources({
     db,
-    streamerId: env.streamerId,
     clientId: env.twitchClientId,
     clientSecret: env.twitchClientSecret,
   });
-  // Constructed eagerly (the constructors only stash the session) so the manager always has a
-  // source object to route `live` instances to.
-  const twitch = new TwitchChatSource(twitchAuth);
 
-  // The same pair one namespace over — Twitch viewer count + stream events behind `goof.twitch`.
+  // The simulated mirror one namespace over — Twitch viewer count + stream events dressed as
+  // the real source. Always live, never streamer-scoped.
   const simulatedTwitch = new SimulatedTwitchSource({ source: TWITCH_SOURCE });
-  const twitchPlatform = new TwitchPlatformSource({ authSession: twitchAuth });
 
   const manager = new GoofManager({
     db,
     simulated,
-    twitch,
-    connectTwitch: () => twitch.connect(),
+    twitchSources,
     simulatedTwitch,
-    twitchPlatform,
-    connectTwitchPlatform: () => twitchPlatform.connect(),
     broadcast: (event) => broadcast(event.goofInstanceId, event),
     cacheRoot: env.goofCacheDir,
     ttsRegistry,
@@ -142,8 +139,7 @@ async function main(): Promise<void> {
     console.log(`[runtime] ${signal} — flushing goof state`);
     // Suspend rather than stop: `running` must survive, or boot comes back up with nothing.
     await manager.shutdown();
-    twitch.disconnect();
-    twitchPlatform.disconnect();
+    twitchSources.disconnectAll();
     server.close(() => process.exit(0));
     setTimeout(() => process.exit(0), 5000).unref();
   };
