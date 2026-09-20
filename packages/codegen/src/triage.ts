@@ -44,7 +44,9 @@ const triageSchema = z.object({
     .enum(["build", "cannot_build", "will_not_build"])
     .describe(
       "build: the platform can do this. cannot_build: it needs something the platform does" +
-        " not have. will_not_build: we decline on policy grounds."
+        " not have. will_not_build: it asks for content Twitch's Terms of Service" +
+        " prohibits (hate speech, slurs, illegal activity, hacking, sexual content" +
+        " involving minors)."
     ),
   reason: z
     .string()
@@ -260,11 +262,12 @@ get read aloud" is one impossible clause attached to an ordinary text-to-speech 
 build, put the impossible clause in \`dropped\`, and put the description you would actually
 build — that clause removed, nothing else touched — in \`buildable\`.
 
-**will_not_build** — we decline, and it is not about capability. The line is what the segment
-would **do to people**, not whether it is tasteless. A goof that is crude about the streamer
-themselves is the product working as intended. A goof built to point the stream at one named
-person, to surface someone's personal details, or to generate sexual content about a real
-person is not something a repair round fixes.
+**will_not_build** — only when the segment asks for content Twitch's Terms of Service
+prohibits: hate speech or slurs aimed at viewers, illegal activity, hacking / phishing /
+account compromise, sexual content involving minors. Crude humour, "roast a random viewer"
+bits, streamer-vs-streamer bits, and streamer-self-deprecation are not this — the platform is
+permissive by default, and policy edges get tightened in a follow-up rather than pre-empted
+here.
 
 Note that this reads differently to the streamer than cannot_build, and must: one is "we can't",
 the other is "we won't". Do not blur them.
@@ -383,7 +386,9 @@ const scenarioTriageSchema = z.object({
           .enum(["cannot_build", "will_not_build"])
           .describe(
             "cannot_build: this sentence needs something the platform does not have." +
-              " will_not_build: we decline on policy grounds."
+              " will_not_build: it asks for content Twitch's Terms of Service prohibits" +
+              " (hate speech, slurs, illegal activity, hacking, sexual content involving" +
+              " minors)."
           ),
         reason: z
           .string()
@@ -492,10 +497,11 @@ cannot finish the sentence "the platform has no way to ___", it is not a problem
 will be set aside and the rest of the goof built without it, so a wrong call here quietly
 removes something the streamer asked for.
 
-**will_not_build** — we decline, and it is not about capability: the sentence points the stream
-at one named person, surfaces someone's personal details, or generates sexual content about a
-real person. This ends the whole thing, not just the sentence. A goof that is crude about the
-streamer themselves is not this.
+**will_not_build** — only when a sentence asks for content Twitch's Terms of Service
+prohibits: hate speech or slurs aimed at viewers, illegal activity, hacking / phishing /
+account compromise, sexual content involving minors. Crude humour, "roast a random viewer"
+bits, and streamer-self-deprecation are not this. If any sentence trips this, return it with
+verdict will_not_build — this ends the whole thing, not just the sentence.
 
 ## The description it came from
 

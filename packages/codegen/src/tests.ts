@@ -70,7 +70,7 @@ const testsSchema = z.object({
  * will be longer. Generous on purpose, since a truncated answer is unparseable JSON and a dead
  * call rather than a cheaper one.
  */
-export const MAX_TESTS_OUTPUT_TOKENS = 16_000;
+export const MAX_TESTS_OUTPUT_TOKENS = 24_000;
 
 /**
  * How hard this call thinks. **`high`, and `low` is a trap** — measured, and the measurement is
@@ -206,12 +206,21 @@ async function askWith(
         prompt: userPrompt + correction + retryCorrection,
         schema: testsSchema,
         maxOutputTokens: MAX_TESTS_OUTPUT_TOKENS,
-        reasoning: options.reasoning ?? TESTS_REASONING,
+        reasoning: options.reasoning ?? defaultTestsReasoning(options.provider),
       });
       return { tests: stripFence(result.object.tests), usage: result.usage };
     },
     { onRetry: options.onRetry }
   );
+}
+
+/**
+ * Per-vendor default effort for the tests call. `minimax` on its Anthropic-compat surface
+ * routes `low`/`high` to the same adaptive-thinking path and the model burns the output
+ * budget on reasoning — `none` is the only setting that produces parseable JSON.
+ */
+function defaultTestsReasoning(provider: LlmProvider): ReasoningEffort {
+  return provider.name === "minimax" ? "none" : TESTS_REASONING;
 }
 
 export interface ReviseTestsOptions {
