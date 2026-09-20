@@ -9,7 +9,7 @@ import { assetUsage, listAssets } from "@/lib/assets";
 import { fetchCreateContext } from "@/lib/runtime";
 import { SignIn } from "./SignIn";
 import { DashboardShell, type SectionId } from "./_home/DashboardShell";
-import { NewGoofBox } from "./_home/NewGoofBox";
+import { MakeGoof } from "./_home/MakeGoof";
 import { YourGoofs } from "./_home/YourGoofs";
 import { UsagePanel } from "./_home/UsagePanel";
 import { LibraryView } from "./_home/LibraryView";
@@ -24,9 +24,6 @@ import { SettingsView } from "./_home/SettingsView";
  * not (goof-token balance, library, settings).
  */
 export const dynamic = "force-dynamic";
-
-const FALLBACK_PLACEHOLDER =
-  "Every 10 messages in chat, one is picked at random and read out loud on stream.";
 
 const SECTIONS: SectionId[] = ["make", "goofs", "usage", "assets", "library", "settings"];
 
@@ -64,13 +61,13 @@ export default async function Home({
   const daily = dailyStreamerUsage(session.streamerId);
   const asset = assetUsage(session.streamerId);
 
-  // The builder placeholder lives in the runtime (it is the worked example the model is taught
-  // from). If the runtime is down the dashboard still renders — the builder screen handles that.
+  // The builder context (placeholder + provider info) lives in the runtime — it is the worked
+  // example the model is taught from. If the runtime is down the dashboard still renders; the
+  // builder section handles the missing-context state.
   const context = await fetchCreateContext().catch(() => null);
-  const placeholder = context?.placeholder ?? FALLBACK_PLACEHOLDER;
 
   const sections: Record<SectionId, ReactNode> = {
-    make: <NewGoofBox placeholder={placeholder} />,
+    make: <MakeGoof context={context} />,
     goofs: <YourGoofs goofs={goofs} siteUrl={env.siteUrl} />,
     usage: (
       <UsagePanel
