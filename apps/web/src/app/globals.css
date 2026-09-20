@@ -1678,37 +1678,46 @@ summary {
   align-items: center;
   justify-content: center;
   padding: 2rem 1.5rem;
+  /* A faint glow behind the title so the empty page is not all flat dark. */
+  background: radial-gradient(circle at 50% 35%, rgba(168, 85, 247, 0.1), transparent 55%);
 }
 .signin-card {
-  max-width: 26rem;
-  width: 100%;
   display: flex;
   flex-direction: column;
-  gap: 1rem;
-  padding: 2rem;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--r-lg);
+  align-items: center;
+  gap: 2.25rem;
   text-align: center;
 }
 .signin-card h1 {
   margin: 0;
+  font-size: 32px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--text);
 }
 .signin-btn {
-  align-self: center;
-  margin-top: 0.5rem;
-  padding: 0.7rem 1.4rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.8rem 1.4rem;
   border-radius: var(--r-md);
   background: var(--accent);
   color: var(--accent-ink);
   font-weight: 600;
+  font-size: 15px;
   text-decoration: none;
+  box-shadow: 0 4px 14px rgba(168, 85, 247, 0.25);
+  transition: transform 0.1s ease, box-shadow 0.15s ease, filter 0.15s ease;
 }
 .signin-btn:hover {
-  filter: brightness(1.08);
+  filter: brightness(1.06);
+  transform: translateY(-1px);
+  box-shadow: 0 8px 22px rgba(168, 85, 247, 0.35);
 }
-.signin-fine {
-  font-size: 13px;
+.signin-btn svg {
+  width: 18px;
+  height: 18px;
+  fill: currentColor;
 }
 
 .account-avatar {
@@ -2034,27 +2043,98 @@ summary {
 .newgoof {
   display: flex;
   flex-direction: column;
-  gap: 0.85rem;
+  gap: 1.25rem;
+  max-width: 38rem;
 }
-.newgoof-head {
-  display: flex;
-  align-items: baseline;
-  gap: 0.6rem;
-  flex-wrap: wrap;
+.newgoof h2 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
 }
 .newgoof-field {
   width: 100%;
   resize: vertical;
-  padding: 0.7rem 0.8rem;
+  min-height: 7rem;
+  padding: 0.95rem 1rem;
   background: var(--sunk);
   color: var(--text);
   border: 1px solid var(--border);
   border-radius: var(--r-md);
   font: inherit;
+  font-size: 15px;
+  line-height: 1.5;
+  transition: border-color 120ms ease, box-shadow 120ms ease;
 }
 .newgoof-field:focus {
-  outline: 2px solid var(--accent-soft);
+  outline: none;
   border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+/**
+ * The build log. A vertical list of steps the generation has walked through; new rows
+ * appear at the bottom and older ones stay. Each row is a status dot + a title + an
+ * optional detail ("— 1 problem to fix"), and the active row has a pulsing dot instead
+ * of a tick.
+ */
+.step-log {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+.step {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  font-size: 14px;
+  color: var(--muted);
+}
+.step-detail {
+  color: var(--faint);
+  font-size: 13px;
+}
+.step-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--faint);
+  flex: none;
+  position: relative;
+}
+.step-active {
+  color: var(--text);
+}
+.step-active .step-dot {
+  background: var(--accent);
+  box-shadow: 0 0 0 0 var(--accent-soft);
+  animation: step-pulse 1.4s ease-out infinite;
+}
+.step-done {
+  color: var(--text);
+}
+.step-done .step-dot {
+  background: var(--success);
+}
+.step-failed {
+  color: var(--text);
+}
+.step-failed .step-dot {
+  background: var(--danger);
+}
+@keyframes step-pulse {
+  0% {
+    box-shadow: 0 0 0 0 var(--accent-soft);
+  }
+  70% {
+    box-shadow: 0 0 0 8px transparent;
+  }
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
 }
 
 .dash-empty {

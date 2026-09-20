@@ -13,30 +13,16 @@ import type {
 } from "@goofs/types";
 
 /**
- * Step 1 of [the creation flow](../../../../../docs/Goof%20Creation%20Flow.md): one field, and
- * three things around it that are deliberately not a form.
+ * The whole creation flow, on the page a streamer lands on.
  *
- * The screen may say what exists; it may not ask what the streamer needs. Every affordance
- * below is information — nothing here is clickable into the description, nothing is ticked,
- * and there is no capability picker. Asking a streamer to assemble their bit out of primitives
- * is the modelling they came here to avoid, and a list of five checkboxes reliably produces
- * descriptions that are those five checkboxes recombined.
+ * Step 1 of [the creation flow](../../../../../docs/Goof%20Creation%20Flow.md): one field, and
+ * everything that grows out of it. The screen may say what exists; it may not ask what the
+ * streamer needs. No capability picker, no list of primitives — assembling a bit out of those
+ * is the modelling the streamer came here to avoid.
  */
 
-/** Polled while a generation runs. Slow enough to be free, fast enough to feel attached. */
 const POLL_MS = 2000;
 
-interface Props {
-  context: CreateContext;
-  /** Carried over from the home page's describe box. */
-  initialDescription?: string;
-}
-
-/**
- * A generation that gave up, on its way back to the review screen: the approved sentences,
- * which of them the goof could not satisfy, and whether this build was an override — all
- * carried across because the failed job is about to be discarded.
- */
 interface Rework {
   description: string;
   overridden: boolean;
@@ -44,10 +30,18 @@ interface Rework {
   problems: ScenarioProblem[];
 }
 
-export default function CreateForm({ context, initialDescription }: Props) {
+interface Props {
+  context: CreateContext | null;
+}
+
+/** True for a runtime that is at least scripted — local dev, no real key configured. */
+function vendorConfigured(context: CreateContext | null): boolean {
+  return context?.provider.real ?? false;
+}
+
+export function MakeGoof({ context }: Props) {
   const router = useRouter();
-  const [description, setDescription] = useState(initialDescription ?? "");
-  const [confirming, setConfirming] = useState(false);
+  const [description, setDescription] = useState("");
   const [job, setJob] = useState<GenerationJob | null>(null);
   const [reworking, setReworking] = useState<Rework | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -62,8 +56,8 @@ export default function CreateForm({ context, initialDescription }: Props) {
    */
   const submit = useCallback(
     async (text: string, override = false, scenarios: SubmittedScenario[] = []) => {
+      if (!context) return;
       setError(null);
-      setConfirming(false);
 
       const res = await fetch("/api/goofs", {
         method: "POST",
@@ -83,7 +77,7 @@ export default function CreateForm({ context, initialDescription }: Props) {
       }
       setJob(body.job);
     },
-    [context.platforms.default]
+    [context]
   );
 
   /**
@@ -122,10 +116,11 @@ export default function CreateForm({ context, initialDescription }: Props) {
     };
   }, [running, job, router]);
 
-  function startFromExample() {
+  const startFromExample = () => {
+    if (!context) return;
     setDescription(context.placeholder);
     fieldRef.current?.focus();
-  }
+  };
 
   const reopen = (text: string) => {
     setDescription(text);
@@ -133,6 +128,31 @@ export default function CreateForm({ context, initialDescription }: Props) {
     setReworking(null);
     fieldRef.current?.focus();
   };
+
+  /**
+   * Stops the in-flight generation at the next phase boundary. The local job is cleared
+   * either way: 200 means the runtime got the signal, 409 means the job had already
+   * finished (the streamer would have seen the result via the next poll), and 404 means
+   * the runtime forgot it (a `tsx watch` restart). All three end the polling loop the
+   * same way — the streamer lands back on the description box with their text intact.
+   */
+  const stop = useCallback(async () => {
+    if (!job) return;
+    await fetch(`/api/goofs/${job.id}`, { method: "DELETE" });
+    setJob(null);
+    setError("Cancelled");
+  }, [job]);
+
+  if (!context) {
+    return (
+      <section className="newgoof">
+        <h2>Make a goof</h2>
+        <p className="error">
+          Cannot reach the runtime — start it with <code>pnpm dev</code>.
+        </p>
+      </section>
+    );
+  }
 
   if (reworking) {
     return (
@@ -213,225 +233,320 @@ export default function CreateForm({ context, initialDescription }: Props) {
   }
 
   if (job && job.status !== "done") {
-    return <GenerationProgress job={job} onEdit={() => reopen(job.description)} />;
+    return (
+      <GenerationProgress
+        job={job}
+        onEdit={() => reopen(job.description)}
+        onStop={job.status === "running" ? stop : undefined}
+      />
+    );
   }
 
   return (
-    <>
-      <section className="card">
-        <div className="card-head">
-          <strong>What a goof can do</strong>
-        </div>
-        <div className="card-body">
-          <ul className="affordances">
-            <li>Watch what viewers type in chat, and react to it.</li>
-            <li>Speak out loud, in a voice you pick.</li>
-            <li>Put a question to an AI and use the answer.</li>
-            <li>Keep a list of viewers who opted in by typing a command.</li>
-            <li>Show graphics on your stream, and give you buttons to press.</li>
-            <li>
-              React to your Twitch stream — the viewer count, going live or offline, raids,
-              follows, subs and cheers.
-            </li>
-          </ul>
-          {/*
-            Stated because the alternative is a streamer finding out on stream. The list above
-            is what is wired, not what is designed.
-          */}
-          <p className="muted hint">
-            Not yet: playing your own sounds or clips on the goof&rsquo;s own initiative, and
-            Twitch channel points, predictions, polls or hype trains. A goof can also post in
-            your chat under your name — that part works, but has never been run on a real
-            channel, so treat it as untested.
-          </p>
-        </div>
-      </section>
-
-      <section className="field">
-        <span>Describe your goof</span>
-        <textarea
-          ref={fieldRef}
-          rows={5}
-          value={description}
-          placeholder={context.placeholder}
-          onChange={(event) => setDescription(event.target.value)}
-          disabled={running}
-        />
-        <div className="row">
-          <button type="button" className="btn-quiet" onClick={startFromExample}>
-            Start from this
-          </button>
-          <span className="muted">
-            Placeholder text is not submitted — this fills the box for real.
-          </span>
-        </div>
-      </section>
-
-      {/*
-        Collapsed, because a panel that must be read before writing is a form with extra steps.
-        Each hint is a question the flow would otherwise have to ask, and the measure of one
-        landing is a clarifying round that stops being necessary.
-      */}
-      <details>
-        <summary>What makes a description work</summary>
-        <ul className="affordances">
-          <li>Say what happens before anyone has joined in.</li>
-          <li>Say what viewers type, and what it does.</li>
-          <li>Say what you want to be able to press while it runs.</li>
-        </ul>
-      </details>
+    <section className="newgoof">
+      <h2>Make a goof</h2>
+      <textarea
+        ref={fieldRef}
+        className="newgoof-field"
+        rows={4}
+        value={description}
+        placeholder={context.placeholder}
+        onChange={(event) => setDescription(event.target.value)}
+        disabled={running}
+      />
+      <div className="row">
+        <button
+          type="button"
+          className="primary"
+          disabled={description.trim().length === 0 || running}
+          onClick={() => void submit(description)}
+        >
+          Build it
+        </button>
+        <button type="button" className="btn-quiet" onClick={startFromExample}>
+          Try an example
+        </button>
+      </div>
 
       {error ? <p className="error">{error}</p> : null}
 
-      {!context.provider.real ? (
+      {!vendorConfigured(context) ? (
         <p className="error">
           No AI vendor is configured, so nothing can be generated yet. Set <code>LLM_PROVIDER</code>{" "}
           and its key, then check it with <code>llm-probe</code>.
         </p>
-      ) : confirming ? (
-        <section className="card">
-          <div className="card-head">
-            <strong>This costs real money</strong>
-          </div>
-          <div className="card-body">
-            <p>
-              Writing this goof calls <code>{context.provider.name}</code> /{" "}
-              <code>{context.provider.model}</code>, up to four times if it needs correcting.
-              You are billed by the vendor for every one of those.
-            </p>
-            <div className="row">
-              <button type="button" onClick={() => void submit(description)}>
-                Yes — build it
-              </button>
-              <button type="button" className="btn-quiet" onClick={() => setConfirming(false)}>
-                Cancel
-              </button>
-            </div>
-          </div>
-        </section>
-      ) : (
-        <div className="row">
-          <button
-            type="button"
-            disabled={description.trim().length === 0}
-            onClick={() => setConfirming(true)}
-          >
-            Build this goof
-          </button>
-          <span className="muted">
-            Calls <code>{context.provider.model}</code> — you will be asked to confirm.
-          </span>
-        </div>
-      )}
-    </>
+      ) : null}
+    </section>
   );
 }
 
 /**
- * What a generation looks like while it happens, and what is left of it when it fails.
- *
- * Rounds are shown as they land rather than behind one spinner, because a repair round is the
- * honest unit of what is going on: a goof that needed three rounds and one that needed none
- * are both "generated" and mean opposite things. It is also the only signal that anything is
- * still happening during a minute of silence.
+ * What a generation looks like while it happens — a vertical log of named steps that appear
+ * as the run reaches them and stay put once they finish. See `useStepLog` for how the
+ * derivation from `job` state works.
  */
-const PHASE_LABEL: Record<GenerationPhase, string> = {
+
+/**
+ * The steps a generation walks through. Each one is its own row in the log: it appears when
+ * its phase starts and stays until the run ends, so the streamer sees a growing list of what
+ * the model has done so far rather than a single label that swaps on every poll.
+ *
+ *   - "triage" / "draft" only show on a fresh description; an override skips both.
+ *   - "tests" shows once the run has reached the round loop.
+ *   - "round-N" shows for each completed round, plus an in-progress one (active) while the
+ *     next repair round is being written / checked / tested.
+ *   - "compile" / "install" show only at the end of the run.
+ *
+ * The list is monotonic: phases do not unrun, and a round that landed stays landed. The
+ * `status` on the active row flips to `done` (or `failed`) when the next row appears or when
+ * the job settles.
+ */
+type StepStatus = "active" | "done" | "failed";
+
+interface Step {
+  id: string;
+  title: string;
+  detail?: string;
+  status: StepStatus;
+}
+
+/**
+ * Ordered list of the run phases. Used to translate "what phase is the job in?" into
+ * "what has it already cleared?" — anything with a higher index has finished.
+ */
+const PHASE_ORDER: GenerationPhase[] = [
+  "triaging",
+  "drafting",
+  "specifying",
+  "writing",
+  "revising",
+  "fixing",
+  "checking",
+  "testing",
+  "compiling",
+];
+
+const PHASE_STEP_TITLE: Partial<Record<GenerationPhase, string>> = {
   triaging: "Checking we can build it",
   drafting: "Working out what it would do",
-  specifying: "Writing the checks it has to pass",
-  writing: "Writing the code",
-  revising: "Making the change",
-  fixing: "Fixing what was wrong",
-  checking: "Checking it compiles",
-  testing: "Running its own tests",
+  specifying: "Writing the acceptance tests",
   compiling: "Building it for the overlay",
 };
 
-/** Ticks the elapsed clock, so a long phase visibly progresses instead of appearing stuck. */
-function useElapsed(since: number, active: boolean): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (!active) return;
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [active]);
-  return Math.max(0, Math.round((now - since) / 1000));
+/**
+ * Whether the job has cleared `phase` — i.e. that phase has already finished.
+ *
+ * `GenerationProgress` is only rendered for `status` of `running`, `done`, or `failed`
+ * (the other statuses branch to their own components), so this is the full state space.
+ *
+ * Triage is special: it is the gate, and any later phase implies it ran. The draft phase
+ * similarly implies triage. The intra-round phases (writing / revising / fixing / checking
+ * / testing) all happen *inside* a round, so the round-step rows below carry the "this round
+ * is in progress" signal — the fixed-phase rows above only fire once.
+ */
+function hasPassed(job: GenerationJob, target: GenerationPhase): boolean {
+  if (target === "triaging") {
+    return job.phase !== undefined && job.phase !== "triaging";
+  }
+  if (target === "drafting") {
+    if (job.rounds.length > 0) return true;
+    if (job.status === "done" || job.status === "failed") return true;
+    if (job.phase) {
+      const idx = PHASE_ORDER.indexOf(job.phase);
+      if (idx >= 2) return true; // specifying or later
+    }
+    return false;
+  }
+  if (target === "specifying") {
+    if (job.rounds.length > 0) return true;
+    if (job.status === "done" || job.status === "failed") return true;
+    if (job.phase) {
+      const idx = PHASE_ORDER.indexOf(job.phase);
+      if (idx >= 3) return true; // writing or later
+    }
+    return false;
+  }
+  if (target === "compiling") {
+    return job.status === "done";
+  }
+  return false;
 }
 
-function GenerationProgress({ job, onEdit }: { job: GenerationJob; onEdit: () => void }) {
+function deriveSteps(job: GenerationJob): Step[] {
+  const steps: Step[] = [];
+
+  const skippedTriage = job.overridden === true;
+  if (!skippedTriage) {
+    if (job.phase === "triaging") {
+      steps.push({ id: "triage", title: PHASE_STEP_TITLE.triaging!, status: "active" });
+    } else if (hasPassed(job, "triaging")) {
+      steps.push({ id: "triage", title: PHASE_STEP_TITLE.triaging!, status: "done" });
+    }
+
+    if (job.phase === "drafting") {
+      steps.push({ id: "draft", title: PHASE_STEP_TITLE.drafting!, status: "active" });
+    } else if (hasPassed(job, "drafting")) {
+      steps.push({ id: "draft", title: PHASE_STEP_TITLE.drafting!, status: "done" });
+    }
+  }
+
+  // The acceptance-tests call is always one step, whether the run started from a fresh
+  // description or from a reviewed draft.
+  if (job.phase === "specifying") {
+    steps.push({ id: "tests", title: PHASE_STEP_TITLE.specifying!, status: "active" });
+  } else if (job.rounds.length > 0 || hasPassed(job, "specifying")) {
+    steps.push({ id: "tests", title: PHASE_STEP_TITLE.specifying!, status: "done" });
+  }
+
+  // Completed rounds. The "active" row for the in-flight round sits below, so the order is
+  // strictly chronological: each finished round above, the running one last.
+  for (const round of job.rounds) {
+    const detail =
+      round.problems.length === 0
+        ? "everything checks out"
+        : `${round.problems.length} problem${round.problems.length === 1 ? "" : "s"} to fix`;
+    steps.push({
+      id: `round-${round.round}`,
+      title:
+        round.round === 1
+          ? "Wrote it"
+          : `Fixed it (round ${round.round} of ${job.maxRounds})`,
+      detail,
+      status: "done",
+    });
+  }
+
+  // The in-flight round: writing / revising / fixing / checking / testing. It is "active"
+  // until it lands in `rounds[]`, at which point the next pass picks it up.
+  if (
+    job.status === "running" &&
+    (job.phase === "writing" ||
+      job.phase === "revising" ||
+      job.phase === "fixing" ||
+      job.phase === "checking" ||
+      job.phase === "testing")
+  ) {
+    const nextRound = job.rounds.length + 1;
+    steps.push({
+      id: `round-${nextRound}`,
+      title:
+        nextRound === 1
+          ? "Wrote it"
+          : `Fixing it (round ${nextRound} of ${job.maxRounds})`,
+      status: "active",
+    });
+  }
+
+  if (job.phase === "compiling") {
+    steps.push({ id: "compile", title: PHASE_STEP_TITLE.compiling!, status: "active" });
+  } else if (job.status === "done") {
+    steps.push({ id: "compile", title: PHASE_STEP_TITLE.compiling!, status: "done" });
+  }
+
+  if (job.status === "done") {
+    steps.push({ id: "install", title: "Installed", status: "done" });
+  }
+
+  if (job.status === "failed" && steps.length > 0) {
+    const last = steps[steps.length - 1];
+    if (last.status === "active") last.status = "failed";
+  }
+
+  return steps;
+}
+
+/**
+ * The current step list, with the active one's id held stable so React does not rebuild the
+ * DOM row mid-poll. A new step appended at the tail is what actually adds a row, which is
+ * the visual cue the streamer reads as "something new happened".
+ */
+function useStepLog(job: GenerationJob): Step[] {
+  const [steps, setSteps] = useState<Step[]>(() => deriveSteps(job));
+  // A ref tracks the last id we appended. The derive function is monotonic, so a fresh
+  // step list is the same list with the active row replaced — React keeps the same key.
+  const lastIdsRef = useRef<string[]>(steps.map((s) => s.id));
+
+  useEffect(() => {
+    const next = deriveSteps(job);
+    // Only setState when something actually changed, so a no-op poll does not re-render.
+    const ids = next.map((s) => s.id).join("|");
+    const statuses = next.map((s) => s.status).join("|");
+    const prevIds = lastIdsRef.current.join("|");
+    const prevStatuses = steps.map((s) => s.status).join("|");
+    if (ids === prevIds && statuses === prevStatuses) return;
+    lastIdsRef.current = next.map((s) => s.id);
+    setSteps(next);
+  }, [job, steps]);
+
+  return steps;
+}
+
+function GenerationProgress({
+  job,
+  onEdit,
+  onStop,
+}: {
+  job: GenerationJob;
+  onEdit: () => void;
+  onStop?: () => void;
+}) {
   const failed = job.status === "failed";
-  const elapsed = useElapsed(job.startedAt, !failed);
+  const steps = useStepLog(job);
   const spent = job.rounds.reduce(
     (sum, round) => sum + round.inputTokens + round.outputTokens,
     0
   );
 
   return (
-    <>
-      <section className="card">
-        <div className="card-head">
-          <strong>{failed ? "That did not work" : "Writing your goof"}</strong>
-          <span className="muted">{job.description}</span>
-        </div>
-        <div className="card-body">
-          {/*
-            The three facts a wait needs: what is happening, how far through the budget it is,
-            and that time is passing. A model call is tens of seconds and `onAttempt` only fires
-            once a whole round is over, so without the phase this panel spent a minute at a time
-            saying nothing — which reads as broken rather than as busy.
-          */}
-          {!failed ? (
-            <p>
-              <strong>{job.phase ? PHASE_LABEL[job.phase] : "Getting started"}</strong>
-              {" — "}
-              round {job.round} of {job.maxRounds}, {elapsed}s
-              {spent > 0 ? `, ${spent.toLocaleString()} tokens so far` : ""}
-            </p>
-          ) : null}
+    <section className="card">
+      <div className="card-head">
+        <strong>{failed ? "That did not work" : "Writing your goof"}</strong>
+        {spent > 0 ? <span className="muted">{spent.toLocaleString()} tokens so far</span> : null}
+      </div>
+      <div className="card-body">
+        {/*
+          A vertical log of what the run has done. Each row is a step the model has reached
+          (triage, draft, write tests, write a round, build it, install it); new rows appear
+          at the bottom and the older ones stay put. The active row has a spinner instead of
+          a check, so the eye lands where work is happening without the whole list re-rendering.
+        */}
+        <ol className="step-log">
+          {steps.map((step) => (
+            <li key={step.id} className={`step step-${step.status}`}>
+              <span className="step-dot" aria-hidden />
+              <span className="step-title">{step.title}</span>
+              {step.detail ? <span className="step-detail">— {step.detail}</span> : null}
+            </li>
+          ))}
+        </ol>
 
-          {job.rounds.length === 0 ? (
-            <p className="muted">
-              The first round is the slow one — it writes the whole goof from scratch.
+        {failed ? (
+          <>
+            <p className="hint">
+              {job.error ??
+                "The model could not get this one right, even after correcting itself."}
             </p>
-          ) : (
-            <ol className="affordances">
-              {job.rounds.map((round) => (
-                <li key={round.round}>
-                  {round.round === 1 ? "Wrote it" : `Fixed it (round ${round.round})`} —{" "}
-                  {round.problems.length === 0
-                    ? "everything checks out"
-                    : `${round.problems.length} problem${round.problems.length === 1 ? "" : "s"} to fix`}
-                  <span className="muted">
-                    {" "}
-                    ({(round.inputTokens + round.outputTokens).toLocaleString()} tokens)
-                  </span>
-                </li>
-              ))}
-            </ol>
-          )}
-
-          {failed ? (
-            <>
-              <p className="hint">
-                {job.error ??
-                  "The model could not get this one right, even after correcting itself."}
-              </p>
-              {job.problems && job.problems.length > 0 ? (
-                <details>
-                  <summary>What was still wrong</summary>
-                  <pre>{job.problems.join("\n")}</pre>
-                </details>
-              ) : null}
-              <div className="row">
-                <button type="button" onClick={onEdit}>
-                  Edit and try again
-                </button>
-              </div>
-            </>
-          ) : null}
-        </div>
-      </section>
-    </>
+            {job.problems && job.problems.length > 0 ? (
+              <details>
+                <summary>What was still wrong</summary>
+                <pre>{job.problems.join("\n")}</pre>
+              </details>
+            ) : null}
+            <div className="row">
+              <button type="button" onClick={onEdit}>
+                Edit and try again
+              </button>
+            </div>
+          </>
+        ) : onStop ? (
+          <div className="row">
+            <button type="button" onClick={onStop}>
+              Stop
+            </button>
+          </div>
+        ) : null}
+      </div>
+    </section>
   );
 }
 
@@ -463,7 +578,6 @@ function GenerationStuck({
     <section className="card">
       <div className="card-head">
         <strong>It couldn&rsquo;t get this right</strong>
-        <span className="muted">{job.description}</span>
       </div>
       <div className="card-body">
         <p>
@@ -488,11 +602,6 @@ function GenerationStuck({
             Change the description instead
           </button>
         </div>
-        <p className="muted hint">
-          Rewording sends you back to the list of what it would do, with{" "}
-          {failing.length === 1 ? "that sentence" : "those sentences"} marked. A shorter, more
-          concrete sentence is usually what unblocks it.
-        </p>
 
         {job.problems && job.problems.length > 0 ? (
           <details>
@@ -516,9 +625,6 @@ function GenerationStuck({
  * it. And a partial yes is a proposal, not a decision — it puts the narrower description in
  * the box for them to read and edit, rather than quietly building something smaller than what
  * they asked for.
- *
- * Nothing here says "we'll add it later". Parking a request is not a promise, and no row is
- * even stored yet — the request log is still to come.
  */
 function TriageBlocked({
   description,
@@ -544,7 +650,6 @@ function TriageBlocked({
     <section className="card">
       <div className="card-head">
         <strong>{heading}</strong>
-        <span className="muted">{description}</span>
       </div>
       <div className="card-body">
         <p>{report.reason}</p>
@@ -584,13 +689,6 @@ function TriageBlocked({
             </button>
           ) : null}
         </div>
-
-        {report.overridable && report.outcome !== "partial" ? (
-          <p className="muted hint">
-            Building it anyway spends the same money as any other generation, and it will
-            probably come back missing the part we said we couldn&rsquo;t do.
-          </p>
-        ) : null}
       </div>
     </section>
   );
@@ -610,10 +708,6 @@ function TriageBlocked({
  * rushed gets abandoned mid-stream, which is exactly when someone wants a new goof. The
  * sentences are editable because that is what makes approving them mean something; nothing
  * here forces an edit.
- *
- * A parked sentence shows its verdict **inline, and the rest still submit**. Losing one
- * scenario should not lose the goof, and by this point the streamer has one in progress rather
- * than a description in a box — which is why this is not the wall that `TriageBlocked` is.
  */
 interface ReviewRow extends SubmittedScenario {
   /** Stable across edits and deletions, so a verdict cannot slide onto another sentence. */
@@ -651,17 +745,6 @@ function ScenarioReview({
     );
   };
 
-  const remove = (key: string) => {
-    setRows((current) => current.filter((row) => row.key !== key));
-  };
-
-  const add = () => {
-    setRows((current) => [
-      ...current,
-      { text: "", outward: false, edited: true, key: `new-${Date.now()}` },
-    ]);
-  };
-
   const approved = rows
     .filter((row) => row.text.trim().length > 0)
     .map(({ text, outward, edited }) => ({ text: text.trim(), outward, edited }));
@@ -669,15 +752,10 @@ function ScenarioReview({
   return (
     <section className="card">
       <div className="card-head">
-        <strong>Here is what it would do</strong>
+        <strong>What it would do</strong>
         <span className="muted">{description}</span>
       </div>
       <div className="card-body">
-        <p>
-          Read these before it gets built. Change anything that is not what you meant — this is
-          the last point where fixing it is free.
-        </p>
-
         <ul className="scenarios">
           {rows.map((row) => (
             <li key={row.key} className={row.problem ? "scenario parked" : "scenario"}>
@@ -685,60 +763,25 @@ function ScenarioReview({
                 rows={2}
                 value={row.text}
                 onChange={(event) => update(row.key, event.target.value)}
-                placeholder="Say what should happen, in your own words."
               />
-              <div className="row">
-                {/*
-                  Stated rather than assumed, because the one near miss this flow has had was
-                  exactly this: a goof announced every pick in its streamer's channel and nobody
-                  noticed until they asked why it was talking for them.
-                */}
-                {row.outward ? (
-                  <span className="badge">posts in your chat</span>
-                ) : null}
-                <button type="button" className="btn-quiet" onClick={() => remove(row.key)}>
-                  Remove
-                </button>
-              </div>
-              {row.problem ? (
-                <p className="hint">
-                  {row.problem.reason}
-                  {row.problem.missing ? (
-                    <>
-                      {" "}
-                      What the platform has no way to do:{" "}
-                      <strong>{row.problem.missing}</strong>.
-                    </>
-                  ) : null}{" "}
-                  Reword it, remove it, or leave it as it is to build it anyway.
-                </p>
-              ) : null}
+              {row.problem ? <p className="hint">{row.problem.reason}</p> : null}
             </li>
           ))}
         </ul>
 
         <div className="row">
-          <button type="button" className="btn-quiet" onClick={add}>
-            Add a sentence
-          </button>
-        </div>
-
-        <div className="row hint">
           <button
             type="button"
+            className="primary"
             disabled={approved.length === 0}
             onClick={() => onApprove(approved)}
           >
-            Build this
+            Build it
           </button>
           <button type="button" className="btn-quiet" onClick={onEdit}>
-            Change the description
+            Change description
           </button>
         </div>
-        <p className="muted hint">
-          Each of these becomes a test the goof has to pass, named in these words — so if one
-          of them breaks later, that is what you will be told.
-        </p>
       </div>
     </section>
   );
