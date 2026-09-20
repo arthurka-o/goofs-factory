@@ -1,0 +1,156 @@
+{
+  "description": "Read chat out loud but in the voice of a pirate — every chat message gets the pirate treatment and the overlay shows the original next to the rewritten.",
+  "drafted": [
+    {
+      "text": "When a viewer types in chat, the overlay shows their original message next to a pirate-flavored rewrite of it, and a pirate voice reads the rewrite out loud.",
+      "outward": false
+    },
+    {
+      "text": "Each new chat message gets the same treatment in turn, so the overlay builds up a stack of original-and-rewrite pairs and the pirate voice keeps talking.",
+      "outward": false
+    },
+    {
+      "text": "Before anyone has typed in chat, the overlay is empty and the pirate voice has said nothing.",
+      "outward": false
+    },
+    {
+      "text": "If the same viewer types twice, both messages are rewritten and read aloud separately, each with its own pirate version on the overlay.",
+      "outward": false
+    },
+    {
+      "text": "After a restart, every chat message that was already read aloud is still on the overlay with its pirate rewrite beside it.",
+      "outward": false
+    }
+  ],
+  "approved": [
+    {
+      "text": "When a viewer types in chat, the overlay shows their original message next to a pirate-flavored rewrite of it, and a pirate voice reads the rewrite out loud.",
+      "outward": false,
+      "edited": false
+    },
+    {
+      "text": "Each new chat message gets the same treatment in turn, so the overlay builds up a stack of original-and-rewrite pairs and the pirate voice keeps talking.",
+      "outward": false,
+      "edited": false
+    },
+    {
+      "text": "Before anyone has typed in chat, the overlay is empty and the pirate voice has said nothing.",
+      "outward": false,
+      "edited": false
+    },
+    {
+      "text": "If the same viewer types twice, both messages are rewritten and read aloud separately, each with its own pirate version on the overlay.",
+      "outward": false,
+      "edited": false
+    },
+    {
+      "text": "After a restart, every chat message that was already read aloud is still on the overlay with its pirate rewrite beside it.",
+      "outward": false,
+      "edited": false
+    }
+  ],
+  "job": {
+    "id": "32dd3730-d018-4231-a4f7-5b65bd95b5de",
+    "streamerId": "dev-streamer",
+    "description": "Read chat out loud but in the voice of a pirate — every chat message gets the pirate treatment and the overlay shows the original next to the rewritten.",
+    "platforms": [
+      "twitch"
+    ],
+    "status": "done",
+    "round": 1,
+    "maxRounds": 3,
+    "rounds": [
+      {
+        "round": 1,
+        "problems": [],
+        "inputTokens": 44624,
+        "outputTokens": 54300
+      }
+    ],
+    "startedAt": 1789943396348,
+    "submitted": [
+      {
+        "text": "When a viewer types in chat, the overlay shows their original message next to a pirate-flavored rewrite of it, and a pirate voice reads the rewrite out loud.",
+        "outward": false,
+        "edited": false
+      },
+      {
+        "text": "Each new chat message gets the same treatment in turn, so the overlay builds up a stack of original-and-rewrite pairs and the pirate voice keeps talking.",
+        "outward": false,
+        "edited": false
+      },
+      {
+        "text": "Before anyone has typed in chat, the overlay is empty and the pirate voice has said nothing.",
+        "outward": false,
+        "edited": false
+      },
+      {
+        "text": "If the same viewer types twice, both messages are rewritten and read aloud separately, each with its own pirate version on the overlay.",
+        "outward": false,
+        "edited": false
+      },
+      {
+        "text": "After a restart, every chat message that was already read aloud is still on the overlay with its pirate rewrite beside it.",
+        "outward": false,
+        "edited": false
+      }
+    ],
+    "scenarios": [
+      {
+        "text": "When a viewer types in chat, the overlay shows their original message next to a pirate-flavored rewrite of it, and a pirate voice reads the rewrite out loud.",
+        "outward": false
+      },
+      {
+        "text": "Each new chat message gets the same treatment in turn, so the overlay builds up a stack of original-and-rewrite pairs and the pirate voice keeps talking.",
+        "outward": false
+      },
+      {
+        "text": "Before anyone has typed in chat, the overlay is empty and the pirate voice has said nothing.",
+        "outward": false
+      },
+      {
+        "text": "If the same viewer types twice, both messages are rewritten and read aloud separately, each with its own pirate version on the overlay.",
+        "outward": false
+      },
+      {
+        "text": "After a restart, every chat message that was already read aloud is still on the overlay with its pirate rewrite beside it.",
+        "outward": false
+      }
+    ],
+    "name": "Pirate Chat Reader",
+    "summary": "Reads chat out loud in a pirate voice and shows each viewer's original message next to the pirate rewrite on the overlay.",
+    "definitionId": "def-8a893195-1fc1-4427-844b-214fbe6ba5a3",
+    "instanceId": "inst-99b38c51-b363-4fbe-a76e-772c75b45aff",
+    "finishedAt": 1789943582137
+  },
+  "rounds": [
+    {
+      "id": "90bc0d83-f5d9-42ed-80e9-268051ba552c",
+      "runId": "32dd3730-d018-4231-a4f7-5b65bd95b5de",
+      "seq": 4,
+      "kind": "round",
+      "status": "ok",
+      "round": 1,
+      "model": "MiniMax-M3",
+      "role": "generate",
+      "inputTokens": 44624,
+      "outputTokens": 54300,
+      "cachedInputTokens": 19584,
+      "reasoningTokens": 21359,
+      "latencyMs": null,
+      "retries": 0,
+      "payload": {
+        "problems": []
+      },
+      "files": {
+        "state.ts": "export interface Entry {\n  original: string;\n  rewrite: string;\n  displayName: string;\n}\n\nexport interface State {\n  entries: Entry[];\n}\n\nexport const initialState: State = {\n  entries: [],\n};",
+        "controls.ts": "import type { ControlDescriptor } from \"@goofs/goof-sdk\";\n\nexport const controls: ControlDescriptor[] = [];",
+        "logic.ts": "import type { GoofContext } from \"@goofs/goof-sdk\";\nimport type { State } from \"./state\";\n\nexport default function start(goof: GoofContext<State, \"twitch\">): void {\n  goof.chat.onMessage(async (msg) => {\n    const rewrite = await goof.llm.complete(\n      `You are a salty pirate captain addressing your crew. Rewrite the following Twitch chat message in your voice. Keep it short, lively, and stay true to the viewer's meaning. Output only the rewritten text, no quotes, no commentary.\\n\\nViewer: ${msg.displayName}\\nMessage: ${msg.text}`\n    );\n    const current = goof.state.get();\n    const entry = {\n      original: msg.text,\n      rewrite,\n      displayName: msg.displayName,\n    };\n    await goof.state.publish({\n      entries: [...current.entries, entry],\n    });\n    await goof.tts.speak(rewrite, { as: \"pirate\" });\n  });\n}",
+        "capabilities.ts": "import type { GoofCapabilityManifest } from \"@goofs/goof-sdk\";\n\nexport const capabilities: GoofCapabilityManifest = [\"chat:read\", \"tts\", \"llm\"];",
+        "view.tsx": "import { Stage, Anchor, Panel, Stack, SpeakingAvatar, Subtitle, tokens } from \"@goofs/overlay-primitives\";\nimport type { GoofViewProps } from \"@goofs/goof-sdk\";\nimport type { State } from \"./state\";\n\nexport default function View({ state }: GoofViewProps<State>) {\n  if (state.entries.length === 0) return null;\n  const latest = state.entries[state.entries.length - 1];\n  const recent = state.entries.slice(-5);\n  return (\n    <Stage>\n      <Anchor at=\"top-right\">\n        <Stack direction=\"column\" gap={tokens.space[2]} align=\"center\">\n          <SpeakingAvatar speaker=\"pirate\" name=\"Pirate\" size={tokens.size.avatar} />\n          <Subtitle text={latest.rewrite} />\n        </Stack>\n      </Anchor>\n      <Anchor at=\"bottom-center\">\n        <Panel padding={tokens.space[3]}>\n          <Stack direction=\"column\" gap={tokens.space[3]}>\n            {recent.map((entry, idx) => (\n              <Stack key={idx} direction=\"row\" gap={tokens.space[3]} align=\"baseline\">\n                <span style={{\n                  color: tokens.color.textMuted,\n                  fontSize: tokens.font.xs,\n                  fontFamily: tokens.font.family,\n                  minWidth: tokens.space[6],\n                }}>{entry.displayName}</span>\n                <span style={{\n                  color: tokens.color.text,\n                  fontSize: tokens.font.sm,\n                  fontFamily: tokens.font.family,\n                }}>{entry.original}</span>\n                <span style={{\n                  color: tokens.color.accent,\n                  fontSize: tokens.font.xs,\n                  fontFamily: tokens.font.family,\n                }}>→</span>\n                <span style={{\n                  color: tokens.color.highlight,\n                  fontSize: tokens.font.sm,\n                  fontFamily: tokens.font.family,\n                }}>{entry.rewrite}</span>\n              </Stack>\n            ))}\n          </Stack>\n        </Panel>\n      </Anchor>\n    </Stage>\n  );\n}",
+        "logic.test.ts": "import type { GoofTestCase } from \"@goofs/goof-sdk\";\nimport type { State } from \"./state\";\n\nconst cases: GoofTestCase<State, \"twitch\">[] = [\n  {\n    name: \"When a viewer types in chat, the overlay shows their original message next to a pirate-flavored rewrite of it, and a pirate voice reads the rewrite out loud.\",\n    demonstrates: 1,\n    async run(test) {\n      await test.llm([\n        \"Arrr, hoist the mainsail, ye scallywag! We be settin' sail fer treasure this very night! walk the plank ye landlubber\",\n      ]);\n\n      await test.beat(\"A viewer has typed in chat; nothing on the overlay yet\");\n\n      await test.say(\"i can't believe we won that game everyone walk the plank\", \"CaptainBliss\");\n\n      await test.beat(\"The overlay shows the original message beside its pirate rewrite, and the pirate voice has spoken it\");\n\n      const state = test.state();\n      test.assert(state.entries.length >= 1, \"At least one entry is on the overlay\");\n      const latest = state.entries[state.entries.length - 1];\n      test.assert(\n        typeof latest.original === \"string\" && latest.original.length > 0,\n        \"The latest entry carries the viewer's original message\",\n      );\n      test.assert(\n        typeof latest.rewrite === \"string\" && latest.rewrite.length > 0,\n        \"The latest entry carries a pirate rewrite\",\n      );\n      test.assert(latest.original !== latest.rewrite, \"The rewrite is not identical to the original\");\n      test.assertEqual(\n        latest.displayName,\n        \"CaptainBliss\",\n        \"The latest entry identifies the viewer who typed it\",\n      );\n\n      const spoken = test.spoken();\n      test.assertEqual(spoken.length, 1, \"The pirate voice spoke exactly one line for this message\");\n      test.assertEqual(spoken[0].text, latest.rewrite, \"The spoken line is the pirate rewrite, not the original\");\n      test.assertEqual(spoken[0].as, \"pirate\", \"The spoken line uses the pirate speaker name\");\n    },\n  },\n\n  {\n    name: \"Each new chat message gets the same treatment in turn, so the overlay builds up a stack of original-and-rewrite pairs and the pirate voice keeps talking.\",\n    demonstrates: 2,\n    async run(test) {\n      await test.llm([\n        \"Arrr, ye scurvy dog! walk the plank or feed the fishes!\",\n        \"Avast, hoist the colors, matey! walk the plank, says I!\",\n        \"Yarr, shiver me timbers! walk the plank ye lily-livered swab!\",\n      ]);\n\n      await test.say(\"first walk the plank\", \"FirstMate\");\n      await test.beat(\"First message is on the overlay and has been spoken\");\n      test.assertEqual(test.state().entries.length, 1, \"One entry is on the overlay\");\n      test.assertEqual(test.spoken().length, 1, \"One line has been spoken\");\n\n      await test.say(\"second walk the plank\", \"SecondMate\");\n      await test.beat(\"Second message joins the overlay and has been spoken\");\n      test.assertEqual(test.state().entries.length, 2, \"Two entries are now stacked on the overlay\");\n      test.assertEqual(test.spoken().length, 2, \"Two lines have been spoken\");\n\n      await test.say(\"third walk the plank\", \"ThirdMate\");\n      await test.beat(\"Third message joins the overlay and has been spoken\");\n      test.assertEqual(test.state().entries.length, 3, \"Three entries are stacked on the overlay\");\n      test.assertEqual(test.spoken().length, 3, \"Three lines have been spoken in order\");\n\n      const entries = test.state().entries;\n      test.assertEqual(entries[0].original, \"first walk the plank\", \"First stacked entry preserves its original\");\n      test.assertEqual(entries[1].original, \"second walk the plank\", \"Second stacked entry preserves its original\");\n      test.assertEqual(entries[2].original, \"third walk the plank\", \"Third stacked entry preserves its original\");\n\n      test.assertEqual(test.spoken()[0].text, entries[0].rewrite, \"First spoken line matches first rewrite\");\n      test.assertEqual(test.spoken()[1].text, entries[1].rewrite, \"Second spoken line matches second rewrite\");\n      test.assertEqual(test.spoken()[2].text, entries[2].rewrite, \"Third spoken line matches third rewrite\");\n    },\n  },\n\n  {\n    name: \"Before anyone has typed in chat, the overlay is empty and the pirate voice has said nothing.\",\n    demonstrates: 3,\n    async run(test) {\n      const state = test.state();\n      test.assert(Array.isArray(state.entries), \"State carries an entries array\");\n      test.assertEqual(state.entries.length, 0, \"The overlay is empty before any chat message\");\n      test.assertEqual(test.spoken().length, 0, \"The pirate voice has said nothing yet\");\n    },\n  },\n\n  {\n    name: \"If the same viewer types twice, both messages are rewritten and read aloud separately, each with its own pirate version on the overlay.\",\n    demonstrates: 4,\n    async run(test) {\n      await test.llm([\n        \"Arrr, walk the plank ye scallywag, says I!\",\n        \"Avast ye, walk the plank or be feedin' the fishes!\",\n      ]);\n\n      await test.say(\"first message from same viewer\", \"RepeatingViewer\");\n      await test.beat(\"First message from the viewer is on the overlay\");\n      await test.say(\"second message from same viewer\", \"RepeatingViewer\");\n      await test.beat(\"Second message from the same viewer has been added on its own\");\n\n      const entries = test.state().entries;\n      test.assertEqual(entries.length, 2, \"Both messages are on the overlay as separate entries\");\n      test.assertEqual(\n        entries[0].original,\n        \"first message from same viewer\",\n        \"First kept its original\",\n      );\n      test.assertEqual(\n        entries[1].original,\n        \"second message from same viewer\",\n        \"Second kept its original\",\n      );\n      test.assertEqual(\n        entries[0].displayName,\n        \"RepeatingViewer\",\n        \"First entry is attributed to the viewer\",\n      );\n      test.assertEqual(\n        entries[1].displayName,\n        \"RepeatingViewer\",\n        \"Second entry is attributed to the viewer\",\n      );\n      test.assert(entries[0].rewrite !== entries[1].rewrite, \"Each message has its own pirate rewrite\");\n\n      test.assertEqual(test.spoken().length, 2, \"Both messages have been read aloud separately\");\n      test.assertEqual(test.spoken()[0].text, entries[0].rewrite, \"First spoken line matches first rewrite\");\n      test.assertEqual(test.spoken()[1].text, entries[1].rewrite, \"Second spoken line matches second rewrite\");\n    },\n  },\n\n  {\n    name: \"After a restart, every chat message that was already read aloud is still on the overlay with its pirate rewrite beside it.\",\n    demonstrates: 5,\n    async run(test) {\n      await test.llm([\n        \"Arrr, walk the plank ye scurvy dog!\",\n        \"Avast ye, hoist the colors and walk the plank!\",\n      ]);\n\n      await test.say(\"survives the restart walk the plank\", \"PersistentOne\");\n      await test.say(\"also survives walk the plank\", \"PersistentTwo\");\n\n      const beforeRestart = test.state().entries.slice();\n      const beforeSpokenCount = test.spoken().length;\n      test.assertEqual(beforeRestart.length, 2, \"Two entries exist before restart\");\n\n      await test.llm([]);\n      await test.say(\"should land after restart walk the plank\", \"AfterRestart\");\n\n      const afterEntries = test.state().entries;\n      test.assertEqual(afterEntries.length, 3, \"Pre-restart entries persist, the new one is appended\");\n      test.assertEqual(\n        afterEntries[0].original,\n        beforeRestart[0].original,\n        \"First entry's original survived the restart\",\n      );\n      test.assertEqual(\n        afterEntries[0].rewrite,\n        beforeRestart[0].rewrite,\n        \"First entry's pirate rewrite is still beside it\",\n      );\n      test.assertEqual(\n        afterEntries[1].original,\n        beforeRestart[1].original,\n        \"Second entry's original survived the restart\",\n      );\n      test.assertEqual(\n        afterEntries[1].rewrite,\n        beforeRestart[1].rewrite,\n        \"Second entry's pirate rewrite is still beside it\",\n      );\n      test.assertEqual(\n        afterEntries[2].original,\n        \"should land after restart walk the plank\",\n        \"The post-restart message is appended as a third entry\",\n      );\n      test.assertEqual(\n        test.spoken().length,\n        beforeSpokenCount + 1,\n        \"Only the post-restart message is newly spoken, the earlier ones are not re-read\",\n      );\n      const postRestartSpoken = test.spoken()[test.spoken().length - 1];\n      test.assertEqual(\n        postRestartSpoken.text,\n        afterEntries[2].rewrite,\n        \"The newly spoken line is the rewrite of the new message\",\n      );\n    },\n  },\n];\n\nexport default cases;"
+      },
+      "createdAt": "2026-09-20T22:33:02.060Z"
+    }
+  ]
+}

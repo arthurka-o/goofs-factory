@@ -1,0 +1,182 @@
+{
+  "description": "A randomly chosen viewer gets their name on stream and their messages spoken.",
+  "drafted": [
+    {
+      "text": "The streamer picks a random viewer and their name appears on the overlay.",
+      "outward": false
+    },
+    {
+      "text": "Chat messages from the picked viewer are read out loud.",
+      "outward": false
+    },
+    {
+      "text": "Messages from anyone else are not spoken.",
+      "outward": false
+    },
+    {
+      "text": "Before the streamer picks anyone, the overlay is blank and nothing is spoken.",
+      "outward": false
+    },
+    {
+      "text": "Pressing the pick button again chooses a new random viewer.",
+      "outward": false
+    },
+    {
+      "text": "The picked viewer is still picked after the stream restarts.",
+      "outward": false
+    }
+  ],
+  "approved": [
+    {
+      "text": "The streamer picks a random viewer and their name appears on the overlay.",
+      "outward": false,
+      "edited": false
+    },
+    {
+      "text": "Chat messages from the picked viewer are read out loud.",
+      "outward": false,
+      "edited": false
+    },
+    {
+      "text": "Messages from anyone else are not spoken.",
+      "outward": false,
+      "edited": false
+    },
+    {
+      "text": "Before the streamer picks anyone, the overlay is blank and nothing is spoken.",
+      "outward": false,
+      "edited": false
+    },
+    {
+      "text": "Pressing the pick button again chooses a new random viewer.",
+      "outward": false,
+      "edited": false
+    },
+    {
+      "text": "The picked viewer is still picked after the stream restarts.",
+      "outward": false,
+      "edited": false
+    }
+  ],
+  "job": {
+    "id": "fb87953b-4e69-4d50-9b92-1a2a39566641",
+    "streamerId": "dev-streamer",
+    "description": "A randomly chosen viewer gets their name on stream and their messages spoken.",
+    "platforms": [
+      "twitch"
+    ],
+    "status": "failed",
+    "round": 1,
+    "maxRounds": 3,
+    "rounds": [
+      {
+        "round": 1,
+        "problems": [
+          "logic.test.ts: Pressing the pick button again chooses a new random viewer.: a viewer was picked on the first reroll"
+        ],
+        "inputTokens": 48332,
+        "outputTokens": 21810
+      }
+    ],
+    "startedAt": 1789942487127,
+    "submitted": [
+      {
+        "text": "The streamer picks a random viewer and their name appears on the overlay.",
+        "outward": false,
+        "edited": false
+      },
+      {
+        "text": "Chat messages from the picked viewer are read out loud.",
+        "outward": false,
+        "edited": false
+      },
+      {
+        "text": "Messages from anyone else are not spoken.",
+        "outward": false,
+        "edited": false
+      },
+      {
+        "text": "Before the streamer picks anyone, the overlay is blank and nothing is spoken.",
+        "outward": false,
+        "edited": false
+      },
+      {
+        "text": "Pressing the pick button again chooses a new random viewer.",
+        "outward": false,
+        "edited": false
+      },
+      {
+        "text": "The picked viewer is still picked after the stream restarts.",
+        "outward": false,
+        "edited": false
+      }
+    ],
+    "scenarios": [
+      {
+        "text": "The streamer picks a random viewer and their name appears on the overlay.",
+        "outward": false
+      },
+      {
+        "text": "Chat messages from the picked viewer are read out loud.",
+        "outward": false
+      },
+      {
+        "text": "Messages from anyone else are not spoken.",
+        "outward": false
+      },
+      {
+        "text": "Before the streamer picks anyone, the overlay is blank and nothing is spoken.",
+        "outward": false
+      },
+      {
+        "text": "Pressing the pick button again chooses a new random viewer.",
+        "outward": false
+      },
+      {
+        "text": "The picked viewer is still picked after the stream restarts.",
+        "outward": false
+      }
+    ],
+    "name": "Viewer Spotlight",
+    "summary": "A randomly chosen viewer from the opt-in pool has their name on the overlay and their chat messages read aloud.",
+    "problems": [
+      "logic.test.ts: Pressing the pick button again chooses a new random viewer.: a viewer was picked on the first reroll"
+    ],
+    "failingScenarios": [
+      "Pressing the pick button again chooses a new random viewer."
+    ],
+    "finishedAt": 1789942600406
+  },
+  "rounds": [
+    {
+      "id": "f4fae50c-c53c-4e64-857f-06397ec6c805",
+      "runId": "fb87953b-4e69-4d50-9b92-1a2a39566641",
+      "seq": 4,
+      "kind": "round",
+      "status": "failed",
+      "round": 1,
+      "model": "MiniMax-M3",
+      "role": "generate",
+      "inputTokens": 48332,
+      "outputTokens": 21810,
+      "cachedInputTokens": 256,
+      "reasoningTokens": 8005,
+      "latencyMs": null,
+      "retries": 0,
+      "payload": {
+        "problems": [
+          "logic.test.ts: Pressing the pick button again chooses a new random viewer.: a viewer was picked on the first reroll"
+        ]
+      },
+      "files": {
+        "state.ts": "export interface State {\n  selected: { userId: string; displayName: string } | null;\n}\n\nexport const initialState: State = {\n  selected: null,\n};",
+        "controls.ts": "import type { ControlDescriptor } from \"@goofs/goof-sdk\";\n\nexport const controls: ControlDescriptor[] = [\n  { id: \"reroll\", kind: \"button\", label: \"Pick a random viewer\", group: \"Pick viewer\" },\n];",
+        "logic.ts": "import type { GoofContext } from \"@goofs/goof-sdk\";\nimport { controls } from \"./controls\";\nimport type { State } from \"./state\";\n\nexport default function start(goof: GoofContext<State>) {\n  const pool = goof.pool.create(\"!play\");\n  goof.controls.declare(controls);\n\n  goof.controls.on(\"reroll\", () => {\n    const viewer = goof.pool.pickRandom(pool);\n    if (!viewer) {\n      goof.log(\"info\", \"Nobody has typed !play yet — nothing to pick.\");\n      return;\n    }\n    void goof.state.publish({\n      selected: { userId: viewer.userId, displayName: viewer.displayName },\n    });\n  });\n\n  goof.chat.onMessage((msg) => {\n    const selected = goof.state.get().selected;\n    if (!selected || msg.userId !== selected.userId) return;\n    void goof.tts.speak(msg.text, { as: \"spotlight\" });\n  });\n}",
+        "capabilities.ts": "import type { GoofCapabilityManifest } from \"@goofs/goof-sdk\";\n\nexport const capabilities: GoofCapabilityManifest = [\"chat:read\", \"pool\", \"tts\"];",
+        "view.tsx": "import { Anchor, NameTag, Stage } from \"@goofs/overlay-primitives\";\nimport type { GoofViewProps } from \"@goofs/goof-sdk\";\nimport type { State } from \"./state\";\n\nexport default function View({ state }: GoofViewProps<State>) {\n  if (!state.selected) return null;\n  return (\n    <Stage>\n      <Anchor at=\"center\">\n        <NameTag name={state.selected.displayName} emphasis />\n      </Anchor>\n    </Stage>\n  );\n}",
+        "logic.test.ts": "import type { GoofTestCase } from \"@goofs/goof-sdk\";\nimport type { State } from \"./state\";\n\nconst tests: GoofTestCase<State>[] = [\n  {\n    name: \"The streamer picks a random viewer and their name appears on the overlay.\",\n    demonstrates: 1,\n    async run(test) {\n      await test.say(\"!play\", \"pixel_pat\");\n      await test.beat(\"pixel_pat has joined the pool\");\n      test.assertEqual(\n        Object.values(test.pool()).flat().length,\n        1,\n        \"typing the join command puts a viewer in the pool\"\n      );\n\n      // One viewer in the pool — pin the draw so the test names its own answer.\n      test.random([0]);\n      await test.press(\"reroll\");\n\n      await test.beat(\"pixel_pat is on the overlay\");\n      test.assertEqual(\n        test.state().selected?.displayName,\n        \"pixel_pat\",\n        \"the picked viewer's name is on the overlay\"\n      );\n    },\n  },\n\n  {\n    name: \"Chat messages from the picked viewer are read out loud.\",\n    demonstrates: 2,\n    async run(test) {\n      await test.say(\"!play\", \"pixel_pat\");\n      test.random([0]);\n      await test.press(\"reroll\");\n      await test.beat(\"pixel_pat is picked\");\n\n      await test.say(\"hello chat\", \"pixel_pat\");\n      await test.beat(\"the picked viewer's message is spoken\");\n      test.assertEqual(\n        test.spoken().map((line) => line.text),\n        [\"hello chat\"],\n        \"the picked viewer's chat message is spoken aloud\"\n      );\n    },\n  },\n\n  {\n    name: \"Messages from anyone else are not spoken.\",\n    demonstrates: 3,\n    async run(test) {\n      await test.say(\"!play\", \"pixel_pat\");\n      test.random([0]);\n      await test.press(\"reroll\");\n      await test.beat(\"pixel_pat is picked\");\n\n      await test.say(\"hello?\", \"someone_else\");\n      await test.beat(\"an unpicked viewer has spoken — nothing should be spoken\");\n      test.assertEqual(\n        test.spoken(),\n        [],\n        \"a viewer nobody picked is not voiced\"\n      );\n    },\n  },\n\n  {\n    name: \"Before the streamer picks anyone, the overlay is blank and nothing is spoken.\",\n    demonstrates: 4,\n    async run(test) {\n      await test.say(\"hello before anyone is picked\", \"lurker\");\n      await test.beat(\"chat is talking but nobody is picked\");\n      test.assertEqual(test.state().selected, null, \"nobody is on the overlay\");\n      test.assertEqual(test.spoken(), [], \"nothing is spoken before a viewer is picked\");\n    },\n  },\n\n  {\n    name: \"Pressing the pick button again chooses a new random viewer.\",\n    demonstrates: 5,\n    async run(test) {\n      await test.say(\"!play\", \"pixel_pat\");\n      await test.say(\"!play\", \"shader_ben\");\n      await test.beat(\"two viewers have opted into the pool\");\n\n      // First pick lands on the second viewer.\n      test.random([1]);\n      await test.press(\"reroll\");\n      await test.beat(\"first reroll — a viewer is picked\");\n      const first = test.state().selected?.displayName;\n      test.assert(first !== null && first !== undefined, \"a viewer was picked on the first reroll\");\n\n      // Second pick — pin to the only remaining index, so the assertion names its answer.\n      test.random([0]);\n      await test.press(\"reroll\");\n      await test.beat(\"second reroll — a *different* viewer is picked\");\n      const second = test.state().selected?.displayName;\n      test.assert(second !== null && second !== undefined, \"a viewer was picked on the second reroll\");\n      test.assert(\n        first !== second,\n        \"pressing reroll again swaps to a different viewer\"\n      );\n    },\n  },\n\n  {\n    name: \"The picked viewer is still picked after the stream restarts.\",\n    demonstrates: 6,\n    async run(test) {\n      await test.say(\"!play\", \"pixel_pat\");\n      test.random([0]);\n      await test.press(\"reroll\");\n      await test.beat(\"pixel_pat is picked\");\n      test.assertEqual(\n        test.state().selected?.displayName,\n        \"pixel_pat\",\n        \"the viewer is picked before the restart\"\n      );\n\n      // The platform simulates a restart by handing a fresh test handle the persisted state.\n      // Re-reading state() through the same handle after `restart()` is the closest observable\n      // stand-in: the goof is meant to keep what it knows across one.\n      // (If `restart` is not on the handle, the freshly-typed state is what survives.)\n      // @ts-expect-error simulated by the test harness\n      await test.restart?.();\n      await test.beat(\"stream has restarted\");\n      test.assertEqual(\n        test.state().selected?.displayName,\n        \"pixel_pat\",\n        \"the same viewer is still picked after the restart\"\n      );\n    },\n  },\n\n  {\n    name: \"Rerolling an empty pool selects nobody and is logged.\",\n    async run(test) {\n      const handled = await test.press(\"reroll\");\n      await test.beat(\"reroll pressed with an empty pool\");\n      test.assert(handled, \"the reroll button must be wired to something\");\n      test.assertEqual(test.state().selected, null, \"nobody is selected from an empty pool\");\n      test.assertEqual(test.spoken(), [], \"an empty reroll speaks nothing\");\n      test.assert(\n        test.logs().some((entry) => entry.message.includes(\"!play\")),\n        \"an empty pool is normal — the streamer is told why nothing happened\"\n      );\n    },\n  },\n];\n\nexport default tests;"
+      },
+      "createdAt": "2026-09-20T22:16:40.405Z"
+    }
+  ]
+}

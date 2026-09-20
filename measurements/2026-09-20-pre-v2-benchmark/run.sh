@@ -67,9 +67,22 @@ echo "$count case(s). This is real money."
 echo
 
 fail=0
-for row in $(echo "$descriptions_json" | node -e 'let s=""; process.stdin.on("data",(c)=>s+=c); process.stdin.on("end",()=>{for(const c of JSON.parse(s))process.stdout.write(c.slug+"|"+encodeURIComponent(c.description)+"\n")});'); do
-  slug="${row%%|*}"
-  desc="$(node -e "process.stdout.write(decodeURIComponent('${row#*|}'))")"
+# Iterate over the JSON via newline-separated `slug\tencoded_description` rows, which keeps
+# arbitrary descriptions (apostrophes, quotes, dollars) out of bash string interpolation —
+# the previous version interpolated the URL-encoded description into a single-quoted
+# node -e argument and broke on the first apostrophe it saw.
+echo "$descriptions_json" | node -e '
+  let s = "";
+  process.stdin.on("data", (c) => (s += c));
+  process.stdin.on("end", () => {
+    for (const c of JSON.parse(s)) {
+      process.stdout.write(c.slug + "\t" + encodeURIComponent(c.description) + "\n");
+    }
+  });
+' | while IFS=$'\t' read -r slug encoded_desc; do
+  if [[ -z "$slug" ]]; then continue; fi
+  # Decode via stdin so the description never lands in a shell-interpreted string.
+  desc="$(printf '%s' "$encoded_desc" | node -e 'let s="";process.stdin.on("data",(c)=>s+=c);process.stdin.on("end",()=>process.stdout.write(decodeURIComponent(s)));')"
   case_dir="${OUT_DIR}/${slug}"
   mkdir -p "$case_dir"
 
