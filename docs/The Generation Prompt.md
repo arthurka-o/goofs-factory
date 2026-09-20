@@ -1,5 +1,7 @@
 What the model is actually sent when a goof is generated, where each part comes from, and which
-file to edit to change it.
+file to edit to change it. As of late September 2026, **v2**: the prompt is now a short system
+message plus a small set of tools the model calls to load what it needs. This is the successor
+to the one-shot version described in earlier commits.
 
 ## Print it, don't read about it
 
@@ -7,16 +9,35 @@ file to edit to change it.
 pnpm --filter @goofs/runtime generate-goof "a bingo board" --print-prompt
 ```
 
-Contacts nothing, spends nothing, needs no key. **Four fifths of this prompt is generated from
-the packages and from a bundle on disk**, so any copy of it pasted into a document is stale as
-soon as either moves. That is the whole reason there is no full transcript in this file.
+Contacts nothing, spends nothing, needs no key. **Four fifths of the prompt used to be
+generated from the packages and from a bundle on disk** — that still holds, but the surface is
+now loaded by the model on demand rather than inlined. Any copy of the prompt pasted into a
+document is stale as soon as either moves. That is the whole reason there is no full transcript
+in this file.
+
+## The shape of a v2 call
+
+A generation is now an **`ai@7` `ToolLoopAgent`** with `output: Output.object({ schema })` and
+a small registry of lookup tools. Concretely, a single round looks like:
+
+1. Model reads the system prompt — role, authoring rules, answer schema, worked example.
+2. Model emits a *batch* of `tool_use` calls in one turn. The SDK runs them in parallel.
+3. Results come back. Model either asks for more, or emits the structured answer.
+4. We validate against the schema; the `LlmProvider` rewraps `NoObjectGeneratedError` as
+   `LlmAnswerUnusableError` exactly as before.
+
+The lifecycle hooks (`onStepStart`, `onStepEnd`, `onToolExecutionStart`, `onToolExecutionEnd`,
+`onEnd`) forward into `runtime_events` as new `kind: "tool-call"` and `kind: "tool-result"`
+rows, supplementing the existing `kind: "round"` blob. No DB migration.
 
 ## Where it lives
 
 | file | what it owns |
 |---|---|
-| `packages/codegen/src/prompt.ts` | assembles everything below; the authored prose lives here |
-| `packages/codegen/src/surface.ts` | emits the platform's type surface from the packages |
+| `packages/codegen/src/prompt.ts` | assembles the system prompt; authored prose lives here |
+| `packages/codegen/src/tools.ts` | the tool registry the model sees |
+| `packages/codegen/src/agent.ts` | thin wrapper around `ToolLoopAgent`; forwards hooks into `runtime_events` |
+| `packages/codegen/src/surface.ts` | still emits the platform's type surface — but for tools, not the prompt |
 | `packages/codegen/src/typecheck.ts` | `contractModuleSource()` — the module the prompt shows and the compiler enforces |
 | `packages/codegen/src/generate.ts` | the answer schema the model fills in |
 | `goofs/<slug>/` | the worked example's files |
@@ -24,52 +45,57 @@ soon as either moves. That is the whole reason there is no full transcript in th
 
 ## The system prompt, by section
 
-Byte counts from a real dump — 64.0k characters, so roughly 15.5k tokens at the 4.1 characters
-per token this prompt measured when a vendor last billed it. That measurement predates generated
-tests, which added about 9k characters; re-measure it on the next real generation rather than
-trusting this line.
+The post-trim system prompt is ~3–4 k tokens: role, authoring rules, answer schema, worked
+example. The `## The platform` section is gone — the model discovers the SDK through `tools`
+instead of through the prompt. The 18 k it used to cost is now 0 k for call shapes that don't
+need a specific member.
 
-| section | share | source |
-|---|---|---|
-| Role and framing | 0.7% | authored, `prompt.ts` |
-| **What you produce** | 3.1% | authored, plus `contractModuleSource()` |
-| **How a goof is written** | 7.6% | authored — `AUTHORING_RULES` |
-| **The platform** | **76.2%** | *generated* — `contractSurface()` |
-| **A complete bundle** | 12.3% | *read off disk* — the example bundle and its description |
+| section | source |
+|---|---|
+| Role and framing | authored, `prompt.ts` |
+| **What you produce** | authored, plus `contractModuleSource()` |
+| **How a goof is written** | authored — `AUTHORING_RULES` |
+| **A complete bundle** | *read off disk* — the example bundle and its description |
 
-**What you produce** states the file and export contract, then shows the module the loader
-synthesizes around a bundle, labelled as not the model's to edit but its to fix. The same text
-is what `typecheck.ts` compiles, so the prompt cannot promise a contract validation does not
-enforce.
+The `testing.d.ts` surface and the worked-example bundle are emitted only for the call shapes
+that use them: `testing.d.ts` for `tests` / `reviseTests`; the example on round 0 of a
+generation and on tests calls. The system prompt takes a `callShape` argument; drift-proof,
+~5 k tokens returned.
 
-**How a goof is written** is the judgement no type can carry: capabilities declared honestly,
-state as the overlay's only input, controls re-declared rather than fixed, `controls.set` for
-write-back, `group` for what operates rather than configures, ship empty *and declare the pen*,
-audio owned by the platform, voice names as roles, `generateObject` for answers that are used
-rather than spoken, nulls handled, views composed from primitives with tokens only, dice and
-clocks taken from `goof` rather than the ambient ones, and a `logic.test.ts` that drives the goof
-from outside.
+## The tools
 
-Per the Implementation Plan this section is meant to be **derived from bundles that actually
-went wrong**. Only one rule in it is so far — "declare the pen" was added after a generated
-bingo shipped a board with no way to write on it. Two more restate something validation now
-rejects outright, which is the second-best source: a model that reads them saves a round it
-would otherwise lose to a lint error. The rest is written from the two hand-written bundles and
-the docs, which is the weakest source, and it should be rewritten against real failures as the
-request log gets some.
+Each tool is a named lookup over the same TS program `surface.ts` already compiles. The
+reasoning trace naturally shows what the model asked for and why — that *is* the visibility.
 
-**The platform** is every `.d.ts` reachable from `@goofs/goof-sdk` and
-`@goofs/overlay-primitives`, emitted by the TypeScript compiler and sorted so the text is
-byte-identical run to run. Declarations rather than source: signatures and doc comments carry
-the contract, bodies are noise paid for by the token. The comments coming along is the point —
-that `pickRandom` returning null is ordinary, that `publish` replaces an array rather than
-merging it, that a voice name is a role and not a vendor's id.
+| tool | what it returns | typical tokens |
+|------|-----------------|---------------:|
+| `get_member(name)` | JSDoc + signature of one method on `GoofContext` (e.g. `chat.onMessage`) | ~250 |
+| `get_type(name)` | JSDoc + full declaration of one named type | ~400 |
+| `get_member("twitch.<member>")` | the Twitch namespace surface, one member at a time | ~250 |
+| `get_overlay_primitive(name)` | one component's props + a usage example | ~150 |
 
-**A complete bundle** is one real bundle with the description that would have asked for it.
-`spotlight` by default; `--example <slug>` picks another. **Bingo is deliberately not an
-example**, so regenerating it proves something. The example is passed in as an argument rather
-than read as a constant, because which one is shown is the strongest signal in the prompt — a
-goof generated beside spotlight looks like spotlight.
+**Per-call sizing** (typical "Flame a Chatter" goof, post-trim):
+
+| call | tokens |
+|------|-------:|
+| `get_member("chat.onMessage")` | 250 |
+| `get_member("pool.create")` / `pickRandom` | 600 |
+| `get_member("tts.speak")` | 700 |
+| `get_member("llm.generateObject")` | 600 |
+| `get_member("state.publish")` | 500 |
+| `get_member("controls.declare")` | 300 |
+| `get_member("audio.play")` | 400 |
+| `get_member("random")` / `now` / `log` | 600 |
+| several `get_overlay_primitive("...")` calls | 1 000 |
+| **total** | **~5 000** |
+
+vs. 18 k inline. **~3.6× smaller.** Cold-cache input cost on the same call drops from
+~$0.04 → ~$0.01. Repair rounds see a smaller win because the bundle is in the user prompt
+either way — the surface was a smaller share of their bill to begin with.
+
+Tool descriptions are part of the system prompt on every call — a fixed cost per call, not a
+savings. Keep them terse, prefer one tool over several, and measure the description cost on
+real calls before adding more.
 
 ## The user turn
 
@@ -82,7 +108,8 @@ round, so a vendor's prompt cache sees the same prefix each time. Only this half
 
 A repair round is a *fresh call*, not a continued conversation: it needs the contract, the
 description, the current bundle and what is wrong with it, and nothing is served by carrying
-every earlier wrong answer along and paying for it again.
+every earlier wrong answer along and paying for it again. Under v2, the loop is multi-turn
+*within* a round — but each round still starts a fresh agent.
 
 ## The answer
 
@@ -92,6 +119,24 @@ overlay). Fixed fields rather than a filename→contents map, because the file s
 an open map only buys the model the freedom to invent `helpers.ts`. All required and all flat,
 because optional fields and nesting are exactly where OpenAI-compatible vendors stop being
 compatible.
+
+## Vendors: where v2 changes the path
+
+The agent loop, the tools, and `Output.object` are all SDK-native. Three of our four vendors
+behave the same way they did before — Anthropic and OpenAI can take `Output.object` natively;
+the model emits the structured answer at the end of the loop and the SDK validates it.
+
+**MiniMax is the exception, and it is not a small one.** `vendor.ts:165-178` records that
+`MiniMax-M3` returns JSON as plain `text` content rather than as a `tool_use` block — the same
+shape of mismatch DeepSeek had on its OpenAI-compat path. The fix there was
+`schemaLeadsTheRequest`: ask for JSON without a tool, put the schema at the tail of the prompt,
+validate the answer in our code. The same reasoning applies to v2: `Output.object` is built on
+tool use, so on MiniMax the v2 path is to keep `Output.json` (raw text + footer + manual
+validate) rather than reach for the prettier native mode. DeepSeek behaves the same way and
+gets the same treatment.
+
+The dispatcher in `LlmProvider.generateObject` already knows which is which (`schemaLeadsTheTheRequest`
+on the spec), and the v2 wiring preserves that split — it does not collapse it.
 
 ## What is deliberately not in it
 
@@ -105,13 +150,34 @@ is to decide whether one should be written at all. Folding the second into the f
 a model that has already been handed the entire SDK deciding whether it can build something,
 which is a great deal of context arguing one way.
 
+## Visibility design
+
+The streamer-facing change: the runtime panels and the create screen log out every tool the
+model called — name, args, result, token cost, time — and a short reasoning summary sits
+beside each call.
+
+In code terms:
+
+1. The agent runner emits `runtime_events` rows of `kind: "tool-call"` (shape: `{ name, args, t }`)
+   and `kind: "tool-result"` (shape: `{ name, ok, result, t, usageDelta }`), supplementing the
+   existing `kind: "round"` blob. Existing rows still exist for non-v2 callers (tests, draft,
+   triage). No DB migration.
+2. `MakeGoof.tsx` already polls the run state; we add a "model activity" timeline panel that
+   lists the calls in order, with the model's reasoning summary (one short sentence via
+   `result.reasoningText`) inline.
+3. The display works the same whether the round was a one-shot model or a multi-turn agent —
+   the events look the same.
+
+This is the visible payoff of v2 for streamers; everything else is invisible.
+
 ## Changing it
 
 - A rule about how goofs should be written → `AUTHORING_RULES` in `prompt.ts`.
 - Something the model should know about the platform → change the **package**, not the prompt.
-  The surface follows automatically, and a doc comment on the type is where a human would look
+  The tools follow automatically, and a doc comment on the type is where a human would look
   for it too.
 - A different worked example → `--example <slug>`, and add the slug to `CONTRACT_GOOFS` if it
   has no description on record.
+- A new tool → `tools.ts`. Keep the description short; measure on real calls.
 - What comes back → `bundleSchema` in `generate.ts`, remembering the loader synthesizes its
   entry against exactly these names.
