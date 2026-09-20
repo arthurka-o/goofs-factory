@@ -1,7 +1,9 @@
 What the model is actually sent when a goof is generated, where each part comes from, and which
-file to edit to change it. As of late September 2026, **v2**: the prompt is now a short system
-message plus a small set of tools the model calls to load what it needs. This is the successor
-to the one-shot version described in earlier commits.
+file to edit to change it. As of late September 2026, **v1.5**: Phase A (callShape trim) and
+Phase C's tool/agent scaffold have landed. The codegen path is still **v1** under the hood —
+the agent loop's bodies throw `// TODO(Phase C)`, so no codegen call site passes `tools:` yet.
+This doc describes the target shape (v2); the build-out is in progress on
+`feature/v2-agent-loop` (tagged `feature/v2-agent-loop-scaffold`).
 
 ## Print it, don't read about it
 
@@ -17,7 +19,7 @@ in this file.
 
 ## The shape of a v2 call
 
-A generation is now an **`ai@7` `ToolLoopAgent`** with `output: Output.object({ schema })` and
+A generation is an **`ai@7` `ToolLoopAgent`** with `output: Output.object({ schema })` and
 a small registry of lookup tools. Concretely, a single round looks like:
 
 1. Model reads the system prompt — role, authoring rules, answer schema, worked example.
@@ -29,6 +31,11 @@ a small registry of lookup tools. Concretely, a single round looks like:
 The lifecycle hooks (`onStepStart`, `onStepEnd`, `onToolExecutionStart`, `onToolExecutionEnd`,
 `onEnd`) forward into `runtime_events` as new `kind: "tool-call"` and `kind: "tool-result"`
 rows, supplementing the existing `kind: "round"` blob. No DB migration.
+
+**Status as of 2026-09-20**: the scaffolding is in place (see "Status" below); the bodies
+that actually drive the loop are `// TODO(Phase C)`. A v2 codegen call is not yet possible.
+Until Phase C ships, codegen still runs the v1 one-shot `generateObject` path on a shorter
+system prompt (Phase A's `callShape` trim) — the same call shape, fewer tokens.
 
 ## Where it lives
 
@@ -42,6 +49,38 @@ rows, supplementing the existing `kind: "round"` blob. No DB migration.
 | `packages/codegen/src/generate.ts` | the answer schema the model fills in |
 | `goofs/<slug>/` | the worked example's files |
 | `apps/runtime/src/goof/seed.ts` | `CONTRACT_GOOFS` — the description each example bundle is paired with |
+
+## Status — 2026-09-20
+
+The branch is `feature/v2-agent-loop` (tagged `feature/v2-agent-loop-scaffold`). The clean
+pre-v2 reference is `pre-v2-agent-loop`. **v1 is the active codegen path** — the v2 wiring
+scaffolds are in place but the agent loop's bodies throw `not yet implemented`, so nothing
+reaches them yet.
+
+| Phase | Doc claim | State | Commit |
+|---|---|---|---|
+| **A. Tier 1 trim** | callShape argument; testing.d.ts only on tests calls; worked example only on round 0 and tests | **Done.** `buildSystemPrompt` takes `callShape`. Repair rounds skip the worked example; tests calls include the testing surface. ~2.6k tokens saved per repair round. | `d000a5a` |
+| **B. JSDoc trim** | Drop essay-style JSDoc from the SDK; keep behavioral | **Skipped.** High regression risk, low gain (~5k tokens) vs Phase C (~10k tokens). Revisit after v2 lands if the doc's prompt-size estimate is wrong. | — |
+| **C. v2 agent loop** | tools.ts, agent.ts, vendor.ts extension, prompt trim, wire-up, event log | **Scaffold only.** Three files committed (`tools.ts`, `agent.ts`, vendor.ts extension) with the right shapes; bodies throw `// TODO(Phase C)`. No codegen call site passes `tools:` yet. | `5b56be1` |
+| **D. UI** | Dashboard "model activity" timeline | **Not started.** Gated on Phase C shipping. | — |
+| **E. Measurement** | Phase-0 battery against v1 and v2; ship only on parity or improvement | **v1 baseline captured**, v2 measurement blocked on Phase C. Tier A (8 cases) at `--attempts 1`: ~17% first-shot convergence, ~$2.50 spent. See `measurements/2026-09-20-pre-v2-benchmark/runs/v1-first-shot/`. | `5e5cec5`, `e6122cc`, `c942065` |
+
+**Measured prompt sizes post-Phase A** (`goofs/spotlight` worked example, in characters
+and approximate tokens at 4.1 chars/token):
+
+| shape | chars | tokens |
+|---|---:|---:|
+| `bundleFirst` (round 0 of generation, revise round 0) | 80,221 | 19,566 |
+| `bundle` (repair round 1+) | 69,510 | 16,954 |
+| `tests` / `reviseTests` | 88,735 | 21,643 |
+
+The doc's earlier "3–4k tokens" estimate was off by ~5×: the platform surface alone is
+16k tokens. The real v2 win is Phase C's tool-driven discovery, not these callShape trims.
+
+**What lands next**: Phase C's bodies (the four `// TODO(Phase C)` comments in `tools.ts`,
+`agent.ts`, `vendor.ts`), then wire `tools: codegenTools` into the bundle and tests call sites
+in `pipeline.ts`. Then re-run the Tier A battery with `--tag v2-first-shot` and diff against
+`runs/v1-first-shot/`. Estimated 6–10 hours agent + 2 hours human review on tool descriptions.
 
 ## The system prompt, by section
 
