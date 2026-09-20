@@ -141,8 +141,8 @@ MiniMax is the natural next probe.
 
 Eight of those cases were added 2026-09-01 for **premise-level** unbuildability: a buildable
 mechanic — a chat command, a button — on top of something with no capability token to be
-*absent*. Two classes, both first seen in real runs. The stream's own video: `/dev/requests`
-run `da2cebfe` (the sliding-puzzle description) walked straight through, and a baseline probe
+*absent*. Two classes, both first seen in real runs. The stream's own video: run `da2cebfe`
+(the sliding-puzzle description) walked straight through, and a baseline probe
 waved four of five such cases through, the model each time naming a "webcam component" that
 does not exist. The internet: run `024c9506` (a Wikipedia-constrained chat goof) was refused,
 but triage named only one of its two gaps and told the streamer the rest was fine when it was
@@ -428,7 +428,7 @@ What is there instead, in `packages/codegen/src/tests.ts`:
 
 - **A separate call writes `logic.test.ts` and nothing else**, on a system prompt byte-identical
   to a generation round — one derived description of the platform rather than two.
-  `MAX_TESTS_OUTPUT_TOKENS` is 16k, between a gate's 8k and a bundle's 32k.
+  `MAX_TESTS_OUTPUT_TOKENS` is 24k, between a gate's 8k and a bundle's 32k.
 - **The bundle call receives them as fixed input** and answers with the five sources. A round
   **cannot** edit or return a test file, and that is structural rather than instructed: the
   answer schema has no field for it, and the pipeline puts the written file back into every
@@ -626,10 +626,10 @@ survives as before. What it still does not catch: a round that **throws** — a 
 mid-call — reports neither usage nor an event; the `retries` column exists but the pipeline does
 not yet surface a count to fill it (the retry's tokens are in `usage`).
 
-**Read back at `/dev/requests`** (gated with the rest of `/dev`): refusal rate over `triage`
-events against the ~3% break-even, parked capabilities ranked by how often they are asked for,
-and the drafted-vs-approved diff per run with the heaviest rewrites first. Each run links to its
-full event stream, round bundles and all.
+**Read back** from `generation_runs` / `generation_events`: refusal rate over `triage`
+events against the ~3% break-even, parked capabilities ranked by how often they are asked
+for, and the drafted-vs-approved diff per run with the heaviest rewrites first. Each run
+links to its full event stream, round bundles and all.
 
 **Retention:** `GENERATION_RETENTION_DAYS`, **off by default (`0`)**. Pre-launch there are no
 real streamers and no real text, and `rm data/goofs.db` is the reset — a redaction pass that
@@ -638,9 +638,8 @@ runs over nothing every boot is ceremony. When it is a real number, `pruneGenera
 leave the run and its event payloads, `files` blobs go, and the envelope (verdict, outcome,
 token counts, `missing` capability, timings) stays, so refusal rate remains a question about
 all of history. `redacted_at` marks it, migration `0011`. Turning it on is the only change
-needed. The on-demand path works now regardless: a delete button on a run's detail page
-(`DELETE /api/dev/requests/[runId]`, gated), plus `deleteGenerationHistoryForStreamer` for the
-account-deletion flow that does not exist yet.
+needed. The on-demand path is `deleteGenerationHistoryForStreamer`; it is also the path the
+account-deletion flow that does not exist yet would take.
 
 **Reading one back**: the bundle is a JSON column on `goof_definition_versions.files`, and the
 same sources are also on disk under `apps/runtime/.goof-cache/<prefix>/<hash>/src/`. There is no
@@ -697,10 +696,11 @@ production. Until then assume all of the above holds; after, assume none of it d
   surface, and no default policy. `resolveChatFilter` already takes the instance id, so the work
   lands in one function.
 - **A triage verdict is stored and read back.** Every description is on a `generation_runs` row
-  with its verdict, sentences and outcome; `/dev/requests` reads it for refusal rate, parked
-  capabilities and draft edits. `pruneGenerationHistory` can redact the words past a window and
-  keep the counts, but retention is **off by default** and stays off pre-launch (see "What a
-  generation leaves behind"). Still open: the parked list is ranked demand but nothing acts on
+  with its verdict, sentences and outcome; the rows are the source of truth for refusal rate,
+  parked capabilities and draft edits. `pruneGenerationHistory` can redact the words past a
+  window and keep the counts, but retention is **off by default** and stays off pre-launch
+  (see "What a generation leaves behind"). Still open: the parked list is ranked demand but
+  nothing acts on
   it, and — when retention is eventually on — it only runs at boot (fine: a streamer builds a
   goof now and then, not on a schedule).
 - **Nothing prices a usage row.** Rows hold raw characters and tokens because the conversion rates
@@ -751,10 +751,10 @@ production. Until then assume all of the above holds; after, assume none of it d
   `/create` and `/control/*` require a session; the instance routes and `/api/goofs` check
   ownership; the runtime takes the streamer per generation request. The seeded `STREAMER_ID`
   row is claimed on the first matching sign-in, so `twitch-probe` and the contract goofs keep
-  working. **Still open:** `connectTwitch` and `twitch-probe` resolve `env.streamerId` rather
-  than the instance's streamer (live chat is unproven, so this bites only once a second real
-  streamer goes live); `/dev/*` is still on the `ENABLE_DEV_PAGES` flag, not a session + admin
-  check; the OAuth start route has no rate-limit or `force_verify`.
+  working. **Done 2026-09-20:** per-streamer `TwitchSources` registry replaces the boot-time
+  single auth session, so a second real streamer goes live through their own tokens rather
+  than `env.streamerId`'s. **Still open:** the OAuth start route has no rate-limit or
+  `force_verify`.
 - **Asset library.** `/api/assets` (+ `assets` table) is the upload path now: per-streamer,
   typed `image`/`audio`, 12MB per file, a 250MB-per-streamer quota, and the control value is a
   `/api/assets/<id><ext>` URL. The `image` and `audio` control kinds both draw from it — the
@@ -892,13 +892,12 @@ the one path into a build with no gate on it. But: it was **one** instance, on
 later probe runs. A cheap static check cannot reliably match free-text sentences against a
 capability list (the invention names no capability); the reliable version is triaging every
 sentence, a model call on every build to catch a rare miss. This is exactly the "a rule
-written from one sample" the M6 section argues against. **The request log reader now exists**
-(`/dev/requests`, "parked capabilities"), so this is unblocked on data — revisit once that
-section shows capability-invention recurring; expect it to shrink as models improve.
+written from one sample" the M6 section argues against. Revisit when capability-invention
+starts recurring; expect it to shrink as models improve.
 
-**The request log is built and read** — `generation_runs` / `generation_events`, landed
-2026-08-31; `/dev/requests` on top. `pruneGenerationHistory` is wired but retention is off
-until launch. See "What a generation leaves behind" and the "A triage verdict is stored" bullet.
+**The request log is built** — `generation_runs` / `generation_events`, landed 2026-08-31.
+`pruneGenerationHistory` is wired but retention is off until launch. See "What a generation
+leaves behind" and the "A triage verdict is stored" bullet.
 
 **The escalation UI is built** — `GenerationJob.failingScenarios` and the "It couldn't get this
 right" branch of `CreateForm`. A non-converging run now names the streamer's own sentences and

@@ -21,8 +21,7 @@ motion**, and **what survives a restart**. Plus a system map, bundle/table anato
 rules, and a live wire page per instance that annotates real WS frames and offers a raw
 `{ controlId, value }` dispatch with no descriptor lookup in the way.
 
-Content is data (`apps/web/src/app/dev/content/*.ts`) so explaining a new surface never requires
-touching component code.
+Content is data so explaining a new surface never requires touching component code.
 
 ## Index: why is X the way it is?
 

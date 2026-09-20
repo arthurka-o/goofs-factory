@@ -58,7 +58,10 @@ Only these.
    finished. Finite.
 2. **Tenancy fixes.** `connectTwitch` / `twitch-probe` resolve `env.streamerId` instead of the
    instance's streamer — breaks the moment a second real streamer goes live, so now blocking.
-   `/dev/*` behind an admin check or firewalled. OAuth start route rate-limited.
+   OAuth start route rate-limited.
+   **Done 2026-09-20:** per-streamer `TwitchSources` registry
+   (`apps/runtime/src/twitch/registry.ts`) replaces the boot-time single auth session;
+   `GoofManager.applyChatMode` and `bootRunning` thread `instance.streamerId`.
 3. **Spend guard.** No metering means one streamer or one bug runs up the LLM bill, and nobody
    is watching each account by hand. Per-streamer daily generation cap (~10), a global kill
    switch, a low-balance alert on the vendor account.
@@ -122,7 +125,7 @@ work now, not a cleanup pass.
 | Weeks 1–2 | Phase 0 measurement (low-effort, fits around other work). Vendor pick: **MiniMax-M3 vs DeepSeek-pro** (MiniMax-M3 added 2026-09-18; triage-probe stand-ins already show it ahead on reliability and latency). Start weekly Twitter clips. |
 | Week 3 | ~~The one primitive (`twitch:viewers`, Twitch-only, 4th contract goof)~~ — **done early, 2026-09-07/08** (Tier A+B). Slot now spends on the test-gap fixes only if Phase 0 says so. |
 | Weeks 4–7 | Deploy + tenancy fixes + spend guard + access control + the self-serve first-run flow. Arthur dogfoods it as it comes together — runs generated goofs end to end as a streamer would, no shortcuts — and fixes what breaks. |
-| Weeks 7–9 | Cold outreach to small streamers in adjacent communities. Grant access one at a time, watch each onboarding land unattended via `/dev/requests`, step in only when someone is genuinely stuck. |
+| Weeks 7–9 | Cold outreach to small streamers in adjacent communities. Grant access one at a time, watch each onboarding land unattended (the generation event log is queryable from the runtime's DB), step in only when someone is genuinely stuck. |
 
 Closed beta start: **early November**. Scope flexes to hold it; the date does not move.
 
