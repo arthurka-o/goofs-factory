@@ -93,6 +93,14 @@ const JOB_TTL_MS = 30 * 60 * 1000;
  */
 export class GenerationJobs {
   private readonly jobs = new Map<string, TrackedJob>();
+  /**
+   * One abort controller per running job. Set when the job starts, deleted by `prune` once
+   * the job has been terminal long enough to be evicted from the in-memory map. The
+   * controller's signal is threaded into `runGeneration` / `runRevision`, where the run
+   * loop checks it between phases — vendor calls in flight when the streamer hits Stop
+   * finish on the vendor side (already billed), but the next phase never starts.
+   */
+  private readonly cancelers = new Map<string, AbortController>();
   private readonly log: GenerationLog;
   private readonly origin: GenerationOrigin;
 
@@ -103,6 +111,37 @@ export class GenerationJobs {
 
   get(id: string): TrackedJob | undefined {
     return this.jobs.get(id);
+  }
+
+  /**
+   * Signals a running job to stop. Idempotent: cancelling a job that is already terminal
+   * reports the terminal state rather than calling `abort` again, since the run loop is no
+   * longer listening.
+   *
+   * Ownership is enforced here rather than in the HTTP layer: a streamer asking to cancel
+   * another streamer's job is told "not found" rather than "not yours", so a route probe
+   * cannot enumerate job ids.
+   */
+  cancel(
+    id: string,
+    requestingStreamerId: string
+  ): { ok: boolean; reason?: string } {
+    const job = this.jobs.get(id);
+    if (!job || job.streamerId !== requestingStreamerId) {
+      return { ok: false, reason: "not found" };
+    }
+    if (job.finishedAt !== undefined) {
+      return { ok: false, reason: "already finished" };
+    }
+    const canceler = this.cancelers.get(id);
+    if (!canceler) {
+      // A running job without a canceler is a wiring bug, but it is not a crash: the run loop
+      // still finishes on its own, and the caller is told the cancel did not happen.
+      return { ok: false, reason: "no canceler" };
+    }
+    if (canceler.signal.aborted) return { ok: true };
+    canceler.abort();
+    return { ok: true };
   }
 
   /**
@@ -180,8 +219,19 @@ export class GenerationJobs {
     };
     this.jobs.set(job.id, job);
 
+    const canceler = new AbortController();
+    this.cancelers.set(job.id, canceler);
+
     // Deliberately not awaited: the caller is an HTTP handler that has to answer now.
-    void runGeneration({ job, deps: this.deps, log: this.log, origin: this.origin, provider, draftWith });
+    void runGeneration({
+      job,
+      deps: this.deps,
+      log: this.log,
+      origin: this.origin,
+      provider,
+      draftWith,
+      signal: canceler.signal,
+    });
 
     return job;
   }
@@ -248,8 +298,19 @@ export class GenerationJobs {
     };
     this.jobs.set(job.id, job);
 
+    const canceler = new AbortController();
+    this.cancelers.set(job.id, canceler);
+
     void runRevision(
-      { job, deps: this.deps, log: this.log, origin: this.origin, provider, draftWith },
+      {
+        job,
+        deps: this.deps,
+        log: this.log,
+        origin: this.origin,
+        provider,
+        draftWith,
+        signal: canceler.signal,
+      },
       {
         definitionId: params.definitionId,
         fromVersion: params.fromVersion,
@@ -268,7 +329,12 @@ export class GenerationJobs {
   private prune(): void {
     const cutoff = Date.now() - JOB_TTL_MS;
     for (const [id, job] of this.jobs) {
-      if (job.finishedAt !== undefined && job.finishedAt < cutoff) this.jobs.delete(id);
+      if (job.finishedAt !== undefined && job.finishedAt < cutoff) {
+        this.jobs.delete(id);
+        // Cancelers are scoped to running jobs: once the job is terminal and old enough to
+        // evict, its signal has no listeners either, and the entry is dead weight.
+        this.cancelers.delete(id);
+      }
     }
   }
 }

@@ -712,7 +712,14 @@ export type GenerationOutcome =
    */
   | "failed-stuck"
   | "failed-compile"
-  | "failed-error";
+  | "failed-error"
+  /**
+   * The streamer stopped the run mid-loop. Whatever rounds had already finished wrote their
+   * tokens and bundles to the event log; rounds that had not started never did. The
+   * distinction from `failed-error` is that nothing went wrong — the streamer decided the
+   * spend was not worth the next round.
+   */
+  | "cancelled";
 
 /** The known event kinds. Widened to `string` at the column; new kinds need no migration. */
 export type GenerationEventKind =
@@ -727,7 +734,17 @@ export type GenerationEventKind =
   | "compile"
   /** Step 13: the plain-language changelog written for the new version. */
   | "changelog"
-  | "install";
+  | "install"
+  /**
+   * A vendor call completed and was billed but its output was unusable — JSON that would not
+   * parse, or parsed JSON that did not match the zod schema. The full response text and the
+   * parse / validation cause are on the payload, because "the model answered outside the
+   * requested schema" with no way to see *what* it answered is not debuggable.
+   *
+   * Written both during the retry loop (one per failed attempt) and once at terminal failure
+   * if every retry also failed. The retry attempt's payload carries `retrying: true`.
+   */
+  | "error";
 
 export type GenerationEventStatus = "ok" | "failed" | "skipped" | "refused" | "running";
 
@@ -817,6 +834,35 @@ export interface ChangelogEventPayload {
   caveats?: string[];
 }
 
+/**
+ * `kind: "error"` — a vendor call completed, was billed, and the answer could not be used.
+ *
+ * The text is stored verbatim even when empty — an empty text is itself the signal (the 16k
+ * output cap emptied the response mid-stream), and the difference between "" and a missing
+ * field is what tells those two failure modes apart. The cause is stringified because errors
+ * do not always survive JSON serialisation intact.
+ */
+export interface ErrorEventPayload {
+  /**
+   * Which phase was running when this error fired. Best-effort: the runtime knows the phase it
+   * is in, but a model call's inner calls (triage, draft, tests, a round's bundle, a repair)
+   * can each throw on their own — the runtime tags the row with the closest phase it can name
+   * rather than dropping the row.
+   */
+  phase?: string;
+  /** The error message, as it would reach the panel. */
+  message: string;
+  /** The model's raw response, or "" if the call returned nothing. */
+  text: string;
+  /** `SyntaxError` / `ZodError`, stringified so the row is JSON-stable. */
+  cause: string;
+  /**
+   * True for an error that the retry wrapper is about to ask again; false (or absent) for the
+   * final error after every retry also failed.
+   */
+  retrying?: boolean;
+}
+
 export type GenerationEventPayload =
   | TriageEventPayload
   | DraftEventPayload
@@ -827,4 +873,5 @@ export type GenerationEventPayload =
   | RoundEventPayload
   | CompileEventPayload
   | ChangelogEventPayload
-  | InstallEventPayload;
+  | InstallEventPayload
+  | ErrorEventPayload;

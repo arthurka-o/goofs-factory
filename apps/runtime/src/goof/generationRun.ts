@@ -12,6 +12,7 @@ import {
   type GenerationAttempt,
 } from "@goofs/codegen";
 import {
+  LlmAnswerUnusableError,
   resolveLlmProvider,
   type LlmProvider,
   type LlmRole,
@@ -48,6 +49,95 @@ export interface GenerationContext {
   origin: GenerationOrigin;
   provider: LlmProvider;
   draftWith: LlmProvider;
+  /**
+   * The streamer asked to stop. The run loop checks it at every phase boundary — triage,
+   * draft, repair round, store — and an aborted signal unwinds the loop without spending
+   * the next phase. Vendor calls already in flight finish on the vendor side and bill for
+   * their tokens; that cost is real and the cancellation does not pretend otherwise.
+   */
+  signal: AbortSignal;
+}
+
+/**
+ * Sentinel thrown from the run loop when the signal is aborted. The outer `try/catch` in
+ * `runGeneration` / `runRevision` recognises it and returns — the cancellation bookkeeping
+ * (`status: "failed"`, `outcome: "cancelled"` in the log) is already done by the helper.
+ *
+ * Distinct from a generic error because nothing here went wrong: the streamer decided the
+ * next round was not worth its tokens.
+ */
+class GenerationCancelledError extends Error {
+  constructor() {
+    super("cancelled by streamer");
+    this.name = "GenerationCancelledError";
+  }
+}
+
+/**
+ * Marks the job as cancelled and throws to unwind the run loop. Place it at every phase
+ * boundary; the throw is the contract that lets the outer `try/catch` skip its error
+ * classification (this is not a `failed-error`).
+ */
+function checkCancelled(ctx: GenerationContext): void {
+  if (!ctx.signal.aborted) return;
+  ctx.job.status = "failed";
+  ctx.job.phase = undefined;
+  ctx.job.error = "Cancelled";
+  ctx.job.finishedAt = Date.now();
+  ctx.log.finishRun(ctx.job.id, { outcome: "cancelled" });
+  throw new GenerationCancelledError();
+}
+
+/**
+ * Serialises an `LlmAnswerUnusableError` into the shape that lands on a `generation_events`
+ * row. The model call was billed and the answer was unusable, so the row carries the call's
+ * `usage` (already on the error) **and** the raw text — empty string if the call came back
+ * with nothing, which is itself the signal that distinguishes a 16k-cap truncation from a
+ * schema misshape.
+ *
+ * Lives here rather than in `@goofs/codegen` because the codegen package does not see the
+ * `generation_events` table; only the runtime does.
+ */
+function errorEventPayload(
+  err: LlmAnswerUnusableError,
+  phase: string | undefined,
+  retrying: boolean
+) {
+  return {
+    phase,
+    message: err.message,
+    text: err.text ?? "",
+    cause:
+      err.cause instanceof Error
+        ? `${err.cause.name}: ${err.cause.message}`
+        : String(err.cause),
+    retrying,
+  };
+}
+
+/**
+ * Writes a `kind: "error"` event to the run's history. Called both during the retry loop
+ * (so the *first* attempt's bad answer is on record — the second attempt's `onTests`/`onAttempt`
+ * callback only fires on success, and would otherwise hide what we already paid for) and once
+ * at terminal failure (after a retry also failed).
+ *
+ * The row is on `generation_events`, same shape as a successful call's row, so reading
+ * refusal/failure rates does not need a separate table.
+ */
+function logLlmError(
+  ctx: GenerationContext,
+  err: unknown,
+  phase: string | undefined,
+  retrying: boolean
+): void {
+  if (!(err instanceof LlmAnswerUnusableError)) return;
+  ctx.log.event(ctx.job.id, {
+    kind: "error",
+    status: "failed",
+    role: phase === "drafting" ? "draft" : "generate",
+    ...(err.usage ? { usage: err.usage } : {}),
+    payload: errorEventPayload(err, phase, retrying),
+  });
 }
 
 /**
@@ -91,7 +181,7 @@ export async function runRevision(
     platforms: PlatformId[];
   }
 ): Promise<void> {
-  const { job, deps, log, origin, provider, draftWith } = ctx;
+  const { job, deps, log, origin, provider, draftWith, signal } = ctx;
 
   log.startRun({
     runId: job.id,
@@ -102,6 +192,8 @@ export async function runRevision(
   });
 
   try {
+    checkCancelled(ctx);
+
     const [version] = deps.db
       .select()
       .from(goofDefinitionVersions)
@@ -125,6 +217,8 @@ export async function runRevision(
     let amended: Scenario[] = [...previousScenarios, feedbackScenario];
     const changedIndex = amended.length - 1;
 
+    checkCancelled(ctx);
+
     job.phase = "triaging";
     const verdict = await triageScenarios({
       provider,
@@ -132,7 +226,10 @@ export async function runRevision(
       scenarios: amended,
       changed: [changedIndex],
       platforms: def.platforms,
-      onRetry: (err) => console.warn(`[revision] ${job.id}: scenario triage — ${err.message}`),
+      onRetry: (err) => {
+        console.warn(`[revision] ${job.id}: scenario triage — ${err.message}`);
+        logLlmError(ctx, err, "triage-review", true);
+      },
     });
     job.phase = undefined;
 
@@ -183,6 +280,9 @@ export async function runRevision(
     });
 
     const example = await loadWorkedExample(deps.goofsDir);
+
+    checkCancelled(ctx);
+
     const result = await reviseGoof({
       provider,
       example,
@@ -196,8 +296,10 @@ export async function runRevision(
       ...(deps.bundleReasoning ? { reasoning: deps.bundleReasoning } : {}),
       ...(deps.testsReasoning ? { testsReasoning: deps.testsReasoning } : {}),
       runTests: runBundleTests,
-      onRetry: (err) =>
-        console.warn(`[revision] ${job.id}: ${err.message} — asking once more`),
+      onRetry: (err) => {
+        console.warn(`[revision] ${job.id}: ${err.message} — asking once more`);
+        logLlmError(ctx, err, job.phase, true);
+      },
       onTests: (written) => {
         log.event(job.id, {
           kind: "write-tests",
@@ -207,7 +309,12 @@ export async function runRevision(
           payload: { missing: written.missing, testFile: written.tests },
         });
       },
-      onAttempt: (attempt) => onAttempt(ctx, attempt),
+      // Checked between repair rounds — vendor calls already in flight complete, the next
+      // round never starts.
+      onAttempt: (attempt) => {
+        checkCancelled(ctx);
+        onAttempt(ctx, attempt);
+      },
       onPhase: (phase, round) => {
         job.phase = phase;
         job.round = round;
@@ -226,6 +333,9 @@ export async function runRevision(
 
     // Best-effort — a version with no changelog still stores. The panel shows "no notes".
     job.phase = "compiling";
+
+    checkCancelled(ctx);
+
     let changelog: string[] = [];
     try {
       const written = await writeChangelog({
@@ -251,7 +361,10 @@ export async function runRevision(
       console.warn(
         `[revision] ${job.id}: changelog failed — ${err instanceof Error ? err.message : String(err)}`
       );
+      logLlmError(ctx, err, "changelog", false);
     }
+
+    checkCancelled(ctx);
 
     const stored = await storeGoofVersion(
       { db: deps.db, streamerId: job.streamerId, cacheRoot: deps.cacheRoot },
@@ -288,10 +401,14 @@ export async function runRevision(
     job.finishedAt = Date.now();
     log.finishRun(job.id, { outcome: "revised", definitionId: stored.definitionId });
   } catch (err) {
+    if (err instanceof GenerationCancelledError) {
+      // `checkCancelled` already wrote status + outcome; nothing more to do here.
+      return;
+    }
     job.status = "failed";
-    job.phase = undefined;
     job.finishedAt = Date.now();
     if (err instanceof BundleCompileError) {
+      job.phase = undefined;
       job.error = "The revised bundle passed validation and then failed to compile.";
       job.problems = err.problems.slice(0, MAX_SHOWN_PROBLEMS);
       log.event(job.id, {
@@ -301,6 +418,12 @@ export async function runRevision(
       });
       log.finishRun(job.id, { outcome: "failed-compile" });
     } else {
+      // The vendor's actual answer is the row the panel / admin path needs to see — without
+      // it, "answered outside the requested schema" is a message with no message. Capture
+      // the phase *before* clearing it below, otherwise the row would land without context.
+      const phaseAtFailure = job.phase;
+      job.phase = undefined;
+      logLlmError(ctx, err, phaseAtFailure, false);
       job.error = err instanceof Error ? err.message : String(err);
       log.finishRun(job.id, { outcome: "failed-error" });
     }
@@ -325,6 +448,8 @@ export async function runGeneration(ctx: GenerationContext): Promise<void> {
   });
 
   try {
+    checkCancelled(ctx);
+
     const scenarios =
       job.submitted.length === 0
         ? await draftPhase(ctx)
@@ -336,6 +461,8 @@ export async function runGeneration(ctx: GenerationContext): Promise<void> {
 
     const example = await loadWorkedExample(deps.goofsDir);
 
+    checkCancelled(ctx);
+
     const result = await generateGoof({
       provider,
       example,
@@ -346,8 +473,10 @@ export async function runGeneration(ctx: GenerationContext): Promise<void> {
       ...(deps.bundleReasoning ? { reasoning: deps.bundleReasoning } : {}),
       ...(deps.testsReasoning ? { testsReasoning: deps.testsReasoning } : {}),
       runTests: runBundleTests,
-      onRetry: (err) =>
-        console.warn(`[generation] ${job.id}: ${err.message} — asking once more`),
+      onRetry: (err) => {
+        console.warn(`[generation] ${job.id}: ${err.message} — asking once more`);
+        logLlmError(ctx, err, job.phase, true);
+      },
       /**
        * The acceptance tests are a billed call like any other, and one that happens before
        * round one — so a run that dies in its first round has still paid for them. Logged
@@ -370,7 +499,12 @@ export async function runGeneration(ctx: GenerationContext): Promise<void> {
           );
         }
       },
-      onAttempt: (attempt) => onAttempt(ctx, attempt),
+      // Checked between repair rounds — vendor calls already in flight complete, the next
+      // round never starts.
+      onAttempt: (attempt) => {
+        checkCancelled(ctx);
+        onAttempt(ctx, attempt);
+      },
       onPhase: (phase, round) => {
         job.phase = phase;
         job.round = round;
@@ -394,6 +528,9 @@ export async function runGeneration(ctx: GenerationContext): Promise<void> {
      * validation rather than a bad generation, which is why it is reported differently.
      */
     job.phase = "compiling";
+
+    checkCancelled(ctx);
+
     const stored = await storeGoofBundle(
       { db: deps.db, streamerId: job.streamerId, cacheRoot: deps.cacheRoot },
       result.files,
@@ -452,10 +589,14 @@ export async function runGeneration(ctx: GenerationContext): Promise<void> {
       overridden: job.overridden === true,
     });
   } catch (err) {
+    if (err instanceof GenerationCancelledError) {
+      // `checkCancelled` already wrote status + outcome; nothing more to do here.
+      return;
+    }
     job.status = "failed";
-    job.phase = undefined;
     job.finishedAt = Date.now();
     if (err instanceof BundleCompileError) {
+      job.phase = undefined;
       job.error = "The generated bundle passed validation and then failed to compile.";
       job.problems = err.problems.slice(0, MAX_SHOWN_PROBLEMS);
       // Validation said the files were right and the loader disagreed — a hole in
@@ -468,6 +609,12 @@ export async function runGeneration(ctx: GenerationContext): Promise<void> {
       });
       log.finishRun(job.id, { outcome: "failed-compile" });
     } else {
+      // The vendor's actual answer is the row the panel / admin path needs to see — without
+      // it, "answered outside the requested schema" is a message with no message. Capture
+      // the phase *before* clearing it below, otherwise the row would land without context.
+      const phaseAtFailure = job.phase;
+      job.phase = undefined;
+      logLlmError(ctx, err, phaseAtFailure, false);
       job.error = err instanceof Error ? err.message : String(err);
       log.finishRun(job.id, { outcome: "failed-error" });
     }
@@ -509,7 +656,10 @@ async function draftPhase(
       provider,
       description: job.description,
       platforms: job.platforms,
-      onRetry: (err) => console.warn(`[generation] ${job.id}: triage — ${err.message}`),
+      onRetry: (err) => {
+        console.warn(`[generation] ${job.id}: triage — ${err.message}`);
+        logLlmError(ctx, err, "triaging", true);
+      },
     });
 
     const report = toTriageReport(verdict);
@@ -544,7 +694,10 @@ async function draftPhase(
     provider: draftWith,
     description: job.description,
     platforms: job.platforms,
-    onRetry: (err) => console.warn(`[generation] ${job.id}: drafting — ${err.message}`),
+    onRetry: (err) => {
+      console.warn(`[generation] ${job.id}: drafting — ${err.message}`);
+      logLlmError(ctx, err, "drafting", true);
+    },
   });
 
   /**
@@ -632,7 +785,10 @@ async function approvePhase(
   job.phase = "triaging";
   const verdict = await triageScenarios({
     provider,
-    onRetry: (err) => console.warn(`[generation] ${job.id}: scenario triage — ${err.message}`),
+    onRetry: (err) => {
+      console.warn(`[generation] ${job.id}: scenario triage — ${err.message}`);
+      logLlmError(ctx, err, "triage-review", true);
+    },
     description: job.description,
     scenarios,
     changed,

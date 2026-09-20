@@ -53,11 +53,11 @@ export const env = {
   httpPort: Number(process.env.RUNTIME_HTTP_PORT ?? 4001),
   publicUrl: required("RUNTIME_PUBLIC_URL", "http://localhost:4001"),
 
-  // The web app has real Twitch sign-in now (`apps/web/src/lib/auth.ts`) and passes the
-  // signed-in streamer per request. This is the runtime's own identity for the things that
-  // still predate a session: the contract-goof seed, `connectLive`, and `generate-goof`. The
-  // web sign-in claims this row (see `resolveStreamerForTwitch`) so it also becomes a real
-  // logged-in account rather than a detached dogfood stub.
+  // The runtime's own streamer id, used at boot for the contract-goof seed and as the default
+  // `streamerId` for `GenerationJobs` when called from a CLI script (generate-web, revise-web).
+  // The HTTP server passes the signed-in streamer per request, so this is a fallback for the
+  // operator-facing scripts rather than the live multi-streamer path; see `apps/web`'s
+  // `resolveStreamerForTwitch` for how the seeded row is claimed by the first matching sign-in.
   streamerId: required("STREAMER_ID", "dev-streamer"),
   streamerTwitchLogin: required("TWITCH_LOGIN", "dev_streamer"),
 

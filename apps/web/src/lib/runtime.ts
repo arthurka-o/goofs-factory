@@ -112,6 +112,33 @@ export async function fetchGenerationJob(jobId: string): Promise<GenerationJob> 
   return job;
 }
 
+/**
+ * Stops a running generation. The runtime unwinds the run loop at the next phase boundary,
+ * so any vendor call already in flight still finishes on the vendor side and bills for its
+ * tokens — but the next round never starts.
+ *
+ * Returns the runtime's status as `{ ok, status }`: 200 means the signal was sent, 404 means
+ * the job is unknown or owned by another streamer (both surface the same), 409 means it had
+ * already finished. The screen polls through all three: 200/409 both mean "stop the polling",
+ * 404 means the runtime forgot the job and the screen should restart from the description.
+ */
+export async function cancelGeneration(
+  streamerId: string,
+  jobId: string
+): Promise<{ ok: boolean; status: number }> {
+  try {
+    await call<{ ok: true }>(
+      `/goofs/jobs/${encodeURIComponent(jobId)}?streamerId=${encodeURIComponent(streamerId)}`,
+      { method: "DELETE" }
+    );
+    return { ok: true, status: 200 };
+  } catch (err) {
+    const status = err instanceof RuntimeApiError ? err.status : 500;
+    // 404 and 409 are both "stop polling" outcomes from the screen's point of view.
+    return { ok: status === 200, status };
+  }
+}
+
 // --- Library, versions, forking, step 13 --------------------------------------------------
 
 export async function fetchLibrary(streamerId: string): Promise<LibraryGoofSummary[]> {
