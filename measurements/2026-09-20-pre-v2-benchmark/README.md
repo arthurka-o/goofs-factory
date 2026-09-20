@@ -36,6 +36,12 @@ LLM_PROVIDER=minimax ./measurements/2026-09-20-pre-v2-benchmark/run.sh --tier B 
 
 # All 25, writing to a named directory so v2 can run to a sibling dir.
 LLM_PROVIDER=minimax ./measurements/2026-09-20-pre-v2-benchmark/run.sh --tier B --tag v1-2026-09-20
+
+# Same battery, but stop after the first model round — what converges wins,
+# what does not gets marked failed. This is the v1-vs-v2 comparison mode: the
+# v2 doc claims the 3.6x win on the *first* round's input cost, and the repair
+# loop's tokens would swamp that signal.
+LLM_PROVIDER=minimax ./measurements/2026-09-20-pre-v2-benchmark/run.sh --tier A --attempts 1 --tag v1-first-shot
 ```
 
 The runner refuses to start if `LLM_PROVIDER` is unset — running against the fixture

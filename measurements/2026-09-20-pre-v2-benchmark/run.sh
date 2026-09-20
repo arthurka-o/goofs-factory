@@ -22,6 +22,7 @@ TIER="A"
 CASE_SLUG=""
 TAG="$(date +%Y-%m-%d)"
 OUT_DIR=""
+ATTEMPTS=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -29,6 +30,7 @@ while [[ $# -gt 0 ]]; do
     --case) CASE_SLUG="$2"; shift 2 ;;
     --tag) TAG="$2"; shift 2 ;;
     --out) OUT_DIR="$2"; shift 2 ;;
+    --attempts) ATTEMPTS="$2"; shift 2 ;;
     *) echo "Unknown arg: $1"; exit 2 ;;
   esac
 done
@@ -72,7 +74,12 @@ for row in $(echo "$descriptions_json" | node -e 'let s=""; process.stdin.on("da
   mkdir -p "$case_dir"
 
   echo "=== ${slug} ==="
+  attempts_args=()
+  if [[ -n "$ATTEMPTS" ]]; then
+    attempts_args=(--attempts "$ATTEMPTS")
+  fi
   if printf '%s' "$desc" | pnpm --filter @goofs/runtime generate-web - --out "$case_dir" \
+    "${attempts_args[@]}" \
     > "$case_dir/run.log" 2>&1; then
     echo "  ok"
   else
