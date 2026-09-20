@@ -259,10 +259,17 @@ function createVendorProvider(vendor: VendorName, override?: string): LlmProvide
      * flags it as unsupported on every call — pure noise, no information. The two paths do
      * the same work end to end (call → parse text → validate schema → return); `generateText`
      * skips the SDK's `responseFormat` machinery and saves the warning.
+     *
+     * **v2 (`opts.tools` non-empty)**: the call routes through `aiGenerateText({ tools,
+     * stopWhen, output })` and the agent loop runs. Today this branch is wired but the SDK
+     * translation is in `agent.ts`; the v1 dispatch (no tools → one-shot) is unchanged.
      */
     async generateObject<T>(
       opts: GenerateObjectOptions<T>
     ): Promise<LlmObjectCompletion<T>> {
+      if (opts.tools && opts.tools.length > 0) {
+        return generateObjectViaAgent(vendor, modelId, opts, model, spec);
+      }
       if (spec.schemaLeadsTheRequest) {
         return generateObjectAsText(vendor, modelId, opts, model, spec);
       }
@@ -390,6 +397,45 @@ async function generateObjectViaSchema<T>(
       }
     );
   }
+}
+
+/**
+ * v2-only. Drives the agent loop via `aiGenerateText({ tools, stopWhen, output })` and
+ * returns the structured answer.
+ *
+ * **Status: scaffold.** The branch above is wired (a `tools` array of any non-zero length
+ * routes here) but the body is a placeholder — `agent.ts` is the real implementation. The
+ * shape this returns is the same `LlmObjectCompletion<T>` the v1 paths return, so callers
+ * see one contract regardless of which branch ran.
+ *
+ * **Vendor split** (the Open Question in `docs/The Generation Prompt.md`):
+ * `Output.object({ schema })` for Anthropic and OpenAI; `Output.json()` (text + footer +
+ * manual parse) for DeepSeek and MiniMax. The latter is exactly the path `vendor.ts:165-178`
+ * documents as broken on MiniMax for tool-use-based structured output, and the v2 wiring has
+ * to keep the same vendor split the v1 path uses — `spec.schemaLeadsTheRequest` is the lever.
+ */
+async function generateObjectViaAgent<T>(
+  vendor: string,
+  modelId: string,
+  opts: GenerateObjectOptions<T>,
+  model: LanguageModel,
+  spec: VendorSpec
+): Promise<LlmObjectCompletion<T>> {
+  // TODO(Phase C): import { Output, tool, stepCountIs } from "ai"; translate the
+  //   `opts.tools[]` records to the SDK's `tool()` shape; build the call:
+  //     aiGenerateText({
+  //       model,
+  //       system: opts.system,
+  //       prompt: opts.prompt,
+  //       tools: opts.tools!.map((t) => tool({ description: t.description, inputSchema: t.inputSchema, execute: t.execute })),
+  //       stopWhen: stepCountIs(8),
+  //       output: spec.schemaLeadsTheRequest ? Output.json() : Output.object({ schema: opts.schema }),
+  //       ...reasoningFor(spec, opts.reasoning),
+  //       maxOutputTokens: opts.maxOutputTokens,
+  //     });
+  //   Forward lifecycle hooks (onStepStart, onToolExecutionStart, onToolExecutionEnd) into
+  //   the caller's `onToolEvent`; parse + validate the final answer; return.
+  throw new Error("generateObjectViaAgent() not yet implemented; Phase C scaffold.");
 }
 
 /**

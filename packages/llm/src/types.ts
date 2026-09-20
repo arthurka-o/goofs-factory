@@ -69,6 +69,29 @@ export interface GenerateObjectOptions<T> {
   maxOutputTokens?: number;
   /** See `ReasoningEffort`. Unset leaves the vendor's default, which may be to think. */
   reasoning?: ReasoningEffort;
+  /**
+   * v2-only. Tools the model can call during the loop. Empty (the v1 default) skips the
+   * loop entirely and behaves like a one-shot `generateObject` — the existing contract.
+   *
+   * The shape is deliberately ours rather than the `ai` SDK's `tool()` record: a caller
+   * above `@goofs/llm` does not import a vendor SDK, and the translation lives in
+   * `vendor.ts` where the rest of the SDK-shape boundary already is.
+   */
+  tools?: ReadonlyArray<{
+    name: string;
+    description: string;
+    inputSchema: z.ZodTypeAny;
+    execute: (args: unknown) => Promise<string> | string;
+  }>;
+  /**
+   * v2-only. Whether the model's answer is structured at decode time
+   * (`Output.object({ schema })` — Anthropic, OpenAI) or returned as text + manual parse
+   * (`Output.json()` — DeepSeek, MiniMax on its Anthropic-compat surface, per
+   * `vendor.ts:165-178`). Defaults to `"object"`; the vendor dispatcher in `vendor.ts`
+   * downgrades to `"json"` for `schemaLeadsTheRequest` vendors. A caller that wants to
+   * force one shape on a specific call can pass this explicitly.
+   */
+  outputMode?: "object" | "json";
 }
 
 /**
