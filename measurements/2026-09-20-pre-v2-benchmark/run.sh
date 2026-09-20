@@ -51,7 +51,7 @@ echo
 # .ts file (so future cases can be typed) but driving it with a tiny node one-liner
 # keeps the runner shell-native and matches how the existing scripts are invoked.
 descriptions_json="$(node --input-type=module -e "
-  import('./${FIXTURE}').then(({ TIER_A, TIER_B, ALL }) => {
+  import('${FIXTURE}').then(({ TIER_A, TIER_B, ALL }) => {
     const tier = process.argv[1];
     const slug = process.argv[2];
     const cases = slug ? ALL.filter((c) => c.slug === slug) : (tier === 'A' ? TIER_A : TIER_B);
@@ -72,14 +72,11 @@ for row in $(echo "$descriptions_json" | node -e 'let s=""; process.stdin.on("da
   mkdir -p "$case_dir"
 
   echo "=== ${slug} ==="
-  printf '%s' "$desc" | pnpm --filter @goofs/runtime generate-web - --out "$case_dir" \
-    > "$case_dir/run.log" 2>&1 || true
-  status=$?
-
-  if [[ $status -eq 0 ]]; then
+  if printf '%s' "$desc" | pnpm --filter @goofs/runtime generate-web - --out "$case_dir" \
+    > "$case_dir/run.log" 2>&1; then
     echo "  ok"
   else
-    echo "  exit $status — see $case_dir/run.log"
+    echo "  exit $? — see $case_dir/run.log"
     fail=$((fail + 1))
   fi
 done
