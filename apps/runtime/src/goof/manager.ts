@@ -13,6 +13,7 @@ import type { ChatMode, InstanceSnapshot, PanelMode, RuntimeEvent } from "@goofs
 import { ChatSourceRouter } from "../chatSource/router";
 import { FilteredChatSource, resolveChatFilter } from "../chatSource/filter";
 import type { SimulatedChatSource } from "../chatSource/simulated";
+import type { TwitchSources } from "../twitch/registry";
 import { asDescriptors, pruneControlValues } from "./controlValues";
 import { compileBundle, type CompiledBundle } from "./loader";
 import { GoofInstanceRuntime } from "./instance";
@@ -22,28 +23,28 @@ import { usageTotals } from "./usage";
 export interface GoofManagerDeps {
   db: Db;
   /**
-   * The two concrete chat sources, both live for the whole process. Each instance's router is
-   * wired to one of them by its persisted `chatMode`; `setInstanceChatMode` re-wires it without
-   * restarting the goof.
+   * The simulated chat source — always live, never streamer-scoped. Each instance's router is
+   * wired to it when its persisted `chatMode` is `dry`.
    *
-   * The manager *does* drive the simulated source now — a take replays a `logic.test.ts` case
-   * against a live instance, which the manager owns, and reaches the simulated source through
-   * `inject`; filler is a plain on/off. It still never drives `twitch` beyond `connectTwitch`.
+   * The manager *does* drive the simulated source directly — a take replays a `logic.test.ts`
+   * case against a live instance, which the manager owns, and reaches the source through
+   * `inject`; filler is a plain on/off. It never drives the real Twitch source beyond going
+   * `live`, which the registry owns.
    */
   simulated: SimulatedChatSource;
-  twitch: ChatSource;
-  /** Connect the shared platform source. Called when an instance switches to `live` chat. */
-  connectTwitch: () => Promise<void>;
+  /**
+   * Per-streamer Twitch wiring. The manager asks the registry for the chat/platform source
+   * belonging to an instance's `streamerId`; the registry lazily constructs an auth session +
+   * sources on first use and reuses them on later requests, so two instances of one streamer
+   * share sockets and two streamers do not.
+   */
+  twitchSources: TwitchSources;
 
   /**
-   * The Twitch *platform* sources (viewer count + events), the parallel of `simulated`/`twitch`
-   * one namespace over. Each instance's `TwitchSourceRouter` is wired to one of them by the
-   * same persisted `chatMode`; a take drives `simulatedTwitch` directly.
+   * The Twitch *platform* simulated source — the dry-mode twin of the platform source, used
+   * while a take drives a runtime. Always live, never streamer-scoped.
    */
   simulatedTwitch: SimulatedTwitchSource;
-  twitchPlatform: TwitchSource;
-  /** Connect the shared Twitch platform source. Called when an instance switches to `live`. */
-  connectTwitchPlatform: () => Promise<void>;
   broadcast: (event: RuntimeEvent) => void;
   cacheRoot: string;
   /** Resolved once at boot from config. Nothing above this line names a vendor. */
@@ -141,12 +142,17 @@ export class GoofManager {
     // holds the filtered wrapper around it for its whole run; `setInstanceChatMode` swaps what
     // the router points at without the goof noticing.
     const chatMode = (instance.chatMode as ChatMode) ?? "live";
-    const router = new ChatSourceRouter(this.sourceFor(chatMode), chatMode);
+    const router = new ChatSourceRouter(
+      this.sourceFor(instance.streamerId, chatMode),
+      chatMode
+    );
     this.routers.set(instanceId, router);
 
     // The Twitch platform router, on the same axis. A goof that did not pick Twitch simply
     // never touches `goof.twitch`, so wiring one for every instance costs nothing.
-    const twitchRouter = new TwitchSourceRouter(this.twitchSourceFor(chatMode));
+    const twitchRouter = new TwitchSourceRouter(
+      this.twitchSourceFor(instance.streamerId, chatMode)
+    );
     this.twitchRouters.set(instanceId, twitchRouter);
 
     const runtime = new GoofInstanceRuntime({
@@ -173,32 +179,53 @@ export class GoofManager {
     return runtime;
   }
 
-  private sourceFor(chatMode: ChatMode): ChatSource {
-    return chatMode === "live" ? this.deps.twitch : this.deps.simulated;
+  private sourceFor(streamerId: string, chatMode: ChatMode): ChatSource {
+    return chatMode === "live"
+      ? this.deps.twitchSources.chatFor(streamerId)
+      : this.deps.simulated;
   }
 
-  private twitchSourceFor(chatMode: ChatMode): TwitchSource {
-    return chatMode === "live" ? this.deps.twitchPlatform : this.deps.simulatedTwitch;
+  private twitchSourceFor(streamerId: string, chatMode: ChatMode): TwitchSource {
+    return chatMode === "live"
+      ? this.deps.twitchSources.platformFor(streamerId)
+      : this.deps.simulatedTwitch;
   }
 
   /**
    * Re-wire one instance's router to the source `chatMode` names, mid-run and without a
-   * restart, then persist it. Switching to `live` connects the shared platform source — and
-   * lets its failure propagate, so a streamer going live either gets chat or hears why.
+   * restart, then persist it. Switching to `live` connects the **per-streamer** sources —
+   * the registry memoizes them, so this is a no-op when the streamer is already connected —
+   * and lets a chat-source failure propagate, so a streamer going live either gets chat or
+   * hears why.
    */
   private async applyChatMode(instanceId: string, chatMode: ChatMode): Promise<void> {
-    this.routers.get(instanceId)?.setActive(this.sourceFor(chatMode), chatMode);
-    this.twitchRouters.get(instanceId)?.setActive(this.twitchSourceFor(chatMode));
+    const instance = this.streamerIdFor(instanceId);
+    if (!instance) throw new Error(`No goof instance ${instanceId}`);
+
+    this.routers.get(instanceId)?.setActive(this.sourceFor(instance.streamerId, chatMode), chatMode);
+    this.twitchRouters
+      .get(instanceId)
+      ?.setActive(this.twitchSourceFor(instance.streamerId, chatMode));
     if (chatMode === "live") {
-      await this.deps.connectTwitch();
+      await this.deps.twitchSources.connectChat(instance.streamerId);
       // Best-effort: a goof reading chat must not be blocked by the stream-events connection.
       // A `twitch:*` goof with this down just reads no events / a null count until it returns.
       try {
-        await this.deps.connectTwitchPlatform();
+        await this.deps.twitchSources.connectPlatform(instance.streamerId);
       } catch (err) {
         console.error(`[runtime] could not connect Twitch platform source:`, err);
       }
     }
+  }
+
+  /** The `streamerId` for `instanceId`, from the row. Cheaper than a full `load()` here. */
+  private streamerIdFor(instanceId: string): { streamerId: string } | undefined {
+    return this.deps.db
+      .select({ streamerId: goofInstances.streamerId })
+      .from(goofInstances)
+      .where(eq(goofInstances.id, instanceId))
+      .limit(1)
+      .get();
   }
 
   /** The chat-source sub-switch, valid while an instance's panel is in `test`. */
@@ -228,24 +255,25 @@ export class GoofManager {
   /** Called at boot. Resumes exactly what was live when the process went away. */
   async bootRunning(): Promise<void> {
     const rows = this.deps.db
-      .select({ id: goofInstances.id, chatMode: goofInstances.chatMode })
+      .select({ id: goofInstances.id, streamerId: goofInstances.streamerId, chatMode: goofInstances.chatMode })
       .from(goofInstances)
       .where(eq(goofInstances.running, true))
       .all();
 
-    // A resumed instance in `live` chat needs the shared platform connection back. Attempt it
-    // once, up front; a failure here (no stream up, no credentials) must not stop goofs from
-    // resuming — a live-mode goof with the connection down just reads no chat until it returns.
-    if (rows.some((row) => row.chatMode === "live")) {
+    // One socket per streamer, not per process. A failure on one (no stream up, no credentials)
+    // must not stop others from resuming — a live-mode goof with the connection down just reads
+    // no chat until it returns.
+    const liveStreamers = new Set(rows.filter((row) => row.chatMode === "live").map((row) => row.streamerId));
+    for (const streamerId of liveStreamers) {
       try {
-        await this.deps.connectTwitch();
+        await this.deps.twitchSources.connectChat(streamerId);
       } catch (err) {
-        console.error(`[runtime] could not reconnect live chat on boot:`, err);
+        console.error(`[runtime] could not reconnect live chat on boot for ${streamerId}:`, err);
       }
       try {
-        await this.deps.connectTwitchPlatform();
+        await this.deps.twitchSources.connectPlatform(streamerId);
       } catch (err) {
-        console.error(`[runtime] could not reconnect Twitch platform source on boot:`, err);
+        console.error(`[runtime] could not reconnect Twitch platform source on boot for ${streamerId}:`, err);
       }
     }
 
