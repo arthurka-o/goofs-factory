@@ -20,6 +20,8 @@ import {
   type WorkedExample,
 } from "./prompt";
 import type { ValidationProblem } from "./validate";
+import { runAgent, type ToolCallRow, type ToolResultRow } from "./agent";
+import type { CodegenTool } from "./tools";
 
 /**
  * One model call, in or out.
@@ -208,6 +210,18 @@ export interface GenerateOptions {
    * it explicitly to `"bundle"` for repair rounds and to `"tests"` for the tests call.
    */
   callShape?: CallShape;
+  /**
+   * v2 only: tools the model can call during the round. Empty (or undefined) routes through
+   * the v1 one-shot `provider.generateObject` path; populated routes through the agent loop
+   * in `agent.ts`. Today this is wired as `codegenTools` from the pipeline; left undefined
+   * here so the v1 path is the default and a caller that wants v2 has to opt in.
+   */
+  tools?: CodegenTool[];
+  /**
+   * v2 only: lifecycle events for the agent loop. Forwarded to the caller so the run can
+   * write `generation_events` rows for the dashboard's "model activity" timeline.
+   */
+  onToolEvent?: (row: ToolCallRow | ToolResultRow) => void;
 }
 
 /**
@@ -248,18 +262,34 @@ async function generateBundleOnce(
   options: GenerateOptions,
   correction: string
 ): Promise<GeneratedBundle> {
-  const result = await options.provider.generateObject({
-    system: buildSystemPrompt(
-      options.example,
-      options.platforms,
-      options.callShape ?? "bundleFirst"
-    ),
-    prompt:
-      buildGenerationPrompt(options.description, options.scenarios, options.tests) + correction,
-    schema: bundleSchema,
-    maxOutputTokens: MAX_BUNDLE_OUTPUT_TOKENS,
-    reasoning: options.reasoning ?? BUNDLE_REASONING,
-  });
+  const system = buildSystemPrompt(
+    options.example,
+    options.platforms,
+    options.callShape ?? "bundleFirst"
+  );
+  const prompt =
+    buildGenerationPrompt(options.description, options.scenarios, options.tests) + correction;
+  // v2 takes the agent loop when `tools` is non-empty; otherwise the v1 one-shot path.
+  const useV2 = (options.tools?.length ?? 0) > 0;
+
+  const result = useV2
+    ? await runAgent({
+        provider: options.provider,
+        system,
+        prompt,
+        schema: bundleSchema,
+        maxOutputTokens: MAX_BUNDLE_OUTPUT_TOKENS,
+        reasoning: options.reasoning ?? BUNDLE_REASONING,
+        tools: options.tools ?? [],
+        ...(options.onToolEvent === undefined ? {} : { onToolEvent: options.onToolEvent }),
+      })
+    : await options.provider.generateObject({
+        system,
+        prompt,
+        schema: bundleSchema,
+        maxOutputTokens: MAX_BUNDLE_OUTPUT_TOKENS,
+        reasoning: options.reasoning ?? BUNDLE_REASONING,
+      });
 
   return {
     name: result.object.name,
@@ -301,24 +331,40 @@ async function repairBundleOnce(
   options: RepairOptions,
   correction: string
 ): Promise<GeneratedBundle> {
-  const result = await options.provider.generateObject({
-    system: buildSystemPrompt(
-      options.example,
-      options.platforms,
-      options.callShape ?? "bundle"
-    ),
-    prompt:
-      buildRepairPrompt(
-        options.description,
-        options.files,
-        options.problems,
-        options.scenarios,
-        options.tests
-      ) + correction,
-    schema: bundleSchema,
-    maxOutputTokens: MAX_BUNDLE_OUTPUT_TOKENS,
-    reasoning: options.reasoning ?? BUNDLE_REASONING,
-  });
+  const system = buildSystemPrompt(
+    options.example,
+    options.platforms,
+    options.callShape ?? "bundle"
+  );
+  const prompt =
+    buildRepairPrompt(
+      options.description,
+      options.files,
+      options.problems,
+      options.scenarios,
+      options.tests
+    ) + correction;
+  // v2 takes the agent loop when `tools` is non-empty; otherwise the v1 one-shot path.
+  const useV2 = (options.tools?.length ?? 0) > 0;
+
+  const result = useV2
+    ? await runAgent({
+        provider: options.provider,
+        system,
+        prompt,
+        schema: bundleSchema,
+        maxOutputTokens: MAX_BUNDLE_OUTPUT_TOKENS,
+        reasoning: options.reasoning ?? BUNDLE_REASONING,
+        tools: options.tools ?? [],
+        ...(options.onToolEvent === undefined ? {} : { onToolEvent: options.onToolEvent }),
+      })
+    : await options.provider.generateObject({
+        system,
+        prompt,
+        schema: bundleSchema,
+        maxOutputTokens: MAX_BUNDLE_OUTPUT_TOKENS,
+        reasoning: options.reasoning ?? BUNDLE_REASONING,
+      });
 
   return {
     name: result.object.name,

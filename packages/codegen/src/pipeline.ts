@@ -7,6 +7,8 @@ import { reviseBundle } from "./revise";
 import type { WorkedExample } from "./prompt";
 import { reviseTests, writeTests, type WrittenTests } from "./tests";
 import { validateBundle, type ValidationProblem } from "./validate";
+import type { CodegenTool } from "./tools";
+import type { ToolCallRow, ToolResultRow } from "./agent";
 
 /**
  * Describe a goof, get a bundle that validates — or an honest account of why not.
@@ -192,6 +194,20 @@ export interface PipelineOptions {
    * default: without this, "validated" means well-formed, never right.
    */
   runTests?: (files: GoofBundleFiles) => Promise<ValidationProblem[]>;
+  /**
+   * v2 only: tools the model can call. Empty/undefined routes every round through the v1
+   * one-shot `provider.generateObject` path; populated routes every round (the tests call
+   * and the bundle calls) through the agent loop in `agent.ts`. Default `codegenTools` is
+   * what every v2 caller will pass; left undefined here so v1 callers see no behaviour
+   * change.
+   */
+  tools?: CodegenTool[];
+  /**
+   * v2 only: lifecycle events for the agent loop, forwarded from the agent to the caller
+   * so the run can write `generation_events` rows for the dashboard's "model activity"
+   * timeline. Wired through every round's call site unchanged.
+   */
+  onToolEvent?: (row: ToolCallRow | ToolResultRow) => void;
 }
 
 /**
@@ -238,6 +254,8 @@ export async function generateGoof(options: PipelineOptions): Promise<Generation
     scenarios: options.scenarios,
     ...(options.testsReasoning === undefined ? {} : { reasoning: options.testsReasoning }),
     onRetry: options.onRetry,
+    ...(options.tools === undefined ? {} : { tools: options.tools }),
+    ...(options.onToolEvent === undefined ? {} : { onToolEvent: options.onToolEvent }),
   });
   options.onTests?.(tests);
 
@@ -264,6 +282,8 @@ export async function generateGoof(options: PipelineOptions): Promise<Generation
             onRetry,
             tests: tests.tests,
             callShape: "bundleFirst",
+            ...(options.tools === undefined ? {} : { tools: options.tools }),
+            ...(options.onToolEvent === undefined ? {} : { onToolEvent: options.onToolEvent }),
           })
         : repairBundle({
             provider: options.provider,
@@ -277,6 +297,8 @@ export async function generateGoof(options: PipelineOptions): Promise<Generation
             files: latest.files,
             problems,
             callShape: "bundle",
+            ...(options.tools === undefined ? {} : { tools: options.tools }),
+            ...(options.onToolEvent === undefined ? {} : { onToolEvent: options.onToolEvent }),
           }),
   });
 }
@@ -316,6 +338,10 @@ export interface RevisePipelineOptions {
   onTests?: (written: WrittenTests) => void;
   onPhase?: (phase: GenerationPhase, round: number) => void;
   runTests?: (files: GoofBundleFiles) => Promise<ValidationProblem[]>;
+  /** v2 only: tools the model can call. */
+  tools?: CodegenTool[];
+  /** v2 only: lifecycle events for the dashboard. */
+  onToolEvent?: (row: ToolCallRow | ToolResultRow) => void;
 }
 
 export async function reviseGoof(options: RevisePipelineOptions): Promise<GenerationResult> {
@@ -333,6 +359,8 @@ export async function reviseGoof(options: RevisePipelineOptions): Promise<Genera
     previousTests,
     ...(options.testsReasoning === undefined ? {} : { reasoning: options.testsReasoning }),
     onRetry: options.onRetry,
+    ...(options.tools === undefined ? {} : { tools: options.tools }),
+    ...(options.onToolEvent === undefined ? {} : { onToolEvent: options.onToolEvent }),
   });
   options.onTests?.(tests);
 
@@ -361,6 +389,8 @@ export async function reviseGoof(options: RevisePipelineOptions): Promise<Genera
             tests: tests.tests,
             ...(options.reasoning === undefined ? {} : { reasoning: options.reasoning }),
             onRetry,
+            ...(options.tools === undefined ? {} : { tools: options.tools }),
+            ...(options.onToolEvent === undefined ? {} : { onToolEvent: options.onToolEvent }),
           })
         : repairBundle({
             provider: options.provider,
@@ -373,6 +403,8 @@ export async function reviseGoof(options: RevisePipelineOptions): Promise<Genera
             tests: tests.tests,
             files: latest.files,
             problems,
+            ...(options.tools === undefined ? {} : { tools: options.tools }),
+            ...(options.onToolEvent === undefined ? {} : { onToolEvent: options.onToolEvent }),
           }),
   });
 }

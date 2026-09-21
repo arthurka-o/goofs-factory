@@ -10,6 +10,8 @@ import {
   type WorkedExample,
 } from "./prompt";
 import { withOneRetryMetered, type RetryOptions } from "./retry";
+import { runAgent, type ToolCallRow, type ToolResultRow } from "./agent";
+import type { CodegenTool } from "./tools";
 
 /**
  * The acceptance criteria, written before the code that has to satisfy them.
@@ -123,6 +125,13 @@ export interface WriteTestsOptions {
   reasoning?: ReasoningEffort;
   /** See `RetryOptions.onRetry`. The retry's cost is already folded into the returned usage. */
   onRetry?: RetryOptions["onRetry"];
+  /**
+   * v2 only: tools the model can call during the tests call. Empty/undefined keeps the v1
+   * one-shot path; populated routes through the agent loop in `agent.ts`.
+   */
+  tools?: CodegenTool[];
+  /** v2 only: lifecycle events forwarded to `generation_events` for the dashboard timeline. */
+  onToolEvent?: (row: ToolCallRow | ToolResultRow) => void;
 }
 
 export interface WrittenTests {
@@ -202,23 +211,41 @@ async function askWith(
      * share the testing surface.
      */
     callShape?: "tests" | "reviseTests";
+    /** v2 only: tools the model can call. */
+    tools?: CodegenTool[];
+    /** v2 only: lifecycle events for the dashboard. */
+    onToolEvent?: (row: ToolCallRow | ToolResultRow) => void;
   },
   userPrompt: string,
   correction: string
 ): Promise<{ tests: string; usage: LlmUsage }> {
   return withOneRetryMetered(
     async (retryCorrection) => {
-      const result = await options.provider.generateObject({
-        system: buildSystemPrompt(
-          options.example,
-          options.platforms,
-          options.callShape ?? "tests"
-        ),
-        prompt: userPrompt + correction + retryCorrection,
-        schema: testsSchema,
-        maxOutputTokens: MAX_TESTS_OUTPUT_TOKENS,
-        reasoning: options.reasoning ?? defaultTestsReasoning(options.provider),
-      });
+      const system = buildSystemPrompt(
+        options.example,
+        options.platforms,
+        options.callShape ?? "tests"
+      );
+      const prompt = userPrompt + correction + retryCorrection;
+      const useV2 = (options.tools?.length ?? 0) > 0;
+      const result = useV2
+        ? await runAgent({
+            provider: options.provider,
+            system,
+            prompt,
+            schema: testsSchema,
+            maxOutputTokens: MAX_TESTS_OUTPUT_TOKENS,
+            reasoning: options.reasoning ?? defaultTestsReasoning(options.provider),
+            tools: options.tools ?? [],
+            ...(options.onToolEvent === undefined ? {} : { onToolEvent: options.onToolEvent }),
+          })
+        : await options.provider.generateObject({
+            system,
+            prompt,
+            schema: testsSchema,
+            maxOutputTokens: MAX_TESTS_OUTPUT_TOKENS,
+            reasoning: options.reasoning ?? defaultTestsReasoning(options.provider),
+          });
       return { tests: stripFence(result.object.tests), usage: result.usage };
     },
     { onRetry: options.onRetry }
@@ -226,12 +253,16 @@ async function askWith(
 }
 
 /**
- * Per-vendor default effort for the tests call. `minimax` on its Anthropic-compat surface
- * routes `low`/`high` to the same adaptive-thinking path and the model burns the output
- * budget on reasoning — `none` is the only setting that produces parseable JSON.
+ * Per-vendor default effort for the tests call.
+ *
+ * Vendors whose thinking mode breaks parseable JSON set `jsonSafeReasoning: "none"` on
+ * their `VendorSpec`; that surfaces on `provider.agentView.reasoningDefault`. Reading
+ * through that field rather than `provider.name === "minimax"` keeps the rule at vendor
+ * registration time — when a second such vendor arrives, it adds one line to
+ * `vendor.ts:VENDORS`, not a new branch here.
  */
 function defaultTestsReasoning(provider: LlmProvider): ReasoningEffort {
-  return provider.name === "minimax" ? "none" : TESTS_REASONING;
+  return provider.agentView?.reasoningDefault ?? TESTS_REASONING;
 }
 
 export interface ReviseTestsOptions {
@@ -248,6 +279,10 @@ export interface ReviseTestsOptions {
   previousTests: string;
   reasoning?: ReasoningEffort;
   onRetry?: RetryOptions["onRetry"];
+  /** v2 only: tools the model can call. */
+  tools?: CodegenTool[];
+  /** v2 only: lifecycle events for the dashboard. */
+  onToolEvent?: (row: ToolCallRow | ToolResultRow) => void;
 }
 
 /**

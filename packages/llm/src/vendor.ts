@@ -11,6 +11,7 @@ import { createDeepSeek } from "@ai-sdk/deepseek";
 import { createOpenAI } from "@ai-sdk/openai";
 import {
   LlmNotConfiguredError,
+  type AgentVendorView,
   type GenerateObjectOptions,
   type GenerateTextOptions,
   type LlmCompletion,
@@ -39,14 +40,12 @@ import {
 type VendorName = "anthropic" | "openai" | "deepseek" | "minimax";
 
 /**
- * The shape `ai` forwards to a vendor untouched: one bag of settings per provider id.
- *
- * Declared structurally here rather than imported from `@ai-sdk/provider-utils`, which is in
- * the tree only transitively — taking a direct dependency on a sub-package for one type alias
- * buys a version to keep in step and nothing else.
+ * `providerOptions` passed to the SDK: vendor namespaced object of vendor-specific options.
+ * Imported from `./types` rather than redeclared — this file and the v2 agent in
+ * `@goofs/codegen` both consume the same shape, and one copy is the way to keep them
+ * in sync.
  */
-type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
-type ProviderOptions = Record<string, Record<string, JsonValue>>;
+import type { ProviderOptions } from "./types";
 
 interface VendorSpec {
   /** Where this vendor's key is read from. Also what the fallback warning names. */
@@ -80,6 +79,17 @@ interface VendorSpec {
    * schema, where the schema is not in the messages at all and there is nothing to move.
    */
   schemaLeadsTheRequest?: boolean;
+  /**
+   * Override the caller's reasoning effort on JSON-text-path calls (those with
+   * `schemaLeadsTheRequest`), when the caller's value would burn the output budget on
+   * thinking and break parseable JSON. Set to `"none"` on MiniMax (and any future
+   * vendor with the same problem); left unset for vendors whose thinking is JSON-safe.
+   *
+   * Lives on `VendorSpec` so the rule is at vendor-registration time, not duplicated as
+   * `provider.name === "minimax"` branches in every consumer (`agent.ts`,
+   * `tests.ts:defaultTestsReasoning`, and any future caller of the JSON-text path).
+   */
+  jsonSafeReasoning?: ReasoningEffort;
 }
 
 const VENDORS: Record<VendorName, VendorSpec> = {
@@ -176,6 +186,10 @@ const VENDORS: Record<VendorName, VendorSpec> = {
      * answer here. Same `LlmAnswerUnusableError` contract, same usage reporting, no warning.
      */
     schemaLeadsTheRequest: true,
+    // MiniMax on the JSON-text path burns the output budget on adaptive thinking and
+    // answers with text that isn't JSON — `"none"` is the only setting that produces
+    // parseable answers. Encoded here once, read by `agent.ts` and `tests.ts`.
+    jsonSafeReasoning: "none",
   },
 };
 
@@ -216,10 +230,22 @@ function createVendorProvider(vendor: VendorName, override?: string): LlmProvide
   const modelId = override || process.env.LLM_MODEL || spec.defaultModel;
   const model = spec.createModel(apiKey, modelId);
 
+  const agentView: AgentVendorView = {
+    vendorName: vendor,
+    modelId,
+    schemaLeadsTheRequest: spec.schemaLeadsTheRequest === true,
+    ...(spec.jsonSafeReasoning === undefined
+      ? {}
+      : { reasoningDefault: spec.jsonSafeReasoning }),
+    reasoningOptions: (effort) => reasoningFor(spec, effort).providerOptions,
+  };
+
   return {
     name: vendor,
     real: true,
     model: modelId,
+    agentModel: model,
+    agentView,
 
     async generateText(opts: GenerateTextOptions): Promise<LlmCompletion> {
       const result = await aiGenerateText({
@@ -229,7 +255,7 @@ function createVendorProvider(vendor: VendorName, override?: string): LlmProvide
         maxOutputTokens: opts.maxOutputTokens ?? 4096,
         ...reasoningFor(spec, opts.reasoning),
       });
-      return { text: result.text, usage: usageOf(vendor, modelId, result) };
+      return { text: result.text, usage: usageOf(vendor, modelId, result.usage, result.response.modelId) };
     },
 
     /**
@@ -268,7 +294,7 @@ function createVendorProvider(vendor: VendorName, override?: string): LlmProvide
       opts: GenerateObjectOptions<T>
     ): Promise<LlmObjectCompletion<T>> {
       if (opts.tools && opts.tools.length > 0) {
-        return generateObjectViaAgent(vendor, modelId, opts, model, spec);
+        return generateObjectViaAgent(vendor, modelId, opts);
       }
       if (spec.schemaLeadsTheRequest) {
         return generateObjectAsText(vendor, modelId, opts, model, spec);
@@ -323,7 +349,7 @@ async function generateObjectAsText<T>(
     maxOutputTokens: opts.maxOutputTokens,
   });
 
-  const usage = usageOf(vendor, modelId, result);
+  const usage = usageOf(vendor, modelId, result.usage, result.response.modelId);
 
   let parsedJson: unknown;
   try {
@@ -372,7 +398,7 @@ async function generateObjectViaSchema<T>(
       ...reasoningFor(spec, opts.reasoning),
       maxOutputTokens: opts.maxOutputTokens,
     });
-    return { object: result.object as T, usage: usageOf(vendor, modelId, result) };
+    return { object: result.object as T, usage: usageOf(vendor, modelId, result.usage, result.response.modelId) };
   } catch (err) {
     if (err instanceof LlmAnswerUnusableError) throw err;
     /**
@@ -393,7 +419,7 @@ async function generateObjectViaSchema<T>(
         usage:
           err.usage === undefined || err.response === undefined
             ? undefined
-            : usageOf(vendor, modelId, { usage: err.usage, response: err.response }),
+            : usageOf(vendor, modelId, err.usage, err.response.modelId),
       }
     );
   }
@@ -403,10 +429,11 @@ async function generateObjectViaSchema<T>(
  * v2-only. Drives the agent loop via `aiGenerateText({ tools, stopWhen, output })` and
  * returns the structured answer.
  *
- * **Status: scaffold.** The branch above is wired (a `tools` array of any non-zero length
- * routes here) but the body is a placeholder — `agent.ts` is the real implementation. The
- * shape this returns is the same `LlmObjectCompletion<T>` the v1 paths return, so callers
- * see one contract regardless of which branch ran.
+ * **Routing note.** The v2 codegen path goes through `@goofs/codegen`'s `runAgent` rather
+ * than through this method: `LlmProvider.generateObject` is a v1 one-shot signature and the
+ * agent path needs lifecycle hooks (`onToolEvent`) that do not belong on the v1 surface.
+ * The `if (opts.tools)` branch above is kept as a guard against accidental v1 callers
+ * passing tools (none do today) so the mistake is loud rather than silent.
  *
  * **Vendor split** (the Open Question in `docs/The Generation Prompt.md`):
  * `Output.object({ schema })` for Anthropic and OpenAI; `Output.json()` (text + footer +
@@ -417,25 +444,13 @@ async function generateObjectViaSchema<T>(
 async function generateObjectViaAgent<T>(
   vendor: string,
   modelId: string,
-  opts: GenerateObjectOptions<T>,
-  model: LanguageModel,
-  spec: VendorSpec
+  opts: GenerateObjectOptions<T>
 ): Promise<LlmObjectCompletion<T>> {
-  // TODO(Phase C): import { Output, tool, stepCountIs } from "ai"; translate the
-  //   `opts.tools[]` records to the SDK's `tool()` shape; build the call:
-  //     aiGenerateText({
-  //       model,
-  //       system: opts.system,
-  //       prompt: opts.prompt,
-  //       tools: opts.tools!.map((t) => tool({ description: t.description, inputSchema: t.inputSchema, execute: t.execute })),
-  //       stopWhen: stepCountIs(8),
-  //       output: spec.schemaLeadsTheRequest ? Output.json() : Output.object({ schema: opts.schema }),
-  //       ...reasoningFor(spec, opts.reasoning),
-  //       maxOutputTokens: opts.maxOutputTokens,
-  //     });
-  //   Forward lifecycle hooks (onStepStart, onToolExecutionStart, onToolExecutionEnd) into
-  //   the caller's `onToolEvent`; parse + validate the final answer; return.
-  throw new Error("generateObjectViaAgent() not yet implemented; Phase C scaffold.");
+  throw new Error(
+    `${vendor}/${modelId}: v2 (tool-using) calls must go through @goofs/codegen's runAgent,` +
+      ` not LlmProvider.generateObject. The agent reads provider.agentModel + provider.agentView` +
+      ` and drives the SDK directly.`
+  );
 }
 
 /**
@@ -456,28 +471,42 @@ export function schemaFooter<T>(schema: z.ZodType<T>): string {
   );
 }
 
-function usageOf(
+/**
+ * Translate the SDK's per-call usage shape into our {@link LlmUsage}.
+ *
+ * Exported (rather than kept private) so the v2 agent in `@goofs/codegen` can use it
+ * without duplicating the field-mapping. The two callsites disagree on whether they pass
+ * the model id from the response (v1 has it; v2 calls `aiGenerateText` directly and reads
+ * `result.response.modelId` the same way) — `modelIdFromResult` resolves it.
+ */
+export function usageOf(
   provider: string,
   requestedModel: string,
-  result: {
-    usage: {
-      inputTokens?: number;
-      outputTokens?: number;
-      inputTokenDetails?: { cacheReadTokens?: number };
-      outputTokenDetails?: { reasoningTokens?: number };
-    };
-    response: { modelId: string };
-  }
+  usage: {
+    inputTokens?: number;
+    outputTokens?: number;
+    inputTokenDetails?: { cacheReadTokens?: number };
+    outputTokenDetails?: { reasoningTokens?: number };
+  } | undefined,
+  modelIdFromResult?: string
 ): LlmUsage {
+  if (usage === undefined) {
+    return {
+      provider,
+      model: modelIdFromResult ?? requestedModel,
+      inputTokens: 0,
+      outputTokens: 0,
+    };
+  }
   // `cacheReadTokens` is part of `inputTokens`, not extra to it, so it is carried across
   // as-is and never added in. Left undefined when the vendor said nothing — see `LlmUsage`.
-  const cached = result.usage.inputTokenDetails?.cacheReadTokens;
-  const reasoning = result.usage.outputTokenDetails?.reasoningTokens;
+  const cached = usage.inputTokenDetails?.cacheReadTokens;
+  const reasoning = usage.outputTokenDetails?.reasoningTokens;
   return {
     provider,
-    model: result.response.modelId || requestedModel,
-    inputTokens: result.usage.inputTokens ?? 0,
-    outputTokens: result.usage.outputTokens ?? 0,
+    model: modelIdFromResult ?? requestedModel,
+    inputTokens: usage.inputTokens ?? 0,
+    outputTokens: usage.outputTokens ?? 0,
     ...(cached === undefined ? {} : { cachedInputTokens: cached }),
     ...(reasoning === undefined ? {} : { reasoningTokens: reasoning }),
   };

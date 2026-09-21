@@ -20,3 +20,5 @@ export * from "./generate";
 export * from "./revise";
 export * from "./changelog";
 export * from "./pipeline";
+export * from "./tools";
+export * from "./agent";
