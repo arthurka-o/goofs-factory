@@ -12,6 +12,8 @@ import type { GeneratedBundle } from "./generate";
 import { buildRevisePrompt, buildSystemPrompt, type WorkedExample } from "./prompt";
 import type { CallShape } from "./prompt";
 import { ANSWER_AGAIN, withOneRetry } from "./retry";
+import { runAgent, type ToolCallRow, type ToolResultRow } from "./agent";
+import type { CodegenTool } from "./tools";
 
 /**
  * Step 13 — the first round of a revision.
@@ -50,6 +52,10 @@ export interface ReviseOptions {
   files: GoofBundleFiles;
   /** The rewritten `logic.test.ts` from `reviseTests`, shown as fixed input and put back verbatim. */
   tests: string;
+  /** v2 only: tools the model can call. */
+  tools?: CodegenTool[];
+  /** v2 only: lifecycle events for the dashboard. */
+  onToolEvent?: (row: ToolCallRow | ToolResultRow) => void;
 }
 
 const ANSWER_AGAIN_BUNDLE = `${ANSWER_AGAIN} Keep every file as short as it can be and still be correct.`;
@@ -65,24 +71,39 @@ async function reviseBundleOnce(
   options: ReviseOptions,
   correction: string
 ): Promise<GeneratedBundle> {
-  const result = await options.provider.generateObject({
-    // A revise is round one of a fresh pipeline run, so the worked example is the same
-    // teacher it would be for a generation. The pipeline threads `"bundleFirst"`; defaulting
-    // to it here keeps a caller that does not pass one behaving the same way it always has.
-    system: buildSystemPrompt(options.example, options.platforms, "bundleFirst" as CallShape),
-    prompt:
-      buildRevisePrompt(
-        options.description,
-        options.feedback,
-        options.previousScenarios,
-        options.scenarios,
-        options.files,
-        options.tests
-      ) + correction,
-    schema: bundleSchema,
-    maxOutputTokens: MAX_BUNDLE_OUTPUT_TOKENS,
-    reasoning: options.reasoning ?? BUNDLE_REASONING,
-  });
+  // A revise is round one of a fresh pipeline run, so the worked example is the same
+  // teacher it would be for a generation. The pipeline threads `"bundleFirst"`; defaulting
+  // to it here keeps a caller that does not pass one behaving the same way it always has.
+  const system = buildSystemPrompt(options.example, options.platforms, "bundleFirst" as CallShape);
+  const prompt =
+    buildRevisePrompt(
+      options.description,
+      options.feedback,
+      options.previousScenarios,
+      options.scenarios,
+      options.files,
+      options.tests
+    ) + correction;
+  const useV2 = (options.tools?.length ?? 0) > 0;
+
+  const result = useV2
+    ? await runAgent({
+        provider: options.provider,
+        system,
+        prompt,
+        schema: bundleSchema,
+        maxOutputTokens: MAX_BUNDLE_OUTPUT_TOKENS,
+        reasoning: options.reasoning ?? BUNDLE_REASONING,
+        tools: options.tools ?? [],
+        ...(options.onToolEvent === undefined ? {} : { onToolEvent: options.onToolEvent }),
+      })
+    : await options.provider.generateObject({
+        system,
+        prompt,
+        schema: bundleSchema,
+        maxOutputTokens: MAX_BUNDLE_OUTPUT_TOKENS,
+        reasoning: options.reasoning ?? BUNDLE_REASONING,
+      });
 
   return {
     name: result.object.name,

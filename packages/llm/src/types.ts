@@ -1,4 +1,56 @@
 import type { z } from "zod";
+import type { LanguageModel } from "ai";
+
+/**
+ * Recursive shape matching what the AI SDK accepts as `providerOptions` (its
+ * `SharedV4ProviderOptions` → `JSONObject` → `JSONValue`). Mirrors the SDK's own type.
+ *
+ * Exported so `vendor.ts` and any future caller (the v2 agent in `@goofs/codegen`) speak
+ * the same vocabulary, and so a type change here is one edit rather than two that have to
+ * stay in sync by comment.
+ */
+export type JsonValue =
+  | string
+  | number
+  | boolean
+  | null
+  | JsonValue[]
+  | { [key: string]: JsonValue };
+
+/**
+ * `providerOptions` passed to `aiGenerateText` / `aiGenerateObject`. Top-level keys are
+ * vendor namespaces (`anthropic`, `deepseek`, etc.); values are vendor-specific option
+ * bags, each a recursive JSON object.
+ */
+export type ProviderOptions = Record<string, Record<string, JsonValue>>;
+
+/**
+ * The shape `@goofs/codegen`'s `agent.ts` needs from a provider, exposed here so the agent
+ * can drive the SDK directly without going through `LlmProvider.generateObject`.
+ *
+ * Lives in `@goofs/llm` because the vendor-specific bits (`schemaLeadsTheRequest`,
+ * `reasoningOptions`) are the same data the v1 dispatcher reads; exposing them here means
+ * the agent and the dispatcher never disagree on what a vendor wants.
+ */
+export interface AgentVendorView {
+  /** What the dispatcher calls this vendor. Matches `LlmProvider.name`. */
+  readonly vendorName: string;
+  /** What model the vendor is currently configured to answer with. */
+  readonly modelId: string;
+  /** Whether this vendor wants the schema at the tail of the prompt rather than at decode time. */
+  readonly schemaLeadsTheRequest: boolean;
+  /**
+   * Default reasoning effort for this vendor on JSON-text-path calls, when the caller
+   * did not specify one. Undefined means "use the caller's setting" (the v1 default of
+   * `"high"` on tests, `"high"` on bundles, etc.). Set to `"none"` on vendors whose
+   * thinking mode consumes the output budget and breaks parseable JSON — MiniMax today;
+   * the next such vendor just sets this field, instead of adding a `provider.name ===`
+   * branch in every caller.
+   */
+  readonly reasoningDefault?: ReasoningEffort;
+  /** Translate `ReasoningEffort` into this vendor's `providerOptions` entry. */
+  readonly reasoningOptions: (effort: ReasoningEffort) => ProviderOptions | undefined;
+}
 
 /**
  * The LLM provider contract.
@@ -28,6 +80,18 @@ export interface LlmProvider {
 
   generateText(opts: GenerateTextOptions): Promise<LlmCompletion>;
   generateObject<T>(opts: GenerateObjectOptions<T>): Promise<LlmObjectCompletion<T>>;
+
+  /**
+   * The SDK-native model the agent loop calls. Optional because the fixture provider does
+   * not stand up a real vendor model; v2 callers that receive a fixture get a clear error
+   * rather than a silent no-op. Same lifetime as the provider itself.
+   */
+  readonly agentModel?: LanguageModel;
+  /**
+   * Vendor flags the agent needs (`schemaLeadsTheRequest`, `reasoningOptions`). Optional
+   * on the same terms as `agentModel`; the fixture provider leaves it unset.
+   */
+  readonly agentView?: AgentVendorView;
 }
 
 /**

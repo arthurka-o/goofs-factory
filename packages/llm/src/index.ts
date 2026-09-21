@@ -15,6 +15,7 @@ export {
   createMinimaxProvider,
   createOpenAiProvider,
   schemaFooter,
+  usageOf,
 } from "./vendor";
 
 export type LlmProviderName = "anthropic" | "openai" | "deepseek" | "minimax" | "fixture";
