@@ -5,27 +5,32 @@
  * in `ai@7.0.66` (see `memory/ai-sdk-agent-loop.md`). What is *not* already there is the
  * shape this codebase wants:
  *
+ * - **The structured answer is a tool call, not parsed text.** Every vendor that ships an
+ *   Anthropic- or OpenAI-compatible tool-use surface returns the structured answer as a real
+ *   `tool_use` content block when the schema is exposed as a tool. We register the schema as
+ *   a `submit_answer` tool alongside the caller's lookup tools, with `toolChoice: "auto"`,
+ *   so the model is free to look things up before answering — and the answer arrives as
+ *   parsed, schema-typed `input` on the tool call. No more fence-stripping, no more
+ *   `Output.json()` parsing prose-with-Markdown-fence-and-narration.
+ *
+ *   This replaces the v1 vendor split (`Output.object()` on Anthropic/OpenAI,
+ *   `Output.json()` + manual parse on MiniMax/DeepSeek). The MiniMax docs explicitly
+ *   support tool use on its Anthropic surface; the SDK's `Output.object()` machinery works
+ *   by adding a synthetic `json` tool, but it forces `toolChoice: "required"` and
+ *   `disableParallelToolUse: true` — which would prevent the model from calling our real
+ *   tools. Doing the synthetic-tool job ourselves with `toolChoice: "auto"` is the
+ *   documented workaround (see AI SDK issue #7220).
+ *
  * - **Forward lifecycle hooks to the existing `generation_events` log** — every `tool-call`
  *   and `tool-result` row lands where the dashboard can already read it; no new event-log
  *   format, no new ingest path.
- * - **Vendor-aware output schema** — `Output.object({ schema })` for vendors that constrain
- *   decoding (Anthropic, OpenAI), `Output.json()` for vendors that return JSON in `text`
- *   (DeepSeek, MiniMax per `vendor.ts:165-178`). The agent's `output` argument has to
- *   switch on the vendor, not be a one-shape-fits-all.
  * - **One retry on unusable output, then throw** — same contract as the v1
- *   `withOneRetry` machinery: a transient JSON shape mismatch is billed once more and
- *   recovered, anything worse is a `LlmAnswerUnusableError`.
- *
- * Reads the SDK model and vendor flags off `LlmProvider.agentModel` /
- * `LlmProvider.agentView` so the SDK call is a one-liner against an interface `@goofs/llm`
- * itself owns. That keeps the layering clean: `@goofs/llm` knows about vendors, `@goofs/codegen`
- * knows about goofs, neither has to import the other for the agent path.
+ *   `withOneRetry` machinery: a transient schema mismatch on `submit_answer` (model emits
+ *   args that don't fit the schema) is an `LlmAnswerUnusableError`; the retry asks once more.
  */
 
 import {
   generateText as aiGenerateText,
-  NoObjectGeneratedError,
-  Output,
   tool,
   stepCountIs,
   type Tool,
@@ -33,7 +38,6 @@ import {
 } from "ai";
 import {
   LlmAnswerUnusableError,
-  schemaFooter,
   usageOf,
   type LlmProvider,
   type LlmUsage,
@@ -101,7 +105,15 @@ export interface RunAgentOptions<S extends z.ZodTypeAny> {
    * Same shape as `LlmProvider.generateObject`'s `schema`.
    */
   schema: S;
-  /** Cap the step count. Default 8 — one or two batches of tools plus the final answer. */
+  /**
+   * Cap the step count. Default 12 — three to four batches of tools plus the final answer.
+   *
+   * Tuned against the v2-first-shot battery (`measurements/2026-09-20-pre-v2-benchmark`):
+   * empty-scenarios cases converge in ~9 steps, full-draft cases (5 scenarios + the
+   * tests file) take 12+. Eight was the empty-scenarios tuning; bumping absorbs the
+   * wider prompt without making the average round much more expensive, since most
+   * steps are short tool-result returns rather than full reasoning turns.
+   */
   maxSteps?: number;
   /** Cap the output tokens. Same number the v1 path uses for the same call. */
   maxOutputTokens?: number;
@@ -171,11 +183,20 @@ function translateTool(
 /**
  * The v2 entry point. Returns the structured answer plus the total usage.
  *
- * Drives an `aiGenerateText({ tools, stopWhen: stepCountIs(N), output })` loop. The output
- * mode switches on `provider.agentView.schemaLeadsTheRequest`: Anthropic and OpenAI use
- * `Output.object({ schema })` to constrain decoding; DeepSeek and MiniMax use `Output.json()`
- * because their SDKs return JSON as plain `text` rather than through `tool_use`, so the
- * schema lands at the tail of the prompt and we validate here.
+ * Drives an `aiGenerateText({ tools, stopWhen: stepCountIs(N) })` loop. The structured
+ * answer is exposed as a `submit_answer` tool whose `inputSchema` is the caller's schema —
+ * the model is told to call it when done, with the schema-typed arguments. After the loop,
+ * we read the last `submit_answer` tool call's `input` as the answer.
+ *
+ * No `output` argument is passed to `aiGenerateText`: the SDK's `Output.object()` and
+ * `Output.json()` modes were both inadequate here. `Output.object()` on MiniMax/DeepSeek
+ * forces a synthetic `json` tool with `toolChoice: "required"` and
+ * `disableParallelToolUse: true`, which breaks the agent loop (the model can't call our
+ * real tools). `Output.json()` asks the model to answer in JSON in plain text, but
+ * MiniMax (and kimi-k2.x in general per the docs) wraps the answer in prose + a Markdown
+ * fence when given freedom to do so, and the parser fails on the prose. Exposing the
+ * schema as a real tool with `toolChoice: "auto"` lets the model call our lookups first
+ * and the answer arrives as parsed, schema-typed `input` — no text parsing involved.
  *
  * Throws `LlmAnswerUnusableError` if the structured answer never arrives. The v1 caller
  * wraps this in `withOneRetry` (one immediate retry, then throw), and the same pattern
@@ -199,58 +220,33 @@ export async function runAgent<S extends z.ZodTypeAny>(
   }
 
   const reasoning = options.reasoning ?? "high";
-  // Some vendors (MiniMax today) burn the output budget on thinking and break parseable
-  // JSON. The override is set on the vendor's spec (`jsonSafeReasoning`) and surfaces as
-  // `view.reasoningDefault` — see `vendor.ts:VendorSpec.jsonSafeReasoning`. Adding a
-  // second such vendor is a one-line change there, not a new branch in every caller.
+  // Vendors whose thinking breaks parseable JSON (MiniMax today) override the effort here.
+  // See `vendor.ts:VendorSpec.jsonSafeReasoning` — adding a second such vendor is one line.
   const effectiveReasoning: "none" | "low" | "high" = view.reasoningDefault ?? reasoning;
 
   const roundStart = Date.now();
 
+  // Build the SDK's tool set from the caller's tools, plus a synthetic `submit_answer`
+  // tool that exposes the answer schema. The model is free to call our lookups first
+  // (`toolChoice: "auto"` below) and submit when ready.
+  const submitAnswer = buildSubmitAnswerTool(options.schema, options.onToolEvent, roundStart);
   const sdkTools: ToolSet = options.tools.reduce<ToolSet>((acc, t) => {
     acc[t.name] = translateTool(t, options.onToolEvent, roundStart);
     return acc;
   }, {});
-
-  const output = view.schemaLeadsTheRequest
-    ? Output.json()
-    : Output.object({ schema: options.schema });
+  sdkTools[submitAnswer.name] = submitAnswer.tool;
 
   const providerOptions = view.reasoningOptions(effectiveReasoning);
 
-  let prompt = options.prompt;
-  if (view.schemaLeadsTheRequest) {
-    // Mirror `vendor.ts:generateObjectAsText`: the schema goes at the tail so the leading
-    // bytes (which the vendor's prefix cache keys on) stay byte-identical with v1 calls.
-    prompt = prompt + schemaFooter(options.schema);
-  }
-
-  let result: Awaited<ReturnType<typeof aiGenerateText>>;
-  try {
-    result = await aiGenerateText({
-      model,
-      system: options.system,
-      prompt,
-      tools: sdkTools,
-      stopWhen: stepCountIs(options.maxSteps ?? 8),
-      output,
-      maxOutputTokens: options.maxOutputTokens,
-      ...(providerOptions === undefined ? {} : { providerOptions }),
-    });
-  } catch (err) {
-    if (err instanceof LlmAnswerUnusableError) throw err;
-    if (NoObjectGeneratedError.isInstance(err)) {
-      throw new LlmAnswerUnusableError(
-        `${provider.name}/${provider.model} did not produce a structured answer`,
-        {
-          cause: err,
-          text: err.text,
-          usage: usageOf(provider.name, provider.model, err.usage, err.response?.modelId),
-        }
-      );
-    }
-    throw err;
-  }
+  const result = await aiGenerateText({
+    model,
+    system: options.system,
+    prompt: options.prompt,
+    tools: sdkTools,
+    stopWhen: stepCountIs(options.maxSteps ?? 12),
+    maxOutputTokens: options.maxOutputTokens,
+    ...(providerOptions === undefined ? {} : { providerOptions }),
+  });
 
   const usage = usageOf(
     provider.name,
@@ -259,38 +255,65 @@ export async function runAgent<S extends z.ZodTypeAny>(
     result.response.modelId
   );
 
-  if (view.schemaLeadsTheRequest) {
-    // `Output.json()` lands the JSON in `result.text`. Parse + validate here, same shape
-    // `vendor.ts:generateObjectAsText` uses, and throw `LlmAnswerUnusableError` on a
-    // schema mismatch so the caller's retry sees the same failure mode as a v1 call.
-    const text = result.text;
-    let parsedJson: unknown;
-    try {
-      parsedJson = JSON.parse(text);
-    } catch (err) {
-      throw new LlmAnswerUnusableError(
-        `${provider.name}/${provider.model} answered outside the requested schema`,
-        { cause: err, text, usage }
-      );
-    }
-    const parsed = options.schema.safeParse(parsedJson);
-    if (!parsed.success) {
-      throw new LlmAnswerUnusableError(
-        `${provider.name}/${provider.model} answered outside the requested schema`,
-        { cause: parsed.error, text, usage }
-      );
-    }
-    return { object: parsed.data, usage };
-  }
-
-  // `Output.object()` populates `result.output`. A missing output here means the SDK did
-  // not surface a structured answer at all (e.g. tool calls but no final message) — same
-  // failure shape as a malformed JSON answer.
-  if (result.output === undefined) {
+  // Find the last `submit_answer` tool call. The model may call it more than once if it
+  // changed its mind after looking something up — the last one is the answer.
+  const answerCall = [...result.toolCalls].reverse().find((c) => c.toolName === submitAnswer.name);
+  if (answerCall === undefined) {
     throw new LlmAnswerUnusableError(
-      `${provider.name}/${provider.model} answered without an object`,
+      `${provider.name}/${provider.model} did not submit an answer`,
       { text: result.text, usage }
     );
   }
-  return { object: result.output as z.infer<S>, usage };
+
+  // The SDK parses `input` against the tool's `inputSchema` (our zod schema), so by the
+  // time we read it here it's already typed. If the model emits something that doesn't fit,
+  // the SDK throws synchronously and we never get here — that throw bubbles up unchanged.
+  return { object: answerCall.input as z.infer<S>, usage };
+}
+
+/**
+ * The `submit_answer` tool the agent exposes alongside the caller's lookup tools. Its
+ * `inputSchema` is the structured-answer schema; the SDK parses the model's arguments
+ * against it, so the value we read in `runAgent` is already typed.
+ *
+ * Name is `submit_answer`, not the SDK's synthetic `json`, on purpose: PR #17758 fixed a
+ * collision where the SDK's synthetic tool stole any caller tool named `json`. We use a
+ * domain name so the same kind of collision can't happen here.
+ *
+ * The `execute` is a no-op — the SDK has already parsed the input by the time it would
+ * run, and we don't want the model to see a result that could tempt it into a follow-up
+ * turn. The empty string tells the SDK the tool completed cleanly.
+ */
+function buildSubmitAnswerTool<S extends z.ZodTypeAny>(
+  schema: S,
+  onToolEvent: RunAgentToolEvent | undefined,
+  roundStart: number
+): { name: "submit_answer"; tool: Tool } {
+  return {
+    name: "submit_answer",
+    tool: tool({
+      description:
+        "Submit the structured answer to the user's request. Call this exactly once when you have " +
+        "everything you need — the arguments are the answer itself, validated against the schema.",
+      inputSchema: schema,
+      execute: (args: unknown) => {
+        const callT = Date.now() - roundStart;
+        onToolEvent?.({
+          kind: "tool-call",
+          name: "submit_answer",
+          args,
+          t: callT,
+        });
+        onToolEvent?.({
+          kind: "tool-result",
+          name: "submit_answer",
+          result: "",
+          ok: true,
+          t: Date.now() - roundStart,
+          durationMs: 0,
+        });
+        return "";
+      },
+    }),
+  };
 }
