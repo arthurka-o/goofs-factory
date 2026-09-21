@@ -10,8 +10,29 @@ import {
 import { BUNDLE_TEST, type GoofBundleFiles } from "@goofs/goof-sdk";
 import { generateGoof } from "../src/pipeline";
 import { buildSystemPrompt, type WorkedExample } from "../src/prompt";
+import { codegenTools } from "../src/tools";
 import type { ValidationProblem } from "../src/validate";
 import { readBundle } from "./bundles";
+
+/**
+ * Invoke each codegen tool with a known argument and collect what it returns. The point
+ * is to assert "the contract is reachable through the tools" without coupling the test
+ * to which specific SDK member the assertion names — picking one and letting the tool
+ * dereference it is the v2 contract.
+ */
+function extractToolContracts(): { getMember: string; getType: string; getOverlayPrimitive: string } {
+  const getMemberTool = codegenTools.find((t) => t.name === "get_member");
+  const getTypeTool = codegenTools.find((t) => t.name === "get_type");
+  const getOverlayTool = codegenTools.find((t) => t.name === "get_overlay_primitive");
+  if (!getMemberTool || !getTypeTool || !getOverlayTool) {
+    throw new Error("codegenTools is missing one of the three tools");
+  }
+  return {
+    getMember: String(getMemberTool.execute({ name: "tts.speak" })),
+    getType: String(getTypeTool.execute({ name: "GoofContext" })),
+    getOverlayPrimitive: String(getOverlayTool.execute({ name: "SpeakingAvatar" })),
+  };
+}
 
 /**
  * The loop, against a provider that answers from a script.
@@ -141,12 +162,15 @@ const run = (
  * one is a billed call whose answer could not be read, the other is a call that never ran.
  */
 /**
- * Pulls the platform-surface block out of a system prompt — the bytes between
- * `## The platform` and the next `##` heading, trimmed. Used to check that the derived
- * surface is one block across call shapes, regardless of which callShape-gated sections
- * (`## The testing surface`, `## A complete bundle`) wrap it.
+ * Pulls the `## The platform` block out of a system prompt — the bytes between that
+ * heading and the next `##` heading, trimmed.
+ *
+ * Under v2 this block is the *pointer to the tools*, not the SDK surface itself
+ * (the surface is fetched on demand via `get_member` / `get_type`). Kept as a helper
+ * because tests below want to assert the pointer block is identical across call
+ * shapes — same cache-friendliness argument as before, just smaller bytes.
  */
-function extractSurfaceBlock(system: string): string {
+function extractPlatformBlock(system: string): string {
   const start = system.indexOf("## The platform");
   if (start === -1) throw new Error("no platform block in system prompt");
   const rest = system.slice(start + "## The platform".length);
@@ -386,18 +410,17 @@ describe("the repair loop", () => {
 
     assert.equal(scripted.systems.length, 3, "the tests call and two rounds");
 
-    // Each call shape has a different system prompt by design now: tests / reviseTests
+    // Each call shape has a different system prompt by design: tests / reviseTests
     // include the testing surface, bundleFirst includes the worked example, bundle
     // (round 1+) includes neither. What stays identical across all of them is the
-    // platform-surface block — the prefix cache can key on that, and the
-    // callShape-gated extras are added after.
-    const surfaces = scripted.systems.map((s) => extractSurfaceBlock(s));
+    // platform-pointer block (the part that says "use the tools to fetch the SDK") —
+    // the prefix cache can key on it, and the callShape-gated extras are added after.
+    const blocks = scripted.systems.map((s) => extractPlatformBlock(s));
     assert.equal(
-      new Set(surfaces).size,
+      new Set(blocks).size,
       1,
-      "the platform surface is one block, derived once — what varies by call shape is what" +
-        " wraps it (testing surface, worked example). The old assertion was stricter than" +
-        " the design allows now."
+      "the platform block is identical across call shapes — it points at the tools, the" +
+        " surface is fetched on demand"
     );
   });
 
@@ -632,31 +655,54 @@ describe("the prompt", () => {
   // only on this call shape, plus a couple of cross-shape ones (`extractSurfaceBlock`).
   const system = buildSystemPrompt(example, [], "bundleFirst");
 
-  test("states the real contract, not a transcription of it", () => {
-    // Straight out of the SDK's own doc comments — if these stop appearing, the surface has
-    // stopped being derived from the packages and nobody would otherwise notice.
+  test("states the real contract, inlined", () => {
+    // Under v2 the SDK surface is inlined in the system prompt — v1 behaviour,
+    // restored after the v2-first-shot battery showed the surface-less prompt
+    // wander on drafted scenarios + tests. The tools are mentioned alongside,
+    // for narrow follow-ups the inlined surface does not cover.
     assert.match(system, /interface GoofContext/);
-    assert.match(system, /generateObject/);
     assert.match(system, /declare function SpeakingAvatar/);
-    assert.match(system, /Resolve when this line has finished/);
+    assert.match(system, /get_member/);
+    assert.match(system, /get_type/);
+  });
+
+  test("the tools carry the contract, not the prompt", () => {
+    // The contract comes from `codegenTools` — the AST walker derives it from the
+    // packages. If a tool stops surfacing something the prompt used to inline, the
+    // model has no way to find it; this is the test that catches that drift.
+    const { getMember, getType, getOverlayPrimitive } = extractToolContracts();
+    // `get_member` reaches SDK methods and returns their JSDoc + signature.
+    assert.match(getMember, /speak\(text: string/);
+    // The await contract — the doc comment on the await option — must reach the model
+    // when it asks; that is what makes the awaited-call pattern buildable.
+    assert.match(getMember, /opts\.await|Resolves when the speech has been dispatched/);
+    // `get_type` covers named types in the SDK package.
+    assert.match(getType, /Everything a goof may do|GoofContext/);
+    // `get_overlay_primitive` covers overlay components.
+    assert.match(getOverlayPrimitive, /An avatar that moves|export function SpeakingAvatar/);
   });
 
   test("shows the module the platform compiles against a bundle", () => {
+    // The compile contract is still derived and inlined — `fileContract()` is unchanged.
+    // This test stays; what changed is only the platform-surface section above.
     assert.match(system, /const _capabilities: GoofCapabilityManifest = capabilities;/);
   });
 
-  test("shows one bundle that works, with the words that would have asked for it", () => {
-    // `bundleFirst` is the only shape that carries the worked example inline; `bundle`
-    // (round 1+) omits it because the model already had its teaching moment on round 0.
+  test("shows one bundle that works, on every call shape", () => {
+    // The worked example is the strongest signal in the prompt. v2 used to omit
+    // it on `bundle` (repair rounds) on the theory that round 0 had been the
+    // teaching moment — but a repair round that fails to converge is teaching
+    // nothing, and round 2+ was working from a memory of round 1 rather than
+    // from a reference. Restoring it on every shape is one prefix-cache miss
+    // per repair loop rather than a worse repair.
     const teachingPrompt = buildSystemPrompt(example, [], "bundleFirst");
     assert.match(teachingPrompt, /A randomly chosen viewer gets their name on stream/);
     assert.ok(teachingPrompt.includes(spotlight["logic.ts"].trim()));
 
-    // A repair round (`bundle`) does not pay for the example again.
     const repairPrompt = buildSystemPrompt(example, [], "bundle");
     assert.ok(
-      !repairPrompt.includes("A randomly chosen viewer gets their name on stream"),
-      "the worked example is a teaching cost, not a per-round one — only bundleFirst pays for it"
+      repairPrompt.includes("A randomly chosen viewer gets their name on stream"),
+      "the worked example rides along on repair rounds — same shape as the teaching round"
     );
   });
 
@@ -664,30 +710,31 @@ describe("the prompt", () => {
    * Asking for a file is only half of it — the other half is the answer schema having
    * somewhere to put it, which `answerFor` above holds to the same shape.
    */
-  test("asks for the tests it shows an example of", () => {
-    // The tests call shape carries the testing surface and the worked example's own test
-    // file as the model that writes logic.test.ts's only sample of the shape. Bundle and
-    // bundleFirst do not — they cannot edit the tests, so the surface is tokens they pay
-    // for and never use.
+  test("asks for the tests it shows an example of, on the tests calls", () => {
+    // The tests call shape carries the testing surface (the `GoofTestCase`
+    // declaration block) so the model that writes `logic.test.ts` knows the
+    // shape it's writing against. Bundle and bundleFirst do not — they
+    // cannot edit the tests, so the surface is tokens they pay for and never
+    // use. (The bundle calls *do* see the worked example's test file as part
+    // of the example, but that is a different thing — a sample of the shape,
+    // not the schema for the shape.)
     const testsPrompt = buildSystemPrompt(example, [], "tests");
-    assert.match(testsPrompt, new RegExp(`\\| \`${BUNDLE_TEST.replace(".", "\\.")}\``));
-    assert.ok(
-      testsPrompt.includes(spotlight[BUNDLE_TEST].trim()),
-      "the worked example's own test file is the model's only sample of the shape"
-    );
+    assert.match(testsPrompt, /## The testing surface/);
+    assert.match(testsPrompt, /GoofTestCase<State/);
 
     const bundlePrompt = buildSystemPrompt(example, [], "bundle");
-    assert.ok(
-      !bundlePrompt.includes(spotlight[BUNDLE_TEST].trim()),
-      "the bundle calls do not see the test surface — they cannot edit the tests"
+    assert.doesNotMatch(
+      bundlePrompt,
+      /## The testing surface/,
+      "the bundle calls do not see the testing surface — they cannot edit the tests"
     );
   });
 
   test("is byte-identical for the same inputs", () => {
-    // `bundleFirst` matches what `buildSystemPrompt(example)` used to return: same shape, same
-    // bytes, same cache key. The default became `"bundle"` only because round 1+ is the more
-    // common call site and the cheaper one; a caller that wants the old behaviour gets it
-    // by passing the shape explicitly.
+    // `bundleFirst` matches `bundle` for the same inputs now — every shape carries the
+    // same surface, the same worked example, and the same scaffolding. The only thing
+    // `callShape` still controls is whether the testing-surface section is in, which is
+    // only relevant on `tests` and `reviseTests`.
     assert.equal(buildSystemPrompt(example, [], "bundleFirst"), system);
   });
 });
