@@ -221,7 +221,14 @@ export function buildSystemPrompt(
   callShape: CallShape = "bundle"
 ): string {
   const platformNote = renderPlatformNote(platforms);
-  const includeWorkedExample = callShape === "bundleFirst" || callShape === "tests" || callShape === "reviseTests";
+  // **Every call shape gets the worked example.** v2's `callShape: "bundle"` (a
+  // repair round) used to omit it on the grounds that round one had its teaching
+  // moment — but a repair round that fails to converge is teaching nothing, and
+  // the model on round two was working from a memory of round one rather than
+  // from a reference. Re-restoring it is a v2 regression fix: the example is
+  // the strongest signal in the prompt and the cost of including it on every
+  // call is one prefix-cache miss per repair loop rather than a worse repair.
+  const includeWorkedExample = true;
   const includeTesting = callShape === "tests" || callShape === "reviseTests";
   return `
 You write **goofs**: small interactive bits that run on a live Twitch stream. A streamer
@@ -243,7 +250,17 @@ generated from those packages, so it is what is actually there.
 \`\`\`ts
 ${contractSurface({ platforms })}
 \`\`\`
-${platformNote === "" ? "" : `\n${platformNote}\n`}${
+${platformNote === "" ? "" : `\n${platformNote}\n`}
+
+If you need a JSDoc comment, an overload signature, or a precise return type that the surface
+above does not expose, ask for it through the tools: \`get_member("chat.onMessage")\`,
+\`get_type("Pool")\`, or \`get_overlay_primitive("Stage")\`. Reach for them when you would
+otherwise be guessing, and not before — every call costs tokens, so fetch only what you will
+actually use.
+
+When you have everything you need, call \`submit_answer\` once with the answer — its
+arguments are the answer itself, validated against the schema. Do not narrate your answer
+in prose; the tool call is the answer.${
     includeTesting
       ? `
 ## The testing surface
@@ -496,6 +513,19 @@ export function buildGenerationPrompt(
     sections.push(renderScenarios(scenarios), renderOutwardRule(scenarios));
   }
   if (tests.trim().length > 0) sections.push(renderFixedTests(tests));
+  // Closing answer-mode instruction. v2's agent loop delivers the structured
+  // answer through a `submit_answer` tool call, not through prose — and the
+  // smoke proves a model can converge when the user turn is small, while the
+  // v2-first-shot battery showed a model narrating instead of submitting when
+  // the user turn is wide. The instruction is structural, not behavioural:
+  // it tells the model how the answer is delivered, at the end of the turn
+  // where attention is strongest, so the same prompt that converges on an
+  // empty-scenarios case converges on a drafted-scenarios case.
+  sections.push(
+    "When the bundle is complete, call `submit_answer` once with the entire bundle as the" +
+      " arguments — every file, in the schema. Do not write the bundle in prose; the tool call" +
+      " is the answer, and the SDK validates it against the schema before it reaches the platform."
+  );
   return sections.join("\n\n");
 }
 
@@ -530,7 +560,12 @@ export function buildRepairPrompt(
       .map((line) => `- ${line}`)
       .join("\n")}`,
     "Fix the cause rather than the symptom, and answer with the complete bundle again — every" +
-      " file, including the ones you did not change."
+      " file, including the ones you did not change.",
+    // Same closing instruction as `buildGenerationPrompt`: the answer arrives
+    // through `submit_answer`, not prose. See that function's note.
+    "When the bundle is complete, call `submit_answer` once with the entire bundle as the" +
+      " arguments — every file, in the schema. Do not write the bundle in prose; the tool call" +
+      " is the answer, and the SDK validates it against the schema before it reaches the platform."
   );
   return sections.join("\n\n");
 }

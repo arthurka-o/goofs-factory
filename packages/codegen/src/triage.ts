@@ -222,6 +222,15 @@ the mechanic sounds. Drawing a new element *onto* the overlay, or playing a new 
 — text-to-speech and clips add audio the way the overlay adds graphics. Changing or reading
 what is *already* in the picture or the stream's own sound is what it cannot do.
 
+When a description says "show X on stream", "put X on screen", "display X to viewers",
+"have X appear for the audience", or any other register that names the *viewers' experience*
+of the stream rather than the broadcast itself, that is drawing on the overlay — it is not
+asking the platform to write into the broadcast video, and it is buildable. The video-vs-overlay
+distinction is about whether the platform is reading or altering what is *already in* the
+picture (not buildable), not about whether the picture is the *target* of the new element
+(buildable, on the overlay). "On stream" in streamer-speak is the overlay: viewers see the
+overlay during the stream.
+
 A goof also has no internet. It cannot open a web page, call an API, look something up on
 Wikipedia or a search engine, fetch the weather or a score or a stock price, or read a file. It
 runs only from what is listed above — chat, its own state, its controls, and the language model
