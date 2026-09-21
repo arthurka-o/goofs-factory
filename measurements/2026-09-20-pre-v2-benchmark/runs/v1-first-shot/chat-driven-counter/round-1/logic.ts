@@ -2,20 +2,15 @@ import type { GoofContext } from "@goofs/goof-sdk";
 import { controls } from "./controls";
 import type { State } from "./state";
 
-export default function start(goof: GoofContext<State, "twitch">) {
+export default function start(goof: GoofContext<State>) {
   goof.controls.declare(controls);
 
-  const addDeath = () => {
-    void goof.state.publish({ count: goof.state.get().count + 1 });
-  };
-
   goof.controls.on("addDeath", () => {
-    addDeath();
+    void goof.state.publish({ deaths: goof.state.get().deaths + 1 });
   });
 
   goof.chat.onMessage((msg) => {
-    if (msg.text === "!die") {
-      addDeath();
-    }
+    if (msg.text !== "!die") return;
+    void goof.state.publish({ deaths: goof.state.get().deaths + 1 });
   });
 }
