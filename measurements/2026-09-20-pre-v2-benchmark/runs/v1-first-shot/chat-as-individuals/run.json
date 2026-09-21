@@ -2,64 +2,73 @@
   "description": "Viewers type !fight to join a brawl, I press a button to run a round, and the AI narrates who won in the voice of a boxing announcer.",
   "drafted": [
     {
-      "text": "A viewer types !fight in chat and their name joins the brawl pool shown on the overlay.",
+      "text": "A viewer typing !fight in chat joins the brawl list on the overlay.",
       "outward": false
     },
     {
-      "text": "The streamer presses the button and the AI narrates the round out loud in a boxing announcer voice, calling who won.",
+      "text": "When the streamer presses the run-round button, two fighters are picked and shown squaring off on the overlay.",
       "outward": false
     },
     {
-      "text": "The overlay shows who won the round.",
+      "text": "The AI announces the winner in a boxing announcer's voice over the stream audio.",
       "outward": false
     },
     {
-      "text": "Before any viewer has typed !fight, the brawl pool on the overlay is empty.",
+      "text": "Before anyone has typed !fight, the overlay shows an empty brawl.",
       "outward": false
     },
     {
-      "text": "A viewer who has already joined is not added to the brawl pool again if they type !fight a second time.",
+      "text": "A viewer who already joined and types !fight again is not added a second time.",
       "outward": false
     },
     {
-      "text": "Every viewer who typed !fight is still in the brawl pool after the stream restarts.",
+      "text": "Pressing the run-round button while a round is already running does nothing.",
+      "outward": false
+    },
+    {
+      "text": "After a stream restart, everyone who typed !fight is still in the brawl.",
       "outward": false
     }
   ],
   "approved": [
     {
-      "text": "A viewer types !fight in chat and their name joins the brawl pool shown on the overlay.",
+      "text": "A viewer typing !fight in chat joins the brawl list on the overlay.",
       "outward": false,
       "edited": false
     },
     {
-      "text": "The streamer presses the button and the AI narrates the round out loud in a boxing announcer voice, calling who won.",
+      "text": "When the streamer presses the run-round button, two fighters are picked and shown squaring off on the overlay.",
       "outward": false,
       "edited": false
     },
     {
-      "text": "The overlay shows who won the round.",
+      "text": "The AI announces the winner in a boxing announcer's voice over the stream audio.",
       "outward": false,
       "edited": false
     },
     {
-      "text": "Before any viewer has typed !fight, the brawl pool on the overlay is empty.",
+      "text": "Before anyone has typed !fight, the overlay shows an empty brawl.",
       "outward": false,
       "edited": false
     },
     {
-      "text": "A viewer who has already joined is not added to the brawl pool again if they type !fight a second time.",
+      "text": "A viewer who already joined and types !fight again is not added a second time.",
       "outward": false,
       "edited": false
     },
     {
-      "text": "Every viewer who typed !fight is still in the brawl pool after the stream restarts.",
+      "text": "Pressing the run-round button while a round is already running does nothing.",
+      "outward": false,
+      "edited": false
+    },
+    {
+      "text": "After a stream restart, everyone who typed !fight is still in the brawl.",
       "outward": false,
       "edited": false
     }
   ],
   "job": {
-    "id": "35d808db-5f77-40ee-a4ed-69370d02224a",
+    "id": "8e5b622e-f941-43ca-a143-a3468463051e",
     "streamerId": "dev-streamer",
     "description": "Viewers type !fight to join a brawl, I press a button to run a round, and the AI narrates who won in the voice of a boxing announcer.",
     "platforms": [
@@ -74,66 +83,75 @@
         "problems": [
           "The previous round's answer could not be read as a bundle. Answer with the complete JSON object the schema describes."
         ],
-        "inputTokens": 48346,
+        "inputTokens": 50134,
         "outputTokens": 64000
       }
     ],
-    "startedAt": 1789943169154,
+    "startedAt": 1789945362331,
     "submitted": [
       {
-        "text": "A viewer types !fight in chat and their name joins the brawl pool shown on the overlay.",
+        "text": "A viewer typing !fight in chat joins the brawl list on the overlay.",
         "outward": false,
         "edited": false
       },
       {
-        "text": "The streamer presses the button and the AI narrates the round out loud in a boxing announcer voice, calling who won.",
+        "text": "When the streamer presses the run-round button, two fighters are picked and shown squaring off on the overlay.",
         "outward": false,
         "edited": false
       },
       {
-        "text": "The overlay shows who won the round.",
+        "text": "The AI announces the winner in a boxing announcer's voice over the stream audio.",
         "outward": false,
         "edited": false
       },
       {
-        "text": "Before any viewer has typed !fight, the brawl pool on the overlay is empty.",
+        "text": "Before anyone has typed !fight, the overlay shows an empty brawl.",
         "outward": false,
         "edited": false
       },
       {
-        "text": "A viewer who has already joined is not added to the brawl pool again if they type !fight a second time.",
+        "text": "A viewer who already joined and types !fight again is not added a second time.",
         "outward": false,
         "edited": false
       },
       {
-        "text": "Every viewer who typed !fight is still in the brawl pool after the stream restarts.",
+        "text": "Pressing the run-round button while a round is already running does nothing.",
+        "outward": false,
+        "edited": false
+      },
+      {
+        "text": "After a stream restart, everyone who typed !fight is still in the brawl.",
         "outward": false,
         "edited": false
       }
     ],
     "scenarios": [
       {
-        "text": "A viewer types !fight in chat and their name joins the brawl pool shown on the overlay.",
+        "text": "A viewer typing !fight in chat joins the brawl list on the overlay.",
         "outward": false
       },
       {
-        "text": "The streamer presses the button and the AI narrates the round out loud in a boxing announcer voice, calling who won.",
+        "text": "When the streamer presses the run-round button, two fighters are picked and shown squaring off on the overlay.",
         "outward": false
       },
       {
-        "text": "The overlay shows who won the round.",
+        "text": "The AI announces the winner in a boxing announcer's voice over the stream audio.",
         "outward": false
       },
       {
-        "text": "Before any viewer has typed !fight, the brawl pool on the overlay is empty.",
+        "text": "Before anyone has typed !fight, the overlay shows an empty brawl.",
         "outward": false
       },
       {
-        "text": "A viewer who has already joined is not added to the brawl pool again if they type !fight a second time.",
+        "text": "A viewer who already joined and types !fight again is not added a second time.",
         "outward": false
       },
       {
-        "text": "Every viewer who typed !fight is still in the brawl pool after the stream restarts.",
+        "text": "Pressing the run-round button while a round is already running does nothing.",
+        "outward": false
+      },
+      {
+        "text": "After a stream restart, everyone who typed !fight is still in the brawl.",
         "outward": false
       }
     ],
@@ -142,19 +160,19 @@
     "problems": [
       "The previous round's answer could not be read as a bundle. Answer with the complete JSON object the schema describes."
     ],
-    "finishedAt": 1789943375278
+    "finishedAt": 1789945623593
   },
   "rounds": [
     {
-      "id": "46b7c7ac-90fc-4cfb-aad2-7487e470d91e",
-      "runId": "35d808db-5f77-40ee-a4ed-69370d02224a",
-      "seq": 4,
+      "id": "02ecadb7-50dd-4b6a-8acb-65c11aa7733d",
+      "runId": "8e5b622e-f941-43ca-a143-a3468463051e",
+      "seq": 5,
       "kind": "round",
       "status": "failed",
       "round": 1,
       "model": "MiniMax-M3",
       "role": "generate",
-      "inputTokens": 48346,
+      "inputTokens": 50134,
       "outputTokens": 64000,
       "cachedInputTokens": 22272,
       "reasoningTokens": 31999,
@@ -166,7 +184,7 @@
         ]
       },
       "files": {},
-      "createdAt": "2026-09-20T22:29:35.273Z"
+      "createdAt": "2026-09-20T23:07:03.590Z"
     }
   ]
 }

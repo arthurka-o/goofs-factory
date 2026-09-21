@@ -6,7 +6,7 @@ export default function View({ state }: GoofViewProps<State>) {
   return (
     <Stage>
       <Anchor at="top-right">
-        <Callout label="Deaths today" value={state.count} />
+        <Callout label="Deaths today" value={state.deaths} />
       </Anchor>
     </Stage>
   );

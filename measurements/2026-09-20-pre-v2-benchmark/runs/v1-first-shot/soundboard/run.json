@@ -2,64 +2,64 @@
   "description": "A soundboard: twelve pads I load my own sound clips onto and play from the panel.",
   "drafted": [
     {
-      "text": "The control panel shows twelve pads in a grid.",
+      "text": "The control panel shows twelve numbered pads that play a sound clip when clicked.",
       "outward": false
     },
     {
-      "text": "A pad with a clip loaded on it shows the clip's name; an empty pad shows no name and plays nothing.",
+      "text": "Each pad has a control to load a sound file from the streamer's computer.",
       "outward": false
     },
     {
-      "text": "The streamer can load a sound clip onto any pad from the panel.",
+      "text": "A viewer hears the clip play on the stream when the streamer clicks its pad.",
       "outward": false
     },
     {
-      "text": "Clicking a pad plays its loaded sound over the stream audio.",
+      "text": "Clicking a pad that has no clip loaded does nothing.",
       "outward": false
     },
     {
-      "text": "Clicking a pad while its sound is already playing restarts that sound from the beginning.",
+      "text": "Clicking a pad while its clip is playing restarts the clip from the beginning.",
       "outward": false
     },
     {
-      "text": "After a stream restart, every pad still holds the clip that was last loaded onto it.",
+      "text": "After a stream restart, every clip loaded onto a pad is still there.",
       "outward": false
     }
   ],
   "approved": [
     {
-      "text": "The control panel shows twelve pads in a grid.",
+      "text": "The control panel shows twelve numbered pads that play a sound clip when clicked.",
       "outward": false,
       "edited": false
     },
     {
-      "text": "A pad with a clip loaded on it shows the clip's name; an empty pad shows no name and plays nothing.",
+      "text": "Each pad has a control to load a sound file from the streamer's computer.",
       "outward": false,
       "edited": false
     },
     {
-      "text": "The streamer can load a sound clip onto any pad from the panel.",
+      "text": "A viewer hears the clip play on the stream when the streamer clicks its pad.",
       "outward": false,
       "edited": false
     },
     {
-      "text": "Clicking a pad plays its loaded sound over the stream audio.",
+      "text": "Clicking a pad that has no clip loaded does nothing.",
       "outward": false,
       "edited": false
     },
     {
-      "text": "Clicking a pad while its sound is already playing restarts that sound from the beginning.",
+      "text": "Clicking a pad while its clip is playing restarts the clip from the beginning.",
       "outward": false,
       "edited": false
     },
     {
-      "text": "After a stream restart, every pad still holds the clip that was last loaded onto it.",
+      "text": "After a stream restart, every clip loaded onto a pad is still there.",
       "outward": false,
       "edited": false
     }
   ],
   "job": {
-    "id": "43d53ca5-4f6b-4cf0-ac28-f766dc014647",
+    "id": "124a32f1-fa9f-4d68-888c-f76373a2be58",
     "streamerId": "dev-streamer",
     "description": "A soundboard: twelve pads I load my own sound clips onto and play from the panel.",
     "platforms": [
@@ -68,105 +68,68 @@
     "status": "failed",
     "round": 1,
     "maxRounds": 3,
-    "rounds": [
-      {
-        "round": 1,
-        "problems": [
-          "The previous round's answer could not be read as a bundle. Answer with the complete JSON object the schema describes."
-        ],
-        "inputTokens": 49814,
-        "outputTokens": 59630
-      }
-    ],
-    "startedAt": 1789943774510,
+    "rounds": [],
+    "startedAt": 1789945774537,
     "submitted": [
       {
-        "text": "The control panel shows twelve pads in a grid.",
+        "text": "The control panel shows twelve numbered pads that play a sound clip when clicked.",
         "outward": false,
         "edited": false
       },
       {
-        "text": "A pad with a clip loaded on it shows the clip's name; an empty pad shows no name and plays nothing.",
+        "text": "Each pad has a control to load a sound file from the streamer's computer.",
         "outward": false,
         "edited": false
       },
       {
-        "text": "The streamer can load a sound clip onto any pad from the panel.",
+        "text": "A viewer hears the clip play on the stream when the streamer clicks its pad.",
         "outward": false,
         "edited": false
       },
       {
-        "text": "Clicking a pad plays its loaded sound over the stream audio.",
+        "text": "Clicking a pad that has no clip loaded does nothing.",
         "outward": false,
         "edited": false
       },
       {
-        "text": "Clicking a pad while its sound is already playing restarts that sound from the beginning.",
+        "text": "Clicking a pad while its clip is playing restarts the clip from the beginning.",
         "outward": false,
         "edited": false
       },
       {
-        "text": "After a stream restart, every pad still holds the clip that was last loaded onto it.",
+        "text": "After a stream restart, every clip loaded onto a pad is still there.",
         "outward": false,
         "edited": false
       }
     ],
     "scenarios": [
       {
-        "text": "The control panel shows twelve pads in a grid.",
+        "text": "The control panel shows twelve numbered pads that play a sound clip when clicked.",
         "outward": false
       },
       {
-        "text": "A pad with a clip loaded on it shows the clip's name; an empty pad shows no name and plays nothing.",
+        "text": "Each pad has a control to load a sound file from the streamer's computer.",
         "outward": false
       },
       {
-        "text": "The streamer can load a sound clip onto any pad from the panel.",
+        "text": "A viewer hears the clip play on the stream when the streamer clicks its pad.",
         "outward": false
       },
       {
-        "text": "Clicking a pad plays its loaded sound over the stream audio.",
+        "text": "Clicking a pad that has no clip loaded does nothing.",
         "outward": false
       },
       {
-        "text": "Clicking a pad while its sound is already playing restarts that sound from the beginning.",
+        "text": "Clicking a pad while its clip is playing restarts the clip from the beginning.",
         "outward": false
       },
       {
-        "text": "After a stream restart, every pad still holds the clip that was last loaded onto it.",
+        "text": "After a stream restart, every clip loaded onto a pad is still there.",
         "outward": false
       }
     ],
-    "name": "",
-    "summary": "",
-    "problems": [
-      "The previous round's answer could not be read as a bundle. Answer with the complete JSON object the schema describes."
-    ],
-    "finishedAt": 1789944113359
+    "finishedAt": 1789946793726,
+    "error": "Failed after 3 attempts. Last error: AI_APICallError: Cannot connect to API: Headers Timeout Error"
   },
-  "rounds": [
-    {
-      "id": "45271e2a-272d-4dc4-a79b-a24a7669dcc1",
-      "runId": "43d53ca5-4f6b-4cf0-ac28-f766dc014647",
-      "seq": 4,
-      "kind": "round",
-      "status": "failed",
-      "round": 1,
-      "model": "MiniMax-M3",
-      "role": "generate",
-      "inputTokens": 49814,
-      "outputTokens": 59630,
-      "cachedInputTokens": 128,
-      "reasoningTokens": 31999,
-      "latencyMs": null,
-      "retries": 0,
-      "payload": {
-        "problems": [
-          "The previous round's answer could not be read as a bundle. Answer with the complete JSON object the schema describes."
-        ]
-      },
-      "files": {},
-      "createdAt": "2026-09-20T22:41:53.358Z"
-    }
-  ]
+  "rounds": []
 }

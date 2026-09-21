@@ -1,0 +1,154 @@
+{
+  "description": "Something chaotic with my chat. I'll know it when I see it.",
+  "drafted": [
+    {
+      "text": "A viewer's chat message flies into the overlay as a glowing word inside a chaotic storm of other words, bouncing until it slams into another viewer's word and the mash-up is shown on screen and read aloud in a robotic voice.",
+      "outward": false
+    },
+    {
+      "text": "As more chat arrives, more words fill the storm, collisions happen more often, and mash-ups pile up faster than they finish playing through TTS.",
+      "outward": false
+    },
+    {
+      "text": "With chat silent, the overlay storm sits empty with no words inside and nothing plays through TTS.",
+      "outward": false
+    },
+    {
+      "text": "A viewer sending another message just adds a fresh word to the storm - their previous word stays where it is.",
+      "outward": false
+    },
+    {
+      "text": "After a stream restart, every word currently in the storm and every mash-up still waiting to play is still there.",
+      "outward": false
+    }
+  ],
+  "approved": [
+    {
+      "text": "A viewer's chat message flies into the overlay as a glowing word inside a chaotic storm of other words, bouncing until it slams into another viewer's word and the mash-up is shown on screen and read aloud in a robotic voice.",
+      "outward": false,
+      "edited": false
+    },
+    {
+      "text": "As more chat arrives, more words fill the storm, collisions happen more often, and mash-ups pile up faster than they finish playing through TTS.",
+      "outward": false,
+      "edited": false
+    },
+    {
+      "text": "With chat silent, the overlay storm sits empty with no words inside and nothing plays through TTS.",
+      "outward": false,
+      "edited": false
+    },
+    {
+      "text": "A viewer sending another message just adds a fresh word to the storm - their previous word stays where it is.",
+      "outward": false,
+      "edited": false
+    },
+    {
+      "text": "After a stream restart, every word currently in the storm and every mash-up still waiting to play is still there.",
+      "outward": false,
+      "edited": false
+    }
+  ],
+  "job": {
+    "id": "72842a61-3ff1-49fa-bfab-4098285d223f",
+    "streamerId": "dev-streamer",
+    "description": "Something chaotic with my chat. I'll know it when I see it.",
+    "platforms": [
+      "twitch"
+    ],
+    "status": "failed",
+    "round": 1,
+    "maxRounds": 3,
+    "rounds": [
+      {
+        "round": 1,
+        "problems": [
+          "The previous round's answer could not be read as a bundle. Answer with the complete JSON object the schema describes."
+        ],
+        "inputTokens": 49028,
+        "outputTokens": 64000
+      }
+    ],
+    "startedAt": 1789947273935,
+    "submitted": [
+      {
+        "text": "A viewer's chat message flies into the overlay as a glowing word inside a chaotic storm of other words, bouncing until it slams into another viewer's word and the mash-up is shown on screen and read aloud in a robotic voice.",
+        "outward": false,
+        "edited": false
+      },
+      {
+        "text": "As more chat arrives, more words fill the storm, collisions happen more often, and mash-ups pile up faster than they finish playing through TTS.",
+        "outward": false,
+        "edited": false
+      },
+      {
+        "text": "With chat silent, the overlay storm sits empty with no words inside and nothing plays through TTS.",
+        "outward": false,
+        "edited": false
+      },
+      {
+        "text": "A viewer sending another message just adds a fresh word to the storm - their previous word stays where it is.",
+        "outward": false,
+        "edited": false
+      },
+      {
+        "text": "After a stream restart, every word currently in the storm and every mash-up still waiting to play is still there.",
+        "outward": false,
+        "edited": false
+      }
+    ],
+    "scenarios": [
+      {
+        "text": "A viewer's chat message flies into the overlay as a glowing word inside a chaotic storm of other words, bouncing until it slams into another viewer's word and the mash-up is shown on screen and read aloud in a robotic voice.",
+        "outward": false
+      },
+      {
+        "text": "As more chat arrives, more words fill the storm, collisions happen more often, and mash-ups pile up faster than they finish playing through TTS.",
+        "outward": false
+      },
+      {
+        "text": "With chat silent, the overlay storm sits empty with no words inside and nothing plays through TTS.",
+        "outward": false
+      },
+      {
+        "text": "A viewer sending another message just adds a fresh word to the storm - their previous word stays where it is.",
+        "outward": false
+      },
+      {
+        "text": "After a stream restart, every word currently in the storm and every mash-up still waiting to play is still there.",
+        "outward": false
+      }
+    ],
+    "name": "",
+    "summary": "",
+    "problems": [
+      "The previous round's answer could not be read as a bundle. Answer with the complete JSON object the schema describes."
+    ],
+    "finishedAt": 1789947666330
+  },
+  "rounds": [
+    {
+      "id": "73c2f320-5d69-4604-b151-64bdd186b3b2",
+      "runId": "72842a61-3ff1-49fa-bfab-4098285d223f",
+      "seq": 4,
+      "kind": "round",
+      "status": "failed",
+      "round": 1,
+      "model": "MiniMax-M3",
+      "role": "generate",
+      "inputTokens": 49028,
+      "outputTokens": 64000,
+      "cachedInputTokens": 256,
+      "reasoningTokens": 63998,
+      "latencyMs": null,
+      "retries": 0,
+      "payload": {
+        "problems": [
+          "The previous round's answer could not be read as a bundle. Answer with the complete JSON object the schema describes."
+        ]
+      },
+      "files": {},
+      "createdAt": "2026-09-20T23:41:06.326Z"
+    }
+  ]
+}
