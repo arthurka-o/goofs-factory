@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import {
   DEFAULT_MAX_ATTEMPTS,
+  codegenTools,
   draftScenarios,
   formatValidationProblems,
   generateGoof,
@@ -10,6 +11,8 @@ import {
   triageScenarios,
   writeChangelog,
   type GenerationAttempt,
+  type ToolCallRow,
+  type ToolResultRow,
 } from "@goofs/codegen";
 import {
   LlmAnswerUnusableError,
@@ -24,6 +27,7 @@ import type {
   PlatformId,
   Scenario,
   SubmittedScenario,
+  ToolEventPayload,
 } from "@goofs/types";
 import {
   applyGenerationFailure,
@@ -138,6 +142,42 @@ function logLlmError(
     ...(err.usage ? { usage: err.usage } : {}),
     payload: errorEventPayload(err, phase, retrying),
   });
+}
+
+/**
+ * Builds the `onToolEvent` callback the agent loop in `@goofs/codegen` fires for every
+ * tool invocation. Two rows land in `generation_events` per call (call then result); the
+ * dashboard's "model activity" timeline reads them in order.
+ *
+ * v2 only. Returns `undefined` when no tools are configured, which lets every call site
+ * skip the `onToolEvent` parameter rather than threading `undefined` through five places.
+ * Same condition that gates the v2 path on the codegen side.
+ */
+function buildToolEventCallback(
+  ctx: GenerationContext
+): ((row: ToolCallRow | ToolResultRow) => void) | undefined {
+  if ((ctx.deps.tools?.length ?? 0) === 0) return undefined;
+  return (row) => {
+    const payload: ToolEventPayload = {
+      name: row.name,
+      ok: row.kind === "tool-result" ? row.ok : true,
+      t: row.t,
+      ...(row.kind === "tool-call" ? { args: row.args } : {}),
+      ...(row.kind === "tool-result" && row.result !== undefined
+        ? { result: row.result }
+        : {}),
+      ...(row.kind === "tool-result" ? { durationMs: row.durationMs } : {}),
+      ...(row.kind === "tool-result" && !row.ok && row.error !== undefined
+        ? { error: row.error }
+        : {}),
+    };
+    ctx.log.event(ctx.job.id, {
+      kind: row.kind,
+      status: "ok",
+      role: "generate",
+      payload,
+    });
+  };
 }
 
 /**
@@ -283,6 +323,7 @@ export async function runRevision(
 
     checkCancelled(ctx);
 
+    const onToolEvent = buildToolEventCallback(ctx);
     const result = await reviseGoof({
       provider,
       example,
@@ -295,6 +336,8 @@ export async function runRevision(
       maxAttempts: deps.maxAttempts ?? DEFAULT_MAX_ATTEMPTS,
       ...(deps.bundleReasoning ? { reasoning: deps.bundleReasoning } : {}),
       ...(deps.testsReasoning ? { testsReasoning: deps.testsReasoning } : {}),
+      ...(deps.tools && deps.tools.length > 0 ? { tools: deps.tools } : {}),
+      ...(onToolEvent ? { onToolEvent } : {}),
       runTests: runBundleTests,
       onRetry: (err) => {
         console.warn(`[revision] ${job.id}: ${err.message} — asking once more`);
@@ -463,6 +506,7 @@ export async function runGeneration(ctx: GenerationContext): Promise<void> {
 
     checkCancelled(ctx);
 
+    const onToolEvent = buildToolEventCallback(ctx);
     const result = await generateGoof({
       provider,
       example,
@@ -472,6 +516,8 @@ export async function runGeneration(ctx: GenerationContext): Promise<void> {
       maxAttempts: deps.maxAttempts ?? DEFAULT_MAX_ATTEMPTS,
       ...(deps.bundleReasoning ? { reasoning: deps.bundleReasoning } : {}),
       ...(deps.testsReasoning ? { testsReasoning: deps.testsReasoning } : {}),
+      ...(deps.tools && deps.tools.length > 0 ? { tools: deps.tools } : {}),
+      ...(onToolEvent ? { onToolEvent } : {}),
       runTests: runBundleTests,
       onRetry: (err) => {
         console.warn(`[generation] ${job.id}: ${err.message} — asking once more`);

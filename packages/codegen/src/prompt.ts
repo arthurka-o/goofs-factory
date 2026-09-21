@@ -509,23 +509,25 @@ export function buildGenerationPrompt(
   tests = ""
 ): string {
   const sections = [`Write the bundle for this goof.\n\n"${description.trim()}"`];
+  // **Answer-mode instruction at the start of the turn**, before scenarios or
+  // tests. A model with a wide user turn (5+ drafted scenarios + a 7k+ char
+  // tests file) reads a long stream of input; a closing instruction alone
+  // gets buried, and the model narrates its reasoning through thousands of
+  // lines without ever calling `submit_answer`. Putting the directive
+  // first means the model reads it before getting into the detail — by the
+  // time it has worked through every test case, the instruction is the
+  // first thing it saw, not the last.
+  sections.push(
+    "When you have the full bundle, **call `submit_answer` once with the entire bundle as the" +
+      " arguments — every file, in the schema**. The tool call *is* the answer; the SDK" +
+      " validates the arguments against the schema before anything reaches the platform." +
+      " Do not narrate the bundle in prose or summarise it before submitting; the tool call" +
+      " is the only place a valid answer can land."
+  );
   if (scenarios.length > 0) {
     sections.push(renderScenarios(scenarios), renderOutwardRule(scenarios));
   }
   if (tests.trim().length > 0) sections.push(renderFixedTests(tests));
-  // Closing answer-mode instruction. v2's agent loop delivers the structured
-  // answer through a `submit_answer` tool call, not through prose — and the
-  // smoke proves a model can converge when the user turn is small, while the
-  // v2-first-shot battery showed a model narrating instead of submitting when
-  // the user turn is wide. The instruction is structural, not behavioural:
-  // it tells the model how the answer is delivered, at the end of the turn
-  // where attention is strongest, so the same prompt that converges on an
-  // empty-scenarios case converges on a drafted-scenarios case.
-  sections.push(
-    "When the bundle is complete, call `submit_answer` once with the entire bundle as the" +
-      " arguments — every file, in the schema. Do not write the bundle in prose; the tool call" +
-      " is the answer, and the SDK validates it against the schema before it reaches the platform."
-  );
   return sections.join("\n\n");
 }
 
@@ -549,6 +551,15 @@ export function buildRepairPrompt(
 ): string {
   const sections = [
     `The bundle you wrote for this goof does not pass validation.\n\n"${description.trim()}"`,
+    // Answer-mode instruction at the start, for the same reason as
+    // `buildGenerationPrompt`: a repair round's user turn is even wider
+    // (current bundle files + tests + problems list + scenarios) and the
+    // instruction has to come before the model gets into the detail.
+    "When you have the full bundle, **call `submit_answer` once with the entire bundle as the" +
+      " arguments — every file, in the schema**. The tool call *is* the answer; the SDK" +
+      " validates the arguments against the schema before anything reaches the platform." +
+      " Do not narrate the bundle in prose or summarise it before submitting; the tool call" +
+      " is the only place a valid answer can land.",
   ];
   if (scenarios.length > 0) {
     sections.push(renderScenarios(scenarios), renderOutwardRule(scenarios));
@@ -560,12 +571,7 @@ export function buildRepairPrompt(
       .map((line) => `- ${line}`)
       .join("\n")}`,
     "Fix the cause rather than the symptom, and answer with the complete bundle again — every" +
-      " file, including the ones you did not change.",
-    // Same closing instruction as `buildGenerationPrompt`: the answer arrives
-    // through `submit_answer`, not prose. See that function's note.
-    "When the bundle is complete, call `submit_answer` once with the entire bundle as the" +
-      " arguments — every file, in the schema. Do not write the bundle in prose; the tool call" +
-      " is the answer, and the SDK validates it against the schema before it reaches the platform."
+      " file, including the ones you did not change."
   );
   return sections.join("\n\n");
 }
