@@ -1,0 +1,25 @@
+{
+  "description": "A randomly chosen viewer gets their name on stream and their messages spoken.",
+  "reasoning": [],
+  "wall_ms": 789,
+  "text": "{\"verdict\":\"build\",\"reason\":\"Random viewer selection uses pool; name display uses overlay text; message reading uses chat:read; speaking messages uses tts. All within platform capabilities.\",\"missing\":\"\",\"dropped\":\"\",\"buildable\":\"\"}",
+  "content": [
+    {
+      "type": "text",
+      "text": "{\"verdict\":\"build\",\"reason\":\"Random viewer selection uses pool; name display uses overlay text; message reading uses chat:read; speaking messages uses tts. All within platform capabilities.\",\"missing\":\"\",\"dropped\":\"\",\"buildable\":\"\"}"
+    }
+  ],
+  "finishReason": "stop",
+  "usage": {
+    "inputTokens": 1381,
+    "inputTokenDetails": {
+      "noCacheTokens": 101,
+      "cacheReadTokens": 1280,
+      "cacheWriteTokens": 0
+    },
+    "outputTokens": 51,
+    "outputTokenDetails": {},
+    "totalTokens": 1432
+  },
+  "warnings": []
+}

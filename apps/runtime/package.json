@@ -13,10 +13,13 @@
     "llm-probe": "tsx scripts/llm-probe.ts",
     "scenario-probe": "tsx scripts/scenario-probe.ts",
     "triage-probe": "tsx scripts/triage-probe.ts",
+    "triage-dump": "tsx scripts/triage-dump.ts",
+    "bundle-dump": "tsx scripts/bundle-dump.ts",
     "tests-probe": "tsx scripts/tests-probe.ts",
     "tts-probe": "tsx scripts/tts-probe.ts",
     "twitch-probe": "tsx scripts/twitch-probe.ts",
     "platform-probe": "tsx scripts/platform-probe.ts",
+    "v2-smoke": "tsx scripts/v2-smoke.ts",
     "typecheck": "tsc --noEmit",
     "test": "node --import tsx --test test/*.test.ts"
   },
@@ -43,7 +46,9 @@
     "zod": "^4.4.3"
   },
   "devDependencies": {
+    "@ai-sdk/anthropic": "^4.0.39",
     "@goofs/contract-goofs": "workspace:*",
+    "ai": "^7.0.66",
     "@types/express": "^5.0.6",
     "@types/node": "^22.10.0",
     "@types/ws": "^8.18.1",

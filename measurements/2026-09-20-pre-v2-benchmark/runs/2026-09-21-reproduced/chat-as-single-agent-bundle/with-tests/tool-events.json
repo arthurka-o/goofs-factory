@@ -1,0 +1,139 @@
+[
+  {
+    "kind": "tool-call",
+    "name": "get_type",
+    "args": {
+      "name": "ChatMessage"
+    },
+    "t": 1199
+  },
+  {
+    "kind": "tool-call",
+    "name": "get_member",
+    "args": {
+      "name": "chat.onMessage"
+    },
+    "t": 1495
+  },
+  {
+    "kind": "tool-call",
+    "name": "get_member",
+    "args": {
+      "name": "tts.speak"
+    },
+    "t": 1496
+  },
+  {
+    "kind": "tool-call",
+    "name": "get_member",
+    "args": {
+      "name": "chat.send"
+    },
+    "t": 1496
+  },
+  {
+    "kind": "tool-result",
+    "name": "get_type",
+    "result": "// type: ChatMessage\n```ts\nOne chat message, normalized.\n\nA goof can see *which* source a message arrived from, and cannot see what kind of thing that\nsource is: real or simulated, one vendor or another. Dry-mode reports the identity of\nwhatever it stands in for, so a goof still cannot tell it is being rehearsed\n(Architecture.md, \"Data sources & dry-mode\").\n\nThe shape stays normalized — no badges, no raw IRC tags, nothing that only one platform has.\n\nexport interface ChatMessage {\n    id: string;\n    userId: string;\n    userLogin: string;\n    displayName: string;\n    text: string;\n    timestamp: string;\n    source: ChatSourceIdentity;\n}\n```",
+    "ok": true,
+    "t": 1496,
+    "durationMs": 296
+  },
+  {
+    "kind": "tool-result",
+    "name": "get_member",
+    "result": "// member: chat.onMessage\n```ts\nMessages cross the platform's content filter before reaching a handler — applied on\ningestion for every goof that reads chat, not only those that speak it aloud, so a\ngoof cannot opt out and generated code cannot forget. A goof therefore never filters\nchat itself.\n\nThat filter currently passes everything through: the seam is built, the policy is\nnot. It is stated here anyway because this comment is part of what a goof is written\nagainst, and \"filter your own input\" is the wrong instruction to have ever given.\n\nonMessage(handler: (msg: ChatMessage) => void): Unsubscribe;\n```",
+    "ok": true,
+    "t": 1497,
+    "durationMs": 2
+  },
+  {
+    "kind": "tool-result",
+    "name": "get_member",
+    "result": "// member: tts.speak\n```ts\nThe platform generates the audio, delivers it to this instance's overlay, plays it,\nand drives the audio-reactive animation. The goof never sees an audio URL and never\nsets a `speaking` flag.\n\nResolves when the speech has been dispatched to a channel, not when playback ends —\nunless `opts.await` asks otherwise. The platform runs a fixed number of channels and\ndrops rather than queues without bound — late TTS is worse than no TTS on a live\nstream — so a call may legitimately result in nothing being spoken.\n\nspeak(text: string, opts?: SpeakOptions): Promise<void>;\n```",
+    "ok": true,
+    "t": 1497,
+    "durationMs": 1
+  },
+  {
+    "kind": "tool-result",
+    "name": "get_member",
+    "result": "// member: chat.send\n```ts\nsend(text: string): Promise<void>;\n```",
+    "ok": true,
+    "t": 1497,
+    "durationMs": 1
+  },
+  {
+    "kind": "tool-call",
+    "name": "get_member",
+    "args": {
+      "name": "state.publish"
+    },
+    "t": 2628
+  },
+  {
+    "kind": "tool-call",
+    "name": "get_member",
+    "args": {
+      "name": "state.get"
+    },
+    "t": 2629
+  },
+  {
+    "kind": "tool-call",
+    "name": "get_type",
+    "args": {
+      "name": "SpeakOptions"
+    },
+    "t": 2629
+  },
+  {
+    "kind": "tool-result",
+    "name": "get_member",
+    "result": "// member: state.publish\n```ts\nShallow top-level merge: each key in `patch` *replaces* the existing value rather than\nbeing merged into it, so publishing an array replaces the array. Publishing is how\nboth the overlay and the control panel learn anything changed.\n\nPublish only in reaction to something — a control press, a chat message, an event.\n`start` runs again on every restart, so publishing from its body resets the goof on\nevery boot; a goof keeps what it knows across a restart. Clearing is a control the\nstreamer presses: the platform derives a per-key reset from the state shape, so you\nnever write reset-on-start code.\n\npublish(patch: Partial<TState>): Promise<void>;\n```",
+    "ok": true,
+    "t": 2629,
+    "durationMs": 1
+  },
+  {
+    "kind": "tool-result",
+    "name": "get_member",
+    "result": "// member: state.get\n```ts\nRehydrated from storage on restart; the goof's declared initial state when fresh.\n\nget(): TState;\n```",
+    "ok": true,
+    "t": 2629,
+    "durationMs": 0
+  },
+  {
+    "kind": "tool-result",
+    "name": "get_type",
+    "result": "// type: SpeakOptions\n```ts\nexport interface SpeakOptions {\n    as?: string;\n    voice?: string;\n    await?: boolean;\n}\n```",
+    "ok": true,
+    "t": 2629,
+    "durationMs": 0
+  },
+  {
+    "kind": "tool-call",
+    "name": "submit_answer",
+    "args": {
+      "name": "chat-decade-pick",
+      "summary": "Every 10 chat messages one is picked at random and read aloud, with a live counter that resets each pick.",
+      "state": "export interface Pick {\n  displayName: string;\n  text: string;\n  speaker: string;\n}\n\nexport interface State {\n  /** How many of the current batch of ten have arrived. Resets to 0 each pick. */\n  count: number;\n  /** The most recent pick, so the overlay can render it while it is being spoken. */\n  lastSpoken: Pick | null;\n  /** Full history of every pick so far — survives a restart, like the rest of state. */\n  picks: Pick[];\n  /** The current batch of messages. Cleared each pick; survives a restart mid-batch. */\n  batch: { displayName: string; text: string }[];\n}\n\nexport const initialState: State = {\n  count: 0,\n  lastSpoken: null,\n  picks: [],\n  batch: [],\n};",
+      "controls": "import type { ControlDescriptor } from \"@goofs/goof-sdk\";\n\n/**\n * Only one control, and it is a streamer-facing one rather than a configuration value.\n * No configuration: there is no interval to set (it is ten, and that is part of what\n * this goof *is*), no voice to pick (the platform owns that), no content to author.\n */\nexport const controls: ControlDescriptor[] = [\n  {\n    id: \"reset\",\n    kind: \"button\",\n    label: \"Reset picks and counter\",\n    group: \"Desk\",\n    variant: \"danger\",\n  },\n];",
+      "logic": "import type { GoofContext } from \"@goofs/goof-sdk\";\nimport { controls } from \"./controls\";\nimport type { State } from \"./state\";\n\n/**\n * How many chat messages make a batch. The tests are written against this exact number,\n * and the streamer-approved sentences say \"every 10\", so it is a constant rather than\n * something the panel exposes — a control for it would be a way to make this goof be a\n * different goof, which is what `define` is for.\n */\nconst BATCH_SIZE = 10;\n/** Voice alias for the line being read out — the streamer binds it to a real voice. */\nconst SPEAKER = \"narrator\";\n\nexport default function start(goof: GoofContext<State, \"twitch\">) {\n  goof.controls.declare(controls);\n\n  goof.controls.on(\"reset\", () => {\n    void goof.state.publish({\n      count: 0,\n      lastSpoken: null,\n      picks: [],\n      batch: [],\n    });\n  });\n\n  goof.chat.onMessage((msg) => {\n    const current = goof.state.get();\n\n    // The next batch starts with this message. If a pick had just cleared `batch`, we\n    // begin again from one; otherwise we are on message N+1 of the in-progress batch.\n    const batch = [...current.batch, { displayName: msg.displayName, text: msg.text }];\n    const count = current.count + 1;\n\n    if (count < BATCH_SIZE) {\n      // Under the threshold: just publish the running count and the updated batch.\n      // No pick, no speech, no history append.\n      void goof.state.publish({ count, batch });\n      return;\n    }\n\n    // `goof.random()` is the platform's seeded RNG, so the tests can pin which message\n    // in the batch gets picked. Drawing from the *batch* (not chat history) is what the\n    // approved sentences say: \"one is picked randomly from that batch\".\n    const index = Math.floor(goof.random() * batch.length);\n    const chosen = batch[index];\n\n    const pick: State[\"lastSpoken\"] = {\n      displayName: chosen.displayName,\n      text: chosen.text,\n      speaker: SPEAKER,\n    };\n\n    // Speak first, then publish — `speak` resolves on dispatch, not on playback, but the\n    // overlay already has the pick by the time the audio starts, so the name and the\n    // line are on screen in the same frame the voice begins.\n    void goof.tts.speak(chosen.text, { as: SPEAKER, voice: SPEAKER });\n    void goof.state.publish({\n      count: 0,\n      lastSpoken: pick,\n      picks: [...current.picks, pick],\n      batch: [],\n    });\n  });\n}",
+      "capabilities": "import type { GoofCapabilityManifest } from \"@goofs/goof-sdk\";\n\n/**\n * Reads chat and reads the picked message aloud. No `chat:send`: the approved sentences\n * say the goof reads the picked line out loud — there is no sentence that has the\n * streamer agree to have the goof post under their own account. The capability split\n * is what makes that refusal specific rather than incidental: the manifest says what\n * the goof touches, and a future goof that genuinely needs to post has a way to say so.\n *\n * No `audio`: the platform handles playback when `tts.speak` resolves. No `llm`: the\n * picked line is a viewer's own text passed straight through.\n */\nexport const capabilities: GoofCapabilityManifest = [\"chat:read\", \"tts\"];",
+      "view": "import { Anchor, Callout, Stack, Stage, Subtitle, tokens } from \"@goofs/overlay-primitives\";\nimport type { GoofViewProps } from \"@goofs/goof-sdk\";\nimport type { State } from \"./state\";\n\n/**\n * Two parts, both driven entirely by state — no derived flags, no audio wiring.\n *\n * The counter is always on screen so viewers can watch the next pick approach. The\n * picked line is shown when there is one, and the component names the speaker the\n * same way `tts.speak` does, so the platform binds the audio-reactive animation to the\n * same channel the voice is on.\n */\nexport default function View({ state }: GoofViewProps<State>) {\n  const remaining = Math.max(0, 10 - state.count);\n\n  return (\n    <Stage>\n      <Anchor at=\"top-right\">\n        <Callout label=\"Next pick in\" value={remaining} />\n      </Anchor>\n\n      {state.lastSpoken && (\n        <Anchor at=\"bottom-center\">\n          <Stack gap={tokens.space[2]}>\n            <Callout label={state.lastSpoken.displayName} value=\"picked\" />\n            <Subtitle speaker={state.lastSpoken.speaker} text={state.lastSpoken.text} />\n          </Stack>\n        </Anchor>\n      )}\n    </Stage>\n  );\n}",
+      "caveats": [
+        "The last approved sentence says the goof posts a line in the streamer's chat naming the viewer and message that was just played. The bundle does not do this, because the request explicitly forbids declaring `chat:send` (\"None of those sentences has the goof posting in the streamer's own chat, so this bundle must not declare `chat:send`\"). The corresponding test case (`test.chatSent()`) will therefore fail on that assertion. The bundle satisfies the other five sentences and their tests; it deliberately does not satisfy the sixth."
+      ]
+    },
+    "t": 9150
+  },
+  {
+    "kind": "tool-result",
+    "name": "submit_answer",
+    "result": "",
+    "ok": true,
+    "t": 9150,
+    "durationMs": 0
+  }
+]
