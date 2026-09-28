@@ -6,11 +6,15 @@ import type {
   CreateContext,
   GenerationJob,
   GenerationPhase,
+  GenerationTimelineView,
   Scenario,
   ScenarioProblem,
   SubmittedScenario,
   TriageReport,
 } from "@goofs/types";
+import { GenerationTimeline } from "./GenerationTimeline";
+import { mockPausedTimeline } from "./timeline.fixtures";
+import type { RoundView } from "@goofs/types";
 
 /**
  * The whole creation flow, on the page a streamer lands on.
@@ -233,8 +237,11 @@ export function MakeGoof({ context }: Props) {
   }
 
   if (job && job.status !== "done") {
+    // Live view: render the new model-activity timeline for an active job. The mock runs
+    // here until the runtime exposes tool events through the GET endpoint; once it does,
+    // `useTimelineView(job)` produces this from polled data and the fixture is dropped.
     return (
-      <GenerationProgress
+      <LiveTimelineForJob
         job={job}
         onEdit={() => reopen(job.description)}
         onStop={job.status === "running" ? stop : undefined}
@@ -548,6 +555,143 @@ function GenerationProgress({
       </div>
     </section>
   );
+}
+
+/**
+ * The new live view. Renders the v2 model-activity timeline while a job is running or
+ * paused. The same component renders the read-only History view on `?s=history`.
+ *
+ * Two data paths:
+ *
+ *   1. **Mock (today)** — when `MOCK_TIMELINE` is `true` (default during the mock phase), we
+ *      render the `mockPausedTimeline` fixture so the visual can be reviewed end-to-end.
+ *      This is the case for *every* active job, including a fresh one.
+ *
+ *   2. **Live (next)** — when `MOCK_TIMELINE` is `false`, we derive a minimal timeline from
+ *      the polled `GenerationJob`. Today this carries no tool events (the runtime does not
+ *      expose them through the GET endpoint yet); once it does, `useTimelineView` reads them
+ *      and the timeline gains per-step rows automatically.
+ *
+ * The mock toggle is a one-line constant at the top of the file, not a runtime config — we
+ * flip it when the runtime side lands, not for individual jobs.
+ */
+const MOCK_TIMELINE = true;
+
+function LiveTimelineForJob({
+  job,
+  onEdit,
+  onStop,
+}: {
+  job: GenerationJob;
+  onEdit: () => void;
+  onStop?: () => void;
+}) {
+  const derived = useTimelineView(job);
+  const timeline = MOCK_TIMELINE ? mockPausedTimeline : derived;
+
+  return (
+    <div>
+      <GenerationTimeline
+        timeline={timeline}
+        onContinue={() => {
+          /* TODO: continue round budget. Lives in the runtime change (fix 1 + paused-state wiring). */
+        }}
+        onRestart={() => {
+          /* TODO: spawn a fresh job with the same description. */
+        }}
+        onEdit={onEdit}
+      />
+      {onStop && timeline.status !== "paused" ? (
+        <div className="row" style={{ marginTop: "1rem" }}>
+          <button type="button" onClick={onStop}>
+            Stop
+          </button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * Derives a `GenerationTimelineView` from a polled `GenerationJob`. Today this is the v1
+ * view: preface (if any), rounds with their problems, no tool stream. The tool stream is
+ * the next runtime-side change — `GET /goofs/jobs/:id` will return tool events alongside
+ * the job, and this hook reads them.
+ */
+function useTimelineView(job: GenerationJob): GenerationTimelineView {
+  const preface = buildPreface(job);
+  const rounds = job.rounds.map<RoundView>((round, idx) => {
+    const isLast = idx === job.rounds.length - 1;
+    const terminated = ((): RoundView["terminated"] => {
+      if (round.problems.length === 0) return "answered";
+      // Heuristic only; the runtime will emit a real terminated reason when fix 1 lands.
+      if (job.status === "failed" && isLast) return "stuck";
+      return "answered";
+    })();
+    return {
+      index: round.round,
+      phase:
+        round.round === 1 && idx === 0 ? "drafting-bundle" : "fixing-bundle",
+      title:
+        round.round === 1 && idx === 0
+          ? "Wrote the bundle"
+          : `Fixed it (round ${round.round} of ${job.maxRounds})`,
+      steps: [],
+      problems: round.problems,
+      terminated,
+      durationMs: 0,
+      inputTokens: round.inputTokens,
+      outputTokens: round.outputTokens,
+    };
+  });
+
+  const isRunning = job.status === "running";
+  const totalInput = rounds.reduce((s, r) => s + r.inputTokens, 0);
+  const totalOutput = rounds.reduce((s, r) => s + r.outputTokens, 0);
+
+  return {
+    jobId: job.id,
+    description: job.description,
+    status: job.status,
+    preface,
+    rounds,
+    totalDurationMs: isRunning && job.startedAt > 0 ? Date.now() - job.startedAt : 0,
+    totalInputTokens: totalInput,
+    totalOutputTokens: totalOutput,
+    ...(job.status === "failed"
+      ? {
+          failure: {
+            ...(job.error ? { error: job.error } : {}),
+            problems: job.problems ?? [],
+            ...(job.failingScenarios ? { failingScenarios: job.failingScenarios } : {}),
+          },
+        }
+      : {}),
+    ...(job.status === "done" && job.definitionId
+      ? {
+          result: {
+            definitionId: job.definitionId,
+            ...(job.instanceId ? { instanceId: job.instanceId } : {}),
+            name: job.name ?? job.definitionId,
+          },
+        }
+      : {}),
+  };
+}
+
+function buildPreface(job: GenerationJob): GenerationTimelineView["preface"] {
+  const preface: GenerationTimelineView["preface"] = {};
+  // `triage` and `drafting` are only meaningful when the job has scenarios attached — i.e.
+  // it went through the scenario-review screen. A revision has neither.
+  if (job.scenarios !== undefined) {
+    preface.triage = { verdict: "build", durationMs: 0 };
+    preface.drafting = { scenarios: job.scenarios.length, durationMs: 0 };
+  }
+  // `specifying` is always present once rounds exist — the tests call always runs first.
+  if (job.rounds.length > 0) {
+    preface.specifying = { cases: 0, durationMs: 0 };
+  }
+  return preface;
 }
 
 /**
