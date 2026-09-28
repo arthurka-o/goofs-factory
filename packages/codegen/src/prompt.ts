@@ -422,8 +422,13 @@ ${
 
 - **Pin every draw** with \`test.random\` when the outcome depends on chance. A test that is
   only usually true is worse than none: it can pass by luck on code that is broken.
-- **\`test.advance\` moves \`goof.now()\` and nothing else** — a \`setTimeout\` the goof
-  set does not fire early. Never assert that something happens on its own after a delay.
+- **\`test.advance\` moves \`goof.now()\` and fires the timers that come due** — a
+  \`setTimeout\` the goof set does run when the test advances past it, so a goof whose
+  behaviour is a delay *is* assertable. Give it a real deadline, not a sleep: advance just
+  short of it and assert the state is unchanged, then advance the rest and assert it changed.
+  Nothing fires on its own, so a case never waits out a real delay. \`Date\` and
+  \`setImmediate\` are not faked — express a delay as a \`setTimeout\` and read the clock
+  through \`goof.now()\`.
 - **Assert what was asked for and stop there.** A case that also pins down *how* it is done
   fails an implementation that is right.
 - If something asked for cannot be observed through the handle above, assert the closest thing

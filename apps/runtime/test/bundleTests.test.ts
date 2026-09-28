@@ -52,6 +52,122 @@ describe("a bundle's own tests", () => {
 });
 
 /**
+ * Bingo, with a mark that fades on its own after five seconds.
+ *
+ * The shape of sentence `docs/STATUS.md` calls out as unassertable: *"the card stays on screen
+ * for five seconds before fading out"* is a real timer, and `test.advance` used to move
+ * `goof.now()` and nothing else — so a case written for it could never pass, and the repair
+ * loop's answer was to keep buying rounds to fix a goof that was already right.
+ */
+const TIMED_FADE =
+  "    void goof.state.publish({ marked: next.marked, lines: next.lines });\n    republish(next);";
+const FADING_FADE =
+  "    void goof.state.publish({ marked: next.marked, lines: next.lines });\n" +
+  "    republish(next);\n" +
+  "    // The mark fades on its own after five seconds.\n" +
+  "    setTimeout(() => {\n" +
+  "      const current = goof.state.get();\n" +
+  "      const faded: State = { ...current, marked: [], lines: [] };\n" +
+  "      void goof.state.publish({ marked: faded.marked, lines: faded.lines });\n" +
+  "      republish(faded);\n" +
+  "    }, 5_000);";
+
+function bingoWithFadingMark(source: string): Promise<GoofBundleFiles> {
+  return bingoWithTest(source).then((files) => {
+    const patched = files["logic.ts"].replace(TIMED_FADE, FADING_FADE);
+    assert.notEqual(patched, files["logic.ts"], "the anchor for the fading mark is still there");
+    files["logic.ts"] = patched;
+    return files;
+  });
+}
+
+describe("a goof whose behaviour is a delay", () => {
+  // `board:<index>` is how a grid press reaches the board — `CELL_PREFIX` plus the cell index,
+  // which is what the existing bingo cases use.
+  const MARK = `await test.press("board:0", "0");`;
+
+  test("the delay is assertable, and lands on the deadline the goof chose", async () => {
+    const files = await bingoWithFadingMark(
+      singleCase(
+        "the mark is gone five seconds after it went on",
+        `
+        ${MARK}
+        test.assert(test.state().marked.length === 1, "marked at once");
+        await test.advance(4_999);
+        test.assert(test.state().marked.length === 1, "still marked just before the deadline");
+        await test.advance(1);
+        test.assert(test.state().marked.length === 0, "gone on the fifth second");
+        `
+      )
+    );
+
+    assert.deepEqual(await runBundleTests(files), []);
+  });
+
+  /**
+   * The negative control, and the one that matters. If the harness fired every timer the moment
+   * it was set, the case above would pass and so would this one — and "five seconds" would be a
+   * fiction the harness told the model, which is worse than the gap it closed. A timer that has
+   * not been advanced to has not fired.
+   */
+  test("a timer the case never advances to does not fire", async () => {
+    const files = await bingoWithFadingMark(
+      singleCase(
+        "asserted without waiting",
+        `
+        ${MARK}
+        test.assert(test.state().marked.length === 0, "gone immediately, which is not a delay");
+        `
+      )
+    );
+
+    const problems = await runBundleTests(files);
+    assert.equal(problems.length, 1);
+    assert.match(problems[0].message, /gone immediately/);
+  });
+
+  /** The boundary is the goof's, not the harness's: 4s of a 5s hold is still held. */
+  test("advancing less than the deadline leaves the state alone", async () => {
+    const files = await bingoWithFadingMark(
+      singleCase(
+        "advanced four seconds",
+        `
+        ${MARK}
+        await test.advance(4_000);
+        test.assert(test.state().marked.length === 0, "faded after four seconds, not five");
+        `
+      )
+    );
+
+    const problems = await runBundleTests(files);
+    assert.equal(problems.length, 1);
+    assert.match(problems[0].message, /faded after four seconds/);
+  });
+
+  test("a case never waits out the delay in real time", async () => {
+    const files = await bingoWithFadingMark(
+      singleCase(
+        "advances past a long hold",
+        `
+        ${MARK}
+        // Without this the case would pass on a board that was never marked at all, which is
+        // what it did the first time this was written.
+        test.assert(test.state().marked.length === 1, "marked before the hour passes");
+        await test.advance(60 * 60 * 1000);
+        test.assert(test.state().marked.length === 0, "gone after an hour");
+        `
+      )
+    );
+
+    const started = Date.now();
+    assert.deepEqual(await runBundleTests(files), []);
+    // The child is spawned, the bundle compiled and the case run. A harness that slept for the
+    // hour would blow straight past this, and so would the parent's own 15s kill.
+    assert.ok(Date.now() - started < 15_000, "an hour of logical time is not an hour of real time");
+  });
+});
+
+/**
  * What the child process is for.
  *
  * Each of these is a bundle that, run in the runtime's own process, would take the runtime
