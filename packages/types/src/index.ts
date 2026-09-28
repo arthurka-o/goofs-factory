@@ -849,6 +849,25 @@ export interface ToolEventPayload {
   batchOf?: string;
 }
 
+/**
+ * One `tool-call` / `tool-result` row as `GET /goofs/jobs/:id` returns it.
+ *
+ * Raw rather than paired: the runtime hands over what the log holds, ordered by `seq`, and the
+ * browser pairs each call with its result. Pairing server-side would be tidier, but the round
+ * summary the steps hang off (`RoundView`) is derived on the same side as the pairing, and
+ * splitting the two puts the boundary in the wrong place.
+ *
+ * `round` is here because `payload.t` is milliseconds *since that round started* — on its own
+ * it says nothing about which round a step belongs to, and two rounds both starting at 0 would
+ * interleave into one stream.
+ */
+export interface ToolEventView {
+  kind: "tool-call" | "tool-result";
+  /** 1-based round that wrote the row. Null when the log recorded none. */
+  round: number | null;
+  payload: ToolEventPayload;
+}
+
 /** `kind: "compile"` — the bundle handed to the real loader. `status: "failed"` if it did not. */
 export interface CompileEventPayload {
   definitionId?: string;

@@ -20,7 +20,7 @@ export async function GET(
   const { jobId } = await params;
 
   try {
-    return NextResponse.json({ ok: true, job: await fetchGenerationJob(jobId) });
+    return NextResponse.json({ ok: true, ...(await fetchGenerationJob(jobId)) });
   } catch (err) {
     const status = err instanceof RuntimeApiError ? err.status : 500;
     return NextResponse.json(

@@ -178,6 +178,11 @@ function buildToolEventCallback(
       kind: row.kind,
       status: "ok",
       role: "generate",
+      // Which round this was, so the dashboard can group the steps under the round they belong
+      // to. Without it every row lands with `round: null` and the whole run reads as one
+      // undifferentiated stream — `payload.t` is milliseconds *since this round started*, so it
+      // cannot stand in, and two rounds both starting near zero would interleave.
+      round: ctx.job.round,
       payload,
     });
   };
