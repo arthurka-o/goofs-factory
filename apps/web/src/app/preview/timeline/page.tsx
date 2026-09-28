@@ -1,0 +1,52 @@
+import { mockPausedTimeline, mockDoneTimeline, mockFailedTimeline } from "@/app/_home/timeline.fixtures";
+import { TimelinePreview } from "./TimelinePreview";
+
+/**
+ * The mock timeline, on a route that's not behind auth. Same data the History section shows
+ * for its empty state and the live MakeGoof path uses while the runtime-side event plumbing
+ * is being wired.
+ *
+ * Use this to review the visual without signing in. The page is deliberately minimal — no
+ * dashboard chrome, no nav, just the timeline.
+ */
+export default function TimelinePreviewPage() {
+  return (
+    <div className="preview-page">
+      <header className="preview-head">
+        <h1>Generation timeline — preview</h1>
+        <p>
+          Three states of the v2 model-activity panel, on mock data. The same component
+          renders the live view while a job runs (<code>/?s=make</code>) and the read-only
+          history (<code>/?s=history</code>).
+        </p>
+      </header>
+
+      <div className="preview-grid">
+        <section>
+          <h2>Paused — fullscreen image on trigger</h2>
+          <p className="muted">
+            Round 2 hit its budget without converging. The model called{" "}
+            <code>submit_answer</code> four times with the same bundle. This is the case
+            from the real 75041e30-… run on 2026-09-28.
+          </p>
+          <TimelinePreview timeline={mockPausedTimeline} />
+        </section>
+
+        <section>
+          <h2>Done — chat pick</h2>
+          <p className="muted">A clean run, converged on round 1.</p>
+          <TimelinePreview timeline={mockDoneTimeline} />
+        </section>
+
+        <section>
+          <h2>Failed — slideshow of recent subs</h2>
+          <p className="muted">
+            Type errors across all 3 rounds. The streamer is shown the failing sentences
+            and given the option to reword or restart.
+          </p>
+          <TimelinePreview timeline={mockFailedTimeline} />
+        </section>
+      </div>
+    </div>
+  );
+}

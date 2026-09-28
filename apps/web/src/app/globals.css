@@ -2745,3 +2745,653 @@ summary {
   border-radius: var(--r-sm);
   font: inherit;
 }
+
+/* ----------------------------------------------------------------------
+ * Generation timeline (the v2 model-activity panel)
+ *
+ * One vertical log with three levels: preface (triage / draft / tests),
+ * rounds (each with its tool stream and outcome), and the pause/fail/done
+ * action card. The aesthetic is OpenCode-shaped: monospace tool glyphs,
+ * hairline connectors, no decorative chrome.
+ * -------------------------------------------------------------------- */
+
+.gt {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  padding: 1rem 1.25rem 1.25rem;
+}
+
+/*
+ * Inside a History row the parent already supplies the card chrome — the inner .gt would
+ * draw a second border on top of it. Drop the border (and the rounding, which would
+ * otherwise look mismatched against the parent's edges) and let the timeline breathe.
+ */
+.history-row-body .gt {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  padding: 0.75rem 0 0;
+}
+
+.gt-head {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding-bottom: 0.75rem;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 0.5rem;
+}
+
+.gt-head-title {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 1.05rem;
+}
+
+.gt-head-desc {
+  color: var(--muted);
+  font-size: 0.92rem;
+  line-height: 1.4;
+}
+
+.gt-head-meta {
+  display: flex;
+  gap: 0.5rem;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.gt-spinner {
+  display: inline-block;
+  width: 0.85rem;
+  height: 0.85rem;
+  border: 2px solid var(--border);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: gt-spin 0.8s linear infinite;
+}
+
+@keyframes gt-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.gt-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+/* Preface rows (triage / drafting / specifying). */
+.gt-row-pre {
+  display: grid;
+  grid-template-columns: 1.4rem 1fr auto auto;
+  gap: 0.5rem;
+  align-items: baseline;
+  padding: 0.3rem 0;
+  font-size: 0.92rem;
+  color: var(--muted);
+}
+
+.gt-row-pre.is-done {
+  color: var(--fg);
+}
+
+.gt-row-pre .gt-glyph {
+  font-family: var(--mono);
+  color: var(--muted);
+}
+
+.gt-row-pre.is-done .gt-glyph {
+  color: var(--accent);
+}
+
+.gt-row-label {
+  font-weight: 500;
+}
+
+.gt-row-detail {
+  color: var(--muted);
+  font-size: 0.88rem;
+}
+
+.gt-row-time {
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 0.82rem;
+}
+
+/* Round sections — one per round, with its tool stream inside. */
+.gt-round {
+  border-left: 2px solid var(--border);
+  margin-left: 0.6rem;
+  padding: 0.5rem 0 0.5rem 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.gt-round-ok {
+  border-left-color: var(--accent);
+}
+
+.gt-round-paused {
+  border-left-color: #c08a2a;
+}
+
+.gt-round-failed {
+  border-left-color: var(--danger, #c0392b);
+}
+
+.gt-round-active {
+  border-left-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 4%, transparent);
+  border-radius: var(--r-sm);
+}
+
+.gt-round-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.gt-round-meta {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.gt-round-dot {
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 50%;
+  background: var(--border);
+  flex-shrink: 0;
+}
+
+.gt-round-dot-ok {
+  background: var(--accent);
+}
+
+.gt-round-dot-paused {
+  background: #c08a2a;
+}
+
+.gt-round-dot-failed {
+  background: var(--danger, #c0392b);
+}
+
+.gt-round-dot-active {
+  background: var(--accent);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 25%, transparent);
+  animation: gt-pulse 1.5s ease-in-out infinite;
+}
+
+@keyframes gt-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 25%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 0 7px color-mix(in srgb, var(--accent) 8%, transparent);
+  }
+}
+
+.gt-round-title {
+  font-weight: 500;
+}
+
+.gt-round-time {
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 0.82rem;
+}
+
+.gt-badge {
+  font-size: 0.72rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 0.1rem 0.45rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  color: var(--muted);
+  background: var(--sunk);
+}
+
+.gt-badge-ok {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
+}
+
+.gt-badge-paused {
+  color: #c08a2a;
+  border-color: color-mix(in srgb, #c08a2a 40%, var(--border));
+}
+
+.gt-badge-failed {
+  color: var(--danger, #c0392b);
+  border-color: color-mix(in srgb, var(--danger, #c0392b) 40%, var(--border));
+}
+
+.gt-badge-active {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
+}
+
+/* The agent's tool stream — one row per tool invocation. */
+.gt-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.gt-step {
+  display: grid;
+  grid-template-columns: 1.2rem 7.5rem 1fr auto auto;
+  gap: 0.5rem;
+  align-items: baseline;
+  padding: 0.2rem 0.3rem;
+  border-radius: var(--r-sm);
+  font-size: 0.88rem;
+}
+
+.gt-step:hover {
+  background: var(--sunk);
+}
+
+.gt-step-failed {
+  color: var(--danger, #c0392b);
+}
+
+.gt-step-dup {
+  opacity: 0.65;
+}
+
+.gt-step-dup:hover {
+  opacity: 1;
+}
+
+.gt-step-glyph {
+  font-family: var(--mono);
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.gt-step-kind {
+  color: var(--muted);
+  font-size: 0.82rem;
+  /* Normal case, not mono — "read method" reads better in a sans face than "read method" in mono. */
+  font-family: var(--sans, system-ui);
+}
+
+.gt-step-what {
+  color: var(--fg);
+  font-family: var(--mono);
+  font-size: 0.86rem;
+}
+
+.gt-step-dup-tag {
+  margin-left: 0.4rem;
+  color: var(--muted);
+  font-family: var(--sans, system-ui);
+  font-size: 0.78rem;
+  font-style: italic;
+}
+
+.gt-step-time {
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 0.8rem;
+}
+
+.gt-step-error-inline {
+  color: var(--danger, #c0392b);
+  font-size: 0.8rem;
+  cursor: help;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 18rem;
+}
+
+/*
+ * Reasoning preview — a one-line italic that sits inline with the tool name. Always
+ * visible when present, full reasoning lives behind the "show reasoning" toggle.
+ * Collapsed-by-default is the streamer's preference (per the OpenCode-shape read):
+ * the preview is the "what was the model thinking" hint, the full text is the
+ * "i actually need to know" deeper dive.
+ */
+.gt-step-reasoning-preview {
+  margin-left: 0.5rem;
+  color: var(--muted);
+  font-style: italic;
+  font-size: 0.82rem;
+  font-family: var(--sans, system-ui);
+}
+
+/*
+ * Batch tool calls (`lookup({names: [...]})`) render as one row that expands on click
+ * to show the per-name list. The primary row carries the count in `what` and shares
+ * `durationMs` with all the names — one tool call, one wall-time number.
+ */
+.gt-step-batch-toggle {
+  background: transparent;
+  border: 0;
+  color: var(--muted);
+  font-size: 0.78rem;
+  cursor: pointer;
+  padding: 0;
+  text-decoration: underline dotted;
+}
+
+.gt-step-batch-toggle:hover {
+  color: var(--fg);
+}
+
+.gt-step-batch-list {
+  grid-column: 2 / -1;
+  list-style: none;
+  margin: 0.25rem 0 0;
+  padding: 0.4rem 0.6rem;
+  background: var(--sunk);
+  border-radius: var(--r-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+}
+
+.gt-step-batch-item {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  font-size: 0.82rem;
+}
+
+.gt-step-batch-item.gt-step-failed {
+  color: var(--danger, #c0392b);
+}
+
+.gt-step-batch-name {
+  font-family: var(--mono);
+  font-size: 0.82rem;
+}
+
+.gt-step-reasoning-toggle {
+  background: transparent;
+  border: 0;
+  color: var(--muted);
+  font-size: 0.78rem;
+  cursor: pointer;
+  padding: 0;
+  text-decoration: underline dotted;
+}
+
+.gt-step-reasoning-toggle:hover {
+  color: var(--fg);
+}
+
+.gt-step-reasoning {
+  grid-column: 2 / -1;
+  padding: 0.5rem 0.75rem;
+  background: var(--sunk);
+  border-radius: var(--r-sm);
+  color: var(--muted);
+  font-size: 0.85rem;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+
+/* Round-level problems (what came back from validation/tests). */
+.gt-problems {
+  background: color-mix(in srgb, var(--danger, #c0392b) 5%, transparent);
+  border-radius: var(--r-sm);
+  padding: 0.5rem 0.75rem;
+}
+
+.gt-problems-head {
+  font-weight: 600;
+  font-size: 0.85rem;
+  color: var(--danger, #c0392b);
+  margin-bottom: 0.25rem;
+}
+
+.gt-problems ul {
+  margin: 0;
+  padding-left: 1.2rem;
+  font-size: 0.85rem;
+  color: var(--fg);
+  line-height: 1.4;
+}
+
+.gt-problems li {
+  margin-bottom: 0.2rem;
+}
+
+/* Action cards (pause / fail / done). */
+.gt-pause {
+  display: grid;
+  grid-template-columns: 2.5rem 1fr;
+  gap: 1rem;
+  padding: 1rem 1.25rem;
+  border-radius: var(--r);
+  background: var(--sunk);
+  border: 1px solid var(--border);
+  margin-top: 0.5rem;
+}
+
+.gt-pause-icon {
+  font-size: 1.5rem;
+  text-align: center;
+  line-height: 1;
+}
+
+.gt-pause-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.gt-pause-body p {
+  margin: 0;
+  color: var(--fg);
+  font-size: 0.92rem;
+  line-height: 1.5;
+}
+
+.gt-pause-body p.muted {
+  color: var(--muted);
+}
+
+.gt-pause-body .row {
+  margin-top: 0.5rem;
+}
+
+.gt-pause-failed {
+  background: color-mix(in srgb, var(--danger, #c0392b) 6%, var(--sunk));
+}
+
+.gt-pause-done {
+  background: color-mix(in srgb, var(--accent) 6%, var(--sunk));
+}
+
+/* History list rows. */
+.dash-history {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.history-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.history-row {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  overflow: hidden;
+}
+
+.history-row-head {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 0.7rem 1fr auto auto 1rem;
+  gap: 0.75rem;
+  align-items: center;
+  padding: 0.75rem 1rem;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.history-row-head:hover {
+  background: var(--sunk);
+}
+
+.history-dot {
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 50%;
+  background: var(--border);
+}
+
+.history-dot-paused {
+  background: #c08a2a;
+}
+
+.history-dot-running {
+  background: var(--accent);
+}
+
+.history-dot-done {
+  background: var(--accent);
+}
+
+.history-dot-failed {
+  background: var(--danger, #c0392b);
+}
+
+.history-dot-blocked {
+  background: var(--muted);
+}
+
+.history-dot-scenarios {
+  background: var(--muted);
+}
+
+.history-row-desc {
+  color: var(--fg);
+  font-size: 0.92rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.history-row-status {
+  font-size: 0.78rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 0.1rem 0.5rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+}
+
+.history-status-paused {
+  color: #c08a2a;
+  border-color: color-mix(in srgb, #c08a2a 40%, var(--border));
+}
+
+.history-status-running {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
+}
+
+.history-status-done {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
+}
+
+.history-status-failed {
+  color: var(--danger, #c0392b);
+  border-color: color-mix(in srgb, var(--danger, #c0392b) 40%, var(--border));
+}
+
+.history-status-blocked,
+.history-status-scenarios {
+  color: var(--muted);
+}
+
+.history-row-time {
+  font-size: 0.85rem;
+}
+
+.history-row-caret {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.history-row-body {
+  padding: 0.5rem 1rem 1rem;
+  border-top: 1px solid var(--border);
+}
+
+/* Preview route — standalone visual review of the timeline, no auth. */
+.preview-page {
+  max-width: 920px;
+  margin: 2rem auto;
+  padding: 0 1.25rem;
+  display: flex;
+  flex-direction: column;
+  gap: 2rem;
+}
+
+.preview-head h1 {
+  margin: 0 0 0.5rem;
+  font-size: 1.4rem;
+}
+
+.preview-head p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.95rem;
+  line-height: 1.5;
+}
+
+.preview-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 2rem;
+}
+
+.preview-grid section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.preview-grid h2 {
+  margin: 0;
+  font-size: 1.1rem;
+}
+
+.preview-grid p.muted {
+  margin: 0;
+}
