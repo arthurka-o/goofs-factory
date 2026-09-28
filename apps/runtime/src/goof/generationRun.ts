@@ -170,6 +170,9 @@ function buildToolEventCallback(
       ...(row.kind === "tool-result" && !row.ok && row.error !== undefined
         ? { error: row.error }
         : {}),
+      ...(row.kind === "tool-result" && row.batchSibling
+        ? { batchSibling: true, batchOf: row.batchOf ?? "" }
+        : {}),
     };
     ctx.log.event(ctx.job.id, {
       kind: row.kind,

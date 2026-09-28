@@ -10,6 +10,7 @@ import {
 import type { PlatformId } from "@goofs/goof-sdk";
 import type { Scenario } from "@goofs/types";
 import { contractSurface, testingSurface } from "./surface";
+import { renderSdkIndex } from "./tools";
 import { CONTRACT_FILE, contractModuleSource } from "./typecheck";
 import { formatValidationProblems, type ValidationProblem } from "./validate";
 
@@ -230,6 +231,12 @@ export function buildSystemPrompt(
   // call is one prefix-cache miss per repair loop rather than a worse repair.
   const includeWorkedExample = true;
   const includeTesting = callShape === "tests" || callShape === "reviseTests";
+  // **The SDK index** is included on every call shape, not just cold calls. Including
+  // it on `bundle` too costs nothing on the wire (the prefix cache already carries the
+  // bytes from round 0), and it makes the platform-block prefix identical across shapes
+  // — the property tests assert on. The only saving from excluding it would be on the
+  // very first call, and that's `bundleFirst`, which still includes it.
+  const includeSdkIndex = true;
   return `
 You write **goofs**: small interactive bits that run on a live Twitch stream. A streamer
 describes what they want in their own words and you produce the code for it.
@@ -253,10 +260,16 @@ ${contractSurface({ platforms })}
 ${platformNote === "" ? "" : `\n${platformNote}\n`}
 
 If you need a JSDoc comment, an overload signature, or a precise return type that the surface
-above does not expose, ask for it through the tools: \`get_member("chat.onMessage")\`,
-\`get_type("Pool")\`, or \`get_overlay_primitive("Stage")\`. Reach for them when you would
-otherwise be guessing, and not before — every call costs tokens, so fetch only what you will
-actually use.
+above does not expose, ask for it through the tool: \`lookup("chat.onMessage")\` or
+\`lookup("Pool")\` or \`lookup("Stage")\` — one tool covers methods, types, and overlay
+components. Reach for it when you would otherwise be guessing, and not before — every
+call costs tokens, so fetch only what you will actually use.${
+    includeSdkIndex
+      ? `
+
+${renderSdkIndex()}`
+      : ""
+  }
 
 When you have everything you need, call \`submit_answer\` once with the answer — its
 arguments are the answer itself, validated against the schema. Do not narrate your answer

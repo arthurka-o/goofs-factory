@@ -204,3 +204,51 @@ add Zod schemas alongside the HTTP route bodies. Mechanical.
 (`apps/runtime/src/wsServer.ts:27-33`) — an unguessable overlay token means the
 worst a forged `speechEnded` can do is start the next scripted step early. Zod
 here is hygiene, not security.
+
+## 10. Edit-in-place tool for the agent loop — `edit_file(path, hunks)`
+
+**Trigger:** any of (a) a measured round cost dominated by output tokens rather than
+the prompt, (b) a repair round that needed to change one file but emitted all five and
+truncated under `MAX_BUNDLE_OUTPUT_TOKENS`, (c) a product feature where a streamer edits
+in the dashboard while a generation is running and the model patches specific files.
+
+**Why now is not yet:** every round on record is dominated by the prompt, not the answer.
+The smoke (`apps/runtime/scripts/v2-smoke.ts`, 2026-09-21) measured 33k input / 2.4k
+output on a Tier-A spotlight case, with output under 10% of the round cost. The hand-written
+contract for codegen is "the answer is one coherent object" — `bundleSchema` requires five
+source files plus metadata in one submission, and `bundleAnswerToFiles` writes the whole
+bundle atomically. A diff format (hunks, line ranges) constrains the model to local
+changes, which is the opposite of what the prompt's "fix the cause, not the symptom" rule
+asks for on a repair round.
+
+**What the shape would be if the trigger fires:** keep `submit_answer` as the structured
+answer (the validation pipeline, the tests loader, and the file writer all read it as one
+object) and add a separate `edit_file(path, hunks[])` tool the model can call on
+*intermediate* steps. The flow is: on a repair round the model calls `get_member` /
+`get_type` to inspect, calls `edit_file(state.ts, [...])` to apply a targeted patch, then
+calls `submit_answer` with the final coherent bundle. This buys precision where it helps
+(single-file regressions) without breaking the atomic-bundle contract that downstream
+relies on.
+
+**Sketch:**
+- `tools.ts`: add `edit_file` alongside `get_member` / `get_type` / `get_overlay_primitive`,
+  with `inputSchema = z.object({ path: z.string(), hunks: z.array(z.object({ find: z.string(),
+  replace: z.string(), all_occurrences: z.boolean().default(false) })) })`. The execute
+  reads the prior round's bundle (threaded through `RunAgentOptions`), applies hunks, and
+  returns the new file contents. The agent runs against the patched bundle from then on.
+- `agent.ts`: thread `priorBundle?: GoofBundleFiles` into `RunAgentOptions`. Pass it
+  through from `repairBundle` and `reviseBundle`. The model only sees the prior bundle
+  if it asks via `get_member("logic.ts")`-style tools or via `edit_file`.
+- Validation: `edit_file` hunks should refuse to touch `logic.test.ts` (the round may not
+  edit the tests, and the same rule that lives in `bundleSchema` should live here).
+- `runRepairLoop`: when `edit_file` is called, the round's `latest.files` becomes the
+  patched bundle even before `submit_answer` arrives, so `runTests` checks the patched
+  version.
+
+**Cost:** ~100 lines. The hunk format is intentionally small (find/replace, not a unified
+diff) because the model is the producer and find/replace is what it writes naturally. The
+premium is on round-level cost once a single round starts to truncate under
+`MAX_BUNDLE_OUTPUT_TOKENS`, which is the point at which `submit_answer`-only stops scaling.
+
+**Worth doing when:** a measurement on the v2 battery shows a bundle truncation rate above
+zero. Until then, full regeneration is cheaper to build and more predictable to test.

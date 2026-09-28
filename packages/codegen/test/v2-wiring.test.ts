@@ -17,12 +17,13 @@ const fixture = (): LlmProvider => createFixtureProvider();
 
 test("codegenTools is the registry the pipeline wires into v2", () => {
   // The pipeline default is `codegenTools`; this is the contract every v2 caller relies on.
+  // The three previous read tools (`get_member`, `get_type`, `get_overlay_primitive`)
+  // were merged into one `lookup`; the registry is now exactly that one tool, plus
+  // `submit_answer` which the agent loop synthesises.
   assert.ok(Array.isArray(codegenTools));
-  assert.ok(codegenTools.length >= 3, "registry has get_member, get_type, get_overlay_primitive");
+  assert.ok(codegenTools.length === 1, "registry is exactly one read tool");
   const names = new Set(codegenTools.map((t) => t.name));
-  assert.ok(names.has("get_member"));
-  assert.ok(names.has("get_type"));
-  assert.ok(names.has("get_overlay_primitive"));
+  assert.ok(names.has("lookup"));
 });
 
 test("runAgent errors when the provider is a fixture (no agentModel)", async () => {
@@ -83,13 +84,13 @@ test("generateBundle v2 path: tools non-empty routes through the agent loop", as
 
 test("lifecycle hook shape: the dashboard's timeline can render it", () => {
   // `kind` and `t` are the two required fields. Everything else is allowed to be undefined.
-  const call: ToolCallRow = { kind: "tool-call", name: "get_member", args: { name: "chat.onMessage" }, t: 42 };
+  const call: ToolCallRow = { kind: "tool-call", name: "lookup", args: { name: "chat.onMessage" }, t: 42 };
   assert.equal(call.kind, "tool-call");
   assert.equal(call.t, 42);
 
   const result: ToolResultRow = {
     kind: "tool-result",
-    name: "get_member",
+    name: "lookup",
     result: "// stub",
     ok: true,
     t: 45,

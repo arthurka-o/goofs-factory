@@ -323,16 +323,55 @@ function reasoningFor(
 }
 
 /**
- * Structured output via `generateText` + manual parse, for vendors that return JSON as plain
- * text rather than via tool calls or `responseFormat`. Schema goes at the tail of the prompt;
- * the answer is parsed here and validated against the zod schema. Any failure — malformed
- * JSON, valid JSON that doesn't match the schema — surfaces as `LlmAnswerUnusableError`
- * carrying the usage, same as the SDK path would for an `AI_NoObjectGeneratedError`.
+ * Parse a model's text answer as JSON and validate it against a zod schema, throwing
+ * `LlmAnswerUnusableError` on either failure with the same message and shape callers see
+ * from the SDK's structured-output path.
+ *
+ * Shared by the v1 text path (`generateObjectAsText` below) and the v2 agent loop
+ * (`@goofs/codegen`'s `runAgent`, on the `Output.json()` branch). The duplication was a
+ * bug-in-waiting — two error messages, two `cause` shapes, two ways to drift; this is
+ * the single place a malformed JSON answer becomes `LlmAnswerUnusableError`.
  *
  * Plain `JSON.parse` rather than `@ai-sdk/provider-utils`' `safeParseJSON`: the schema footer
  * asks for "JSON conforming to this schema, and nothing else", and `@ai-sdk/provider-utils`
  * is in the tree only transitively — see the `ProviderOptions` comment for why we don't take
  * a direct dependency on a sub-package for one helper.
+ */
+export function parseAnswerAsText(
+  text: string,
+  schema: z.ZodTypeAny,
+  vendor: string,
+  modelId: string,
+  usage: LlmUsage | undefined
+): unknown {
+  let parsedJson: unknown;
+  try {
+    parsedJson = JSON.parse(text);
+  } catch (err) {
+    throw new LlmAnswerUnusableError(
+      `${vendor}/${modelId} answered outside the requested schema`,
+      { cause: err, text, usage }
+    );
+  }
+
+  const parsed = schema.safeParse(parsedJson);
+  if (!parsed.success) {
+    throw new LlmAnswerUnusableError(
+      `${vendor}/${modelId} answered outside the requested schema`,
+      { cause: parsed.error, text, usage }
+    );
+  }
+
+  return parsed.data;
+}
+
+/**
+ * Structured output via `generateText` + manual parse, for vendors that return JSON as plain
+ * text rather than via tool calls or `responseFormat`. Schema goes at the tail of the prompt;
+ * the answer is parsed here and validated against the zod schema via `parseAnswerAsText`.
+ * Any failure — malformed JSON, valid JSON that doesn't match the schema — surfaces as
+ * `LlmAnswerUnusableError` carrying the usage, same as the SDK path would for an
+ * `AI_NoObjectGeneratedError`.
  */
 async function generateObjectAsText<T>(
   vendor: string,
@@ -350,26 +389,9 @@ async function generateObjectAsText<T>(
   });
 
   const usage = usageOf(vendor, modelId, result.usage, result.response.modelId);
+  const object = parseAnswerAsText(result.text, opts.schema, vendor, modelId, usage) as T;
 
-  let parsedJson: unknown;
-  try {
-    parsedJson = JSON.parse(result.text);
-  } catch (err) {
-    throw new LlmAnswerUnusableError(
-      `${vendor}/${modelId} answered outside the requested schema`,
-      { cause: err, text: result.text, usage }
-    );
-  }
-
-  const parsed = opts.schema.safeParse(parsedJson);
-  if (!parsed.success) {
-    throw new LlmAnswerUnusableError(
-      `${vendor}/${modelId} answered outside the requested schema`,
-      { cause: parsed.error, text: result.text, usage }
-    );
-  }
-
-  return { object: parsed.data, usage };
+  return { object, usage };
 }
 
 /**

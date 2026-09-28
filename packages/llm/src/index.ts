@@ -14,6 +14,7 @@ export {
   createDeepSeekProvider,
   createMinimaxProvider,
   createOpenAiProvider,
+  parseAnswerAsText,
   schemaFooter,
   usageOf,
 } from "./vendor";

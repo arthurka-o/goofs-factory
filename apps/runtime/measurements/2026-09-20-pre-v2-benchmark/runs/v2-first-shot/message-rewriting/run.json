@@ -1,0 +1,154 @@
+{
+  "description": "Read chat out loud but in the voice of a pirate — every chat message gets the pirate treatment and the overlay shows the original next to the rewritten.",
+  "drafted": [
+    {
+      "text": "When a viewer posts a chat message, a pirate voice reads it aloud on stream while the overlay shows their original message next to a pirate-rewritten version.",
+      "outward": false
+    },
+    {
+      "text": "Each message is rewritten into pirate-speak with words like 'arr', 'matey', and 'ye' before being spoken.",
+      "outward": false
+    },
+    {
+      "text": "Before any chat messages have arrived, the overlay is blank.",
+      "outward": false
+    },
+    {
+      "text": "Each new chat message is processed in turn, so a viewer sending several messages in quick succession hears all of them read aloud one after another.",
+      "outward": false
+    },
+    {
+      "text": "There is nothing the goof keeps between sessions, so a restart looks identical to a stream that just started — no messages are replayed and no history is shown.",
+      "outward": false
+    }
+  ],
+  "approved": [
+    {
+      "text": "When a viewer posts a chat message, a pirate voice reads it aloud on stream while the overlay shows their original message next to a pirate-rewritten version.",
+      "outward": false,
+      "edited": false
+    },
+    {
+      "text": "Each message is rewritten into pirate-speak with words like 'arr', 'matey', and 'ye' before being spoken.",
+      "outward": false,
+      "edited": false
+    },
+    {
+      "text": "Before any chat messages have arrived, the overlay is blank.",
+      "outward": false,
+      "edited": false
+    },
+    {
+      "text": "Each new chat message is processed in turn, so a viewer sending several messages in quick succession hears all of them read aloud one after another.",
+      "outward": false,
+      "edited": false
+    },
+    {
+      "text": "There is nothing the goof keeps between sessions, so a restart looks identical to a stream that just started — no messages are replayed and no history is shown.",
+      "outward": false,
+      "edited": false
+    }
+  ],
+  "job": {
+    "id": "c4191130-2610-4274-a11d-38bc72ad315e",
+    "streamerId": "dev-streamer",
+    "description": "Read chat out loud but in the voice of a pirate — every chat message gets the pirate treatment and the overlay shows the original next to the rewritten.",
+    "platforms": [
+      "twitch"
+    ],
+    "status": "failed",
+    "round": 1,
+    "maxRounds": 3,
+    "rounds": [
+      {
+        "round": 1,
+        "problems": [
+          "The previous round's answer could not be read as a bundle — it ended after 97 characters, so it was probably cut short or malformed. Answer with the complete JSON object the schema describes, and keep the files compact."
+        ],
+        "inputTokens": 14260,
+        "outputTokens": 23518
+      }
+    ],
+    "startedAt": 1790003283648,
+    "submitted": [
+      {
+        "text": "When a viewer posts a chat message, a pirate voice reads it aloud on stream while the overlay shows their original message next to a pirate-rewritten version.",
+        "outward": false,
+        "edited": false
+      },
+      {
+        "text": "Each message is rewritten into pirate-speak with words like 'arr', 'matey', and 'ye' before being spoken.",
+        "outward": false,
+        "edited": false
+      },
+      {
+        "text": "Before any chat messages have arrived, the overlay is blank.",
+        "outward": false,
+        "edited": false
+      },
+      {
+        "text": "Each new chat message is processed in turn, so a viewer sending several messages in quick succession hears all of them read aloud one after another.",
+        "outward": false,
+        "edited": false
+      },
+      {
+        "text": "There is nothing the goof keeps between sessions, so a restart looks identical to a stream that just started — no messages are replayed and no history is shown.",
+        "outward": false,
+        "edited": false
+      }
+    ],
+    "scenarios": [
+      {
+        "text": "When a viewer posts a chat message, a pirate voice reads it aloud on stream while the overlay shows their original message next to a pirate-rewritten version.",
+        "outward": false
+      },
+      {
+        "text": "Each message is rewritten into pirate-speak with words like 'arr', 'matey', and 'ye' before being spoken.",
+        "outward": false
+      },
+      {
+        "text": "Before any chat messages have arrived, the overlay is blank.",
+        "outward": false
+      },
+      {
+        "text": "Each new chat message is processed in turn, so a viewer sending several messages in quick succession hears all of them read aloud one after another.",
+        "outward": false
+      },
+      {
+        "text": "There is nothing the goof keeps between sessions, so a restart looks identical to a stream that just started — no messages are replayed and no history is shown.",
+        "outward": false
+      }
+    ],
+    "name": "",
+    "summary": "",
+    "problems": [
+      "The previous round's answer could not be read as a bundle — it ended after 97 characters, so it was probably cut short or malformed. Answer with the complete JSON object the schema describes, and keep the files compact."
+    ],
+    "finishedAt": 1790003406838
+  },
+  "rounds": [
+    {
+      "id": "3b5e1cfe-e4b7-450f-96a3-4b3ea160d5ba",
+      "runId": "c4191130-2610-4274-a11d-38bc72ad315e",
+      "seq": 4,
+      "kind": "round",
+      "status": "failed",
+      "round": 1,
+      "model": "MiniMax-M3",
+      "role": "generate",
+      "inputTokens": 14260,
+      "outputTokens": 23518,
+      "cachedInputTokens": 256,
+      "reasoningTokens": 19763,
+      "latencyMs": null,
+      "retries": 0,
+      "payload": {
+        "problems": [
+          "The previous round's answer could not be read as a bundle — it ended after 97 characters, so it was probably cut short or malformed. Answer with the complete JSON object the schema describes, and keep the files compact."
+        ]
+      },
+      "files": {},
+      "createdAt": "2026-09-21T15:10:06.838Z"
+    }
+  ]
+}

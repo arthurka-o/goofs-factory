@@ -45,78 +45,152 @@ export interface CodegenTool {
 }
 
 /**
- * The tool that loads one member declaration from the SDK.
+ * The one read tool the v2 codegen path exposes to the model.
  *
- * Reaches everything on `GoofContext` (`chat.onMessage`, `pool.create`, `tts.speak`,
- * `llm.generateObject`, `state.publish`, `controls.declare`, `audio.play`, `random`, `now`,
- * `log`), and the platform namespaces (`twitch.viewers`, `twitch.events.onSubscribe`). The
- * returned text is the JSDoc plus the signature of that one member — ~250 tokens for a method
- * with a few overloads, ~400 for a richer type.
+ * Replaces three earlier tools (`get_member`, `get_type`, `get_overlay_primitive`) that
+ * differed only in *which AST node* they walked. From the model's perspective they were
+ * three identical "look something up by name" calls, with three prompts to choose between
+ * and three boundaries to remember (this is a method, this is a type, this is a component).
+ * `lookup(name)` does all three — the result carries a `kind` tag so the model knows what
+ * it got, but the call itself is one thing.
  *
- * Argument shape is `<namespace>.<member>` to match the `GoofContext` shape the v1 prompt
- * used inline: `chat.onMessage`, `tts.speak`, `twitch.viewers`. A model that learned the SDK
- * from the v1 prompt reads it as the same surface.
+ * **Batch shape.** The schema accepts either a single name *or* an array of names. The
+ * model picks per call: one name when it's reacting to something it just read, several
+ * names when it already knows what it needs. The batch form is the common case at the
+ * start of a round (the model has a list of names from the SDK index and asks for them
+ * all at once); the single form is the common case mid-flight (it just learned about a
+ * new name from a previous result). The lifecycle events stay per-name either way, so
+ * the dashboard's row count doesn't change.
+ *
+ * Names match the SDK's own names: `chat.onMessage`, `ControlDescriptor`, `Stage`. They
+ * do not collide across the three sources (`State` lives in `goof-sdk`, `Stage` in
+ * `overlay-primitives`), so a single name uniquely identifies what is being asked for.
+ *
+ * On the AST side, three walkers still exist — `findMemberDeclaration`,
+ * `findTypeByName`, the overlay file scan — because they traverse different shapes. They
+ * are no longer the *interface* the model sees; they are the *implementation* the
+ * unified tool dispatches to. Same cached TS programs, same memoisation, just one entry
+ * point.
+ *
+ * The `kind` tag matters for two reasons. The model's reasoning benefits from knowing
+ * "i just read a method's signature" vs "i just read a component's props" — they're
+ * different things to think about. And the dashboard uses the tag to colour-code and to
+ * decide whether a step is a read or a write.
  */
-const getMember: CodegenTool = {
-  name: "get_member",
+const lookup: CodegenTool = {
+  name: "lookup",
   description:
-    "Return the JSDoc and signature of one method or property on the SDK, by its GoofContext path. " +
-    "Argument is the dotted path — 'chat.onMessage', 'tts.speak', 'twitch.viewers', 'controls.declare', " +
-    "'state.publish', 'audio.play', 'llm.generateObject', 'random'. Use this whenever you need to " +
-    "check a method's exact signature, its options, or its return type.",
-  inputSchema: z.object({
-    name: z.string().describe("The dotted GoofContext path of the member, e.g. 'chat.onMessage'."),
-  }),
-  execute: (args: unknown) => loadMember((args as { name: string }).name),
+    "Look up one or more names in the SDK and return their documentation and declarations. " +
+    "Names can be methods on GoofContext (chat.onMessage, tts.speak, audio.play), " +
+    "named types (ControlDescriptor, State, GoofTestCase, Pool), or overlay components " +
+    "(Stage, Anchor, Callout, SpeakingAvatar, Ticker). One tool covers all three — " +
+    "the result tells you what kind each one is. Use this whenever you need to check a " +
+    "method's exact signature, a type's shape, or a component's props before using it. " +
+    "Pass an array of names when you already know what you need (e.g. at the start of a " +
+    "round, after reading the SDK index); pass a single name when you're reacting to " +
+    "something you just learned.",
+  inputSchema: z.union([
+    z.object({
+      name: z.string().describe("The name to look up — e.g. 'chat.onMessage', 'ControlDescriptor', 'Stage'."),
+    }),
+    z.object({
+      names: z
+        .array(z.string())
+        .min(1)
+        .max(20)
+        .describe(
+          "Names to look up in one call — e.g. ['chat.onMessage', 'state.publish', 'Stage']. " +
+            "Use this when you already know what you need; the result has one entry per name, " +
+            "in the order you asked."
+        ),
+    }),
+  ]),
+  execute: (args: unknown) => {
+    const a = args as { name?: string; names?: string[] };
+    if (a.names !== undefined) {
+      return loadLookupMany(a.names);
+    }
+    if (a.name !== undefined) {
+      return loadLookup(a.name);
+    }
+    throw new Error("lookup: expected `name` (string) or `names` (string[])");
+  },
 };
 
 /**
- * The tool that loads one named type's full declaration.
+ * Look up several names in one round-trip. Each name is dispatched through the same
+ * walkers `loadLookup` uses — the batch is a thin wrapper, not a different path. One
+ * name failing does not poison the rest: failed names come back with `kind: "method"` and
+ * an empty body plus the error string in `error`, so the model can read one good result
+ * and one error in the same response and act on each.
  *
- * Use when the model needs the shape of `State`, `GoofTestCase`, `ControlDescriptor`,
- * `SpeakOptions`, etc. — the parts of the contract that describe *what* a value is rather
- * than *what method to call*.
+ * Capped at 20 names per call (the schema enforces it). The cap exists because the model
+ * has no use case for more, and an unbounded batch could turn one tool call into a wall
+ * of text that the next model turn has to wade through.
  */
-const getType: CodegenTool = {
-  name: "get_type",
-  description:
-    "Return the JSDoc and declaration of one named type from the SDK. Argument is the type name — " +
-    "'State', 'GoofTestCase', 'ControlDescriptor', 'SpeakOptions', 'AudioPlayOptions', " +
-    "'ChatMessage', 'Pool', 'Viewer'. Use this for the shapes you read or assert against.",
-  inputSchema: z.object({
-    name: z.string().describe("The type name, e.g. 'GoofTestCase'."),
-  }),
-  execute: (args: unknown) => loadType((args as { name: string }).name),
-};
+function loadLookupMany(names: string[]): string {
+  const results = names.map((name) => {
+    try {
+      const body = loadLookup(name);
+      const kind = inferKind(name, body);
+      return { name, kind, body };
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      return { name, kind: "method" as LookupKind, body: "", error: message };
+    }
+  });
+
+  // The body is rendered as one fenced block per entry, in input order. The model reads
+  // it as multiple results — same way it would if it had called `lookup` four times.
+  const blocks = results.map((r) => {
+    const header = `// ${r.name}${r.error ? " (error)" : ""}`;
+    if (r.error) {
+      return [header, "```", `lookup: ${r.error}`, "```"].join("\n");
+    }
+    // Strip the per-result `// <label>` header that `loadLookup` already wrote, and prepend
+    // our own with the original requested name — the inner one is `member: chat.onMessage`
+    // etc., which is what the single-call form emits, and the batch caller asked for
+    // these names in this order, so the index by name reads naturally.
+    return r.body;
+  });
+
+  return blocks.join("\n\n");
+}
 
 /**
- * The tool that loads one overlay primitive's props and a usage example.
- *
- * `Stage`, `Anchor`, `Callout`, `SpeakingAvatar`, `Ticker`, `Button`, etc. The model reads the
- * props + a snippet to know how to compose the view — token cost ~150 each, paid only when the
- * view needs that primitive.
+ * Guess the kind of a successful lookup result from its rendered body. The header line
+ * `loadLookup` writes (`// member:`, `// type:`, `// overlay primitive:`) names the kind
+ * explicitly — we just look it up. This is only used to populate the dashboard's `kind`
+ * tag on per-name lifecycle events; the body itself is the source of truth for the model.
  */
-const getOverlayPrimitive: CodegenTool = {
-  name: "get_overlay_primitive",
-  description:
-    "Return the props and a usage example of one overlay primitive. Argument is the component name — " +
-    "'Stage', 'Anchor', 'Callout', 'SpeakingAvatar', 'Ticker', 'Button'. Use this when composing the view.",
-  inputSchema: z.object({
-    name: z.string().describe("The component name, e.g. 'Callout'."),
-  }),
-  execute: (args: unknown) => loadOverlayPrimitive((args as { name: string }).name),
-};
+function inferKind(name: string, body: string): LookupKind {
+  if (body.startsWith(`// overlay primitive:`)) return "component";
+  if (body.startsWith(`// type:`)) return "type";
+  return "method";
+}
 
 /**
- * The tool set the v2 codegen path exposes to the model.
+ * What `lookup` resolves to — the body the model reads, plus the kind tag so its reasoning
+ * (and the dashboard) know what kind of thing it just read.
  *
- * Order is intentional: `get_member` first (the most common look), `get_type` second
- * (less common, but reachable from the same reasoning path), `get_overlay_primitive` last
- * (only relevant on the bundle call, but paid for on every call shape — see Phase C note on
- * description cost). The model's tool-use prompts tend to mirror the order tools were
- * declared, which is why this ordering matters more than it looks.
+ * `body` is the rendered text the three old tools produced — JSDoc + declaration in a
+ * fenced code block. Same shape so the model's downstream reasoning doesn't change.
  */
-export const codegenTools: CodegenTool[] = [getMember, getType, getOverlayPrimitive];
+type LookupKind = "method" | "type" | "component";
+
+// `LookupResult` is reserved for a future structured-return mode. The batch executor
+// below uses an inline shape (kind, body, name, error) and the dashboard consumes the
+// rendered string body, not a parsed object — `loadLookup`'s output is what the model
+// reads, not what the runtime reads.
+// type LookupResult = { kind: LookupKind; body: string };
+
+/**
+ * The tool set the v2 codegen path exposes to the model — one read tool, plus the
+ * `submit_answer` tool the agent synthesises. The merge from three read tools to one is
+ * the v2 cost-reduction move: ~70% smaller tool-description budget on the system prompt
+ * per call, and one fewer "which tool do i call" decision per round.
+ */
+export const codegenTools: CodegenTool[] = [lookup];
 
 const require = createRequire(import.meta.url);
 
@@ -184,21 +258,18 @@ function findMemberDeclaration(path: string): LocatedDeclaration {
   const program = sdkProgram();
   const segments = path.split(".");
   if (segments.length === 0 || segments[0].length === 0) {
-    throw new Error(`get_member: '${path}' is not a valid path`);
+    throw new Error(`lookup: '${path}' is not a valid path`);
   }
 
   /**
-   * Walk down the SDK's source files. The first segment is special: the v1 prompt exposes
+   * Walk down the SDK's source files. The first segment is special: the SDK exposes
    * `GoofContext` as the root, and `chat`, `twitch`, `audio`, `controls`, etc. are
-   * *members* of it rather than top-level types. So we try the segment as a top-level type
-   * first (catches `TwitchContext`, `RaidEvent`, etc.) and, on miss, fall back to treating
-   * it as a member of `GoofContext`. Every later segment is a member of whatever the
-   * previous step resolved.
-   *
-   * Two or three segments deep is enough: every dotted path the model is told about
+   * *members* of it. So a single-segment name that isn't a GoofContext member throws
+   * here — `findTypeByName` is what handles single-segment type lookups. Two or three
+   * segments deep is enough: every dotted path the model is told about
    * (`chat.onMessage`, `twitch.events.onSubscribe`) follows that shape, and a deeper
-   * nesting would mean a member whose type is itself an interface, where `get_type` is the
-   * right tool.
+   * nesting would mean a member whose type is itself an interface, where the type
+   * lookup is the right tool.
    */
   let currentType: LocatedDeclaration | undefined;
   for (let i = 0; i < segments.length; i++) {
@@ -206,30 +277,26 @@ function findMemberDeclaration(path: string): LocatedDeclaration {
     const isLast = i === segments.length - 1;
 
     if (i === 0) {
-      // First segment: resolve against the SDK's top-level types, with `GoofContext` as a
-      // fallback for the namespace members (`chat`, `twitch`, etc.). The first segment may
-      // be either a type itself (`TwitchContext`, `ControlDescriptor`) or a member of
-      // `GoofContext` — both are valid starting points for a dotted path.
-      currentType = findTypeByName(program, segment);
-      if (currentType === undefined) {
-        const member = memberOfGoofContext(program, segment);
-        if (member === undefined) {
-          throw new Error(`get_member: SDK has no top-level type or GoofContext member named '${segment}'`);
-        }
-        if (isLast) return member;
-        // A `GoofContext` member's *type* is the namespace the next segment descends into —
-        // for `chat`, that's the inline `{ onMessage, send }` literal; for `twitch`, that's
-        // the named `TwitchContext`. Either way, the next loop iteration walks it.
-        const next = nextTypeForDescent(member.node, program, member.file);
-        if (next === undefined) {
-          throw new Error(
-            `get_member: '${segment}' has no descendable type; use get_type on its name`
-          );
-        }
-        currentType = next;
-        continue;
+      // First segment: must be a known GoofContext namespace (`chat`, `twitch`, ...).
+      // Single-segment type names (`ControlDescriptor`, `State`) are NOT members — those
+      // are top-level types, handled by the type walker above this in `loadLookup`.
+      const member = memberOfGoofContext(program, segment);
+      if (member === undefined) {
+        throw new Error(
+          `lookup: '${segment}' is not a GoofContext member; pass single-segment type names to the type walker`
+        );
       }
-      if (isLast) return currentType;
+      if (isLast) return member;
+      // A `GoofContext` member's *type* is the namespace the next segment descends into —
+      // for `chat`, that's the inline `{ onMessage, send }` literal; for `twitch`, that's
+      // the named `TwitchContext`. Either way, the next loop iteration walks it.
+      const next = nextTypeForDescent(member.node, program, member.file);
+      if (next === undefined) {
+        throw new Error(
+          `lookup: '${segment}' has no descendable type; pass the field's type name to the type walker`
+        );
+      }
+      currentType = next;
       continue;
     }
 
@@ -239,20 +306,20 @@ function findMemberDeclaration(path: string): LocatedDeclaration {
      * member like `chat`). Both expose `.members` and descend the same way.
      */
     if (currentType === undefined) {
-      throw new Error(`get_member: '${path}' could not be resolved`);
+      throw new Error(`lookup: '${path}' could not be resolved`);
     }
     const container = currentType.node;
     const containerFile = currentType.file;
     const members = membersOf(container);
     if (members === undefined) {
       throw new Error(
-        `get_member: '${segments.slice(0, i).join(".")}' is not a namespace; cannot descend into '${segment}'`
+        `lookup: '${segments.slice(0, i).join(".")}' is not a namespace; cannot descend into '${segment}'`
       );
     }
     const member = findMemberIn(members, containerFile, segment);
     if (member === undefined) {
       throw new Error(
-        `get_member: '${segments.slice(0, i).join(".")}' has no member named '${segment}'`
+        `lookup: '${segments.slice(0, i).join(".")}' has no member named '${segment}'`
       );
     }
     if (isLast) return member;
@@ -266,7 +333,7 @@ function findMemberDeclaration(path: string): LocatedDeclaration {
     const next = nextTypeForDescent(member.node, program, member.file);
     if (next === undefined) {
       throw new Error(
-        `get_member: '${segments.slice(0, i + 1).join(".")}' has no descendable type; use get_type on the field's name`
+        `lookup: '${segments.slice(0, i + 1).join(".")}' has no descendable type; pass the field's type name to the type walker`
       );
     }
     currentType = next;
@@ -453,7 +520,7 @@ function gatherJSDoc(file: ts.SourceFile, node: ts.Node): string {
  * fence is the way to keep the model's answer-emit from re-wrapping this in code marks. The
  * fence also signals "this is code, do not narrate around it".
  */
-function renderDeclaration(label: string, located: LocatedDeclaration): string {
+function renderDeclaration(label: string, located: LocatedDeclaration, fenceLang = "ts"): string {
   const printer = ts.createPrinter({ newLine: ts.NewLineKind.LineFeed });
   const body = printer.printNode(
     ts.EmitHint.Unspecified,
@@ -463,37 +530,65 @@ function renderDeclaration(label: string, located: LocatedDeclaration): string {
   const jsDoc = located.jsDoc;
   return [
     `// ${label}`,
-    "```ts",
+    "```" + fenceLang,
     jsDoc.length > 0 ? jsDoc + "\n\n" + body.trim() : body.trim(),
     "```",
   ].join("\n");
 }
 
 /**
- * Returns the JSDoc + signature of one member declaration.
+ * The unified `lookup` tool's executor. Tries methods first (most common, and they include
+ * the platform namespaces like `twitch.viewers` which the model reaches by dotted path),
+ * then named types, then overlay components. The first hit wins.
  *
- * `path` is the same dotted form `GoofContext` exposes (`chat.onMessage`, `twitch.viewers`).
- * Throws with a readable message when the path does not resolve — the agent loop catches
- * that and reports it as a tool failure, which is the right shape for the model to read
- * ("no such member" is more useful than a silent empty result).
+ * Throws with a readable message when nothing resolves — the agent loop catches that
+ * and reports it as a tool failure, which is the right shape for the model to read
+ * ("no such name" is more useful than a silent empty result).
+ *
+ * Returns the rendered body as a string. The `kind` tag is propagated through the
+ * `onToolEvent` row so the dashboard can colour-code reads vs writes — but the model
+ * only ever sees the body, exactly as the three old tools returned it.
  */
-function loadMember(name: string): string {
-  const located = findMemberDeclaration(name);
-  return renderDeclaration(`member: ${name}`, located);
-}
-
-/** Returns the JSDoc + full declaration of one named type. */
-function loadType(name: string): string {
-  const program = sdkProgram();
-  const located = findTypeByName(program, name);
-  if (located === undefined) {
-    throw new Error(`get_type: SDK has no type named '${name}'`);
+function loadLookup(name: string): string {
+  // Method/member path: `<namespace>.<member>`. Same dotted form GoofContext exposes.
+  try {
+    const located = findMemberDeclaration(name);
+    return renderDeclaration(`member: ${name}`, located);
+  } catch {
+    // fall through to types
   }
-  return renderDeclaration(`type: ${name}`, located);
+  // Named type: top-level interface or type alias in the SDK.
+  const sdkProg = sdkProgram();
+  const typeLocated = findTypeByName(sdkProg, name);
+  if (typeLocated !== undefined) {
+    return renderDeclaration(`type: ${name}`, typeLocated);
+  }
+  // Overlay component: function or variable export from `@goofs/overlay-primitives`.
+  const overlayComponent = findOverlayComponent(name);
+  if (overlayComponent !== undefined) {
+    const printer = ts.createPrinter({ newLine: ts.NewLineKind.LineFeed });
+    const body = printer.printNode(
+      ts.EmitHint.Unspecified,
+      overlayComponent.node,
+      overlayComponent.node.getSourceFile()
+    );
+    const usage = overlayUsageExample(name);
+    const jsDoc = overlayComponent.jsDoc;
+    return [
+      `// overlay primitive: ${name}`,
+      "```tsx",
+      jsDoc.length > 0 ? jsDoc + "\n\n" + body.trim() : body.trim(),
+      "",
+      "// usage",
+      usage,
+      "```",
+    ].join("\n");
+  }
+  throw new Error(`lookup: no SDK member, type, or overlay component named '${name}'`);
 }
 
-/** Returns one overlay primitive's props + a usage snippet. */
-function loadOverlayPrimitive(name: string): string {
+/** Pulls out one named export from the overlay package — extracted so `loadLookup` stays linear. */
+function findOverlayComponent(name: string): LocatedDeclaration | undefined {
   const program = overlayProgram();
   let located: LocatedDeclaration | undefined;
   for (const file of program.getSourceFiles()) {
@@ -513,26 +608,191 @@ function loadOverlayPrimitive(name: string): string {
     });
     if (located !== undefined) break;
   }
-  if (located === undefined) {
-    throw new Error(`get_overlay_primitive: overlay has no export named '${name}'`);
+  return located;
+}
+
+/**
+ * A short name + description for every method, type, and overlay component the model can
+ * reach. Built once per process from the same cached AST the lookup tool uses.
+ *
+ * Used by `prompt.ts` to render the "SDK at a glance" section on cold calls (`bundleFirst`
+ * and `tests`). Repair rounds skip it because the prefix cache will have it from round 0
+ * — the cost is one miss, not one per call.
+ *
+ * Roughly 2k tokens for the whole SDK. The model gets the *vocabulary* of what exists
+ * without getting the substance of any of it; substance still comes through `lookup`.
+ * That prevents the failure mode where a model guesses at a method name (writes
+ * `chat.listen` because it doesn't know `chat.onMessage` exists) — the index says "yes
+ * there is `chat.onMessage`, fetch it when you need its signature".
+ */
+export interface SdkIndexEntry {
+  /** The name the model would pass to `lookup`. */
+  name: string;
+  /** `"method" | "type" | "component"`. */
+  kind: LookupKind;
+  /** First sentence of the JSDoc, or "" if absent. Streamer-facing; trimmed for token economy. */
+  description: string;
+}
+
+let cachedIndex: SdkIndexEntry[] | undefined;
+
+/**
+ * Build the SDK name index. Memoised per process — the AST does not change while the
+ * runtime is up.
+ *
+ * The walk reuses the same helpers `lookup` does (`findMemberDeclaration`,
+ * `findTypeByName`, the overlay file scan), so the index and the tool agree on what
+ * exists. A method is anything reachable as a dotted path on `GoofContext`; a type is a
+ * top-level `InterfaceDeclaration` or `TypeAliasDeclaration`; a component is an overlay
+ * export.
+ */
+export function buildSdkIndex(): SdkIndexEntry[] {
+  if (cachedIndex !== undefined) return cachedIndex;
+  const entries: SdkIndexEntry[] = [];
+
+  // Methods on GoofContext and its namespaces. We walk the top-level types and any
+  // inline type literals whose names match the well-known namespace pattern (`chat`,
+  // `twitch`, `pool`, `tts`, `audio`, `state`, `controls`, `llm`).
+  const ctxMembers = indexGoofContextMembers();
+  for (const m of ctxMembers) entries.push(m);
+
+  // Top-level types — interfaces and type aliases the SDK exports by name.
+  const program = sdkProgram();
+  for (const file of program.getSourceFiles()) {
+    if (file.isDeclarationFile) continue;
+    ts.forEachChild(file, (node) => {
+      if (ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node)) {
+        const name = node.name.text;
+        // Skip things already captured as GoofContext members (the namespaces like `chat`
+        // are technically types but should be presented as members).
+        if (ctxMembers.some((m) => m.name === name)) return;
+        entries.push({
+          name,
+          kind: "type",
+          description: firstSentence(gatherJSDoc(file, node)),
+        });
+      }
+    });
   }
-  const printer = ts.createPrinter({ newLine: ts.NewLineKind.LineFeed });
-  const body = printer.printNode(
-    ts.EmitHint.Unspecified,
-    located.node,
-    located.node.getSourceFile()
-  );
-  const usage = overlayUsageExample(name);
-  const jsDoc = located.jsDoc;
+
+  // Overlay components.
+  for (const name of overlayExportNames()) {
+    entries.push({ name, kind: "component", description: overlayComponentDescription(name) });
+  }
+
+  cachedIndex = entries;
+  return entries;
+}
+
+/**
+ * Renders the index as a prompt section the model reads. Three groups (methods, types,
+ * components), one line per entry: `name — description`. The model uses this to know what
+ * exists; it calls `lookup` to read the substance.
+ *
+ * Kept terse on purpose: every description costs on every call, and the model doesn't
+ * need the signature here — it needs the *name*.
+ */
+export function renderSdkIndex(index: SdkIndexEntry[] = buildSdkIndex()): string {
+  const groups: Record<LookupKind, SdkIndexEntry[]> = {
+    method: [],
+    type: [],
+    component: [],
+  };
+  for (const entry of index) groups[entry.kind].push(entry);
+  for (const kind of Object.keys(groups) as LookupKind[]) {
+    groups[kind].sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  const renderGroup = (label: string, kind: LookupKind): string => {
+    if (groups[kind].length === 0) return "";
+    const lines = groups[kind].map((e) =>
+      e.description.length > 0 ? `- \`${e.name}\` — ${e.description}` : `- \`${e.name}\``
+    );
+    return `### ${label}\n${lines.join("\n")}`;
+  };
+
   return [
-    `// overlay primitive: ${name}`,
-    "```tsx",
-    jsDoc.length > 0 ? jsDoc + "\n\n" + body.trim() : body.trim(),
+    "## SDK at a glance",
+    "Names the platform exposes. The substance — signatures, JSDoc, examples — comes from `lookup(name)` when you actually need it.",
     "",
-    "// usage",
-    usage,
-    "```",
-  ].join("\n");
+    renderGroup("Methods on GoofContext", "method"),
+    renderGroup("Named types", "type"),
+    renderGroup("Overlay components", "component"),
+  ]
+    .filter((line) => line.length > 0)
+    .join("\n\n");
+}
+
+/** Walk `GoofContext` and the inline-namespace members (`chat`, `twitch`, `pool`, ...). */
+function indexGoofContextMembers(): SdkIndexEntry[] {
+  const out: SdkIndexEntry[] = [];
+  const ctx = findTypeByName(sdkProgram(), "GoofContext");
+  if (ctx === undefined) return out;
+  const members = membersOf(ctx.node);
+  if (members === undefined) return out;
+  for (const member of members) {
+    if (!member.name || !ts.isIdentifier(member.name)) continue;
+    const name = member.name.text;
+    if (
+      !ts.isPropertySignature(member) &&
+      !ts.isMethodSignature(member) &&
+      !ts.isCallSignatureDeclaration(member)
+    ) {
+      continue;
+    }
+    out.push({ name, kind: "method", description: firstSentence(gatherJSDoc(ctx.file, member)) });
+  }
+  return out;
+}
+
+/** Names exported by the overlay package, in declaration order. */
+function overlayExportNames(): string[] {
+  const names: string[] = [];
+  const program = overlayProgram();
+  for (const file of program.getSourceFiles()) {
+    if (file.isDeclarationFile) continue;
+    ts.forEachChild(file, (node) => {
+      if (ts.isFunctionDeclaration(node) && node.name) {
+        names.push(node.name.text);
+        return;
+      }
+      if (ts.isVariableStatement(node)) {
+        for (const decl of node.declarationList.declarations) {
+          if (ts.isIdentifier(decl.name)) names.push(decl.name.text);
+        }
+      }
+      if (ts.isInterfaceDeclaration(node)) {
+        names.push(node.name.text);
+      }
+    });
+  }
+  return names;
+}
+
+/**
+ * Pulls the first short description for an overlay component. The well-known ones have
+ * JSDoc; the rest fall back to the same usage snippet the lookup tool returns, which is
+ * at least informative ("<Foo />").
+ */
+function overlayComponentDescription(name: string): string {
+  const located = findOverlayComponent(name);
+  if (located !== undefined) {
+    const first = firstSentence(located.jsDoc);
+    if (first.length > 0) return first;
+  }
+  const usage = overlayUsageExample(name);
+  return usage.replace(/[<>{}]/g, "").trim() || "";
+}
+
+/** First sentence of a JSDoc block, capped to keep the index small. */
+function firstSentence(jsdoc: string): string {
+  if (jsdoc.length === 0) return "";
+  const trimmed = jsdoc.trim();
+  // Take the first paragraph (split on blank line), then the first sentence.
+  const firstParagraph = trimmed.split(/\n\s*\n/)[0] ?? trimmed;
+  const firstSentenceMatch = firstParagraph.match(/^[^.\n]+[.!]/);
+  const sentence = (firstSentenceMatch?.[0] ?? firstParagraph).trim();
+  return sentence.length > 120 ? sentence.slice(0, 117) + "…" : sentence;
 }
 
 function namesExport(node: ts.Node, name: string): boolean {

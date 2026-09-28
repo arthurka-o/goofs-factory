@@ -78,29 +78,30 @@ hits the old path.
 |---|---|---|---|
 | **A. Tier 1 trim** | callShape argument; testing.d.ts only on tests calls; worked example only on round 0 and tests | **Done.** `buildSystemPrompt` takes `callShape`. Repair rounds skip the worked example; tests calls include the testing surface. ~2.6k tokens saved per repair round. | `d000a5a` |
 | **B. JSDoc trim** | Drop essay-style JSDoc from the SDK; keep behavioral | **Skipped.** High regression risk, low gain (~5k tokens) vs Phase C (~10k tokens). Revisit after v2 lands if the prompt-size estimate is wrong. | — |
-| **C. v2 agent loop** | tools.ts, agent.ts, vendor.ts extension, prompt trim, wire-up, event log | **Built + wired, runtime hookup outstanding.** `tools.ts` returns JSDoc + signature for any member/type/overlay-primitive by name (descent handles `chat.onMessage`, `twitch.viewers`, `twitch.events.onSubscribe`, the conditional type for the Twitch namespace, and inline type literals). `agent.ts` drives an `aiGenerateText({ tools, stopWhen, stepCountIs(8), output })` loop, picks `Output.object({ schema })` vs `Output.json()` from `view.schemaLeadsTheRequest`, parses + validates the JSON-text-path answer in our code, and throws `LlmAnswerUnusableError` on a shape mismatch. Lifecycle hooks fire `tool-call` + `tool-result` rows via the caller's `onToolEvent`. Pipeline threading: `writeTests`/`generateBundle`/`repairBundle`/`reviseBundle`/`reviseTests` all accept `tools?: CodegenTool[]` + `onToolEvent?`; routes through `runAgent` when `tools.length > 0`, falls back to v1 `provider.generateObject` otherwise. **Remaining**: `apps/runtime/src/goof/generationRun.ts` does not pass `onToolEvent` to the pipeline yet, so the loop doesn't run on the production codegen path. Smoke-tested via `packages/codegen/test/tools.test.ts` and `agent.test.ts` (no real vendor required). | this commit |
-| **D. UI** | Dashboard "model activity" timeline | **Not started.** Gated on Phase C's runtime hookup so the rows actually land in `generation_events`. | — |
-| **E. Measurement** | Phase-0 battery against v1 and v2; ship only on parity or improvement | **v1 baseline captured** in `measurements/2026-09-20-pre-v2-benchmark/runs/v1-first-shot/` (8 cases, 2 converged first-shot, ~$3.50 spent at `--attempts 1`). v2 measurement blocked on Phase C's runtime hookup. | `5e5cec5`, `e6122cc`, `c942065`, `02d28c4` |
+| **C. v2 agent loop** | tools.ts, agent.ts, vendor.ts extension, prompt trim, wire-up, event log | **Built, wired, runtime hookup in.** `tools.ts` returns JSDoc + signature for any member/type/overlay-primitive by name. `agent.ts` drops `Output.object()` / `Output.json()` and exposes the schema as a `submit_answer` tool on the agent loop (`aiGenerateText({ tools, stopWhen: stepCountIs(12) })` with `toolChoice: "auto"`); on every vendor the model calls `submit_answer` with schema-typed arguments and the SDK parses them, so no text-side fence-stripping or vendor-split output mode is needed. Lifecycle hooks fire `tool-call` + `tool-result` rows via the caller's `onToolEvent`. Pipeline threading: `writeTests`/`generateBundle`/`repairBundle`/`reviseBundle`/`reviseTests` all accept `tools?: CodegenTool[]` + `onToolEvent?`; routes through `runAgent` when `tools.length > 0`, falls back to v1 `provider.generateObject` otherwise. **Runtime hookup is in** (`apps/runtime/src/index.ts` passes `codegenTools` to `GenerationJobs` by default; `GOOF_AGENT_LOOP=off` opts out; `generationRun.ts` builds an `onToolEvent` that forwards rows to `generation_events` as new `kind: "tool-call"` / `kind: "tool-result"` events). **Smoke** (`apps/runtime/scripts/v2-smoke.ts`) drives `runAgent` directly and converges on real bundles in ~10–15s. | this commit |
+| **D. UI** | Dashboard "model activity" timeline | **Unblocked.** Phase C lands rows in `generation_events` (`tool-call` + `tool-result` kinds). The dashboard renderer is what is left — read rows in `seq` order, render tool name / args / result / duration. | — |
+| **E. Measurement** | Phase-0 battery against v1 and v2; ship only on parity or improvement | **v1 baseline captured** in `measurements/2026-09-20-pre-v2-benchmark/runs/v1-first-shot/` (8 cases, 2 converged first-shot, ~$3.50 spent at `--attempts 1`). v2 battery in progress in `runs/v2-first-shot/` against `MiniMax-M3` with `maxSteps=12`; results to diff against the v1 baseline when it lands. | `5e5cec5`, `e6122cc`, `c942065`, `02d28c4`, plus the runtime-hookup commit |
 
-**Measured prompt sizes post-Phase A** (`goofs/spotlight` worked example, in characters
+**Measured prompt sizes, v2 vs v1** (`goofs/spotlight` worked example, in characters
 and approximate tokens at 4.1 chars/token):
 
-| shape | chars | tokens |
-|---|---:|---:|
-| `bundleFirst` (round 0 of generation, revise round 0) | 80,221 | 19,566 |
-| `bundle` (repair round 1+) | 69,510 | 16,954 |
-| `tests` / `reviseTests` | 88,735 | 21,643 |
+| shape | v1 tokens | v2 tokens | savings |
+|---|---:|---:|---:|
+| `bundleFirst` (round 0 of generation, revise round 0) | 22,552 | 4,919 | -78% |
+| `bundle` (repair round 1+) | 19,899 | 2,265 | -89% |
+| `tests` / `reviseTests` | ~24,628 | ~5,000 | -80% |
 
-The doc's earlier "3–4k tokens" estimate was off by ~5×: the platform surface alone is
-16k tokens. The real v2 win is Phase C's tool-driven discovery, not these callShape trims.
+(v1 figures include the full inlined platform surface — the doc's earlier "3–4k tokens"
+estimate was off by ~5×, the platform surface alone is ~18k tokens. v2 drops the
+surface and replaces it with a 6-line pointer to the tools.)
 
-**What lands next**: the runtime hookup — `apps/runtime/src/goof/generationRun.ts` should
-pass an `onToolEvent` (forwarding to a `runtime_events` insert for `kind: "tool-call"` /
-`kind: "tool-result"`) and `tools: codegenTools` to `generateGoof` / `reviseGoof`. No DB
-migration is needed (rows land in the existing `generation_events` table). Then re-run
-the Tier A battery with `--tag v2-first-shot` and diff against
-`runs/v1-first-shot/`. Estimated 2–4 hours agent + the manual review on tool descriptions
-the original estimate flagged.
+The real v2 win is not these callShape trims (those save ~10% on the inlined surface);
+it is dropping the surface entirely on v2 and letting the agent loop fetch what it
+needs. **The runtime hookup is in** — `apps/runtime/src/index.ts` passes `codegenTools`
+to `GenerationJobs` by default; `GOOF_AGENT_LOOP=off` opts out; `generationRun.ts` builds
+an `onToolEvent` that forwards rows to `generation_events` as new
+`kind: "tool-call"` / `kind: "tool-result"` events. Re-run the Tier A battery with
+`--tag v2-first-shot` and diff against `runs/v1-first-shot/`.
 
 ## The system prompt, by section
 
@@ -128,24 +129,21 @@ reasoning trace naturally shows what the model asked for and why — that *is* t
 
 | tool | what it returns | typical tokens |
 |------|-----------------|---------------:|
-| `get_member(name)` | JSDoc + signature of one method on `GoofContext` (e.g. `chat.onMessage`) | ~250 |
-| `get_type(name)` | JSDoc + full declaration of one named type | ~400 |
-| `get_member("twitch.<member>")` | the Twitch namespace surface, one member at a time | ~250 |
-| `get_overlay_primitive(name)` | one component's props + a usage example | ~150 |
+| `lookup(name)` | JSDoc + signature of one method, type, or overlay component — one tool covers all three sources (e.g. `lookup("chat.onMessage")`, `lookup("ControlDescriptor")`, `lookup("Stage")`) | ~150–700 |
 
 **Per-call sizing** (typical "Flame a Chatter" goof, post-trim):
 
 | call | tokens |
 |------|-------:|
-| `get_member("chat.onMessage")` | 250 |
-| `get_member("pool.create")` / `pickRandom` | 600 |
-| `get_member("tts.speak")` | 700 |
-| `get_member("llm.generateObject")` | 600 |
-| `get_member("state.publish")` | 500 |
-| `get_member("controls.declare")` | 300 |
-| `get_member("audio.play")` | 400 |
-| `get_member("random")` / `now` / `log` | 600 |
-| several `get_overlay_primitive("...")` calls | 1 000 |
+| `lookup("chat.onMessage")` | 250 |
+| `lookup("pool.create")` / `pickRandom` | 600 |
+| `lookup("tts.speak")` | 700 |
+| `lookup("llm.generateObject")` | 600 |
+| `lookup("state.publish")` | 500 |
+| `lookup("controls.declare")` | 300 |
+| `lookup("audio.play")` | 400 |
+| `lookup("random")` / `now` / `log` | 600 |
+| several `lookup("...")` for overlay components | 1 000 |
 | **total** | **~5 000** |
 
 vs. 18 k inline. **~3.6× smaller.** Cold-cache input cost on the same call drops from
@@ -153,8 +151,8 @@ vs. 18 k inline. **~3.6× smaller.** Cold-cache input cost on the same call drop
 either way — the surface was a smaller share of their bill to begin with.
 
 Tool descriptions are part of the system prompt on every call — a fixed cost per call, not a
-savings. Keep them terse, prefer one tool over several, and measure the description cost on
-real calls before adding more.
+savings. Keep the one tool terse, and measure the description cost on real calls before
+adding more.
 
 ## The user turn
 

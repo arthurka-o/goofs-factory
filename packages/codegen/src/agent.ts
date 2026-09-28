@@ -58,7 +58,7 @@ import { type CodegenTool } from "./tools";
  */
 export interface ToolCallRow {
   kind: "tool-call";
-  /** The codegen tool name (`get_member`, `get_type`, `get_overlay_primitive`). */
+  /** The codegen tool name (`lookup`, plus `submit_answer` for the terminal answer). */
   name: string;
   /** The model's argument, as parsed by the tool's zod schema. */
   args: unknown;
@@ -79,6 +79,19 @@ export interface ToolResultRow {
   durationMs: number;
   /** Populated when `ok` is false. */
   error?: string;
+  /**
+   * `true` on rows 2..N of a batch tool call. The first row carries the full result;
+   * the siblings carry empty results and `batchOf: <first-row-id>` so the dashboard
+   * can collapse them into a single visual entry. Absent on single-call tools and on
+   * the first row of a batch (the "primary" row).
+   */
+  batchSibling?: boolean;
+  /**
+   * The first row's identifying name — the model's first arg in the batch — that sibling
+   * rows group under. Combined with the position in the events stream, this is enough to
+   * reconstruct "these N rows came from one tool call."
+   */
+  batchOf?: string;
 }
 
 /**
@@ -137,6 +150,12 @@ export interface RunAgentOptions<S extends z.ZodTypeAny> {
  * lifecycle events through `onToolEvent` and capture timing: a tool-call row goes out
  * before the user's execute runs, a tool-result row goes out after, with `ok` true/false
  * and the duration in ms.
+ *
+ * **Batch shape.** `lookup` accepts either `{name: string}` or `{names: string[]}`. For
+ * the batch form, the dashboard benefits from one row per name (it shows "the model
+ * looked up 4 things", not "the model made one tool call"). We detect the batch shape
+ * here from the args and emit one tool-call / tool-result pair per name. The
+ * `submit_answer` tool is single-shot, so this special-case only fires for `lookup`.
  */
 function translateTool(
   codegenTool: CodegenTool,
@@ -150,8 +169,61 @@ function translateTool(
     inputSchema: codegenTool.inputSchema,
     execute: async (args: unknown) => {
       const callT = Date.now() - roundStart;
-      onToolEvent?.({ kind: "tool-call", name, args, t: callT });
       const started = Date.now();
+
+      // Expand batch args into per-name args so the event log has one row per name.
+      // The tool-call events carry the original args (so the dashboard can group them
+      // back into the same call), and the per-name rows carry one entry each.
+      const batchNames = name === "lookup" ? extractLookupNames(args) : undefined;
+
+      if (batchNames !== undefined) {
+        // One tool-call row that says "this is a batch", with the args it received.
+        onToolEvent?.({ kind: "tool-call", name, args, t: callT });
+        try {
+          const result = await Promise.resolve(userExecute(args));
+          const resultStr = typeof result === "string" ? result : String(result);
+          // Emit one tool-result per name so the dashboard can render them as siblings.
+          // The same `t` and `durationMs` go on all of them — they shared one execution.
+          const perNameDuration = Date.now() - started;
+          // The first row carries the full result body; the rest carry empty results so
+          // the dashboard's existing rendering logic (one tool-result per row) just works
+          // and a "show full result" toggle can collapse them. We mark the first by
+          // including the body; later rows are children of the same logical call.
+          for (let i = 0; i < batchNames.length; i++) {
+            const isFirst = i === 0;
+            onToolEvent?.({
+              kind: "tool-result",
+              name,
+              result: isFirst ? resultStr : "",
+              ok: true,
+              t: Date.now() - roundStart,
+              durationMs: perNameDuration,
+              ...(isFirst ? {} : { batchSibling: true, batchOf: batchNames[0] }),
+            });
+          }
+          return resultStr;
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          // Same per-name fan-out on error: every name in the batch gets a failed row.
+          const perNameDuration = Date.now() - started;
+          for (let i = 0; i < batchNames.length; i++) {
+            const isFirst = i === 0;
+            onToolEvent?.({
+              kind: "tool-result",
+              name,
+              ok: false,
+              error: message,
+              t: Date.now() - roundStart,
+              durationMs: perNameDuration,
+              ...(isFirst ? {} : { batchSibling: true, batchOf: batchNames[0] }),
+            });
+          }
+          throw err;
+        }
+      }
+
+      // Single-name path — unchanged from the pre-batch behaviour.
+      onToolEvent?.({ kind: "tool-call", name, args, t: callT });
       try {
         const result = await Promise.resolve(userExecute(args));
         const resultStr = typeof result === "string" ? result : String(result);
@@ -178,6 +250,21 @@ function translateTool(
       }
     },
   });
+}
+
+/**
+ * Pull the list of names out of a `lookup` tool call's args. Returns `undefined` if the
+ * args are the single-name shape, `string[]` if they are the batch shape. The agent
+ * uses this to fan out one lifecycle row per name so the dashboard's per-step view
+ * shows every looked-up name on its own row.
+ */
+function extractLookupNames(args: unknown): string[] | undefined {
+  if (typeof args !== "object" || args === null) return undefined;
+  const a = args as { name?: unknown; names?: unknown };
+  if (Array.isArray(a.names) && a.names.every((n): n is string => typeof n === "string")) {
+    return a.names;
+  }
+  return undefined;
 }
 
 /**
