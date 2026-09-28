@@ -586,7 +586,7 @@ all, which is why nothing noticed. The field has since been removed again, for t
 reason: the file now arrives from its own earlier call, and a round having nowhere to return
 one is what stops it rewriting the test that failed.
 
-Where it runs, and the two limits that remain:
+Where it runs, and the limits that remain:
 
 - **Generated code runs in a child process, not the runtime's.** `runBundleTests` spawns
   `testWorker.ts`, hands it the bundle over IPC, and kills it after 15s. A hang is a failed round
@@ -597,8 +597,16 @@ Where it runs, and the two limits that remain:
   What this is **not** is a real sandbox: generated code still runs as this user with this
   filesystem, kept off both by static lint bans. That stays the answer only while the person who
   typed the description is the person running the box.
-- **`test.advance()` moves `goof.now()` only** — a `setTimeout` the goof set does not fire early.
-  A goof whose behaviour is on a real timer cannot be tested on that axis yet.
+- **`test.advance()` fires the goof's timers** (2026-09-29). It used to move `goof.now()` and
+  nothing else, which made *"the card stays on screen for five seconds"* — a sentence a streamer
+  approves, and nothing about it unreasonable — into a case no round could ever pass, so the
+  repair loop kept buying rounds to fix a correct goof. `packages/platform-primitives/src/timers.ts`
+  swaps the four timer globals for the duration of one case, keyed to the same logical clock
+  `goof.now()` reads: `advance(5000)` fires everything due inside five logical seconds, in
+  deadline order, settling between batches, at no real-time cost. `Date` and `setImmediate` are
+  left real — a goof is expected to read time through `goof.now()` and express a delay as a
+  `setTimeout` — and a goof whose `start` blocks on a timer now hangs rather than waiting it
+  out, which the worker's 15s kill reports against the case that hung.
 - **Every generation writes tests, including the CLI's.** Without scenarios they come from the
   description alone, which is weaker but is not nothing — the old behaviour was that a model
   answering the `tests` field with an empty string was not failed for it, so a CLI bundle could

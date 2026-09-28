@@ -14,6 +14,7 @@ import type {
 import type { TtsProvider, TtsRegistry } from "@goofs/tts";
 import { SimulatedTwitchSource } from "@goofs/twitch";
 import { createGoofContext } from "./context";
+import { TestTimers } from "./timers";
 
 /**
  * Runs a bundle's `logic.test.ts` against the goof it belongs to.
@@ -226,6 +227,12 @@ async function runOne<TState>(
     sendMessage: async () => {},
   };
 
+  // Installed before the goof's `start` runs, not just around the test case: a timer set during
+  // startup is one the test is going to be asserting on. See `timers.ts` for what is and is not
+  // faked, and for the one shape of goof that this makes hang rather than wait.
+  const timers = new TestTimers({ now: () => clock });
+  timers.install();
+
   const handle = createGoofContext<TState>({
     chat,
     twitch,
@@ -374,6 +381,11 @@ async function runOne<TState>(
 
     async advance(ms: number) {
       clock += ms;
+      // Moving the clock is only half of it. A goof that holds a card for five seconds holds it
+      // with a `setTimeout`, and the promise it is holding is what the test is waiting on — so
+      // the timers that fall inside the window fire here, settled between batches, before the
+      // case gets to look.
+      await timers.fireDue(settle);
       await settle();
     },
 
@@ -406,6 +418,11 @@ async function runOne<TState>(
       error: err instanceof Error ? err.message : String(err),
     };
   } finally {
+    // Order matters: the shim is the only thing standing between a timer the goof left behind
+    // and a case that has not asked for that much time, and `dispose` is what stops the goof
+    // doing anything at all. Swapping the globals back first means a `clearTimeout` inside
+    // dispose reaches the real one.
+    timers.restore();
     handle.dispose();
   }
 }

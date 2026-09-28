@@ -129,13 +129,31 @@ export interface GoofTest<TState = unknown> {
   random(values: number[]): void;
 
   /**
-   * Moves `goof.now()` forward. The clock starts at a fixed instant rather than at the real
-   * time, so a test asserting "the second reroll inside the cooldown does nothing" reads the
-   * same on every run and takes no real time to say it.
+   * Moves time forward for the goof. The clock starts at a fixed instant rather than at the
+   * real time, so a test asserting "the second reroll inside the cooldown does nothing" reads
+   * the same on every run and takes no real time to say it.
    *
-   * It moves `goof.now()` and nothing else: a `setTimeout` the goof set does **not** fire
-   * early. Assert a cooldown by acting, advancing, and acting again — not by waiting for the
-   * goof to wake itself up.
+   * It moves `goof.now()` **and fires the timers that come due in the window** — a
+   * `setTimeout` the goof set does run when the test advances past it, and the harness settles
+   * the work it did before resolving. That is what makes a goof whose behaviour *is* a delay
+   * assertable at all: *"the card is gone five seconds after it appeared"* is a sentence a
+   * streamer approved, and a test for it is:
+   *
+   * ```ts
+   * await test.press("show");
+   * test.assert(test.state().card !== null, "shown at once");
+   * await test.advance(4_999);
+   * test.assert(test.state().card !== null, "still up just before the deadline");
+   * await test.advance(1);
+   * test.assert(test.state().card === null, "gone on the fifth second");
+   * ```
+   *
+   * Timers fire in deadline order and the work they do is settled between them, so a chain of
+   * delays behaves the way it would in the stream. Nothing fires on its own: time only moves
+   * when a test says so, so a case never waits out five seconds to find out what a goof does.
+   *
+   * Not faked, because a goof is not expected to reach them: `Date` and `setImmediate` read
+   * real time. Read the clock through `goof.now()` and express every delay as a `setTimeout`.
    */
   advance(ms: number): Promise<void>;
 
