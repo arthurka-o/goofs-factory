@@ -15,22 +15,20 @@ import type { ValidationProblem } from "../src/validate";
 import { readBundle } from "./bundles";
 
 /**
- * Invoke each codegen tool with a known argument and collect what it returns. The point
- * is to assert "the contract is reachable through the tools" without coupling the test
- * to which specific SDK member the assertion names — picking one and letting the tool
- * dereference it is the v2 contract.
+ * Invoke `lookup` against a representative name from each of the three source categories
+ * (a method, a type, a component) and collect what it returns.
+ *
+ * The point is to assert "the contract is reachable through the tools" without coupling
+ * the test to which specific SDK member the assertion names — picking one and letting
+ * the tool dereference it is the v2 contract.
  */
-function extractToolContracts(): { getMember: string; getType: string; getOverlayPrimitive: string } {
-  const getMemberTool = codegenTools.find((t) => t.name === "get_member");
-  const getTypeTool = codegenTools.find((t) => t.name === "get_type");
-  const getOverlayTool = codegenTools.find((t) => t.name === "get_overlay_primitive");
-  if (!getMemberTool || !getTypeTool || !getOverlayTool) {
-    throw new Error("codegenTools is missing one of the three tools");
-  }
+function extractToolContracts(): { member: string; type: string; component: string } {
+  const lookup = codegenTools.find((t) => t.name === "lookup");
+  if (!lookup) throw new Error("codegenTools is missing the `lookup` tool");
   return {
-    getMember: String(getMemberTool.execute({ name: "tts.speak" })),
-    getType: String(getTypeTool.execute({ name: "GoofContext" })),
-    getOverlayPrimitive: String(getOverlayTool.execute({ name: "SpeakingAvatar" })),
+    member: String(lookup.execute({ name: "tts.speak" })),
+    type: String(lookup.execute({ name: "GoofContext" })),
+    component: String(lookup.execute({ name: "SpeakingAvatar" })),
   };
 }
 
@@ -163,17 +161,18 @@ const run = (
  */
 /**
  * Pulls the `## The platform` block out of a system prompt — the bytes between that
- * heading and the next `##` heading, trimmed.
- *
- * Under v2 this block is the *pointer to the tools*, not the SDK surface itself
- * (the surface is fetched on demand via `get_member` / `get_type`). Kept as a helper
- * because tests below want to assert the pointer block is identical across call
- * shapes — same cache-friendliness argument as before, just smaller bytes.
+ * heading and the next section, trimmed. The next section may be `## The testing
+ * surface` (on `tests` / `reviseTests` shapes), `## A complete bundle` (worked example),
+ * or `## SDK at a glance` (the cold-call name index introduced when the three read
+ * tools merged into one). All four end markers end the platform block — the index is
+ * its own thing the test does not care about.
  */
 function extractPlatformBlock(system: string): string {
   const start = system.indexOf("## The platform");
   if (start === -1) throw new Error("no platform block in system prompt");
   const rest = system.slice(start + "## The platform".length);
+  // End at the next `##` heading regardless of which one. The platform pointer + the
+  // SDK index are the cacheable prefix; the worked example and testing surface follow.
   const end = rest.search(/\n## /);
   return (end === -1 ? rest : rest.slice(0, end)).trim();
 }
@@ -662,24 +661,23 @@ describe("the prompt", () => {
     // for narrow follow-ups the inlined surface does not cover.
     assert.match(system, /interface GoofContext/);
     assert.match(system, /declare function SpeakingAvatar/);
-    assert.match(system, /get_member/);
-    assert.match(system, /get_type/);
+    assert.match(system, /lookup/);
   });
 
   test("the tools carry the contract, not the prompt", () => {
     // The contract comes from `codegenTools` — the AST walker derives it from the
-    // packages. If a tool stops surfacing something the prompt used to inline, the
+    // packages. If `lookup` stops surfacing something the prompt used to inline, the
     // model has no way to find it; this is the test that catches that drift.
-    const { getMember, getType, getOverlayPrimitive } = extractToolContracts();
-    // `get_member` reaches SDK methods and returns their JSDoc + signature.
-    assert.match(getMember, /speak\(text: string/);
+    const { member, type, component } = extractToolContracts();
+    // `lookup` reaches SDK methods and returns their JSDoc + signature.
+    assert.match(member, /speak\(text: string/);
     // The await contract — the doc comment on the await option — must reach the model
     // when it asks; that is what makes the awaited-call pattern buildable.
-    assert.match(getMember, /opts\.await|Resolves when the speech has been dispatched/);
-    // `get_type` covers named types in the SDK package.
-    assert.match(getType, /Everything a goof may do|GoofContext/);
-    // `get_overlay_primitive` covers overlay components.
-    assert.match(getOverlayPrimitive, /An avatar that moves|export function SpeakingAvatar/);
+    assert.match(member, /opts\.await|Resolves when the speech has been dispatched/);
+    // `lookup` covers named types in the SDK package.
+    assert.match(type, /Everything a goof may do|GoofContext/);
+    // `lookup` covers overlay components.
+    assert.match(component, /An avatar that moves|export function SpeakingAvatar/);
   });
 
   test("shows the module the platform compiles against a bundle", () => {

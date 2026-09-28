@@ -1,0 +1,172 @@
+{
+  "description": "Every 10 messages in chat one is picked randomly and played on stream.",
+  "drafted": [
+    {
+      "text": "Every 10 chat messages, one is picked at random from that batch and the goof reads it out loud on stream, with the viewer's name and the message itself appearing on the overlay while it's spoken.",
+      "outward": false
+    },
+    {
+      "text": "A counter on the overlay ticks up live with each new chat message and resets to zero each time a pick happens, so viewers can see the next one coming.",
+      "outward": false
+    },
+    {
+      "text": "Before chat has produced 10 messages, no one has been picked yet and the overlay just shows the count starting from zero.",
+      "outward": false
+    },
+    {
+      "text": "If one chatter sends several messages in a row, each one of them is in the running, so the same viewer can be picked more than once in a single batch.",
+      "outward": false
+    },
+    {
+      "text": "The running count and the history of every pick so far are both still there after a restart.",
+      "outward": false
+    },
+    {
+      "text": "The goof also posts a line in the streamer's chat naming the viewer and the message that was just played, so anyone catching it on mute or late can still see what got picked.",
+      "outward": true
+    }
+  ],
+  "approved": [
+    {
+      "text": "Every 10 chat messages, one is picked at random from that batch and the goof reads it out loud on stream, with the viewer's name and the message itself appearing on the overlay while it's spoken.",
+      "outward": false,
+      "edited": false
+    },
+    {
+      "text": "A counter on the overlay ticks up live with each new chat message and resets to zero each time a pick happens, so viewers can see the next one coming.",
+      "outward": false,
+      "edited": false
+    },
+    {
+      "text": "Before chat has produced 10 messages, no one has been picked yet and the overlay just shows the count starting from zero.",
+      "outward": false,
+      "edited": false
+    },
+    {
+      "text": "If one chatter sends several messages in a row, each one of them is in the running, so the same viewer can be picked more than once in a single batch.",
+      "outward": false,
+      "edited": false
+    },
+    {
+      "text": "The running count and the history of every pick so far are both still there after a restart.",
+      "outward": false,
+      "edited": false
+    },
+    {
+      "text": "The goof also posts a line in the streamer's chat naming the viewer and the message that was just played, so anyone catching it on mute or late can still see what got picked.",
+      "outward": true,
+      "edited": false
+    }
+  ],
+  "job": {
+    "id": "35721d32-88a9-4201-bed3-f9f815a5498a",
+    "streamerId": "dev-streamer",
+    "description": "Every 10 messages in chat one is picked randomly and played on stream.",
+    "platforms": [
+      "twitch"
+    ],
+    "status": "failed",
+    "round": 1,
+    "maxRounds": 3,
+    "rounds": [
+      {
+        "round": 1,
+        "problems": [
+          "The previous round's answer could not be read as a bundle — it ended after 348 characters, so it was probably cut short or malformed. Answer with the complete JSON object the schema describes, and keep the files compact."
+        ],
+        "inputTokens": 15242,
+        "outputTokens": 28505
+      }
+    ],
+    "startedAt": 1790002432095,
+    "submitted": [
+      {
+        "text": "Every 10 chat messages, one is picked at random from that batch and the goof reads it out loud on stream, with the viewer's name and the message itself appearing on the overlay while it's spoken.",
+        "outward": false,
+        "edited": false
+      },
+      {
+        "text": "A counter on the overlay ticks up live with each new chat message and resets to zero each time a pick happens, so viewers can see the next one coming.",
+        "outward": false,
+        "edited": false
+      },
+      {
+        "text": "Before chat has produced 10 messages, no one has been picked yet and the overlay just shows the count starting from zero.",
+        "outward": false,
+        "edited": false
+      },
+      {
+        "text": "If one chatter sends several messages in a row, each one of them is in the running, so the same viewer can be picked more than once in a single batch.",
+        "outward": false,
+        "edited": false
+      },
+      {
+        "text": "The running count and the history of every pick so far are both still there after a restart.",
+        "outward": false,
+        "edited": false
+      },
+      {
+        "text": "The goof also posts a line in the streamer's chat naming the viewer and the message that was just played, so anyone catching it on mute or late can still see what got picked.",
+        "outward": true,
+        "edited": false
+      }
+    ],
+    "scenarios": [
+      {
+        "text": "Every 10 chat messages, one is picked at random from that batch and the goof reads it out loud on stream, with the viewer's name and the message itself appearing on the overlay while it's spoken.",
+        "outward": false
+      },
+      {
+        "text": "A counter on the overlay ticks up live with each new chat message and resets to zero each time a pick happens, so viewers can see the next one coming.",
+        "outward": false
+      },
+      {
+        "text": "Before chat has produced 10 messages, no one has been picked yet and the overlay just shows the count starting from zero.",
+        "outward": false
+      },
+      {
+        "text": "If one chatter sends several messages in a row, each one of them is in the running, so the same viewer can be picked more than once in a single batch.",
+        "outward": false
+      },
+      {
+        "text": "The running count and the history of every pick so far are both still there after a restart.",
+        "outward": false
+      },
+      {
+        "text": "The goof also posts a line in the streamer's chat naming the viewer and the message that was just played, so anyone catching it on mute or late can still see what got picked.",
+        "outward": true
+      }
+    ],
+    "name": "",
+    "summary": "",
+    "problems": [
+      "The previous round's answer could not be read as a bundle — it ended after 348 characters, so it was probably cut short or malformed. Answer with the complete JSON object the schema describes, and keep the files compact."
+    ],
+    "finishedAt": 1790003059321
+  },
+  "rounds": [
+    {
+      "id": "56351e9b-8445-484d-8661-d292062bf475",
+      "runId": "35721d32-88a9-4201-bed3-f9f815a5498a",
+      "seq": 4,
+      "kind": "round",
+      "status": "failed",
+      "round": 1,
+      "model": "MiniMax-M3",
+      "role": "generate",
+      "inputTokens": 15242,
+      "outputTokens": 28505,
+      "cachedInputTokens": 7552,
+      "reasoningTokens": null,
+      "latencyMs": null,
+      "retries": 0,
+      "payload": {
+        "problems": [
+          "The previous round's answer could not be read as a bundle — it ended after 348 characters, so it was probably cut short or malformed. Answer with the complete JSON object the schema describes, and keep the files compact."
+        ]
+      },
+      "files": {},
+      "createdAt": "2026-09-21T15:04:19.320Z"
+    }
+  ]
+}

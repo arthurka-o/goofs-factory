@@ -140,6 +140,12 @@ export interface GenerateObjectOptions<T> {
    * The shape is deliberately ours rather than the `ai` SDK's `tool()` record: a caller
    * above `@goofs/llm` does not import a vendor SDK, and the translation lives in
    * `vendor.ts` where the rest of the SDK-shape boundary already is.
+   *
+   * Note: this option is now a tripwire rather than a dispatcher arm. `vendor.ts`
+   * throws when it is set (the v2 path runs through `@goofs/codegen`'s `runAgent`,
+   * which reads `provider.agentModel` + `provider.agentView` directly). Kept on the
+   * type so a caller that hands the v1 contract a `tools` argument gets a loud error
+   * rather than a silent v1 one-shot.
    */
   tools?: ReadonlyArray<{
     name: string;
@@ -147,15 +153,6 @@ export interface GenerateObjectOptions<T> {
     inputSchema: z.ZodTypeAny;
     execute: (args: unknown) => Promise<string> | string;
   }>;
-  /**
-   * v2-only. Whether the model's answer is structured at decode time
-   * (`Output.object({ schema })` — Anthropic, OpenAI) or returned as text + manual parse
-   * (`Output.json()` — DeepSeek, MiniMax on its Anthropic-compat surface, per
-   * `vendor.ts:165-178`). Defaults to `"object"`; the vendor dispatcher in `vendor.ts`
-   * downgrades to `"json"` for `schemaLeadsTheRequest` vendors. A caller that wants to
-   * force one shape on a specific call can pass this explicitly.
-   */
-  outputMode?: "object" | "json";
 }
 
 /**

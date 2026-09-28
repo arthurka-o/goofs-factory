@@ -1,6 +1,7 @@
 import { createServer } from "node:http";
 import { resolveLlmProvider } from "@goofs/llm";
 import { resolveTtsRegistry } from "@goofs/tts";
+import { codegenTools } from "@goofs/codegen";
 import { env } from "./env";
 import { db } from "./db";
 import { SimulatedChatSource } from "./chatSource/simulated";
@@ -118,6 +119,11 @@ async function main(): Promise<void> {
       goofsDir: env.goofsDir,
       cacheRoot: env.goofCacheDir,
       streamerId: env.streamerId,
+      // v2 by default: every codegen call goes through `runAgent` with the
+      // `codegenTools` registry. Set `GOOF_AGENT_LOOP=off` to fall back to the v1
+      // one-shot path (e.g. while debugging a codegen regression against the v2
+      // loop, or to measure the two side by side).
+      ...(process.env.GOOF_AGENT_LOOP === "off" ? {} : { tools: codegenTools }),
     }),
   });
 

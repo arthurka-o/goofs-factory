@@ -9,6 +9,7 @@ import type {
   PlatformId,
   SubmittedScenario,
 } from "@goofs/types";
+import type { CodegenTool } from "@goofs/codegen";
 import { canReviseInPlace } from "./library";
 import { DbGenerationLog, type GenerationLog } from "./generationLog";
 import { runGeneration, runRevision, resolveProviders } from "./generationRun";
@@ -80,6 +81,13 @@ export interface GenerationDeps {
   log?: GenerationLog;
   /** Recorded on the run row. `generate-web` is still `"web"` — it drives the same path. */
   origin?: GenerationOrigin;
+  /**
+   * v2 only: tools the codegen path exposes to the model on every round. Empty (the v1
+   * default) means `runAgent` is not used and rounds fall through to the v1 one-shot
+   * `provider.generateObject` path. The runtime's `bootstrap()` passes
+   * `@goofs/codegen`'s `codegenTools` registry here unless `GOOF_AGENT_LOOP=off`.
+   */
+  tools?: CodegenTool[];
 }
 
 /** Finished jobs kept only long enough for a poll to find them after a redirect. */

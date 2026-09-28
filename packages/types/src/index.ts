@@ -736,6 +736,14 @@ export type GenerationEventKind =
   | "changelog"
   | "install"
   /**
+   * v2: a tool the model invoked during a round (`lookup` or `submit_answer`).
+   * Two rows per call: `"tool-call"` written before the tool runs, `"tool-result"` written
+   * after with the answer or error. The dashboard's "model activity" timeline reads them
+   * in order.
+   */
+  | "tool-call"
+  | "tool-result"
+  /**
    * A vendor call completed and was billed but its output was unusable — JSON that would not
    * parse, or parsed JSON that did not match the zod schema. The full response text and the
    * parse / validation cause are on the payload, because "the model answered outside the
@@ -799,6 +807,46 @@ export interface WriteTestsEventPayload {
 export interface RoundEventPayload {
   /** Formatted for reading, as `GenerationRound.problems`. Empty on the round that passed. */
   problems: string[];
+}
+
+/**
+ * v2: `kind: "tool-call"` / `kind: "tool-result"` — one tool invocation during the agent
+ * loop, two rows per call (call then result). Ordered by `t` within a round; the dashboard's
+ * model activity timeline renders them in order.
+ *
+ * `args` is the model's argument to the tool (parsed by the tool's zod schema on the
+ * `tool-call` row, validated again before being passed to the tool's `execute`). `result`
+ * is the string the tool returned, or absent when the tool failed. `durationMs` is wall
+ * time from call start to result.
+ */
+export interface ToolEventPayload {
+  /** `lookup` or `submit_answer`. */
+  name: string;
+  /** The model's argument, as parsed by the tool's zod schema. */
+  args?: unknown;
+  /** Wall-clock ms since the round started; ordering within a round, not a stopwatch. */
+  t: number;
+  /** The tool returned a string the model can read. Absent on failure. */
+  result?: string;
+  /** `false` iff the tool threw — `error` carries the message in that case. */
+  ok: boolean;
+  /** Wall-clock ms this invocation took to run. Only on `tool-result`. */
+  durationMs?: number;
+  /** Populated when `ok` is false. */
+  error?: string;
+  /**
+   * `true` on rows 2..N of a batch tool call (`lookup({names: [...]})`). The first row
+   * carries the full result body; siblings carry an empty `result` and `batchOf` so
+   * the dashboard can group them into one visual entry. Absent on single-call tools and
+   * on the first row of a batch.
+   */
+  batchSibling?: boolean;
+  /**
+   * The first row's identifying name from the batch — siblings group under this. Combined
+   * with the position in the events stream, the dashboard reconstructs "these N rows came
+   * from one tool call".
+   */
+  batchOf?: string;
 }
 
 /** `kind: "compile"` — the bundle handed to the real loader. `status: "failed"` if it did not. */
@@ -871,7 +919,165 @@ export type GenerationEventPayload =
   | ReviseEventPayload
   | WriteTestsEventPayload
   | RoundEventPayload
+  | ToolEventPayload
   | CompileEventPayload
   | ChangelogEventPayload
   | InstallEventPayload
   | ErrorEventPayload;
+
+// --- Generation timeline view (dashboard's "model activity" panel) ----------------------
+//
+// A flattened, streamer-facing projection of a generation run. Built from `GenerationJob`
+// plus the `generation_events` rows for the run. Lives in `@goofs/types` rather than in the
+// web layer because the runtime will produce it server-side once the wiring lands, and the
+// mock fixtures today are typed against the same shape.
+//
+// The shape is deliberately polling-friendly: every field is bounded and stable across polls
+// so a 2s poll can deliver new tool rows without the component re-deriving the whole tree.
+
+/** A single tool invocation by the agent loop, as the dashboard renders it. */
+export interface ToolStepView {
+  /**
+   * The kinds the agent exposes today. The decorator (icon, colour) keys off this.
+   *
+   * - `lookup` — reads one or more SDK members, types, or overlay components. Single-name
+   *   calls render as one row per name; batch calls (`lookup({names: [...]})`) render as
+   *   one row that expands to show every name inside `batchItems`.
+   * - `submit_answer` — the structured bundle answer. Terminal in the v2 loop.
+   */
+  kind: "lookup" | "submit_answer";
+  /**
+   * What the model asked for, in the streamer's vocabulary. Examples:
+   *
+   * - `lookup` (single) → `"chat.onMessage"`, `"ControlDescriptor"`, `"Stage"`
+   * - `lookup` (batch, primary row) → `"4 names"` (count)
+   * - `submit_answer` → a one-line summary of the bundle (`"5 files · 'Fullscreen image on trigger'"`)
+   *
+   * Never the raw argument payload — the streamer does not need to see that.
+   */
+  what: string;
+  /**
+   * First ~120 chars of the model's reasoning for this step, if captured.
+   * Collapsed by default in the UI; full text on expand.
+   */
+  reasoningPreview?: string;
+  /** Full reasoning text, returned on expand. Optional — absent when not captured. */
+  reasoningFull?: string;
+  /** Wall-clock ms this invocation took. Zero for `submit_answer` (no execution). */
+  durationMs?: number;
+  /** True iff the tool returned a usable result. False when it threw (e.g. unknown type). */
+  ok: boolean;
+  /** Error message when `ok` is false. */
+  error?: string;
+  /** Wall-clock ms since the round started, matching `generation_events.payload.t`. */
+  t: number;
+  /**
+   * For a batch `lookup`, the per-name entries. The primary row's `what` carries the
+   * count (`"4 names"`); `batchItems` carries one entry per name with its own `what`.
+   * Sibling entries share the primary row's `t` and `durationMs`. Absent on single calls.
+   */
+  batchItems?: ToolStepView[];
+}
+
+/** How a round terminated — drives the UI's badge colour and the pause action. */
+export type RoundTermination =
+  | "answered"
+  | "budget-exhausted"
+  | "stuck"
+  | "type-error"
+  | "compile-error"
+  | "cancelled";
+
+/** One round of the codegen loop, with its tool stream and outcome. */
+export interface RoundView {
+  /** 1-indexed; round 1 is the first write, round N is the (N-1)th repair. */
+  index: number;
+  /** The outer-loop phase this round was in. */
+  phase: "drafting-bundle" | "checking" | "testing" | "fixing-bundle";
+  /**
+   * Streamer-facing label, e.g. "Wrote the bundle", "Fixed it (round 2 of 3)".
+   * Falls back to a derived title if not provided.
+   */
+  title: string;
+  /** The agent's tool stream for this round. Empty for the checking/testing phases. */
+  steps: ToolStepView[];
+  /** What came back from validation/tests. Empty on success. */
+  problems: string[];
+  /** How the round ended. Drives the badge. */
+  terminated: RoundTermination;
+  /** Wall-clock ms the round took. */
+  durationMs: number;
+  /** Input tokens billed for this round, summed across the agent's tool turns. */
+  inputTokens: number;
+  /** Output tokens billed for this round, summed across the agent's tool turns. */
+  outputTokens: number;
+}
+
+/**
+ * Pre-round phases of a generation, in order. Empty for revisions (no triage).
+ *
+ * Each phase is rendered as a single line in the timeline, before the round rows start.
+ */
+export interface TimelinePreface {
+  triage?: {
+    verdict: "build" | "cannot_build" | "will_not_build";
+    reason?: string;
+    durationMs: number;
+  };
+  drafting?: {
+    /** How many sentences the draft produced. The streamer reviews them next. */
+    scenarios: number;
+    durationMs: number;
+  };
+  specifying?: {
+    /** Test cases written before any round. */
+    cases: number;
+    durationMs: number;
+  };
+}
+
+/**
+ * The full view of a generation run. Same shape powers the live dashboard view (one job
+ * being polled) and the read-only History view (one finished run from the DB).
+ */
+export interface GenerationTimelineView {
+  /** The job id. Use as the React key when listing. */
+  jobId: string;
+  /** The streamer's original description. */
+  description: string;
+  /** What the run is doing now, or what it landed on. */
+  status:
+    | "running"
+    | "done"
+    | "failed"
+    | "paused"
+    | "blocked"
+    /** The streamer is being asked to read drafted scenarios before the build runs. */
+    | "scenarios";
+  /** Pre-round phases. Empty for revisions. */
+  preface: TimelinePreface;
+  /** The round loop, in order. Empty before round 1 lands. */
+  rounds: RoundView[];
+  /** Total wall time across all rounds + preface. */
+  totalDurationMs: number;
+  /** Sum of round input tokens + any preface calls (triage, drafting, tests). */
+  totalInputTokens: number;
+  /** Same, for output. */
+  totalOutputTokens: number;
+  /**
+   * Why the run is paused, if it is. Drives the action buttons on the live view; absent on
+   * the History view (terminal runs do not pause).
+   */
+  pauseReason?: "budget-exhausted" | "stuck" | "test-failed-after-repairs";
+  /** One sentence explaining the pause, in the streamer's vocabulary. */
+  pauseMessage?: string;
+  /** Set when the run succeeded — drives the "Open in panel" button. */
+  result?: { definitionId: string; instanceId?: string; name: string };
+  /** Set when the run failed. Drives the failure surface. */
+  failure?: {
+    error?: string;
+    problems: string[];
+    /** Sentences that matched failing test cases by name — the rework affordance. */
+    failingScenarios?: string[];
+  };
+}
