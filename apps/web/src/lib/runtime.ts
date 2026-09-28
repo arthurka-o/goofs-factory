@@ -9,6 +9,7 @@ import type {
   PlatformAction,
   PlatformId,
   SubmittedScenario,
+  ToolEventView,
   VersionSummary,
 } from "@goofs/types";
 import { env } from "./env";
@@ -105,11 +106,21 @@ export async function startGeneration(
   return job;
 }
 
-export async function fetchGenerationJob(jobId: string): Promise<GenerationJob> {
-  const { job } = await call<{ job: GenerationJob }>(
+/**
+ * One poll of a running (or recently finished) generation: the job, plus the tool rows its
+ * agent loop has written so far.
+ *
+ * Both in one response, because both are the same run and the screen is waiting on both: a
+ * second call for the steps would be a second round trip on a poll that already happens every
+ * couple of seconds. `toolEvents` is `[]` on a v1 run, or one that has not reached its first
+ * round — an empty list is "no steps yet", not an error.
+ */
+export async function fetchGenerationJob(
+  jobId: string
+): Promise<{ job: GenerationJob; toolEvents: ToolEventView[] }> {
+  return call<{ job: GenerationJob; toolEvents: ToolEventView[] }>(
     `/goofs/jobs/${encodeURIComponent(jobId)}`
   );
-  return job;
 }
 
 /**

@@ -153,7 +153,15 @@ export function createHttpServer(deps: HttpServerDeps) {
       res.status(404).json({ ok: false, error: "No such generation job" });
       return;
     }
-    res.json({ ok: true, job: toJobView(job) });
+    // The tool rows ride along with the job rather than behind a second route. A poll already
+    // comes here every couple of seconds and the run's steps are what the screen is waiting on,
+    // so a separate call would be a second round trip for a strictly smaller piece of the same
+    // run. Always present, empty on a v1 run or one that has not reached its first round yet.
+    res.json({
+      ok: true,
+      job: toJobView(job),
+      toolEvents: deps.generation.toolEvents(job.id),
+    });
   });
 
   /**

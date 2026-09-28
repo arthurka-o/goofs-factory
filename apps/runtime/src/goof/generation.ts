@@ -1,13 +1,16 @@
 import { randomUUID } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { DEFAULT_MAX_ATTEMPTS } from "@goofs/codegen";
 import { resolveLlmProvider, type LlmProvider, type LlmRole, type ReasoningEffort } from "@goofs/llm";
-import { goofDefinitions, type Db } from "@goofs/db";
+import { generationEvents, goofDefinitions, type Db } from "@goofs/db";
 import type {
+  GenerationEventPayload,
   GenerationJob,
   GenerationOrigin,
   PlatformId,
   SubmittedScenario,
+  ToolEventPayload,
+  ToolEventView,
 } from "@goofs/types";
 import type { CodegenTool } from "@goofs/codegen";
 import { canReviseInPlace } from "./library";
@@ -119,6 +122,54 @@ export class GenerationJobs {
 
   get(id: string): TrackedJob | undefined {
     return this.jobs.get(id);
+  }
+
+  /**
+   * The tool rows a run's agent loop wrote, oldest first.
+   *
+   * Two rows per invocation — the call before the tool runs, the result after — which is what
+   * `buildToolEventCallback` writes under `kind: "tool-call"` / `"tool-result"`. A job id *is*
+   * the run id, so this is a lookup on the same key the rest of the log uses; no join, and no
+   * path where a job could show one run's steps over another's.
+   *
+   * **A query rather than a buffer, deliberately.** The rows are already durable, so there is no
+   * second copy to keep in step with the loop, and a run survives a `tsx watch` restart with its
+   * history intact — which is the same property that makes the History section possible without
+   * this endpoint. It is also why the read is cheap enough to poll: `seq` is indexed per run, and
+   * a poll after the run has finished returns the same bounded set every time.
+   *
+   * Ownership is *not* checked here, because the route that calls this already resolved the job
+   * through `get` — the caller holds an id they were given. `cancel` is the one method that does
+   * check, because that route is reachable by id alone with no prior resolution.
+   */
+  toolEvents(id: string): ToolEventView[] {
+    const rows = this.deps.db
+      .select({
+        kind: generationEvents.kind,
+        round: generationEvents.round,
+        payload: generationEvents.payload,
+      })
+      .from(generationEvents)
+      .where(
+        and(
+          eq(generationEvents.runId, id),
+          inArray(generationEvents.kind, ["tool-call", "tool-result"])
+        )
+      )
+      .orderBy(generationEvents.seq)
+      .all();
+
+    return rows.flatMap((row) => {
+      const payload = asToolPayload(row.payload);
+      if (payload === null) return [];
+      return [
+        {
+          kind: row.kind === "tool-call" ? ("tool-call" as const) : ("tool-result" as const),
+          round: row.round,
+          payload,
+        },
+      ];
+    });
   }
 
   /**
@@ -345,6 +396,26 @@ export class GenerationJobs {
       }
     }
   }
+}
+
+/**
+ * Narrows the `payload` column — typed as the union of every event's payload — to this one.
+ *
+ * The `kind` on the row already says `tool-call` or `tool-result`, so a body that is not a
+ * tool payload means the two disagree: a row written by something other than the agent loop.
+ * Dropping it is the right answer rather than coercing it, because the fields the timeline
+ * renders (`name`, `t`, `ok`) are exactly the ones that would be missing — a step with no name
+ * on it is worse than a step that is not there.
+ */
+function asToolPayload(
+  payload: GenerationEventPayload | null
+): ToolEventPayload | null {
+  if (payload === null || typeof payload !== "object") return null;
+  const candidate = payload as Partial<ToolEventPayload>;
+  if (typeof candidate.name !== "string") return null;
+  if (typeof candidate.t !== "number") return null;
+  if (typeof candidate.ok !== "boolean") return null;
+  return candidate as ToolEventPayload;
 }
 
 // Re-export so callers that already pull from `@goofs/runtime/src/goof/generation` do not need

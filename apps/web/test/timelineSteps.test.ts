@@ -1,0 +1,252 @@
+import { test, describe } from "node:test";
+import assert from "node:assert/strict";
+import type { ToolEventPayload, ToolEventView } from "@goofs/types";
+import { buildSteps } from "../src/app/_home/timeline.steps";
+
+/**
+ * The pairing the timeline's rows depend on.
+ *
+ * Every case here is one way the projection can be wrong *and still look fine* — a step that
+ * appears, has a label, and renders. A projection that dropped rows would fail the component's
+ * typecheck; a projection that pairs them wrongly would ship and read as though it worked.
+ */
+
+function call(round: number, payload: ToolEventPayload): ToolEventView {
+  return { kind: "tool-call", round, payload };
+}
+
+function result(round: number, payload: ToolEventPayload): ToolEventView {
+  return { kind: "tool-result", round, payload };
+}
+
+describe("pairing the log's tool rows into steps", () => {
+  test("a call and its result make one step, not two", () => {
+    const steps = buildSteps(
+      [
+        call(1, { name: "lookup", args: { name: "chat.onMessage" }, t: 0, ok: true }),
+        result(1, { name: "lookup", t: 12, ok: true, durationMs: 12, result: "onMessage(handler)" }),
+      ],
+      1
+    );
+
+    assert.equal(steps.length, 1);
+    assert.equal(steps[0].kind, "lookup");
+    assert.equal(steps[0].what, "chat.onMessage");
+    assert.equal(steps[0].durationMs, 12);
+    assert.equal(steps[0].ok, true);
+  });
+
+  /**
+   * The one the live view is built around. A poll can land between the two rows, and if a step
+   * only appeared with its result the streamer would watch a lookup sit there doing nothing for
+   * two seconds while the model had already asked for it.
+   */
+  test("a call with no result yet is already a step", () => {
+    const steps = buildSteps(
+      [call(1, { name: "lookup", args: { name: "Stage" }, t: 0, ok: true })],
+      1
+    );
+
+    assert.equal(steps.length, 1);
+    assert.equal(steps[0].what, "Stage");
+    assert.equal(steps[0].durationMs, undefined);
+  });
+
+  test("a failed tool marks the step and keeps the message", () => {
+    const steps = buildSteps(
+      [
+        call(1, { name: "lookup", args: { name: "NoSuchThing" }, t: 0, ok: true }),
+        result(1, { name: "lookup", t: 4, ok: false, durationMs: 4, error: "not found: NoSuchThing" }),
+      ],
+      1
+    );
+
+    assert.equal(steps[0].ok, false);
+    assert.equal(steps[0].error, "not found: NoSuchThing");
+    // Still named, because a failed lookup is still what the model tried to read.
+    assert.equal(steps[0].what, "NoSuchThing");
+  });
+
+  test("a batch is one row carrying the count, with every name inside it", () => {
+    const names = ["chat.onMessage", "ControlDescriptor", "Stage", "State"];
+    const steps = buildSteps(
+      [
+        call(1, { name: "lookup", args: { names }, t: 0, ok: true }),
+        result(1, { name: "lookup", t: 30, ok: true, durationMs: 30, result: "…" }),
+        ...names.slice(1).map((n) =>
+          result(1, {
+            name: "lookup",
+            t: 30,
+            ok: n !== "State",
+            durationMs: 30,
+            result: "",
+            batchSibling: true,
+            batchOf: names[0],
+            ...(n === "State" ? { error: "not found: State" } : {}),
+          })
+        ),
+      ],
+      1
+    );
+
+    assert.equal(steps.length, 1, "four names is one tool call, not four");
+    assert.equal(steps[0].what, "4 names");
+    assert.deepEqual(
+      steps[0].batchItems?.map((i) => i.what),
+      names
+    );
+  });
+
+  /**
+   * The positional coupling, stated as a case. A single `names` entry reads as a count of 1 and
+   * one item; if the fan-out ever stopped writing a sibling per name, the last name would keep
+   * its optimistic `ok` forever rather than showing up missing.
+   */
+  test("a batch result lands on the name it belongs to, by position", () => {
+    const names = ["alpha", "beta"];
+    const steps = buildSteps(
+      [
+        call(1, { name: "lookup", args: { names }, t: 0, ok: true }),
+        result(1, { name: "lookup", t: 5, ok: true, durationMs: 5, result: "a" }),
+        result(1, { name: "lookup", t: 5, ok: false, durationMs: 5, result: "", batchSibling: true, batchOf: "alpha", error: "no beta" }),
+      ],
+      1
+    );
+
+    assert.deepEqual(
+      steps[0].batchItems?.map((i) => [i.what, i.ok]),
+      [
+        ["alpha", true],
+        ["beta", false],
+      ]
+    );
+    assert.equal(steps[0].ok, false, "the call as a whole failed");
+  });
+
+  test("a batch still in flight shows its names rather than nothing", () => {
+    const steps = buildSteps(
+      [
+        call(1, { name: "lookup", args: { names: ["alpha", "beta", "gamma"] }, t: 0, ok: true }),
+        result(1, { name: "lookup", t: 5, ok: true, durationMs: 5, result: "a" }),
+      ],
+      1
+    );
+
+    assert.equal(steps[0].what, "3 names");
+    assert.equal(steps[0].batchItems?.length, 3);
+    // The two that have not come back yet are pending, not passed.
+    assert.deepEqual(
+      steps[0].batchItems?.map((i) => i.ok),
+      [true, true, true]
+    );
+  });
+
+  /** `names: ["only"]` is a batch of one, and reads as a batch rather than a named lookup. */
+  test("a one-name batch is a batch", () => {
+    const steps = buildSteps(
+      [
+        call(1, { name: "lookup", args: { names: ["only"] }, t: 0, ok: true }),
+        result(1, { name: "lookup", t: 1, ok: true, durationMs: 1, result: "x" }),
+      ],
+      1
+    );
+
+    assert.equal(steps[0].what, "1 name");
+    assert.deepEqual(steps[0].batchItems?.map((i) => i.what), ["only"]);
+  });
+
+  test("submit_answer is a step of its own, summarised by file count", () => {
+    const steps = buildSteps(
+      [
+        call(1, { name: "lookup", args: { name: "Stage" }, t: 0, ok: true }),
+        result(1, { name: "lookup", t: 2, ok: true, durationMs: 2, result: "x" }),
+        call(1, {
+          name: "submit_answer",
+          args: { logic: "a", state: "b", controls: "c", view: "d", tests: "e" },
+          t: 900,
+          ok: true,
+        }),
+        result(1, { name: "submit_answer", t: 900, ok: true, durationMs: 0, result: "" }),
+      ],
+      1
+    );
+
+    const answer = steps[1];
+    assert.equal(answer.kind, "submit_answer");
+    assert.equal(answer.what, "5 files");
+    assert.equal(answer.t, 900);
+  });
+
+  /**
+   * The row says which round, and the payload's `t` is milliseconds *since that round began* —
+   * so grouping by `t` instead would interleave round 2's first step into round 1. Two rounds
+   * both starting near zero is the ordinary case, not a contrived one.
+   */
+  test("rounds do not bleed into each other", () => {
+    const events = [
+      call(1, { name: "lookup", args: { name: "round-one" }, t: 0, ok: true }),
+      result(1, { name: "lookup", t: 1, ok: true, durationMs: 1, result: "x" }),
+      call(2, { name: "lookup", args: { name: "round-two" }, t: 0, ok: true }),
+      result(2, { name: "lookup", t: 1, ok: true, durationMs: 1, result: "y" }),
+    ];
+
+    assert.deepEqual(
+      buildSteps(events, 1).map((s) => s.what),
+      ["round-one"]
+    );
+    assert.deepEqual(
+      buildSteps(events, 2).map((s) => s.what),
+      ["round-two"]
+    );
+  });
+
+  test("a result with no call before it is dropped, not invented into a step", () => {
+    const steps = buildSteps(
+      [result(1, { name: "lookup", t: 0, ok: false, durationMs: 0, error: "orphaned" })],
+      1
+    );
+
+    assert.deepEqual(steps, []);
+  });
+
+  test("two calls in a row each get their own result", () => {
+    const steps = buildSteps(
+      [
+        call(1, { name: "lookup", args: { name: "first" }, t: 0, ok: true }),
+        result(1, { name: "lookup", t: 1, ok: true, durationMs: 1, result: "a" }),
+        call(1, { name: "lookup", args: { name: "second" }, t: 2, ok: true }),
+        result(1, { name: "lookup", t: 3, ok: false, durationMs: 1, error: "broke" }),
+      ],
+      1
+    );
+
+    assert.deepEqual(
+      steps.map((s) => [s.what, s.ok]),
+      [
+        ["first", true],
+        ["second", false],
+      ]
+    );
+  });
+
+  test("a `names` that is not a list of strings is not a batch", () => {
+    const steps = buildSteps(
+      [
+        call(1, { name: "lookup", args: { names: "alpha" }, t: 0, ok: true }),
+        result(1, { name: "lookup", t: 1, ok: true, durationMs: 1, result: "x" }),
+      ],
+      1
+    );
+
+    assert.equal(steps[0].batchItems, undefined);
+    assert.equal(steps[0].what, "something", "no name to show, rather than a broken batch");
+  });
+
+  test("no rows for the round asked about is no steps", () => {
+    assert.deepEqual(buildSteps([], 1), []);
+    assert.deepEqual(
+      buildSteps([call(2, { name: "lookup", args: { name: "other" }, t: 0, ok: true })], 1),
+      []
+    );
+  });
+});

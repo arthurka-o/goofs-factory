@@ -11,9 +11,10 @@ import type {
   ScenarioProblem,
   SubmittedScenario,
   TriageReport,
+  ToolEventView,
 } from "@goofs/types";
 import { GenerationTimeline } from "./GenerationTimeline";
-import { mockPausedTimeline } from "./timeline.fixtures";
+import { buildSteps } from "./timeline.steps";
 import type { RoundView } from "@goofs/types";
 
 /**
@@ -47,6 +48,12 @@ export function MakeGoof({ context }: Props) {
   const router = useRouter();
   const [description, setDescription] = useState("");
   const [job, setJob] = useState<GenerationJob | null>(null);
+  /**
+   * The tool rows from the last poll, kept beside the job rather than inside it because they
+   * are a projection of the log and the job is what the rest of the screen is written against.
+   * Empty until the run's agent loop writes its first row, which on a v1 run is never.
+   */
+  const [toolEvents, setToolEvents] = useState<ToolEventView[]>([]);
   const [reworking, setReworking] = useState<Rework | null>(null);
   const [error, setError] = useState<string | null>(null);
   const fieldRef = useRef<HTMLTextAreaElement>(null);
@@ -80,6 +87,7 @@ export function MakeGoof({ context }: Props) {
         return;
       }
       setJob(body.job);
+      setToolEvents([]);
     },
     [context]
   );
@@ -97,7 +105,12 @@ export function MakeGoof({ context }: Props) {
     let cancelled = false;
     const timer = setInterval(async () => {
       const res = await fetch(`/api/goofs/${job.id}`);
-      const body = (await res.json()) as { ok: boolean; job?: GenerationJob; error?: string };
+      const body = (await res.json()) as {
+        ok: boolean;
+        job?: GenerationJob;
+        toolEvents?: ToolEventView[];
+        error?: string;
+      };
       if (cancelled) return;
 
       if (!res.ok || !body.job) {
@@ -109,6 +122,7 @@ export function MakeGoof({ context }: Props) {
       }
 
       setJob(body.job);
+      setToolEvents(body.toolEvents ?? []);
       if (body.job.status === "done" && body.job.instanceId) {
         router.push(`/control/${body.job.instanceId}`);
       }
@@ -129,6 +143,7 @@ export function MakeGoof({ context }: Props) {
   const reopen = (text: string) => {
     setDescription(text);
     setJob(null);
+    setToolEvents([]);
     setReworking(null);
     fieldRef.current?.focus();
   };
@@ -144,6 +159,7 @@ export function MakeGoof({ context }: Props) {
     if (!job) return;
     await fetch(`/api/goofs/${job.id}`, { method: "DELETE" });
     setJob(null);
+    setToolEvents([]);
     setError("Cancelled");
   }, [job]);
 
@@ -237,12 +253,12 @@ export function MakeGoof({ context }: Props) {
   }
 
   if (job && job.status !== "done") {
-    // Live view: render the new model-activity timeline for an active job. The mock runs
-    // here until the runtime exposes tool events through the GET endpoint; once it does,
-    // `useTimelineView(job)` produces this from polled data and the fixture is dropped.
+    // Live view: the model-activity timeline for an active job, from the poll's job + tool
+    // rows. The fixture that stood in here is gone; `/preview/timeline` still renders it.
     return (
       <LiveTimelineForJob
         job={job}
+        toolEvents={toolEvents}
         onEdit={() => reopen(job.description)}
         onStop={job.status === "running" ? stop : undefined}
       />
@@ -558,36 +574,26 @@ function GenerationProgress({
 }
 
 /**
- * The new live view. Renders the v2 model-activity timeline while a job is running or
- * paused. The same component renders the read-only History view on `?s=history`.
+ * The live view. Renders the v2 model-activity timeline while a job runs, and the same
+ * component renders the read-only History view on `?s=history`.
  *
- * Two data paths:
- *
- *   1. **Mock (today)** — when `MOCK_TIMELINE` is `true` (default during the mock phase), we
- *      render the `mockPausedTimeline` fixture so the visual can be reviewed end-to-end.
- *      This is the case for *every* active job, including a fresh one.
- *
- *   2. **Live (next)** — when `MOCK_TIMELINE` is `false`, we derive a minimal timeline from
- *      the polled `GenerationJob`. Today this carries no tool events (the runtime does not
- *      expose them through the GET endpoint yet); once it does, `useTimelineView` reads them
- *      and the timeline gains per-step rows automatically.
- *
- * The mock toggle is a one-line constant at the top of the file, not a runtime config — we
- * flip it when the runtime side lands, not for individual jobs.
+ * Fed by the poll: the `GenerationJob` for the rounds and their problems, and the run's tool
+ * rows for what the model did inside each one. The `MOCK_TIMELINE` flag that stood in for
+ * those rows is gone — a flag that renders a fixture for a real run is a way to ship a lie,
+ * and the visual review it was for still has a home at `/preview/timeline`.
  */
-const MOCK_TIMELINE = true;
-
 function LiveTimelineForJob({
   job,
+  toolEvents,
   onEdit,
   onStop,
 }: {
   job: GenerationJob;
+  toolEvents: ToolEventView[];
   onEdit: () => void;
   onStop?: () => void;
 }) {
-  const derived = useTimelineView(job);
-  const timeline = MOCK_TIMELINE ? mockPausedTimeline : derived;
+  const timeline = useTimelineView(job, toolEvents);
 
   return (
     <div>
@@ -613,12 +619,15 @@ function LiveTimelineForJob({
 }
 
 /**
- * Derives a `GenerationTimelineView` from a polled `GenerationJob`. Today this is the v1
- * view: preface (if any), rounds with their problems, no tool stream. The tool stream is
- * the next runtime-side change — `GET /goofs/jobs/:id` will return tool events alongside
- * the job, and this hook reads them.
+ * Derives a `GenerationTimelineView` from a polled `GenerationJob` and the run's tool rows.
+ *
+ * The job carries the rounds and their problems; the rows carry what the model did inside
+ * each one. Neither is derivable from the other, which is why the poll returns both.
  */
-function useTimelineView(job: GenerationJob): GenerationTimelineView {
+function useTimelineView(
+  job: GenerationJob,
+  toolEvents: ToolEventView[]
+): GenerationTimelineView {
   const preface = buildPreface(job);
   const rounds = job.rounds.map<RoundView>((round, idx) => {
     const isLast = idx === job.rounds.length - 1;
@@ -636,7 +645,7 @@ function useTimelineView(job: GenerationJob): GenerationTimelineView {
         round.round === 1 && idx === 0
           ? "Wrote the bundle"
           : `Fixed it (round ${round.round} of ${job.maxRounds})`,
-      steps: [],
+      steps: buildSteps(toolEvents, round.round),
       problems: round.problems,
       terminated,
       durationMs: 0,
