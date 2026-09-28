@@ -13,6 +13,11 @@
  *   parsed, schema-typed `input` on the tool call. No more fence-stripping, no more
  *   `Output.json()` parsing prose-with-Markdown-fence-and-narration.
  *
+ *   `submit_answer` is also a **stop condition** (`stopWhen: [hasToolCall("submit_answer"),
+ *   stepCountIs(N)]`). Making it terminal is what stops a round paying for several copies
+ *   of the same bundle: without it the loop ran to the step budget, took the last answer,
+ *   and threw the rest away.
+ *
  *   This replaces the v1 vendor split (`Output.object()` on Anthropic/OpenAI,
  *   `Output.json()` + manual parse on MiniMax/DeepSeek). The MiniMax docs explicitly
  *   support tool use on its Anthropic surface; the SDK's `Output.object()` machinery works
@@ -31,6 +36,7 @@
 
 import {
   generateText as aiGenerateText,
+  hasToolCall,
   tool,
   stepCountIs,
   type Tool,
@@ -119,7 +125,12 @@ export interface RunAgentOptions<S extends z.ZodTypeAny> {
    */
   schema: S;
   /**
-   * Cap the step count. Default 12 — three to four batches of tools plus the final answer.
+   * Backstop cap on the step count. Default 12 — three to four batches of tools plus the
+   * final answer.
+   *
+   * Not the normal exit: `stopWhen` also stops on the step that calls `submit_answer`, so a
+   * well-behaved round leaves steps on the table. This only bites a model that never
+   * answers, which throws `LlmAnswerUnusableError` rather than returning.
    *
    * Tuned against the v2-first-shot battery (`measurements/2026-09-20-pre-v2-benchmark`):
    * empty-scenarios cases converge in ~9 steps, full-draft cases (5 scenarios + the
@@ -270,10 +281,12 @@ function extractLookupNames(args: unknown): string[] | undefined {
 /**
  * The v2 entry point. Returns the structured answer plus the total usage.
  *
- * Drives an `aiGenerateText({ tools, stopWhen: stepCountIs(N) })` loop. The structured
- * answer is exposed as a `submit_answer` tool whose `inputSchema` is the caller's schema —
- * the model is told to call it when done, with the schema-typed arguments. After the loop,
- * we read the last `submit_answer` tool call's `input` as the answer.
+ * Drives an `aiGenerateText({ tools, stopWhen: [hasToolCall("submit_answer"), stepCountIs(N)] })`
+ * loop. The structured answer is exposed as a `submit_answer` tool whose `inputSchema` is
+ * the caller's schema — the model is told to call it when done, with the schema-typed
+ * arguments. It is **terminal**: the step that calls it ends the loop, and the step budget
+ * is only a backstop for a model that never answers. After the loop, we read the one
+ * `submit_answer` tool call's `input` as the answer.
  *
  * No `output` argument is passed to `aiGenerateText`: the SDK's `Output.object()` and
  * `Output.json()` modes were both inadequate here. `Output.object()` on MiniMax/DeepSeek
@@ -330,7 +343,7 @@ export async function runAgent<S extends z.ZodTypeAny>(
     system: options.system,
     prompt: options.prompt,
     tools: sdkTools,
-    stopWhen: stepCountIs(options.maxSteps ?? 12),
+    stopWhen: [hasToolCall(submitAnswer.name), stepCountIs(options.maxSteps ?? 12)],
     maxOutputTokens: options.maxOutputTokens,
     ...(providerOptions === undefined ? {} : { providerOptions }),
   });
@@ -342,9 +355,11 @@ export async function runAgent<S extends z.ZodTypeAny>(
     result.response.modelId
   );
 
-  // Find the last `submit_answer` tool call. The model may call it more than once if it
-  // changed its mind after looking something up — the last one is the answer.
-  const answerCall = [...result.toolCalls].reverse().find((c) => c.toolName === submitAnswer.name);
+  // The answer is the one `submit_answer` call in the run. `hasToolCall("submit_answer")`
+  // in `stopWhen` ends the loop on the step that calls it, so there is exactly one — the
+  // model gets no chance to submit again after seeing the tool result, and a round never
+  // pays for a second copy of the same bundle.
+  const answerCall = result.toolCalls.find((c) => c.toolName === submitAnswer.name);
   if (answerCall === undefined) {
     throw new LlmAnswerUnusableError(
       `${provider.name}/${provider.model} did not submit an answer`,
