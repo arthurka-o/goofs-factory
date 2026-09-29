@@ -295,6 +295,10 @@ export async function generateGoof(options: PipelineOptions): Promise<Generation
             onRetry,
             tests: tests.tests,
             files: latest.files,
+            // The name and the summary, so an edit-based round has somewhere to carry them
+            // from. A repair does not rename a goof, and with no answer schema to put them
+            // in they would otherwise be lost on the first repair.
+            previous: latest,
             problems,
             callShape: "bundle",
             ...(options.tools === undefined ? {} : { tools: options.tools }),
@@ -402,6 +406,7 @@ export async function reviseGoof(options: RevisePipelineOptions): Promise<Genera
             onRetry,
             tests: tests.tests,
             files: latest.files,
+            previous: latest,
             problems,
             ...(options.tools === undefined ? {} : { tools: options.tools }),
             ...(options.onToolEvent === undefined ? {} : { onToolEvent: options.onToolEvent }),

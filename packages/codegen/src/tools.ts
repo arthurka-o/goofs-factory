@@ -24,6 +24,13 @@ import { createRequire } from "node:module";
 import ts from "typescript";
 
 import { contractSurface } from "./surface";
+import {
+  EditError,
+  EDITABLE_BUNDLE_FILES,
+  parseCheck,
+  replaceInFile,
+  type EditSession,
+} from "./replace";
 
 /**
  * The shape of a single tool exposed to the model.
@@ -77,6 +84,113 @@ export interface CodegenTool {
  * different things to think about. And the dashboard uses the tag to colour-code and to
  * decide whether a step is a read or a write.
  */
+/**
+ * The edit tool a **repair round** gets, replacing "send me the whole bundle again".
+ *
+ * Built per round rather than exported as a singleton, because it is the only tool in the
+ * registry with state: it mutates a working copy, and a working copy that outlived its round
+ * would let a failed round's bad edits reach the next one.
+ *
+ * The argument shape is opencode's (`filePath` / `oldString` / `newString` / `replaceAll`) with
+ * the path narrowed to an enum, which is strictly safer: ours cannot name a file outside the
+ * bundle, and `logic.test.ts` is not in the enum at all. See `replace.ts` for why that absence
+ * is the mechanism rather than an omission.
+ */
+export function makeEditFileTool(session: EditSession): CodegenTool {
+  return {
+    name: "edit_file",
+    description:
+      "Change one part of one file in the bundle. `oldString` is the text as it is in the " +
+      "file now — copy it exactly, including indentation — and it has to be unique, so " +
+      "include a line or two either side of what you are changing. `logic.test.ts` is not " +
+      "editable: the acceptance tests are fixed and a failing test is not fixed by rewriting " +
+      "it. Returns what the file looks like after the change, and any parse errors the change " +
+      "introduced.",
+    inputSchema: z.object({
+      file: z.enum(EDITABLE_BUNDLE_FILES).describe("Which bundle file to change."),
+      oldString: z
+        .string()
+        .describe("The text to replace, exactly as it appears in the file now."),
+      newString: z.describe("What it should say instead. Can be an empty string to delete it."),
+      replaceAll: z
+        .boolean()
+        .optional()
+        .describe("Change every occurrence instead of requiring a unique one. Default false."),
+    }),
+    execute: (args) => {
+      const { file, oldString, newString, replaceAll } = z
+        .object({
+          file: z.enum(EDITABLE_BUNDLE_FILES),
+          oldString: z.string(),
+          newString: z.string(),
+          replaceAll: z.boolean().optional(),
+        })
+        .parse(args);
+
+      const before = session.files[file];
+      if (typeof before !== "string") {
+        throw new EditError(`${file} is not in this bundle, so there is nothing to edit.`);
+      }
+
+      let after: string;
+      try {
+        after = replaceInFile(before, oldString, newString, {
+          ...(replaceAll === undefined ? {} : { replaceAll }),
+        });
+      } catch (err) {
+        // Re-thrown as the tool's own error so the model sees the message rather than a
+        // generic failure — the remedy is in the text, and it is the model's only move.
+        throw err instanceof EditError ? err : new EditError(String(err));
+      }
+
+      session.files[file] = after;
+      session.edits++;
+
+      const problems = parseCheck(file, after);
+      const changed = changedLines(before, after);
+      return [
+        `Edited ${file}. ${changed} line${changed === 1 ? "" : "s"} changed.`,
+        problems.length > 0
+          ? `The file no longer parses — undo or fix this before doing anything else:\n${problems.join("\n")}`
+          : `Still parses.`,
+      ].join("\n");
+    },
+  };
+}
+
+/**
+ * How much the edit moved, in lines.
+ *
+ * **The larger of the two sides, not their sum.** A one-line replacement removes one line and
+ * adds one, and reporting 2 for it makes a two-line change and a two-hundred-line rewrite look
+ * like the same size — which defeats the point of showing it. `max` reads as "the biggest
+ * block that changed", which is what a reader is asking.
+ *
+ * Reported because the model's next decision depends on it, and so does the round's: a change
+ * to one line in a two-hundred-line file is not the same claim as a rewrite, and a repair that
+ * quietly replaced everything is exactly the regression the edit tool exists to prevent.
+ */
+function changedLines(before: string, after: string): number {
+  const a = before.split("\n");
+  const b = after.split("\n");
+  let sameFromStart = 0;
+  while (sameFromStart < a.length && sameFromStart < b.length && a[sameFromStart] === b[sameFromStart]) {
+    sameFromStart++;
+  }
+  let sameFromEnd = 0;
+  while (
+    sameFromEnd < a.length - sameFromStart &&
+    sameFromEnd < b.length - sameFromStart &&
+    a[a.length - 1 - sameFromEnd] === b[b.length - 1 - sameFromEnd]
+  ) {
+    sameFromEnd++;
+  }
+  return Math.max(
+    a.length - sameFromStart - sameFromEnd,
+    b.length - sameFromStart - sameFromEnd
+  );
+}
+
 const lookup: CodegenTool = {
   name: "lookup",
   description:

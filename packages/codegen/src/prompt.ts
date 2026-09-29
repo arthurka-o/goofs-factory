@@ -596,11 +596,70 @@ export function buildRepairPrompt(
 
 /**
  * The test file is shown once, above, as fixed input. Showing it again among the sources the
- * round is being asked to rewrite is an invitation to rewrite it.
+ * round is being asked to change is an invitation to rewrite it — and with the edit tool that
+ * invitation is the whole risk, because `edit_file` has no `logic.test.ts` to accept. It is
+ * still shown, because a round that has to fix a failing test needs to read the failing test.
  */
 function withoutTests(files: GoofBundleFiles): GoofBundleFiles {
   const { [BUNDLE_TEST]: _tests, ...rest } = files;
   return rest;
+}
+
+/**
+ * The user turn for a repair round in its **v2 shape**: the model changes what is wrong with
+ * `edit_file` rather than answering with five whole files again.
+ *
+ * Same content as {@link buildRepairPrompt} — the same bundle, the same problems, the same
+ * fixed tests — with three differences, and each one is doing work:
+ *
+ * 1. **The answer instruction is at the top**, before the detail, for the same reason it is
+ *    in every other prompt here: a repair round's user turn is the widest one there is, and
+ *    the instruction has to land before the model is deep in someone else's code.
+ * 2. **It says the files are already there.** They are — the harness is holding a working copy
+ *    seeded from the previous round. A model told to "submit the complete bundle" against a
+ *    bundle it has not been given will ask for it.
+ * 3. **It says the test file is not editable**, because the tool will refuse it and a model
+ *    that finds out from an error spends a step on it.
+ *
+ * The closing instruction is the one that matters most, and it is a reversal: **change only
+ * what the problem names.** The old prompt said the opposite — "answer with the complete
+ * bundle again, every file, including the ones you did not change" — which is an instruction
+ * to rewrite five files to fix one line, and a round that followed it re-emitted a `view.tsx`
+ * it had no reason to touch and broke it.
+ */
+export function buildEditRepairPrompt(
+  description: string,
+  files: GoofBundleFiles,
+  problems: ValidationProblem[],
+  scenarios: Scenario[] = [],
+  tests = ""
+): string {
+  const sections = [
+    `The bundle you wrote for this goof does not pass validation.\n\n"${description.trim()}"`,
+    "**The files are already here, and they are right except for what the problems name.**" +
+      " Change them with `edit_file` — one call per change, giving the exact text as it is" +
+      " now — and when you are done call `submit_answer` with the `caveats` field and nothing" +
+      " else. The files you leave behind *are* the answer; there is nowhere to send them.",
+    "**Change only what the problem is about.** A file that is not named in a problem, and is" +
+      " not part of the fix, must come out of this round byte-for-byte identical. You are not" +
+      " rewriting the bundle, you are repairing it.",
+    "`logic.test.ts` is not editable and cannot be made so. The acceptance tests were fixed" +
+      " before this round, and a failing test is not fixed by rewriting it — fix the code the" +
+      " test is complaining about.",
+  ];
+  if (scenarios.length > 0) {
+    sections.push(renderScenarios(scenarios), renderOutwardRule(scenarios));
+  }
+  if (tests.trim().length > 0) sections.push(renderFixedTests(tests));
+  sections.push(
+    renderBundle(withoutTests(files)),
+    `## Problems\n\n${formatValidationProblems(problems)
+      .map((line) => `- ${line}`)
+      .join("\n")}`,
+    "Fix the cause rather than the symptom. One `edit_file` call per change, in the file the" +
+      " problem names, and nothing else. Then `submit_answer`."
+  );
+  return sections.join("\n\n");
 }
 
 /**
