@@ -3,12 +3,12 @@
 **The only place milestone status lives.** README and [Implementation Plan](Implementation%20Plan.md)
 link here rather than restating it. If you update state, update it here and nowhere else.
 
-Last verified: 2026-09-04 on `master`, which is the working branch — all work lands there directly.
+Last verified: 2026-09-29 on `feature/v2-agent-loop` (master does not have the agent loop yet).
 
 ## Gate
 
-`pnpm typecheck` — 13 tasks, clean. `pnpm test` — **362 passing, 0 failing** (codegen 126,
-runtime 109, platform-primitives 50, tts 19, llm 20, web 38, twitch 4). `pnpm test:browser` — 5 passing,
+`pnpm typecheck` — 13 tasks, clean. `pnpm test` — **511 passing, 0 failing** (codegen 191,
+runtime 135, web 80, platform-primitives 60, llm 22, tts 19, twitch 4). `pnpm test:browser` — 5 passing,
 separate because it needs Playwright's Chromium on the machine, which `pnpm test`'s "runs on a
 fresh checkout" promise cannot cover.
 
@@ -28,7 +28,7 @@ rather than the import graph.
 | M3 Overlay host + panel + graphics library | **Done.** All three verified against both goofs on real processes. |
 | M4 TTS + audio-reactive animation | **Done.** Real speech via Azure; one speaker and two independent speakers both asserted by the browser harness. Every TTS and LLM call is metered per instance. |
 | M5 Dry-mode | **Done, reworked.** Rehearsal is now **takes** — a goof's own `logic.test.ts` cases replayed against its live instance, one step at a time, so the streamer watches each on the real overlay (auto-paced or click-stepped, assertions ticking). The self-driving cast, the burst and the LLM chatter are deleted; `SimulatedChatSource` is `inject` plus a canned filler toggle. Chat source is **per instance** (`goof_instances.panelMode` / `chatMode`) and every message the goof sees is pushed to the panel's feed. **Phase 2 landed** — `GoofTest.beat()` paces a take beat to beat, `GoofTestCase.demonstrates` tags a case with the sentence it shows. **Phase 3 (streamer-authored takes) is deferred** (2026-09-03) — the work instead is *take quality*: the scenario prompt leads with the goof's signature moment and the tests prompt asks case one to be the headline take (signature moment start to finish, ≥2 beats), edge cases lean and last; the panel features takes with ≥2 beats (`InstanceSnapshot.rehearsal.takes[].beats`) and folds the rest into "quick checks"; `goofs/spotlight/logic.test.ts` reordered to match. `apps/runtime/test/rehearsal.test.ts`, `chatMode.test.ts`. Design: `docs/Rehearsal.md`. Not yet run against a real generated goof (only the seeded fixtures); `tests-probe` flags a beat-less case one. |
-| M6 LLM codegen pipeline | **Partial.** See below. The v2 agent loop is in: one `lookup` tool (methods, types, overlay components) with a batch form, an SDK name index on cold calls, and **a repair round that edits a working copy rather than re-answering with five whole files** (`edit_file`, 2026-09-29). Three rounds, unchanged shape. **None of it has been run against a real vendor since** — the 2/8 first-shot baseline predates it. |
+| M6 LLM codegen pipeline | **Partial.** See below. The v2 agent loop is in: one `lookup` tool (methods, types, overlay components) with a batch form, an SDK name index on cold calls, and **a repair round that edits a working copy rather than re-answering with five whole files** (`edit_file`, 2026-09-29). Three rounds, unchanged shape. **First real production run on v2, 2026-09-29** — `done` in 3 rounds, 330s, compiled, stored, installed; nine `edit_file` calls across both repair rounds, all of them `logic.ts`, which is the safety claim demonstrated rather than asserted. A repair round that made one edit cost 589 output tokens and ~10s. **The Tier A battery still has not been run against it.** |
 | M7 Feedback pass (step 13) | **Partial.** Revise-in-place is built: feedback → new approved sentence → tests rewrite → `reviseBundle` (round one) → repair rounds → version N+1 in the same definition, LLM changelog, `generation_runs.basis` set. Instance is not repinned; the streamer promotes or rolls back from a Versions panel on the control panel. Library goofs are forked first. **One real-vendor run, 2026-09-18** — see "Step 13 and the library" below and [`measurements/2026-09-18-minimax-vendor/`](../measurements/2026-09-18-minimax-vendor). |
 | M8 Closed beta | **Not started.** Full plan and sequence in [Beta.md](Beta.md): Phase 0 measurement (score the pipeline, pick Kimi M3 vs DeepSeek) → one primitive (Twitch viewer count, or test-gap fixes) → deploy + tenancy fixes + spend guard + access control + self-serve first-run flow → dogfood → cold outreach. Onboarding is fully self-serve, allowlist-gated; no metering, no payment. Target: first external streamer live early Nov 2026. **Platform-integration architecture + Tier A/B built** (2026-09-07, [Platforms.md](Platforms.md)): `GoofContext<TState, TPlatform>`, `goof.twitch` (viewer count, stream lifecycle, raid/follow/sub/gift/resub/cheer), `@goofs/twitch` (real EventSub + Helix, simulated source, per-instance router on the `chatMode` axis), step-0 platform pick, take steps (`test.setViewers` / `test.raid` / …), `goofs/curtain`, `SDK_VERSION 7`. Tier C (channel points / predictions / polls / hype train) is names-only in the capability union + OAuth scope list. **`goof.twitch.viewers` is `current()` + `onChange` only** — a `gate({ control, direction, hysteresis? })` helper shipped with Tier A and was removed 2026-09-08 (`SDK_VERSION 7`): it was `curtain`'s threshold logic living in `@goofs/platform-primitives`, and its "≥ 1 viewer" hysteresis floor made a real "stream full at 5" request unbuildable. The comparison is ~6 lines in `goofs/curtain/logic.ts`; flap-guarding, if a goof ever needs it, is that goof's own `onChange` handler. **The Twitch API half is now proven** — `platform-probe` (2026-09-08) against the real channel: the full scope grant is present, Helix `/streams` reads back, and all 8 EventSub subscriptions (`stream.online/offline`, `channel.raid/follow/subscribe/subscription.gift/subscription.message/cheer`) come back `enabled`. What is still unproven: a real event *decoding* end to end (needs a real follow/raid/etc. — no way to simulate one over the production socket), and a real vendor generation that picks a platform and uses `goof.twitch`. Gotcha found doing this: `EventSubSubscription.verified` is webhook-only, always `false` over WS — `onSubscriptionCreateSuccess` is the signal (`real.ts` already uses it). |
 | M9 Remaining unit tests | **Not started.** platform-primitives (pool selection, state merging, coalesced writes) and codegen (validation + repair against a mocked LLM). |
@@ -622,8 +622,50 @@ Where it runs, and the limits that remain:
   *return* a rewritten file through, and a **parse check** (0.22ms) rather than a typecheck
   (277ms) after each edit — the damage a replacement does is structural, and a per-edit
   typecheck on a 4GB VPS competes with the live overlay for something validation already
-  catches at round end. **The latency win is a prediction, not a measurement**: more steps
-  means more re-prefills, and only a run settles it.
+  catches at round end. **Measured on the first v2 production run** (2026-09-29, below): a
+  repair round that made one edit cost **589 output tokens and ~10s**, and all nine `edit_file`
+  calls across two repair rounds targeted `logic.ts`.
+
+## The first v2 production run — 2026-09-29
+
+`POST /goofs` on a real runtime against `MiniMax-M3`: the whole path the dashboard drives,
+minus the browser. **Three rounds, `done`, 330s**, compiled, stored as
+`def-857bb361` v1, installed as `inst-796f0622`, started and driven from outside its control
+panel. Two things about it are worth more than the outcome.
+
+**`edit_file` had never been on a vendor, and could not have been.** Its `newString` was
+declared `z.describe("…")` — zod's namespace call with no type, a description attached to
+nothing. The AI SDK converts every tool's `inputSchema` to JSON Schema before a request leaves
+the process, and zod refuses: `Undefined cannot be represented in JSON Schema`, thrown inside
+`prepareTools` before the first step, so **zero tool events and a `status: failed` that looks
+exactly like a model giving up.** 189 green tests missed it because `execute` re-parses its
+own arguments against a separately-written schema, and every test calls `execute`. Fixed, and
+pinned by converting every tool's schema in `tools.test.ts` plus a field-level assertion in
+`editFile.test.ts`.
+
+**The measurement path was not running v2 at all.** `generate-web` and `revise-web` built
+`GenerationJobs` without `tools`, so the Tier A battery would have measured the v1 one-shot
+path while filing every artifact under a `v2-first-shot` tag — nothing distinguishes the two
+from outside, since both produce bundles. One helper (`agentLoopTools()`) now owns the
+`GOOF_AGENT_LOOP` switch for all three entry points, `generate-web` prints which pipeline ran,
+and `agent-loop-wiring.test.ts` holds the sites to it.
+
+**The cost story has a new failure mode.** Round 2's first attempt burned **405k input / 9.9k
+output across 12 steps and never called `submit_answer`** — the step budget ran out mid-repair,
+the answer was discarded and the retry redid it (25 tool calls). `submit_answer` being terminal
+does not prevent this; the model uses its steps and never answers. Totals for the run: ~1.72M
+input (59% cached) / 38.5k output over five metered calls, one of them the discarded attempt.
+
+**And one defect got through everything.** The generated goof promises "the picture stays for
+5 seconds then fades out" and does not fade — it cuts to nothing. `view.tsx` returns `null` as
+soon as `imageUrl` is null, so the `motion("exit")` branch is unmounted on the same frame the
+URL goes; and `hide()` publishes `{imageUrl: null, fading: true}` then `{fading: false}` in one
+tick, so the intermediate state is never observed. The 5-second timer itself is correct
+(measured live: up to 5.0s, gone at 5.0s). **Typecheck, lint, all five behavioural tests and
+reading the diff all pass it** — the tests assert `imageUrl: null`, which is the part that
+works, and a rendered transition is not a state value. Same shape as the 2026-09-28
+racing-animation bug, on the same description. This is the case for the verification step.
+
 
 ## What a generation leaves behind
 

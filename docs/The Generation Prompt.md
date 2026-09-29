@@ -1,12 +1,17 @@
 What the model is actually sent when a goof is generated, where each part comes from, and which
 file to edit to change it. As of late September 2026, **v1.5 → v2 wires**: Phase A (callShape
-trim) and Phase C (tools + agent loop + call-site wire-up) have landed. The v1 path still
-runs end-to-end on the codegen side — every codegen call site accepts `tools` and routes
-through `runAgent` when tools are non-empty, but the runtime's `generationRun.ts` does not
-yet pass an `onToolEvent` to the pipeline, so the agent loop is not on the codegen path
-yet. That is exactly what `LlmProvider.generateObject({ tools })` no longer routes
-correctly: it now throws "use runAgent". The bones are in place; the runtime hookup is
-Phase C's last half-mile.
+trim) and Phase C (tools + agent loop + call-site wire-up) have landed. **v2 is the default
+everywhere a generation is started** — the runtime's own bootstrap, `generate-web` and
+`revise-web` all take `@goofs/codegen`'s `codegenTools` from one helper, `agentLoopTools()` in
+`apps/runtime/src/goof/generation.ts`, and `GOOF_AGENT_LOOP=off` returns an empty list, which
+is what drops a run back to the v1 one-shot path.
+
+That helper is one function because the check used to be at only one of the three construction
+sites: the runtime passed the registry and both CLI scripts did not, so a battery run through
+`generate-web` measured **v1** while every artifact it wrote was filed under a
+`v2-first-shot` tag. A v1 run and a v2 run are indistinguishable from outside — both produce
+bundles — which is why nothing in that week's output said so.
+`apps/runtime/test/agent-loop-wiring.test.ts` holds all three sites to it.
 
 ## Print it, don't read about it
 
@@ -35,18 +40,15 @@ The lifecycle hooks (`onStepStart`, `onStepEnd`, `onToolExecutionStart`, `onTool
 `onEnd`) forward into `runtime_events` as new `kind: "tool-call"` and `kind: "tool-result"`
 rows, supplementing the existing `kind: "round"` blob. No DB migration.
 
-**Status as of 2026-09-21**: Phase C's bodies are built out — `tools.ts` returns JSDoc +
+**Status as of 2026-09-29**: Phase C's bodies are built out — `tools.ts` returns JSDoc +
 signature for any member/type/overlay-primitive by name, `agent.ts` drives an
 `aiGenerateText({ tools, stopWhen, output })` loop with the right vendor split, and the
 tool registry + lifecycle hooks are threaded through every codegen call site (`writeTests`,
-`generateBundle`, `repairBundle`, `reviseBundle`, `reviseTests`). A v2 codegen call is
-reachable today: pass `tools: codegenTools` and an `onToolEvent` to `generateGoof` /
-`reviseGoof` and the agent loop runs. **What is not done yet**: the runtime's
-`generationRun.ts` does not pass an `onToolEvent` to the pipeline, so the loop does not run
-on the production codegen path. That wire-up is the remaining half-mile of Phase C; until
-it lands, codegen still runs the v1 one-shot `generateObject` path on a shorter system
-prompt (Phase A's `callShape` trim) — the same call shape, fewer tokens. The SDK + lifecycle
-hooks + tool registry are tested via 7 smoke tests in
+`generateBundle`, `repairBundle`, `reviseBundle`, `reviseTests`). **The runtime hookup is in,
+and so is the CLI one**: `apps/runtime/src/index.ts`, `generate-web` and `revise-web` all pass
+`agentLoopTools()` into `GenerationJobs`, and `generationRun.ts` builds an `onToolEvent` that
+forwards rows to `generation_events` as new `kind: "tool-call"` / `kind: "tool-result"`
+events. The SDK + lifecycle hooks + tool registry are tested via 7 smoke tests in
 `packages/codegen/test/tools.test.ts` and `agent.test.ts` that don't talk to a real vendor.
 
 ## Where it lives
@@ -67,12 +69,13 @@ hooks + tool registry are tested via 7 smoke tests in
 ## Status — 2026-09-21
 
 The branch is `feature/v2-agent-loop`. The clean pre-v2 reference is `pre-v2-agent-loop`.
-**v1 is the active codegen path** — Phase C's bodies are built and wired through every
-codegen call site, but the runtime does not yet pass `tools: codegenTools` /
-`onToolEvent` to the pipeline, so the agent loop is not on the production codegen path
-yet. `LlmProvider.generateObject({ tools })` now throws (the v1 dispatcher no longer
-handles that arm — v2 routes through `runAgent`), which is the loud failure if a caller
-hits the old path.
+**v2 is the active codegen path at every entry point** — the runtime's `bootstrap()`,
+`generate-web` and `revise-web` all pass `agentLoopTools()` into `GenerationJobs`, and
+`GOOF_AGENT_LOOP=off` is the one switch that drops a run back to the v1 one-shot
+`provider.generateObject` path. `LlmProvider.generateObject({ tools })` now throws (the v1
+dispatcher no longer handles that arm — v2 routes through `runAgent`), which is the loud
+failure if a caller hits the old path. **The remaining gap is measurement, not wiring** —
+Phase E, below.
 
 | Phase | Doc claim | State | Commit |
 |---|---|---|---|
@@ -80,7 +83,7 @@ hits the old path.
 | **B. JSDoc trim** | Drop essay-style JSDoc from the SDK; keep behavioral | **Skipped.** High regression risk, low gain (~5k tokens) vs Phase C (~10k tokens). Revisit after v2 lands if the prompt-size estimate is wrong. | — |
 | **C. v2 agent loop** | tools.ts, agent.ts, vendor.ts extension, prompt trim, wire-up, event log | **Built, wired, runtime hookup in.** `tools.ts` returns JSDoc + signature for any member/type/overlay-primitive by name. `agent.ts` drops `Output.object()` / `Output.json()` and exposes the schema as a `submit_answer` tool on the agent loop (`aiGenerateText({ tools, stopWhen: stepCountIs(12) })` with `toolChoice: "auto"`); on every vendor the model calls `submit_answer` with schema-typed arguments and the SDK parses them, so no text-side fence-stripping or vendor-split output mode is needed. Lifecycle hooks fire `tool-call` + `tool-result` rows via the caller's `onToolEvent`. Pipeline threading: `writeTests`/`generateBundle`/`repairBundle`/`reviseBundle`/`reviseTests` all accept `tools?: CodegenTool[]` + `onToolEvent?`; routes through `runAgent` when `tools.length > 0`, falls back to v1 `provider.generateObject` otherwise. **Runtime hookup is in** (`apps/runtime/src/index.ts` passes `codegenTools` to `GenerationJobs` by default; `GOOF_AGENT_LOOP=off` opts out; `generationRun.ts` builds an `onToolEvent` that forwards rows to `generation_events` as new `kind: "tool-call"` / `kind: "tool-result"` events). **Smoke** (`apps/runtime/scripts/v2-smoke.ts`) drives `runAgent` directly and converges on real bundles in ~10–15s. | this commit |
 | **D. UI** | Dashboard "model activity" timeline | **Unblocked.** Phase C lands rows in `generation_events` (`tool-call` + `tool-result` kinds). The dashboard renderer is what is left — read rows in `seq` order, render tool name / args / result / duration. | — |
-| **E. Measurement** | Phase-0 battery against v1 and v2; ship only on parity or improvement | **v1 baseline captured** in `measurements/2026-09-20-pre-v2-benchmark/runs/v1-first-shot/` (8 cases, 2 converged first-shot, ~$3.50 spent at `--attempts 1`). v2 battery in progress in `runs/v2-first-shot/` against `MiniMax-M3` with `maxSteps=12`; results to diff against the v1 baseline when it lands. | `5e5cec5`, `e6122cc`, `c942065`, `02d28c4`, plus the runtime-hookup commit |
+| **E. Measurement** | Phase-0 battery against v1 and v2; ship only on parity or improvement | **The battery is finally wired to v2 and has not been run.** `run.sh` shells out to `generate-web`, which until 2026-09-29 built `GenerationJobs` without `tools` and therefore measured the v1 one-shot path while filing every artifact under a `v2-first-shot` tag; all three entry points now take `agentLoopTools()` and `generate-web` prints `pipeline=` in its header, so a run log records which path produced it. v1 baseline stays at `runs/v1-first-shot/` (8 cases, 2 converged first-shot, ~$3.50 at `--attempts 1`). **One production run is in** — `done` in 3 rounds, 330s — which is a smoke, not a battery. Next: `--tier A --attempts 1 --tag v2-first-shot`. | `5e5cec5`, `e6122cc`, `c942065`, `02d28c4`, plus the 2026-09-29 wiring |
 
 **Measured prompt sizes, v2 vs v1** (`goofs/spotlight` worked example, in characters
 and approximate tokens at 4.1 chars/token):
@@ -189,6 +192,23 @@ platform type surface is 64%, the rules and index 14%, the worked example 9%). S
 round less of the bundle" is not a lever, and a related plan was dropped for it. The 20.5k
 platform surface is the one that is large, and whether `lookup` can replace it — the original
 v2 thesis — has still never been measured.
+
+**Measured on the first v2 production run (2026-09-29).** `done` in three rounds, 330s, then
+compiled, stored and installed. Nine `edit_file` calls across the two repair rounds, **all of
+them `logic.ts`** — the safety claim demonstrated rather than asserted. A repair round that
+made one edit cost **589 output tokens and ~10s**, against the 3,350 tokens the v1 shape spent
+re-emitting five files for the same job. The other direction is now measured too: a repair
+round whose first attempt **exhausted its 12-step budget without calling `submit_answer`**
+discarded 405k input and 9.9k output and redid the whole thing, so the cheap-repair claim holds
+for a round that edits once and not for a round that wanders.
+
+**`edit_file` had never reached a vendor before that run, because it could not.** Its
+`newString` was declared `z.describe("…")` — zod's namespace call with no type, a description
+attached to nothing — and the AI SDK's conversion of `inputSchema` to JSON Schema throws on
+that before a request leaves the process. Two runs failed with zero tool events and a
+`status: failed` indistinguishable from a model giving up. `tools.test.ts` now converts every
+tool's schema rather than only calling it, because `execute` re-parses against a
+separately-written schema and a test that calls a tool never reads the declared one.
 
 ## The answer
 
