@@ -1,7 +1,18 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import type { Scenario, ScenarioProblem, ToolEventPayload, ToolEventView } from "@goofs/types";
-import { buildReviewView, buildSteps } from "../src/app/_home/timeline.steps";
+import type {
+  GenerationTimelineView,
+  Scenario,
+  ScenarioProblem,
+  ToolEventPayload,
+  ToolEventView,
+} from "@goofs/types";
+import {
+  buildReviewView,
+  buildSteps,
+  hasReachedBundle,
+  prefaceState,
+} from "../src/app/_home/timeline.steps";
 
 /**
  * The pairing the timeline's rows depend on.
@@ -340,5 +351,114 @@ describe("the review view", () => {
     assert.equal(view.totalInputTokens, 0);
     assert.equal(view.totalOutputTokens, 0);
     assert.equal(view.totalInputTokens + view.totalOutputTokens, 0);
+  });
+});
+
+describe("the preface building up", () => {
+  const base: GenerationTimelineView = {
+    jobId: "job-1",
+    description: "picture for 5 seconds",
+    status: "running",
+    preface: {},
+    rounds: [],
+    totalDurationMs: 0,
+    totalInputTokens: 0,
+    totalOutputTokens: 0,
+  };
+
+  test("while triaging, only the first row is going", () => {
+    const timeline = { ...base, activePhase: "triaging" as const };
+
+    assert.deepEqual(
+      (["triaging", "drafting", "specifying"] as const).map((p) => prefaceState(p, timeline)),
+      ["active", "pending", "pending"]
+    );
+  });
+
+  test("triage ticks over when drafting starts", () => {
+    const timeline = {
+      ...base,
+      activePhase: "drafting" as const,
+      preface: { triage: { verdict: "build" as const, durationMs: 1800 } },
+    };
+
+    assert.deepEqual(
+      (["triaging", "drafting", "specifying"] as const).map((p) => prefaceState(p, timeline)),
+      // The one that used to be wrong: a finished check that kept spinning because
+      // `activePhase` had already moved past it.
+      ["done", "active", "pending"]
+    );
+  });
+
+  test("a repair phase leaves every preface row done", () => {
+    const timeline = {
+      ...base,
+      activePhase: "writing" as const,
+      preface: {
+        triage: { verdict: "build" as const, durationMs: 1800 },
+        drafting: { scenarios: 5, durationMs: 6400 },
+        specifying: { cases: 5, durationMs: 12340 },
+      },
+    };
+
+    assert.deepEqual(
+      (["triaging", "drafting", "specifying"] as const).map((p) => prefaceState(p, timeline)),
+      ["done", "done", "done"]
+    );
+  });
+
+  test("a run waiting on the streamer shows no spinner anywhere", () => {
+    // The review step is the case that matters: `activePhase` is whatever the run last
+    // reported, and the run is not working. A spinner there would be the machine looking busy
+    // on the one screen that is waiting for a click.
+    const timeline: GenerationTimelineView = {
+      ...base,
+      status: "scenarios",
+      activePhase: "specifying",
+      preface: {
+        triage: { verdict: "build", durationMs: 1800 },
+        drafting: { scenarios: 5, durationMs: 6400 },
+      },
+    };
+
+    assert.deepEqual(
+      (["triaging", "drafting", "specifying"] as const).map((p) => prefaceState(p, timeline)),
+      ["done", "done", "done"]
+    );
+  });
+
+  test("a stopped run with no phase at all still shows everything done", () => {
+    const timeline: GenerationTimelineView = { ...base, status: "failed" };
+
+    assert.deepEqual(
+      (["triaging", "drafting", "specifying"] as const).map((p) => prefaceState(p, timeline)),
+      ["done", "done", "done"]
+    );
+  });
+
+  test("the in-flight round waits for drafting, not for the run", () => {
+    assert.equal(hasReachedBundle({ ...base, activePhase: "triaging" }), false);
+    assert.equal(hasReachedBundle({ ...base, activePhase: "drafting" }), false);
+    assert.equal(hasReachedBundle({ ...base, activePhase: "specifying" }), false);
+    assert.equal(hasReachedBundle({ ...base, activePhase: "writing" }), true);
+    assert.equal(hasReachedBundle({ ...base, activePhase: "testing" }), true);
+  });
+
+  test("a run with no phase reported is not held back forever", () => {
+    // An older runtime, or a poll that caught the run between phases. Showing preface rows
+    // and no bundle row would leave a run that is plainly writing looking like it is still
+    // deciding whether to.
+    assert.equal(hasReachedBundle({ ...base }), true);
+  });
+
+  test("a run that finished drafting shows the round regardless of phase", () => {
+    assert.equal(
+      hasReachedBundle({
+        ...base,
+        activePhase: "drafting",
+        preface: { drafting: { scenarios: 5, durationMs: 6400 } },
+      }),
+      true
+    );
   });
 });

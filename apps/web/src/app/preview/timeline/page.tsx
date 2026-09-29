@@ -3,6 +3,8 @@ import {
   mockDoneTimeline,
   mockFailedTimeline,
   mockScenariosTimeline,
+  mockTriagingTimeline,
+  mockDraftingTimeline,
 } from "@/app/_home/timeline.fixtures";
 import { TimelinePreview } from "./TimelinePreview";
 
@@ -27,6 +29,20 @@ export default function TimelinePreviewPage() {
       </header>
 
       <div className="preview-grid">
+        <section>
+          <h2>Mid-run — the log building up</h2>
+          <p className="muted">
+            Two states of a run that has not got to the review step. Each preface row appears
+            when its phase <em>starts</em>, not when it finishes, so the streamer watches the
+            list fill in rather than sitting through a minute of nothing and then having three
+            finished rows land at once. Note the in-flight round is absent here — "Writing the
+            bundle" is not something the model is doing while triage is.
+          </p>
+          <TimelinePreview timeline={mockTriagingTimeline} />
+          <div style={{ height: "0.75rem" }} />
+          <TimelinePreview timeline={mockDraftingTimeline} />
+        </section>
+
         <section>
           <h2>Review — what it would do</h2>
           <p className="muted">

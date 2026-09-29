@@ -1075,6 +1075,16 @@ export interface GenerationTimelineView {
     | "scenarios";
   /** Pre-round phases. Empty for revisions. */
   preface: TimelinePreface;
+  /**
+   * Which phase the run is in right now, when it is still going.
+   *
+   * This is what makes the log build up rather than appear. A `preface` entry only exists once
+   * that phase finished, so without this the whole preface pops in at once at the end — the
+   * streamer sees "Writing the bundle" for a minute and then three finished rows land
+   * together. With it, the next row renders pending and the one before it ticks over, which
+   * is both what is happening and what the streamer is waiting on.
+   */
+  activePhase?: GenerationPhase;
   /** The round loop, in order. Empty before round 1 lands. */
   rounds: RoundView[];
   /** Total wall time across all rounds + preface. */

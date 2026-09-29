@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Scenario, ScenarioProblem, SubmittedScenario } from "@goofs/types";
 
 /**
@@ -35,7 +35,7 @@ import type { Scenario, ScenarioProblem, SubmittedScenario } from "@goofs/types"
 
 /** A drafted sentence plus what this screen knows about it. */
 interface DraftRow extends Scenario {
-  /** Stable across edits, so a verdict cannot slide onto a different sentence. */
+  /** Stable across edits and additions, so a verdict cannot slide onto another sentence. */
   key: string;
   edited: boolean;
   problem?: ScenarioProblem;
@@ -52,6 +52,10 @@ export interface ScenarioDraftProps {
   onApprove?: (scenarios: SubmittedScenario[]) => void;
   onEditDescription?: () => void;
 }
+
+/** Keys are only unique within a screen, and this one adds rows while it is open. */
+let nextKey = 0;
+const freshKey = (): string => `added-${nextKey++}`;
 
 export function ScenarioDraft({
   rows: incoming,
@@ -72,6 +76,18 @@ export function ScenarioDraft({
   /** The row being edited, by key. One at a time: two open editors is a form again. */
   const [editing, setEditing] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
+  const inputRef = useRef<HTMLTextAreaElement | null>(null);
+
+  /**
+   * Focus the editor once it is on screen.
+   *
+   * An effect rather than `autoFocus`, because `autoFocus` fires during the commit phase of
+   * the click that opened it — before React has finished swapping the button out — and the
+   * resulting mount-then-immediately-blur is what left a row stuck half-rendered.
+   */
+  useEffect(() => {
+    if (editing !== null) inputRef.current?.focus();
+  }, [editing]);
 
   const startEdit = (row: DraftRow) => {
     setEditing(row.key);
@@ -80,12 +96,33 @@ export function ScenarioDraft({
 
   const commit = () => {
     if (editing === null) return;
-    setRows((current) =>
-      current.map((row) =>
-        row.key === editing ? { ...row, text: draft, edited: true } : row
-      )
-    );
+    const key = editing;
+    const text = draft.trim();
     setEditing(null);
+    if (text.length === 0) return;
+    setRows((current) =>
+      current.map((row) => {
+        if (row.key !== key) return row;
+        // **Only mark it edited if it actually changed.** This flag is what scopes the second
+        // triage pass, so clicking a sentence and changing nothing would otherwise send an
+        // untouched sentence through another triage call — a real round spent to relearn the
+        // verdict it already had, and a pencil on screen for a sentence nobody touched.
+        if (row.text === text) return row;
+        return { ...row, text, edited: true };
+      })
+    );
+  };
+
+  /**
+   * A sentence the model left out. Added at the end, `outward: false` — a streamer typing a
+   * line is describing behaviour for their stream, and "posts in chat as you" is a decision
+   * the model makes from the description, not one to infer from a text box.
+   */
+  const addRow = () => {
+    const key = freshKey();
+    setRows((current) => [...current, { key, text: "", outward: false, edited: true }]);
+    setEditing(key);
+    setDraft("");
   };
 
   const approved = rows
@@ -123,42 +160,52 @@ export function ScenarioDraft({
                 .join(" ")}
             >
               <span className="gt-draft-index" aria-hidden>
-                {row.edited ? "✎" : row.problem ? "!" : "·"}
+                {row.problem ? "!" : row.edited ? "✎" : "·"}
               </span>
 
-              {isEditing ? (
-                <textarea
-                  className="gt-draft-input"
-                  autoFocus
-                  rows={2}
-                  value={draft}
-                  onChange={(event) => setDraft(event.target.value)}
-                  onBlur={commit}
-                  onKeyDown={(event) => {
-                    // Enter commits, because a streamer who pressed Enter meant "that one is
-                    // right". Escape abandons it, and must not bubble to anything above.
-                    if (event.key === "Enter" && !event.shiftKey) {
-                      event.preventDefault();
-                      commit();
-                    }
-                    if (event.key === "Escape") {
-                      event.preventDefault();
-                      event.stopPropagation();
-                      setEditing(null);
-                    }
-                  }}
-                />
-              ) : (
-                <button
-                  type="button"
-                  className="gt-draft-text"
-                  disabled={readOnly}
-                  onClick={() => startEdit(row)}
-                  title={readOnly ? undefined : "Click to change this sentence"}
-                >
-                  {row.text}
-                </button>
-              )}
+              {/*
+                The cell wrapper is what makes this layout predictable. As a bare grid item
+                the text was sized by its own minimum, and a long sentence in an editor could
+                collapse to one word per line. `min-width: 0` on a flex child says "take the
+                space you are given and wrap inside it", which is the only sentence that is
+                true here.
+              */}
+              <div className="gt-draft-cell">
+                {isEditing ? (
+                  <textarea
+                    ref={inputRef}
+                    className="gt-draft-input"
+                    rows={2}
+                    value={draft}
+                    placeholder="What should this one do?"
+                    onChange={(event) => setDraft(event.target.value)}
+                    onBlur={commit}
+                    onKeyDown={(event) => {
+                      // Enter commits, because a streamer who pressed Enter meant "that one is
+                      // right". Escape abandons it, and must not bubble to anything above.
+                      if (event.key === "Enter" && !event.shiftKey) {
+                        event.preventDefault();
+                        commit();
+                      }
+                      if (event.key === "Escape") {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        setEditing(null);
+                      }
+                    }}
+                  />
+                ) : (
+                  <button
+                    type="button"
+                    className="gt-draft-text"
+                    disabled={readOnly}
+                    onClick={() => startEdit(row)}
+                    title={readOnly ? undefined : "Click to change this sentence"}
+                  >
+                    {row.text}
+                  </button>
+                )}
+              </div>
 
               {/*
                 The `outward` flag is invisible in the data the streamer never sees, and it is
@@ -167,7 +214,10 @@ export function ScenarioDraft({
                 A sentence that means "as you" says so here, before anything is built.
               */}
               {row.outward ? (
-                <span className="gt-draft-tag gt-draft-tag-outward" title="This one posts in your chat, as you">
+                <span
+                  className="gt-draft-tag gt-draft-tag-outward"
+                  title="This one posts in your chat, as you"
+                >
                   as you
                 </span>
               ) : null}
@@ -193,8 +243,13 @@ export function ScenarioDraft({
           >
             Build it
           </button>
+          {/* Adding beats re-describing. The common miss is a sentence the model dropped, and
+              the fix for that is one more line, not another pass through the description box. */}
+          <button type="button" onClick={addRow}>
+            Add a sentence
+          </button>
           {onEditDescription ? (
-            <button type="button" className="btn-quiet" onClick={onEditDescription}>
+            <button type="button" className="btn-quiet btn-quiet-sm" onClick={onEditDescription}>
               Change description
             </button>
           ) : null}

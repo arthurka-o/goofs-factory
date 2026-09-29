@@ -245,6 +245,47 @@ export const mockDoneTimeline: GenerationTimelineView = {
 };
 
 /**
+ * Mid-triage, before anything has finished. This is the state the log was getting wrong: the
+ * preface only holds *finished* phases, so without `activePhase` this rendered as an empty
+ * body under a header — or, with the in-flight round ungated, as a lone "Writing the bundle"
+ * for a minute before three finished rows landed above it at once.
+ */
+export const mockTriagingTimeline: GenerationTimelineView = {
+  jobId: "75041e30-5a2c-45f9-a17a-b2ca99394dc0",
+  description:
+    "I press a button and picture appears on my stream fullscreen for 5 seconds, then fades away. it also plays a soundclip when i press a button",
+  status: "running",
+  activePhase: "triaging",
+  preface: {},
+  rounds: [],
+  totalDurationMs: 1400,
+  totalInputTokens: 2_180,
+  totalOutputTokens: 0,
+};
+
+/**
+ * Drafting in progress: triage has landed, drafting is spinning, specifying is not started.
+ */
+export const mockDraftingTimeline: GenerationTimelineView = {
+  jobId: "75041e30-5a2c-45f9-a17a-b2ca99394dc0",
+  description:
+    "I press a button and picture appears on my stream fullscreen for 5 seconds, then fades away. it also plays a soundclip when i press a button",
+  status: "running",
+  activePhase: "drafting",
+  preface: {
+    triage: {
+      verdict: "build",
+      reason: "An image control and an audio control, both overlay primitives.",
+      durationMs: 1840,
+    },
+  },
+  rounds: [],
+  totalDurationMs: 5100,
+  totalInputTokens: 7_400,
+  totalOutputTokens: 1_920,
+};
+
+/**
  * The review step, paused before anything is built.
  *
  * The same fullscreen-image case the other fixtures use, because it is the one description we
