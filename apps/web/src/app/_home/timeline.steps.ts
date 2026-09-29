@@ -31,21 +31,23 @@ import type {
  * it costs a call and can only produce the same answer.
  */
 /**
- * The preface phases, in the order they happen. A phase of `specifying` or later has already
- * finished `triaging` and `drafting`, which is what lets a pending row be derived from one
- * phase name instead of tracking three booleans.
+ * The preface phases, in the order they happen. A run already drafting has finished
+ * triaging, which is what lets a pending row be derived from one phase name instead of
+ * tracking two booleans.
+ *
+ * `specifying` is not in here, and that is the point: the acceptance-test call is real work
+ * the platform does, and it is not something a streamer is watching for. See
+ * `TimelinePreface`.
  */
-const PREFACE_ORDER = ["triaging", "drafting", "specifying"] as const;
+const PREFACE_ORDER = ["triaging", "drafting"] as const;
 
 export type PrefacePhase = (typeof PREFACE_ORDER)[number];
 
 export type PrefaceRowState = "pending" | "active" | "done";
 
-/** The preface phase a `GenerationPhase` belongs to. Repair phases have no preface row. */
+/** The preface phase a `GenerationPhase` belongs to. Everything else has no preface row. */
 function prefaceOf(phase: GenerationPhase): PrefacePhase | undefined {
-  return phase === "triaging" || phase === "drafting" || phase === "specifying"
-    ? phase
-    : undefined;
+  return phase === "triaging" || phase === "drafting" ? phase : undefined;
 }
 
 /** A run the machine is still driving. Everything else is finished or waiting on a person. */
@@ -64,11 +66,11 @@ function isWorking(timeline: GenerationTimelineView): boolean {
  * finished, or it is sitting on the review screen waiting for a click — and a stopped run
  * must not keep a spinner going on the step where it is actually waiting for a person.
  *
- * **A repair phase puts every row behind us.** `writing` and `testing` come after the
- * preface, so they resolve to "past all three" rather than to an index that has to be
- * compared the right way round. The first version of this read them as index −1, which made
- * every preface row pending again for the entire build — the log emptying out just as the
- * expensive part started.
+ * **A repair phase puts every row behind us.** `specifying`, `writing`, `testing` and the
+ * rest come after the preface, so they resolve to "past all of it" rather than to an index
+ * that has to be compared the right way round. The first version of this read them as index
+ * −1, which made every preface row pending again for the entire build — the log emptying out
+ * just as the expensive part started.
  */
 export function prefaceState(
   phase: PrefacePhase,
@@ -97,7 +99,7 @@ export function prefaceState(
  *
  * This is what gates the in-flight "Writing the bundle" section. Showing it during triage is
  * what made the preface look like it appeared from nowhere: the streamer watched a round for
- * a minute and then three finished preface rows landed above it at once.
+ * a minute and then the finished preface rows landed above it at once.
  *
  * True when the phase is a bundle phase, **or** when there is no phase to go on — an older
  * runtime, or a run whose phase has already been reported as over. Guessing "not yet" there

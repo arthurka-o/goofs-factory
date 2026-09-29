@@ -139,10 +139,14 @@ export function GenerationTimeline({
           The preface builds up one row at a time. A row renders when its phase has *started*,
           not when it finished — so the streamer watches "Checked we can build it" tick over
           into "Worked out what it would do", rather than sitting through a minute of
-          "Writing the bundle" and then having three finished rows appear at once.
+          "Writing the bundle" and then having both finished rows appear at once.
 
-          `preface` only ever holds finished phases, so a pending row can only come from
-          `activePhase`. That is the whole reason the field exists.
+          **Two rows, not three.** "Wrote the acceptance tests" is an implementation fact —
+          the model writing the test file is how the platform checks itself, and a streamer
+          has no action for it and no reason to care. Worse, it was a lie on the review step:
+          the run is waiting for a person *before* those tests exist, and a "not working"
+          run renders every preface row as done, so it showed a ✓ over work that had not
+          happened.
         */}
         <PrefaceRow
           state={prefaceState("triaging", timeline)}
@@ -164,16 +168,6 @@ export function GenerationTimeline({
               }
             : {})}
         />
-        <PrefaceRow
-          state={prefaceState("specifying", timeline)}
-          label="Wrote the acceptance tests"
-          {...(timeline.preface.specifying
-            ? {
-                detail: `${timeline.preface.specifying.cases} cases`,
-                durationMs: timeline.preface.specifying.durationMs,
-              }
-            : {})}
-        />
 
         {/*
           The drafted sentences, rendered where the run actually is in its own process.
@@ -190,7 +184,6 @@ export function GenerationTimeline({
             problems={timeline.draft.problems}
             readOnly={readOnly || onApproveScenarios === undefined}
             {...(onApproveScenarios ? { onApprove: onApproveScenarios } : {})}
-            onEditDescription={onEdit}
           />
         ) : null}
 

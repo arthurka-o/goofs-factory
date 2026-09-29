@@ -2825,7 +2825,7 @@ summary {
   gap: 0.4rem;
 }
 
-/* Preface rows (triage / drafting / specifying). */
+/* Preface rows (triage / drafting). */
 .gt-row-pre {
   display: grid;
   grid-template-columns: 1.4rem 1fr auto auto;
@@ -3243,14 +3243,20 @@ summary {
 
 .gt-draft-row {
   /*
-   * Flex, not grid. The text cell is a flex child with `flex: 1; min-width: 0`, which is the
-   * one layout statement that reliably means "fill the space you were given and wrap inside
-   * it". As a bare `1fr` grid track the cell was sized by its own minimum, and a long
-   * sentence could come back from an editor collapsed to one word per line.
+   * Flex, never wrapping, top-aligned.
+   *
+   * Two earlier shapes broke here and both were the same mistake. As a bare `1fr` grid track
+   * the text was sized by its own minimum and a long sentence came back from the editor one
+   * word per line. As a wrapping flex row with `align-items: baseline`, the sentence
+   * intermittently dropped onto its own line, indented under a bullet meant to sit beside it.
+   *
+   * So: one wrapper div that takes the space it is given, `min-width: 0` so it can shrink,
+   * `nowrap` so nothing can be pushed onto a second line, and the verdict lives *inside* the
+   * wrapper rather than being a third child that needed a line of its own.
    */
   display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
+  align-items: flex-start;
+  flex-wrap: nowrap;
   gap: 0.5rem;
   padding: 0.3rem 0.35rem;
   border-radius: var(--r-sm, 6px);
@@ -3279,6 +3285,7 @@ summary {
   color: var(--muted);
   font-family: var(--mono);
   font-size: 0.8rem;
+  line-height: 1.55;
   text-align: center;
 }
 
@@ -3353,10 +3360,9 @@ summary {
   border: 1px solid color-mix(in srgb, var(--warn) 40%, transparent);
 }
 
-/* The triage verdict, on its own line under its sentence. */
+/* The triage verdict, on its own line under its sentence, inside the same cell. */
 .gt-draft-problem {
-  flex: 1 0 100%;
-  margin: 0.15rem 0 0;
+  margin: 0.2rem 0 0;
   font-size: 0.82rem;
   line-height: 1.4;
   color: var(--danger);

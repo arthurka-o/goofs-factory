@@ -50,7 +50,6 @@ export interface ScenarioDraftProps {
   /** History renders these as plain text — there is nobody left to approve them. */
   readOnly?: boolean;
   onApprove?: (scenarios: SubmittedScenario[]) => void;
-  onEditDescription?: () => void;
 }
 
 /** Keys are only unique within a screen, and this one adds rows while it is open. */
@@ -62,7 +61,6 @@ export function ScenarioDraft({
   problems,
   readOnly = false,
   onApprove,
-  onEditDescription,
 }: ScenarioDraftProps) {
   const [rows, setRows] = useState<DraftRow[]>(() =>
     incoming.map((row, index) => ({
@@ -164,11 +162,12 @@ export function ScenarioDraft({
               </span>
 
               {/*
-                The cell wrapper is what makes this layout predictable. As a bare grid item
-                the text was sized by its own minimum, and a long sentence in an editor could
-                collapse to one word per line. `min-width: 0` on a flex child says "take the
-                space you are given and wrap inside it", which is the only sentence that is
-                true here.
+                The cell holds the text *and* its verdict, so the row itself never has to
+                wrap. Two earlier versions had the verdict as a third flex child and let the
+                row wrap to give it a line: with `align-items: baseline` that combination
+                intermittently dropped the sentence onto its own line, indented under a bullet
+                that was meant to sit beside it. One wrapper, `flex-wrap: nowrap`, and the
+                question cannot come up.
               */}
               <div className="gt-draft-cell">
                 {isEditing ? (
@@ -205,6 +204,13 @@ export function ScenarioDraft({
                     {row.text}
                   </button>
                 )}
+
+                {row.problem ? (
+                  <p className="gt-draft-problem">
+                    {row.problem.reason}
+                    {row.problem.missing ? ` — ${row.problem.missing}` : null}
+                  </p>
+                ) : null}
               </div>
 
               {/*
@@ -220,13 +226,6 @@ export function ScenarioDraft({
                 >
                   as you
                 </span>
-              ) : null}
-
-              {row.problem ? (
-                <p className="gt-draft-problem">
-                  {row.problem.reason}
-                  {row.problem.missing ? ` — ${row.problem.missing}` : null}
-                </p>
               ) : null}
             </li>
           );
@@ -248,11 +247,6 @@ export function ScenarioDraft({
           <button type="button" onClick={addRow}>
             Add a sentence
           </button>
-          {onEditDescription ? (
-            <button type="button" className="btn-quiet btn-quiet-sm" onClick={onEditDescription}>
-              Change description
-            </button>
-          ) : null}
           <span className="gt-draft-hint muted">
             {parked > 0
               ? "Fix or delete the flagged sentence to build the rest."
