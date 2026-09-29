@@ -973,23 +973,74 @@ production. Until then assume all of the above holds; after, assume none of it d
 
 ## Next, in dependency order
 
-**A run where a repair round is handed a failing test finally happened, 2026-09-04, and it was
-not the code — dropped as the top item.** Seven real tests-first generations converged on round
-one or two (five round-one, the 2026-08-29 pair, a sixth on 2026-08-31, and a two-round
-`flash`/`low` run that failed round one on a **type error** before its tests ever ran).
-The eighth, `generate-web` on a chat-vote-bars description, ran all three rounds against the
-identical unresolved assertion — see "M6, precisely" above for what it actually was
-(`goof.audio.play` with no clip ever assigned, an unwinnable test rather than weak code) and the
-fix (`GoofTest.played()`'s doc comment, and `runRepairLoop` stopping on stagnant `problems` as
-`GenerationResult.stuck` / `failed-stuck`, routed away from `failingScenarios`). The pattern
-otherwise holds: a strong model conforms to the tests-fixed interface and passes round one; a
-weak one fails, and the tightly-pinned interface surfaces a type error upstream of any
-behavioural one before this run. `packages/codegen/test/pipeline.test.ts` covers "a round may
-not weaken a test" and the two stagnation shapes (repeats immediately / keeps changing and
-still hits the cap) with scripted providers, and that stays the coverage.
-See [`measurements/2026-08-31-web-path-multi-feature/`](../measurements/2026-08-31-web-path-multi-feature).
+> **Rewritten 2026-09-29.** The list below used to be the 2026-09-04 set, whose top item had
+> already been dropped three weeks later. This is the single place a next session should read
+> for "what is left" — the session docs keep their own next-step lists as a record of what was
+> believed when they were written, and both point here.
 
-**Settled by the same runs:** the web path works headless (`generate-web`, which drives
+**1. The Tier A battery has never run on v2.** It is unblocked and it is the gate everything
+else is compared against. Until 2026-09-29 it could not have: `run.sh` shells out to
+`generate-web`, which built `GenerationJobs` without `tools` and therefore measured the v1
+one-shot path while filing every artifact under a `v2-first-shot` tag. All three entry points
+now take `agentLoopTools()` and `generate-web` prints `pipeline=` in its header.
+
+```bash
+LLM_PROVIDER=minimax ./measurements/2026-09-20-pre-v2-benchmark/run.sh \
+  --tier A --attempts 1 --tag v2-first-shot
+```
+
+~$0.50–3.50, 8 cases, ~10–15 min. The v1 baseline it diffs against is
+`measurements/2026-09-20-pre-v2-benchmark/runs/v1-first-shot/` (2/8 first-shot, high variance).
+**Smoke first, though**: the two production runs on 2026-09-29 both converged and one of them
+in a single round, so the honest prior is better than 2/8 — the measurement is for the number,
+not for the expectation of a regression.
+
+**2. Rounds 2+ of a revision are unverified against a real failing repair round.** The ceiling
+fix (`MAX_EDIT_OUTPUT_TOKENS`, 12k) exists because three repair rounds burned exactly 32,000
+output tokens each and never answered, and no revise round has needed a repair round since —
+round 1 has kept converging first try. A revision whose round 1 *fails* is the only way to
+exercise it. Cheapest route: a feedback sentence the tests call will fail on round 1, or
+`--attempts 1` on a description that reliably fails.
+
+**3. A test file that does not typecheck is unrepairable, and it is unfixed.** A run died on
+`logic.test.ts: Property 'restart' does not exist on type 'GoofTest<State> &
+TwitchTestSteps'` — invented by the tests call, surfaced after a round was paid for, in a file
+no round may touch. `writeTests` validates one thing about its own output (a case per approved
+sentence) and never runs the compiler. The fix is shaped like the existing missing-sentence
+retry: typecheck the written file, ask once more naming the error, 277ms plus one call when it
+fires. **Not built, on purpose** — it changes what gates the rounds, which is a decision about
+money rather than a bug, and it is Arthur's.
+
+**4. The verification step.** Nothing in the pipeline looks at a *rendered transition*. Two
+receipts now: the fullscreen-image goof's fade (its timing is now proven by a live run, its
+dimming is not, and the tests can only ever see the state machine) and the 2026-09-28 racing
+animation. Still the highest-value unbuilt thing in the product, and it is not codegen.
+
+**5. Dashboard and ops, none of it blocking a measurement.** `GET /api/generations` for the
+History section (which still shows three hand-coded rows, and cannot tell a paused run from a
+stuck one); the polling → SSE swap; orphan recovery, so a `tsx watch` reload stops leaving rows
+at `outcome: null` forever. Items 4, 6 and 7 in the session doc's open list.
+
+**6. `GET /goofs/jobs/:id` has no ownership check.** It returns any job to any caller and has
+since before 2026-08-28. It is named as a requirement by the continue/restart work (item 5 in
+the session doc's open list) because those routes are new and must not repeat it. Must be fixed
+before any real streamer is on the box.
+
+**7. Unpriced, and untestable without rates.** The platform type surface is 20.5k tokens and 64%
+of a repair round's input — the one large thing left. Whether `lookup` can replace it is the
+original v2 thesis and has still never been measured. It is a *price* lever (~0.4s of prefill),
+not a latency one. `docs/Business Model.md` has no MiniMax rates, so nothing here can be costed.
+
+**Historical, settled, kept because the reasoning is reusable:** a repair round handed a failing
+test finally happened 2026-09-04 and it was not the code — dropped as a top item. Seven
+real tests-first generations converged on round one or two; the eighth ran three rounds against
+one unresolved assertion because `goof.audio.play` was called with no clip ever assigned, an
+unwinnable test rather than weak code. `packages/codegen/test/pipeline.test.ts` covers "a
+round may not weaken a test" and both stagnation shapes with scripted providers, and that
+stays the coverage. See
+[`measurements/2026-08-31-web-path-multi-feature/`](../measurements/2026-08-31-web-path-multi-feature).
+
+**Also settled by those runs:** the web path works headless (`generate-web`, which drives
 `GenerationJobs` the way the browser does), and **approved sentences come back as verbatim case
 names** — the property untested since `tests` left `bundleSchema`.
 
