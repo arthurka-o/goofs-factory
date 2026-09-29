@@ -96,7 +96,10 @@ export function GenerationTimeline({
     if (isDone) return "Built";
     if (isFailed) return "Did not work";
     if (isBlocked) return "Stopped at the gate";
-    if (isScenarios) return "Drafting your sentences";
+    // The run is not working here — it is waiting on the streamer. Saying "drafting" made the
+    // one step that needs a person read as though the machine were still going, which is the
+    // opposite of what the block underneath is asking for.
+    if (isScenarios) return "Check this before we build it";
     if (isPaused) return "Paused for you";
     return "Working on it";
   })();
@@ -160,7 +163,16 @@ export function GenerationTimeline({
           />
         ) : null}
 
-        {isScenarios && timeline.draft ? (
+        {/*
+          The drafted sentences, rendered where the run actually is in its own process.
+
+          During the review step they are the next thing that happens, so they sit directly
+          under the preface that produced them. On a finished run the rounds are the story and
+          the sentences are provenance — what this goof was approved to do — so they go after
+          the rounds, next to the result. While a run is working they are noise: the streamer
+          already reviewed them to get here, and the rounds below are what is happening now.
+        */}
+        {timeline.draft && isScenarios ? (
           <ScenarioDraft
             rows={timeline.draft.rows}
             problems={timeline.draft.problems}
@@ -197,9 +209,17 @@ export function GenerationTimeline({
           />
         ) : null}
 
+        {/*
+          The same sentences again, for a run that got past the review. Read-only here, and
+          deliberately so: approving them a second time is not a thing, and a run that failed
+          may have had them marked — the failure surface below is where that is actionable.
+        */}
+        {timeline.draft && !isScenarios ? (
+          <ScenarioDraft rows={timeline.draft.rows} problems={timeline.draft.problems} readOnly />
+        ) : null}
+
         {/* Pause / failure / done affordances. */}
-        {isPaused && !readOnly ? (
-          <PauseCard
+        {isPaused && !readOnly ? (          <PauseCard
             reason={timeline.pauseReason ?? "budget-exhausted"}
             message={
               timeline.pauseMessage ??

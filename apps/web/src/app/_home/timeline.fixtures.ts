@@ -177,14 +177,24 @@ export const mockDoneTimeline: GenerationTimelineView = {
     drafting: { scenarios: 4, durationMs: 5200 },
     specifying: { cases: 3, durationMs: 9810 },
   },
+  // Present on a finished run too: what this goof was approved to do, read-only, under the
+  // rounds. It is the thing you want when you open an old run and cannot remember.
+  draft: {
+    rows: [
+      { text: "Every tenth message in chat puts one viewer in the running pool", outward: false, edited: false },
+      { text: "A viewer is picked from that pool at random and shown on the overlay", outward: false, edited: false },
+      { text: "The pick is announced in my channel so chat can react to it", outward: true, edited: true },
+      { text: "The pool empties back to nothing once the pick is made", outward: false, edited: false },
+    ],
+    problems: [],
+  },
   rounds: [
     {
       index: 1,
       phase: "drafting-bundle",
       title: "Wrote the bundle",
       steps: [
-        { kind: "lookup", what: "Pool", durationMs: 180, ok: true, t: 2100 },
-        { kind: "lookup", what: "pool.create", durationMs: 220, ok: true, t: 4400 },
+        { kind: "lookup", what: "Pool", durationMs: 180, ok: true, t: 2100 },        { kind: "lookup", what: "pool.create", durationMs: 220, ok: true, t: 4400 },
         { kind: "lookup", what: "chat.onMessage", durationMs: 180, ok: true, t: 6800 },
         {
           kind: "lookup",
