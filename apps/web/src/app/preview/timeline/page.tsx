@@ -6,6 +6,7 @@ import {
   mockTriagingTimeline,
   mockDraftingTimeline,
   mockApprovingTimeline,
+  mockFixingTimeline,
 } from "@/app/_home/timeline.fixtures";
 import { TimelinePreview } from "./TimelinePreview";
 
@@ -30,6 +31,18 @@ export default function TimelinePreviewPage() {
       </header>
 
       <div className="preview-grid">
+        <section>
+          <h2>Round 2 in progress</h2>
+          <p className="muted">
+            The gap this fills. The in-flight row used to be gated on{" "}
+            <code>rounds.length === 0</code>, so the moment round 1 landed it vanished and
+            round 2 had nothing at all until it finished — a header saying "Round 2 of 3"
+            above a list that stopped at round 1. The label is the phase the runtime already
+            reports, and the rows under it are that round&apos;s real tool calls as they land.
+          </p>
+          <TimelinePreview timeline={mockFixingTimeline} />
+        </section>
+
         <section>
           <h2>Mid-run — the log building up</h2>
           <p className="muted">

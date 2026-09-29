@@ -1086,6 +1086,21 @@ export interface GenerationTimelineView {
    * is both what is happening and what the streamer is waiting on.
    */
   activePhase?: GenerationPhase;
+  /**
+   * The round the run is on right now, 1-based. Undefined when it is not in the repair loop.
+   *
+   * Separate from `rounds` because those are the rounds that have *finished*. The run is on
+   * `activeRound` and the last completed entry in `rounds` is one behind it for the whole of
+   * that round — which is exactly the window where the dashboard had nothing to show and a
+   * streamer watched a header say "Round 2 of 3" above a list that ended at round 1.
+   */
+  activeRound?: number;
+  /**
+   * The tool steps of `activeRound` so far, for the same reason: the rows are written as the
+   * model works, so a live view can show the round in progress doing something rather than
+   * only saying that it exists.
+   */
+  activeSteps?: ToolStepView[];
   /** The round loop, in order. Empty before round 1 lands. */
   rounds: RoundView[];
   /** Total wall time across all rounds + preface. */

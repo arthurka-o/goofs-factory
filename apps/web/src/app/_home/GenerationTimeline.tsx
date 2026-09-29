@@ -9,8 +9,9 @@ import type {
 } from "@goofs/types";
 import { ScenarioDraft } from "./ScenarioDraft";
 import {
-  hasReachedBundle,
+  inFlightRound,
   prefaceState,
+  roundPhaseLabel,
   showPreface,
   type PrefaceRowState,
 } from "./timeline.steps";
@@ -97,6 +98,8 @@ export function GenerationTimeline({
   const isRunning = timeline.status === "running";
   const isBlocked = timeline.status === "blocked";
   const isScenarios = timeline.status === "scenarios";
+  /** The round in flight, or undefined when the run is not in one. */
+  const inFlight = inFlightRound(timeline);
 
   const headerTitle = (() => {
     if (isDone) return "Built";
@@ -206,16 +209,32 @@ export function GenerationTimeline({
         ))}
 
         {/*
-          The round that is happening now, as a row like the ones above it. It only becomes a
-          `RoundSection` once it has steps or problems to show — a card with a left border, a
-          dot, a badge and an empty body reads as a different kind of thing from the rows above
-          it, and at this point it is the same kind of thing: a step the run is on.
+          The round in flight: a row like the ones above it, with the tool steps it has taken
+          so far underneath. It is not a `RoundSection` because it has no outcome yet — a card
+          with a left border, a dot, a badge and no verdict reads as a different kind of thing
+          from the rows above it, and right now it is the same kind of thing: a step the run is
+          on, doing something.
 
-          Gated on the phase, because showing "Writing the bundle" during triage is what made
-          the preface look like it appeared from nowhere.
+          The condition is "the round it is on has no completed entry yet", not "no rounds yet".
+          The second was the bug: it left a dead gap for the whole of every round after the
+          first, and a streamer watching "Round 2 of 3" above a list that stopped at round 1 has
+          no way to tell a working run from a stalled one.
         */}
-        {isRunning && timeline.rounds.length === 0 && hasReachedBundle(timeline) ? (
-          <ActivityRow state="active" label="Writing the bundle" />
+        {inFlight !== undefined ? (
+          <>
+            <ActivityRow state="active" label={roundPhaseLabel(timeline.activePhase, inFlight)} />
+            {timeline.activeSteps && timeline.activeSteps.length > 0 ? (
+              <ol className="gt-steps gt-steps-inflight">
+                {timeline.activeSteps.map((step, i) => (
+                  <StepRow
+                    key={i}
+                    step={step}
+                    {...(i > 0 ? { prevStep: timeline.activeSteps![i - 1] } : {})}
+                  />
+                ))}
+              </ol>
+            ) : null}
+          </>
         ) : null}
 
         {/*

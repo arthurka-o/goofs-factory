@@ -127,6 +127,56 @@ export function hasReachedBundle(timeline: GenerationTimelineView): boolean {
   return prefaceOf(timeline.activePhase) === undefined;
 }
 
+/**
+ * What the run calls the round it is on, in the streamer's words.
+ *
+ * Every one of these is a `GenerationPhase` the repair loop already reports. Round 1 says
+ * "Writing the bundle", every round after it says "Fixing it", and then the loop narrates
+ * itself through checking and running the tests — so the streamer is told what is happening
+ * rather than left watching one static label for a minute.
+ */
+export function roundPhaseLabel(phase: GenerationPhase | undefined, round: number): string {
+  switch (phase) {
+    case "writing":
+      return "Writing the bundle";
+    case "revising":
+      return "Reworking the bundle";
+    case "fixing":
+      return round > 1 ? `Fixing it (round ${round})` : "Fixing it";
+    case "checking":
+      return "Checking it builds";
+    case "testing":
+      return "Running its tests";
+    case "compiling":
+      return "Putting it on the overlay";
+    default:
+      return "Working on it";
+  }
+}
+
+/**
+ * The round the run is on but has not finished, if there is one.
+ *
+ * **`rounds.length` is the wrong test**, and it was the bug: once round 1 completed it was in
+ * `rounds`, so the in-flight row disappeared, and round 2 had no representation at all until
+ * round 2 finished. The header said "Round 2 of 3" above a list that stopped at round 1, which
+ * read as the run having stalled.
+ *
+ * The right test is whether the round the run is on has a completed entry yet. That is
+ * `activeRound > rounds.length`, and it is true for the whole of a round rather than only
+ * before the first one.
+ *
+ * `activeRound` missing means an older runtime or a poll between phases. Answering false
+ * there is the safe direction: a missing row is a gap, a spurious one is a lie.
+ */
+export function inFlightRound(timeline: GenerationTimelineView): number | undefined {
+  if (!isWorking(timeline)) return undefined;
+  if (timeline.activeRound === undefined) return undefined;
+  if (!hasReachedBundle(timeline)) return undefined;
+  if (timeline.activeRound <= timeline.rounds.length) return undefined;
+  return timeline.activeRound;
+}
+
 export function buildReviewView(input: {
   jobId: string;
   description: string;

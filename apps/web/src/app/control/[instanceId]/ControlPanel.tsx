@@ -13,7 +13,7 @@ import type { ChatMessage } from "@goofs/goof-sdk";
 
 /** The take-progress events for the run currently on screen. */
 export type TakeEvent = Extract<RuntimeEvent, { type: "take" }>;
-import type { StoredAsset } from "@/lib/asset-types";
+import type { AssetKind, StoredAsset } from "@/lib/asset-types";
 import { ActionDeck, deckActions, deskControls } from "./ActionDeck";
 import { OverlayPreview } from "./OverlayPreview";
 import { DevPane, SetupPane, SpendTally } from "./Panes";
@@ -101,6 +101,7 @@ export function ControlPanel({
   const [previewWide, setPreviewWide] = useState(false);
   // Fetched only when the goof actually has an audio control, to back its clip picker.
   const [audioAssets, setAudioAssets] = useState<StoredAsset[]>([]);
+  const [imageAssets, setImageAssets] = useState<StoredAsset[]>([]);
   // A desk detached from the runtime is worse than an obviously broken one: presses still
   // reach the server, so the goof changes and the panel goes on showing the old board. The
   // streamer has to be able to see that, mid-stream, without opening a console.
@@ -274,15 +275,23 @@ export function ControlPanel({
     [platform]
   );
 
-  const refreshAudioAssets = useCallback(async () => {
+  /**
+   * One fetch per kind, and the same shape for both. The library holds images as well as
+   * clips, and a control that can only be filled by re-uploading a file the streamer already
+   * has is a control that makes them go find the file again.
+   */
+  const refreshAssets = useCallback(async (kind: AssetKind) => {
     try {
-      const res = await fetch("/api/assets?kind=audio");
+      const res = await fetch(`/api/assets?kind=${kind}`);
       const body = (await res.json()) as { ok: boolean; assets?: StoredAsset[] };
-      if (body.ok && body.assets) setAudioAssets(body.assets);
+      if (!body.ok || !body.assets) return;
+      if (kind === "audio") setAudioAssets(body.assets);
+      else setImageAssets(body.assets);
     } catch {
       /* the picker just stays empty; upload still works */
     }
   }, []);
+
 
   const upload = useCallback(
     async (file: File): Promise<string | null> => {
@@ -298,19 +307,20 @@ export function ControlPanel({
         setError(body.error ?? "Upload failed");
         return null;
       }
-      if (body.asset.kind === "audio") void refreshAudioAssets();
+      if (body.asset.kind === "audio") void refreshAssets("audio");
+      if (body.asset.kind === "image") void refreshAssets("image");
       return body.asset.url;
     },
-    [refreshAudioAssets]
+    [refreshAssets]
   );
 
   /**
    * Number keys fire the deck, in declaration order. A streamer is usually playing something
    * while operating this, so the useful affordance is one that doesn't need the pointer.
    *
-   * Image controls are skipped: they open a file picker, which is not a thing to trigger by
-   * accident with a stray keystroke. Audio controls fire — a soundboard on the number row is
-   * the point — but only once a clip is assigned.
+   * Image controls are skipped: they hold a picture rather than trigger anything, so there is
+   * no action to bind a key to. Audio controls fire — a soundboard on the number row is the
+   * point — but only once a clip is assigned.
    */
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -338,10 +348,18 @@ export function ControlPanel({
     return () => window.removeEventListener("keydown", onKey);
   }, [controls, running, dispatchControl, values]);
 
+  /**
+   * Each library is fetched only when this goof actually has a control that needs it. A
+   * soundboard has no business paying for an image list, and most goofs have neither.
+   */
   const hasAudioControl = controls.some((c) => c.kind === "audio");
+  const hasImageControl = controls.some((c) => c.kind === "image");
   useEffect(() => {
-    if (hasAudioControl) void refreshAudioAssets();
-  }, [hasAudioControl, refreshAudioAssets]);
+    if (hasAudioControl) void refreshAssets("audio");
+  }, [hasAudioControl, refreshAssets]);
+  useEffect(() => {
+    if (hasImageControl) void refreshAssets("image");
+  }, [hasImageControl, refreshAssets]);
 
   useEffect(() => {
     if (!drawer) return;
@@ -396,6 +414,7 @@ export function ControlPanel({
             onDispatch={(id, v) => void dispatchControl(id, v)}
             onUpload={upload}
             audioAssets={audioAssets}
+            imageAssets={imageAssets}
           />
           {/* `dispatch` explains what a press does, so it anchors to the line about pressing —
               not to the container the deck's own pin already sits in. */}

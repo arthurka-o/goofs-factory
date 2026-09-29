@@ -11,7 +11,9 @@ import {
   buildReviewView,
   buildSteps,
   hasReachedBundle,
+  inFlightRound,
   prefaceState,
+  roundPhaseLabel,
   showPreface,
 } from "../src/app/_home/timeline.steps";
 
@@ -549,5 +551,70 @@ describe("a phase name that lies", () => {
     // Genuinely still drafting, with nothing drafted yet.
     assert.equal(hasReachedBundle({ ...base, activePhase: "drafting" }), false);
     assert.equal(hasReachedBundle({ ...base, activePhase: "triaging" }), false);
+  });
+});
+
+describe("the round in flight", () => {
+  const base: GenerationTimelineView = {
+    jobId: "job-1",
+    description: "d",
+    status: "running",
+    preface: { drafting: { scenarios: 5, durationMs: 100 } },
+    rounds: [],
+    totalDurationMs: 0,
+    totalInputTokens: 0,
+    totalOutputTokens: 0,
+  };
+  const oneDone = {
+    ...base,
+    rounds: [
+      {
+        index: 1,
+        phase: "drafting-bundle" as const,
+        title: "Wrote the bundle",
+        steps: [],
+        problems: ["logic.test.ts: nope"],
+        terminated: "answered" as const,
+        durationMs: 1,
+        inputTokens: 1,
+        outputTokens: 1,
+      },
+    ],
+  };
+
+  test("round 2 shows while round 1 is already finished", () => {
+    // The bug: `rounds.length === 0` meant the in-flight row vanished the moment round 1
+    // landed, and round 2 had no representation at all until round 2 finished. A header
+    // reading "Round 2 of 3" above a list that stopped at round 1.
+    assert.equal(inFlightRound({ ...oneDone, activeRound: 2 }), 2);
+  });
+
+  test("round 1 shows before any round is finished", () => {
+    assert.equal(inFlightRound({ ...base, activeRound: 1 }), 1);
+  });
+
+  test("a round that has just finished is not also in flight", () => {
+    // `activeRound` stays at the round the loop is on while its result is recorded, so
+    // equality is the boundary — the section and the row must not both claim it.
+    assert.equal(inFlightRound({ ...oneDone, activeRound: 1 }), undefined);
+    assert.equal(inFlightRound({ ...base, activeRound: 1, status: "paused" }), undefined);
+  });
+
+  test("no row before the bundle, or without a round number", () => {
+    assert.equal(
+      inFlightRound({ ...base, preface: {}, activePhase: "triaging" as const, activeRound: 1 }),
+      undefined,
+      "triage is not a round"
+    );
+    assert.equal(inFlightRound(base), undefined, "no activeRound means an older runtime");
+  });
+
+  test("the label is the phase, and the round number is in it", () => {
+    assert.equal(roundPhaseLabel("writing", 1), "Writing the bundle");
+    assert.equal(roundPhaseLabel("fixing", 2), "Fixing it (round 2)");
+    assert.equal(roundPhaseLabel("checking", 2), "Checking it builds");
+    assert.equal(roundPhaseLabel("testing", 2), "Running its tests");
+    assert.equal(roundPhaseLabel("compiling", 2), "Putting it on the overlay");
+    assert.equal(roundPhaseLabel(undefined, 2), "Working on it", "never blank");
   });
 });

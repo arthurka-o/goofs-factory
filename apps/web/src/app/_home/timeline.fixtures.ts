@@ -315,6 +315,65 @@ export const mockApprovingTimeline: GenerationTimelineView = {
 };
 
 /**
+ * Round 2 in progress, after round 1 failed.
+ *
+ * This is the gap the timeline had. The in-flight row was gated on `rounds.length === 0`, so
+ * the moment round 1 landed in `rounds` it disappeared — and round 2 had no representation at
+ * all until round 2 finished. The header said "Round 2 of 3" above a list that stopped at
+ * round 1, and there was no way to tell a working run from a stalled one.
+ *
+ * The rows below are the real tool calls from run 14ba7d30's round 2: three lookups, then the
+ * answer, then a second batch and the answer that passed.
+ */
+export const mockFixingTimeline: GenerationTimelineView = {
+  jobId: "14ba7d30-2c75-42f4-84c9-ece58fbf7e94",
+  description:
+    "I press a button and picture appears on my stream fullscreen for 5 seconds, then fades away. it also plays a soundclip when i press a button",
+  status: "running",
+  activePhase: "fixing",
+  activeRound: 2,
+  activeSteps: [
+    { kind: "lookup", what: "goof.controls.value", durationMs: 4, ok: true, t: 2966 },
+    { kind: "lookup", what: "goof.controls.declare", durationMs: 1, ok: true, t: 2970 },
+    { kind: "lookup", what: "ControlDescriptor", durationMs: 4, ok: true, t: 9860 },
+    { kind: "lookup", what: "ControlValue", durationMs: 3, ok: true, t: 9863 },
+    { kind: "lookup", what: "goof.state.publish", durationMs: 1, ok: true, t: 9864 },
+  ],
+  preface: {
+    triage: {
+      verdict: "build",
+      reason: "An image control and an audio control, both overlay primitives.",
+      durationMs: 1840,
+    },
+    drafting: { scenarios: 6, durationMs: 6420 },
+  },
+  rounds: [
+    {
+      index: 1,
+      phase: "drafting-bundle",
+      title: "Wrote the bundle",
+      steps: [
+        { kind: "lookup", what: "GoofTestCase", durationMs: 180, ok: true, t: 7424 },
+        { kind: "lookup", what: "ImageControl", durationMs: 180, ok: true, t: 7425 },
+        { kind: "lookup", what: "AudioControl", durationMs: 5, ok: true, t: 7428 },
+        { kind: "submit_answer", what: "1 files", durationMs: 0, ok: true, t: 20362 },
+        { kind: "submit_answer", what: "7 files", durationMs: 0, ok: true, t: 30794 },
+      ],
+      problems: [
+        "logic.test.ts: The selected image and soundclip stay selected across stream restarts.: the image control's value persists — actual: undefined, expected: /api/assets/persistent.png",
+      ],
+      terminated: "answered",
+      durationMs: 32400,
+      inputTokens: 113_758,
+      outputTokens: 2612,
+    },
+  ],
+  totalDurationMs: 67_400,
+  totalInputTokens: 202_764,
+  totalOutputTokens: 5962,
+};
+
+/**
  * The review step, paused before anything is built.
  *
  * The same fullscreen-image case the other fixtures use, because it is the one description we

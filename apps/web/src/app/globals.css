@@ -986,21 +986,85 @@ p {
   background: color-mix(in srgb, var(--danger) 20%, transparent);
   border-color: var(--danger);
 }
-.tile-file input[type="file"] {
+/*
+ * An image slot. Structurally the same as an audio pad without the fire button: an `image`
+ * control is a *slot* the streamer fills, not something they trigger — the goof decides when
+ * to show it. So it is a heading plus the same compact picker an audio pad has.
+ *
+ * The pick row and its upload button are shared with the audio pad rather than restyled.
+ * They were identical when only audio had a picker, and two copies of the same seven
+ * declarations is how a select ends up 2px shorter on one kind of control than the other.
+ */
+.tile-image {
+  cursor: default;
+  gap: 0.5rem;
+  justify-content: space-between;
+}
+.tile-image:hover:not(.tile-off) {
+  background: var(--raised);
+  border-color: var(--border);
+}
+
+.tile-image-head {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.15rem;
+  min-width: 0;
+}
+
+/* The picture currently assigned, so the streamer can see what they picked without opening
+   the dropdown. A slot showing "Replace image" tells you nothing about what is in it. */
+.tile-image-preview {
+  max-width: 100%;
+  max-height: 3.5rem;
+  object-fit: contain;
+  border-radius: 4px;
+  background: var(--sunk);
+}
+
+.tile-audio-pick,
+.tile-image-pick {
+  display: flex;
+  gap: 0.35rem;
+  width: 100%;
+}
+.tile-audio-pick select,
+.tile-image-pick select {
+  flex: 1;
+  min-width: 0;
+  padding: 0.25rem 0.3rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--text);
+  font-size: 0.72rem;
+}
+.tile-audio-upload,
+.tile-image-upload {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  padding: 0.25rem 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--faint);
+  font-size: 0.72rem;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.tile-audio-upload input[type="file"],
+.tile-image-upload input[type="file"] {
   position: absolute;
   inset: 0;
   opacity: 0;
   width: 100%;
-  height: 100%;
   cursor: pointer;
 }
-.tile-file.tile-off input[type="file"] {
-  cursor: not-allowed;
-}
-
-/* An audio pad: a big fire button, and a compact picker under it to assign the clip. The
-   outer element is a plain div — the picker has its own interactive bits, so the whole tile
-   is not one button the way the others are. */
+/* An audio pad: a big fire button, and the shared compact picker under it to assign the clip.
+   The outer element is a plain div — the picker has its own interactive bits, so the whole
+   tile is not one button the way the other tiles are. */
 .tile-audio {
   cursor: default;
   gap: 0.5rem;
@@ -1030,41 +1094,6 @@ p {
 }
 .tile-audio-fire:not(:disabled):hover .tile-sub {
   color: var(--accent);
-}
-.tile-audio-pick {
-  display: flex;
-  gap: 0.35rem;
-  width: 100%;
-}
-.tile-audio-pick select {
-  flex: 1;
-  min-width: 0;
-  padding: 0.25rem 0.3rem;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  color: var(--text);
-  font-size: 0.72rem;
-}
-.tile-audio-upload {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  padding: 0.25rem 0.5rem;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  background: var(--surface);
-  color: var(--faint);
-  font-size: 0.72rem;
-  cursor: pointer;
-  white-space: nowrap;
-}
-.tile-audio-upload input[type="file"] {
-  position: absolute;
-  inset: 0;
-  opacity: 0;
-  width: 100%;
-  cursor: pointer;
 }
 
 /* A goof-declared group. Set apart just enough to read as "these belong together" without
@@ -2888,8 +2917,7 @@ summary {
 }
 
 /* Round sections — one per round, with its tool stream inside. */
-.gt-round {
-  border-left: 2px solid var(--border);
+.gt-round {  border-left: 2px solid var(--border);
   margin-left: 0.6rem;
   padding: 0.5rem 0 0.5rem 1rem;
   display: flex;
@@ -3015,6 +3043,17 @@ summary {
   display: flex;
   flex-direction: column;
   gap: 0.15rem;
+}
+
+/*
+ * The steps of the round in flight, sitting under their row rather than inside a round card.
+ *
+ * Indented to the same gutter the preface rows' labels sit at, so it reads as "these belong to
+ * the line above" — the thing that was missing when a round had no card to live in and the
+ * streamer was told a round was happening with no evidence that it was.
+ */
+.gt-steps-inflight {
+  margin: 0.15rem 0 0.35rem 1.9rem;
 }
 
 .gt-step {
