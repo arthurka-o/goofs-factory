@@ -55,39 +55,53 @@ function isWorking(timeline: GenerationTimelineView): boolean {
   return timeline.status === "running" || timeline.status === "blocked";
 }
 
+/** The result a finished preface phase leaves behind, if it has one. */
+function resultOf(
+  phase: PrefacePhase,
+  timeline: GenerationTimelineView
+): { durationMs: number } | undefined {
+  if (phase === "triaging") return timeline.preface.triage;
+  return timeline.preface.drafting;
+}
+
+/**
+ * Whether this run has a preface at all. A revision has neither triage nor drafting — it
+ * edits a bundle that already exists — and showing two placeholder rows for work that was
+ * never going to happen is worse than showing nothing.
+ */
+export function showPreface(timeline: GenerationTimelineView): boolean {
+  if (resultOf("triaging", timeline) !== undefined) return true;
+  if (resultOf("drafting", timeline) !== undefined) return true;
+  return timeline.activePhase === "triaging" || timeline.activePhase === "drafting";
+}
+
 /**
  * Whether a preface phase is still to come, happening now, or behind us.
  *
- * **Finished beats active.** A run already drafting has its triage verdict, and rendering
- * that row as still-spinning because `activePhase` moved on would be a lie — the streamer
- * would watch a check that already finished sit there turning.
+ * **A result beats the phase name, and that ordering is the whole fix.** `activePhase` is
+ * the run's current phase, and approving an *edited* sentence sends it back to `"triaging"`
+ * for the second pass — the same name the first one used. So a log that trusted the name
+ * put a spinner on triage and greyed "Worked out what it would do" back out to a
+ * placeholder, on the step the streamer had just confirmed and was about to pay for.
  *
- * **A run that is not working shows every phase as done.** It has no `activePhase` — the job
- * finished, or it is sitting on the review screen waiting for a click — and a stopped run
- * must not keep a spinner going on the step where it is actually waiting for a person.
+ * The result in `preface` is the authoritative signal that a phase finished. A phase that
+ * has one is done, whatever the run is doing now.
  *
- * **A repair phase puts every row behind us.** `specifying`, `writing`, `testing` and the
- * rest come after the preface, so they resolve to "past all of it" rather than to an index
- * that has to be compared the right way round. The first version of this read them as index
- * −1, which made every preface row pending again for the entire build — the log emptying out
- * just as the expensive part started.
+ * **A run that is not working shows every phase as done.** It has nothing in flight — the
+ * job finished, or it is sitting on the review screen waiting for a click — and a stopped
+ * run must not keep a spinner going on the step where it is waiting for a person.
  */
 export function prefaceState(
   phase: PrefacePhase,
   timeline: GenerationTimelineView
 ): PrefaceRowState {
   if (!isWorking(timeline)) return "done";
+  if (resultOf(phase, timeline) !== undefined) return "done";
 
-  // How far through the preface the run is, as an index. A repair phase (`writing`,
-  // `testing`, …) is *past* all three, not before them — which is the whole reason this is
-  // computed rather than read off the phase name. A run that reported no phase at all is
-  // treated the same way: it is not something we can honestly show as still deciding.
   const current = timeline.activePhase ? prefaceOf(timeline.activePhase) : undefined;
-  const at =
-    current === undefined
-      ? PREFACE_ORDER.length
-      : PREFACE_ORDER.indexOf(current);
+  if (current === undefined) return "pending";
 
+  const at = PREFACE_ORDER.indexOf(current);
   const target = PREFACE_ORDER.indexOf(phase);
   if (target < at) return "done";
   if (target === at) return "active";

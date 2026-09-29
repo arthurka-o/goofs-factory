@@ -284,6 +284,37 @@ export const mockDraftingTimeline: GenerationTimelineView = {
 };
 
 /**
+ * The state right after approving an **edited** draft, during the second triage pass.
+ *
+ * This is the bug this fixture exists for. `approvePhase` re-enters `"triaging"` after a
+ * streamer changes a sentence — the same phase name the first triage used — so a log that
+ * read the phase name instead of the results put a spinner on triage and greyed "Worked out
+ * what it would do" back out to a placeholder, on the step the streamer had just confirmed.
+ *
+ * Both rows carry results here, which is what makes it the deciding case: the results say
+ * both phases finished, and only the phase name says otherwise.
+ */
+export const mockApprovingTimeline: GenerationTimelineView = {
+  jobId: "75041e30-5a2c-45f9-a17a-b2ca99394dc0",
+  description:
+    "I press a button and picture appears on my stream fullscreen for 5 seconds, then fades away. it also plays a soundclip when i press a button",
+  status: "running",
+  activePhase: "triaging",
+  preface: {
+    triage: {
+      verdict: "build",
+      reason: "An image control and an audio control, both overlay primitives.",
+      durationMs: 1840,
+    },
+    drafting: { scenarios: 6, durationMs: 6420 },
+  },
+  rounds: [],
+  totalDurationMs: 11_400,
+  totalInputTokens: 18_900,
+  totalOutputTokens: 5_100,
+};
+
+/**
  * The review step, paused before anything is built.
  *
  * The same fullscreen-image case the other fixtures use, because it is the one description we

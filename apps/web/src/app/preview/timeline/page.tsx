@@ -5,6 +5,7 @@ import {
   mockScenariosTimeline,
   mockTriagingTimeline,
   mockDraftingTimeline,
+  mockApprovingTimeline,
 } from "@/app/_home/timeline.fixtures";
 import { TimelinePreview } from "./TimelinePreview";
 
@@ -32,15 +33,18 @@ export default function TimelinePreviewPage() {
         <section>
           <h2>Mid-run — the log building up</h2>
           <p className="muted">
-            Two states of a run that has not got to the review step. Each preface row appears
-            when its phase <em>starts</em>, not when it finishes, so the streamer watches the
-            list fill in rather than sitting through a minute of nothing and then having three
-            finished rows land at once. Note the in-flight round is absent here — "Writing the
-            bundle" is not something the model is doing while triage is.
+            Four states of a run that has not got to the review step. Each step appears when
+            the run <em>reaches</em> it, not when it finishes, so the list fills in rather
+            than arriving all at once. "Writing the bundle" is the same row as the two above
+            it — it only becomes a card once it has something to put in it. The third one is
+            the case a phase name lies about: approving an <em>edited</em> draft re-enters
+            triage, and both steps still show as done.
           </p>
           <TimelinePreview timeline={mockTriagingTimeline} />
           <div style={{ height: "0.75rem" }} />
           <TimelinePreview timeline={mockDraftingTimeline} />
+          <div style={{ height: "0.75rem" }} />
+          <TimelinePreview timeline={mockApprovingTimeline} />
         </section>
 
         <section>
