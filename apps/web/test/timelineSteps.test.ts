@@ -1,7 +1,7 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import type { ToolEventPayload, ToolEventView } from "@goofs/types";
-import { buildSteps } from "../src/app/_home/timeline.steps";
+import type { Scenario, ScenarioProblem, ToolEventPayload, ToolEventView } from "@goofs/types";
+import { buildReviewView, buildSteps } from "../src/app/_home/timeline.steps";
 
 /**
  * The pairing the timeline's rows depend on.
@@ -248,5 +248,97 @@ describe("pairing the log's tool rows into steps", () => {
       buildSteps([call(2, { name: "lookup", args: { name: "other" }, t: 0, ok: true })], 1),
       []
     );
+  });
+});
+
+describe("the review view", () => {
+  const five: Scenario[] = [
+    { text: "shows the picture fullscreen", outward: false },
+    { text: "fades it after five seconds", outward: false },
+    { text: "plays the soundclip", outward: false },
+    { text: "lets chat pick the picture", outward: true },
+    { text: "scales to the stream resolution", outward: false },
+  ];
+
+  test("it is the review state, with the sentences and nothing else", () => {
+    const view = buildReviewView({
+      jobId: "job-1",
+      description: "picture on my stream for 5 seconds",
+      scenarios: five,
+      problems: [],
+    });
+
+    assert.equal(view.status, "scenarios");
+    assert.equal(view.draft?.rows.length, 5);
+    assert.equal(view.description, "picture on my stream for 5 seconds");
+    // No rounds: nothing has been built yet, and showing an empty round section would imply
+    // otherwise.
+    assert.deepEqual(view.rounds, []);
+    assert.equal(view.preface.drafting?.scenarios, 5);
+  });
+
+  /**
+   * This flag is what scopes the second triage pass. A sentence that starts `edited: true`
+   * because it came off a previous run would send an untouched sentence through a triage call
+   * that can only reach the same verdict it already did — costing a round to learn nothing.
+   */
+  test("every row starts unedited, whatever it arrived as", () => {
+    const view = buildReviewView({
+      jobId: "job-1",
+      description: "d",
+      scenarios: five,
+      problems: [],
+    });
+
+    assert.deepEqual(
+      view.draft?.rows.map((r) => r.edited),
+      [false, false, false, false, false]
+    );
+  });
+
+  test("the outward flag survives, because the row is what shows it", () => {
+    const view = buildReviewView({
+      jobId: "job-1",
+      description: "d",
+      scenarios: five,
+      problems: [],
+    });
+
+    assert.deepEqual(
+      view.draft?.rows.map((r) => r.outward),
+      [false, false, false, true, false]
+    );
+  });
+
+  test("parked sentences keep their index into the list", () => {
+    const problems: ScenarioProblem[] = [
+      { index: 4, reason: "no way to read the stream resolution", missing: "output size" },
+    ];
+    const view = buildReviewView({
+      jobId: "job-1",
+      description: "d",
+      scenarios: five,
+      problems,
+    });
+
+    // The index is positional and must stay that way: it is what the row looks up, and a
+    // verdict on the wrong sentence is worse than no verdict.
+    assert.equal(view.draft?.rows[4].text, "scales to the stream resolution");
+    assert.deepEqual(view.draft?.problems, problems);
+  });
+
+  test("token counts default to zero rather than undefined", () => {
+    const view = buildReviewView({
+      jobId: "job-1",
+      description: "d",
+      scenarios: five,
+      problems: [],
+    });
+
+    // The header adds these to each other before deciding whether to show a token count, and
+    // undefined + undefined is NaN, which renders as "NaN tokens".
+    assert.equal(view.totalInputTokens, 0);
+    assert.equal(view.totalOutputTokens, 0);
+    assert.equal(view.totalInputTokens + view.totalOutputTokens, 0);
   });
 });

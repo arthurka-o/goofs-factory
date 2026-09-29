@@ -3172,6 +3172,173 @@ summary {
   line-height: 1.4;
 }
 
+/*
+ * The drafted-sentences block. Sits in the timeline's body, so it inherits the log's rhythm:
+ * a header row like a preface row, then one line per sentence. The old version of this was a
+ * card holding a stack of textboxes, which read as a form to fill in rather than as five
+ * sentences to read — the common case is a streamer reading and pressing one button.
+ */
+.gt-draft {
+  margin: 0.35rem 0 0.5rem;
+  padding: 0.6rem 0.7rem 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--raised);
+}
+
+.gt-draft-head {
+  display: grid;
+  grid-template-columns: 1.4rem 1fr auto;
+  gap: 0.5rem;
+  align-items: baseline;
+  padding-bottom: 0.5rem;
+  margin-bottom: 0.35rem;
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.gt-draft-glyph {
+  color: var(--accent);
+}
+
+.gt-draft-label {
+  font-weight: 500;
+}
+
+.gt-draft-detail {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.gt-draft-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+}
+
+.gt-draft-row {
+  display: grid;
+  grid-template-columns: 1.1rem 1fr auto;
+  gap: 0.5rem;
+  align-items: start;
+  padding: 0.3rem 0.35rem;
+  border-radius: var(--r-sm, 6px);
+}
+
+.gt-draft-row:hover {
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+}
+
+/* An editor is open, or the row is mid-edit — no hover tint competing with the caret. */
+.gt-draft-row.is-editing,
+.gt-draft-row.is-editing:hover {
+  background: transparent;
+}
+
+.gt-draft-row.is-parked {
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
+}
+
+.gt-draft-row.is-parked:hover {
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+}
+
+.gt-draft-index {
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 0.8rem;
+  text-align: center;
+  line-height: 1.5;
+}
+
+.gt-draft-row.is-parked .gt-draft-index {
+  color: var(--danger);
+  font-weight: 700;
+}
+
+.gt-draft-row.is-edited .gt-draft-index {
+  color: var(--accent);
+}
+
+/*
+ * The row *is* the button, rather than sitting next to one. It reads as text, so the common
+ * case looks like reading; and the affordance is the whole row, so there is no pencil icon to
+ * hunt for. Reset rather than style: a `<button>` that looks like a link is the point.
+ */
+.gt-draft-text {
+  appearance: none;
+  background: none;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  color: var(--fg);
+  text-align: left;
+  line-height: 1.45;
+  cursor: text;
+}
+
+.gt-draft-text:hover:not(:disabled) {
+  color: var(--accent);
+}
+
+.gt-draft-text:disabled {
+  cursor: default;
+  color: var(--fg);
+}
+
+.gt-draft-input {
+  width: 100%;
+  font: inherit;
+  line-height: 1.45;
+  resize: vertical;
+  /* The one row that earns a box. */
+  border-color: var(--accent);
+}
+
+.gt-draft-tag {
+  align-self: center;
+  font-size: 0.7rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 0.1rem 0.4rem;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.gt-draft-tag-outward {
+  background: color-mix(in srgb, var(--warn) 18%, transparent);
+  color: var(--warn);
+  border: 1px solid color-mix(in srgb, var(--warn) 40%, transparent);
+}
+
+/* The triage verdict, under its sentence, spanning the row rather than wrapping beside it. */
+.gt-draft-problem {
+  grid-column: 2 / -1;
+  margin: 0.15rem 0 0;
+  font-size: 0.82rem;
+  line-height: 1.4;
+  color: var(--danger);
+}
+
+.gt-draft-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+  margin-top: 0.6rem;
+  padding-top: 0.6rem;
+  border-top: 1px solid var(--border-soft);
+}
+
+.gt-draft-hint {
+  font-size: 0.82rem;
+  margin-left: auto;
+}
+
 .gt-problems li {
   margin-bottom: 0.2rem;
 }

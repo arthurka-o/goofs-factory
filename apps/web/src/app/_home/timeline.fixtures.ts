@@ -234,9 +234,76 @@ export const mockDoneTimeline: GenerationTimelineView = {
   },
 };
 
+/**
+ * The review step, paused before anything is built.
+ *
+ * The same fullscreen-image case the other fixtures use, because it is the one description we
+ * have seen a real model draft against — and because it is a two-sentence ask ("show a picture
+ * for 5 seconds" and "also play a sound") that comes back as five, which is exactly the
+ * expansion a streamer has to check.
+ *
+ * Three things are deliberately present so the visual can be judged on them rather than on an
+ * empty state: one parked sentence triage would not accept, one that acts outward, and one
+ * the streamer has already rewritten. The rest are ordinary.
+ */
+export const mockScenariosTimeline: GenerationTimelineView = {
+  jobId: "75041e30-5a2c-45f9-a17a-b2ca99394dc0",
+  description:
+    "I press a button and picture appears on my stream fullscreen for 5 seconds, then fades away. it also plays a soundclip when i press a button",
+  status: "scenarios",
+  preface: {
+    triage: {
+      verdict: "build",
+      reason: "An image control and an audio control, both overlay primitives.",
+      durationMs: 1840,
+    },
+    drafting: { scenarios: 5, durationMs: 6420 },
+  },
+  rounds: [],
+  draft: {
+    rows: [
+      {
+        text: "Pressing the show button puts the picture I picked on the overlay, fullscreen",
+        outward: false,
+        edited: false,
+      },
+      {
+        text: "The picture fades away five seconds after it appears",
+        outward: false,
+        edited: false,
+      },
+      {
+        text: "Pressing the show button also plays the soundclip assigned to it",
+        outward: false,
+        edited: false,
+      },
+      {
+        // The one the streamer rewrote. Shows the edited marker without needing a click.
+        text: "Clicking a viewer in chat picks their avatar as the picture to show",
+        outward: true,
+        edited: true,
+      },
+      {
+        text: "The picture scales itself to match whatever resolution my stream is running at",
+        outward: false,
+        edited: false,
+      },
+    ],
+    problems: [
+      {
+        index: 4,
+        reason: "We cannot read your stream's resolution, so the goof has nothing to scale to.",
+        missing: "no way to observe the overlay's output size",
+      },
+    ],
+  },
+  totalDurationMs: 8260,
+  totalInputTokens: 11_240,
+  totalOutputTokens: 3_180,
+};
+
 // A run that failed after exhausting rounds. Used to show the failure state.
-export const mockFailedTimeline: GenerationTimelineView = {
-  jobId: "c2b1a908-1234-5678-9abc-def012345678",
+export const mockFailedTimeline: GenerationTimelineView = {  jobId: "c2b1a908-1234-5678-9abc-def012345678",
   description: "Show a slideshow of recent subs with their messages",
   status: "failed",
   preface: {

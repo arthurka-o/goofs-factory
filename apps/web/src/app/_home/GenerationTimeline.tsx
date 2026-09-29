@@ -4,8 +4,10 @@ import { useState, type ReactNode } from "react";
 import type {
   GenerationTimelineView,
   RoundView,
+  SubmittedScenario,
   ToolStepView,
 } from "@goofs/types";
+import { ScenarioDraft } from "./ScenarioDraft";
 
 /**
  * The streamer-facing "what is the model doing" panel.
@@ -69,6 +71,8 @@ interface Props {
   onContinue?: () => void;
   onRestart?: () => void;
   onEdit?: () => void;
+  /** The drafted sentences, when the streamer should be able to change them. */
+  onApproveScenarios?: (scenarios: SubmittedScenario[]) => void;
   /** When true, hide the action buttons regardless of state. */
   readOnly?: boolean;
 }
@@ -78,6 +82,7 @@ export function GenerationTimeline({
   onContinue,
   onRestart,
   onEdit,
+  onApproveScenarios,
   readOnly = false,
 }: Props) {
   const isPaused = timeline.status === "paused";
@@ -152,6 +157,16 @@ export function GenerationTimeline({
             label="Wrote the acceptance tests"
             detail={`${timeline.preface.specifying.cases} cases`}
             durationMs={timeline.preface.specifying.durationMs}
+          />
+        ) : null}
+
+        {isScenarios && timeline.draft ? (
+          <ScenarioDraft
+            rows={timeline.draft.rows}
+            problems={timeline.draft.problems}
+            readOnly={readOnly || onApproveScenarios === undefined}
+            {...(onApproveScenarios ? { onApprove: onApproveScenarios } : {})}
+            onEditDescription={onEdit}
           />
         ) : null}
 

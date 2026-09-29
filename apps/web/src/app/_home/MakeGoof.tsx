@@ -14,7 +14,7 @@ import type {
   ToolEventView,
 } from "@goofs/types";
 import { GenerationTimeline } from "./GenerationTimeline";
-import { buildSteps } from "./timeline.steps";
+import { buildReviewView, buildSteps } from "./timeline.steps";
 import type { RoundView } from "@goofs/types";
 
 /**
@@ -176,13 +176,18 @@ export function MakeGoof({ context }: Props) {
 
   if (reworking) {
     return (
-      <ScenarioReview
+      <GenerationTimeline
+        // Remounted per rework, so coming back with a sentence to fix reloads the list rather
+        // than editing the one already submitted.
         key="rework"
-        description={reworking.description}
-        scenarios={reworking.scenarios}
-        problems={reworking.problems}
+        timeline={buildReviewView({
+          jobId: "rework",
+          description: reworking.description,
+          scenarios: reworking.scenarios,
+          problems: reworking.problems,
+        })}
         onEdit={() => reopen(reworking.description)}
-        onApprove={(approved) => {
+        onApproveScenarios={(approved) => {
           setReworking(null);
           void submit(reworking.description, reworking.overridden, approved);
         }}
@@ -207,15 +212,18 @@ export function MakeGoof({ context }: Props) {
 
   if (job && job.status === "scenarios" && job.scenarios) {
     return (
-      <ScenarioReview
+      <GenerationTimeline
         // Remounted per job, so the second pass coming back with a sentence to fix reloads
         // the list rather than editing the one the streamer already submitted.
         key={job.id}
-        description={job.description}
-        scenarios={job.scenarios}
-        problems={job.scenarioProblems ?? []}
+        timeline={buildReviewView({
+          jobId: job.id,
+          description: job.description,
+          scenarios: job.scenarios,
+          problems: job.scenarioProblems ?? [],
+        })}
         onEdit={() => reopen(job.description)}
-        onApprove={(approved) =>
+        onApproveScenarios={(approved) =>
           void submit(job.description, job.overridden === true, approved)
         }
       />
@@ -841,99 +849,6 @@ function TriageBlocked({
               Build it anyway
             </button>
           ) : null}
-        </div>
-      </div>
-    </section>
-  );
-}
-
-/**
- * Step 5: what would be built, before it is — the one screen a person reads instead of a
- * machine.
- *
- * The failure it exists to catch is the only one nothing downstream can. A model that misread
- * the description writes tests encoding the misreading, code that passes them, and reports
- * success: a green suite and the wrong goof, with every check in the pipeline agreeing. Five
- * sentences catch it in seconds — and catch it while the misreading is still one paragraph
- * rather than five files.
- *
- * **Approve all is the primary button and it is one click.** A creation flow that cannot be
- * rushed gets abandoned mid-stream, which is exactly when someone wants a new goof. The
- * sentences are editable because that is what makes approving them mean something; nothing
- * here forces an edit.
- */
-interface ReviewRow extends SubmittedScenario {
-  /** Stable across edits and deletions, so a verdict cannot slide onto another sentence. */
-  key: string;
-  problem?: ScenarioProblem;
-}
-
-function ScenarioReview({
-  description,
-  scenarios,
-  problems,
-  onEdit,
-  onApprove,
-}: {
-  description: string;
-  scenarios: Scenario[];
-  problems: ScenarioProblem[];
-  onEdit: () => void;
-  onApprove: (scenarios: SubmittedScenario[]) => void;
-}) {
-  const [rows, setRows] = useState<ReviewRow[]>(() =>
-    scenarios.map((scenario, index) => ({
-      ...scenario,
-      // Untouched until the streamer types in it. This is what scopes the second triage pass:
-      // a draft nobody changed came from a description that already passed the gate.
-      edited: false,
-      key: `${index}`,
-      problem: problems.find((problem) => problem.index === index),
-    }))
-  );
-
-  const update = (key: string, text: string) => {
-    setRows((current) =>
-      current.map((row) => (row.key === key ? { ...row, text, edited: true } : row))
-    );
-  };
-
-  const approved = rows
-    .filter((row) => row.text.trim().length > 0)
-    .map(({ text, outward, edited }) => ({ text: text.trim(), outward, edited }));
-
-  return (
-    <section className="card">
-      <div className="card-head">
-        <strong>What it would do</strong>
-        <span className="muted">{description}</span>
-      </div>
-      <div className="card-body">
-        <ul className="scenarios">
-          {rows.map((row) => (
-            <li key={row.key} className={row.problem ? "scenario parked" : "scenario"}>
-              <textarea
-                rows={2}
-                value={row.text}
-                onChange={(event) => update(row.key, event.target.value)}
-              />
-              {row.problem ? <p className="hint">{row.problem.reason}</p> : null}
-            </li>
-          ))}
-        </ul>
-
-        <div className="row">
-          <button
-            type="button"
-            className="primary"
-            disabled={approved.length === 0}
-            onClick={() => onApprove(approved)}
-          >
-            Build it
-          </button>
-          <button type="button" className="btn-quiet" onClick={onEdit}>
-            Change description
-          </button>
         </div>
       </div>
     </section>

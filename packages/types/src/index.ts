@@ -1099,4 +1099,21 @@ export interface GenerationTimelineView {
     /** Sentences that matched failing test cases by name — the rework affordance. */
     failingScenarios?: string[];
   };
+  /**
+   * The sentences the model drafted, present whenever the run got as far as drafting them.
+   *
+   * On the live view this is the review step — the one place the streamer reads what the
+   * goof will do and changes it before anything is built. On the History view it is the
+   * record of what a finished goof was approved to do, which is the thing a streamer
+   * actually wants when they open an old run and cannot remember what it was.
+   *
+   * Carries the *drafted* rows rather than the submitted ones: which sentences the streamer
+   * changed is what the second triage pass keys off, and the review step is where that flag
+   * gets set, not the history.
+   */
+  draft?: {
+    rows: Array<Scenario & { edited: boolean }>;
+    /** Triage verdicts that parked individual sentences, by index into `rows`. */
+    problems: ScenarioProblem[];
+  };
 }
