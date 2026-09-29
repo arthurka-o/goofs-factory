@@ -1,4 +1,5 @@
 import type {
+  GenerationPhase,
   GenerationTimelineView,
   Scenario,
   ScenarioProblem,
@@ -29,6 +30,87 @@ import type {
  * sentence nobody changed came from a description that already passed the gate, and re-checking
  * it costs a call and can only produce the same answer.
  */
+/**
+ * The preface phases, in the order they happen. A phase of `specifying` or later has already
+ * finished `triaging` and `drafting`, which is what lets a pending row be derived from one
+ * phase name instead of tracking three booleans.
+ */
+const PREFACE_ORDER = ["triaging", "drafting", "specifying"] as const;
+
+export type PrefacePhase = (typeof PREFACE_ORDER)[number];
+
+export type PrefaceRowState = "pending" | "active" | "done";
+
+/** The preface phase a `GenerationPhase` belongs to. Repair phases have no preface row. */
+function prefaceOf(phase: GenerationPhase): PrefacePhase | undefined {
+  return phase === "triaging" || phase === "drafting" || phase === "specifying"
+    ? phase
+    : undefined;
+}
+
+/** A run the machine is still driving. Everything else is finished or waiting on a person. */
+function isWorking(timeline: GenerationTimelineView): boolean {
+  return timeline.status === "running" || timeline.status === "blocked";
+}
+
+/**
+ * Whether a preface phase is still to come, happening now, or behind us.
+ *
+ * **Finished beats active.** A run already drafting has its triage verdict, and rendering
+ * that row as still-spinning because `activePhase` moved on would be a lie — the streamer
+ * would watch a check that already finished sit there turning.
+ *
+ * **A run that is not working shows every phase as done.** It has no `activePhase` — the job
+ * finished, or it is sitting on the review screen waiting for a click — and a stopped run
+ * must not keep a spinner going on the step where it is actually waiting for a person.
+ *
+ * **A repair phase puts every row behind us.** `writing` and `testing` come after the
+ * preface, so they resolve to "past all three" rather than to an index that has to be
+ * compared the right way round. The first version of this read them as index −1, which made
+ * every preface row pending again for the entire build — the log emptying out just as the
+ * expensive part started.
+ */
+export function prefaceState(
+  phase: PrefacePhase,
+  timeline: GenerationTimelineView
+): PrefaceRowState {
+  if (!isWorking(timeline)) return "done";
+
+  // How far through the preface the run is, as an index. A repair phase (`writing`,
+  // `testing`, …) is *past* all three, not before them — which is the whole reason this is
+  // computed rather than read off the phase name. A run that reported no phase at all is
+  // treated the same way: it is not something we can honestly show as still deciding.
+  const current = timeline.activePhase ? prefaceOf(timeline.activePhase) : undefined;
+  const at =
+    current === undefined
+      ? PREFACE_ORDER.length
+      : PREFACE_ORDER.indexOf(current);
+
+  const target = PREFACE_ORDER.indexOf(phase);
+  if (target < at) return "done";
+  if (target === at) return "active";
+  return "pending";
+}
+
+/**
+ * Whether the run is on a repair round, as opposed to still in its pre-bundle phases.
+ *
+ * This is what gates the in-flight "Writing the bundle" section. Showing it during triage is
+ * what made the preface look like it appeared from nowhere: the streamer watched a round for
+ * a minute and then three finished preface rows landed above it at once.
+ *
+ * True when the phase is a bundle phase, **or** when there is no phase to go on — an older
+ * runtime, or a run whose phase has already been reported as over. Guessing "not yet" there
+ * would leave a stuck run showing preface rows forever, and a run that has plainly started
+ * writing is not a run that needs its preface hidden.
+ */
+export function hasReachedBundle(timeline: GenerationTimelineView): boolean {
+  if (timeline.preface.drafting !== undefined) return true;
+  if (!isWorking(timeline)) return true;
+  if (timeline.activePhase === undefined) return true;
+  return prefaceOf(timeline.activePhase) === undefined;
+}
+
 export function buildReviewView(input: {
   jobId: string;
   description: string;

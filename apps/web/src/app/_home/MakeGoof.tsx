@@ -671,6 +671,10 @@ function useTimelineView(
     description: job.description,
     status: job.status,
     preface,
+    // What makes the log build up one row at a time. The `preface` object only holds phases
+    // that finished, so without this the streamer watches a blank log and then three rows
+    // arrive together.
+    ...(job.phase === undefined ? {} : { activePhase: job.phase }),
     rounds,
     totalDurationMs: isRunning && job.startedAt > 0 ? Date.now() - job.startedAt : 0,
     totalInputTokens: totalInput,

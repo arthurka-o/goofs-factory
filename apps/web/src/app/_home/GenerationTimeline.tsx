@@ -8,6 +8,7 @@ import type {
   ToolStepView,
 } from "@goofs/types";
 import { ScenarioDraft } from "./ScenarioDraft";
+import { hasReachedBundle, prefaceState, type PrefaceRowState } from "./timeline.steps";
 
 /**
  * The streamer-facing "what is the model doing" panel.
@@ -134,34 +135,45 @@ export function GenerationTimeline({
       </header>
 
       <div className="gt-body">
-        {/* Preface: triage → drafting → specifying. Empty for revisions. */}
-        {timeline.preface.triage ? (
-          <PrefaceRow
-            done
-            glyph="⌗"
-            label="Checked we can build it"
-            detail={prefaceDetail(timeline.preface.triage.verdict)}
-            durationMs={timeline.preface.triage.durationMs}
-          />
-        ) : null}
-        {timeline.preface.drafting ? (
-          <PrefaceRow
-            done
-            glyph="✎"
-            label="Worked out what it would do"
-            detail={`${timeline.preface.drafting.scenarios} sentences`}
-            durationMs={timeline.preface.drafting.durationMs}
-          />
-        ) : null}
-        {timeline.preface.specifying ? (
-          <PrefaceRow
-            done
-            glyph="⊡"
-            label="Wrote the acceptance tests"
-            detail={`${timeline.preface.specifying.cases} cases`}
-            durationMs={timeline.preface.specifying.durationMs}
-          />
-        ) : null}
+        {/*
+          The preface builds up one row at a time. A row renders when its phase has *started*,
+          not when it finished — so the streamer watches "Checked we can build it" tick over
+          into "Worked out what it would do", rather than sitting through a minute of
+          "Writing the bundle" and then having three finished rows appear at once.
+
+          `preface` only ever holds finished phases, so a pending row can only come from
+          `activePhase`. That is the whole reason the field exists.
+        */}
+        <PrefaceRow
+          state={prefaceState("triaging", timeline)}
+          label="Checked we can build it"
+          {...(timeline.preface.triage
+            ? {
+                detail: prefaceDetail(timeline.preface.triage.verdict),
+                durationMs: timeline.preface.triage.durationMs,
+              }
+            : {})}
+        />
+        <PrefaceRow
+          state={prefaceState("drafting", timeline)}
+          label="Worked out what it would do"
+          {...(timeline.preface.drafting
+            ? {
+                detail: `${timeline.preface.drafting.scenarios} sentences`,
+                durationMs: timeline.preface.drafting.durationMs,
+              }
+            : {})}
+        />
+        <PrefaceRow
+          state={prefaceState("specifying", timeline)}
+          label="Wrote the acceptance tests"
+          {...(timeline.preface.specifying
+            ? {
+                detail: `${timeline.preface.specifying.cases} cases`,
+                durationMs: timeline.preface.specifying.durationMs,
+              }
+            : {})}
+        />
 
         {/*
           The drafted sentences, rendered where the run actually is in its own process.
@@ -190,9 +202,16 @@ export function GenerationTimeline({
           <RoundSection key={`${round.index}-${round.phase}-${i}`} round={round} />
         ))}
 
-        {/* The in-flight round, when running. Same shape as a finished one, just
-            without the termination badge yet. The mock will produce these too. */}
-        {isRunning && timeline.rounds.length === 0 ? (
+        {/*
+          The in-flight round, once the run has actually got to one. Same shape as a finished
+          one, just without the termination badge.
+
+          Gated on the phase, because showing "Writing the bundle" during triage is the thing
+          that made the preface look like it appeared from nowhere: the streamer watched a
+          round for a minute and then three preface rows landed above it. Before drafting,
+          the preface rows are the story.
+        */}
+        {isRunning && timeline.rounds.length === 0 && hasReachedBundle(timeline) ? (
           <RoundSection
             round={{
               index: 1,
@@ -251,24 +270,26 @@ export function GenerationTimeline({
 // Sub-components.
 
 function PrefaceRow({
-  done,
-  glyph,
+  state,
   label,
   detail,
   durationMs,
 }: {
-  done: boolean;
-  glyph: string;
+  state: PrefaceRowState;
   label: string;
   detail?: string;
-  durationMs: number;
+  durationMs?: number;
 }) {
   return (
-    <div className={`gt-row gt-row-pre ${done ? "is-done" : "is-active"}`}>
-      <span className="gt-glyph">{done ? "✓" : glyph}</span>
+    <div className={`gt-row gt-row-pre gt-row-${state}`}>
+      <span className="gt-glyph">
+        {state === "done" ? "✓" : state === "active" ? <Spinner /> : "·"}
+      </span>
       <span className="gt-row-label">{label}</span>
       {detail ? <span className="gt-row-detail">— {detail}</span> : null}
-      <span className="gt-row-time">{formatDuration(durationMs)}</span>
+      {durationMs !== undefined && durationMs > 0 ? (
+        <span className="gt-row-time">{formatDuration(durationMs)}</span>
+      ) : null}
     </div>
   );
 }

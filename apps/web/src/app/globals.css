@@ -2840,12 +2840,35 @@ summary {
   color: var(--fg);
 }
 
+/*
+ * A row that has not started yet. Dimmed to the point of being a placeholder, because the
+ * point of showing it is to say "this is coming" — a row at full strength reads as work that
+ * already happened, which is the exact confusion the build-up was meant to remove.
+ */
+.gt-row-pending {
+  opacity: 0.4;
+}
+
+.gt-row-pending .gt-row-label {
+  font-weight: 400;
+}
+
+.gt-row-active {
+  color: var(--fg);
+}
+
+.gt-row-active .gt-glyph {
+  display: inline-flex;
+  align-items: center;
+  height: 1.1em;
+}
+
 .gt-row-pre .gt-glyph {
   font-family: var(--mono);
   color: var(--muted);
 }
 
-.gt-row-pre.is-done .gt-glyph {
+.gt-row-pre.gt-row-done .gt-glyph {
   color: var(--accent);
 }
 
@@ -3219,10 +3242,16 @@ summary {
 }
 
 .gt-draft-row {
-  display: grid;
-  grid-template-columns: 1.1rem 1fr auto;
+  /*
+   * Flex, not grid. The text cell is a flex child with `flex: 1; min-width: 0`, which is the
+   * one layout statement that reliably means "fill the space you were given and wrap inside
+   * it". As a bare `1fr` grid track the cell was sized by its own minimum, and a long
+   * sentence could come back from an editor collapsed to one word per line.
+   */
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
   gap: 0.5rem;
-  align-items: start;
   padding: 0.3rem 0.35rem;
   border-radius: var(--r-sm, 6px);
 }
@@ -3246,11 +3275,16 @@ summary {
 }
 
 .gt-draft-index {
+  flex: 0 0 1.1rem;
   color: var(--muted);
   font-family: var(--mono);
   font-size: 0.8rem;
   text-align: center;
-  line-height: 1.5;
+}
+
+.gt-draft-cell {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .gt-draft-row.is-parked .gt-draft-index {
@@ -3273,11 +3307,13 @@ summary {
   border: 0;
   padding: 0;
   margin: 0;
+  width: 100%;
   font: inherit;
   color: var(--fg);
   text-align: left;
   line-height: 1.45;
   cursor: text;
+  overflow-wrap: anywhere;
 }
 
 .gt-draft-text:hover:not(:disabled) {
@@ -3293,6 +3329,7 @@ summary {
   width: 100%;
   font: inherit;
   line-height: 1.45;
+  overflow-wrap: anywhere;
   resize: vertical;
   /* The one row that earns a box. */
   border-color: var(--accent);
@@ -3300,6 +3337,7 @@ summary {
 
 .gt-draft-tag {
   align-self: center;
+  flex: 0 0 auto;
   font-size: 0.7rem;
   font-weight: 600;
   text-transform: uppercase;
@@ -3315,9 +3353,9 @@ summary {
   border: 1px solid color-mix(in srgb, var(--warn) 40%, transparent);
 }
 
-/* The triage verdict, under its sentence, spanning the row rather than wrapping beside it. */
+/* The triage verdict, on its own line under its sentence. */
 .gt-draft-problem {
-  grid-column: 2 / -1;
+  flex: 1 0 100%;
   margin: 0.15rem 0 0;
   font-size: 0.82rem;
   line-height: 1.4;
