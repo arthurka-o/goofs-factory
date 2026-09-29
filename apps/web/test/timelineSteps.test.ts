@@ -14,6 +14,7 @@ import {
   inFlightRound,
   prefaceState,
   roundPhaseLabel,
+  roundTermination,
   showPreface,
 } from "../src/app/_home/timeline.steps";
 
@@ -616,5 +617,55 @@ describe("the round in flight", () => {
     assert.equal(roundPhaseLabel("testing", 2), "Running its tests");
     assert.equal(roundPhaseLabel("compiling", 2), "Putting it on the overlay");
     assert.equal(roundPhaseLabel(undefined, 2), "Working on it", "never blank");
+  });
+});
+
+describe("how a round says it ended", () => {
+  test("a round with no problems worked", () => {
+    assert.equal(
+      roundTermination({ problemCount: 0, isLast: true, status: "done" }),
+      "answered"
+    );
+  });
+
+  test("a round that failed and was fixed by a later one is repaired", () => {
+    // The bug this fixes: this returned `answered`, so the calmest word in the vocabulary sat
+    // on the one section with its problems listed underneath it. And it is the *normal* shape
+    // of a repair loop — nearly every successful generation has one of these rounds.
+    assert.equal(
+      roundTermination({ problemCount: 1, isLast: false, status: "done" }),
+      "repaired"
+    );
+    assert.equal(
+      roundTermination({ problemCount: 3, isLast: false, status: "failed" }),
+      "repaired",
+      "a later round went on regardless of how the run as a whole ended"
+    );
+  });
+
+  test("only the last round of a failed run is stuck", () => {
+    assert.equal(
+      roundTermination({ problemCount: 2, isLast: true, status: "failed" }),
+      "stuck"
+    );
+  });
+
+  test("a round being fixed right now is not stuck", () => {
+    // `stuck` means the loop gave up. A run still going is in progress, and a stuck badge on a
+    // round that is actively being repaired is its own kind of lie.
+    assert.equal(
+      roundTermination({ problemCount: 1, isLast: true, status: "running" }),
+      "answered"
+    );
+    assert.equal(
+      roundTermination({ problemCount: 1, isLast: false, status: "paused" }),
+      "repaired"
+    );
+  });
+
+  test("no problems is answered whatever else is true", () => {
+    for (const status of ["done", "failed", "paused", "running"] as const) {
+      assert.equal(roundTermination({ problemCount: 0, isLast: true, status }), "answered");
+    }
   });
 });

@@ -2929,6 +2929,15 @@ summary {
   border-left-color: var(--accent);
 }
 
+/*
+ * A round that failed and was fixed by a later one. Muted on purpose: it is the normal shape
+ * of a repair loop, not an alarm, and it is not where the run ended. Anything as loud as
+ * `failed` here trains a streamer to ignore the colour that actually matters.
+ */
+.gt-round-repaired {
+  border-left-color: color-mix(in srgb, var(--warn) 55%, var(--border));
+}
+
 .gt-round-paused {
   border-left-color: #c08a2a;
 }
@@ -3018,6 +3027,13 @@ summary {
 .gt-badge-ok {
   color: var(--accent);
   border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
+}
+
+/* See `.gt-round-repaired` — a badge as loud as `failed` for the ordinary case is a badge
+   that stops being read. */
+.gt-badge-repaired {
+  color: color-mix(in srgb, var(--warn) 75%, var(--text));
+  border-color: color-mix(in srgb, var(--warn) 30%, var(--border));
 }
 
 .gt-badge-paused {

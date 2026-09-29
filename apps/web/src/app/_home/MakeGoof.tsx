@@ -14,7 +14,7 @@ import type {
   ToolEventView,
 } from "@goofs/types";
 import { GenerationTimeline } from "./GenerationTimeline";
-import { buildReviewView, buildSteps } from "./timeline.steps";
+import { buildReviewView, buildSteps, roundTermination } from "./timeline.steps";
 import type { RoundView } from "@goofs/types";
 
 /**
@@ -369,12 +369,11 @@ function useTimelineView(
   const preface = buildPreface(job);
   const rounds = job.rounds.map<RoundView>((round, idx) => {
     const isLast = idx === job.rounds.length - 1;
-    const terminated = ((): RoundView["terminated"] => {
-      if (round.problems.length === 0) return "answered";
-      // Heuristic only; the runtime will emit a real terminated reason when fix 1 lands.
-      if (job.status === "failed" && isLast) return "stuck";
-      return "answered";
-    })();
+    const terminated = roundTermination({
+      problemCount: round.problems.length,
+      isLast,
+      status: job.status,
+    });
     return {
       index: round.round,
       phase:
