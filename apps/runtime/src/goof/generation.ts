@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, inArray } from "drizzle-orm";
-import { DEFAULT_MAX_ATTEMPTS } from "@goofs/codegen";
+import { codegenTools, DEFAULT_MAX_ATTEMPTS } from "@goofs/codegen";
 import { resolveLlmProvider, type LlmProvider, type LlmRole, type ReasoningEffort } from "@goofs/llm";
 import { generationEvents, goofDefinitions, type Db } from "@goofs/db";
 import type {
@@ -87,10 +87,29 @@ export interface GenerationDeps {
   /**
    * v2 only: tools the codegen path exposes to the model on every round. Empty (the v1
    * default) means `runAgent` is not used and rounds fall through to the v1 one-shot
-   * `provider.generateObject` path. The runtime's `bootstrap()` passes
-   * `@goofs/codegen`'s `codegenTools` registry here unless `GOOF_AGENT_LOOP=off`.
+   * `provider.generateObject` path. Every caller in this app passes `agentLoopTools()`.
    */
   tools?: CodegenTool[];
+}
+
+/**
+ * The `tools` a `GenerationJobs` should be built with, from one env var.
+ *
+ * v2 is the default: the agent loop plus `@goofs/codegen`'s registry on every codegen call.
+ * `GOOF_AGENT_LOOP=off` returns an empty list, which is what drops a run back to the v1
+ * one-shot path — the A/B lever the benchmark exists to pull.
+ *
+ * **One function rather than the check at each of the three construction sites.** It was the
+ * check at only one of them: the runtime passed the registry and both `*-web` scripts did not,
+ * so a battery run through `generate-web` measured v1 while the file it was diffed against was
+ * named `v2-first-shot`. Nothing in the run said so, because nothing about a v1 run is visible
+ * from outside — it produces bundles, it just does not consult a tool.
+ *
+ * Reads `process.env` rather than `env` on purpose: `GenerationDeps` is constructed in tests
+ * with no environment at all, and the two CLI scripts import `../src/env` themselves.
+ */
+export function agentLoopTools(): CodegenTool[] {
+  return process.env.GOOF_AGENT_LOOP === "off" ? [] : codegenTools;
 }
 
 /** Finished jobs kept only long enough for a poll to find them after a redirect. */

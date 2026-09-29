@@ -200,6 +200,31 @@ describe("edit_file", () => {
     // The next round re-seeds from the last *validated* bundle, not from this copy.
     assert.ok(seed["logic.ts"].includes("FLASH_MS"));
   });
+
+  /**
+   * The one field that shipped wrong, pinned here rather than in `tools.test.ts` with the rest
+   * of the registry-wide conversion sweep.
+   *
+   * `newString` was declared `z.describe("…")` — zod's namespace call with no type, which is a
+   * description attached to nothing. Every test above still passed, because `execute` re-parses
+   * its own arguments against a schema written separately with `z.string()` in it, and the AI
+   * SDK's conversion to JSON Schema — the only thing that ever read the type — happens on a
+   * real vendor call. A production run hit it: the repair round died with `Undefined cannot be
+   * represented in JSON Schema` before emitting a single tool event.
+   */
+  test("newString is a string in the JSON Schema, not just a description", () => {
+    const json = z.toJSONSchema(makeEditFileTool(session()).inputSchema, {
+      io: "input",
+    }) as {
+      properties: Record<string, { type?: string; description?: string }>;
+      required: string[];
+    };
+    assert.equal(json.properties.newString?.type, "string");
+    assert.match(json.properties.newString?.description ?? "", /empty string/);
+    // A bare `z.describe()` also leaves the field out of `required`; catching that here means
+    // the assertion above failing is not the only thing standing between us and the same bug.
+    assert.ok(json.required.includes("newString"));
+  });
 });
 
 /**
