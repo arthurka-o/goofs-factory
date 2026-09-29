@@ -1001,6 +1001,16 @@ export interface ToolStepView {
 /** How a round terminated — drives the UI's badge colour and the pause action. */
 export type RoundTermination =
   | "answered"
+  /**
+   * This round produced problems and a later round fixed them.
+   *
+   * Its own case because it is the **normal** outcome of a repair loop, not an edge: almost
+   * every successful generation has one of these. Folding it into `answered` — which is what
+   * the first version of this union did — put "answered" on the one section that failed, with
+   * its problems listed directly underneath, and a streamer had no way to tell which rounds
+   * of their goof worked first time.
+   */
+  | "repaired"
   | "budget-exhausted"
   | "stuck"
   | "type-error"

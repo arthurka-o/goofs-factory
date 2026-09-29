@@ -1,6 +1,7 @@
 import type {
   GenerationPhase,
   GenerationTimelineView,
+  RoundView,
   Scenario,
   ScenarioProblem,
   ToolEventPayload,
@@ -175,6 +176,33 @@ export function inFlightRound(timeline: GenerationTimelineView): number | undefi
   if (!hasReachedBundle(timeline)) return undefined;
   if (timeline.activeRound <= timeline.rounds.length) return undefined;
   return timeline.activeRound;
+}
+
+/**
+ * How a round ended, from what the poll actually carries.
+ *
+ * **The wire shape is two facts, not six.** A round knows whether it had problems and
+ * whether anything came after it. Everything finer — type error versus compile error versus
+ * test failure — would have to be inferred from the problem strings, so the vocabulary stops
+ * at what can be known honestly.
+ *
+ * The case this exists for: a round with problems that a later round fixed is `repaired`, not
+ * `answered`. That is the **normal** outcome of a repair loop — nearly every successful
+ * generation has one — and the first version of this returned `answered` for it, which put
+ * the calmest word in the vocabulary on the one section with its problems listed underneath.
+ *
+ * `stuck` is only for the last round of a run that failed. A run still going is not stuck, it
+ * is in progress, and a spinner on a round that is actively being fixed is its own lie.
+ */
+export function roundTermination(input: {
+  problemCount: number;
+  isLast: boolean;
+  status: GenerationTimelineView["status"];
+}): RoundView["terminated"] {
+  if (input.problemCount === 0) return "answered";
+  if (input.status === "running") return "answered";
+  if (input.isLast && input.status === "failed") return "stuck";
+  return "repaired";
 }
 
 export function buildReviewView(input: {

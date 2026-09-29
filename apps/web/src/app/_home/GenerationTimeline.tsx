@@ -57,6 +57,9 @@ const TOOL_LABEL: Record<ToolStepView["kind"], string> = {
 
 const TERMINATION_LABEL: Record<RoundView["terminated"], string> = {
   answered: "answered",
+  // The most common badge there is, and it is not a good thing: this round failed and a
+  // later one fixed it. "Repaired" says so without implying the generation is broken.
+  repaired: "repaired",
   "budget-exhausted": "budget hit",
   stuck: "stuck on the same shape",
   "type-error": "type error",
@@ -66,6 +69,9 @@ const TERMINATION_LABEL: Record<RoundView["terminated"], string> = {
 
 const TERMINATION_TONE: Record<RoundView["terminated"], string> = {
   answered: "ok",
+  // Dimmer than `ok` and dimmer than `failed` — it happened, it was dealt with, and it is not
+  // where the run ended. `failed` belongs to the round that actually stopped the thing.
+  repaired: "repaired",
   "budget-exhausted": "paused",
   stuck: "paused",
   "type-error": "failed",
