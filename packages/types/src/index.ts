@@ -1033,9 +1033,15 @@ export interface RoundView {
 }
 
 /**
- * Pre-round phases of a generation, in order. Empty for revisions (no triage).
+ * Pre-round phases, in order. Empty for revisions (no triage).
  *
  * Each phase is rendered as a single line in the timeline, before the round rows start.
+ *
+ * **No `specifying` row, on purpose.** "Wrote the acceptance tests" was here and was an
+ * implementation fact wearing a progress row: the model writing the test file is how the
+ * platform checks itself, and a streamer has no action for it. It was also actively wrong on
+ * the review screen — that screen is shown *before* the tests exist, so a ✓ over a phase that
+ * had not run was a claim about work that had not happened.
  */
 export interface TimelinePreface {
   triage?: {
@@ -1046,11 +1052,6 @@ export interface TimelinePreface {
   drafting?: {
     /** How many sentences the draft produced. The streamer reviews them next. */
     scenarios: number;
-    durationMs: number;
-  };
-  specifying?: {
-    /** Test cases written before any round. */
-    cases: number;
     durationMs: number;
   };
 }

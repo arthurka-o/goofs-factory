@@ -370,8 +370,8 @@ describe("the preface building up", () => {
     const timeline = { ...base, activePhase: "triaging" as const };
 
     assert.deepEqual(
-      (["triaging", "drafting", "specifying"] as const).map((p) => prefaceState(p, timeline)),
-      ["active", "pending", "pending"]
+      (["triaging", "drafting"] as const).map((p) => prefaceState(p, timeline)),
+      ["active", "pending"]
     );
   });
 
@@ -383,10 +383,10 @@ describe("the preface building up", () => {
     };
 
     assert.deepEqual(
-      (["triaging", "drafting", "specifying"] as const).map((p) => prefaceState(p, timeline)),
+      (["triaging", "drafting"] as const).map((p) => prefaceState(p, timeline)),
       // The one that used to be wrong: a finished check that kept spinning because
       // `activePhase` had already moved past it.
-      ["done", "active", "pending"]
+      ["done", "active"]
     );
   });
 
@@ -397,13 +397,12 @@ describe("the preface building up", () => {
       preface: {
         triage: { verdict: "build" as const, durationMs: 1800 },
         drafting: { scenarios: 5, durationMs: 6400 },
-        specifying: { cases: 5, durationMs: 12340 },
       },
     };
 
     assert.deepEqual(
-      (["triaging", "drafting", "specifying"] as const).map((p) => prefaceState(p, timeline)),
-      ["done", "done", "done"]
+      (["triaging", "drafting"] as const).map((p) => prefaceState(p, timeline)),
+      ["done", "done"]
     );
   });
 
@@ -422,8 +421,8 @@ describe("the preface building up", () => {
     };
 
     assert.deepEqual(
-      (["triaging", "drafting", "specifying"] as const).map((p) => prefaceState(p, timeline)),
-      ["done", "done", "done"]
+      (["triaging", "drafting"] as const).map((p) => prefaceState(p, timeline)),
+      ["done", "done"]
     );
   });
 
@@ -431,15 +430,15 @@ describe("the preface building up", () => {
     const timeline: GenerationTimelineView = { ...base, status: "failed" };
 
     assert.deepEqual(
-      (["triaging", "drafting", "specifying"] as const).map((p) => prefaceState(p, timeline)),
-      ["done", "done", "done"]
+      (["triaging", "drafting"] as const).map((p) => prefaceState(p, timeline)),
+      ["done", "done"]
     );
   });
 
   test("the in-flight round waits for drafting, not for the run", () => {
     assert.equal(hasReachedBundle({ ...base, activePhase: "triaging" }), false);
     assert.equal(hasReachedBundle({ ...base, activePhase: "drafting" }), false);
-    assert.equal(hasReachedBundle({ ...base, activePhase: "specifying" }), false);
+    assert.equal(hasReachedBundle({ ...base, activePhase: "specifying" }), true, "the tests call is not a preface row but it is a bundle phase");
     assert.equal(hasReachedBundle({ ...base, activePhase: "writing" }), true);
     assert.equal(hasReachedBundle({ ...base, activePhase: "testing" }), true);
   });

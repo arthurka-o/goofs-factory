@@ -25,7 +25,6 @@ export const mockPausedTimeline: GenerationTimelineView = {
       durationMs: 1840,
     },
     drafting: { scenarios: 5, durationMs: 6420 },
-    specifying: { cases: 5, durationMs: 12340 },
   },
   rounds: [
     {
@@ -175,7 +174,6 @@ export const mockDoneTimeline: GenerationTimelineView = {
   preface: {
     triage: { verdict: "build", durationMs: 1610 },
     drafting: { scenarios: 4, durationMs: 5200 },
-    specifying: { cases: 3, durationMs: 9810 },
   },
   // Present on a finished run too: what this goof was approved to do, read-only, under the
   // rounds. It is the thing you want when you open an old run and cannot remember.
@@ -264,7 +262,7 @@ export const mockTriagingTimeline: GenerationTimelineView = {
 };
 
 /**
- * Drafting in progress: triage has landed, drafting is spinning, specifying is not started.
+ * Drafting in progress: triage has landed, drafting is spinning.
  */
 export const mockDraftingTimeline: GenerationTimelineView = {
   jobId: "75041e30-5a2c-45f9-a17a-b2ca99394dc0",
@@ -360,7 +358,6 @@ export const mockFailedTimeline: GenerationTimelineView = {  jobId: "c2b1a908-12
   preface: {
     triage: { verdict: "build", durationMs: 1480 },
     drafting: { scenarios: 6, durationMs: 7100 },
-    specifying: { cases: 6, durationMs: 11340 },
   },
   rounds: [
     {
