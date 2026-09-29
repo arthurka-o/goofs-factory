@@ -13,6 +13,7 @@ import {
 } from "@goofs/goof-sdk";
 import type { Scenario } from "@goofs/types";
 import {
+  buildEditRepairPrompt,
   buildGenerationPrompt,
   buildRepairPrompt,
   buildSystemPrompt,
@@ -21,7 +22,8 @@ import {
 } from "./prompt";
 import type { ValidationProblem } from "./validate";
 import { runAgent, type ToolCallRow, type ToolResultRow } from "./agent";
-import type { CodegenTool } from "./tools";
+import { makeEditFileTool, type CodegenTool } from "./tools";
+import { startEditSession } from "./replace";
 
 /**
  * One model call, in or out.
@@ -309,6 +311,14 @@ export interface RepairOptions extends GenerateOptions {
    * the no-worked-example repair prompt, which is what most callers want.
    */
   callShape?: Exclude<CallShape, "tests" | "reviseTests">;
+  /**
+   * The bundle the previous round produced, in full.
+   *
+   * Needed because an edit-based round returns the **working copy** rather than an answer:
+   * there is nowhere for the model to put the name and the summary, so they have to be carried
+   * forward from here. A repair round does not rename a goof.
+   */
+  previous?: GeneratedBundle;
 }
 
 /**
@@ -327,6 +337,27 @@ export async function repairBundle(options: RepairOptions): Promise<GeneratedBun
   });
 }
 
+/**
+ * The answer an edit-based repair round submits.
+ *
+ * **Just the caveats.** The files are the working copy — the round mutated them, and there is
+ * nothing to send back. Keeping the schema to one field is the mechanism that stops the
+ * round rewriting a file it was not asked about: there is no field to rewrite it *through*,
+ * the same argument the bundle schema makes about `logic.test.ts`.
+ *
+ * `name` and `summary` come from the previous round, carried on `options.previous`.
+ */
+const editAnswerSchema = z.object({
+  caveats: z
+    .array(z.string())
+    .describe(
+      "Anything the request asked for that this bundle still does not do. Carry forward any " +
+        "caveat from the previous round that is still true, and drop the ones you have now " +
+        "fixed. Empty if the request is fully met — a caveat you leave out here is a claim " +
+        "that nothing is missing."
+    ),
+});
+
 async function repairBundleOnce(
   options: RepairOptions,
   correction: string
@@ -336,6 +367,59 @@ async function repairBundleOnce(
     options.platforms,
     options.callShape ?? "bundle"
   );
+  // v2 takes the agent loop when `tools` is non-empty; otherwise the v1 one-shot path.
+  const useV2 = (options.tools?.length ?? 0) > 0;
+
+  // -------------------------------------------------------------------------------------
+  // The v2 repair shape. The round **edits a working copy** rather than answering with the
+  // whole bundle again, which is the v1 habit wearing an agent loop.
+  //
+  // Two measured things motivate it, and they point the same way:
+  //
+  // - **Latency.** In a 73.7s generation, two thirds of the wall clock was `submit_answer` —
+  //   the model emitting every file as tool-call arguments, at roughly 100-300 output tokens
+  //   per second. A repair that emits one changed region instead of five whole files is the
+  //   single largest lever on how long a streamer waits.
+  // - **Safety.** A round that re-emits every file can rewrite one it was not asked to touch.
+  //   That is not hypothetical: a round fixing a persistence problem in `logic.ts` also
+  //   rewrote `view.tsx`, and the animation bug it introduced is why the picture was invisible
+  //   for four of its five seconds. A working copy has no path from one file to another.
+  //
+  // `editFile` is on by default under v2 because the alternative — `GOOF_AGENT_LOOP=on` with
+  // the old rewrite prompt — has never produced a better round, and the measurable cost of
+  // the change is the thing worth testing. The v1 one-shot path below is untouched and still
+  // reachable with no tools at all.
+  // -------------------------------------------------------------------------------------
+  if (useV2) {
+    const session = startEditSession(options.files);
+    const result = await runAgent({
+      provider: options.provider,
+      system,
+      prompt: buildEditRepairPrompt(
+        options.description,
+        options.files,
+        options.problems,
+        options.scenarios,
+        options.tests
+      ),
+      schema: editAnswerSchema,
+      // Generous, because the answer is one field and the ceiling is here to catch a runaway
+      // thinking trace rather than to bound a bundle — which is what the v1 number bounds.
+      maxOutputTokens: MAX_BUNDLE_OUTPUT_TOKENS,
+      reasoning: options.reasoning ?? BUNDLE_REASONING,
+      tools: [...(options.tools ?? []), makeEditFileTool(session)],
+      ...(options.onToolEvent === undefined ? {} : { onToolEvent: options.onToolEvent }),
+    });
+
+    return {
+      name: options.previous?.name ?? "Untitled goof",
+      summary: options.previous?.summary ?? "",
+      files: { ...session.files, ...(options.tests ? { [BUNDLE_TEST]: options.tests } : {}) },
+      caveats: normalizeCaveats(result.object.caveats),
+      usage: result.usage,
+    };
+  }
+
   const prompt =
     buildRepairPrompt(
       options.description,
@@ -344,27 +428,14 @@ async function repairBundleOnce(
       options.scenarios,
       options.tests
     ) + correction;
-  // v2 takes the agent loop when `tools` is non-empty; otherwise the v1 one-shot path.
-  const useV2 = (options.tools?.length ?? 0) > 0;
 
-  const result = useV2
-    ? await runAgent({
-        provider: options.provider,
-        system,
-        prompt,
-        schema: bundleSchema,
-        maxOutputTokens: MAX_BUNDLE_OUTPUT_TOKENS,
-        reasoning: options.reasoning ?? BUNDLE_REASONING,
-        tools: options.tools ?? [],
-        ...(options.onToolEvent === undefined ? {} : { onToolEvent: options.onToolEvent }),
-      })
-    : await options.provider.generateObject({
-        system,
-        prompt,
-        schema: bundleSchema,
-        maxOutputTokens: MAX_BUNDLE_OUTPUT_TOKENS,
-        reasoning: options.reasoning ?? BUNDLE_REASONING,
-      });
+  const result = await options.provider.generateObject({
+    system,
+    prompt,
+    schema: bundleSchema,
+    maxOutputTokens: MAX_BUNDLE_OUTPUT_TOKENS,
+    reasoning: options.reasoning ?? BUNDLE_REASONING,
+  });
 
   return {
     name: result.object.name,
