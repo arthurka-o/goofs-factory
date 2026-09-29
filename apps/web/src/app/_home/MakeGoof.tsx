@@ -401,10 +401,18 @@ function useTimelineView(
     description: job.description,
     status: job.status,
     preface,
-    // What makes the log build up one row at a time. The `preface` object only holds phases
-    // that finished, so without this the streamer watches a blank log and then three rows
-    // arrive together.
+    // What makes the log build up one row at a time, and what keeps the round in flight
+    // visible. The `preface` object only holds phases that finished, so without `activePhase`
+    // the streamer watches a blank log and then three rows arrive together. And without
+    // `activeRound` the run has no representation at all between one round ending and the next
+    // beginning — which is a dead gap, not a quiet one.
     ...(job.phase === undefined ? {} : { activePhase: job.phase }),
+    ...(job.phase === undefined || job.status !== "running"
+      ? {}
+      : {
+          activeRound: job.round,
+          activeSteps: buildSteps(toolEvents, job.round),
+        }),
     rounds,
     totalDurationMs: isRunning && job.startedAt > 0 ? Date.now() - job.startedAt : 0,
     totalInputTokens: totalInput,

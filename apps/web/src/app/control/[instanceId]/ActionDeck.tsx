@@ -99,6 +99,7 @@ export function ActionDeck({
   onDispatch,
   onUpload,
   audioAssets = [],
+  imageAssets = [],
 }: {
   controls: ControlDescriptor[];
   values: Record<string, ControlValue>;
@@ -107,6 +108,8 @@ export function ActionDeck({
   onUpload: (file: File) => Promise<string | null>;
   /** The streamer's audio library, for the picker on an `audio` control. */
   audioAssets?: StoredAsset[];
+  /** Their image library, for the picker on an `image` control. Same endpoint, other kind. */
+  imageAssets?: StoredAsset[];
 }) {
   if (controls.length === 0) {
     return (
@@ -131,6 +134,7 @@ export function ActionDeck({
             onDispatch={onDispatch}
             onUpload={onUpload}
             audioAssets={audioAssets}
+            imageAssets={imageAssets}
           />
         </div>
       ))}
@@ -147,6 +151,7 @@ function Block({
   onDispatch,
   onUpload,
   audioAssets,
+  imageAssets,
 }: {
   controls: ControlDescriptor[];
   hotkeys: Map<string, number>;
@@ -155,6 +160,7 @@ function Block({
   onDispatch: (controlId: string, value: ControlValue) => void;
   onUpload: (file: File) => Promise<string | null>;
   audioAssets: StoredAsset[];
+  imageAssets: StoredAsset[];
 }) {
   const actions = controls.filter(isAction);
   const boards = controls.filter((c) => c.kind === "grid");
@@ -174,6 +180,7 @@ function Block({
               onDispatch={onDispatch}
               onUpload={onUpload}
               audioAssets={audioAssets}
+              imageAssets={imageAssets}
             />
           ))}
         </G>
@@ -210,6 +217,7 @@ function ActionTile({
   onDispatch,
   onUpload,
   audioAssets,
+  imageAssets,
 }: {
   control: ControlDescriptor;
   hotkey: number;
@@ -218,6 +226,7 @@ function ActionTile({
   onDispatch: (controlId: string, value: ControlValue) => void;
   onUpload: (file: File) => Promise<string | null>;
   audioAssets: StoredAsset[];
+  imageAssets: StoredAsset[];
 }) {
   if (control.kind === "audio") {
     return (
@@ -234,25 +243,15 @@ function ActionTile({
   }
 
   if (control.kind === "image") {
-    const has = typeof value === "string" && value !== "";
     return (
-      // No key badge: image controls keep their slot in the numbering but are skipped by the
-      // hotkey handler, so showing one would promise a keystroke that does nothing.
-      <label className={disabled ? "tile tile-file tile-off" : "tile tile-file"}>
-        <span className="tile-label">{control.label}</span>
-        <span className="tile-sub">{has ? "Replace image" : "Upload image"}</span>
-        <input
-          type="file"
-          accept="image/*"
-          disabled={disabled}
-          onChange={async (e) => {
-            const file = e.target.files?.[0];
-            if (!file) return;
-            const url = await onUpload(file);
-            if (url) onDispatch(control.id, url);
-          }}
-        />
-      </label>
+      <ImageTile
+        control={control}
+        value={typeof value === "string" ? value : ""}
+        disabled={disabled}
+        assets={imageAssets}
+        onDispatch={onDispatch}
+        onUpload={onUpload}
+      />
     );
   }
 
@@ -335,6 +334,95 @@ function AudioTile({
           <input
             type="file"
             accept="audio/*"
+            disabled={disabled || busy}
+            onChange={async (e) => {
+              const file = e.target.files?.[0];
+              if (!file) return;
+              setBusy(true);
+              try {
+                const url = await onUpload(file);
+                if (url) onDispatch(control.id, url);
+              } finally {
+                setBusy(false);
+                e.target.value = "";
+              }
+            }}
+          />
+        </label>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * An image slot: a heading, a preview of what is assigned, and the same picker an audio pad
+ * has.
+ *
+ * **No fire button, unlike the audio pad.** An `image` control is a slot the streamer fills,
+ * not something they trigger — the goof decides when to show it, and pressing the control
+ * only changes which picture is in the slot. Giving it a big clicky face would promise an
+ * action that is not one.
+ *
+ * The preview is the reason this is worth more than a file input. A slot that says "Replace
+ * image" tells the streamer nothing about what is currently in it, and on a panel with two
+ * image slots the only way to tell them apart is to open both dropdowns.
+ */
+function ImageTile({
+  control,
+  value,
+  disabled,
+  assets,
+  onDispatch,
+  onUpload,
+}: {
+  control: ControlDescriptor;
+  value: string;
+  disabled: boolean;
+  assets: StoredAsset[];
+  onDispatch: (controlId: string, value: ControlValue) => void;
+  onUpload: (file: File) => Promise<string | null>;
+}) {
+  const [busy, setBusy] = useState(false);
+  const assigned = value !== "";
+  // Only preview a URL the library still knows about. A persisted value pointing at a deleted
+  // asset would otherwise render as a broken image the streamer cannot clear from the panel.
+  const known = assets.find((a) => a.url === value);
+
+  return (
+    <div className={disabled ? "tile tile-image tile-off" : "tile tile-image"}>
+      <div className="tile-image-head">
+        <span className="tile-label">{control.label}</span>
+        {assigned ? (
+          known ? (
+            <img className="tile-image-preview" src={value} alt="" />
+          ) : (
+            <span className="tile-sub">Assigned, but not in your library</span>
+          )
+        ) : (
+          <span className="tile-sub">No picture yet</span>
+        )}
+      </div>
+
+      <div className="tile-image-pick">
+        <select
+          value={known ? value : ""}
+          disabled={disabled || busy}
+          onChange={(e) => {
+            if (e.target.value) onDispatch(control.id, e.target.value);
+          }}
+        >
+          <option value="">{assets.length ? "Choose a picture…" : "No pictures uploaded"}</option>
+          {assets.map((asset) => (
+            <option key={asset.id} value={asset.url}>
+              {asset.name}
+            </option>
+          ))}
+        </select>
+        <label className="tile-image-upload">
+          {busy ? "Uploading…" : "Upload"}
+          <input
+            type="file"
+            accept="image/*"
             disabled={disabled || busy}
             onChange={async (e) => {
               const file = e.target.files?.[0];
