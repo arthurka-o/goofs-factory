@@ -210,6 +210,32 @@ that before a request leaves the process. Two runs failed with zero tool events 
 tool's schema rather than only calling it, because `execute` re-parses against a
 separately-written schema and a test that calls a tool never reads the declared one.
 
+**A revision's first round was the last v1-shaped round, and is this shape too** (2026-09-29).
+`reviseBundle` ran through `runAgent` — it could `lookup` — but answered with `bundleSchema`,
+re-emitting five whole files, under a closing instruction that said *"Answer with the complete
+bundle again — every file, including the ones you did not touch."* That is the highest-risk
+round in the product: a streamer watching their own overlay while it happens.
+`buildEditRevisePrompt` is the same content with a working copy, `edit_file`, and a `{caveats}`
+answer; the name and summary move from the answer to the input, which is no loss since
+`storeGoofVersion` already took the name off the definition row. Measured: a revise round went
+from 36 tool calls and no answer (586k in / 54.6k out) to **5 tool calls and a clean
+`{caveats: []}`** (123k in / 1.7k out), fixing a real behaviour defect in `logic.ts` alone.
+
+Three things the edit shape needed and did not have, all from that run:
+
+- **`edit_file` returns the file** when a change touched 8+ lines. Its result used to be one
+  line, and no tool reads a working copy — so a long round edited text that was up to three
+  edits stale, twice sending an `oldString` equal to its `newString` and once breaking the
+  parse. It held the file the whole time.
+- **The stale-text error is told apart from a no-op.** "oldString and newString are identical"
+  has two causes: the model thought of a no-op, or it already made that edit and its copy is
+  stale. The message now checks whether the text is in the file *now*.
+- **Edit-shaped rounds get their own output ceiling** (`MAX_EDIT_OUTPUT_TOKENS`, 12k). The
+  ceiling is per *call*, and a v2 call is the whole agent loop — thinking and every `edit_file`
+  argument share it. Sized to a bundle the round never sends, it is a licence to think for 32k
+  tokens: every failing round landed on exactly 32,000 output tokens, at 1.9 chars/token, i.e.
+  prose rather than code, cut off mid-thought before a single tool call.
+
 ## The answer
 
 `bundleSchema` in `generate.ts`: `name`, `summary`, and one required flat string per file

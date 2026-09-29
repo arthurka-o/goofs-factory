@@ -7,10 +7,19 @@ Last verified: 2026-09-29 on `feature/v2-agent-loop` (master does not have the a
 
 ## Gate
 
-`pnpm typecheck` — 13 tasks, clean. `pnpm test` — **511 passing, 0 failing** (codegen 191,
+`pnpm typecheck` — 13 tasks, clean. `pnpm test` — **529 passing, 0 failing** (codegen 209,
 runtime 135, web 80, platform-primitives 60, llm 22, tts 19, twitch 4). `pnpm test:browser` — 5 passing,
 separate because it needs Playwright's Chromium on the machine, which `pnpm test`'s "runs on a
 fresh checkout" promise cannot cover.
+
+**Both are capped, and the cap is the point.** `node --test` defaults to one process per test
+file across every core — `@goofs/runtime`'s 33 files took 15 of 16 cores and Arthur's stream
+audio glitched (measured 2026-09-29). Every package's `test` script now carries
+`--test-concurrency=2`, and `turbo run test` / `typecheck` carry `--concurrency=2`, which puts
+the full suite at roughly +3 load instead of +13 for 2.3× the wall clock. A higher number
+still wins if passed per-invocation. This bounds the peak; it is **not** a safety guarantee,
+because the box is also under memory pressure (`memory/benchmarks-on-arthurs-pc.md`) and audio
+breaks on that before video visibly stutters.
 
 Re-measure with `--force` rather than trusting a cached Turbo run, and rather than trusting this
 line. Until recently `--force` was the *only* way to measure: `goofs/` was not a dependency of
@@ -666,6 +675,43 @@ reading the diff all pass it** — the tests assert `imageUrl: null`, which is t
 works, and a rendered transition is not a state value. Same shape as the 2026-09-28
 racing-animation bug, on the same description. This is the case for the verification step.
 
+## Step 13, measured — 2026-09-29
+
+The revision path was the last v1-shaped round in the pipeline, and the goof above was the
+test case. Feedback written the way a streamer writes it — what they see and what they want,
+no diagnosis: *"when the picture goes away it should fade out over about a second instead of
+just blinking out instantly."* Two of the real bugs were in the bundle and the model found
+both from that sentence.
+
+**It converged in one round, 66.8s, 61,015 in / 1,930 out**, and the fix landed in `logic.ts`
+alone — `view.tsx`, `state.ts`, `controls.ts` and `capabilities.ts` came back byte-for-byte
+identical. It solved the unmount problem without touching the view: keep `imageUrl` set through
+the fade and put the clear on a 1s timer, which makes `view.tsx`'s existing `motion("exit")`
+branch reachable for the first time. Promoted to the instance and driven from outside, because
+"valid" is what the broken version also reported:
+
+```
+0.0s – 4.7s   imageUrl: /api/assets/picture.png   fading: false
+5.0s – 5.8s   imageUrl: /api/assets/picture.png   fading: true     ← up while it dims
+6.1s          imageUrl: null                      fading: false
+```
+
+**Four defects stood between the v1-shaped round and that result**, and the last one was not
+where I looked first:
+
+| | |
+|---|---|
+| revise round, tool calls | 36 and **no answer** → **5**, answered at t=13s |
+| revise round, cost | 586k in / 54.6k out → **123k in / 1.7k out** |
+| `edit_file` result | one line, and no tool reads a working copy — so a long round edited text that was up to three edits stale. Now returns the file when a change touched 8+ lines |
+| stale-text error | "No change to apply, do not call this tool" was the wrong diagnosis; the model had usually already made the edit. It now checks whether the text is in the file *now* |
+| retry correction | the **v1** text on both shapes — "reply with the JSON object this schema describes, keep every file compact" — which an edit-shaped round cannot follow. `answerAgainFor(editShaped)` in `retry.ts` |
+| **output ceiling** | the real one. Every failing round landed on *exactly* 32,000 output tokens (64,000 retried), at 1.9 chars/token — prose, not code. The ceiling is per call and a v2 call is the whole agent loop, so thinking and every `edit_file` argument share it. Edit rounds get `MAX_EDIT_OUTPUT_TOKENS` (12k) |
+
+**Still unproven, and it is the same gap as the paragraph above it:** the tests now assert the
+fade's *state machine* and the live measurement agrees, but whether the pixels dim is a
+rendered transition. The timing is proven; the dimming is not.
+
 
 ## What a generation leaves behind
 
@@ -1010,6 +1056,20 @@ Still open, unchanged: `docker compose build` has never run. The Twitch write pa
   ordinary. On success `storeGoofVersion` writes **version N+1 into the same definition** —
   `generation_runs.basis` and `goof_definition_versions.parentVersion` record the lineage — and
   a cheap `writeChangelog` call fills `goof_definition_versions.changelog` in stream terms.
+- **Why the tests are rewritten here and frozen everywhere else.** The invariant is not that
+  the file never changes — it is that **the round which has to satisfy a test cannot write
+  it.** Three mechanisms hold that inside a round: the answer schema has no field for a test
+  file, `edit_file`'s `file` enum does not contain `logic.test.ts`, and the pipeline writes the
+  fixed file back over the working copy afterwards. A revision is the one case where the
+  criteria genuinely move — the streamer's new sentence is a promise, and a promise with no
+  case behind it is unchecked — so `reviseTests` rewrites the file in a **separate call that
+  runs before the round**, and the round still cannot touch it. Measured 2026-09-29: five
+  cases kept, one added, none removed.
+- **Round one is edit-shaped** (2026-09-29). It used to answer with `bundleSchema` — all five
+  files, re-emitted — while `buildRevisePrompt` closed with the instruction `1c10eb4` was
+  written to remove: *"Answer with the complete bundle again — every file, including the ones
+  you did not touch."* That was the highest-risk round in the product and the last one still
+  on the v1 habit. See "Step 13, measured" below.
 - **The instance is not repinned.** The job ends with `definitionId` + `revisedVersion`, and a
   **Versions & changes** panel on the control panel lets the streamer read the changelog, then
   "Switch to this" (promote) or switch back (rollback). `GoofManager.repin` rebuilds the
@@ -1043,10 +1103,8 @@ Still open, unchanged: `docker compose build` has never run. The Twitch write pa
   each card, and where future manage-not-operate actions go. Not in the everyday Start / Open
   / Copy row.
 
-**Not done:** one real-vendor run is in `measurements/2026-09-18-minimax-vendor/`; feedback
-is appended verbatim rather than drafted into a scenario (a review screen for the amended
-set is the refinement); a revision that conflicts with an approved sentence escalates through
-the ordinary non-convergence path but has not been seen; a second run hit `reviseTests`'s
-16k output cap and failed before any bundle round was attempted, so model-budget
-non-determinism on the tests call is an open risk. `test:browser` still passes 3/3 —
+**Not done:** feedback is appended verbatim rather than drafted into a scenario (a review
+screen for the amended set is the refinement); a revision that conflicts with an approved
+sentence escalates through the ordinary non-convergence path but has not been seen.
+`test:browser` still passes 3/3 —
 `repin` reuses the existing `lifecycle` event.
