@@ -201,16 +201,83 @@ describe("edit_file", () => {
     assert.ok(seed["logic.ts"].includes("FLASH_MS"));
   });
 
+  test("a big edit hands the whole file back, so the model can keep editing it", async () => {
+    // The failure this fixes, from a real failed revision (2026-09-29): a round made 24 edits
+    // and, unable to re-read the file it was editing, spent its budget editing from text that
+    // was up to three edits stale. The tool held the file the whole time.
+    const s = session();
+    const tool = makeEditFileTool(s);
+    const out = await call(tool, {
+      file: "logic.ts",
+      oldString: "  const clearPending = () => {",
+      newString: [
+        "  // A rewritten show handler with a longer body than the one it replaces, so this is a",
+        "  // large edit rather than a one-liner:",
+        "  const clearPending = () => {",
+        "    // nothing to clear is a normal state, not an error",
+        "    if (pending === null) return;",
+        "    clearTimeout(pending);",
+        "    pending = null;",
+        "    // the view reads this, so it is published rather than derived",
+        "    void pending;",
+        "  };",
+      ].join("\n"),
+    });
+    assert.match(out, /Edited logic\.ts/);
+    // The file comes back verbatim, which is the point: the next `oldString` can be copied
+    // from this rather than from memory.
+    assert.ok(s.files["logic.ts"].includes("the view reads this"), "the working copy changed");
+    assert.ok(
+      out.includes(s.files["logic.ts"]),
+      "the result must contain the current text of the file, not just a summary of the change"
+    );
+  });
+
+  test("a small edit does not echo the file back — the model already has it", async () => {
+    // The other half of the same decision: `edit_file` exists to stop a round emitting whole
+    // files, and echoing one on every keystroke-sized change would spend the saving back.
+    const s = session();
+    const tool = makeEditFileTool(s);
+    const out = await call(tool, {
+      file: "logic.ts",
+      oldString: "}, FLASH_MS);",
+      newString: "}, 5_000);",
+    });
+    assert.doesNotMatch(out, /export default function start/);
+    assert.match(out, /Still parses/);
+  });
+
+  test("an identical old and new says whether the text is in the file, not just 'no change'", async () => {
+    // The mistake this fixes is not a no-op, it is a stale copy of the file. A model that has
+    // already made the edit sends strings that match each other but not the file, and telling
+    // it "do not call this tool" sends it back to a file it cannot read.
+    const s = session();
+    const tool = makeEditFileTool(s);
+    await call(tool, { file: "logic.ts", oldString: "FLASH_MS", newString: "5_000" });
+    await assert.rejects(
+      call(tool, { file: "logic.ts", oldString: "FLASH_MS", newString: "FLASH_MS" }),
+      /not\*\* in the file|is an edit you already made/
+    );
+  });
+
+  test("a genuine no-op still says do not call this tool", async () => {
+    // The other half again — the two failures need different remedies, and the message is the
+    // only thing the model has to go on.
+    const s = session();
+    const tool = makeEditFileTool(s);
+    await assert.rejects(
+      call(tool, { file: "logic.ts", oldString: "FLASH_MS", newString: "FLASH_MS" }),
+      /do not call this tool at all/
+    );
+  });
+
   /**
-   * The one field that shipped wrong, pinned here rather than in `tools.test.ts` with the rest
-   * of the registry-wide conversion sweep.
+   * `newString` is a string in the JSON Schema, not just a description.
    *
-   * `newString` was declared `z.describe("…")` — zod's namespace call with no type, which is a
-   * description attached to nothing. Every test above still passed, because `execute` re-parses
-   * its own arguments against a schema written separately with `z.string()` in it, and the AI
-   * SDK's conversion to JSON Schema — the only thing that ever read the type — happens on a
-   * real vendor call. A production run hit it: the repair round died with `Undefined cannot be
-   * represented in JSON Schema` before emitting a single tool event.
+   * The field shipped as `z.describe("…")` — zod's namespace call with no type — and the AI
+   * SDK's conversion threw before a request left the process, so no v2 repair round had ever
+   * reached a vendor. 189 tests missed it because `execute` re-parses against a separately
+   * written schema; this reads the *declared* one.
    */
   test("newString is a string in the JSON Schema, not just a description", () => {
     const json = z.toJSONSchema(makeEditFileTool(session()).inputSchema, {
@@ -221,8 +288,6 @@ describe("edit_file", () => {
     };
     assert.equal(json.properties.newString?.type, "string");
     assert.match(json.properties.newString?.description ?? "", /empty string/);
-    // A bare `z.describe()` also leaves the field out of `required`; catching that here means
-    // the assertion above failing is not the only thing standing between us and the same bug.
     assert.ok(json.required.includes("newString"));
   });
 });

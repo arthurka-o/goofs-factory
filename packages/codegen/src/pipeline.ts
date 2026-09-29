@@ -334,6 +334,13 @@ export interface RevisePipelineOptions {
   currentFiles: GoofBundleFiles;
   /** The running version's `logic.test.ts`. Defaults to `currentFiles[logic.test.ts]`. */
   currentTests?: string;
+  /**
+   * The running version's name, carried to an edit-shaped round — which cannot answer a name,
+   * because the answer schema has one field and it is not that. See `ReviseOptions.name`.
+   */
+  name?: string;
+  /** The running version's summary, for the same reason. */
+  summary?: string;
   reasoning?: ReasoningEffort;
   testsReasoning?: ReasoningEffort;
   maxAttempts?: number;
@@ -391,6 +398,8 @@ export async function reviseGoof(options: RevisePipelineOptions): Promise<Genera
             scenarios: options.scenarios,
             files: options.currentFiles,
             tests: tests.tests,
+            ...(options.name === undefined ? {} : { name: options.name }),
+            ...(options.summary === undefined ? {} : { summary: options.summary }),
             ...(options.reasoning === undefined ? {} : { reasoning: options.reasoning }),
             onRetry,
             ...(options.tools === undefined ? {} : { tools: options.tools }),

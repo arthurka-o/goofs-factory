@@ -731,6 +731,72 @@ export function buildRevisePrompt(
 }
 
 /**
+ * The user turn for **step 13** — the first round of a revision, in its **v2 shape**.
+ *
+ * Same content as {@link buildRevisePrompt} — the same feedback, the same scenario diff, the
+ * same running bundle, the same fixed tests — with the round's *interior* changed. The model
+ * edits a working copy with `edit_file` and answers `{caveats}`; it does not re-emit five
+ * files.
+ *
+ * **Why a revision needed this as much as a repair did, and more.** The closing line of
+ * `buildRevisePrompt` read *"Answer with the complete bundle again — every file, including the
+ * ones you did not touch."* That is the instruction STATUS.md names as the cause of the
+ * 2026-09-28 racing-animation bug, and it was still sitting on the step-13 prompt: a
+ * revision is the one call a streamer watches happen, against an overlay and a control panel
+ * they are looking at *right then*, and the prompt told the model to rewrite the whole thing.
+ * Rounds 2+ of a revision have been `edit_file`-shaped since `1c10eb4`; round 1 — the one
+ * that carries the streamer's actual request — was not.
+ *
+ * The three differences from the v1 shape, each doing work:
+ *
+ * 1. **The answer instruction is at the top**, before the detail. A revision's user turn is
+ *    the widest one there is: the whole running bundle plus the diff plus the tests.
+ * 2. **It says the files are already there.** The harness holds a working copy seeded from
+ *    the running version; a model told to "submit the complete bundle" against a bundle it
+ *    has not been given will ask for it.
+ * 3. **The closing instruction is a reversal.** Not "leave everything else alone" as a *hope*
+ *    attached to an instruction to rewrite everything — a working copy has no path from one
+ *    file to another.
+ */
+export function buildEditRevisePrompt(
+  description: string,
+  feedback: string,
+  previousScenarios: Scenario[],
+  amendedScenarios: Scenario[],
+  files: GoofBundleFiles,
+  tests = ""
+): string {
+  const sections = [
+    `This goof is already running on a stream. The streamer wants one change.\n\n` +
+      `It was originally described as:\n\n"${description.trim()}"`,
+    `The change they asked for, in their words:\n\n"${feedback.trim()}"`,
+    "**The files are already here, and they are right except for what the request is about.**" +
+      " Change them with `edit_file` — one call per change, giving the exact text as it is" +
+      " now — and when you are done call `submit_answer` with the `caveats` field and nothing" +
+      " else. The files you leave behind *are* the answer; there is nowhere to send them.",
+    "**Change only what the request needs.** A layout, a wording, a colour or a control the" +
+      " change did not ask about must come out of this round byte-for-byte identical. You are" +
+      " not rebuilding the goof, you are changing one thing about the one they are watching.",
+    // The reason is different from a repair's even though the rule is the same: on a
+    // revision the tests were *just rewritten* by `reviseTests`, which is the whole point of
+    // step 13. The round still may not touch them — a different call owns that file, and a
+    // round that edits the assertions it is being held to is grading its own work.
+    "`logic.test.ts` is not editable and cannot be made so. The acceptance tests for this" +
+      " change were just rewritten by their own call, and a test is not fixed by rewriting" +
+      " it — change the code the change is about.",
+    renderScenarioDiff(previousScenarios, amendedScenarios),
+    renderOutwardRule(amendedScenarios),
+  ];
+  if (tests.trim().length > 0) sections.push(renderFixedTests(tests));
+  sections.push(
+    `## The bundle as it runs now\n\n${renderBundle(withoutTests(files))}`,
+    "Change only what the request needs, in the file or files it is about, and nothing else." +
+      " One `edit_file` call per change. Then `submit_answer`."
+  );
+  return sections.join("\n\n");
+}
+
+/**
  * The user turn for the tests call of a **revision**.
  *
  * The acceptance criteria genuinely change here — that is the whole point of the feedback — so
