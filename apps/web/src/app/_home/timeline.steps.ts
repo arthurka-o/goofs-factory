@@ -1,4 +1,11 @@
-import type { ToolEventPayload, ToolEventView, ToolStepView } from "@goofs/types";
+import type {
+  GenerationTimelineView,
+  Scenario,
+  ScenarioProblem,
+  ToolEventPayload,
+  ToolEventView,
+  ToolStepView,
+} from "@goofs/types";
 
 /**
  * Turns the generation log's tool rows into the steps the timeline renders.
@@ -7,6 +14,49 @@ import type { ToolEventPayload, ToolEventView, ToolStepView } from "@goofs/types
  * kind of logic that reads as obvious and is not, and "obvious" is exactly what stops anyone
  * writing the cases that pin it down.
  */
+
+/**
+ * The view for the review step — the streamer reading drafted sentences before anything is
+ * built.
+ *
+ * Separate from {@link useTimelineView}'s job-shaped projection because this one has no job
+ * behind it in the rework case: a failed run re-enters here carrying only the sentences that
+ * failed, with no rounds and no tool rows to show. Same surface either way, which is the point
+ * — the streamer does not get a different screen because the sentences came back marked
+ * rather than fresh.
+ *
+ * `edited` starts false on every row on purpose. It is what scopes the second triage pass: a
+ * sentence nobody changed came from a description that already passed the gate, and re-checking
+ * it costs a call and can only produce the same answer.
+ */
+export function buildReviewView(input: {
+  jobId: string;
+  description: string;
+  scenarios: Scenario[];
+  problems: ScenarioProblem[];
+  /** Real token counts when known; the header shows a duration next to them. */
+  totalDurationMs?: number;
+  totalInputTokens?: number;
+  totalOutputTokens?: number;
+}): GenerationTimelineView {
+  return {
+    jobId: input.jobId,
+    description: input.description,
+    status: "scenarios",
+    preface: {
+      triage: { verdict: "build", durationMs: 0 },
+      drafting: { scenarios: input.scenarios.length, durationMs: 0 },
+    },
+    rounds: [],
+    draft: {
+      rows: input.scenarios.map((scenario) => ({ ...scenario, edited: false })),
+      problems: input.problems,
+    },
+    totalDurationMs: input.totalDurationMs ?? 0,
+    totalInputTokens: input.totalInputTokens ?? 0,
+    totalOutputTokens: input.totalOutputTokens ?? 0,
+  };
+}
 
 /**
  * Pairs the log's call/result rows into one step per tool invocation, for one round.

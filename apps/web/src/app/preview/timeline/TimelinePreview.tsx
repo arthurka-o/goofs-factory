@@ -20,6 +20,9 @@ export function TimelinePreview({ timeline }: { timeline: GenerationTimelineView
       onEdit={() => {
         /* mock — no real action. */
       }}
+      onApproveScenarios={() => {
+        /* mock — no real action. */
+      }}
     />
   );
 }

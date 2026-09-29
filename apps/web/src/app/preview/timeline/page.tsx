@@ -1,4 +1,9 @@
-import { mockPausedTimeline, mockDoneTimeline, mockFailedTimeline } from "@/app/_home/timeline.fixtures";
+import {
+  mockPausedTimeline,
+  mockDoneTimeline,
+  mockFailedTimeline,
+  mockScenariosTimeline,
+} from "@/app/_home/timeline.fixtures";
 import { TimelinePreview } from "./TimelinePreview";
 
 /**
@@ -15,13 +20,24 @@ export default function TimelinePreviewPage() {
       <header className="preview-head">
         <h1>Generation timeline — preview</h1>
         <p>
-          Three states of the v2 model-activity panel, on mock data. The same component
-          renders the live view while a job runs (<code>/?s=make</code>) and the read-only
-          history (<code>/?s=history</code>).
+          Four states of the v2 model-activity panel, on mock data. The same component
+          renders the review step, the live view while a job runs (<code>/?s=make</code>) and
+          the read-only history (<code>/?s=history</code>).
         </p>
       </header>
 
       <div className="preview-grid">
+        <section>
+          <h2>Review — what it would do</h2>
+          <p className="muted">
+            The step between drafting and building. Five sentences from a two-sentence ask,
+            with one parked by triage, one that acts outward, one already rewritten. Click a
+            sentence to change it. This is the step the old{" "}
+            <code>ScenarioReview</code> card did, inside the timeline instead of replacing it.
+          </p>
+          <TimelinePreview timeline={mockScenariosTimeline} />
+        </section>
+
         <section>
           <h2>Paused — fullscreen image on trigger</h2>
           <p className="muted">
