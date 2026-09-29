@@ -155,10 +155,37 @@ export function makeEditFileTool(session: EditSession): CodegenTool {
         problems.length > 0
           ? `The file no longer parses — undo or fix this before doing anything else:\n${problems.join("\n")}`
           : `Still parses.`,
-      ].join("\n");
+        /**
+         * The file back, when the change was big enough that the model's copy of it is no
+         * longer worth trusting.
+         *
+         * This is not a nicety. Measured on a failed revision (2026-09-29), a revise round
+         * made 24 edits across 12 steps, asked to re-read the file it was editing
+         * (`lookup("logic.ts")`, which does not exist and is refused), then spent the rest of
+         * its budget editing from text that was one to three edits stale: two calls whose
+         * `oldString` was identical to their `newString` and one that broke the parse. It
+         * had the file — the tool holds it — and no way to ask for it.
+         *
+         * Only on a rewrite, because a one-line edit does not invalidate anything: the model
+         * still has the surrounding text, and a 200-line body in a tool result on every
+         * keystroke-sized change is the cost the whole edit shape exists to avoid.
+         */
+        changed >= ECHO_FILE_ABOVE_LINES ? `\n\n${after}` : "",
+      ]
+        .filter((line) => line !== "")
+        .join("\n");
     },
   };
 }
+
+/**
+ * How many changed lines make `edit_file` hand the whole file back.
+ *
+ * Roughly a quarter of a bundle file. Above it the model's context has drifted far enough that
+ * the next `oldString` is a guess, and a guess costs a step; below it the file is in the
+ * conversation and the echo is pure cost.
+ */
+const ECHO_FILE_ABOVE_LINES = 8;
 
 /**
  * How much the edit moved, in lines.

@@ -82,10 +82,7 @@ export function replaceInFile(
   options: ReplaceOptions = {}
 ): string {
   if (oldString === newString) {
-    throw new EditError(
-      "No change to apply: oldString and newString are identical. To keep the text as it is, " +
-        "do not call this tool at all."
-    );
+    throw noChangeError(content, oldString);
   }
   if (oldString.trim().length === 0) {
     throw new EditError(
@@ -136,6 +133,37 @@ function notFound(oldString: string): EditError {
     "Could not find that text in the file. It has to match what is there now, including " +
       "indentation. You asked to replace:\n" +
       preview(oldString)
+  );
+}
+
+/**
+ * The `oldString === newString` case, told apart from the case it is usually mistaken for.
+ *
+ * "No change to apply, do not call this tool" is the right answer to a model that has just
+ * thought of a no-op. It is the **wrong** answer to a model whose copy of the file is one edit
+ * old — it already made this replacement, so from where it stands the two strings match, and
+ * telling it to do nothing sends it back to a file it has no way to re-read. Measured on a
+ * failed revision (2026-09-29): a revise round sent exactly that call twice, each time
+ * immediately after making the change, and spent the rest of its budget re-guessing.
+ *
+ * So the question is not "are the strings equal" — it is "is that text in the file *now*".
+ * Present means the model really did ask for nothing; absent means its copy is stale, and
+ * that is a different failure with a different move.
+ */
+function noChangeError(content: string, oldString: string): EditError {
+  if (content.includes(oldString)) {
+    return new EditError(
+      "No change to apply: oldString and newString are identical, and that text is in the " +
+        "file. To keep the text as it is, do not call this tool at all."
+    );
+  }
+  return new EditError(
+    "oldString and newString are identical, and that text is **not** in the file — so this is " +
+      "not a no-op, it is an edit you already made. The text you sent was:\n" +
+      preview(oldString) +
+      "\nEither that change is already in place and you are done, or your copy of the file is " +
+      "out of date. The text above has to be what is in the file right now; if you have made " +
+      "several edits, re-read the file before editing it again."
   );
 }
 

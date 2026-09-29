@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { LlmAnswerUnusableError, LlmProvider, LlmUsage, ReasoningEffort } from "@goofs/llm";
-import { ANSWER_AGAIN, withOneRetry } from "./retry";
+import { answerAgainFor, withOneRetry } from "./retry";
 import {
   BUNDLE_CAPABILITIES,
   BUNDLE_CONTROLS,
@@ -146,6 +146,31 @@ export function bundleAnswerToFiles(
 export const MAX_BUNDLE_OUTPUT_TOKENS = 32_000;
 
 /**
+ * The output ceiling for a round that answers `{caveats}` and edits a working copy.
+ *
+ * A quarter of {@link MAX_BUNDLE_OUTPUT_TOKENS}, and the reasoning is not "trim the answer" —
+ * the answer is a handful of strings. It is that **the ceiling is per call, and a v2 round's
+ * call is the whole agent loop**: thinking, every `edit_file` argument, and the answer, all
+ * against one budget. So a ceiling sized for a whole bundle is a ceiling the thinking can eat
+ * before the model has made a single tool call, and the round then dies having done nothing.
+ *
+ * Measured on a failed revision (2026-09-29), both shapes, on `MiniMax-M3`: every failing
+ * round landed on **exactly** 32,000 output tokens, or 64,000 for the retried pair, and the
+ * ~119k characters those represent come out at 1.9 chars/token — prose, not code, which is
+ * ~3.5. So the model was cut off mid-thought with no room left to act, and `submit_answer` was
+ * never reached. Against the same prompt at 12k, a revise round that previously needed 36 tool
+ * calls and failed to answer spent 5 and answered.
+ *
+ * Generous on purpose, within what the answer can need: thinking at `BUNDLE_REASONING` has
+ * been seen at ~77% of a round's output, and an `edit_file` argument carries the old and new
+ * text verbatim, so a round rewriting a function carries a few thousand tokens per call. 12k
+ * covers several of those plus real thinking. It is one number, and it is the thing to move if
+ * a round is ever truncated mid-edit — a truncated answer here is a wasted round, not a
+ * warning, because the working copy is discarded when the round fails.
+ */
+export const MAX_EDIT_OUTPUT_TOKENS = 12_000;
+
+/**
  * How hard a generation round thinks. Explicit rather than left to the vendor's default, so the
  * most expensive call in the system states what it is doing in one place.
  *
@@ -243,19 +268,11 @@ export interface GenerateOptions {
  * Two failures is not a hiccup. That one is left to the loop, which records it as a billed
  * round and lets the run degrade in the ordinary way rather than by exception.
  */
-/**
- * `ANSWER_AGAIN`, plus the one thing that is specific to a bundle.
- *
- * Length is the failure mode here that it is not for a gate: a round legitimately answers with
- * five files and has been seen emitting 30,000 tokens, so an answer that would not parse is as
- * likely to have been cut short as to have been malformed.
- */
-const ANSWER_AGAIN_BUNDLE =
-  `${ANSWER_AGAIN} Keep every file as short as it can be and still be correct.`;
-
 export async function generateBundle(options: GenerateOptions): Promise<GeneratedBundle> {
   return withOneRetry((correction) => generateBundleOnce(options, correction), {
-    correction: ANSWER_AGAIN_BUNDLE,
+    // Round one always answers with the bundle, on either shape, so the correction is the
+    // bundle one. `ANSWER_AGAIN_BUNDLE` and its rationale live in `retry.ts`.
+    correction: answerAgainFor(false),
     onRetry: options.onRetry,
   });
 }
@@ -332,22 +349,32 @@ export interface RepairOptions extends GenerateOptions {
  */
 export async function repairBundle(options: RepairOptions): Promise<GeneratedBundle> {
   return withOneRetry((correction) => repairBundleOnce(options, correction), {
-    correction: ANSWER_AGAIN_BUNDLE,
+    // Chosen by the same `useV2` the round itself branches on. It used not to: the correction
+    // was the v1 text for both shapes, so a v2 round whose step budget ran out was told to
+    // "reply with the JSON object this schema describes" and "keep every file compact" — an
+    // instruction to emit the whole bundle, which an edit-shaped round has no way to answer.
+    // See `ANSWER_AGAIN_EDIT`.
+    correction: answerAgainFor((options.tools?.length ?? 0) > 0),
     onRetry: options.onRetry,
   });
 }
 
 /**
- * The answer an edit-based repair round submits.
+ * The answer an edit-based round submits.
  *
  * **Just the caveats.** The files are the working copy — the round mutated them, and there is
  * nothing to send back. Keeping the schema to one field is the mechanism that stops the
  * round rewriting a file it was not asked about: there is no field to rewrite it *through*,
  * the same argument the bundle schema makes about `logic.test.ts`.
  *
- * `name` and `summary` come from the previous round, carried on `options.previous`.
+ * Exported because two call shapes use it — a repair round and a revision's first round — and
+ * a second copy of it is a second place for the argument above to go stale.
+ *
+ * `name` and `summary` come from the previous round, carried on `options.previous` (a repair)
+ * or on `options.name` / `options.summary` (a revision, which has no previous round but does
+ * have a running definition).
  */
-const editAnswerSchema = z.object({
+export const editAnswerSchema = z.object({
   caveats: z
     .array(z.string())
     .describe(
@@ -403,9 +430,10 @@ async function repairBundleOnce(
         options.tests
       ),
       schema: editAnswerSchema,
-      // Generous, because the answer is one field and the ceiling is here to catch a runaway
-      // thinking trace rather than to bound a bundle — which is what the v1 number bounds.
-      maxOutputTokens: MAX_BUNDLE_OUTPUT_TOKENS,
+      // Not the bundle ceiling: this call is the whole agent loop, so the budget has to cover
+      // thinking and every `edit_file` argument as well as a one-field answer. See
+      // `MAX_EDIT_OUTPUT_TOKENS` for what happens when it does not.
+      maxOutputTokens: MAX_EDIT_OUTPUT_TOKENS,
       reasoning: options.reasoning ?? BUNDLE_REASONING,
       tools: [...(options.tools ?? []), makeEditFileTool(session)],
       ...(options.onToolEvent === undefined ? {} : { onToolEvent: options.onToolEvent }),

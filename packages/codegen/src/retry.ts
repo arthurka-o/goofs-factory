@@ -18,6 +18,47 @@ export const ANSWER_AGAIN =
   " schema describes — no prose before or after it, no code fence, and nothing in a reasoning" +
   " field.";
 
+/**
+ * The same correction, for a round that answers with the whole bundle.
+ *
+ * "Keep every file as short as it can be" is only meaningful when the answer *is* the files,
+ * and length is the failure mode here that it is not for a gate: a round legitimately answers
+ * with five files and has been seen emitting 30,000 tokens, so an answer that would not parse
+ * is as likely to have been cut short as to have been malformed.
+ */
+export const ANSWER_AGAIN_BUNDLE = `${ANSWER_AGAIN} Keep every file as short as it can be and still be correct.`;
+
+/**
+ * The same correction, for an **edit-shaped** round — a v2 repair round or a revision's first
+ * round, both of which mutate a working copy and answer `{caveats}`.
+ *
+ * This exists because the two shapes were sharing one correction, and the shared one is an
+ * instruction the edit shape cannot follow: it asks for "the JSON object this schema
+ * describes" and for every file kept compact, and an edit-shaped round's answer has no files
+ * in it. A model handed that instruction after its step budget ran out does the only thing
+ * left open to it — emit the bundle it has been editing as prose with the files inlined.
+ * Measured on a failed revision (2026-09-29): three rounds, ~117k characters each, all of
+ * them unreadable, and the failure self-inflicted rather than the vendor's.
+ *
+ * What actually went wrong is narrower and worth saying plainly: **the round never called
+ * `submit_answer`.** Its edits are already saved in the working copy and get validated
+ * whether or not it answers, so the correction is about the one missing step.
+ */
+export const ANSWER_AGAIN_EDIT =
+  `${ANSWER_AGAIN} If you have already made the changes with \`edit_file\`, they are saved — ` +
+  `call \`submit_answer\` with the \`caveats\` field now. Do not write out the files: they are ` +
+  `not part of this answer.`;
+
+/**
+ * The correction for a round, chosen by its answer shape rather than at each call site.
+ *
+ * Two call sites had each grown their own branch, which is how `repairBundle` came to send the
+ * v1 text to a v2 round at all: the round branched on `useV2` and its correction did not.
+ */
+export function answerAgainFor(editShaped: boolean): string {
+  return editShaped ? ANSWER_AGAIN_EDIT : ANSWER_AGAIN_BUNDLE;
+}
+
 export interface RetryOptions {
   /** Appended to the second attempt. Defaults to `ANSWER_AGAIN`. */
   correction?: string;

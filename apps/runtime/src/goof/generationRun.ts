@@ -341,6 +341,10 @@ export async function runRevision(
       previousScenarios,
       scenarios: amended,
       currentFiles: version.files,
+      // The name the definition already has, which is also the name `storeGoofVersion` will
+      // write — so an edit-shaped round that cannot answer a name is not losing one, and a
+      // rename the model used to be able to answer with was being discarded on store anyway.
+      name: def.definitionName,
       maxAttempts: deps.maxAttempts ?? DEFAULT_MAX_ATTEMPTS,
       ...(deps.bundleReasoning ? { reasoning: deps.bundleReasoning } : {}),
       ...(deps.testsReasoning ? { testsReasoning: deps.testsReasoning } : {}),
