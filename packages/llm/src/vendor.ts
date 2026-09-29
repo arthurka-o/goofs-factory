@@ -248,6 +248,7 @@ function createVendorProvider(vendor: VendorName, override?: string): LlmProvide
     agentView,
 
     async generateText(opts: GenerateTextOptions): Promise<LlmCompletion> {
+      const started = Date.now();
       const result = await aiGenerateText({
         model,
         system: opts.system,
@@ -255,7 +256,10 @@ function createVendorProvider(vendor: VendorName, override?: string): LlmProvide
         maxOutputTokens: opts.maxOutputTokens ?? 4096,
         ...reasoningFor(spec, opts.reasoning),
       });
-      return { text: result.text, usage: usageOf(vendor, modelId, result.usage, result.response.modelId) };
+      return {
+        text: result.text,
+        usage: timed(usageOf(vendor, modelId, result.usage, result.response.modelId), started),
+      };
     },
 
     /**
@@ -380,6 +384,7 @@ async function generateObjectAsText<T>(
   model: LanguageModel,
   spec: VendorSpec
 ): Promise<LlmObjectCompletion<T>> {
+  const started = Date.now();
   const result = await aiGenerateText({
     model,
     system: opts.system,
@@ -388,7 +393,10 @@ async function generateObjectAsText<T>(
     maxOutputTokens: opts.maxOutputTokens,
   });
 
-  const usage = usageOf(vendor, modelId, result.usage, result.response.modelId);
+  const usage = timed(
+    usageOf(vendor, modelId, result.usage, result.response.modelId),
+    started
+  );
   const object = parseAnswerAsText(result.text, opts.schema, vendor, modelId, usage) as T;
 
   return { object, usage };
@@ -411,6 +419,7 @@ async function generateObjectViaSchema<T>(
   model: LanguageModel,
   spec: VendorSpec
 ): Promise<LlmObjectCompletion<T>> {
+  const started = Date.now();
   try {
     const result = await aiGenerateObject({
       model,
@@ -420,7 +429,10 @@ async function generateObjectViaSchema<T>(
       ...reasoningFor(spec, opts.reasoning),
       maxOutputTokens: opts.maxOutputTokens,
     });
-    return { object: result.object as T, usage: usageOf(vendor, modelId, result.usage, result.response.modelId) };
+    return {
+      object: result.object as T,
+      usage: timed(usageOf(vendor, modelId, result.usage, result.response.modelId), started),
+    };
   } catch (err) {
     if (err instanceof LlmAnswerUnusableError) throw err;
     /**
@@ -441,7 +453,10 @@ async function generateObjectViaSchema<T>(
         usage:
           err.usage === undefined || err.response === undefined
             ? undefined
-            : usageOf(vendor, modelId, err.usage, err.response.modelId),
+            : timed(
+                usageOf(vendor, modelId, err.usage, err.response.modelId),
+                started
+              ),
       }
     );
   }
@@ -501,6 +516,21 @@ export function schemaFooter<T>(schema: z.ZodType<T>): string {
  * the model id from the response (v1 has it; v2 calls `aiGenerateText` directly and reads
  * `result.response.modelId` the same way) — `modelIdFromResult` resolves it.
  */
+/**
+ * Stamps the wall clock onto a usage row.
+ *
+ * Here rather than at the call sites for the ordinary reason — it is one place, so a new call
+ * site cannot forget it — and at the *call sites* specifically rather than in `usageOf`,
+ * because `usageOf` is also handed a vendor's numbers on an error path, where the call did
+ * happen and did take time.
+ *
+ * Spread onto a copy rather than mutated: `usageOf` returns a fresh object today, but a shared
+ * one from a retry would then be stamped twice.
+ */
+function timed(usage: LlmUsage, startedAt: number): LlmUsage {
+  return { ...usage, latencyMs: Date.now() - startedAt };
+}
+
 export function usageOf(
   provider: string,
   requestedModel: string,

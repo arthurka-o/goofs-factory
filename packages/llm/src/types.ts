@@ -204,6 +204,25 @@ export interface LlmUsage {
    * did not report, which is not zero.
    */
   reasoningTokens?: number;
+  /**
+   * Wall-clock ms from issuing the call to the last byte of it.
+   *
+   * **Not a cost field — it is here because cost and time are different functions, and
+   * optimising one can be a regression in the other.** Measuring a 73.7-second generation meant
+   * reconstructing this from the gaps between `generation_events` rows, because the column
+   * existed, the log interface had the field, the insert wrote it, and no call site ever passed
+   * it. Every row was null.
+   *
+   * It is what showed that two-thirds of that wall clock was `submit_answer` — the model
+   * emitting whole files as tool-call arguments — which is not where the token count pointed.
+   * Deriving latency from timestamps is possible and lossy; measuring it because it costs a
+   * `Date.now()` pair is better.
+   *
+   * Stamped by the provider where the call is actually made, rather than by each of the nine
+   * call sites that log a usage row, so a new call site cannot forget it. Optional on the same
+   * terms as the other vendor-reported fields: absent means nobody timed it, which is not zero.
+   */
+  latencyMs?: number;
 }
 
 /**
@@ -213,6 +232,10 @@ export interface LlmUsage {
  * `reasoningTokens` are *subsets* of the input and output counts, so they have to be summed
  * alongside the numbers they are part of or the total stops adding up. Absent stays absent — if
  * no call reported one, the total did not learn it, and a zero would claim otherwise.
+ *
+ * `latencyMs` is **summed, not averaged**, and that is the honest reading of a set of calls
+ * that happened in sequence: the streamer waited for all of them. A mean would report a
+ * generation as fast because one call was fast.
  *
  * `provider` and `model` come from the first call. Mixing vendors in one total is not something
  * this can represent, and nothing does it: a retry goes back to the same model.
@@ -226,6 +249,7 @@ export function addUsage(base: LlmUsage, extra: LlmUsage[]): LlmUsage {
       : undefined;
   const cached = sum((u) => u.cachedInputTokens);
   const reasoning = sum((u) => u.reasoningTokens);
+  const latency = sum((u) => u.latencyMs);
   return {
     provider: base.provider,
     model: base.model,
@@ -233,6 +257,7 @@ export function addUsage(base: LlmUsage, extra: LlmUsage[]): LlmUsage {
     outputTokens: all.reduce((total, u) => total + u.outputTokens, 0),
     ...(cached === undefined ? {} : { cachedInputTokens: cached }),
     ...(reasoning === undefined ? {} : { reasoningTokens: reasoning }),
+    ...(latency === undefined ? {} : { latencyMs: latency }),
   };
 }
 
