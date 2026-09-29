@@ -12,6 +12,7 @@ import {
   buildSteps,
   hasReachedBundle,
   prefaceState,
+  showPreface,
 } from "../src/app/_home/timeline.steps";
 
 /**
@@ -459,5 +460,94 @@ describe("the preface building up", () => {
       }),
       true
     );
+  });
+});
+
+describe("a phase name that lies", () => {
+  const base: GenerationTimelineView = {
+    jobId: "job-1",
+    description: "picture for 5 seconds",
+    status: "running",
+    preface: {},
+    rounds: [],
+    totalDurationMs: 0,
+    totalInputTokens: 0,
+    totalOutputTokens: 0,
+  };
+  const both = ["triaging", "drafting"] as const;
+
+  test("results beat the phase name, when approving an edited draft", () => {
+    // `approvePhase` sets `job.phase = "triaging"` for the second pass — the same name the
+    // first triage used. Both rows below carry results, so both are finished, and the only
+    // thing saying otherwise is the phase name. This is the state that greyed "Worked out
+    // what it would do" back out to a placeholder on the step the streamer had just
+    // confirmed, right before they paid for it.
+    const timeline: GenerationTimelineView = {
+      ...base,
+      activePhase: "triaging",
+      preface: {
+        triage: { verdict: "build", durationMs: 1840 },
+        drafting: { scenarios: 6, durationMs: 6420 },
+      },
+    };
+
+    assert.deepEqual(both.map((p) => prefaceState(p, timeline)), ["done", "done"]);
+  });
+
+  test("the same phase, mid-first-pass, is still active", () => {
+    // The guard on the case above: without results, "triaging" has to mean triaging.
+    const timeline: GenerationTimelineView = { ...base, activePhase: "triaging" };
+
+    assert.deepEqual(both.map((p) => prefaceState(p, timeline)), ["active", "pending"]);
+  });
+
+  test("a result for one phase does not finish the next", () => {
+    const timeline: GenerationTimelineView = {
+      ...base,
+      activePhase: "drafting",
+      preface: { triage: { verdict: "build", durationMs: 1840 } },
+    };
+
+    assert.deepEqual(both.map((p) => prefaceState(p, timeline)), ["done", "active"]);
+  });
+
+  test("a revision shows no preface at all", () => {
+    // No triage, no drafting — it is editing a bundle that already exists. Two greyed rows
+    // promising work that was never going to happen is worse than no rows.
+    const timeline: GenerationTimelineView = { ...base, activePhase: "revising" };
+
+    assert.equal(showPreface(timeline), false);
+  });
+
+  test("a fresh build shows the preface, even before anything has landed", () => {
+    assert.equal(showPreface({ ...base, activePhase: "triaging" }), true);
+    assert.equal(showPreface({ ...base, activePhase: "drafting" }), true);
+  });
+
+  test("a run that has drafted something has a preface, phase or not", () => {
+    assert.equal(
+      showPreface({ ...base, activePhase: "writing", preface: { drafting: { scenarios: 5, durationMs: 100 } } }),
+      true
+    );
+  });
+
+  test("the bundle step waits for the results, not just the phase name", () => {
+    // Same trap, one level down: the second triage means `activePhase` is "triaging", and
+    // reading that as "still deciding" would also hide the bundle row the streamer is
+    // waiting to see.
+    assert.equal(
+      hasReachedBundle({
+        ...base,
+        activePhase: "triaging",
+        preface: {
+          triage: { verdict: "build", durationMs: 1840 },
+          drafting: { scenarios: 6, durationMs: 6420 },
+        },
+      }),
+      true
+    );
+    // Genuinely still drafting, with nothing drafted yet.
+    assert.equal(hasReachedBundle({ ...base, activePhase: "drafting" }), false);
+    assert.equal(hasReachedBundle({ ...base, activePhase: "triaging" }), false);
   });
 });

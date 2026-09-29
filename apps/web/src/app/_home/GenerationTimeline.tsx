@@ -8,7 +8,12 @@ import type {
   ToolStepView,
 } from "@goofs/types";
 import { ScenarioDraft } from "./ScenarioDraft";
-import { hasReachedBundle, prefaceState, type PrefaceRowState } from "./timeline.steps";
+import {
+  hasReachedBundle,
+  prefaceState,
+  showPreface,
+  type PrefaceRowState,
+} from "./timeline.steps";
 
 /**
  * The streamer-facing "what is the model doing" panel.
@@ -136,38 +141,43 @@ export function GenerationTimeline({
 
       <div className="gt-body">
         {/*
-          The preface builds up one row at a time. A row renders when its phase has *started*,
-          not when it finished — so the streamer watches "Checked we can build it" tick over
-          into "Worked out what it would do", rather than sitting through a minute of
-          "Writing the bundle" and then having both finished rows appear at once.
+          The preface builds up one row at a time. A row appears when its phase starts, the
+          one before it ticks over, and the streamer watches the list fill in rather than
+          sitting through a minute of nothing.
 
           **Two rows, not three.** "Wrote the acceptance tests" is an implementation fact —
           the model writing the test file is how the platform checks itself, and a streamer
-          has no action for it and no reason to care. Worse, it was a lie on the review step:
-          the run is waiting for a person *before* those tests exist, and a "not working"
-          run renders every preface row as done, so it showed a ✓ over work that had not
-          happened.
+          has no action for it. Worse, it was a lie on the review step: that screen is shown
+          *before* the tests exist, and a run that is not working renders every row as done,
+          so it showed a ✓ over work that had not happened.
+
+          Nothing at all for a revision, which has no triage and no drafting — two greyed
+          rows promising work that was never going to happen is worse than no rows.
         */}
-        <PrefaceRow
-          state={prefaceState("triaging", timeline)}
-          label="Checked we can build it"
-          {...(timeline.preface.triage
-            ? {
-                detail: prefaceDetail(timeline.preface.triage.verdict),
-                durationMs: timeline.preface.triage.durationMs,
-              }
-            : {})}
-        />
-        <PrefaceRow
-          state={prefaceState("drafting", timeline)}
-          label="Worked out what it would do"
-          {...(timeline.preface.drafting
-            ? {
-                detail: `${timeline.preface.drafting.scenarios} sentences`,
-                durationMs: timeline.preface.drafting.durationMs,
-              }
-            : {})}
-        />
+        {showPreface(timeline) ? (
+          <>
+            <ActivityRow
+              state={prefaceState("triaging", timeline)}
+              label="Checked we can build it"
+              {...(timeline.preface.triage
+                ? {
+                    detail: prefaceDetail(timeline.preface.triage.verdict),
+                    durationMs: timeline.preface.triage.durationMs,
+                  }
+                : {})}
+            />
+            <ActivityRow
+              state={prefaceState("drafting", timeline)}
+              label="Worked out what it would do"
+              {...(timeline.preface.drafting
+                ? {
+                    detail: `${timeline.preface.drafting.scenarios} sentences`,
+                    durationMs: timeline.preface.drafting.durationMs,
+                  }
+                : {})}
+            />
+          </>
+        ) : null}
 
         {/*
           The drafted sentences, rendered where the run actually is in its own process.
@@ -196,29 +206,16 @@ export function GenerationTimeline({
         ))}
 
         {/*
-          The in-flight round, once the run has actually got to one. Same shape as a finished
-          one, just without the termination badge.
+          The round that is happening now, as a row like the ones above it. It only becomes a
+          `RoundSection` once it has steps or problems to show — a card with a left border, a
+          dot, a badge and an empty body reads as a different kind of thing from the rows above
+          it, and at this point it is the same kind of thing: a step the run is on.
 
-          Gated on the phase, because showing "Writing the bundle" during triage is the thing
-          that made the preface look like it appeared from nowhere: the streamer watched a
-          round for a minute and then three preface rows landed above it. Before drafting,
-          the preface rows are the story.
+          Gated on the phase, because showing "Writing the bundle" during triage is what made
+          the preface look like it appeared from nowhere.
         */}
         {isRunning && timeline.rounds.length === 0 && hasReachedBundle(timeline) ? (
-          <RoundSection
-            round={{
-              index: 1,
-              phase: "drafting-bundle",
-              title: "Writing the bundle",
-              steps: [],
-              problems: [],
-              terminated: "answered",
-              durationMs: 0,
-              inputTokens: 0,
-              outputTokens: 0,
-            }}
-            inFlight
-          />
+          <ActivityRow state="active" label="Writing the bundle" />
         ) : null}
 
         {/*
@@ -262,7 +259,14 @@ export function GenerationTimeline({
 // -----------------------------------------------------------------------------
 // Sub-components.
 
-function PrefaceRow({
+/**
+ * One line of the log: a step the run reached, is on, or has yet to reach.
+ *
+ * Prefixed `gt-row-pre` because that is the established class and its grid already fits a
+ * glyph, a label, a detail and a duration — the in-flight round row uses it too, and two
+ * components rendering the same shape under two names is how they drift apart visually.
+ */
+function ActivityRow({
   state,
   label,
   detail,
