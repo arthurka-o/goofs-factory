@@ -111,7 +111,9 @@ export function makeEditFileTool(session: EditSession): CodegenTool {
       oldString: z
         .string()
         .describe("The text to replace, exactly as it appears in the file now."),
-      newString: z.describe("What it should say instead. Can be an empty string to delete it."),
+      newString: z
+        .string()
+        .describe("What it should say instead. Can be an empty string to delete it."),
       replaceAll: z
         .boolean()
         .optional()

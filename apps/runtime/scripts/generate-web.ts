@@ -34,7 +34,7 @@ import type { ReasoningEffort } from "@goofs/llm";
 import type { GenerationJob, RoundEventPayload, SubmittedScenario } from "@goofs/types";
 import { env } from "../src/env";
 import { db } from "../src/db";
-import { GenerationJobs } from "../src/goof/generation";
+import { GenerationJobs, agentLoopTools } from "../src/goof/generation";
 import { effort, readStdin, settle, slugify } from "./lib/cli";
 
 interface Args {
@@ -104,11 +104,17 @@ if (!description) usage("Nothing arrived on stdin.");
 // Vendor-blind: a model id passed straight to LLM_MODEL, read at resolve time inside `start`.
 if (args.model) process.env.LLM_MODEL = args.model;
 
+// Resolved once, and printed in the header below: which pipeline produced a run is otherwise
+// invisible from the outside, and a run filed under a v2 tag that quietly took the v1 path is
+// the one mistake in this script that produces a number rather than an error.
+const tools = agentLoopTools();
+
 const jobs = new GenerationJobs({
   db,
   goofsDir: env.goofsDir,
   cacheRoot: env.goofCacheDir,
   streamerId: env.streamerId,
+  tools,
   ...(args.reasoning ? { bundleReasoning: args.reasoning } : {}),
   ...(args.testsReasoning ? { testsReasoning: args.testsReasoning } : {}),
   ...(args.attempts ? { maxAttempts: args.attempts } : {}),
@@ -124,6 +130,7 @@ async function waitForJob(id: string): Promise<GenerationJob> {
 const started = Date.now();
 console.log(
   `model=${process.env.LLM_MODEL ?? "(vendor default)"}` +
+    ` pipeline=${tools.length > 0 ? "v2-agent-loop" : "v1-one-shot"}` +
     ` reasoning=${args.reasoning ?? "default"} tests-reasoning=${args.testsReasoning ?? "default"}` +
     ` attempts=${args.attempts ?? "default"}`
 );

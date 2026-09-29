@@ -27,7 +27,7 @@ import type { ReasoningEffort } from "@goofs/llm";
 import type { GenerationJob, RoundEventPayload } from "@goofs/types";
 import { env } from "../src/env";
 import { db } from "../src/db";
-import { GenerationJobs } from "../src/goof/generation";
+import { agentLoopTools, GenerationJobs } from "../src/goof/generation";
 import { effort, settle } from "./lib/cli";
 
 function usage(message: string): never {
@@ -76,6 +76,10 @@ const jobs = new GenerationJobs({
   goofsDir: env.goofsDir,
   cacheRoot: env.goofCacheDir,
   streamerId: env.streamerId,
+  // v2 by default, same as `generate-web` and the runtime's own bootstrap. A revision is a
+  // generation too — leaving it on the v1 path would make step 13 the one place the agent
+  // loop and `edit_file` are never exercised.
+  tools: agentLoopTools(),
   ...(reasoning ? { bundleReasoning: reasoning } : {}),
   ...(testsReasoning ? { testsReasoning } : {}),
   ...(attempts ? { maxAttempts: attempts } : {}),

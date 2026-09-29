@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { codegenTools, type CodegenTool } from "../src/tools";
+import { z } from "zod";
+import { codegenTools, makeEditFileTool, type CodegenTool } from "../src/tools";
+import { startEditSession } from "../src/replace";
 
 const toolByName = (name: string): CodegenTool => {
   const tool = codegenTools.find((t) => t.name === name);
@@ -114,3 +116,34 @@ test("tool descriptions are short (one or two lines each)", () => {
     assert(lines <= 6, `${tool.name} description is ${lines} lines; keep it terse`);
   }
 });
+
+/**
+ * Every tool's `inputSchema` has to survive conversion to JSON Schema, because that is what
+ * the AI SDK does with it before a request leaves the process.
+ *
+ * This is not a formality. `edit_file` shipped `newString: z.describe("…")` — zod's namespace
+ * call with no type, which is a description attached to *nothing*. `execute` re-parses its own
+ * arguments against a schema written separately, with `z.string()` in it, so every test in
+ * this file that calls a tool directly passed, and so did `pnpm test` at 189 green. The round
+ * then died on its first real vendor call with
+ * `Undefined cannot be represented in JSON Schema`, a zod error from the conversion — before
+ * a single tool event was written, so the whole repair round was 0 tool events and a
+ * `status: failed` the streamer would read as "the model gave up".
+ *
+ * The type is the thing, and `z.describe()` is the one spelling of it that looks right and is
+ * not: it describes an argument that does not exist. Hence the conversion rather than a
+ * `.parse({})` — parsing does not touch the JSON Schema representation at all.
+ */
+test("every tool's inputSchema converts to JSON Schema", () => {
+  const tools = [
+    ...codegenTools,
+    makeEditFileTool(startEditSession({ "logic.ts": "export const x = 1;\n" })),
+  ];
+  for (const tool of tools) {
+    assert.doesNotThrow(
+      () => z.toJSONSchema(tool.inputSchema, { io: "input" }),
+      `${tool.name}'s inputSchema cannot be expressed as JSON Schema, so every call using it fails`
+    );
+  }
+});
+
