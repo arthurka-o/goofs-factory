@@ -28,7 +28,7 @@ rather than the import graph.
 | M3 Overlay host + panel + graphics library | **Done.** All three verified against both goofs on real processes. |
 | M4 TTS + audio-reactive animation | **Done.** Real speech via Azure; one speaker and two independent speakers both asserted by the browser harness. Every TTS and LLM call is metered per instance. |
 | M5 Dry-mode | **Done, reworked.** Rehearsal is now **takes** — a goof's own `logic.test.ts` cases replayed against its live instance, one step at a time, so the streamer watches each on the real overlay (auto-paced or click-stepped, assertions ticking). The self-driving cast, the burst and the LLM chatter are deleted; `SimulatedChatSource` is `inject` plus a canned filler toggle. Chat source is **per instance** (`goof_instances.panelMode` / `chatMode`) and every message the goof sees is pushed to the panel's feed. **Phase 2 landed** — `GoofTest.beat()` paces a take beat to beat, `GoofTestCase.demonstrates` tags a case with the sentence it shows. **Phase 3 (streamer-authored takes) is deferred** (2026-09-03) — the work instead is *take quality*: the scenario prompt leads with the goof's signature moment and the tests prompt asks case one to be the headline take (signature moment start to finish, ≥2 beats), edge cases lean and last; the panel features takes with ≥2 beats (`InstanceSnapshot.rehearsal.takes[].beats`) and folds the rest into "quick checks"; `goofs/spotlight/logic.test.ts` reordered to match. `apps/runtime/test/rehearsal.test.ts`, `chatMode.test.ts`. Design: `docs/Rehearsal.md`. Not yet run against a real generated goof (only the seeded fixtures); `tests-probe` flags a beat-less case one. |
-| M6 LLM codegen pipeline | **Partial.** See below. |
+| M6 LLM codegen pipeline | **Partial.** See below. The v2 agent loop is in: one `lookup` tool (methods, types, overlay components) with a batch form, an SDK name index on cold calls, and **a repair round that edits a working copy rather than re-answering with five whole files** (`edit_file`, 2026-09-29). Three rounds, unchanged shape. **None of it has been run against a real vendor since** — the 2/8 first-shot baseline predates it. |
 | M7 Feedback pass (step 13) | **Partial.** Revise-in-place is built: feedback → new approved sentence → tests rewrite → `reviseBundle` (round one) → repair rounds → version N+1 in the same definition, LLM changelog, `generation_runs.basis` set. Instance is not repinned; the streamer promotes or rolls back from a Versions panel on the control panel. Library goofs are forked first. **One real-vendor run, 2026-09-18** — see "Step 13 and the library" below and [`measurements/2026-09-18-minimax-vendor/`](../measurements/2026-09-18-minimax-vendor). |
 | M8 Closed beta | **Not started.** Full plan and sequence in [Beta.md](Beta.md): Phase 0 measurement (score the pipeline, pick Kimi M3 vs DeepSeek) → one primitive (Twitch viewer count, or test-gap fixes) → deploy + tenancy fixes + spend guard + access control + self-serve first-run flow → dogfood → cold outreach. Onboarding is fully self-serve, allowlist-gated; no metering, no payment. Target: first external streamer live early Nov 2026. **Platform-integration architecture + Tier A/B built** (2026-09-07, [Platforms.md](Platforms.md)): `GoofContext<TState, TPlatform>`, `goof.twitch` (viewer count, stream lifecycle, raid/follow/sub/gift/resub/cheer), `@goofs/twitch` (real EventSub + Helix, simulated source, per-instance router on the `chatMode` axis), step-0 platform pick, take steps (`test.setViewers` / `test.raid` / …), `goofs/curtain`, `SDK_VERSION 7`. Tier C (channel points / predictions / polls / hype train) is names-only in the capability union + OAuth scope list. **`goof.twitch.viewers` is `current()` + `onChange` only** — a `gate({ control, direction, hysteresis? })` helper shipped with Tier A and was removed 2026-09-08 (`SDK_VERSION 7`): it was `curtain`'s threshold logic living in `@goofs/platform-primitives`, and its "≥ 1 viewer" hysteresis floor made a real "stream full at 5" request unbuildable. The comparison is ~6 lines in `goofs/curtain/logic.ts`; flap-guarding, if a goof ever needs it, is that goof's own `onChange` handler. **The Twitch API half is now proven** — `platform-probe` (2026-09-08) against the real channel: the full scope grant is present, Helix `/streams` reads back, and all 8 EventSub subscriptions (`stream.online/offline`, `channel.raid/follow/subscribe/subscription.gift/subscription.message/cheer`) come back `enabled`. What is still unproven: a real event *decoding* end to end (needs a real follow/raid/etc. — no way to simulate one over the production socket), and a real vendor generation that picks a platform and uses `goof.twitch`. Gotcha found doing this: `EventSubSubscription.verified` is webhook-only, always `false` over WS — `onSubscriptionCreateSuccess` is the signal (`real.ts` already uses it). |
 | M9 Remaining unit tests | **Not started.** platform-primitives (pool selection, state merging, coalesced writes) and codegen (validation + repair against a mocked LLM). |
@@ -611,6 +611,19 @@ Where it runs, and the limits that remain:
   description alone, which is weaker but is not nothing — the old behaviour was that a model
   answering the `tests` field with an empty string was not failed for it, so a CLI bundle could
   be "validated" having asserted nothing at all.
+- **A repair round edits a working copy** (2026-09-29, `1c10eb4`). It used to answer with all
+  five files again, which is the v1 habit the agent loop was meant to replace. Two measured
+  reasons: in a 73.7s generation **two thirds of the wall clock was `submit_answer`** — the
+  model emitting whole files at ~100-300 output tokens/second — and a round that re-emits
+  everything can rewrite a file it was not asked to touch (which is how the 2026-09-28
+  fullscreen-image goof ended up with two racing CSS animations and an invisible picture).
+  `edit_file` is opencode's `edit`, adapted: a `file` **enum** so `logic.test.ts` and paths
+  outside the bundle are refused, an answer schema of `{caveats}` only so there is nowhere to
+  *return* a rewritten file through, and a **parse check** (0.22ms) rather than a typecheck
+  (277ms) after each edit — the damage a replacement does is structural, and a per-edit
+  typecheck on a 4GB VPS competes with the live overlay for something validation already
+  catches at round end. **The latency win is a prediction, not a measurement**: more steps
+  means more re-prefills, and only a run settles it.
 
 ## What a generation leaves behind
 
@@ -627,6 +640,16 @@ kept, files and all. **`kind` is a bare string**: adding, removing or reordering
 migration, and the streamer-facing labels live in the web layer, not the schema. Every model
 event also writes the paired `goof_usage_events` row, now carrying `run_id`, so "what did this
 generation cost" is one query.
+
+**And now how long it took** — `latency_ms`, stamped by the provider on every call
+(2026-09-29, `77bf360`). The column existed, was typed and was written by the insert, and every
+row in the database was null, because the nine call sites that log a usage row all passed
+`usage` and none passed a time. That cost us: a 73.7s run had to be reconstructed from the gaps
+between event rows. What came out is the single most decision-relevant fact about this pipeline —
+**two thirds of the wall clock was `submit_answer`**, the model emitting whole files as
+tool-call arguments at roughly 100-300 output tokens/second. The test worker was 2.7s and
+compile 0.06s. Cost and latency are different functions and optimising one can be a regression
+in the other; until now we were only measuring one.
 
 This closes three gaps at once: a refused description now leaves a `triage` event (so a refusal
 rate is countable), the streamer's edit-vs-approve is a `decision` event, and the round record

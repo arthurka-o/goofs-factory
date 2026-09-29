@@ -168,6 +168,28 @@ description, the current bundle and what is wrong with it, and nothing is served
 every earlier wrong answer along and paying for it again. Under v2, the loop is multi-turn
 *within* a round — but each round still starts a fresh agent.
 
+**What a repair round answers with changed on 2026-09-29** (`1c10eb4`). It used to answer with
+all five files again — `buildRepairPrompt` and `bundleSchema`, unchanged — which is the v1 habit
+the agent loop was meant to replace. Now a repair round holds a **working copy** seeded from the
+last validated bundle, changes it with `edit_file`, and `submit_answer`s `{caveats}` and nothing
+else (`buildEditRepairPrompt`, `editAnswerSchema`). The answer having one field is the mechanism:
+there is nowhere to *return* a rewritten file through. Round 1 is untouched — there is nothing to
+edit yet — and `buildRepairPrompt` / `bundleSchema` still serve the v1 one-shot path when no
+tools are passed.
+
+Two measured reasons, and the numbers are worth keeping because they reversed an assumption:
+in a 73.7s generation **two thirds of the wall clock was `submit_answer`**, the model emitting
+whole files at ~100-300 output tokens/second; and a round that re-emits everything can rewrite a
+file it was not asked about, which is how the 2026-09-28 fullscreen-image goof got two racing
+CSS animations and an invisible picture. A file *not* named in a problem must come out of the
+round byte-for-byte identical, and there is a test for it.
+
+Related: **the bundle is only 6% of a repair round's input** (measured on that same run — the
+platform type surface is 64%, the rules and index 14%, the worked example 9%). So "send the
+round less of the bundle" is not a lever, and a related plan was dropped for it. The 20.5k
+platform surface is the one that is large, and whether `lookup` can replace it — the original
+v2 thesis — has still never been measured.
+
 ## The answer
 
 `bundleSchema` in `generate.ts`: `name`, `summary`, and one required flat string per file
@@ -176,6 +198,15 @@ overlay). Fixed fields rather than a filename→contents map, because the file s
 an open map only buys the model the freedom to invent `helpers.ts`. All required and all flat,
 because optional fields and nesting are exactly where OpenAI-compatible vendors stop being
 compatible.
+
+`logic.test.ts` is deliberately **not** a field, and that absence is a mechanism rather than an
+omission: the tests come from their own earlier call, so a round told its test is failing has
+no channel to return a different one through. `edit_file` holds the same line from the other
+direction — its `file` is an enum of the five implementation files, so there is no way to
+rewrite a test in place either.
+
+**A repair round's answer is `{caveats}` only** — see above. Not a whole-bundle schema, because
+a round that edits a working copy has no files to send back.
 
 ## Vendors: where v2 changes the path
 
