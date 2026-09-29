@@ -144,3 +144,84 @@ describe("reading a run's tool rows back", () => {
     assert.deepEqual(jobs.toolEvents(runId), []);
   });
 });
+
+/**
+ * The `latency_ms` column existed, was typed, was written to by the insert, and was null on
+ * every row in the database — because the nine call sites that log a usage row all passed
+ * `usage` and none of them passed a time. Measuring a 73.7s generation meant reconstructing
+ * the breakdown from the gaps between event rows, and the number that came out (two thirds
+ * of the wall clock was `submit_answer`) is not where the token count pointed at all.
+ */
+describe("per-call latency", () => {
+  test("it reaches the row when the usage carries it", () => {
+    const log = new DbGenerationLog(db);
+    const runId = "run-latency";
+
+    log.startRun({ runId, streamerId: "writer", description: "x", origin: "cli" });
+    log.event(runId, {
+      kind: "round",
+      status: "ok",
+      round: 1,
+      usage: {
+        provider: "test",
+        model: "test-model",
+        inputTokens: 1000,
+        outputTokens: 200,
+        latencyMs: 4_321,
+      },
+    });
+
+    const [row] = db
+      .select()
+      .from(generationEvents)
+      .where(eq(generationEvents.runId, runId))
+      .all();
+
+    assert.equal(row.latencyMs, 4_321);
+  });
+
+  test("an explicit timing on the event wins over the usage's", () => {
+    // The only reason both exist: a caller may time something that is not the model call.
+    const log = new DbGenerationLog(db);
+    const runId = "run-latency-explicit";
+
+    log.startRun({ runId, streamerId: "writer", description: "x", origin: "cli" });
+    log.event(runId, {
+      kind: "compile",
+      status: "ok",
+      latencyMs: 137,
+      usage: {
+        provider: "test",
+        model: "test-model",
+        inputTokens: 0,
+        outputTokens: 0,
+        latencyMs: 9_999,
+      },
+    });
+
+    const [row] = db
+      .select()
+      .from(generationEvents)
+      .where(eq(generationEvents.runId, runId))
+      .all();
+
+    assert.equal(row.latencyMs, 137);
+  });
+
+  test("no timing anywhere is null, not zero", () => {
+    // Zero would render as "0ms" and read as an infinitely fast call.
+    const log = new DbGenerationLog(db);
+    const runId = "run-latency-absent";
+
+    log.startRun({ runId, streamerId: "writer", description: "x", origin: "cli" });
+    log.event(runId, { kind: "triage", status: "ok" });
+
+    const [row] = db
+      .select()
+      .from(generationEvents)
+      .where(eq(generationEvents.runId, runId))
+      .all();
+
+    assert.equal(row.latencyMs, null);
+  });
+});

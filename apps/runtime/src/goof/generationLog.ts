@@ -119,7 +119,17 @@ export class DbGenerationLog implements GenerationLog {
         outputTokens: usage?.outputTokens ?? null,
         cachedInputTokens: usage?.cachedInputTokens ?? null,
         reasoningTokens: usage?.reasoningTokens ?? null,
-        latencyMs: event.latencyMs ?? null,
+        /**
+         * From the usage row rather than from `event.latencyMs`.
+         *
+         * The provider stamps it on every call, so the nine call sites that log a usage row
+         * get it without asking — and the column stops being a field that exists, is typed,
+         * is written to the database, and is null on every row because nobody passed it.
+         *
+         * `event.latencyMs` still wins where a caller times something *other* than a model
+         * call, which is the only reason both exist.
+         */
+        latencyMs: event.latencyMs ?? usage?.latencyMs ?? null,
         retries: event.retries ?? 0,
         payload: event.payload ?? null,
         files: event.files ?? null,
