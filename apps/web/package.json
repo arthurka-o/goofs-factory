@@ -8,7 +8,7 @@
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
-    "test": "node --conditions=react-server --import tsx --test test/*.test.ts"
+    "test": "node --conditions=react-server --import tsx --test --test-concurrency=2 test/*.test.ts"
   },
   "dependencies": {
     "@goofs/db": "workspace:*",

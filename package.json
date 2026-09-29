@@ -8,9 +8,9 @@
   "scripts": {
     "dev": "turbo run dev",
     "build": "turbo run build",
-    "typecheck": "turbo run typecheck",
-    "test": "turbo run test",
-    "test:browser": "turbo run test:browser",
+    "typecheck": "turbo run typecheck --concurrency=2",
+    "test": "turbo run test --concurrency=2",
+    "test:browser": "turbo run test:browser --concurrency=1",
     "lint": "turbo run lint",
     "db:push": "pnpm --filter @goofs/db push"
   },
