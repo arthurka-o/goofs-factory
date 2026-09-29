@@ -20,6 +20,7 @@ import { DevPane, SetupPane, SpendTally } from "./Panes";
 import { TwitchChat } from "./TwitchChat";
 import { VersionsAndChanges } from "./VersionsAndChanges";
 import { G, GuideDock, GuideProvider, GuideToggle } from "./guide/Guide";
+import { expectsListener } from "./controlListeners";
 
 /**
  * The control desk.
@@ -220,10 +221,9 @@ export function ControlPanel({
         void resync();
         return;
       }
-      if (body.handled === false) {
+      if (body.handled === false && expectsListener(controls, controlId)) {
         setError(`Nothing is listening for "${controlId}".`);
       }
-
       /**
        * Pull the result of the press rather than waiting to be told about it.
        *
@@ -235,7 +235,7 @@ export function ControlPanel({
        */
       void resync();
     },
-    [instanceId, resync]
+    [instanceId, resync, controls]
   );
 
   const platform = useCallback(
