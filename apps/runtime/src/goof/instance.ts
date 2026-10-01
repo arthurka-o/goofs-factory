@@ -392,13 +392,19 @@ export class GoofInstanceRuntime {
   }
 
   /**
-   * Returns false when nothing was listening, so a press on a stale control surfaces as a
-   * no-op rather than being silently swallowed.
+   * Returns false when the dispatch accomplished nothing, so a press on a stale control
+   * surfaces as a no-op rather than being silently swallowed.
    *
-   * An `audio` control is the exception: pressing it plays its assigned clip through the
-   * overlay's audio path whether or not the goof has a handler. That is the whole point of the
-   * kind — a soundboard is a goof with no logic — so the platform emits the playback event
-   * here, after letting any handler react too. See {@link AudioControl}.
+   * **The `polled` half of that answer is decided one layer down**, in `ControlRegistry
+   * .dispatch`, because that is the single path production and the test harness both take and
+   * `test.press` returns whatever this returns. A generated test asserting on `handled` for a
+   * pulled control would otherwise be told a working control is dead.
+   *
+   * An `audio` control is the exception that lives here rather than there: pressing it plays
+   * its assigned clip through the overlay's audio path whether or not the goof has a handler.
+   * That is the whole point of the kind — a soundboard is a goof with no logic — so the
+   * platform emits the playback event here, after letting any handler react too. It needs
+   * `deps.broadcast`, which the registry has no business holding. See {@link AudioControl}.
    */
   dispatchControl(controlId: string, value: ControlValue): boolean {
     if (!this.handle) return false;
