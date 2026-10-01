@@ -1,0 +1,270 @@
+$ tsx scripts/tests-probe.ts
+4 test files against deepseek/deepseek-v4-pro at reasoning=high (default) — this is real money.
+
+"chat types !hype and a counter on the overlay goes up by one, and a button on "
+  2 cases, 5 assertions, 29 lines, 44106ms, 16,783 in / 2,563 out (16,768 cached, 2,212 thinking)
+  pins draws with test.random: no   controls pressed: reset
+
+    import type { GoofTestCase } from "@goofs/goof-sdk";
+    import type { State } from "./state";
+    
+    const tests: GoofTestCase<State>[] = [
+      {
+        name: "typing !hype in chat increments the visible counter",
+        async run(test) {
+          await test.say("!hype", "pixel_pat");
+          test.assertEqual(test.state().count, 1, "the overlay counter should show one after the first !hype");
+    
+          await test.say("!hype", "pixel_pat");
+          test.assertEqual(test.state().count, 2, "each !hype message adds exactly one to the counter");
+        },
+      },
+      {
+        name: "the reset button returns the overlay counter to zero",
+        async run(test) {
+          await test.say("!hype", "pixel_pat");
+          await test.say("!hype", "someone_else");
+          test.assertEqual(test.state().count, 2, "setup: two hypes have happened");
+    
+          const handled = await test.press("reset");
+          test.assert(handled, "the reset button must be wired to something");
+          test.assertEqual(test.state().count, 0, "reset returns the counter to zero");
+        },
+      },
+    ];
+    
+    export default tests;
+
+"A randomly chosen viewer gets their name on stream and their messages spoken."
+  3 cases, 7 assertions, 74 lines, 62639ms, 16,767 in / 3,985 out (16,128 cached, 3,368 thinking)
+  pins draws with test.random: yes   controls pressed: reroll
+
+    import type { GoofTestCase } from '@goofs/goof-sdk';
+    import type { State } from './state';
+    
+    // Acceptance criteria for the random viewer spotlight goof.
+    // These tests drive the goof from outside: pressing controls and posting chat,
+    // then reading the state and spoken lines the platform observed.
+    const tests: GoofTestCase<State>[] = [
+      {
+        name: 'rerolling before anyone opted in selects nobody',
+        async run(test) {
+          const handled = await test.press('reroll');
+    
+          test.assert(handled, 'the reroll button must be wired to something');
+          test.assertEqual(
+            test.state().selected,
+            null,
+            'no viewer can be selected from an empty pool'
+          );
+        },
+      },
+    
+      {
+        name: 'a viewer who typed !play is randomly chosen and their name is shown',
+        async run(test) {
+          await test.say('!play', 'pixel_pat');
+          test.assertEqual(
+            test.pool()['!play']?.length ?? 0,
+            1,
+            'typing !play opts the viewer in'
+          );
+    
+          // One viewer in the pool, so any draw picks them. The draw is pinned anyway,
+          // because a test that holds only for a pool of one stops holding the moment it matters.
+          test.random([0]);
+          await test.press('reroll');
+    
+          test.assertEqual(
+            test.state().selected?.displayName,
+            'pixel_pat',
+            'the selected viewer name is published for the overlay'
+          );
+        },
+      },
+    
+      {
+        name: 'only the selected viewer is voiced',
+        async run(test) {
+          await test.say('!play', 'pixel_pat');
+          test.random([0]);
+          await test.press('reroll');
+    
+          await test.say('hello?', 'someone_else');
+          test.assertEqual(
+            test.spoken(),
+            [],
+            'a viewer nobody selected is not spoken'
+          );
+    
+          await test.say('hi chat', 'pixel_pat');
+          test.assertEqual(
+            test.spoken().map((line) => line.text),
+            ['hi chat'],
+            'the selected viewer message is spoken'
+          );
+          test.assertEqual(
+            test.state().lastSpoken,
+            'hi chat',
+            'the overlay can caption the selected viewer line'
+          );
+        },
+      },
+    ];
+    
+    export default tests;
+
+"A bingo board on stream. I write the squares, chat shouts when one happens, I "
+  4 cases, 7 assertions, 64 lines, 151583ms, 16,775 in / 8,836 out (16,128 cached, 8,228 thinking)
+  pins draws with test.random: no   controls pressed: squares, board:0
+
+    import type { GoofTestCase } from '@goofs/goof-sdk';
+    import type { State } from './state';
+    
+    /**
+     * Acceptance tests for the bingo board goof, written against what a streamer and chat can
+     * observe: the overlay shows blank cells until the streamer writes squares, the streamer marks
+     * cells by pressing them, and chat shouting never marks anything by itself.
+     */
+    const tests: GoofTestCase<State>[] = [
+      {
+        name: 'the board ships empty, with nothing written and nothing marked',
+        async run(test) {
+          test.assertEqual(test.state().cells, [], 'no squares should exist until the streamer writes them');
+        },
+      },
+    
+      {
+        name: 'the streamer can write the squares from the control panel',
+        async run(test) {
+          const handled = await test.press('squares', 'one\ntwo\nthree');
+    
+          test.assert(handled, 'the squares editor must be wired to something');
+          test.assertEqual(
+            test.state().cells,
+            [
+              { label: 'one', marked: false },
+              { label: 'two', marked: false },
+              { label: 'three', marked: false },
+            ],
+            'each written line becomes an unmarked cell on the board'
+          );
+        },
+      },
+    
+      {
+        name: 'pressing a board cell marks that square',
+        async run(test) {
+          await test.press('squares', 'one\ntwo');
+          const handled = await test.press('board:0', '0');
+    
+          test.assert(handled, 'the board cells must be pressable');
+          test.assertEqual(test.state().cells[0].marked, true, 'the pressed square is marked on the overlay');
+        },
+      },
+    
+      {
+        name: 'chat shouting does not mark a square; the streamer does',
+        async run(test) {
+          await test.press('squares', 'alpha\nbeta');
+          await test.say('alpha happened!', 'viewer_one');
+    
+          test.assertEqual(
+            test.state().cells[0].marked,
+            false,
+            'a viewer message never marks a square by itself'
+          );
+    
+          await test.press('board:0', '0');
+          test.assertEqual(test.state().cells[0].marked, true, 'the streamer press marks it');
+        },
+      },
+    ];
+    
+    export default tests;
+
+"Viewers type !fight to join a brawl, I press a button to run a round, and the "
+  3 cases, 11 assertions, 79 lines, 148714ms, 16,791 in / 8,162 out (16,128 cached, 7,354 thinking)
+  pins draws with test.random: yes   controls pressed: runRound
+
+    import type { GoofTestCase } from "@goofs/goof-sdk";
+    import type { State } from "./state";
+    
+    /**
+     * What the fight goof is for, asserted from outside: !fight builds the brawl, running a
+     * round with nobody in it does nothing, and a round with entrants voices an announcer line
+     * and puts the winner on the overlay.
+     */
+    const tests: GoofTestCase<State>[] = [
+      {
+        name: "typing !fight puts a viewer in the brawl",
+        async run(test) {
+          await test.say("!fight", "pixel_pat");
+    
+          const brawl = test.pool()["!fight"];
+          test.assert(brawl !== undefined, "a pool for !fight must exist after someone joins");
+          test.assertEqual(
+            brawl?.map((viewer) => viewer.displayName),
+            ["pixel_pat"],
+            "the viewer who typed the join command is in the brawl"
+          );
+        },
+      },
+    
+      {
+        name: "running a round before anyone has joined selects nobody and says why",
+        async run(test) {
+          const handled = await test.press("runRound");
+    
+          test.assert(handled, "the run-round button must be wired to something");
+          test.assertEqual(test.state().winnerName, null, "nobody can win an empty brawl");
+          test.assertEqual(test.state().narration, null, "there is nothing to narrate");
+          test.assert(
+            test.logs().some((entry) => entry.message.includes("!fight")),
+            "an empty brawl is normal, and the streamer should be told why nothing happened"
+          );
+        },
+      },
+    
+      {
+        name: "running a round voices an announcer line for a joined viewer and shows the winner",
+        async run(test) {
+          await test.say("!fight", "pixel_pat");
+          await test.say("!fight", "blocky_bob");
+    
+          test.assertEqual(
+            Object.values(test.pool()).flat().length,
+            2,
+            "both viewers are in the brawl before the round"
+          );
+    
+          // Winner is drawn from the brawl. Pinning the draw makes the outcome deterministic:
+          // the first entrant wins.
+          test.random([0]);
+          test.llm(["pixel_pat wins by knockout!"]);
+    
+          const handled = await test.press("runRound");
+    
+          test.assert(handled, "the run-round button must be wired to something");
+          test.assertEqual(
+            test.state().winnerName,
+            "pixel_pat",
+            "the overlay shows the drawn winner"
+          );
+          test.assertEqual(
+            test.state().narration,
+            "pixel_pat wins by knockout!",
+            "the overlay captions the announcer's narration"
+          );
+          test.assertEqual(
+            test.spoken(),
+            [{ text: "pixel_pat wins by knockout!", as: "announcer" }],
+            "the platform speaks the narration in the announcer voice"
+          );
+        },
+      },
+    ];
+    
+    export default tests;
+
+67,116 in / 23,546 out (65,152 cached, 21,162 thinking) across 4, 0 mechanical problems. Read the files — the columns cannot tell you whether a case asserts its own name.

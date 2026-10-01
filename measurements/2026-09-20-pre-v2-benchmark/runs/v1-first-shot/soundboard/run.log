@@ -1,0 +1,165 @@
+$ tsx scripts/generate-web.ts - --out /tmp/opencode/bench-v1/soundboard --attempts 1
+model=MiniMax-M3 reasoning=default tests-reasoning=default attempts=1
+describing: A soundboard: twelve pads I load my own sound clips onto and play from the panel.
+
+phase 1 — triage and draft
+  · running/triaging (round 1)
+  · running/drafting (round 1)
+[generation] b207c799-e1eb-40b2-bc56-94ede3d35dcc: drafting — minimax/MiniMax-M3 answered outside the requested schema
+  · scenarios
+
+drafted 6 scenarios:
+  1. The control panel shows twelve numbered pads that play a sound clip when clicked.
+  2. Each pad has a control to load a sound file from the streamer's computer.
+  3. A viewer hears the clip play on the stream when the streamer clicks its pad.
+  4. Clicking a pad that has no clip loaded does nothing.
+  5. Clicking a pad while its clip is playing restarts the clip from the beginning.
+  6. After a stream restart, every clip loaded onto a pad is still there.
+
+phase 2 — approving all 6 untouched, building
+  · running
+  · running/specifying (round 1)
+  · running/writing (round 1)
+[generation] 124a32f1-fa9f-4d68-888c-f76373a2be58: minimax/MiniMax-M3 answered outside the requested schema — asking once more
+[generation] job 124a32f1-fa9f-4d68-888c-f76373a2be58 failed RetryError [AI_RetryError]: Failed after 3 attempts. Last error: AI_APICallError: Cannot connect to API: Headers Timeout Error
+    at createRetryError (/var/home/arthur/dev/goofs-factory/node_modules/.pnpm/ai@7.0.66_zod@4.4.3/node_modules/ai/src/util/retry-with-exponential-backoff.ts:90:7)
+    at retryWithExponentialBackoffInternal (/var/home/arthur/dev/goofs-factory/node_modules/.pnpm/@ai-sdk+provider-utils@5.0.27_zod@4.4.3/node_modules/@ai-sdk/provider-utils/src/retry-with-exponential-backoff.ts:102:13)
+    at async execute (/var/home/arthur/dev/goofs-factory/node_modules/.pnpm/ai@7.0.66_zod@4.4.3/node_modules/ai/src/generate-text/generate-text.ts:1009:38)
+    at async runWithTracingChannelSpan (/var/home/arthur/dev/goofs-factory/node_modules/.pnpm/ai@7.0.66_zod@4.4.3/node_modules/ai/src/telemetry/tracing-channel-publisher.ts:76:12)
+    at async runInTracingChannelSpan (/var/home/arthur/dev/goofs-factory/node_modules/.pnpm/ai@7.0.66_zod@4.4.3/node_modules/ai/src/telemetry/create-telemetry-dispatcher.ts:127:7)
+    at async executeGenerateText (/var/home/arthur/dev/goofs-factory/node_modules/.pnpm/ai@7.0.66_zod@4.4.3/node_modules/ai/src/generate-text/generate-text.ts:857:11)
+    at async runWithTracingChannelSpan (/var/home/arthur/dev/goofs-factory/node_modules/.pnpm/ai@7.0.66_zod@4.4.3/node_modules/ai/src/telemetry/tracing-channel-publisher.ts:76:12)
+    at async runInTracingChannelSpan (/var/home/arthur/dev/goofs-factory/node_modules/.pnpm/ai@7.0.66_zod@4.4.3/node_modules/ai/src/telemetry/create-telemetry-dispatcher.ts:127:7)
+    at async generateText (/var/home/arthur/dev/goofs-factory/node_modules/.pnpm/ai@7.0.66_zod@4.4.3/node_modules/ai/src/generate-text/generate-text.ts:1543:10)
+    at async generateObjectAsText (/var/home/arthur/dev/goofs-factory/packages/llm/src/vendor.ts:318:18) {
+  cause: undefined,
+  reason: 'maxRetriesExceeded',
+  errors: [
+    APICallError [AI_APICallError]: Cannot connect to API: Headers Timeout Error
+        at handleFetchError (/var/home/arthur/dev/goofs-factory/node_modules/.pnpm/@ai-sdk+provider-utils@5.0.27_zod@4.4.3/node_modules/@ai-sdk/provider-utils/src/handle-fetch-error.ts:51:14)
+        at postToApi (/var/home/arthur/dev/goofs-factory/node_modules/.pnpm/@ai-sdk+provider-utils@5.0.27_zod@4.4.3/node_modules/@ai-sdk/provider-utils/src/post-to-api.ts:164:11)
+        at async postJsonToApi (/var/home/arthur/dev/goofs-factory/node_modules/.pnpm/@ai-sdk+provider-utils@5.0.27_zod@4.4.3/node_modules/@ai-sdk/provider-utils/src/post-to-api.ts:31:3)
+        at async _AnthropicMessagesBatchLanguageModel.doGenerate (/var/home/arthur/dev/goofs-factory/node_modules/.pnpm/@ai-sdk+anthropic@4.0.39_zod@4.4.3/node_modules/@ai-sdk/anthropic/src/anthropic-language-model.ts:978:9)
+        at async execute (/var/home/arthur/dev/goofs-factory/node_modules/.pnpm/ai@7.0.66_zod@4.4.3/node_modules/ai/src/generate-text/generate-text.ts:1014:23)
+        at async runWithTracingChannelSpan (/var/home/arthur/dev/goofs-factory/node_modules/.pnpm/ai@7.0.66_zod@4.4.3/node_modules/ai/src/telemetry/tracing-channel-publisher.ts:76:12)
+        at async executeLanguageModelCall (/var/home/arthur/dev/goofs-factory/node_modules/.pnpm/ai@7.0.66_zod@4.4.3/node_modules/ai/src/telemetry/create-telemetry-dispatcher.ts:184:14)
+        at async <anonymous> (/var/home/arthur/dev/goofs-factory/node_modules/.pnpm/ai@7.0.66_zod@4.4.3/node_modules/ai/src/generate-text/generate-text.ts:1010:32)
+        at async retryWithExponentialBackoffInternal (/var/home/arthur/dev/goofs-factory/node_modules/.pnpm/@ai-sdk+provider-utils@5.0.27_zod@4.4.3/node_modules/@ai-sdk/provider-utils/src/retry-with-exponential-backoff.ts:87:12)
+        at async execute (/var/home/arthur/dev/goofs-factory/node_modules/.pnpm/ai@7.0.66_zod@4.4.3/node_modules/ai/src/generate-text/generate-text.ts:1009:38) {
+      cause: [HeadersTimeoutError],
+      url: 'https://api.minimax.io/anthropic/v1/messages',
+      requestBodyValues: [Object],
+      statusCode: undefined,
+      responseHeaders: undefined,
+      responseBody: undefined,
+      isRetryable: true,
+      data: undefined,
+      [Symbol(vercel.ai.error)]: true,
+      [Symbol(vercel.ai.error.AI_APICallError)]: true
+    },
+    APICallError [AI_APICallError]: Cannot connect to API: Headers Timeout Error
+        at handleFetchError (/var/home/arthur/dev/goofs-factory/node_modules/.pnpm/@ai-sdk+provider-utils@5.0.27_zod@4.4.3/node_modules/@ai-sdk/provider-utils/src/handle-fetch-error.ts:51:14)
+        at postToApi (/var/home/arthur/dev/goofs-factory/node_modules/.pnpm/@ai-sdk+provider-utils@5.0.27_zod@4.4.3/node_modules/@ai-sdk/provider-utils/src/post-to-api.ts:164:11)
+        at async postJsonToApi (/var/home/arthur/dev/goofs-factory/node_modules/.pnpm/@ai-sdk+provider-utils@5.0.27_zod@4.4.3/node_modules/@ai-sdk/provider-utils/src/post-to-api.ts:31:3)
+        at async _AnthropicMessagesBatchLanguageModel.doGenerate (/var/home/arthur/dev/goofs-factory/node_modules/.pnpm/@ai-sdk+anthropic@4.0.39_zod@4.4.3/node_modules/@ai-sdk/anthropic/src/anthropic-language-model.ts:978:9)
+        at async execute (/var/home/arthur/dev/goofs-factory/node_modules/.pnpm/ai@7.0.66_zod@4.4.3/node_modules/ai/src/generate-text/generate-text.ts:1014:23)
+        at async runWithTracingChannelSpan (/var/home/arthur/dev/goofs-factory/node_modules/.pnpm/ai@7.0.66_zod@4.4.3/node_modules/ai/src/telemetry/tracing-channel-publisher.ts:76:12)
+        at async executeLanguageModelCall (/var/home/arthur/dev/goofs-factory/node_modules/.pnpm/ai@7.0.66_zod@4.4.3/node_modules/ai/src/telemetry/create-telemetry-dispatcher.ts:184:14)
+        at async <anonymous> (/var/home/arthur/dev/goofs-factory/node_modules/.pnpm/ai@7.0.66_zod@4.4.3/node_modules/ai/src/generate-text/generate-text.ts:1010:32)
+        at async retryWithExponentialBackoffInternal (/var/home/arthur/dev/goofs-factory/node_modules/.pnpm/@ai-sdk+provider-utils@5.0.27_zod@4.4.3/node_modules/@ai-sdk/provider-utils/src/retry-with-exponential-backoff.ts:87:12)
+        at async execute (/var/home/arthur/dev/goofs-factory/node_modules/.pnpm/ai@7.0.66_zod@4.4.3/node_modules/ai/src/generate-text/generate-text.ts:1009:38) {
+      cause: [HeadersTimeoutError],
+      url: 'https://api.minimax.io/anthropic/v1/messages',
+      requestBodyValues: [Object],
+      statusCode: undefined,
+      responseHeaders: undefined,
+      responseBody: undefined,
+      isRetryable: true,
+      data: undefined,
+      [Symbol(vercel.ai.error)]: true,
+      [Symbol(vercel.ai.error.AI_APICallError)]: true
+    },
+    APICallError [AI_APICallError]: Cannot connect to API: Headers Timeout Error
+        at handleFetchError (/var/home/arthur/dev/goofs-factory/node_modules/.pnpm/@ai-sdk+provider-utils@5.0.27_zod@4.4.3/node_modules/@ai-sdk/provider-utils/src/handle-fetch-error.ts:51:14)
+        at postToApi (/var/home/arthur/dev/goofs-factory/node_modules/.pnpm/@ai-sdk+provider-utils@5.0.27_zod@4.4.3/node_modules/@ai-sdk/provider-utils/src/post-to-api.ts:164:11)
+        at async postJsonToApi (/var/home/arthur/dev/goofs-factory/node_modules/.pnpm/@ai-sdk+provider-utils@5.0.27_zod@4.4.3/node_modules/@ai-sdk/provider-utils/src/post-to-api.ts:31:3)
+        at async _AnthropicMessagesBatchLanguageModel.doGenerate (/var/home/arthur/dev/goofs-factory/node_modules/.pnpm/@ai-sdk+anthropic@4.0.39_zod@4.4.3/node_modules/@ai-sdk/anthropic/src/anthropic-language-model.ts:978:9)
+        at async execute (/var/home/arthur/dev/goofs-factory/node_modules/.pnpm/ai@7.0.66_zod@4.4.3/node_modules/ai/src/generate-text/generate-text.ts:1014:23)
+        at async runWithTracingChannelSpan (/var/home/arthur/dev/goofs-factory/node_modules/.pnpm/ai@7.0.66_zod@4.4.3/node_modules/ai/src/telemetry/tracing-channel-publisher.ts:76:12)
+        at async executeLanguageModelCall (/var/home/arthur/dev/goofs-factory/node_modules/.pnpm/ai@7.0.66_zod@4.4.3/node_modules/ai/src/telemetry/create-telemetry-dispatcher.ts:184:14)
+        at async <anonymous> (/var/home/arthur/dev/goofs-factory/node_modules/.pnpm/ai@7.0.66_zod@4.4.3/node_modules/ai/src/generate-text/generate-text.ts:1010:32)
+        at async retryWithExponentialBackoffInternal (/var/home/arthur/dev/goofs-factory/node_modules/.pnpm/@ai-sdk+provider-utils@5.0.27_zod@4.4.3/node_modules/@ai-sdk/provider-utils/src/retry-with-exponential-backoff.ts:87:12)
+        at async execute (/var/home/arthur/dev/goofs-factory/node_modules/.pnpm/ai@7.0.66_zod@4.4.3/node_modules/ai/src/generate-text/generate-text.ts:1009:38) {
+      cause: [HeadersTimeoutError],
+      url: 'https://api.minimax.io/anthropic/v1/messages',
+      requestBodyValues: [Object],
+      statusCode: undefined,
+      responseHeaders: undefined,
+      responseBody: undefined,
+      isRetryable: true,
+      data: undefined,
+      [Symbol(vercel.ai.error)]: true,
+      [Symbol(vercel.ai.error.AI_APICallError)]: true
+    }
+  ],
+  lastError: APICallError [AI_APICallError]: Cannot connect to API: Headers Timeout Error
+      at handleFetchError (/var/home/arthur/dev/goofs-factory/node_modules/.pnpm/@ai-sdk+provider-utils@5.0.27_zod@4.4.3/node_modules/@ai-sdk/provider-utils/src/handle-fetch-error.ts:51:14)
+      at postToApi (/var/home/arthur/dev/goofs-factory/node_modules/.pnpm/@ai-sdk+provider-utils@5.0.27_zod@4.4.3/node_modules/@ai-sdk/provider-utils/src/post-to-api.ts:164:11)
+      at async postJsonToApi (/var/home/arthur/dev/goofs-factory/node_modules/.pnpm/@ai-sdk+provider-utils@5.0.27_zod@4.4.3/node_modules/@ai-sdk/provider-utils/src/post-to-api.ts:31:3)
+      at async _AnthropicMessagesBatchLanguageModel.doGenerate (/var/home/arthur/dev/goofs-factory/node_modules/.pnpm/@ai-sdk+anthropic@4.0.39_zod@4.4.3/node_modules/@ai-sdk/anthropic/src/anthropic-language-model.ts:978:9)
+      at async execute (/var/home/arthur/dev/goofs-factory/node_modules/.pnpm/ai@7.0.66_zod@4.4.3/node_modules/ai/src/generate-text/generate-text.ts:1014:23)
+      at async runWithTracingChannelSpan (/var/home/arthur/dev/goofs-factory/node_modules/.pnpm/ai@7.0.66_zod@4.4.3/node_modules/ai/src/telemetry/tracing-channel-publisher.ts:76:12)
+      at async executeLanguageModelCall (/var/home/arthur/dev/goofs-factory/node_modules/.pnpm/ai@7.0.66_zod@4.4.3/node_modules/ai/src/telemetry/create-telemetry-dispatcher.ts:184:14)
+      at async <anonymous> (/var/home/arthur/dev/goofs-factory/node_modules/.pnpm/ai@7.0.66_zod@4.4.3/node_modules/ai/src/generate-text/generate-text.ts:1010:32)
+      at async retryWithExponentialBackoffInternal (/var/home/arthur/dev/goofs-factory/node_modules/.pnpm/@ai-sdk+provider-utils@5.0.27_zod@4.4.3/node_modules/@ai-sdk/provider-utils/src/retry-with-exponential-backoff.ts:87:12)
+      at async execute (/var/home/arthur/dev/goofs-factory/node_modules/.pnpm/ai@7.0.66_zod@4.4.3/node_modules/ai/src/generate-text/generate-text.ts:1009:38) {
+    cause: HeadersTimeoutError: Headers Timeout Error
+        at FastTimer.onParserTimeout [as _onTimeout] (node:internal/deps/undici/undici:6391:32)
+        at Timeout.onTick [as _onTimeout] (node:internal/deps/undici/undici:2354:17)
+        at listOnTimeout (node:internal/timers:585:17)
+        at process.processTimers (node:internal/timers:521:7) {
+      code: 'UND_ERR_HEADERS_TIMEOUT',
+      [Symbol(undici.error.UND_ERR)]: true,
+      [Symbol(undici.error.UND_ERR_HEADERS_TIMEOUT)]: true
+    },
+    url: 'https://api.minimax.io/anthropic/v1/messages',
+    requestBodyValues: {
+      model: 'MiniMax-M3',
+      max_tokens: 32000,
+      temperature: undefined,
+      top_k: undefined,
+      top_p: undefined,
+      stop_sequences: undefined,
+      thinking: [Object],
+      system: [Array],
+      messages: [Array],
+      tools: undefined,
+      tool_choice: undefined,
+      stream: undefined
+    },
+    statusCode: undefined,
+    responseHeaders: undefined,
+    responseBody: undefined,
+    isRetryable: true,
+    data: undefined,
+    [Symbol(vercel.ai.error)]: true,
+    [Symbol(vercel.ai.error.AI_APICallError)]: true
+  },
+  [Symbol(vercel.ai.error)]: true,
+  [Symbol(vercel.ai.error.AI_RetryError)]: true
+}
+  · failed
+
+======================================================================
+(unnamed) — 
+status failed after 0 round(s), 1050.4s wall
+
+5 metered calls this run: 56491 in / 31327 out (21120 cached)
+
+written to /tmp/opencode/bench-v1/soundboard
+
+not converged — inspect the last round with:
+  pnpm --filter @goofs/runtime validate-bundle /tmp/opencode/bench-v1/soundboard/round-1 --platform twitch
+/var/home/arthur/dev/goofs-factory/apps/runtime:
+[ERR_PNPM_RECURSIVE_RUN_FIRST_FAIL] @goofs/runtime@0.0.1 generate-web: `tsx scripts/generate-web.ts - --out /tmp/opencode/bench-v1/soundboard --attempts 1`
+Exit status 1

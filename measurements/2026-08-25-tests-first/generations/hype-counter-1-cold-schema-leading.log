@@ -1,0 +1,16 @@
+$ tsx scripts/generate-goof.ts 'chat types !hype and a counter on the overlay goes up by one, and a button on my control panel resets it to zero'
+provider=deepseek model=deepseek-v4-pro real=true
+example=spotlight attempts=3 reasoning=high (default)
+describing: chat types !hype and a counter on the overlay goes up by one, and a button on my control panel resets it to zero
+
+tests: 48 lines (16,775 in / 3,728 out (0 cached, 3,193 thinking))
+(node:2750521) Warning: AI SDK Warning System: To turn off warning logging, set the AI_SDK_LOG_WARNINGS global to false.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:2750521) Warning: AI SDK Warning (deepseek.chat / deepseek-v4-pro): The feature "responseFormat JSON schema" is used in a compatibility mode. JSON response schema is injected into the system message.
+(node:2750521) Warning: AI SDK Warning (deepseek.chat / deepseek-v4-pro): The feature "responseFormat JSON schema" is used in a compatibility mode. JSON response schema is injected into the system message.
+round 1: generated, valid (16,986 in / 3,034 out (0 cached, 2,503 thinking))
+
+Hype Counter — Counts each chat message that says !hype and shows the running total on the overlay; a panel button resets it to zero.
+2 calls, 33,761 in / 6,762 out (0 cached, 5,696 thinking), billed as deepseek/deepseek-v4-pro, 109.3s
+written to /var/home/arthur/dev/goofs-factory/apps/runtime/generated/hype-counter
+compiled: 1550fbc3bfbf, capabilities [chat:read], 1 controls, with an overlay

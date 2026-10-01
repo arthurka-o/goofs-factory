@@ -1,0 +1,33 @@
+$ tsx scripts/generate-web.ts 'Viewers type !join to jump into a boss fight against a shared monster that starts at 150 HP. While someone is in the fight, every message they send in chat deals 1 damage to the boss. The overlay shows the boss'"'"'s current HP as a bar and a list of everyone who has joined, with each fighter'"'"'s total damage next to their name. When the boss hits 0 HP the overlay freezes on a '"'"'DEFEATED by <name>'"'"' banner naming whoever dealt the final hit, and chat messages stop counting until I press a '"'"'Summon new boss'"'"' button on my control panel, which puts the boss back to full HP and empties the fighter list. If a viewer types !join when they are already in the fight nothing changes, they don'"'"'t get added twice. If a viewer types !leave they drop off the fighter list and their messages stop dealing damage, but the damage they already dealt still counts toward the boss.'
+describing: Viewers type !join to jump into a boss fight against a shared monster that starts at 150 HP. While someone is in the fight, every message they send in chat deals 1 damage to the boss. The overlay shows the boss's current HP as a bar and a list of everyone who has joined, with each fighter's total damage next to their name. When the boss hits 0 HP the overlay freezes on a 'DEFEATED by <name>' banner naming whoever dealt the final hit, and chat messages stop counting until I press a 'Summon new boss' button on my control panel, which puts the boss back to full HP and empties the fighter list. If a viewer types !join when they are already in the fight nothing changes, they don't get added twice. If a viewer types !leave they drop off the fighter list and their messages stop dealing damage, but the damage they already dealt still counts toward the boss.
+
+phase 1 — triage and draft
+  · running/triaging (round 1)
+  · running/drafting (round 1)
+  · scenarios
+
+drafted 7 scenarios:
+  1. When the stream starts, the boss is at full HP and the fighter list is empty.
+  2. Typing !join adds you to the fighter list, and from then on every message you send deals 1 damage to the boss.
+  3. If you type !join while already in the fight, nothing changes.
+  4. If you type !leave, you leave the fight and your messages stop dealing damage, but your previous damage still counts.
+  5. When the boss's HP reaches 0, the overlay freezes on a 'DEFEATED by <name>' banner and chat messages stop counting until the streamer presses the 'Summon new boss' button.
+  6. Pressing 'Summon new boss' puts the boss back to full HP and empties the fighter list.
+  7. Even if the stream ends and restarts, the boss's current HP, the fighter list, and everyone's damage are exactly as they were.
+
+phase 2 — approving all 7 untouched, building
+  · running
+  · running/specifying (round 1)
+  · running/writing (round 1)
+  · running/testing (round 1)
+  · running/compiling (round 1)
+  · done
+
+======================================================================
+Shared Boss Fight — Viewers type !join to fight a shared 150 HP boss; every chat message from a fighter deals 1 damage until the boss is defeated, then the streamer summons a new one.
+status done after 1 round(s), 389.0s wall
+  round 1: valid — 20063 in / 13050 out (9856 cached)
+
+4 metered calls this run: 41384 in / 27591 out (9856 cached)
+
+written to /var/home/arthur/dev/goofs-factory/apps/runtime/generated/web/shared-boss-fight

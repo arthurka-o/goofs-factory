@@ -1,0 +1,44 @@
+$ tsx scripts/generate-web.ts - --out /tmp/opencode/bench-v1/spotlight-worked-example --attempts 1
+model=MiniMax-M3 reasoning=default tests-reasoning=default attempts=1
+describing: A randomly chosen viewer gets their name on stream and their messages spoken.
+
+phase 1 — triage and draft
+  · running/triaging (round 1)
+  · running/drafting (round 1)
+[generation] 02ebf1e1-a4a8-4736-9608-683f2068326b: drafting — minimax/MiniMax-M3 answered outside the requested schema
+  · scenarios
+
+drafted 6 scenarios:
+  1. The streamer picks a random viewer and their name appears on the overlay.
+  2. Chat messages from the picked viewer are read out loud.
+  3. Messages from anyone else are not spoken.
+  4. Before the streamer picks anyone, the overlay is blank and nothing is spoken.
+  5. Pressing the pick button again chooses a new random viewer.
+  6. The picked viewer is still picked after the stream restarts.
+
+phase 2 — approving all 6 untouched, building
+  · running
+  · running/specifying (round 1)
+  · running/writing (round 1)
+[generation] fb87953b-4e69-4d50-9b92-1a2a39566641: minimax/MiniMax-M3 answered outside the requested schema — asking once more
+  · running/testing (round 1)
+  · failed
+
+======================================================================
+Viewer Spotlight — A randomly chosen viewer from the opt-in pool has their name on the overlay and their chat messages read aloud.
+status failed after 1 round(s), 151.5s wall
+  round 1: 1 problem(s) — 48332 in / 21810 out (256 cached)
+      logic.test.ts: Pressing the pick button again chooses a new random viewer.: a viewer was picked on the first reroll
+
+6 metered calls this run: 101407 in / 46474 out (5676 cached)
+
+unresolved problems:
+  logic.test.ts: Pressing the pick button again chooses a new random viewer.: a viewer was picked on the first reroll
+
+written to /tmp/opencode/bench-v1/spotlight-worked-example
+
+not converged — inspect the last round with:
+  pnpm --filter @goofs/runtime validate-bundle /tmp/opencode/bench-v1/spotlight-worked-example/round-1 --platform twitch
+/var/home/arthur/dev/goofs-factory/apps/runtime:
+[ERR_PNPM_RECURSIVE_RUN_FIRST_FAIL] @goofs/runtime@0.0.1 generate-web: `tsx scripts/generate-web.ts - --out /tmp/opencode/bench-v1/spotlight-worked-example --attempts 1`
+Exit status 1
