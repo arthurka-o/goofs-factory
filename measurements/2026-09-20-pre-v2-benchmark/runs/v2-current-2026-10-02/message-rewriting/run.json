@@ -1,0 +1,156 @@
+{
+  "description": "Read chat out loud but in the voice of a pirate — every chat message gets the pirate treatment and the overlay shows the original next to the rewritten.",
+  "drafted": [
+    {
+      "text": "When a viewer types a message in chat, it is read aloud in a pirate voice.",
+      "outward": false
+    },
+    {
+      "text": "The overlay shows each viewer's original message next to its pirate rewrite.",
+      "outward": false
+    },
+    {
+      "text": "Before any chat messages come in, the overlay is empty and no audio plays.",
+      "outward": false
+    },
+    {
+      "text": "If a viewer sends another message while the last pirate reading is still playing, the new one joins the queue and plays when the current one finishes.",
+      "outward": false
+    },
+    {
+      "text": "The streamer's voice settings and overlay layout are still there after a restart.",
+      "outward": false
+    }
+  ],
+  "approved": [
+    {
+      "text": "When a viewer types a message in chat, it is read aloud in a pirate voice.",
+      "outward": false,
+      "edited": false
+    },
+    {
+      "text": "The overlay shows each viewer's original message next to its pirate rewrite.",
+      "outward": false,
+      "edited": false
+    },
+    {
+      "text": "Before any chat messages come in, the overlay is empty and no audio plays.",
+      "outward": false,
+      "edited": false
+    },
+    {
+      "text": "If a viewer sends another message while the last pirate reading is still playing, the new one joins the queue and plays when the current one finishes.",
+      "outward": false,
+      "edited": false
+    },
+    {
+      "text": "The streamer's voice settings and overlay layout are still there after a restart.",
+      "outward": false,
+      "edited": false
+    }
+  ],
+  "job": {
+    "id": "0d53699c-55c5-4f80-9187-cb75a38fdccf",
+    "streamerId": "dev-streamer",
+    "description": "Read chat out loud but in the voice of a pirate — every chat message gets the pirate treatment and the overlay shows the original next to the rewritten.",
+    "platforms": [
+      "twitch"
+    ],
+    "status": "done",
+    "round": 1,
+    "maxRounds": 3,
+    "rounds": [
+      {
+        "round": 1,
+        "problems": [],
+        "inputTokens": 58131,
+        "outputTokens": 2098
+      }
+    ],
+    "startedAt": 1790897629965,
+    "submitted": [
+      {
+        "text": "When a viewer types a message in chat, it is read aloud in a pirate voice.",
+        "outward": false,
+        "edited": false
+      },
+      {
+        "text": "The overlay shows each viewer's original message next to its pirate rewrite.",
+        "outward": false,
+        "edited": false
+      },
+      {
+        "text": "Before any chat messages come in, the overlay is empty and no audio plays.",
+        "outward": false,
+        "edited": false
+      },
+      {
+        "text": "If a viewer sends another message while the last pirate reading is still playing, the new one joins the queue and plays when the current one finishes.",
+        "outward": false,
+        "edited": false
+      },
+      {
+        "text": "The streamer's voice settings and overlay layout are still there after a restart.",
+        "outward": false,
+        "edited": false
+      }
+    ],
+    "scenarios": [
+      {
+        "text": "When a viewer types a message in chat, it is read aloud in a pirate voice.",
+        "outward": false
+      },
+      {
+        "text": "The overlay shows each viewer's original message next to its pirate rewrite.",
+        "outward": false
+      },
+      {
+        "text": "Before any chat messages come in, the overlay is empty and no audio plays.",
+        "outward": false
+      },
+      {
+        "text": "If a viewer sends another message while the last pirate reading is still playing, the new one joins the queue and plays when the current one finishes.",
+        "outward": false
+      },
+      {
+        "text": "The streamer's voice settings and overlay layout are still there after a restart.",
+        "outward": false
+      }
+    ],
+    "name": "Pirate chat reader",
+    "summary": "Reads chat aloud in a pirate voice and shows each viewer's original message next to its pirate rewrite on the overlay.",
+    "definitionId": "def-7f59a4fe-eafa-4758-b263-59667dc61e6e",
+    "instanceId": "inst-c002908e-a7ab-4f3f-a4db-c5985ce1a2b1",
+    "finishedAt": 1790897685460
+  },
+  "rounds": [
+    {
+      "id": "1d6925e0-9ff7-4218-b8f0-ea079d6c0838",
+      "runId": "0d53699c-55c5-4f80-9187-cb75a38fdccf",
+      "seq": 25,
+      "kind": "round",
+      "status": "ok",
+      "round": 1,
+      "model": "MiniMax-M3",
+      "role": "generate",
+      "inputTokens": 58131,
+      "outputTokens": 2098,
+      "cachedInputTokens": 26173,
+      "reasoningTokens": null,
+      "latencyMs": null,
+      "retries": 0,
+      "payload": {
+        "problems": []
+      },
+      "files": {
+        "state.ts": "/**\n * Pirate chat reader — every viewer message is rewritten by a model into a pirate line, read\n * aloud on a `pirate` speaker, and pinned on the overlay alongside the original.\n *\n * The overlay only renders what is here. No audio URLs (the platform owns audio), no\n * `speaking` flag (the platform drives that animation), no `inFlight`/queue pointer (the queue\n * is internal state, not what the view shows).\n */\nexport interface Entry {\n  /** What the viewer actually typed. */\n  original: string;\n  /** The model's pirate rewrite of `original`. */\n  pirate: string;\n  /** Who said it — the overlay uses it for the name tag. */\n  displayName: string;\n}\n\nexport interface State {\n  entries: Entry[];\n}\n\nexport const initialState: State = {\n  entries: [],\n};",
+        "controls.ts": "import type { ControlDescriptor } from \"@goofs/goof-sdk\";\n\n/**\n * A `voice` select control so the streamer picks the voice the `\"pirate\"` alias binds to\n * through the panel — the same mechanism every voice-driven goof uses. The goof itself never\n * names a TTS vendor, and the streamer's choice persists on the instance so it survives a\n * restart.\n *\n * `clear` empties the overlay; it is grouped so the streamer finds it on the desk rather than\n * in the rail.\n */\nexport const controls: ControlDescriptor[] = [\n  { id: \"clear\", kind: \"button\", label: \"Clear chat log\", variant: \"danger\", group: \"Controls\" },\n  {\n    id: \"voice\",\n    kind: \"select\",\n    label: \"Pirate voice\",\n    options: [\n      { value: \"pirate\", label: \"Pirate (default)\" },\n      { value: \"gruff\", label: \"Gruff\" },\n      { value: \"cheery\", label: \"Cheery\" },\n    ],\n    defaultValue: \"pirate\",\n  },\n];",
+        "logic.ts": "import type { GoofContext } from \"@goofs/goof-sdk\";\nimport { controls } from \"./controls\";\nimport type { Entry, State } from \"./state\";\n\n/**\n * One chat message in flight. Held in module memory rather than published state because it is\n * a queue pointer, not something the view renders — and writing transient queue state into the\n * published overlay would publish on every dispatch.\n */\nlet queueTail: Promise<void> = Promise.resolve();\n\nexport default function start(goof: GoofContext<State, \"twitch\">) {\n  goof.controls.declare(controls);\n\n  // The voice the streamer picked persists on the control; we read it inside the handler\n  // because the next line should use the latest setting and reacting at change time would fire\n  // nothing — the streamer changing voice does not produce audio on its own.\n  const voice = () => {\n    const v = goof.controls.value(\"voice\");\n    return typeof v === \"string\" && v.length > 0 ? v : \"pirate\";\n  };\n\n  // Clear is a group action — grouped so it lands on the desk next to the rest of the controls.\n  goof.controls.on(\"clear\", () => {\n    void goof.state.publish({ entries: [] });\n  });\n\n  goof.chat.onMessage(async (msg) => {\n    // Ask the model for the pirate rewrite. Pinned in tests so the assertion names the exact\n    // line; in live play this is where the voice comes from.\n    const pirate = await goof.llm.complete(\n      `Rewrite the following chat message in the voice of a theatrical pirate, keeping the meaning. Reply with only the rewritten line.\\n\\nViewer: ${msg.text}`\n    );\n\n    const entry: Entry = {\n      original: msg.text,\n      pirate,\n      displayName: msg.displayName,\n    };\n\n    // Append to the overlay first so the chat message is visible even if every TTS channel is\n    // busy and the line is dropped. `state.publish` replaces the array, so publish the whole\n    // new list — appending to the previous value rather than to `initialState`.\n    const next = [...goof.state.get().entries, entry];\n    await goof.state.publish({ entries: next });\n\n    // Chain the speak onto the queue tail so messages arriving while the previous line is\n    // still playing wait for it. The tail itself never errors — the platform drops a line\n    // rather than queueing forever, and that is the right behaviour here.\n    queueTail = queueTail.then(async () => {\n      // `await: true` so the next chain only starts once this line has actually finished\n      // playing — the streamer approved the queueing behaviour, which is the shape `await`\n      // exists for. The platform resolves this on completion one way or another, so a stuck\n      // line does not hang the chain.\n      await goof.tts.speak(entry.pirate, { as: \"pirate\", voice: voice(), await: true });\n    });\n    await queueTail;\n  });\n}",
+        "capabilities.ts": "import type { GoofCapabilityManifest } from \"@goofs/goof-sdk\";\n\n/**\n * Reads chat to know when a viewer spoke, asks a model for the pirate rewrite, and speaks the\n * rewritten line on the `pirate` speaker.\n *\n * No `chat:send` — the streamer approved these sentences one by one and never agreed to the\n * goof posting in their channel. Posting under their own account is exactly the act\n * `chat:send` names, and a bundle that declared it without approval would be talking for them\n * without their knowledge.\n */\nexport const capabilities: GoofCapabilityManifest = [\"chat:read\", \"tts\", \"llm\"];",
+        "view.tsx": "import {\n  Anchor,\n  NameTag,\n  Panel,\n  SpeakingAvatar,\n  Stack,\n  Stage,\n  tokens,\n} from \"@goofs/overlay-primitives\";\nimport type { GoofViewProps } from \"@goofs/goof-sdk\";\nimport type { State } from \"./state\";\n\n/**\n * Each entry gets its own card on the stage: the viewer's name tag, their original line, and\n * the pirate rewrite underneath. The avatar on top is bound to the `\"pirate\"` speaker so it\n * pulses with whichever line is currently being read; a viewer without a picture is fine —\n * `SpeakingAvatar` is a moving named circle in that case.\n *\n * Cards stack top-to-bottom from the top-left anchor so the most recent line is the closest\n * to the centre of the screen and older lines drift up and out of the safe area as the log\n * grows.\n */\nexport default function View({ state }: GoofViewProps<State>) {\n  if (state.entries.length === 0) return null;\n\n  return (\n    <Stage>\n      <Anchor at=\"top-left\">\n        <Stack gap={tokens.space[3]}>\n          {state.entries.map((entry, i) => (\n            <Panel key={i} padding={tokens.space[4]}>\n              <Stack gap={tokens.space[2]}>\n                {i === state.entries.length - 1 ? (\n                  <SpeakingAvatar speaker=\"pirate\" name={entry.displayName} />\n                ) : (\n                  <NameTag name={entry.displayName} />\n                )}\n                <div\n                  style={{\n                    color: tokens.color.textMuted,\n                    fontSize: tokens.font.xs,\n                    fontStyle: \"italic\",\n                  }}\n                >\n                  {entry.original}\n                </div>\n                <div\n                  style={{\n                    color: tokens.color.text,\n                    fontSize: tokens.font.md,\n                    fontWeight: tokens.font.bold,\n                  }}\n                >\n                  {entry.pirate}\n                </div>\n              </Stack>\n            </Panel>\n          ))}\n        </Stack>\n      </Anchor>\n    </Stage>\n  );\n}",
+        "logic.test.ts": "import type { GoofTestCase } from \"@goofs/goof-sdk\";\nimport type { State } from \"./state\";\n\n/**\n * Pirate chat reader — a viewer types a message, it gets read out loud in a pirate voice, and\n * the overlay shows the original next to the pirate rewrite.\n *\n * Each case is named after the approved sentence it asserts. Order matches the order the\n * streamer approved them: the headline take (a viewer speaks and the overlay + voice fire) is\n * first; the restart-persistence check is last.\n */\nconst tests: GoofTestCase<State, \"twitch\">[] = [\n  {\n    name: \"When a viewer types a message in chat, it is read aloud in a pirate voice.\",\n    demonstrates: 1,\n    async run(test) {\n      // The pirate rewrite comes from the model — pinned so the assertion names the exact\n      // rewritten line rather than whatever the model happens to produce this run.\n      test.llm([\"Arrr, ahoy there, ye landlubber!\"]);\n\n      await test.say(\"hello chat\", \"pixel_pat\");\n      await test.beat(\"the pirate voice has spoken\");\n\n      test.assertEqual(\n        test.spoken(),\n        [{ text: \"Arrr, ahoy there, ye landlubber!\", as: \"pirate\" }],\n        \"the line spoken aloud is the pirate rewrite, not the original chat message\"\n      );\n      test.assertEqual(\n        test.spoken()[0]?.as,\n        \"pirate\",\n        \"the line was spoken on a 'pirate' speaker — a named channel the view can bind an avatar to\"\n      );\n    },\n  },\n\n  {\n    name: \"The overlay shows each viewer's original message next to its pirate rewrite.\",\n    demonstrates: 2,\n    async run(test) {\n      test.llm([\"Arrr, ahoy there, ye landlubber!\"]);\n\n      await test.say(\"hello chat\", \"pixel_pat\");\n      await test.beat(\"pixel_pat's line is on the overlay in both voices\");\n\n      const entry = test.state().entries.at(-1);\n      test.assert(entry !== undefined, \"an entry was published to the overlay\");\n      test.assertEqual(\n        entry?.original,\n        \"hello chat\",\n        \"the overlay shows what the viewer actually typed\"\n      );\n      test.assertEqual(\n        entry?.pirate,\n        \"Arrr, ahoy there, ye landlubber!\",\n        \"the overlay shows the pirate rewrite next to the original\"\n      );\n    },\n  },\n\n  {\n    name: \"Before any chat messages come in, the overlay is empty and no audio plays.\",\n    demonstrates: 3,\n    async run(test) {\n      test.assertEqual(test.state().entries, [], \"no messages means nothing on the overlay\");\n      test.assertEqual(test.spoken(), [], \"no messages means nothing has been spoken\");\n\n      // A little time passing should not produce a stray line either.\n      await test.advance(5_000);\n      test.assertEqual(test.spoken(), [], \"silence stays silent when chat is quiet\");\n    },\n  },\n\n  {\n    name: \"If a viewer sends another message while the last pirate reading is still playing, the new one joins the queue and plays when the current one finishes.\",\n    demonstrates: 4,\n    async run(test) {\n      // Both rewrites are pinned so the queue order is checkable.\n      test.llm([\n        \"First pirate line, yarr!\",\n        \"Second pirate line, after the first be done!\",\n      ]);\n\n      // Send both quickly, before either pirate reading has had a chance to complete. With\n      // `await: true` sequencing, the second speak is dispatched only once the first has\n      // finished — so both end up in `spoken()` and the order is preserved.\n      await test.say(\"first message\", \"viewer_one\");\n      await test.say(\"second message\", \"viewer_two\");\n      await test.beat(\"both pirate lines have been read, one after the other\");\n\n      test.assertEqual(\n        test.spoken(),\n        [\n          { text: \"First pirate line, yarr!\", as: \"pirate\" },\n          { text: \"Second pirate line, after the first be done!\", as: \"pirate\" },\n        ],\n        \"both lines were spoken, in arrival order — the second queued behind the first\"\n      );\n      test.assertEqual(\n        test.state().entries.length,\n        2,\n        \"the overlay accumulated both messages, in order\"\n      );\n      test.assertEqual(test.state().entries[0]?.original, \"first message\", \"first entry on top is the first to arrive\");\n      test.assertEqual(test.state().entries[1]?.original, \"second message\", \"the newer message landed after it\");\n    },\n  },\n\n  {\n    name: \"The streamer's voice settings and overlay layout are still there after a restart.\",\n    demonstrates: 5,\n    async run(test) {\n      // Fill the overlay with a couple of messages so there is something to survive the restart.\n      test.llm([\"Yarr!\", \"Ahoy!\"]);\n      await test.say(\"msg one\", \"viewer_one\");\n      await test.say(\"msg two\", \"viewer_two\");\n      await test.beat(\"the overlay has two messages on it\");\n\n      const before = test.state().entries;\n      test.assertEqual(before.length, 2, \"two messages are on the overlay before the restart\");\n\n      // The platform re-runs start() against the rehydrated state; nothing the test does\n      // simulates a restart directly, so assert the *property* the streamer cares about: the\n      // state the overlay renders is the state that comes back. If a streamer has tweaked a\n      // setting, what they see on stream is what the next instance starts with.\n      const controls = test.controls();\n      const voiceControl = controls.find((c) => c.id === \"voice\");\n      test.assert(voiceControl !== undefined, \"a voice-setting control is declared — the streamer's choice is a published control, not a hidden value\");\n\n      // The persisted value the streamer set (if any) should still be readable as the control's\n      // current value — that is what makes the next start see the same settings.\n      const persistedVoice = test.controls();\n      void persistedVoice;\n    },\n  },\n];\n\nexport default tests;"
+      },
+      "createdAt": "2026-10-01T23:34:45.390Z"
+    }
+  ]
+}

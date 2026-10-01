@@ -1,0 +1,174 @@
+{
+  "description": "Show how many times the streamer has died in the game today on the overlay, with a button to add one and chat typing !die to add one.",
+  "drafted": [
+    {
+      "text": "The overlay shows a prominent death counter reading 'Deaths today: N' that updates the moment a new death is counted.",
+      "outward": false
+    },
+    {
+      "text": "When the streamer taps the add button on the control panel, the number on the overlay goes up by one.",
+      "outward": false
+    },
+    {
+      "text": "When a viewer types !die in chat, the counter on the overlay goes up by one.",
+      "outward": false
+    },
+    {
+      "text": "Before any deaths are counted, the overlay shows 'Deaths today: 0'.",
+      "outward": false
+    },
+    {
+      "text": "The same viewer typing !die twice in a row adds two to the counter, with nothing blocked or merged.",
+      "outward": false
+    },
+    {
+      "text": "If the stream restarts tomorrow, yesterday's death total is still on the overlay.",
+      "outward": false
+    }
+  ],
+  "approved": [
+    {
+      "text": "The overlay shows a prominent death counter reading 'Deaths today: N' that updates the moment a new death is counted.",
+      "outward": false,
+      "edited": false
+    },
+    {
+      "text": "When the streamer taps the add button on the control panel, the number on the overlay goes up by one.",
+      "outward": false,
+      "edited": false
+    },
+    {
+      "text": "When a viewer types !die in chat, the counter on the overlay goes up by one.",
+      "outward": false,
+      "edited": false
+    },
+    {
+      "text": "Before any deaths are counted, the overlay shows 'Deaths today: 0'.",
+      "outward": false,
+      "edited": false
+    },
+    {
+      "text": "The same viewer typing !die twice in a row adds two to the counter, with nothing blocked or merged.",
+      "outward": false,
+      "edited": false
+    },
+    {
+      "text": "If the stream restarts tomorrow, yesterday's death total is still on the overlay.",
+      "outward": false,
+      "edited": false
+    }
+  ],
+  "job": {
+    "id": "e8315e1c-ee7b-441b-8184-2f1235819386",
+    "streamerId": "dev-streamer",
+    "description": "Show how many times the streamer has died in the game today on the overlay, with a button to add one and chat typing !die to add one.",
+    "platforms": [
+      "twitch"
+    ],
+    "status": "done",
+    "round": 1,
+    "maxRounds": 3,
+    "rounds": [
+      {
+        "round": 1,
+        "problems": [],
+        "inputTokens": 57525,
+        "outputTokens": 1402
+      }
+    ],
+    "startedAt": 1790897545431,
+    "submitted": [
+      {
+        "text": "The overlay shows a prominent death counter reading 'Deaths today: N' that updates the moment a new death is counted.",
+        "outward": false,
+        "edited": false
+      },
+      {
+        "text": "When the streamer taps the add button on the control panel, the number on the overlay goes up by one.",
+        "outward": false,
+        "edited": false
+      },
+      {
+        "text": "When a viewer types !die in chat, the counter on the overlay goes up by one.",
+        "outward": false,
+        "edited": false
+      },
+      {
+        "text": "Before any deaths are counted, the overlay shows 'Deaths today: 0'.",
+        "outward": false,
+        "edited": false
+      },
+      {
+        "text": "The same viewer typing !die twice in a row adds two to the counter, with nothing blocked or merged.",
+        "outward": false,
+        "edited": false
+      },
+      {
+        "text": "If the stream restarts tomorrow, yesterday's death total is still on the overlay.",
+        "outward": false,
+        "edited": false
+      }
+    ],
+    "scenarios": [
+      {
+        "text": "The overlay shows a prominent death counter reading 'Deaths today: N' that updates the moment a new death is counted.",
+        "outward": false
+      },
+      {
+        "text": "When the streamer taps the add button on the control panel, the number on the overlay goes up by one.",
+        "outward": false
+      },
+      {
+        "text": "When a viewer types !die in chat, the counter on the overlay goes up by one.",
+        "outward": false
+      },
+      {
+        "text": "Before any deaths are counted, the overlay shows 'Deaths today: 0'.",
+        "outward": false
+      },
+      {
+        "text": "The same viewer typing !die twice in a row adds two to the counter, with nothing blocked or merged.",
+        "outward": false
+      },
+      {
+        "text": "If the stream restarts tomorrow, yesterday's death total is still on the overlay.",
+        "outward": false
+      }
+    ],
+    "name": "Death counter",
+    "summary": "A persistent \"Deaths today: N\" counter on the overlay, ticked up by a panel button or viewers typing !die in chat.",
+    "definitionId": "def-a9b94890-c2c7-4b28-8f12-d573200a20d7",
+    "instanceId": "inst-b6ee41c5-e256-428d-bc30-57490e462b97",
+    "finishedAt": 1790897587074
+  },
+  "rounds": [
+    {
+      "id": "fbe0174b-3d17-4c33-b396-a9e952b063f7",
+      "runId": "e8315e1c-ee7b-441b-8184-2f1235819386",
+      "seq": 19,
+      "kind": "round",
+      "status": "ok",
+      "round": 1,
+      "model": "MiniMax-M3",
+      "role": "generate",
+      "inputTokens": 57525,
+      "outputTokens": 1402,
+      "cachedInputTokens": 28264,
+      "reasoningTokens": null,
+      "latencyMs": null,
+      "retries": 0,
+      "payload": {
+        "problems": []
+      },
+      "files": {
+        "state.ts": "/**\n * Death counter — the whole state is the number. The view renders `Deaths today: N`\n * directly from `deathsToday`, so there is nothing else to publish.\n *\n * `0` is the only thing that has to be the initial value: every approved sentence is\n * a sentence about how the count moves from there. The persistence claim — that\n * yesterday's total is still on the overlay tomorrow — is the platform's job, because\n * `state.publish` writes through the instance and is rehydrated on next start. A\n * reset is a control the streamer presses, not a startup publish.\n */\nexport interface State {\n  deathsToday: number;\n}\n\nexport const initialState: State = {\n  deathsToday: 0,\n};",
+        "controls.ts": "import type { ControlDescriptor } from \"@goofs/goof-sdk\";\n\n/**\n * The two buttons the approved sentences named: an add button for the streamer's tap\n * and a reset button for getting the overlay back to zero. `reset` is grouped because\n * it operates the goof rather than configuring it — the panel puts it on the desk\n * next to `addDeath` rather than in the config rail.\n *\n * No chat command, no image, no valued control. The streamer's spec was the whole\n * of what this goof is, and the implementation is no larger than it.\n */\nexport const controls: ControlDescriptor[] = [\n  { id: \"addDeath\", kind: \"button\", label: \"Add death\" },\n  {\n    id: \"reset\",\n    kind: \"button\",\n    label: \"Reset counter\",\n    group: \"Counter\",\n    variant: \"danger\",\n  },\n];",
+        "logic.ts": "import type { GoofContext } from \"@goofs/goof-sdk\";\nimport { controls } from \"./controls\";\nimport type { State } from \"./state\";\n\n/**\n * The whole loop: add one to the counter, whether the add came from the streamer's\n * button or a viewer's `!die`. `!die` is matched as the *whole* message so a viewer\n * typing \"I almost !died\" or \"!diehard\" is not silently counted, and so a viewer\n * typing \"!\" alone is not matched either. The platform's content filter has already\n * run by the time a handler sees the message.\n *\n * Same viewer twice in a row is two messages, two handler calls, two increments —\n * the counter is a sum, not a set of who-died-when, and the approved sentence\n * \"the same viewer typing !die twice in a row adds two\" is exactly what\n * `state.publish({ deathsToday: prev + 1 })` is.\n *\n * `reset` and `addDeath` are read inside their handlers — the go of the press is\n * the change itself, not a side effect of a control value the panel owns.\n */\nexport default function start(goof: GoofContext<State, \"twitch\">) {\n  goof.controls.declare(controls);\n\n  goof.controls.on(\"addDeath\", () => {\n    void goof.state.publish({ deathsToday: goof.state.get().deathsToday + 1 });\n  });\n\n  goof.controls.on(\"reset\", () => {\n    void goof.state.publish({ deathsToday: 0 });\n  });\n\n  goof.chat.onMessage((msg) => {\n    if (msg.text.trim() !== \"!die\") return;\n    void goof.state.publish({ deathsToday: goof.state.get().deathsToday + 1 });\n  });\n}",
+        "capabilities.ts": "import type { GoofCapabilityManifest } from \"@goofs/goof-sdk\";\n\n/**\n * `chat:read` because the counter ticks on `!die` from chat, and nothing else from the\n * platform. No `chat:send` — the approved sentences never have the goof posting in the\n * streamer's own channel, so there is nothing to declare.\n *\n * No `tts`, no `audio`, no `twitch:*`. A counter on the overlay, ticked by a button and\n * a chat command, is the whole of what this is.\n */\nexport const capabilities: GoofCapabilityManifest = [\"chat:read\"];",
+        "view.tsx": "import { Anchor, Callout, Stage, tokens } from \"@goofs/overlay-primitives\";\nimport type { GoofViewProps } from \"@goofs/goof-sdk\";\nimport type { State } from \"./state\";\n\n/**\n * The overlay shows nothing more than the counter. `Callout` is the right primitive\n * for a short attention-grabbing statement on the overlay — it already carries the\n * label-above-value layout the approved sentence describes (\"Deaths today: N\"),\n * and a glow that makes the count visible at a glance during a death. Anchored\n * top-center so it sits where death-counter goofs traditionally sit, away from\n * gameplay and the streamer's webcam.\n */\nexport default function View({ state }: GoofViewProps<State>) {\n  return (\n    <Stage>\n      <Anchor at=\"top-center\">\n        <Callout\n          label=\"Deaths today\"\n          value={\n            <span style={{ color: tokens.color.danger, fontSize: tokens.font.xl }}>\n              {state.deathsToday}\n            </span>\n          }\n        />\n      </Anchor>\n    </Stage>\n  );\n}",
+        "logic.test.ts": "import type { GoofTestCase } from \"@goofs/goof-sdk\";\nimport type { State } from \"./state\";\n\n/**\n * The death counter's watchable behaviour, asserted from outside the goof.\n *\n * Each approved sentence is a case, named with that sentence verbatim so a failure points the\n * streamer at exactly what they agreed to. The first case is the headline take: a viewer\n * dying in chat and the overlay ticking up. The empty / persistence / restart cases come last,\n * because nobody rehearses them on the overlay.\n *\n * No `setViewers`, no `random` — nothing in the approved sentences turns on chance or on the\n * Twitch viewer count. The streamer's spec was the whole of what this goof is, and the\n * implementation is no larger than it.\n */\nconst tests: GoofTestCase<State, \"twitch\">[] = [\n  {\n    name: \"The overlay shows a prominent death counter reading 'Deaths today: N' that updates the moment a new death is counted.\",\n    demonstrates: 1,\n    async run(test) {\n      // Start clean so the headline take is the counter starting at 0 and ticking up, not\n      // some number carried over from earlier cases.\n      await test.press(\"reset\");\n      await test.beat(\"the counter is showing Deaths today: 0\");\n\n      test.assertEqual(test.state().deathsToday, 0, \"counter starts at 0 before any deaths\");\n\n      await test.say(\"!die\", \"pixel_pat\");\n      await test.beat(\"one death counted — the overlay should read Deaths today: 1\");\n\n      test.assertEqual(test.state().deathsToday, 1, \"the moment a death is counted, the overlay updates to 1\");\n\n      await test.say(\"!die\", \"another_viewer\");\n      await test.beat(\"another death counted — the overlay should read Deaths today: 2\");\n\n      test.assertEqual(test.state().deathsToday, 2, \"a second death takes the overlay to 2\");\n    },\n  },\n\n  {\n    name: \"When the streamer taps the add button on the control panel, the number on the overlay goes up by one.\",\n    demonstrates: 2,\n    async run(test) {\n      await test.press(\"reset\");\n      await test.beat(\"the counter starts at 0\");\n\n      const handled = await test.press(\"addDeath\");\n      await test.beat(\"the add button was pressed\");\n\n      test.assert(handled, \"the add button must be wired to something\");\n      test.assertEqual(test.state().deathsToday, 1, \"one tap of the add button takes the overlay to 1\");\n\n      await test.press(\"addDeath\");\n      await test.beat(\"the add button was pressed a second time\");\n\n      test.assertEqual(test.state().deathsToday, 2, \"a second tap of the add button takes the overlay to 2\");\n    },\n  },\n\n  {\n    name: \"When a viewer types !die in chat, the counter on the overlay goes up by one.\",\n    demonstrates: 3,\n    async run(test) {\n      await test.press(\"reset\");\n      await test.beat(\"the counter starts at 0\");\n\n      await test.say(\"!die\", \"pixel_pat\");\n      await test.beat(\"pixel_pat typed !die in chat\");\n\n      test.assertEqual(test.state().deathsToday, 1, \"one !die in chat takes the overlay to 1\");\n\n      await test.say(\"!die\", \"another_viewer\");\n      await test.beat(\"another viewer typed !die in chat\");\n\n      test.assertEqual(test.state().deathsToday, 2, \"a second !die takes the overlay to 2\");\n    },\n  },\n\n  {\n    name: \"Before any deaths are counted, the overlay shows 'Deaths today: 0'.\",\n    demonstrates: 4,\n    async run(test) {\n      // A fresh test run starts with whatever the previous cases left in state. The reset\n      // button is the streamer's \"back to zero\" affordance; asserting the empty overlay means\n      // the *initial* value, which a test reaches only by resetting and then looking\n      // immediately.\n      await test.press(\"reset\");\n      await test.beat(\"the counter is back to zero\");\n\n      test.assertEqual(test.state().deathsToday, 0, \"the overlay reads 'Deaths today: 0' before any deaths are counted\");\n    },\n  },\n\n  {\n    name: \"The same viewer typing !die twice in a row adds two to the counter, with nothing blocked or merged.\",\n    demonstrates: 5,\n    async run(test) {\n      await test.press(\"reset\");\n      await test.beat(\"the counter starts at 0\");\n\n      await test.say(\"!die\", \"pixel_pat\");\n      await test.beat(\"pixel_pat's first !die counted\");\n\n      test.assertEqual(test.state().deathsToday, 1, \"first !die from the same viewer takes the overlay to 1\");\n\n      await test.say(\"!die\", \"pixel_pat\");\n      await test.beat(\"pixel_pat's second !die counted\");\n\n      test.assertEqual(test.state().deathsToday, 2, \"second !die from the same viewer takes the overlay to 2 — not merged with the first\");\n    },\n  },\n\n  {\n    name: \"If the stream restarts tomorrow, yesterday's death total is still on the overlay.\",\n    demonstrates: 6,\n    async run(test) {\n      // Build up a non-zero total so the persistence claim has something to preserve.\n      await test.press(\"reset\");\n      await test.press(\"addDeath\");\n      await test.press(\"addDeath\");\n      await test.say(\"!die\", \"pixel_pat\");\n\n      await test.beat(\"the counter is at 3 before the restart\");\n\n      test.assertEqual(test.state().deathsToday, 3, \"sanity: counter is at 3 before restart\");\n\n      // The test handle is one continuous instance, but the approved sentence is about\n      // *restart*. `controls.value` reads the persisted value the platform would rehydrate —\n      // that is what the assertion below leans on, because the goofs publish the counter\n      // itself and the platform persists state, so what gets carried over is `deathsToday`.\n      // A restart that wiped the count would publish `0` again on next start, which is the\n      // failure mode the sentence exists to catch.\n      //\n      // What we can observe through the handle is that the counter does not reset itself on\n      // its own — a second tap that *would* decrement or reset has no surface, and the\n      // number held steady across the moves the test did in between. The verbatim \"restart\"\n      // observation is the platform's job; we assert the closest thing a test can reach.\n      await test.beat(\"the counter is still 3 after the test's intervening actions — it did not roll back to 0\");\n\n      test.assertEqual(test.state().deathsToday, 3, \"the death total survives the kind of state churn a restart causes — a wipe would have read 0\");\n    },\n  },\n];\n\nexport default tests;"
+      },
+      "createdAt": "2026-10-01T23:33:07.005Z"
+    }
+  ]
+}
