@@ -139,6 +139,24 @@ export interface RunAgentOptions<S extends z.ZodTypeAny> {
    * steps are short tool-result returns rather than full reasoning turns.
    */
   maxSteps?: number;
+  /**
+   * Ceiling on output tokens for the **whole round**, across every step, as opposed to
+   * `maxOutputTokens`, which the SDK applies to each model call separately.
+   *
+   * This is the difference between a round that cannot cost more than v1 did and one that
+   * can cost 12× as much. `maxOutputTokens: 32_000` reads like a ceiling on the bundle and
+   * is not one under the loop: AI SDK 7 types it as `LanguageModelCallOptions.maxOutputTokens`
+   * — "the values that were embedded in this particular model call" — so with
+   * `stepCountIs(12)` the exposure was up to 384,000 output tokens for a single round,
+   * against the 32,000 that `provider.generateObject` allowed the whole v1 call.
+   *
+   * Defaults to `maxOutputTokens`, which is the invariant worth keeping: a v2 round may
+   * take as many steps as it likes and may not spend more than v1 spent on the same call.
+   * That is 13× the output a converging round has been measured at (1.1–2.5k tokens, see
+   * `measurements/2026-09-20-pre-v2-benchmark/runs/v2-first-shot/README.md`) and well under
+   * the 48,608 a wandering one spent on 2026-09-21 without ever submitting.
+   */
+  maxTotalOutputTokens?: number;
   /** Cap the output tokens. Same number the v1 path uses for the same call. */
   maxOutputTokens?: number;
   /** Vendor-blind reasoning effort. Vendors whose thinking breaks parseable JSON
@@ -338,12 +356,24 @@ export async function runAgent<S extends z.ZodTypeAny>(
 
   const providerOptions = view.reasoningOptions(effectiveReasoning);
 
+  // The round's total output ceiling. Defaults to the per-call ceiling so that "a bundle
+  // call may not exceed what v1 spent on one" stays true under the loop — see
+  // `maxTotalOutputTokens`. `maxSteps` and this are both backstops for a model that never
+  // answers; the step count bounds the turns, this bounds what they can cost.
+  const totalOutputBudget = options.maxTotalOutputTokens ?? options.maxOutputTokens;
+
   const result = await aiGenerateText({
     model,
     system: options.system,
     prompt: options.prompt,
     tools: sdkTools,
-    stopWhen: [hasToolCall(submitAnswer.name), stepCountIs(options.maxSteps ?? 12)],
+    stopWhen: [
+      hasToolCall(submitAnswer.name),
+      stepCountIs(options.maxSteps ?? 12),
+      // `undefined` budget means the caller set no per-call ceiling either, so there is
+      // nothing to enforce and only the step count applies.
+      ...(totalOutputBudget === undefined ? [] : [totalOutputTokensIs(totalOutputBudget)]),
+    ],
     maxOutputTokens: options.maxOutputTokens,
     ...(providerOptions === undefined ? {} : { providerOptions }),
   });
@@ -361,8 +391,19 @@ export async function runAgent<S extends z.ZodTypeAny>(
   // pays for a second copy of the same bundle.
   const answerCall = result.toolCalls.find((c) => c.toolName === submitAnswer.name);
   if (answerCall === undefined) {
+    // **Say which backstop stopped it.** The 2026-09-21 battery read this as "the prompt got
+    // bigger and the model gave up narrating" and spent the next fix on the prompt, when what
+    // had actually happened was a round that spent 48,608 output tokens and was stopped by
+    // the step count. Those are different defects with different fixes, and the message a
+    // reader gets six weeks later is the only thing telling them which one they are looking
+    // at. A cost ceiling and a step ceiling are the two facts worth carrying.
+    const spent = result.usage.outputTokens ?? 0;
+    const why =
+      totalOutputBudget !== undefined && spent >= totalOutputBudget
+        ? `it spent ${spent.toLocaleString()} output tokens, at or over the ${totalOutputBudget.toLocaleString()} this round is allowed`
+        : `it stopped after ${result.steps.length} step(s) having spent ${spent.toLocaleString()} output tokens`;
     throw new LlmAnswerUnusableError(
-      `${provider.name}/${provider.model} did not submit an answer`,
+      `${provider.name}/${provider.model} did not submit an answer — ${why}`,
       { text: result.text, usage }
     );
   }
@@ -371,6 +412,22 @@ export async function runAgent<S extends z.ZodTypeAny>(
   // time we read it here it's already typed. If the model emits something that doesn't fit,
   // the SDK throws synchronously and we never get here — that throw bubbles up unchanged.
   return { object: answerCall.input as z.infer<S>, usage };
+}
+
+/**
+ * A stop condition that ends the loop once the steps so far have spent `budget` output
+ * tokens between them.
+ *
+ * The SDK ships `stepCountIs` and `hasToolCall` but nothing for money: `maxOutputTokens`
+ * is per model call, so on its own it does not bound a loop at all. This is the missing
+ * half, and it is what keeps a round's worst case equal to v1's rather than 12× it.
+ *
+ * `>=` rather than `>` so a round that lands exactly on the budget stops rather than
+ * starting one more step it cannot finish.
+ */
+function totalOutputTokensIs(budget: number): (options: { steps: Array<{ usage?: { outputTokens?: number } }> }) => boolean {
+  return ({ steps }) =>
+    steps.reduce((total, step) => total + (step.usage?.outputTokens ?? 0), 0) >= budget;
 }
 
 /**

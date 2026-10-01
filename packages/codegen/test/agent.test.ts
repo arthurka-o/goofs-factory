@@ -204,3 +204,86 @@ test("runAgent throws when the model never submits an answer", async () => {
   );
   assert.equal(calls(), 3, "the step budget is still a backstop for a model that never answers");
 });
+
+/**
+ * A round's cost is bounded by money, not only by turns.
+ *
+ * This is the expensive case, and it is the one the battery paid for on 2026-09-21: a model
+ * that never submits, allowed the full step budget, at a per-call `maxOutputTokens` that
+ * bounds nothing on its own. The scripted provider spends 5 output tokens a turn, so a
+ * 20-token budget stops the loop on turn 4 — against 12 turns and 60 tokens without it.
+ *
+ * The per-call ceiling is set to 32_000, the real `MAX_BUNDLE_OUTPUT_TOKENS`, precisely so
+ * this test cannot be satisfied by a tightened per-call number: the fix has to be the
+ * cumulative one.
+ */
+test("runAgent stops a round that has spent its total output budget, before the step budget", async () => {
+  const { provider, calls } = scriptedProvider(
+    Array.from({ length: 12 }, () => ({ toolName: "lookup", input: { name: "fadeIn" } }))
+  );
+
+  await assert.rejects(
+    () =>
+      runAgent({
+        provider,
+        system: "you are a test",
+        prompt: "describe something",
+        tools: [stubLookup],
+        schema: z.object({ text: z.string() }),
+        maxSteps: 12,
+        maxOutputTokens: 32_000,
+        maxTotalOutputTokens: 20,
+      }),
+    // The message has to name the ceiling, not just the failure. The 2026-09-21 battery
+    // read this same throw as "the prompt got bigger" and spent its next fix on the prompt.
+    /did not submit an answer — it spent 20 output tokens/
+  );
+  assert.equal(calls(), 4, "four turns at 5 tokens each reaches the 20-token budget");
+  assert.ok(calls() < 12, "and it is stopped by the budget, not by the step count");
+});
+
+/**
+ * The budget defaults to the per-call ceiling, which is the invariant worth holding: a v2
+ * round may take as many steps as it likes and may not spend more than v1 spent on the same
+ * call. A caller that sets only `maxOutputTokens` gets the bound without asking for it.
+ */
+test("runAgent bounds a round by maxOutputTokens when no total budget is given", async () => {
+  const { provider, calls } = scriptedProvider(
+    Array.from({ length: 12 }, () => ({ toolName: "lookup", input: { name: "fadeIn" } }))
+  );
+
+  await assert.rejects(
+    () =>
+      runAgent({
+        provider,
+        system: "you are a test",
+        prompt: "describe something",
+        tools: [stubLookup],
+        schema: z.object({ text: z.string() }),
+        maxSteps: 12,
+        maxOutputTokens: 20,
+      }),
+    /did not submit an answer/
+  );
+  assert.equal(calls(), 4);
+});
+
+/** A round that submits on turn 1 is one turn, and the budget is nowhere near it. */
+test("runAgent's total budget does not interfere with a round that answers immediately", async () => {
+  const { provider, calls } = scriptedProvider([
+    { toolName: "submit_answer", input: { text: "answer" } },
+  ]);
+
+  const result = await runAgent({
+    provider,
+    system: "you are a test",
+    prompt: "describe something",
+    tools: [stubLookup],
+    schema: z.object({ text: z.string() }),
+    maxOutputTokens: 32_000,
+    maxTotalOutputTokens: 32_000,
+  });
+
+  assert.equal(result.object.text, "answer");
+  assert.equal(calls(), 1);
+});
