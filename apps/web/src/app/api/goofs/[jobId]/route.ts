@@ -5,22 +5,28 @@ import { sessionFromRequest } from "@/lib/auth";
 /**
  * Polled by the create screen while a generation runs.
  *
- * A 404 here is not only "no such job": jobs live in the runtime's memory, so a restart —
- * which `tsx watch` does on any runtime edit — looks identical. The screen treats both as
- * "start again" rather than as an error, because there is nothing to recover either way.
+ * The streamer id is taken from the session and handed to the runtime, which resolves the job
+ * through it — a request body could lie about ownership, and this route carries nothing a
+ * browser could set. A 404 here is not only "no such job" or "not yours": jobs live in the
+ * runtime's memory, so a restart — which `tsx watch` does on any runtime edit — looks
+ * identical. The screen treats all three as "start again" rather than as an error, because
+ * there is nothing to recover in any of those cases.
  */
 export async function GET(
-  _req: Request,
+  req: Request,
   { params }: { params: Promise<{ jobId: string }> }
 ) {
-  const session = sessionFromRequest(_req);
+  const session = sessionFromRequest(req);
   if (!session) {
     return NextResponse.json({ ok: false, error: "Sign in first." }, { status: 401 });
   }
   const { jobId } = await params;
 
   try {
-    return NextResponse.json({ ok: true, ...(await fetchGenerationJob(jobId)) });
+    return NextResponse.json({
+      ok: true,
+      ...(await fetchGenerationJob(session.streamerId, jobId)),
+    });
   } catch (err) {
     const status = err instanceof RuntimeApiError ? err.status : 500;
     return NextResponse.json(

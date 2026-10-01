@@ -81,7 +81,7 @@ describe("a vendor call that returns an unusable answer", () => {
     });
 
     const job = jobs.start("a bingo board my chat can fill in", { scenarios: APPROVED });
-    await waitFor(() => jobs.get(job.id)?.finishedAt !== undefined, "the run ends", 10_000);
+    await waitFor(() => jobs.get(job.id, STREAMER)?.finishedAt !== undefined, "the run ends", 10_000);
 
     const events = eventsFor(job.id);
     const errorEvents = events.filter((e) => e.kind === "error");
@@ -137,7 +137,7 @@ describe("a vendor call that returns an unusable answer", () => {
     });
 
     const job = jobs.start("a bingo board my chat can fill in", { scenarios: APPROVED });
-    await waitFor(() => jobs.get(job.id)?.finishedAt !== undefined, "the run ends", 10_000);
+    await waitFor(() => jobs.get(job.id, STREAMER)?.finishedAt !== undefined, "the run ends", 10_000);
 
     const events = eventsFor(job.id);
     const errorEvent = events.find((e) => e.kind === "error");

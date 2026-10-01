@@ -114,12 +114,17 @@ export async function startGeneration(
  * second call for the steps would be a second round trip on a poll that already happens every
  * couple of seconds. `toolEvents` is `[]` on a v1 run, or one that has not reached its first
  * round — an empty list is "no steps yet", not an error.
+ *
+ * `streamerId` is not decoration: the runtime resolves the job *through* it, and answers 404 for
+ * one that belongs to somebody else. It comes from the session, which is why this is a required
+ * argument rather than something the call site can forget.
  */
 export async function fetchGenerationJob(
+  streamerId: string,
   jobId: string
 ): Promise<{ job: GenerationJob; toolEvents: ToolEventView[] }> {
   return call<{ job: GenerationJob; toolEvents: ToolEventView[] }>(
-    `/goofs/jobs/${encodeURIComponent(jobId)}`
+    `/goofs/jobs/${encodeURIComponent(jobId)}?streamerId=${encodeURIComponent(streamerId)}`
   );
 }
 

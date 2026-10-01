@@ -21,6 +21,11 @@ let dir: string;
 let db: Db;
 let cacheRoot: string;
 
+// Named rather than inline, because `jobs.get` asks whose job it wants: a test that passed a
+// literal would be asserting nothing about the id matching the one the run was started under.
+const ESCALATION = "escalation-streamer";
+const STUCK = "stuck-streamer";
+
 before(async () => {
   dir = await mkdtemp(join(tmpdir(), "goofs-creation-failures-"));
   db = createDb(join(dir, "test.db"));
@@ -56,7 +61,7 @@ describe("a failed run names the sentences it could not satisfy", () => {
       db,
       goofsDir: GOOFS_DIR,
       cacheRoot,
-      streamerId: "escalation-streamer",
+      streamerId: ESCALATION,
       resolveProvider: () =>
         scriptedProviderVaryingRounds([
           answerFor({ ...bundle, "logic.ts": variantA }),
@@ -67,12 +72,12 @@ describe("a failed run names the sentences it could not satisfy", () => {
 
     const job = jobs.start("a bingo board my chat can fill in", { scenarios: APPROVED });
     await waitFor(
-      () => jobs.get(job.id)?.status === "failed",
+      () => jobs.get(job.id, ESCALATION)?.status === "failed",
       "the generation gave up",
       30_000
     );
 
-    const settled = jobs.get(job.id)!;
+    const settled = jobs.get(job.id, ESCALATION)!;
     assert.deepEqual(
       settled.failingScenarios,
       ["a square can be marked and unmarked from the panel"],
@@ -102,18 +107,18 @@ describe("a run stuck on its own tests does not blame the streamer's sentence", 
       db,
       goofsDir: GOOFS_DIR,
       cacheRoot,
-      streamerId: "stuck-streamer",
+      streamerId: STUCK,
       resolveProvider: () => scriptedProvider(answerFor(bundle)),
     });
 
     const job = jobs.start("a bingo board my chat can fill in", { scenarios: APPROVED });
     await waitFor(
-      () => jobs.get(job.id)?.status === "failed",
+      () => jobs.get(job.id, STUCK)?.status === "failed",
       "the generation gave up",
       30_000
     );
 
-    const settled = jobs.get(job.id)!;
+    const settled = jobs.get(job.id, STUCK)!;
     assert.equal(
       settled.failingScenarios,
       undefined,

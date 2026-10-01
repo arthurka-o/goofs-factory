@@ -70,9 +70,9 @@ describe("scenarios, in front of the code", () => {
     const jobs = jobsFor(answerFor({} as GoofBundleFiles));
 
     const job = jobs.start("a bingo board my chat can fill in");
-    await waitFor(() => jobs.get(job.id)?.status === "scenarios", "it drafted", 10_000);
+    await waitFor(() => jobs.get(job.id, REVIEW_STREAMER)?.status === "scenarios", "it drafted", 10_000);
 
-    const drafted = jobs.get(job.id)!;
+    const drafted = jobs.get(job.id, REVIEW_STREAMER)!;
     assert.deepEqual(
       drafted.scenarios?.map((scenario) => scenario.text),
       BINGO_SENTENCES
@@ -102,10 +102,10 @@ describe("scenarios, in front of the code", () => {
     const jobs = jobsFor(answerFor({} as GoofBundleFiles), SCENARIOS_PASS, { scenarios: [] });
 
     const job = jobs.start("something the model had nothing to say about");
-    await waitFor(() => jobs.get(job.id)?.status === "failed", "it gave up", 10_000);
+    await waitFor(() => jobs.get(job.id, REVIEW_STREAMER)?.status === "failed", "it gave up", 10_000);
 
-    assert.match(jobs.get(job.id)!.error ?? "", /nothing to agree to/);
-    assert.deepEqual(jobs.get(job.id)!.rounds, []);
+    assert.match(jobs.get(job.id, REVIEW_STREAMER)!.error ?? "", /nothing to agree to/);
+    assert.deepEqual(jobs.get(job.id, REVIEW_STREAMER)!.rounds, []);
   });
 
   test("approving them builds the goof and freezes what it was built from", async () => {
@@ -113,9 +113,9 @@ describe("scenarios, in front of the code", () => {
     const jobs = jobsFor(answerFor(bingo));
 
     const job = jobs.start("a bingo board my chat can fill in", { scenarios: APPROVED });
-    await waitFor(() => jobs.get(job.id)?.status === "done", "it built", 60_000);
+    await waitFor(() => jobs.get(job.id, REVIEW_STREAMER)?.status === "done", "it built", 60_000);
 
-    const settled = jobs.get(job.id)!;
+    const settled = jobs.get(job.id, REVIEW_STREAMER)!;
     const [version] = db
       .select()
       .from(goofDefinitionVersions)
@@ -156,7 +156,7 @@ describe("scenarios, in front of the code", () => {
     });
 
     const job = jobs.start("a bingo board my chat can fill in", { scenarios: APPROVED });
-    await waitFor(() => jobs.get(job.id)?.status === "done", "it built", 60_000);
+    await waitFor(() => jobs.get(job.id, REVIEW_STREAMER)?.status === "done", "it built", 60_000);
 
     assert.deepEqual(judged, [], "nothing was edited, so nothing was worth a call");
   });
@@ -181,12 +181,12 @@ describe("scenarios, in front of the code", () => {
       ],
     });
     await waitFor(
-      () => jobs.get(job.id)?.status === "scenarios",
+      () => jobs.get(job.id, REVIEW_STREAMER)?.status === "scenarios",
       "it came back to the review screen",
       10_000
     );
 
-    const settled = jobs.get(job.id)!;
+    const settled = jobs.get(job.id, REVIEW_STREAMER)!;
     assert.deepEqual(settled.scenarioProblems, [
       {
         index: 0,
@@ -221,9 +221,9 @@ describe("scenarios, in front of the code", () => {
         ...APPROVED,
       ],
     });
-    await waitFor(() => jobs.get(job.id)?.status === "blocked", "it stopped", 10_000);
+    await waitFor(() => jobs.get(job.id, REVIEW_STREAMER)?.status === "blocked", "it stopped", 10_000);
 
-    const settled = jobs.get(job.id)!;
+    const settled = jobs.get(job.id, REVIEW_STREAMER)!;
     assert.equal(settled.triage?.outcome, "will_not_build");
     assert.equal(settled.triage?.overridable, false);
   });

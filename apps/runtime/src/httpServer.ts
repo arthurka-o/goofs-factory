@@ -145,8 +145,26 @@ export function createHttpServer(deps: HttpServerDeps) {
     }
   });
 
+  /**
+   * The poll: the job, plus the tool rows its agent loop has written so far.
+   *
+   * **Ownership is checked here**, and the check is a `streamerId` on the query string because
+   * `cancel` set the precedent (`GenerationJobs.get` takes the requesting streamer and reports a
+   * mismatch as absent). This route used to resolve on the id alone, so any caller who learned a
+   * job id could read another streamer's description, its drafted sentences, its round bundles
+   * and its step timeline. It is the only route that leaked, and it leaked everything the log
+   * holds, because the tool rows ride along in the same response.
+   *
+   * 404 covers both "no such job" and "not yours" — a 403 would confirm the id exists.
+   */
   app.get("/goofs/jobs/:id", (req, res) => {
-    const job = deps.generation.get(req.params.id);
+    const streamerId =
+      typeof req.query.streamerId === "string" ? req.query.streamerId : "";
+    if (!streamerId) {
+      res.status(400).json({ ok: false, error: "streamerId is required" });
+      return;
+    }
+    const job = deps.generation.get(req.params.id, streamerId);
     if (!job) {
       // Also what a restart looks like: jobs live in memory, so "gone" and "never existed"
       // are the same answer here, and the screen treats both as start again.

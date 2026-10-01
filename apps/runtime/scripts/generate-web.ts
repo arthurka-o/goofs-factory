@@ -122,7 +122,7 @@ const jobs = new GenerationJobs({
 
 /** Poll one job to a terminal-for-this-phase state. */
 async function waitForJob(id: string): Promise<GenerationJob> {
-  return settle(() => jobs.get(id) as GenerationJob | undefined, new Set([
+  return settle(() => jobs.get(id, env.streamerId) as GenerationJob | undefined, new Set([
     "scenarios", "done", "blocked", "failed",
   ]));
 }

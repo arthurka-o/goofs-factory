@@ -139,8 +139,29 @@ export class GenerationJobs {
     this.origin = deps.origin ?? "web";
   }
 
-  get(id: string): TrackedJob | undefined {
-    return this.jobs.get(id);
+  /**
+   * The job, if `requestingStreamerId` owns it.
+   *
+   * **The streamer id is a required argument rather than an optional filter**, and that is the
+   * whole point. This method is what every HTTP route resolves a job through, so making the
+   * check impossible to skip at the type level is what stops the next route from repeating the
+   * defect this one carried for two months: a poll returned any job to any caller, because the
+   * only question it asked was whether the id was in the map. A future `extend`/`restart` route
+   * cannot call it without saying whose job it wants, and cannot forget to check.
+   *
+   * A mismatch reads as **absent**, exactly as `cancel` reports it, rather than as a 403: a
+   * distinct "forbidden" status would confirm the id exists, which turns a route into an
+   * oracle for enumerating other people's generations — a job id is a UUID, but so is every
+   * other thing this box would rather not be asked about.
+   *
+   * In-process callers that legitimately have no streamer to name — the `generate-web` and
+   * `revise-web` scripts, which own the map they are polling — pass the id their jobs were
+   * started under, which is the same claim they are making.
+   */
+  get(id: string, requestingStreamerId: string): TrackedJob | undefined {
+    const job = this.jobs.get(id);
+    if (!job || job.streamerId !== requestingStreamerId) return undefined;
+    return job;
   }
 
   /**
@@ -158,8 +179,9 @@ export class GenerationJobs {
    * a poll after the run has finished returns the same bounded set every time.
    *
    * Ownership is *not* checked here, because the route that calls this already resolved the job
-   * through `get` — the caller holds an id they were given. `cancel` is the one method that does
-   * check, because that route is reachable by id alone with no prior resolution.
+   * through `get` with the requesting streamer's id — this is only ever reached behind a job the
+   * caller was handed. `cancel` is the other method that checks, for the same reason: a route
+   * reachable by id alone with no prior resolution.
    */
   toolEvents(id: string): ToolEventView[] {
     const rows = this.deps.db
