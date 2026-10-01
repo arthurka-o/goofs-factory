@@ -34,6 +34,7 @@ import {
   DEFAULT_MAX_ATTEMPTS,
   formatValidationProblems,
   generateGoof,
+  type CallShape,
   type WorkedExample,
 } from "@goofs/codegen";
 import { formatUsage, resolveLlmProvider, type ReasoningEffort } from "@goofs/llm";
@@ -50,6 +51,8 @@ interface Args {
   attempts: number;
   out: string | null;
   printPrompt: boolean;
+  /** Which call's system prompt `--print-prompt` shows. A generation's round 0 is `bundleFirst`. */
+  callShape: CallShape;
   reasoning: ReasoningEffort | null;
   testsReasoning: ReasoningEffort | null;
   platforms: PlatformId[];
@@ -77,6 +80,12 @@ function usage(message: string): never {
                      "none" is the neutral core only, no goof.twitch
   --print-prompt     print exactly what the model would be sent and exit, contacting
                      nothing and spending nothing
+  --call-shape <s>   which call's system prompt --print-prompt shows:
+                     bundleFirst | bundle | tests | reviseTests
+                     (default: bundleFirst — a generation's round 0. "bundle" is a
+                     *repair* round, which drops the worked example and is much smaller;
+                     printing that one is how a prompt-size claim ends up describing a
+                     call no generation makes on its first pass)
 
   A description of "-" is read from stdin.`);
   process.exit(2);
@@ -89,6 +98,7 @@ function parseArgs(argv: string[]): Args {
     attempts: DEFAULT_MAX_ATTEMPTS,
     out: null,
     printPrompt: false,
+    callShape: "bundleFirst",
     reasoning: null,
     testsReasoning: null,
     platforms: ["twitch"],
@@ -97,6 +107,13 @@ function parseArgs(argv: string[]): Args {
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--print-prompt") args.printPrompt = true;
+    else if (arg === "--call-shape") {
+      const s = argv[++i];
+      if (s !== "bundleFirst" && s !== "bundle" && s !== "tests" && s !== "reviseTests") {
+        usage("--call-shape needs one of: bundleFirst, bundle, tests, reviseTests");
+      }
+      args.callShape = s;
+    }
     else if (arg === "--platform") {
       const p = argv[++i];
       if (p !== "twitch" && p !== "none") usage("--platform needs one of: twitch, none");
@@ -147,7 +164,13 @@ if (!description) usage("Nothing arrived on stdin.");
  */
 if (args.printPrompt) {
   const example = await loadExample(args.example);
-  console.log(buildSystemPrompt(example, args.platforms));
+  // `bundleFirst`, not the `bundle` default. A generation's round 0 writes the bundle from
+  // the worked example and the tests, and that is the call a reader asking "what does the
+  // model get sent?" means; the default `bundle` shape is a *repair* round, which omits the
+  // example and reads about a third smaller. Printing the repair shape under a command whose
+  // whole job is to describe the real one is how the prompt-size table in
+  // `docs/The Generation Prompt.md` came to claim a 78% saving that the prompt does not have.
+  console.log(buildSystemPrompt(example, args.platforms, args.callShape));
   // Two user turns now, on one shared system prompt: the tests are written first and by their
   // own call, and the round that writes the code is shown them as input it may not change.
   console.log(`\n${"=".repeat(78)}\n=== user turn 1: the tests ===\n`);
