@@ -205,7 +205,65 @@ add Zod schemas alongside the HTTP route bodies. Mechanical.
 worst a forged `speechEnded` can do is start the next scripted step early. Zod
 here is hygiene, not security.
 
-## 10. Edit-in-place tool for the agent loop — `edit_file(path, hunks)`
+## 10. Reaching bundles that already exist — feed the changelog to the revise
+
+**Trigger:** the first platform change worth recording in a changelog. Cheap to add once a
+changelog exists, so this is waiting on that rather than on anything hard.
+
+**The problem:** codegen produces bundles that encode the platform's assumptions at the time.
+When an assumption turns out wrong, every bundle that encoded it is wrong the same way.
+Bundles are immutable (`schema.ts:167`) — an instance pins a version so a fix cannot change a
+goof mid-stream — so there is no update path for one, only a new version.
+
+**The obvious approach is the wrong one.** Every design considered first was the platform
+*detecting* which stored bundles were affected and telling the streamer. That is
+fundamentally impossible, not merely hard: "did this bundle depend on the thing we broke" has
+a million answers, and no predicate, manifest, or matcher over bundle source gets there.
+Recorded so nobody tries it again — on 2026-10-02 three successive audits of the 16 stored
+goofs reported bingo's `size`/`cellsText` and the curtain's `threshold`/`direction` as
+unsubscribed-but-read. All four subscribe, through constants (`controls.on(SIZE_ID, ...)`),
+which is the correct way to write it and what every hand-written contract goof in `goofs/`
+does. Pass 1 matched literals; pass 2 resolved constants but not template literals
+(`CELL_PREFIX = \`${BOARD_ID}:\``). A matcher permissive enough to catch the misses would mark
+live controls as patched on goofs that never needed it, which is worse than doing nothing.
+
+**The answer: don't detect, hand the model the changelog and let the revise decide.**
+`buildEditRevisePrompt` already passes the model the entire running bundle and says "change
+only what the request needs" (`prompt.ts:770`). A changelog entry is one more line in that
+request. So:
+
+- `changelog` — a list of platform changes, each with an `sdkVersion` at which it landed.
+- `buildEditRevisePrompt` gains a section: every entry newer than the running version's
+  `sdkVersion`, appended to the request.
+- The model has the changelog *and* the source. It applies what applies, and does nothing when
+  nothing does. Which is the same call already happening, with more information in it.
+
+**Costs nothing extra.** No detection step, no advisory table, no per-goof model call, no
+patch registry, no batch transform. One string concatenation on a call the streamer is
+already paying for. `sdkVersion` already exists on every version row, is already compared on
+load (`manager.ts:128`), and already gates re-seeding (`seed.ts:90`) — it is the window, and
+nothing new is needed to read it.
+
+**Not shown in the UI.** A streamer is not told "3 platform changes are pending for this
+goof." They revise when they want something changed, and the changelog rides along. Surfacing
+it would need a detection heuristic to decide what to surface, which is the thing above.
+
+**Library goofs: edit the source and re-seed.** `goofs/*` is our code in the repo, so there
+is nothing to detect and nothing to decide — the edit *is* the fix, and `isStale()` plus the
+seed repin already handle the version bump. Only private and generated goofs need the
+changelog path.
+
+**Open:**
+- **How much changelog to include.** All entries since the version's `sdkVersion` is simple
+  and grows unbounded; capping to the last few bounds the prompt but silently misses an old
+  one. Start with everything, cap only if it measurably hurts.
+- **Does a change that alters the contract force regeneration?** Some changelog entries change
+  what the SDK *means* (`SDK_VERSION 6 → 7` removed `gate()`), and those arguably need a
+  regenerate rather than a revise. The revise path can handle it — a revise that changes
+  enough is effectively a regeneration — so no separate path unless it turns out the prompt
+  resists it.
+
+## 11. Edit-in-place tool for the agent loop — `edit_file(path, hunks)`
 
 **Trigger:** any of (a) a measured round cost dominated by output tokens rather than
 the prompt, (b) a repair round that needed to change one file but emitted all five and

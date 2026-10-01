@@ -70,6 +70,8 @@ Content is data so explaining a new surface never requires touching component co
 | Why is there a third goof in the browser harness? | [`test/browser/README.md`](../test/browser/README.md) |
 | Why bingo, specifically? | [`goofs/README.md`](../goofs/README.md) |
 | Why `Bundler` resolution, why no build step? | [`CLAUDE.md`](../CLAUDE.md) |
+| Why is a polled control excused from the panel warning? | `packages/platform-primitives/src/controls.ts` (`dispatch`) |
+| Why does the panel excuse `image`/`audio` by kind? | `apps/web/src/app/control/[instanceId]/controlListeners.ts` |
 
 If you change one of these, **change the comment, not this table.** The table is a pointer; the
 comment is the truth.
