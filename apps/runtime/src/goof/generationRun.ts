@@ -13,6 +13,7 @@ import {
   type GenerationAttempt,
   type ToolCallRow,
   type ToolResultRow,
+  type WrittenTests,
 } from "@goofs/codegen";
 import {
   LlmAnswerUnusableError,
@@ -361,8 +362,13 @@ export async function runRevision(
           status: "ok",
           role: "generate",
           usage: written.usage,
-          payload: { missing: written.missing, testFile: written.tests },
+          payload: {
+            missing: written.missing,
+            typeProblems: written.typeProblems,
+            testFile: written.tests,
+          },
         });
+        warnAboutUnusableTests(`[revision] ${job.id}`, written);
       },
       // Checked between repair rounds — vendor calls already in flight complete, the next
       // round never starts.
@@ -541,21 +547,21 @@ export async function runGeneration(ctx: GenerationContext): Promise<void> {
        * (and so billed) here for the same reason triage and drafting are, where they run.
        */
       onTests: (written) => {
-        // Missing case names are reported, never a failure — the run continues. The payload
-        // carries them; `status` stays "ok".
+        // Both defects are reported, never a failure — the run continues. The payload carries
+        // them; `status` stays "ok". See `warnAboutUnusableTests` for why neither can be fixed
+        // by a round.
         log.event(job.id, {
           kind: "write-tests",
           status: "ok",
           role: "generate",
           usage: written.usage,
-          payload: { missing: written.missing, testFile: written.tests },
+          payload: {
+            missing: written.missing,
+            typeProblems: written.typeProblems,
+            testFile: written.tests,
+          },
         });
-        for (const scenario of written.missing) {
-          console.warn(
-            `[generation] ${job.id}: no test case is named "${scenario.text}" — the sentence` +
-              " was approved and the file that checks it does not carry its name"
-          );
-        }
+        warnAboutUnusableTests(`[generation] ${job.id}`, written);
       },
       // Checked between repair rounds — vendor calls already in flight complete, the next
       // round never starts.
@@ -928,6 +934,36 @@ function onAttempt(ctx: GenerationContext, attempt: GenerationAttempt): void {
     files: attempt.files,
     payload: { problems: formatValidationProblems(attempt.problems) },
   });
+}
+
+/**
+ * What is still wrong with `logic.test.ts` after the call that wrote it was asked once more.
+ *
+ * Both defects here are the same kind of thing, which is why they are reported together: the
+ * file is **fixed input** for every round that follows, so nothing downstream can answer either.
+ * A missing case name reports a failing assertion under a name the streamer never wrote, and a
+ * file that does not compile fails the typecheck that gates every round — in both cases the
+ * model is shown a problem it is forbidden to open the file to fix, and burns the rest of the
+ * budget on it.
+ *
+ * `writeTests` asks once more naming what it found, and this is what is left if that did not
+ * land. It goes to the console and onto the `write-tests` event rather than failing the run,
+ * because the alternative is throwing away a streamer's generation over a defect the streamer
+ * never caused and cannot see — the same call `missingScenarioCases` has always made.
+ */
+function warnAboutUnusableTests(prefix: string, written: WrittenTests): void {
+  for (const scenario of written.missing) {
+    console.warn(
+      `${prefix}: no test case is named "${scenario.text}" — the sentence` +
+        " was approved and the file that checks it does not carry its name"
+    );
+  }
+  for (const problem of written.typeProblems) {
+    const where = problem.line > 0 ? `${problem.file}:${problem.line}` : problem.file;
+    console.warn(
+      `${prefix}: ${where}: ${problem.message} — in logic.test.ts, which no round may edit`
+    );
+  }
 }
 
 // `resolveProviders` and the `GenerationContext` shape are the only bits the orchestrator

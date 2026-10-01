@@ -159,6 +159,11 @@ const OPTIONS: ts.CompilerOptions = {
  *
  * Returns problems rather than throwing: this feeds a repair loop, and every problem it can
  * report in one pass is a round the model does not have to spend rediscovering the next one.
+ *
+ * Runs the compiler once, over one virtual file set, for the whole bundle — including the
+ * synthesized contract module, so a defect that only shows up as cross-file disagreement (a
+ * `logic.ts` written against a different `State` than `state.ts` declares) is an ordinary type
+ * error rather than a separate pass.
  */
 export function typecheckBundle(
   files: GoofBundleFiles,
@@ -172,7 +177,115 @@ export function typecheckBundle(
   }
   virtual.set(join(VIRTUAL_DIR, CONTRACT_FILE), contractSource(hasView, hasTests, platforms));
 
-  const host = ts.createCompilerHost(OPTIONS, true);
+  return diagnose(virtual, OPTIONS);
+}
+
+/**
+ * `tsc` over `logic.test.ts` **alone**, before any bundle exists to check it with.
+ *
+ * This exists because of the one file no round may touch. `writeTests` runs before round one,
+ * the pipeline writes its answer back over the working copy afterwards, and `edit_file`'s `file`
+ * enum does not contain it — so every error in this file is invisible to the repair loop by
+ * construction. A test file that does not compile is therefore not a failed round: it is a run
+ * whose every remaining round reports the same problem, in a file the model is forbidden to
+ * open. The recorded instance died on `Property 'restart' does not exist on type 'GoofTest<State>
+ * & TwitchTestSteps'` — a method invented on the handle, surfaced after a round had been paid
+ * for, in the one file that could not answer it.
+ *
+ * **What it can check without the bundle is the SDK surface**, which is most of what goes wrong:
+ * a method that does not exist on `GoofTest`, an argument of the wrong type, a name imported from
+ * `@goofs/goof-sdk` that is not exported, a `twitch:*` take step on a goof that did not pick
+ * Twitch, a default export that is not `GoofTestCase[]`. Every one of those is decided by the
+ * SDK's own types and needs nothing from the files the round has yet to write.
+ *
+ * **What it cannot check is the state**, and must not pretend to: `./state` does not exist yet,
+ * so `State` resolves to nothing and every read through it is `any`. That is why the compiler
+ * runs with `noImplicitAny` off — otherwise `cells.some((cell, index) => …)` in bingo's own test
+ * file reports two errors about parameters it cannot type *only* because the state it indexes
+ * has not been written, and a gate that fires on a shipped fixture is a gate whose every firing
+ * costs a model call to explain a non-problem.
+ *
+ * Two things are dropped on purpose, both for the same reason — the bundle does not exist yet, so
+ * neither is a fact about the file the model wrote:
+ *
+ * - **an unresolved relative import** (`./state`, `./controls`), which is the sibling file the
+ *   round has not written. See {@link isUnresolvedRelativeImport}.
+ * - **the implicit-any errors that follow from it**, which is what the relaxed
+ *   `noImplicitAny` covers.
+ *
+ * Costs 50–150ms and no tokens. That is the argument for it existing at all: one more model call
+ * when it fires, against a whole run's rounds when it does not.
+ */
+export function typecheckTestsFile(
+  tests: string,
+  platforms: readonly PlatformId[] = []
+): TypeProblem[] {
+  const virtual = new Map<string, string>([
+    [join(VIRTUAL_DIR, BUNDLE_TEST), tests],
+    // The same default-export assertion the bundle check makes, over `GoofTestCase<any>` so the
+    // state type cannot narrow it: what is being established is that the file is *a list of
+    // cases*, not that its cases are right.
+    [join(VIRTUAL_DIR, TESTS_CONTRACT_FILE), testsContractSource(platforms)],
+  ]);
+
+  return diagnose(virtual, { ...OPTIONS, noImplicitAny: false }, (diagnostic) =>
+    !isUnresolvedRelativeImport(diagnostic)
+  ).map((problem) =>
+    // A diagnostic against the synthesized contract is a statement about the test file — that is
+    // what the contract is for — so it is reported against the file the model actually wrote,
+    // at no line, since the line would point into scaffolding it has never seen.
+    problem.file === TESTS_CONTRACT_FILE
+      ? { file: BUNDLE_TEST, line: 0, message: problem.message }
+      : problem
+  );
+}
+
+/** The synthesized module a standalone test file is checked against. */
+const TESTS_CONTRACT_FILE = "__tests-contract.ts";
+
+/**
+ * TS2307 naming a `./…` or `../…` specifier.
+ *
+ * The one diagnostic dropped on purpose, and the reason is narrow: at the moment this runs the
+ * bundle does not exist, so a test file importing `./state` or `./controls` cannot resolve, and
+ * that is the pipeline's shape rather than a defect. `import type { State } from "./state"` is
+ * close to universal in real test files — the SDK's own example does it, and so do all four
+ * bundles in `goofs/` — so keeping this would make the gate fire on essentially every healthy
+ * generation.
+ *
+ * An unresolved *non-relative* module is kept: a missing package is a real error.
+ */
+function isUnresolvedRelativeImport(diagnostic: ts.Diagnostic): boolean {
+  if (diagnostic.code !== 2307) return false;
+  return /'\.\.?[/\\]/.test(ts.flattenDiagnosticMessageText(diagnostic.messageText, " "));
+}
+
+/**
+ * Just the half of the contract that a lone test file can be held to: that its default export is
+ * `GoofTestCase[]`, in either platform arity, since a Twitch goof may write the arity that buys
+ * it `goof.twitch` steps.
+ */
+function testsContractSource(platforms: readonly PlatformId[]): string {
+  const casesType = platforms.includes("twitch")
+    ? `GoofTestCase<any>[] | GoofTestCase<any, "twitch">[]`
+    : `GoofTestCase<any>[]`;
+  return `
+import type { GoofTestCase } from "@goofs/goof-sdk";
+import cases from "./${BUNDLE_TEST.replace(/\.ts$/, "")}";
+
+/* What the test runner loads out of this file, and the shape it loads it as. */
+const _tests: ${casesType} = cases;
+void _tests;
+`.trimStart();
+}
+
+/** `tsc` over a set of files that exist only in memory, and nothing else. */
+function diagnose(
+  virtual: Map<string, string>,
+  options: ts.CompilerOptions,
+  keep: (diagnostic: ts.Diagnostic) => boolean = () => true
+): TypeProblem[] {
+  const host = ts.createCompilerHost(options, true);
   const readRealFile = host.readFile.bind(host);
   const realFileExists = host.fileExists.bind(host);
   const realGetSourceFile = host.getSourceFile.bind(host);
@@ -195,11 +308,14 @@ export function typecheckBundle(
 
   const program = ts.createProgram({
     rootNames: [...virtual.keys()],
-    options: OPTIONS,
+    options,
     host,
   });
 
-  return ts.getPreEmitDiagnostics(program).map((diagnostic) => toProblem(diagnostic));
+  return ts
+    .getPreEmitDiagnostics(program)
+    .filter(keep)
+    .map((diagnostic) => toProblem(diagnostic));
 }
 
 /**

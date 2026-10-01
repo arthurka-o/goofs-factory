@@ -3,14 +3,14 @@
 **The only place milestone status lives.** README and [Implementation Plan](Implementation%20Plan.md)
 link here rather than restating it. If you update state, update it here and nowhere else.
 
-Last verified: 2026-09-29 on `feature/v2-agent-loop` (master does not have the agent loop yet).
+Last verified: 2026-09-30 on `feature/v2-agent-loop` (master does not have the agent loop yet).
 
 ## Gate
 
-`pnpm typecheck` — 13 tasks, clean. `pnpm test` — **529 passing, 0 failing** (codegen 209,
-runtime 135, web 80, platform-primitives 60, llm 22, tts 19, twitch 4). `pnpm test:browser` — 5 passing,
-separate because it needs Playwright's Chromium on the machine, which `pnpm test`'s "runs on a
-fresh checkout" promise cannot cover.
+`pnpm typecheck` — 13 tasks, clean. `pnpm test` — **548 passing, 0 failing** (codegen 219,
+runtime 139, web 85, platform-primitives 60, llm 22, tts 19, twitch 4). `pnpm test:browser` — 5
+passing, separate because it needs Playwright's Chromium on the machine, which `pnpm test`'s
+"runs on a fresh checkout" promise cannot cover.
 
 **Both are capped, and the cap is the point.** `node --test` defaults to one process per test
 file across every core — `@goofs/runtime`'s 33 files took 15 of 16 cores and Arthur's stream
@@ -977,6 +977,9 @@ production. Until then assume all of the above holds; after, assume none of it d
 > already been dropped three weeks later. This is the single place a next session should read
 > for "what is left" — the session docs keep their own next-step lists as a record of what was
 > believed when they were written, and both point here.
+>
+> **Items 3 and 6 are done** (2026-09-30), and are kept in place struck rather than renumbered:
+> what is left is 1, 2, 4, 5 and 7, in that order.
 
 **1. The Tier A battery has never run on v2.** It is unblocked and it is the gate everything
 else is compared against. Until 2026-09-29 it could not have: `run.sh` shells out to
@@ -1002,14 +1005,21 @@ round 1 has kept converging first try. A revision whose round 1 *fails* is the o
 exercise it. Cheapest route: a feedback sentence the tests call will fail on round 1, or
 `--attempts 1` on a description that reliably fails.
 
-**3. A test file that does not typecheck is unrepairable, and it is unfixed.** A run died on
+**3. ~~A test file that does not typecheck is unrepairable.~~ Built 2026-09-30.** A run died on
 `logic.test.ts: Property 'restart' does not exist on type 'GoofTest<State> &
 TwitchTestSteps'` — invented by the tests call, surfaced after a round was paid for, in a file
-no round may touch. `writeTests` validates one thing about its own output (a case per approved
-sentence) and never runs the compiler. The fix is shaped like the existing missing-sentence
-retry: typecheck the written file, ask once more naming the error, 277ms plus one call when it
-fires. **Not built, on purpose** — it changes what gates the rounds, which is a decision about
-money rather than a bug, and it is Arthur's.
+no round may touch. `typecheckTestsFile` (`packages/codegen/src/typecheck.ts`) now runs the
+compiler over `logic.test.ts` **alone**, before any bundle exists, and `writeTests` / `reviseTests`
+ask once more naming whatever is wrong. What it can reach without the bundle is the SDK surface,
+which is the defect class: an invented handle method, a wrong argument type, a name the SDK does
+not export, a `twitch:*` step on a goof that did not pick Twitch, a default export that is not
+`GoofTestCase[]`. 50–150ms and no tokens; one extra model call when it fires, against a run's
+worth of rounds when it does not. **What is still not decided:** a file that is still broken
+after the correction is *reported* (`WrittenTests.typeProblems`, on the `write-tests` event and
+the console) rather than fatal, and the run proceeds into a repair loop that cannot converge on
+it. Failing there instead would cost one streamer a generation over a defect they cannot see,
+which is the trade `missingScenarioCases` has always made — but it is also two rounds of real
+money per occurrence, and that is Arthur's call, not a bug to be fixed on the way past.
 
 **4. The verification step.** Nothing in the pipeline looks at a *rendered transition*. Two
 receipts now: the fullscreen-image goof's fade (its timing is now proven by a live run, its
@@ -1021,10 +1031,15 @@ History section (which still shows three hand-coded rows, and cannot tell a paus
 stuck one); the polling → SSE swap; orphan recovery, so a `tsx watch` reload stops leaving rows
 at `outcome: null` forever. Items 4, 6 and 7 in the session doc's open list.
 
-**6. `GET /goofs/jobs/:id` has no ownership check.** It returns any job to any caller and has
-since before 2026-08-28. It is named as a requirement by the continue/restart work (item 5 in
-the session doc's open list) because those routes are new and must not repeat it. Must be fixed
-before any real streamer is on the box.
+**6. ~~`GET /goofs/jobs/:id` has no ownership check.~~ Built 2026-09-30.** It returned any job to
+any caller — description, drafted sentences, per-round problems and the whole tool timeline — and
+has since before 2026-08-28. `GenerationJobs.get` now takes the requesting streamer and reports a
+mismatch as **absent**, matching `cancel`; the route requires `?streamerId=` (400 without, 404
+for someone else's, never a 403 that would confirm an id exists) and the web proxy takes it from
+the session rather than the browser. The streamer id is a **required argument** rather than an
+optional filter, so a future `extend`/`restart` route cannot resolve a job without saying whose
+it wants. `apps/runtime/test/job-ownership.test.ts` goes through HTTP rather than the method,
+because the defect was the route's shape; three of its four assertions fail against the old code.
 
 **7. Unpriced, and untestable without rates.** The platform type surface is 20.5k tokens and 64%
 of a repair round's input — the one large thing left. Whether `lookup` can replace it is the
