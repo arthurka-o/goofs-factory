@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { ChatSource, GoofCapability, LogLevel } from "@goofs/goof-sdk";
+import type {
+  ChatSource,
+  ControlValue,
+  GoofCapability,
+  LogLevel,
+} from "@goofs/goof-sdk";
 import type { TtsProvider, TtsRegistry } from "@goofs/tts";
 import { createFixtureProvider, type LlmProvider } from "@goofs/llm";
 import { createGoofContext, type GoofContextDeps, type MeteredUsage } from "../src/context";
@@ -211,6 +216,95 @@ test("setting a control does not invoke its handler", () => {
 
   assert.equal(calls, 1);
   assert.equal(goof.context.controls.value("notes"), "normalized");
+
+  goof.dispose();
+});
+
+/* --------------------------------------------------------------------------------------- */
+/* Polled controls                                                                           */
+/* --------------------------------------------------------------------------------------- */
+
+/**
+ * A control the goof reads on demand reports its dispatch as handled.
+ *
+ * Found by Arthur using it: the fullscreen-picture goof's `fadeSeconds` is read inside the
+ * `show` handler — the next show uses the streamer's latest setting, so reacting at change
+ * time would fire the wrong thing — and the panel raised a red *"Nothing is listening for
+ * 'fadeSeconds'."* on a control whose value had persisted correctly the whole time.
+ *
+ * `dispatch` answering "did a function run" rather than "did this accomplish anything" is the
+ * bug. It is decided here rather than in the runtime's `GoofInstance` because `test.press`
+ * returns whatever this returns, so a generated test asserting `test.assert(handled, ...)` on
+ * a pulled control would otherwise be told a working control is dead.
+ */
+
+test("a polled control persists its value and reports the dispatch as handled", () => {
+  const goof = build();
+
+  // No handler registered for `fadeSeconds` at all — that is the whole shape of a pulled
+  // control, and the panel used to call it a dead control.
+  goof.context.controls.declare([
+    { id: "fadeSeconds", kind: "number", label: "Fade", defaultValue: 3, polled: true },
+  ]);
+
+  assert.equal(goof.dispatchControl("fadeSeconds", 2), true, "a pulled control is not a no-op");
+  assert.equal(goof.context.controls.value("fadeSeconds"), 2, "and the value is persisted");
+
+  goof.dispose();
+});
+
+test("a subscribed-but-silent control is still a reported no-op", () => {
+  const goof = build();
+
+  // The signal that catches a dead control must survive the polled exemption, or adding the
+  // flag silences the one warning worth keeping. Same declaration as above, no `polled`.
+  goof.context.controls.declare([
+    { id: "fadeSeconds", kind: "number", label: "Fade", defaultValue: 3 },
+  ]);
+
+  assert.equal(goof.dispatchControl("fadeSeconds", 2), false, "no handler and no polled flag");
+  assert.equal(
+    goof.context.controls.value("fadeSeconds"),
+    2,
+    "the value still persists — a no-op means nothing listened, not that nothing was stored"
+  );
+
+  // Adding the handler flips the same dispatch to handled with no other change.
+  goof.context.controls.on("fadeSeconds", () => {});
+  assert.equal(goof.dispatchControl("fadeSeconds", 4), true);
+
+  goof.dispose();
+});
+
+test("a polled control may also be subscribed, and the handler still runs", () => {
+  const goof = build();
+
+  // Not exclusive, and worth pinning: `polled` claims the dispatch was *not wasted*, not that
+  // the control must be ignored at change time.
+  let seen: ControlValue = null;
+  goof.context.controls.declare([
+    { id: "threshold", kind: "number", label: "Threshold", polled: true },
+  ]);
+  goof.context.controls.on("threshold", (value) => {
+    seen = value;
+  });
+
+  assert.equal(goof.dispatchControl("threshold", 1200), true);
+  assert.equal(seen, 1200, "the handler still fired");
+  assert.equal(goof.context.controls.value("threshold"), 1200);
+
+  goof.dispose();
+});
+
+test("a control nobody declared is not excused", () => {
+  const goof = build();
+
+  // Only a declared descriptor can carry `polled`. An undeclared id is the stale-panel case,
+  // which is what the warning was written for in the first place.
+  goof.context.controls.declare([
+    { id: "fadeSeconds", kind: "number", label: "Fade", polled: true },
+  ]);
+  assert.equal(goof.dispatchControl("gone", 1), false);
 
   goof.dispose();
 });

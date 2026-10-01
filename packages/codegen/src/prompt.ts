@@ -74,6 +74,15 @@ A board's marks and labels live in the declaration itself.
 A text field that edits something the goof also changes by other means goes stale otherwise:
 the field keeps showing what the streamer last typed while the goof says something else.
 
+**Mark a control \`polled\` when you read it on demand instead of subscribing.** The two are
+both correct and mean different things. A control whose effect belongs to the *next* action is
+read when that action happens: a picture's URL and a fade duration are read inside the button
+handler that shows the picture, because the streamer's latest setting should apply to the next
+show and reacting at change time would fire the wrong thing. A control whose effect *is* the
+change is subscribed, as a board is when it resizes as the streamer drags. A subscribed
+control says nothing; a pulled one must carry \`polled: true\`, and the panel warns a streamer
+*"Nothing is listening"* for a pulled control otherwise — a red error on a control that works.
+
 **Give a control a \`group\` when it operates the goof rather than configures it.** The panel
 puts grouped controls on the desk next to the action; an ungrouped text field reads as config
 and lands in the rail with the OBS url.

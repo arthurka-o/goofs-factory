@@ -705,9 +705,28 @@ describe("the prompt", () => {
   });
 
   /**
-   * Asking for a file is only half of it — the other half is the answer schema having
-   * somewhere to put it, which `answerFor` above holds to the same shape.
+   * The `polled` rule has to be in the prompt on every call shape that writes `controls.ts`.
+   *
+   * The type change alone is not enough: the flag is optional, so a model that never heard of
+   * it produces a bundle that typechecks perfectly and leaves a streamer with a red
+   * *"Nothing is listening"* on a working control. That is the exact failure Arthur hit on the
+   * fullscreen-picture goof, and it is invisible to the validator — which is why the rule
+   * lives in prose and is tested here.
    */
+  test("the polled rule is on every shape that writes controls.ts", () => {
+    for (const shape of ["bundleFirst", "bundle", "reviseTests"] as const) {
+      const prompt = buildSystemPrompt(example, [], shape);
+      assert.match(prompt, /polled/, `${shape} must teach the polled flag`);
+      // Both halves, because the failure is picking the wrong one: a model told only that the
+      // flag exists will mark every control polled and silence the dead-button warning.
+      assert.match(
+        prompt,
+        /subscribe|handler/,
+        `${shape} must still teach subscribing as the alternative`
+      );
+    }
+  });
+
   test("asks for the tests it shows an example of, on the tests calls", () => {
     // The tests call shape carries the testing surface (the `GoofTestCase`
     // declaration block) so the model that writes `logic.test.ts` knows the

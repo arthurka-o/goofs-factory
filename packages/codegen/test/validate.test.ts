@@ -79,6 +79,48 @@ describe("what the platform loads out of a bundle", () => {
     };
     assert.match(messagesFor(loose), /not assignable to type 'ControlDescriptor/);
   });
+
+  test("`polled` is accepted on a valued control", () => {
+    // The flag is how a generated bundle says "I read this on demand", which is what stops
+    // the panel warning a streamer about a control that works. It has to survive the gate,
+    // or every bundle that uses it is stuck in a repair loop that cannot converge.
+    const polled = {
+      ...spotlight,
+      "controls.ts": spotlight["controls.ts"].replace(
+        `kind: "image"`,
+        `kind: "image", polled: true`
+      ),
+    };
+    assert.deepEqual(validateBundle(polled).problems, []);
+  });
+
+  test("`polled` on a button is rejected — a transient control has no value to pull", () => {
+    // The type is where this is caught, deliberately. A generated goof that marks its trigger
+    // button as polled would silence the one warning that catches a dead button, and doing it
+    // silently is the whole failure mode this flag risks.
+    const bad = {
+      ...spotlight,
+      "controls.ts": spotlight["controls.ts"].replace(
+        `kind: "button"`,
+        `kind: "button", polled: true`
+      ),
+    };
+    assert.match(messagesFor(bad), /polled/);
+  });
+
+  test("a misspelled flag is rejected rather than silently ignored", () => {
+    // Excess-property checking on the descriptor literal. Without this, `polled: true` written
+    // as `poll: true` would compile, the control would go unexcused, and the streamer gets the
+    // red banner again — with the model believing it had annotated the control.
+    const typo = {
+      ...spotlight,
+      "controls.ts": spotlight["controls.ts"].replace(
+        `kind: "image"`,
+        `kind: "image", poll: true`
+      ),
+    };
+    assert.match(messagesFor(typo), /poll/);
+  });
 });
 
 describe("cross-file coherence", () => {

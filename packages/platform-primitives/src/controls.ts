@@ -1,5 +1,6 @@
 import {
   defaultValueOf,
+  isPolledControl,
   isValuedKind,
   type ControlDescriptor,
   type ControlValue,
@@ -117,8 +118,19 @@ export class ControlRegistry {
    * control system turns out not to be, so the dispatch path must not require an id to have
    * been declared ahead of time. Prefix handlers are how a goof takes delivery of a family.
    *
-   * Returns whether anything was listening, so the caller can surface a no-op rather than
-   * silently swallowing a press.
+   * Returns whether the dispatch accomplished something, so the caller can surface a no-op
+   * rather than silently swallowing a press.
+   *
+   * **That is deliberately not "whether a handler function ran."** A control the goof declared
+   * `polled` is read on demand rather than subscribed to, and for one of those running no
+   * handler *is* the success: the value was persisted above, and the pull will use it. The
+   * goof says so on the descriptor because "read on demand" and "subscribed" are the same wire
+   * event and nothing at dispatch time can tell them apart.
+   *
+   * The check lives here rather than in the runtime's `GoofInstance` because this is the one
+   * path both production and the test harness go through — `test.press` returns whatever this
+   * returns, so a generated test asserting `test.assert(handled, ...)` on a polled control
+   * would otherwise be told a working control is dead.
    */
   dispatch(controlId: string, value: ControlValue): boolean {
     const descriptor = this.descriptors.find((d) => d.id === controlId);
@@ -141,6 +153,11 @@ export class ControlRegistry {
         handled = true;
       }
     }
+
+    // Reached only when nothing was subscribed. A control the goof declared `polled` did its
+    // work by having its value persisted above, and `handled` is the report of whether the
+    // dispatch accomplished something — not of whether a function ran.
+    if (!handled && descriptor && isPolledControl(descriptor)) return true;
 
     return handled;
   }
