@@ -201,6 +201,9 @@ const result = await generateGoof({
     for (const scenario of written.missing) {
       console.log(`    ! no case is named "${scenario.text}"`);
     }
+    for (const problem of written.typeProblems) {
+      console.log(`    ! ${problem.file}:${problem.line}: ${problem.message}`);
+    }
   },
   onAttempt: (attempt) => {
     const what = attempt.round === 1 ? "generated" : "repaired";

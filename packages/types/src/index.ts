@@ -796,10 +796,19 @@ export interface TriageReviewEventPayload {
 /**
  * `kind: "write-tests"` — the acceptance-test call that runs before round one. Which approved
  * sentences became cases is `decision.scenarios` minus `missing`.
+ *
+ * `missing` and `typeProblems` are the two things only this call can fix, and both are reported
+ * rather than fatal: the file is fixed input for every round after it, so neither is something
+ * the repair loop is able to answer.
  */
 export interface WriteTestsEventPayload {
   /** Approved sentences that never came back as a case name, after being asked for twice. */
   missing: Scenario[];
+  /**
+   * Compiler errors still standing in `logic.test.ts` after the one correction, as
+   * `{ file, line, message }`. Empty on every healthy run.
+   */
+  typeProblems: Array<{ file: string; line: number; message: string }>;
   testFile: string;
 }
 

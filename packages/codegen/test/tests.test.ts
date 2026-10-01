@@ -8,7 +8,8 @@ import {
   type LlmProvider,
 } from "@goofs/llm";
 import { BUNDLE_TEST } from "@goofs/goof-sdk";
-import { missingScenarioCases, NoTestsWrittenError, writeTests } from "../src/tests";
+import { missingScenarioCases, NoTestsWrittenError, reviseTests, writeTests } from "../src/tests";
+import { typecheckTestsFile } from "../src/typecheck";
 import type { WorkedExample } from "../src/prompt";
 import { readBundle } from "./bundles";
 
@@ -195,6 +196,181 @@ describe("writing the tests before the code", () => {
 
     assert.equal(written.usage.inputTokens, 110, "the discarded answer was still paid for");
     assert.equal(written.usage.outputTokens, 70);
+  });
+});
+
+describe("a test file that does not compile", () => {
+  /**
+   * The defect this whole block exists for. `logic.test.ts` is written before round one and no
+   * round may touch it afterwards, so an error in it is not a failed round — it is a run whose
+   * remaining rounds all report the same problem about a file the model cannot open. Recorded
+   * instance: `Property 'restart' does not exist on type 'GoofTest<State> & TwitchTestSteps'`,
+   * a method invented on the handle, surfaced after a round had been paid for.
+   */
+  const INVENTED_STEP = `import type { GoofTestCase } from "@goofs/goof-sdk";
+import type { State } from "./state";
+const tests: GoofTestCase<State>[] = [
+  { name: "a viewer who typed the join command can be spotlighted", async run(test) {
+      await test.restart();
+    } },
+];
+export default tests;
+`;
+
+  test("every shipped bundle's own test file is clean", () => {
+    // The false-positive budget. This check runs on every generation and every firing costs a
+    // model call to explain, so a gate that objects to a fixture in the repo is a gate nobody
+    // can act on. Bingo is the hard case: its cases index into state that does not exist yet.
+    for (const slug of ["spotlight", "bingo", "curtain", "soundboard"]) {
+      const platforms = slug === "curtain" ? ["twitch"] : [];
+      assert.deepEqual(
+        typecheckTestsFile(readBundle(slug)[BUNDLE_TEST], platforms as never[]),
+        [],
+        `${slug}'s own tests compile before its bundle exists`
+      );
+    }
+  });
+
+  test("a method invented on the handle is the error it was recorded as", () => {
+    const problems = typecheckTestsFile(INVENTED_STEP);
+
+    assert.equal(problems.length, 1);
+    assert.match(problems[0].message, /'restart' does not exist/);
+    assert.equal(problems[0].file, BUNDLE_TEST, "reported against the file the model wrote");
+    assert.ok(problems[0].line > 0, "with a line to go to");
+  });
+
+  test("what it can reach without a bundle is the SDK surface", () => {
+    const cases: [string, string, RegExp][] = [
+      [
+        "a name the SDK does not export",
+        `import type { GoofTestCase, GoofTestx } from "@goofs/goof-sdk";\nexport default [] as GoofTestCase<unknown>[];\n`,
+        /has no exported member named 'GoofTestx'/,
+      ],
+      [
+        "an argument of the wrong type",
+        `import type { GoofTestCase } from "@goofs/goof-sdk";
+export default [{ name: "n", async run(t) { await t.press(42); } }] as GoofTestCase<unknown>[];\n`,
+        /'number' is not assignable to parameter of type 'string'/,
+      ],
+      [
+        "a Twitch take step on a goof that did not pick Twitch",
+        `import type { GoofTestCase } from "@goofs/goof-sdk";
+export default [{ name: "n", async run(t) { await t.setViewers(5); } }] as GoofTestCase<unknown>[];\n`,
+        /'setViewers' does not exist/,
+      ],
+      [
+        "a default export that is not a list of cases",
+        `export default { name: "x" };\n`,
+        /is missing the following properties from type 'GoofTestCase/,
+      ],
+      [
+        "no default export at all",
+        `const tests = [{ name: "x" }];\n`,
+        /is not a module/,
+      ],
+    ];
+
+    for (const [what, source, expected] of cases) {
+      const problems = typecheckTestsFile(source);
+      assert.equal(problems.length, 1, `${what} is caught exactly once`);
+      assert.match(problems[0].message, expected);
+    }
+  });
+
+  test("a Twitch take step is fine on a goof that picked Twitch", () => {
+    const source = `import type { GoofTestCase } from "@goofs/goof-sdk";
+export default [{ name: "n", async run(t) { await t.setViewers(5); } }] as GoofTestCase<unknown, "twitch">[];\n`;
+
+    assert.deepEqual(typecheckTestsFile(source, ["twitch"]), []);
+  });
+
+  /** The correction has to be readable by the model, in the form the repair loop already uses. */
+  test("a file that does not compile is named in the next prompt, once", async () => {
+    const { provider, prompts } = scripted([INVENTED_STEP, fileNaming(approved.map((s) => s.text))]);
+    const written = await writeTests({
+      provider,
+      example,
+      description: "A randomly chosen viewer gets the mic.",
+      scenarios: approved,
+    });
+
+    assert.equal(prompts.length, 2, "one correction, not one per problem");
+    assert.match(prompts[1], /your file does not compile/i);
+    assert.match(prompts[1], /'restart' does not exist/);
+    assert.deepEqual(written.typeProblems, [], "the second answer fixed it");
+    assert.equal(written.usage.outputTokens, 100, "both calls were billed");
+  });
+
+  test("what survives the correction is reported, and the run continues", async () => {
+    // As with a missing name: reported rather than thrown, because failing the build over a
+    // defect the streamer did not write and cannot see is worse than a run that reports it.
+    const { provider, prompts } = scripted([INVENTED_STEP, INVENTED_STEP]);
+    const written = await writeTests({ provider, example, description: "d" });
+
+    assert.equal(prompts.length, 2, "it does not pay to be told the same thing twice");
+    assert.equal(written.typeProblems.length, 1, "and the defect is on the result");
+    assert.match(written.typeProblems[0].message, /'restart' does not exist/);
+  });
+
+  test("an empty second answer keeps the first file rather than handing over nothing", async () => {
+    const { provider } = scripted([INVENTED_STEP, ""]);
+    const written = await writeTests({ provider, example, description: "d" });
+
+    assert.match(written.tests, /test\.restart\(\)/, "the version that has content");
+    assert.equal(written.typeProblems.length, 1, "with its defect still reported");
+  });
+
+  test("a missing name and a compile error are corrected in one call", async () => {
+    // Two facts about one file, asked about together: a second correction pass is a second
+    // chance to make the file worse.
+    const noNames = INVENTED_STEP.replace(
+      'name: "a viewer who typed the join command can be spotlighted"',
+      'name: "something else"'
+    );
+    const { provider, prompts } = scripted([noNames, fileNaming(approved.map((s) => s.text))]);
+    const written = await writeTests({
+      provider,
+      example,
+      description: "A randomly chosen viewer gets the mic.",
+      scenarios: approved,
+    });
+
+    assert.equal(prompts.length, 2);
+    assert.match(prompts[1], /'restart' does not exist/);
+    assert.match(prompts[1], /a viewer who typed the join command can be spotlighted/);
+    assert.deepEqual(written.missing, []);
+    assert.deepEqual(written.typeProblems, []);
+  });
+
+  test("a clean file is asked about nothing at all", async () => {
+    const { provider, prompts } = scripted([fileNaming(approved.map((s) => s.text))]);
+    const written = await writeTests({
+      provider,
+      example,
+      description: "d",
+      scenarios: approved,
+    });
+
+    assert.equal(prompts.length, 1, "the common case costs one call and nothing else");
+    assert.deepEqual(written.typeProblems, []);
+  });
+
+  /** A revision freezes the rewritten file the same way a fresh build freezes a new one. */
+  test("reviseTests gates the rewritten file too", async () => {
+    const { provider, prompts } = scripted([INVENTED_STEP, fileNaming(approved.map((s) => s.text))]);
+    const written = await reviseTests({
+      provider,
+      example,
+      description: "A randomly chosen viewer gets the mic.",
+      scenarios: approved,
+      previousScenarios: approved.slice(0, 1),
+      previousTests: spotlight[BUNDLE_TEST],
+    });
+
+    assert.equal(prompts.length, 2);
+    assert.match(prompts[1], /'restart' does not exist/);
+    assert.deepEqual(written.typeProblems, []);
   });
 });
 

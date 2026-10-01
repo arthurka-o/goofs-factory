@@ -11,6 +11,8 @@ import {
 } from "./prompt";
 import { withOneRetryMetered, type RetryOptions } from "./retry";
 import { runAgent, type ToolCallRow, type ToolResultRow } from "./agent";
+import { typecheckTestsFile, type TypeProblem } from "./typecheck";
+import { formatValidationProblems } from "./validate";
 import type { CodegenTool } from "./tools";
 
 /**
@@ -143,6 +145,16 @@ export interface WrittenTests {
    * Reported rather than thrown, and rather than left to validation. See `writeTests`.
    */
   missing: Scenario[];
+  /**
+   * What was still wrong with the file after being asked for twice, if anything.
+   *
+   * `missing` and `typeProblems` are the two things only the call that wrote the file can act
+   * on, so they are reported together on the run rather than left to validation — which cannot
+   * see either, because by the time it runs the file is fixed input no round may touch.
+   *
+   * An empty list is the normal case and means the file compiles against the SDK surface.
+   */
+  typeProblems: TypeProblem[];
   usage: LlmUsage;
 }
 
@@ -156,7 +168,6 @@ export interface WrittenTests {
 export class NoTestsWrittenError extends Error {}
 
 export async function writeTests(options: WriteTestsOptions): Promise<WrittenTests> {
-  const scenarios = options.scenarios ?? [];
   const first = await ask(options, "");
 
   if (first.tests.trim().length === 0) {
@@ -166,24 +177,7 @@ export async function writeTests(options: WriteTestsOptions): Promise<WrittenTes
     );
   }
 
-  const missing = missingScenarioCases(first.tests, scenarios);
-  if (missing.length === 0) return { ...first, missing };
-
-  /**
-   * One more ask, naming the sentences that did not arrive.
-   *
-   * Separate from the unusable-answer retry inside `ask`, and for a different failure: that one
-   * is a vendor returning something unparseable, this is a model paraphrasing a sentence it was
-   * told to copy. Worth one small call because the alternative is worse in both directions — a
-   * failing case reported to the streamer under a name they never wrote, or a build refused
-   * over a quotation mark.
-   */
-  const second = await ask(options, correctionFor(missing));
-  const usage = addUsage(second.usage, [first.usage]);
-
-  return second.tests.trim().length === 0
-    ? { tests: first.tests, missing, usage }
-    : { tests: second.tests, missing: missingScenarioCases(second.tests, scenarios), usage };
+  return askAgainIfUnusable(options, first, (correction) => ask(options, correction));
 }
 
 async function ask(
@@ -195,6 +189,92 @@ async function ask(
     buildTestsPrompt(options.description, options.scenarios ?? [], options.platforms),
     correction
   );
+}
+
+/**
+ * What is still wrong with a written `logic.test.ts`.
+ *
+ * Two things, checked together and **asked about in one call**. They are both facts about a file
+ * that no round may edit, they are both free to detect, and splitting them would mean a file that
+ * is both missing a name and not compiling costs two extra model calls rather than one.
+ *
+ * Structurally the two facts `WrittenTests` already reports, which is deliberate: the second one
+ * is not a special case of this gate, it is the same kind of finding — something only the call
+ * that wrote the file can fix, checked where the fixing can still happen.
+ */
+function assessTestsFile(
+  tests: string,
+  scenarios: Scenario[],
+  platforms: readonly PlatformId[] | undefined
+): { missing: Scenario[]; typeProblems: TypeProblem[] } {
+  return {
+    missing: missingScenarioCases(tests, scenarios),
+    typeProblems: typecheckTestsFile(tests, platforms ?? []),
+  };
+}
+
+/**
+ * What to say about a file the pipeline has just been handed back, or `""` when there is
+ * nothing to say — which is the common case, and the one that keeps a healthy generation at one
+ * call.
+ *
+ * **Appended, never inserted**: the prompt's leading bytes are what the vendor's prefix cache
+ * keys on, and most of this call's input is served from it. A correction spliced in anywhere
+ * earlier would make this call pay full price on input as well as output.
+ */
+function correctionFor(report: { missing: Scenario[]; typeProblems: TypeProblem[] }): string {
+  if (report.missing.length === 0 && report.typeProblems.length === 0) return "";
+
+  const asksForNames =
+    "\n\nYour file is missing a case for each of these approved sentences. Write one per" +
+    " sentence and name it with the sentence exactly, character for character:\n" +
+    report.missing.map((scenario) => `- ${scenario.text}`).join("\n");
+
+  if (report.typeProblems.length === 0) return asksForNames;
+
+  return (
+    "\n\nYour file does not compile. These are the compiler's errors:\n" +
+    formatValidationProblems(report.typeProblems).join("\n") +
+    // `asksForNames` begins with a blank line of its own, so the two compose.
+    (report.missing.length > 0 ? asksForNames : "") +
+    "\n\nFix the errors without weakening what the cases assert. Everything else about the" +
+    " file is fine."
+  );
+}
+
+/**
+ * One more ask, naming whatever the first answer got wrong, and then the file the run gets.
+ *
+ * **One** ask, whatever is wrong: a missing case name and a file that does not compile are the
+ * same request to the same call, and asking twice about one file the model has just written is
+ * two chances to make it worse.
+ *
+ * Separate from the unusable-answer retry inside `ask`, and for a different failure: that one is
+ * a vendor returning something unparseable, this is a model answering with something the
+ * pipeline can check and reject. Worth one small call because the alternative is worse in both
+ * directions — a failing case reported to the streamer under a name they never wrote or a method
+ * that does not exist, or a build refused over a quotation mark.
+ *
+ * And if the second answer is empty, or worse, the first one is kept with its defects reported.
+ * The repair loop is about to spend rounds on this file either way; handing it the best version
+ * there is, plus an honest account of what is still wrong with it, beats handing it a file a
+ * model rewrote in response to a correction and broke further.
+ */
+async function askAgainIfUnusable(
+  options: WriteTestsOptions,
+  first: { tests: string; usage: LlmUsage },
+  reask: (correction: string) => Promise<{ tests: string; usage: LlmUsage }>
+): Promise<WrittenTests> {
+  const report = assessTestsFile(first.tests, options.scenarios ?? [], options.platforms);
+  const correction = correctionFor(report);
+  if (correction === "") return { tests: first.tests, ...report, usage: first.usage };
+
+  const second = await reask(correction);
+  const usage = addUsage(second.usage, [first.usage]);
+
+  return second.tests.trim().length === 0
+    ? { tests: first.tests, ...report, usage }
+    : { tests: second.tests, ...assessTestsFile(second.tests, options.scenarios ?? [], options.platforms), usage };
 }
 
 async function askWith(
@@ -303,8 +383,9 @@ export async function reviseTests(options: ReviseTestsOptions): Promise<WrittenT
     options.previousTests,
     options.platforms
   );
+  const callShape = { ...options, callShape: "reviseTests" as const };
 
-  const first = await askWith({ ...options, callShape: "reviseTests" }, basePrompt, "");
+  const first = await askWith(callShape, basePrompt, "");
   if (first.tests.trim().length === 0) {
     throw new NoTestsWrittenError(
       "Nothing came back for the revised checks, so there is nothing to build the change" +
@@ -312,25 +393,15 @@ export async function reviseTests(options: ReviseTestsOptions): Promise<WrittenT
     );
   }
 
-  const missing = missingScenarioCases(first.tests, options.scenarios);
-  if (missing.length === 0) return { ...first, missing };
-
-  const second = await askWith({ ...options, callShape: "reviseTests" }, basePrompt, correctionFor(missing));
-  const usage = addUsage(second.usage, [first.usage]);
-  return second.tests.trim().length === 0
-    ? { tests: first.tests, missing, usage }
-    : { tests: second.tests, missing: missingScenarioCases(second.tests, options.scenarios), usage };
-}
-
-/**
- * Appended, never inserted: the prompt's leading bytes are what the vendor's prefix cache keys
- * on, and most of this call's input is served from it.
- */
-function correctionFor(missing: Scenario[]): string {
-  return (
-    "\n\nYour file is missing a case for each of these approved sentences. Write one per" +
-    " sentence and name it with the sentence exactly, character for character:\n" +
-    missing.map((scenario) => `- ${scenario.text}`).join("\n")
+  /**
+   * The same one-more-ask gate as `writeTests`, and for the same reason: this file is frozen for
+   * the revision's rounds exactly as it is for a fresh build's, so a defect the model introduced
+   * while rewriting it is one nothing downstream can answer. `reviseTests` has one thing the
+   * fresh-build call does not — an anchor to hold onto, which is what makes keeping the first
+   * answer when the second is worse more valuable here still.
+   */
+  return askAgainIfUnusable(options, first, (correction) =>
+    askWith(callShape, basePrompt, correction)
   );
 }
 
