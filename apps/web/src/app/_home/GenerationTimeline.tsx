@@ -124,9 +124,11 @@ export function GenerationTimeline({
   return (
     <section className="gt">
       <header className="gt-head">
+        {/* No spinner beside the title. The row the run is on already carries one, so a
+            second one here was the same news twice, half a screen apart. It was also a lie
+            while paused: "Paused for you" with a spinner says the machine is still going. */}
         <div className="gt-head-title">
           <strong>{headerTitle}</strong>
-          {isRunning || isPaused ? <Spinner /> : null}
         </div>
         <div className="gt-head-desc">{headerSubtitle}</div>
         <div className="gt-head-meta">
