@@ -1,0 +1,42 @@
+$ tsx scripts/generate-web.ts - --out /tmp/opencode/bench-v1/roast-the-streamer --attempts 1
+model=MiniMax-M3 reasoning=default tests-reasoning=default attempts=1
+describing: Chat votes on how badly I'm playing and the overlay roasts me for it.
+
+phase 1 — triage and draft
+  · running/triaging (round 1)
+  · running/drafting (round 1)
+[generation] 68044ef8-9ea2-4a3b-bac7-32c4ddd71e50: drafting — minimax/MiniMax-M3 answered outside the requested schema
+  · scenarios
+
+drafted 5 scenarios:
+  1. When a viewer types the vote command in chat, the on-screen tally ticks up and a new roast about how badly the streamer is playing appears on the overlay.
+  2. As the total passes each new threshold, the roast lines on the overlay get meaner, cycling through harsher jabs at the streamer's play.
+  3. Before anyone has voted, the overlay shows the vote command and a prompt inviting viewers to weigh in, with the tally sitting at zero.
+  4. If the same viewer types the vote command a second time, only their first vote counts toward the tally.
+  5. All votes cast and the running tally are still there the next time the stream comes back.
+
+phase 2 — approving all 5 untouched, building
+  · running
+  · running/specifying (round 1)
+  · running/writing (round 1)
+[generation] a92dc934-7ff7-4ea8-be5f-2d7e0629f4b2: minimax/MiniMax-M3 answered outside the requested schema — asking once more
+  · failed
+
+======================================================================
+ — 
+status failed after 1 round(s), 407.6s wall
+  round 1: 1 problem(s) — 49940 in / 64000 out (256 cached)
+      The previous round's answer could not be read as a bundle. Answer with the complete JSON object the schema describes.
+
+6 metered calls this run: 105916 in / 106210 out (1024 cached)
+
+unresolved problems:
+  The previous round's answer could not be read as a bundle. Answer with the complete JSON object the schema describes.
+
+written to /tmp/opencode/bench-v1/roast-the-streamer
+
+not converged — inspect the last round with:
+  pnpm --filter @goofs/runtime validate-bundle /tmp/opencode/bench-v1/roast-the-streamer/round-1 --platform twitch
+/var/home/arthur/dev/goofs-factory/apps/runtime:
+[ERR_PNPM_RECURSIVE_RUN_FIRST_FAIL] @goofs/runtime@0.0.1 generate-web: `tsx scripts/generate-web.ts - --out /tmp/opencode/bench-v1/roast-the-streamer --attempts 1`
+Exit status 1

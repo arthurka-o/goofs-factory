@@ -1,0 +1,12 @@
+$ pnpm --filter @goofs/runtime generate-goof 'Chat votes by typing !a or !b. The overlay shows a labelled bar for each with its count. Each viewer'"'"'s most recent vote is the one that counts — if they switch, move their vote instead of adding a second. A button resets both counts to zero.' --attempts 3
+provider=deepseek model=deepseek-v4-pro real=true
+example=spotlight attempts=3 reasoning=high (default)
+describing: Chat votes by typing !a or !b. The overlay shows a labelled bar for each with its count. Each viewer's most recent vote is the one that counts — if they switch, move their vote instead of adding a second. A button resets both counts to zero.
+
+tests: 63 lines (16,810 in / 3,820 out (0 cached, 3,039 thinking))
+round 1: generated, valid (17,227 in / 9,328 out (8,064 cached, 8,379 thinking))
+
+Chat Vote Bars — Viewers vote by typing !a or !b, and the overlay shows two live bars with each option's count.
+2 calls, 34,037 in / 13,148 out (8,064 cached, 11,418 thinking), billed as deepseek/deepseek-v4-pro, 243.5s
+written to /var/home/arthur/dev/goofs-factory/apps/runtime/generated/chat-vote-bars
+compiled: 71e65c7b4682, capabilities [chat:read], 1 controls, with an overlay

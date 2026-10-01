@@ -1,0 +1,154 @@
+{
+  "description": "A randomly chosen viewer gets their name on stream and their messages spoken.",
+  "drafted": [
+    {
+      "text": "A viewer is chosen at random from everyone watching the stream and their name appears on the overlay.",
+      "outward": false
+    },
+    {
+      "text": "Every message that viewer writes in chat from then on is read aloud in a synthesized voice as it arrives.",
+      "outward": false
+    },
+    {
+      "text": "Before anyone is picked, the overlay is empty and no chat messages are spoken.",
+      "outward": false
+    },
+    {
+      "text": "If a new viewer is picked while someone is already highlighted, the new viewer replaces them and only the new viewer's messages are spoken.",
+      "outward": false
+    },
+    {
+      "text": "After a restart, everyone who has been picked is remembered, so future picks won't repeat one of them.",
+      "outward": false
+    }
+  ],
+  "approved": [
+    {
+      "text": "A viewer is chosen at random from everyone watching the stream and their name appears on the overlay.",
+      "outward": false,
+      "edited": false
+    },
+    {
+      "text": "Every message that viewer writes in chat from then on is read aloud in a synthesized voice as it arrives.",
+      "outward": false,
+      "edited": false
+    },
+    {
+      "text": "Before anyone is picked, the overlay is empty and no chat messages are spoken.",
+      "outward": false,
+      "edited": false
+    },
+    {
+      "text": "If a new viewer is picked while someone is already highlighted, the new viewer replaces them and only the new viewer's messages are spoken.",
+      "outward": false,
+      "edited": false
+    },
+    {
+      "text": "After a restart, everyone who has been picked is remembered, so future picks won't repeat one of them.",
+      "outward": false,
+      "edited": false
+    }
+  ],
+  "job": {
+    "id": "02426b49-693e-4f3c-8773-45f107c39b11",
+    "streamerId": "dev-streamer",
+    "description": "A randomly chosen viewer gets their name on stream and their messages spoken.",
+    "platforms": [
+      "twitch"
+    ],
+    "status": "failed",
+    "round": 1,
+    "maxRounds": 3,
+    "rounds": [
+      {
+        "round": 1,
+        "problems": [
+          "The previous round's answer could not be read as a bundle — it ended after 822 characters, so it was probably cut short or malformed. Answer with the complete JSON object the schema describes, and keep the files compact."
+        ],
+        "inputTokens": 14122,
+        "outputTokens": 3515
+      }
+    ],
+    "startedAt": 1790001348426,
+    "submitted": [
+      {
+        "text": "A viewer is chosen at random from everyone watching the stream and their name appears on the overlay.",
+        "outward": false,
+        "edited": false
+      },
+      {
+        "text": "Every message that viewer writes in chat from then on is read aloud in a synthesized voice as it arrives.",
+        "outward": false,
+        "edited": false
+      },
+      {
+        "text": "Before anyone is picked, the overlay is empty and no chat messages are spoken.",
+        "outward": false,
+        "edited": false
+      },
+      {
+        "text": "If a new viewer is picked while someone is already highlighted, the new viewer replaces them and only the new viewer's messages are spoken.",
+        "outward": false,
+        "edited": false
+      },
+      {
+        "text": "After a restart, everyone who has been picked is remembered, so future picks won't repeat one of them.",
+        "outward": false,
+        "edited": false
+      }
+    ],
+    "scenarios": [
+      {
+        "text": "A viewer is chosen at random from everyone watching the stream and their name appears on the overlay.",
+        "outward": false
+      },
+      {
+        "text": "Every message that viewer writes in chat from then on is read aloud in a synthesized voice as it arrives.",
+        "outward": false
+      },
+      {
+        "text": "Before anyone is picked, the overlay is empty and no chat messages are spoken.",
+        "outward": false
+      },
+      {
+        "text": "If a new viewer is picked while someone is already highlighted, the new viewer replaces them and only the new viewer's messages are spoken.",
+        "outward": false
+      },
+      {
+        "text": "After a restart, everyone who has been picked is remembered, so future picks won't repeat one of them.",
+        "outward": false
+      }
+    ],
+    "name": "",
+    "summary": "",
+    "problems": [
+      "The previous round's answer could not be read as a bundle — it ended after 822 characters, so it was probably cut short or malformed. Answer with the complete JSON object the schema describes, and keep the files compact."
+    ],
+    "finishedAt": 1790001386600
+  },
+  "rounds": [
+    {
+      "id": "014da752-d7e5-446d-b680-4ad4c56563a1",
+      "runId": "02426b49-693e-4f3c-8773-45f107c39b11",
+      "seq": 4,
+      "kind": "round",
+      "status": "failed",
+      "round": 1,
+      "model": "MiniMax-M3",
+      "role": "generate",
+      "inputTokens": 14122,
+      "outputTokens": 3515,
+      "cachedInputTokens": 256,
+      "reasoningTokens": 1364,
+      "latencyMs": null,
+      "retries": 0,
+      "payload": {
+        "problems": [
+          "The previous round's answer could not be read as a bundle — it ended after 822 characters, so it was probably cut short or malformed. Answer with the complete JSON object the schema describes, and keep the files compact."
+        ]
+      },
+      "files": {},
+      "createdAt": "2026-09-21T14:36:26.599Z"
+    }
+  ]
+}
