@@ -949,7 +949,7 @@ function onAttempt(ctx: GenerationContext, attempt: GenerationAttempt): void {
  * `writeTests` asks once more naming what it found, and this is what is left if that did not
  * land. It goes to the console and onto the `write-tests` event rather than failing the run,
  * because the alternative is throwing away a streamer's generation over a defect the streamer
- * never caused and cannot see — the same call `missingScenarioCases` has always made.
+ * never caused and cannot see — the same trade `missingScenarioCases` makes.
  */
 function warnAboutUnusableTests(prefix: string, written: WrittenTests): void {
   for (const scenario of written.missing) {

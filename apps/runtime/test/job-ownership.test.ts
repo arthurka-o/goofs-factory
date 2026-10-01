@@ -15,16 +15,15 @@ import { APPROVED, answerFor, scriptedProvider } from "./creationHarness";
 /**
  * Who may read a generation job.
  *
- * `GET /goofs/jobs/:id` resolved on the job id alone for two months, which made it the one
- * route in the internal API that would hand a stranger another streamer's work: the response
- * carries the job (its description, its drafted sentences, its per-round problems) *and* the
- * tool rows, so the leak was the whole run rather than a status flag. The id is a UUID, which
- * is not a control — a description is quoted in a public stream, a support thread or a chat
- * message sooner than anyone expects, and the person who has it can then watch the build.
+ * The response is the whole run — description, drafted sentences, per-round problems and the
+ * tool timeline — so an unchecked id here hands over a generation outright. And a job id is not
+ * a secret: a description gets quoted in a public stream or a support thread sooner than anyone
+ * expects, and the person who has it can then watch the build.
  *
- * These go through HTTP rather than calling `GenerationJobs.get` directly, because the defect
- * lived in the route's shape — a query parameter nothing required — and a method-level test
- * would pass against the old code as long as the method itself were correct.
+ * These go through HTTP rather than calling `GenerationJobs.get` directly, because the check has
+ * to hold at the route: a `streamerId` query parameter that nothing requires, or one the web
+ * proxy forgets to forward, is the shape this test exists to catch, and a method-level test
+ * would not see either.
  */
 
 let dir: string;
