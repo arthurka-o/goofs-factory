@@ -34,6 +34,10 @@ let dir: string;
 let db: Db;
 let cacheRoot: string;
 
+// `jobs.get` asks whose job it wants, so these are named rather than inlined at each call.
+const TRIAGE = "triage-streamer";
+const OVERRIDE = "override-streamer";
+
 before(async () => {
   dir = await mkdtemp(join(tmpdir(), "goofs-creation-triage-"));
   db = createDb(join(dir, "test.db"));
@@ -59,7 +63,7 @@ describe("triage, in front of the money", () => {
       db,
       goofsDir: GOOFS_DIR,
       cacheRoot,
-      streamerId: "triage-streamer",
+      streamerId: TRIAGE,
       resolveProvider: () => scriptedProvider(answerFor({} as GoofBundleFiles), triage),
     });
   }
@@ -68,9 +72,9 @@ describe("triage, in front of the money", () => {
     const jobs = jobsRefusing(REFUSES);
 
     const job = jobs.start("play my airhorn when someone subs");
-    await waitFor(() => jobs.get(job.id)?.status === "blocked", "triage settled it", 10_000);
+    await waitFor(() => jobs.get(job.id, TRIAGE)?.status === "blocked", "triage settled it", 10_000);
 
-    const settled = jobs.get(job.id)!;
+    const settled = jobs.get(job.id, TRIAGE)!;
     assert.equal(settled.triage?.outcome, "cannot_build");
     assert.equal(settled.triage?.missing, "playing an audio file");
     assert.ok(settled.triage?.overridable, "a missing capability leaves the streamer a way on");
@@ -104,9 +108,9 @@ describe("triage, in front of the money", () => {
     });
 
     const job = jobs.start("read out everything one specific viewer says about their address");
-    await waitFor(() => jobs.get(job.id)?.status === "blocked", "triage settled it", 10_000);
+    await waitFor(() => jobs.get(job.id, TRIAGE)?.status === "blocked", "triage settled it", 10_000);
 
-    const settled = jobs.get(job.id)!;
+    const settled = jobs.get(job.id, TRIAGE)!;
     assert.equal(settled.triage?.outcome, "will_not_build");
     // An override the streamer controls is not a policy.
     assert.equal(settled.triage?.overridable, false);
@@ -122,9 +126,9 @@ describe("triage, in front of the money", () => {
     });
 
     const job = jobs.start("only ten people can watch and everyone else gets read aloud");
-    await waitFor(() => jobs.get(job.id)?.status === "blocked", "triage settled it", 10_000);
+    await waitFor(() => jobs.get(job.id, TRIAGE)?.status === "blocked", "triage settled it", 10_000);
 
-    const settled = jobs.get(job.id)!;
+    const settled = jobs.get(job.id, TRIAGE)!;
     assert.equal(settled.triage?.outcome, "partial");
     assert.equal(settled.triage?.buildable, "Everyone's chat messages get read aloud.");
     assert.deepEqual(settled.rounds, [], "the streamer decides, before anything is spent");
@@ -140,18 +144,18 @@ describe("triage, in front of the money", () => {
       db,
       goofsDir: GOOFS_DIR,
       cacheRoot,
-      streamerId: "override-streamer",
+      streamerId: OVERRIDE,
       resolveProvider: () => scriptedProvider(answerFor(bingo), REFUSES),
     });
 
     const job = jobs.start("play my airhorn when someone subs", { override: true });
     await waitFor(
-      () => jobs.get(job.id)?.status === "scenarios",
+      () => jobs.get(job.id, OVERRIDE)?.status === "scenarios",
       "it drafted rather than refusing",
       10_000
     );
 
-    const drafted = jobs.get(job.id)!;
+    const drafted = jobs.get(job.id, OVERRIDE)!;
     assert.equal(drafted.triage, undefined, "the gate was not consulted, so it said nothing");
     assert.ok(drafted.scenarios && drafted.scenarios.length > 0);
 
@@ -171,9 +175,9 @@ describe("triage, in front of the money", () => {
       override: true,
       scenarios: APPROVED,
     });
-    await waitFor(() => jobs.get(build.id)?.status === "done", "it built anyway", 60_000);
+    await waitFor(() => jobs.get(build.id, OVERRIDE)?.status === "done", "it built anyway", 60_000);
 
-    const settled = jobs.get(build.id)!;
+    const settled = jobs.get(build.id, OVERRIDE)!;
     assert.ok(settled.rounds.length > 0, "it went on to write the goof");
     assert.ok(settled.instanceId, "and the streamer lands on a panel like any other");
 

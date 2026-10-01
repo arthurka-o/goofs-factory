@@ -128,9 +128,9 @@ describe("startRevision", () => {
       feedback: "clear the board when I press Reset",
     });
 
-    await waitFor(() => jobs.get(job.id)?.status === "done", "the revision finished", 30_000);
+    await waitFor(() => jobs.get(job.id, STREAMER)?.status === "done", "the revision finished", 30_000);
 
-    const view = jobs.get(job.id)!;
+    const view = jobs.get(job.id, STREAMER)!;
     assert.equal(view.definitionId, "def-rev-1");
     assert.equal(view.revisedVersion, 2);
     assert.equal(view.instanceId, undefined, "a revision does not create or repin an instance");

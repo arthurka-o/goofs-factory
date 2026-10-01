@@ -86,7 +86,7 @@ const jobs = new GenerationJobs({
 });
 
 async function waitForJob(id: string): Promise<GenerationJob> {
-  return settle(() => jobs.get(id) as GenerationJob | undefined, new Set([
+  return settle(() => jobs.get(id, instance.streamerId) as GenerationJob | undefined, new Set([
     "done", "blocked", "failed",
   ]));
 }

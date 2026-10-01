@@ -59,9 +59,9 @@ describe("cancel stops the run at the next phase boundary", () => {
     const result = jobs.cancel(job.id, STREAMER);
     assert.deepEqual(result, { ok: true }, "cancel returns ok for the running job it owns");
 
-    await waitFor(() => jobs.get(job.id)?.finishedAt !== undefined, "the run ends", 10_000);
+    await waitFor(() => jobs.get(job.id, STREAMER)?.finishedAt !== undefined, "the run ends", 10_000);
 
-    const settled = jobs.get(job.id)!;
+    const settled = jobs.get(job.id, STREAMER)!;
     assert.equal(settled.status, "failed");
     assert.equal(settled.error, "Cancelled", "the streamer-facing reason is the literal word");
 
@@ -91,7 +91,7 @@ describe("cancel stops the run at the next phase boundary", () => {
     });
 
     const job = jobs.start("a bingo board my chat can fill in", { scenarios: APPROVED });
-    await waitFor(() => jobs.get(job.id)?.status === "done", "it finished", 60_000);
+    await waitFor(() => jobs.get(job.id, STREAMER)?.status === "done", "it finished", 60_000);
 
     const result = jobs.cancel(job.id, STREAMER);
     assert.equal(result.ok, false);
@@ -116,7 +116,7 @@ describe("cancel stops the run at the next phase boundary", () => {
 
     // Clean up: cancel as the owner so the run ends before the test exits.
     jobs.cancel(job.id, STREAMER);
-    await waitFor(() => jobs.get(job.id)?.finishedAt !== undefined, "cleanup", 10_000);
+    await waitFor(() => jobs.get(job.id, STREAMER)?.finishedAt !== undefined, "cleanup", 10_000);
   });
 
   test("cancelling an unknown job reports not found", () => {
@@ -149,7 +149,7 @@ describe("cancel stops the run at the next phase boundary", () => {
 
     const job = jobs.start("a bingo board my chat can fill in", { scenarios: APPROVED });
     jobs.cancel(job.id, STREAMER);
-    await waitFor(() => jobs.get(job.id)?.finishedAt !== undefined, "the run ends", 10_000);
+    await waitFor(() => jobs.get(job.id, STREAMER)?.finishedAt !== undefined, "the run ends", 10_000);
 
     // The events that landed before the cancel are fine — those were the streamer's spend.
     // The assertion is that no `compile` or `install` event landed, which would mean

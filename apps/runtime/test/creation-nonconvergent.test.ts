@@ -58,7 +58,7 @@ describe("a generation that never converges", () => {
       scenarios: APPROVED.map((scenario, index) => ({ ...scenario, edited: index === 0 })),
     });
     await waitFor(
-      () => jobs.get(job.id)?.status === "failed",
+      () => jobs.get(job.id, STREAMER)?.status === "failed",
       "the generation gave up",
       30_000
     );
