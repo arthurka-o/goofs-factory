@@ -188,9 +188,8 @@ export function typecheckBundle(
  * enum does not contain it — so every error in this file is invisible to the repair loop by
  * construction. A test file that does not compile is therefore not a failed round: it is a run
  * whose every remaining round reports the same problem, in a file the model is forbidden to
- * open. The recorded instance died on `Property 'restart' does not exist on type 'GoofTest<State>
- * & TwitchTestSteps'` — a method invented on the handle, surfaced after a round had been paid
- * for, in the one file that could not answer it.
+ * open. A method invented on the handle — `Property 'restart' does not exist on type
+ * 'GoofTest<State> & TwitchTestSteps'` — is the shape that motivates it.
  *
  * **What it can check without the bundle is the SDK surface**, which is most of what goes wrong:
  * a method that does not exist on `GoofTest`, an argument of the wrong type, a name imported from
@@ -200,10 +199,10 @@ export function typecheckBundle(
  *
  * **What it cannot check is the state**, and must not pretend to: `./state` does not exist yet,
  * so `State` resolves to nothing and every read through it is `any`. That is why the compiler
- * runs with `noImplicitAny` off — otherwise `cells.some((cell, index) => …)` in bingo's own test
- * file reports two errors about parameters it cannot type *only* because the state it indexes
- * has not been written, and a gate that fires on a shipped fixture is a gate whose every firing
- * costs a model call to explain a non-problem.
+ * runs with `noImplicitAny` off — otherwise `cells.some((cell, index) => …)` reports two errors
+ * about parameters it cannot type *only* because the state it indexes has not been written, and a
+ * gate that fires on a shipped fixture is a gate whose every firing costs a model call to explain
+ * a non-problem.
  *
  * Two things are dropped on purpose, both for the same reason — the bundle does not exist yet, so
  * neither is a fact about the file the model wrote:

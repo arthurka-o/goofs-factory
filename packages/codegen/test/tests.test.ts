@@ -203,9 +203,8 @@ describe("a test file that does not compile", () => {
   /**
    * The defect this whole block exists for. `logic.test.ts` is written before round one and no
    * round may touch it afterwards, so an error in it is not a failed round — it is a run whose
-   * remaining rounds all report the same problem about a file the model cannot open. Recorded
-   * instance: `Property 'restart' does not exist on type 'GoofTest<State> & TwitchTestSteps'`,
-   * a method invented on the handle, surfaced after a round had been paid for.
+   * remaining rounds all report the same problem about a file the model cannot open. A method
+   * invented on the handle is the shape: `Property 'restart' does not exist`.
    */
   const INVENTED_STEP = `import type { GoofTestCase } from "@goofs/goof-sdk";
 import type { State } from "./state";

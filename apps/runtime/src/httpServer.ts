@@ -149,11 +149,9 @@ export function createHttpServer(deps: HttpServerDeps) {
    * The poll: the job, plus the tool rows its agent loop has written so far.
    *
    * **Ownership is checked here**, and the check is a `streamerId` on the query string because
-   * `cancel` set the precedent (`GenerationJobs.get` takes the requesting streamer and reports a
-   * mismatch as absent). This route used to resolve on the id alone, so any caller who learned a
-   * job id could read another streamer's description, its drafted sentences, its round bundles
-   * and its step timeline. It is the only route that leaked, and it leaked everything the log
-   * holds, because the tool rows ride along in the same response.
+   * `GenerationJobs.get` takes the requesting streamer and reports a mismatch as absent. The
+   * response is the whole run — description, drafted sentences, per-round problems, tool
+   * timeline — so this is the route where an unchecked id would hand over a generation outright.
    *
    * 404 covers both "no such job" and "not yours" — a 403 would confirm the id exists.
    */

@@ -143,20 +143,17 @@ export class GenerationJobs {
    * The job, if `requestingStreamerId` owns it.
    *
    * **The streamer id is a required argument rather than an optional filter**, and that is the
-   * whole point. This method is what every HTTP route resolves a job through, so making the
-   * check impossible to skip at the type level is what stops the next route from repeating the
-   * defect this one carried for two months: a poll returned any job to any caller, because the
-   * only question it asked was whether the id was in the map. A future `extend`/`restart` route
-   * cannot call it without saying whose job it wants, and cannot forget to check.
+   * whole point. Every HTTP route resolves a job through this method, so requiring the id makes
+   * the ownership check impossible to skip at the type level — a new `extend`/`restart` route
+   * cannot call it without saying whose job it wants.
    *
    * A mismatch reads as **absent**, exactly as `cancel` reports it, rather than as a 403: a
-   * distinct "forbidden" status would confirm the id exists, which turns a route into an
-   * oracle for enumerating other people's generations — a job id is a UUID, but so is every
-   * other thing this box would rather not be asked about.
+   * distinct "forbidden" status would confirm the id exists, which turns a route into an oracle
+   * for enumerating other people's generations.
    *
-   * In-process callers that legitimately have no streamer to name — the `generate-web` and
-   * `revise-web` scripts, which own the map they are polling — pass the id their jobs were
-   * started under, which is the same claim they are making.
+   * In-process callers with no streamer to name — the `generate-web` and `revise-web` scripts,
+   * which own the map they are polling — pass the id their jobs were started under, which is the
+   * same claim they are making.
    */
   get(id: string, requestingStreamerId: string): TrackedJob | undefined {
     const job = this.jobs.get(id);
