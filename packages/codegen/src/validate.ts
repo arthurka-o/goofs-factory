@@ -7,7 +7,7 @@ import {
   type PlatformId,
 } from "@goofs/goof-sdk";
 import type { Scenario } from "@goofs/types";
-import { lintBundle } from "./rules";
+import { checkPolledControls, lintBundle } from "./rules";
 import { typecheckBundle, type TypeProblem } from "./typecheck";
 
 /**
@@ -72,6 +72,10 @@ export function validateBundle(
 
   const problems: ValidationProblem[] = [
     ...lintBundle(files),
+    // Not in `lintBundle`, and deliberately: the loader treats a lint problem as a reason to
+    // refuse to load a bundle, which is right for a banned API and wrong for a control that
+    // is missing a declaration. See `checkPolledControls` for the whole argument.
+    ...checkPolledControls(files),
     ...typecheckBundle(files, options.platforms ?? []).map(toValidationProblem),
     ...checkScenarios(files, options.scenarios ?? []),
     ...checkCapabilities(files, options.platforms ?? []),
