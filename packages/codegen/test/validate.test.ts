@@ -33,6 +33,44 @@ describe("the bundles that exist today", () => {
     assert.deepEqual(validateBundle(headless).problems, []);
   });
 
+  /**
+   * The wiring, which the unit tests for the check itself cannot prove: that a pull reaching
+   * this gate is a repair round rather than a bundle that quietly ships. Every other case
+   * above is a false-positive guard, and the loop over `SHIPPED_BUNDLES` is the strongest of
+   * them — a check that flagged a shipped goof would make a repair loop that can never
+   * converge on a bundle the repo ships today.
+   */
+  test("a control pulled without saying so is a repair round, not a quiet ship", () => {
+    const files: GoofBundleFiles = {
+      ...spotlight,
+      "logic.ts": spotlight["logic.ts"].replace(
+        "goof.controls.declare(controls);",
+        'goof.controls.declare(controls); void goof.controls.value("narrationSpeed");'
+      ),
+      "controls.ts": `import type { ControlDescriptor } from "@goofs/goof-sdk";
+        export const controls: ControlDescriptor[] = [
+          { id: "narrationSpeed", kind: "select", label: "Speed", options: [{ value: "a", label: "A" }] },
+        ];`,
+    };
+    assert.match(messagesFor(files), /polled: true/);
+  });
+
+  /** The same bundle once it says so: the check stops being a second opinion. */
+  test("and it passes once the descriptor declares it", () => {
+    const files: GoofBundleFiles = {
+      ...spotlight,
+      "logic.ts": spotlight["logic.ts"].replace(
+        "goof.controls.declare(controls);",
+        'goof.controls.declare(controls); void goof.controls.value("narrationSpeed");'
+      ),
+      "controls.ts": `import type { ControlDescriptor } from "@goofs/goof-sdk";
+        export const controls: ControlDescriptor[] = [
+          { id: "narrationSpeed", kind: "select", label: "Speed", options: [{ value: "a", label: "A" }], polled: true },
+        ];`,
+    };
+    assert.deepEqual(validateBundle(files).problems, []);
+  });
+
   test("the plain `GoofContext<State>` signature is also fine for a Twitch goof", () => {
     assert.deepEqual(validateBundle(bingo, { platforms: ["twitch"] }).problems, []);
   });

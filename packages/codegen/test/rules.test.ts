@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { formatProblems, lintBundle, lintGeneratedFile } from "../src/rules";
+import {
+  checkPolledControls,
+  formatProblems,
+  lintBundle,
+  lintGeneratedFile,
+} from "../src/rules";
 
 /**
  * Each ban is asserted to actually fire. A rule set that silently matches nothing looks
@@ -259,5 +264,206 @@ describe("feedback shape", () => {
     assert.equal(formatted.length, 2);
     assert.ok(formatted.some((f) => f.startsWith("logic.ts:2: ")));
     assert.ok(formatted.some((f) => f.startsWith("view.tsx:1: ")));
+  });
+});
+
+/**
+ * A control the goof pulls without saying so shows a streamer a false alarm.
+ *
+ * The platform persists a control's value before it looks for a handler, so a pull is a
+ * working control; but the dispatch reports `handled: false` and the panel turns that into a
+ * red *"Nothing is listening"*. `polled: true` is how a bundle says "I pull this on purpose".
+ *
+ * Every case below is asserted on whether it is *silent*, not only on whether it fires. A
+ * check that cannot tell a correct bundle from a broken one costs a repair round on the
+ * correct one, which is worse than the panel error it prevents.
+ */
+describe("a pulled control has to say so", () => {
+  const controlsFile = (id: string, extra = "") =>
+    `import type { ControlDescriptor } from "@goofs/goof-sdk";
+     export const controls: ControlDescriptor[] = [
+       { id: "${id}", kind: "select", options: [{ value: "a", label: "A" }], ${extra} },
+     ];`;
+
+  const entry = (body: string) =>
+    `import { controls } from "./controls";
+     export default function start(goof: any) { goof.controls.declare(controls); ${body} }`;
+
+  test("a pulled, unsubscribed, undeclared control is reported", () => {
+    const problems = checkPolledControls({
+      "controls.ts": controlsFile("voice"),
+      "logic.ts": entry(`void goof.controls.value("voice");`),
+    });
+    assert.equal(problems.length, 1);
+    assert.match(problems[0].message, /"voice"/);
+    assert.match(problems[0].message, /polled: true/);
+    // The line has to survive: the repair loop feeds `file:line: message` back to the model.
+    assert.ok(problems[0].line > 0, "the read site is reported, not line 0");
+    assert.equal(problems[0].file, "logic.ts");
+  });
+
+  test("a subscribed control says nothing, because absence is what subscribed means", () => {
+    assert.deepEqual(
+      checkPolledControls({
+        "controls.ts": controlsFile("voice"),
+        "logic.ts": entry(`goof.controls.on("voice", () => {});`),
+      }),
+      []
+    );
+  });
+
+  test("a pulled control that declares polled is silent", () => {
+    assert.deepEqual(
+      checkPolledControls({
+        "controls.ts": controlsFile("voice", "polled: true"),
+        "logic.ts": entry(`void goof.controls.value("voice");`),
+      }),
+      []
+    );
+  });
+
+  /**
+   * The case that decides the whole design, and it is shipped: `goofs/curtain` pulls both of
+   * its controls on every viewer poll *and* subscribes to both, so dragging the threshold
+   * re-evaluates live. Pulling and subscribing are not exclusive
+   * (`goof-sdk/src/controls.ts`), and `curtain` is a `CONTRACT_GOOFS` worked example — a
+   * "pulled without polled" rule would reject the example every generated bundle compiles
+   * against.
+   */
+  test("a control that is both pulled and subscribed is silent", () => {
+    assert.deepEqual(
+      checkPolledControls({
+        "controls.ts": controlsFile("threshold", "min: 0"),
+        "logic.ts": entry(`
+          const evaluate = () => { void goof.controls.value("threshold"); };
+          goof.controls.on("threshold", evaluate);
+        `),
+      }),
+      []
+    );
+  });
+
+  test("ids behind a const resolve, because that is how the real bundles write them", () => {
+    assert.equal(
+      checkPolledControls({
+        "controls.ts": controlsFile("viewerThreshold", "min: 1"),
+        "logic.ts": entry(`
+          const id = 'viewerThreshold';
+          void goof.controls.value(id);
+        `),
+      }).length,
+      1,
+      "a local const id is still a pull"
+    );
+  });
+
+  test("a descriptor id behind an exported const resolves too", () => {
+    assert.equal(
+      checkPolledControls({
+        "controls.ts": `import type { ControlDescriptor } from "@goofs/goof-sdk";
+          export const VOICE = "voice";
+          export const controls: ControlDescriptor[] = [{ id: VOICE, kind: "text" }];`,
+        "logic.ts": entry(`void goof.controls.value("voice");`),
+      }).length,
+      1
+    );
+  });
+
+  test("polled must be the literal true, as isPolledControl requires", () => {
+    assert.equal(
+      checkPolledControls({
+        "controls.ts": controlsFile("voice", "polled: false"),
+        "logic.ts": entry(`void goof.controls.value("voice");`),
+      }).length,
+      1,
+      "polled: false is not a declaration"
+    );
+  });
+
+  /**
+   * Kinds the panel never warns about. `button` and `grid` carry no value to pull, and
+   * `image`/`audio` are exempt from the warning in `controlListeners.ts` — so an undeclared
+   * pull on those costs a streamer nothing and must not cost a repair round.
+   */
+  test("transient and image/audio kinds are exempt", () => {
+    for (const kind of ["button", "grid", "image", "audio"]) {
+      assert.deepEqual(
+        checkPolledControls({
+          "controls.ts": `import type { ControlDescriptor } from "@goofs/goof-sdk";
+            export const controls: ControlDescriptor[] = [{ id: "x", kind: "${kind}" }];`,
+          "logic.ts": entry(`void goof.controls.value("x");`),
+        }),
+        [],
+        `${kind} should not be reported`
+      );
+    }
+  });
+
+  test("a pull with no matching descriptor reports nothing", () => {
+    assert.deepEqual(
+      checkPolledControls({
+        "controls.ts": controlsFile("other"),
+        "logic.ts": entry(`void goof.controls.value("voice");`),
+      }),
+      []
+    );
+  });
+
+  test("two pulls of one control are reported once", () => {
+    assert.equal(
+      checkPolledControls({
+        "controls.ts": controlsFile("voice"),
+        "logic.ts": entry(
+          `void goof.controls.value("voice"); void goof.controls.value("voice");`
+        ),
+      }).length,
+      1
+    );
+  });
+
+  /**
+   * Fails open. A computed id, a spread descriptor or an id from a helper is invisible here,
+   * and that is a missed defect rather than a report on a correct bundle — the safe
+   * direction, since the alternative costs a repair round.
+   */
+  test("an unresolvable id is silent rather than guessed at", () => {
+    assert.deepEqual(
+      checkPolledControls({
+        "controls.ts": controlsFile("voice"),
+        "logic.ts": entry(`const id = compute(); void goof.controls.value(id);`),
+      }),
+      []
+    );
+  });
+
+  test("a bundle missing either file has no cross-file question", () => {
+    assert.deepEqual(checkPolledControls({ "logic.ts": `void goof.controls.value("v");` }), []);
+    assert.deepEqual(checkPolledControls({ "controls.ts": controlsFile("v") }), []);
+  });
+
+  test("unparseable source is left to the typechecker, not a crash", () => {
+    assert.deepEqual(
+      checkPolledControls({ "controls.ts": controlsFile("v"), "logic.ts": `function ( { ]]` }),
+      []
+    );
+  });
+
+  /**
+   * The scoping that keeps this out of the loader. `loader.ts` throws on a non-empty
+   * `lintBundle`, so anything in there can make a stored, working goof refuse to load — which
+   * is a far worse outcome than the panel error this prevents. This check has to stay in
+   * `validateBundle` only.
+   */
+  test("a false positive here cannot break a stored bundle: it is not in lintBundle", () => {
+    const files = {
+      "controls.ts": controlsFile("voice"),
+      "logic.ts": entry(`void goof.controls.value("voice");`),
+    };
+    assert.deepEqual(
+      lintBundle(files),
+      [],
+      "lintBundle must stay free of this check, or the loader would refuse a working bundle"
+    );
+    assert.equal(checkPolledControls(files).length, 1);
   });
 });
