@@ -28,9 +28,12 @@ export const BUNDLE_TEST = "logic.test.ts";
  *
  * `capabilities.ts` is required rather than optional. A bundle that may omit its declaration
  * defeats the point — "declared nothing" and "said nothing" would be indistinguishable, and
- * the platform could never tell a goof that touches nothing from one that forgot to say. It
- * is required now because there are two bundles in the repo and none have been generated;
- * this is the cheapest this will ever be.
+ * the platform could never tell a goof that touches nothing from one that forgot to say.
+ *
+ * inferred: the *cheapness* argument is a claim about this repo's state — two hand-written
+ * bundles and nothing generated — not a property of the contract. That part should be re-argued
+ * once real bundles exist. The requirement itself above is not up for that re-argument: it falls
+ * out of the indistinguishability, which holds whatever is in `goofs/`.
  */
 export const REQUIRED_BUNDLE_FILES = [
   BUNDLE_STATE,

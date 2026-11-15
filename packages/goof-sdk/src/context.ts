@@ -40,8 +40,11 @@ export interface SpeakOptions {
    * Exists for one shape the catalog keeps returning to: a cast reading a script, where the
    * next line must start when the last one ends. Without it a goof can only guess at a
    * duration and sleep, and the guess drifts out of sync with the audio — invisible in review,
-   * obvious on stream. Four catalog goofs are built on that shape (D&D, Endless Debate,
-   * Garfield, Jokebot) and none of them could sequence before this existed.
+   * obvious on stream.
+   *
+   * inferred: four catalog goofs are built on that shape (D&D, Endless Debate, Garfield,
+   * Jokebot). The count is from reading the catalog entries; the shape is the argument, and
+   * the shape does not depend on the count being four.
    *
    * Off by default, because it is the wrong behaviour for the common case: a goof voicing
    * chat wants each message dispatched and dropped if the channels are full, and awaiting
@@ -78,9 +81,10 @@ export interface AudioPlayOptions {
    *
    * Exists for the same shape `SpeakOptions.await` does: a goof that plays a fanfare and then
    * wants to speak over the silence after it, not during it. Without it a goof can only fire
-   * both and hope, which is what left the streamer's original "TTS after the fanfare ends"
-   * ask half-done — the clip and the line started together because nothing let a goof wait
-   * for the clip.
+   * both and hope.
+   *
+   * inferred: that this left a specific streamer ask half-done is one report, not a pattern.
+   * The sequencing shape is the argument for the option existing.
    *
    * Off by default, and for the same reason `speak`'s is: a soundboard pad or an ambient
    * stinger fired from a handler should not block that handler until the clip ends, and

@@ -15,6 +15,7 @@
     "triage-probe": "tsx scripts/triage-probe.ts",
     "triage-dump": "tsx scripts/triage-dump.ts",
     "triage-prompt-dump": "tsx scripts/triage-prompt-dump.ts",
+    "provenance": "tsx scripts/provenance.ts",
     "bundle-dump": "tsx scripts/bundle-dump.ts",
     "bundle-prompt-dump": "tsx scripts/bundle-prompt-dump.ts",
     "tests-probe": "tsx scripts/tests-probe.ts",
