@@ -102,6 +102,49 @@ const PLATFORM_FILES: Record<PlatformId, readonly string[]> = {
   twitch: ["twitch.ts", "twitch.d.ts"],
 };
 
+/**
+ * Every provenance marker the SDK's doc comments may carry. See
+ * `memory/provenance-markers.md` for the vocabulary and the rule that absence is the lowest
+ * class.
+ *
+ * Declared as data rather than parsed out of a pattern so that the set is greppable and
+ * `provenance.test.ts` can assert the prompt carries none of them without duplicating a regex.
+ */
+export const PROVENANCE_MARKERS = [
+  "measured:",
+  "observed:",
+  "inferred:",
+  "decided:",
+] as const;
+
+/**
+ * Strip provenance markers out of declaration text on its way into a prompt.
+ *
+ * A marker is review apparatus for Arthur, not contract text for a goof author. Left in, it
+ * costs tokens on every round and — worse — puts `Arthur decided this` into generated bundles,
+ * which is a name and a governance fact leaking into a stream overlay nobody asked for.
+ *
+ * Line-leading only, and only at the start of a doc-comment line. A marker mid-sentence in prose
+ * is a word, not a label; requiring it to lead its own line is what makes stripping safe
+ * without a parser. `measured:` needs the same treatment as the rest: its evidence pointer is
+ * a repo path, which is exactly the thing not to hand a model.
+ *
+ * Note this runs on the *emitted declaration text*, after TypeScript has preserved comments —
+ * the same text `removeComments: false` deliberately keeps.
+ */
+export function stripMarkers(declarationText: string): string {
+  let out = declarationText;
+  for (const marker of PROVENANCE_MARKERS) {
+    // The sigils that can lead a comment line: `  * `, `// `, `  // `, and the `/** ` that
+    // opens a doc comment. The group keeps them, so the line stays a comment after stripping.
+    out = out.replace(
+      new RegExp(`^([ \\t]*(?:/\\*+|\\*+|//))[ \\t]*${marker}[ \\t]*`, "gm"),
+      "$1 "
+    );
+  }
+  return out;
+}
+
 function renderPackage(packageName: string, skip: ReadonlySet<string>): string {
   const emitted = emitDeclarations(packageName);
   // Sorted, so the same tree always produces byte-identical prompt text. Prompt caching and
@@ -109,7 +152,7 @@ function renderPackage(packageName: string, skip: ReadonlySet<string>): string {
   return [...emitted.keys()]
     .filter((path) => !skip.has(path))
     .sort()
-    .map((path) => `// ===== ${packageName}/${path} =====\n${emitted.get(path)!.trim()}`)
+    .map((path) => `// ===== ${packageName}/${path} =====\n${stripMarkers(emitted.get(path)!).trim()}`)
     .join("\n\n");
 }
 
@@ -253,7 +296,7 @@ export function testingSurface(): string {
         "Cannot describe the testing surface — @goofs/goof-sdk no longer emits testing.d.ts."
       );
     }
-    cachedTestingSurface = source.trim();
+    cachedTestingSurface = stripMarkers(source).trim();
   }
   return cachedTestingSurface;
 }

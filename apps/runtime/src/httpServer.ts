@@ -44,7 +44,18 @@ export interface HttpServerDeps {
  */
 export function createHttpServer(deps: HttpServerDeps) {
   const app = express();
-  app.use(express.json({ limit: "1mb" }));
+  // inflate: false refuses a request body that arrives compressed. body-parser 2.x
+  // (Express 5) inflates gzip, deflate and br by default, and the br path goes
+  // through the Brotli decoder Node bundles — which had an out-of-bounds write
+  // until 22.23.4 (CVE-2026-111497). This parser sits above the internal-token
+  // gate, so an inflated body would be decoded before anything is authenticated:
+  // a crafted br body would be enough to run code in this process.
+  //
+  // Nothing here needs a compressed body: the only client is the Next app in
+  // this repo (apps/web/src/lib/runtime.ts), which posts plain JSON. Browsers
+  // do not compress request bodies either. So refusing them costs nothing and
+  // closes the path.
+  app.use(express.json({ limit: "1mb", inflate: false }));
 
   app.get("/health", (_req, res) => {
     res.json({ ok: true });
