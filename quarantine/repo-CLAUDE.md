@@ -21,10 +21,10 @@ no capability — it holds the *press*-driven `audio` control kind honest; curta
 checked mechanically by `apps/runtime/test/contract.test.ts`.
 
 One axis over: **no TTS or LLM vendor's name or vocabulary appears outside `packages/tts` and
-`packages/llm`** — that ban keeps provider-switching real. The **platform-name ban is lifted**
-(`docs/Platforms.md`): Twitch/YouTube/Kick are product choices, not swappable backends, so
-`packages/twitch` and `goof.twitch` name Twitch freely, the same way `packages/tts` names its
-vendors. The harness's vocab check is TTS/LLM-vendor only.
+`packages/llm`** — that ban keeps provider-switching real. The **platform-name ban is lifted**:
+Twitch/YouTube/Kick are product choices, not swappable backends, so `packages/twitch` and
+`goof.twitch` name Twitch freely, the same way `packages/tts` names its vendors. The harness's
+vocab check is TTS/LLM-vendor only.
 
 ## Where the truth lives
 
@@ -39,8 +39,9 @@ Consequences:
 - To change what the model knows about the platform, **edit the package, not the prompt.**
 - Explaining *why* a boundary exists belongs next to the thing it constrains. Don't restate it in
   `docs/` — that copy cannot be consumed and will drift out of sync.
-- `docs/STATUS.md` is the **only** place milestone status lives. Do not restate status in the
-  README or the Implementation Plan; they link to it.
+- `quarantine/` holds the status reports, the benchmark batteries and the old implementation
+  plan. They are kept for history and are **not** to be read as current. A claim about what the
+  code does has to be checked against the code.
 
 ## Repo constraints that look like bugs
 
@@ -153,4 +154,4 @@ rehearsal loop left running against a paid vendor costs exactly as much as a liv
 deployed and there are no users, so **breaking changes are free** (see `docs/STATUS.md`); that is
 a licence to change shapes, not to spend.
 
-(Conventional commits and no-Co-Authored-By are in `~/.claude/CLAUDE.md` — global preferences apply here too.)
+(Conventional commits and the `Co-Authored-By` trailer are in `~/.claude/CLAUDE.md` — global preferences apply here too.)

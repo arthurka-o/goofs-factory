@@ -224,7 +224,7 @@ describe("reviseGoof", () => {
  *
  * The v1 shape for this call was the last place in the pipeline still saying "answer with the
  * complete bundle again, every file, including the ones you did not touch" — the instruction
- * `docs/STATUS.md` names as the cause of the 2026-09-28 racing-animation bug, sitting on the
+ * that caused the 2026-09-28 racing-animation bug, sitting on the
  * one call a streamer watches happen against an overlay they are looking at right then.
  *
  * The claim being tested is not that the round is *careful*. It is that there is **no path**

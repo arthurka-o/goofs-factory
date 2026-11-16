@@ -96,7 +96,7 @@ export interface SimulatedChatSourceDeps {
  * Everything that used to live here — a self-driving cast, batched LLM chatter, bursts, pool
  * auto-joins — is gone. Rehearsing a goof's *behaviour* is now a **take**: one of the goof's
  * own `logic.test.ts` cases replayed against the live instance, driven by `TakePlayer`, which
- * reaches this source only through `inject`. See `docs/Rehearsal.md`.
+ * reaches this source only through `inject`.
  */
 export class SimulatedChatSource implements ChatSource {
   private handlers = new Set<(msg: ChatMessage) => void>();

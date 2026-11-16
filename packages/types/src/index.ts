@@ -432,10 +432,10 @@ export type GenerationStatus = "running" | "done" | "failed" | "blocked" | "scen
 /**
  * One sentence of what the goof will do, in the streamer's language, before any code exists.
  *
- * The unit of [step 4](../../../docs/Goof%20Creation%20Flow.md#step-4--scenarios-in-the-streamers-language):
- * a model that misread the description writes tests encoding the misreading, code that passes
- * them, and reports success — green suite, wrong goof. Five sentences in front of a person
- * catches that in seconds, and catches it *before* code exists to freeze it.
+ * The unit of the scenario-review step: a model that misread the description writes tests
+ * encoding the misreading, code that passes them, and reports success — green suite, wrong
+ * goof. Five sentences in front of a person catches that in seconds, and catches it *before*
+ * code exists to freeze it.
  *
  * `text` is what the streamer reads and edits, and it becomes the name of the test case that
  * asserts it, so a failure reports as "Rerolling before anyone has joined does nothing" rather

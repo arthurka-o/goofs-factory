@@ -12,7 +12,7 @@ import type { SimulatedChatSource } from "../chatSource/simulated";
 
 /**
  * Plays one of a goof's `logic.test.ts` cases against its **live** instance so the streamer
- * can watch it unfold on the real overlay. See `docs/Rehearsal.md`.
+ * can watch it unfold on the real overlay.
  *
  * A take reuses the `GoofTestCase` the pipeline already wrote — same code that runs in CI. The
  * only new thing is `LiveGoofTest` below: an implementation of the `GoofTest` handle whose
@@ -20,7 +20,7 @@ import type { SimulatedChatSource } from "../chatSource/simulated";
  * paces itself so a human can follow each step.
  *
  * **Two pacing granularities.** A case written with `test.beat("…")` markers (Phase 2 of
- * `docs/Rehearsal.md`) paces *beat to beat*: the actions between two beats fire back to back and
+ * paces *beat to beat*: the actions between two beats fire back to back and
  * the take pauses only on a beat, which is what keeps a case that loops twenty joins from being
  * twenty pauses. A case with no beats falls back to pacing every action, collapsing a run of
  * identical consecutive ones (a `say()` loop) into a single pause.

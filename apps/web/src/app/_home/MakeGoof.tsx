@@ -20,8 +20,8 @@ import type { RoundView } from "@goofs/types";
 /**
  * The whole creation flow, on the page a streamer lands on.
  *
- * Step 1 of [the creation flow](../../../../../docs/Goof%20Creation%20Flow.md): one field, and
- * everything that grows out of it. The screen may say what exists; it may not ask what the
+ * Step 1 of the creation flow: one field, and everything that grows out of it. The screen may
+ * say what exists; it may not ask what the
  * streamer needs. No capability picker, no list of primitives — assembling a bit out of those
  * is the modelling the streamer came here to avoid.
  */
@@ -454,8 +454,8 @@ function buildPreface(job: GenerationJob): GenerationTimelineView["preface"] {
  *
  * `job.problems` is `file:line: message`, written so a model can locate what to fix. A
  * streamer cannot act on "logic.test.ts:0: …", and showing it to them is
- * [the exact failure](../../../../../docs/Goof%20Creation%20Flow.md) step 8's escalation is
- * designed against: "we can't do that" arriving as three red rounds. The runtime matches the
+ * the exact failure the escalation is designed against: "we can't do that" arriving as three
+ * red rounds. The runtime matches the
  * failing test cases back to the sentences that named them (`GenerationJob.failingScenarios`),
  * so this screen can point at the sentence to reword and send the streamer back to the review
  * screen — step 6 again, with the changed set. The raw problems stay one disclosure away for

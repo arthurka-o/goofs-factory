@@ -61,7 +61,8 @@ export const env = {
   ttsAudioDir: fromRepoRoot(process.env.TTS_AUDIO_DIR ?? "data/tts"),
 
   // --- Closed-beta limits. Env-driven so they can be tuned per deployment without a rebuild.
-  // All have safe defaults; the closed-beta caps in `docs/Beta.md`. The two processes read the
+  // All have safe defaults; the closed-beta caps are in the runtime's env module. The two
+  // processes read the
   // same env file, but only this app opens `uploadsDir` for writes — the runtime uses its own
   // `ttsPrune` for the TTS cache.
   //

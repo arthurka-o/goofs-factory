@@ -16,7 +16,7 @@
  *
  * What this does NOT exercise:
  *  - The runtime's runtime hookup (`generationRun.ts` not yet passing
- *    `onToolEvent` to `generateGoof`). See `docs/The Generation Prompt.md`.
+ *    `onToolEvent` to `generateGoof`).
  *  - Triage, scenarios, repair loop, tests call, validation, compile, storage.
  *    All of those are pipeline-level; this is the agent-loop level.
  *

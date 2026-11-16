@@ -14,7 +14,8 @@ import { compileBundle } from "./loader";
  *
  * **Editing this file does not restart `pnpm dev`.** The parent spawns it by path rather than
  * importing it, so it is not in the module graph `tsx watch` watches — touch a file the
- * runtime actually imports. See CLAUDE.md on why the watcher works that way.
+ * runtime actually imports. The watcher only sees the module graph, and this file is not
+ * in it.
  */
 
 /** Parent → child, once, over IPC. */

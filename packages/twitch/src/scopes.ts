@@ -1,7 +1,7 @@
 /**
  * The Twitch OAuth scopes this platform asks for at sign-in, and why each one.
  *
- * **The full read roadmap is requested at sign-up** (`docs/Platforms.md`), not per goof: re-auth
+ * **The full read roadmap is requested at sign-up**, not per goof: re-auth
  * to add a scope later is real friction, and broad-scope-at-signup is the established pattern
  * (Streamlabs, StreamElements). A goof observes the stream; it does not run it — so there are
  * **no write scopes beyond chat**. No `channel:moderate`, no `channel:manage:*`.

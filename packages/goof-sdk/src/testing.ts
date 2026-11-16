@@ -24,8 +24,8 @@ export interface GoofTestCase<TState = unknown, TPlatform extends PlatformId = n
    * the streamer approved them.
    *
    * A goof's `logic.test.ts` is also its **takes** — cases replayed against the live instance so
-   * the streamer watches each situation on the real overlay (`docs/Rehearsal.md`). This tag is
-   * how the panel groups a take under the sentence it illustrates and marks which cases are
+   * the streamer watches each situation on the real overlay. This tag is how the panel groups
+   * a take under the sentence it illustrates and marks which cases are
    * worth watching versus which are mechanical edge coverage. Set it on the one-case-per-sentence
    * cases; leave it off an extra case that pins down a detail nobody asked to watch.
    *
@@ -174,7 +174,7 @@ export interface GoofTest<TState = unknown> {
 
   /**
    * A named pause point, for when this case is replayed as a **take** and a human is watching
-   * the overlay (`docs/Rehearsal.md`). `label` says what just became true — *"the pool now has
+   * the overlay. `label` says what just became true — *"the pool now has
    * three viewers"*, *"the winner is on screen"*.
    *
    * A **no-op under `runGoofTests`**: it asserts nothing and settles nothing. Its only effect is

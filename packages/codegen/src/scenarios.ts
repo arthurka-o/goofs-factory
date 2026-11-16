@@ -41,7 +41,7 @@ import { DRAFT_REASONING, MAX_GATE_OUTPUT_TOKENS } from "./triage";
  *
  * **Order matters here, not just content.** Each sentence becomes a `logic.test.ts` case and
  * each case is a *take* — replayed on the real overlay so the streamer can watch it
- * (`docs/Rehearsal.md`). A list that opens with empty/repeat/restart gives the streamer three
+ * . A list that opens with empty/repeat/restart gives the streamer three
  * "nothing happens" situations to watch before the one the goof exists for. So the prompt asks
  * for the signature moment first and the three skipped cases after it; `renderWatchableGuidance`
  * in `prompt.ts` then tells the tests call to make that first case the headline take.

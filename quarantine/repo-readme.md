@@ -4,13 +4,12 @@ them from scratch — LLMs combine tested primitives into the goof a streamer de
 
 ## Status
 
-**M0 partial · M1–M5 done · M6 partial · M7 onward not started.** The contract, the overlay
-host, the control panel, speech, rehearsal and the codegen pipeline all work, and one goof
-described in a browser has been generated, stored and run on stream. Nothing is deployed.
+**Under rewrite.** The working system is in `master` and on `feature/v2-agent-loop`. The
+generation harness is being rebuilt from scratch on a branch of its own, and the rest of the
+platform is ported onto it part by part. Nothing is deployed.
 
-[docs/STATUS.md](docs/STATUS.md) is the single source of truth — milestones, what is genuinely
-verified versus only written, what is deliberately incomplete, and what comes next. It is not
-restated here or in the Implementation Plan, so it can only be stale in one place.
+The status documents that used to describe milestones are in [`quarantine/`](quarantine/) — read
+them only if you need the history of a decision, not to learn what the code does.
 
 ## The rule this codebase exists to hold
 
@@ -140,30 +139,22 @@ anything — which is precisely why no in-process test can stand in for it.
 
 ## What's real vs. not yet
 
-See [docs/STATUS.md](docs/STATUS.md). Kept there rather than here because it changes every
-session, and a claim about what works is the one thing that must not be duplicated.
-
-The short version: the capability-passing contract, the generic overlay host and control panel,
-durable opaque state, per-instance metering, live Twitch chat, real speech, Twitch OAuth sign-in
-with per-tenant scoping, and describing a goof into existence are all verified against real
-processes or real accounts. Pricing, chat-filter policy, and a feedback pass over a generated
-goof are not built.
+The code is the only source of truth for that. A claim about what works is the one thing that
+must not be duplicated, and every doc that asserted it has been quarantined.
 
 ## Docs
 
-- [Status](docs/STATUS.md) — **start here.** Milestones, what is verified, what is next.
-- [Decisions](docs/Decisions.md) — an index into where each design decision is documented *in
-  the code*, plus the arguments that span too many files to live in one.
 - [CLAUDE.md](CLAUDE.md) — the rule, repo constraints that look like bugs, workflow traps.
 - [Vision](docs/Vision.md) — problem, solution, audience
 - [Architecture](docs/Architecture.md) — components, the platform/goof boundary, security model
-- [MVP](docs/MVP.md) — scope of the first shippable thing
-- [Beta](docs/Beta.md) — the path to a closed beta with real streamers (M8)
-- [Implementation Plan](docs/Implementation%20Plan.md) — the contract, stack, storage, build sequence
-- [Goof Catalog](docs/Goof%20Catalog.md) — concrete goofs shaping what primitives we need
-- [Contract Dry-Run](docs/Contract%20Dry-Run.md) — what three catalog goofs found missing in the contract
-- [Goof Creation Flow](docs/Goof%20Creation%20Flow.md) — the end-to-end user flow M6 builds against
-- [The Generation Prompt](docs/The%20Generation%20Prompt.md) — what the model is sent
 - [Business Model](docs/Business%20Model.md) — tiers, metering, open pricing questions
+- [Goof Catalog](docs/Goof%20Catalog.md) — the reference set: real DougDoug goofs, pinned to the
+  video, describing what each one needs from the platform.
+- [MVP](docs/MVP.md) — scope of the first shippable thing
 
-Design rationale lives in code comments, not here — see [Decisions](docs/Decisions.md) for why.
+Everything else is in [`quarantine/`](quarantine/) — status reports, the benchmark batteries, the
+old implementation plan, and the session notes. They are kept because deleting them loses
+information, but they are not part of the working tree: nothing there is current, and the
+decisions in them were never checked against the code.
+
+Design rationale lives in code comments, not in a doc.

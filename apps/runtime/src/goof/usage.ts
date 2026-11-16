@@ -95,7 +95,7 @@ function writeUsageRow(db: Db, who: UsageRowAttribution, usage: MeteredUsage): v
  *
  * **No rate is applied here.** Turning characters and tokens into goof tokens is a pricing
  * decision that changes independently of the runtime — and the rates are an open question in
- * [Business Model](../../../../docs/Business%20Model.md) — so the runtime reports what
+ * The business model — so the runtime reports what
  * happened and nothing else. A markup baked in at this layer would have to be un-applied to
  * reprice history.
  *

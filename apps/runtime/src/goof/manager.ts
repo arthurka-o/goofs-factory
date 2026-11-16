@@ -311,7 +311,7 @@ export class GoofManager {
     return [...commands];
   }
 
-  /* --- Rehearsal: takes and filler. See docs/Rehearsal.md. -------------------------- */
+  /* --- Rehearsal: takes and filler. ------------------------------------------------ */
 
   private rehearsalState(runtime: GoofInstanceRuntime): InstanceSnapshot["rehearsal"] {
     const playing = this.takePlayer.playing();
