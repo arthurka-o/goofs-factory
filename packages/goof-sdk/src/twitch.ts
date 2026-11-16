@@ -3,7 +3,7 @@ import type { ChatSourceIdentity } from "./chat";
 
 /**
  * Platform-specific reach lives under a namespace named for the platform it belongs to, not
- * behind a platform-neutral abstraction. See `docs/Platforms.md` for why: channel points,
+ * behind a platform-neutral abstraction. The reason: channel points,
  * predictions, raids, bits, hype trains are Twitch products with no YouTube or Kick equivalent,
  * so a neutral `PlatformEvents` interface would either shrink to the intersection (losing every
  * interesting mechanic) or fill up with `// null on YouTube` landmines — and an interface whose

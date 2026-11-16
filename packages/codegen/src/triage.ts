@@ -129,7 +129,7 @@ export interface TriageVerdict {
  *
  * Neither rots: the overlay has never had video reach and outside reach is banned by design,
  * both far larger changes than a new `ControlKind` landing.
- * `measurements/2026-09-01-triage-premise-level/` is where the phrasing was tuned.
+ * The phrasing was tuned against a measured battery of premise-level cases.
  */
 /**
  * The ceiling on a gate's answer — triage and drafting both.

@@ -2,7 +2,7 @@
  * The shape a goof asks a model for, written the way an example is written.
  *
  * `goof.llm.complete` returns a string, which is the wrong return type for most of what the
- * [Goof Catalog](../../../docs/Goof%20Catalog.md) actually wants from a model: the D&D cast
+ * The goof catalog actually wants from a model: the D&D cast
  * needs a line *and* a damage number, because the number drives durable state. With only a
  * string, a bundle has to prompt for JSON in prose, `JSON.parse` in a `try`, hand-check every
  * field, and invent a fallback — and it has to do that once per call site, stating the same

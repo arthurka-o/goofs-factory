@@ -266,7 +266,7 @@ export function addUsage(base: LlmUsage, extra: LlmUsage[]): LlmUsage {
  * hit and nothing appended when it did not.
  *
  * Lives here so the four probes print the same thing. They are how every cost figure in
- * `docs/STATUS.md` was measured, and a number that means something different in each script
+ * every cost figure was measured, and a number that means something different in each script
  * is worse than no number: the cached figure in particular is a *subset* of the input one,
  * and the phrasing has to keep a reader from adding the two together.
  */

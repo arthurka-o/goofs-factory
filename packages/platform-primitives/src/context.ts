@@ -71,7 +71,7 @@ export interface GoofContextDeps<TState> {
    * simulated one a rehearsal drives, or the per-instance router between them.
    *
    * Optional, and **absent means the goof picked no platform, or Twitch is not connected yet**:
-   * every `goof.twitch` method becomes a logged no-op (`docs/Platforms.md` open question 2), the
+   * every `goof.twitch` method becomes a logged no-op, the
    * same shape as `goof.audio.play` on an unassigned control. A goof that did pick Twitch but
    * whose streamer has not finished OAuth still gets a context built without this, so nothing
    * needs to special-case it.

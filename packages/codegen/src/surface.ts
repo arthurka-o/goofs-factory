@@ -96,16 +96,15 @@ function emitDeclarations(packageName: string): Map<string, string> {
  * Declaration files that describe a platform-specific namespace, keyed by the `PlatformId` they
  * belong to. Rendered into the surface only when a goof picked that platform — a Twitch+YouTube
  * goof (or a no-platform one) sees only the neutral core, which is strictly better generation
- * (`docs/Platforms.md`: "fewer irrelevant primitives").
+ * — fewer irrelevant primitives.
  */
 const PLATFORM_FILES: Record<PlatformId, readonly string[]> = {
   twitch: ["twitch.ts", "twitch.d.ts"],
 };
 
 /**
- * Every provenance marker the SDK's doc comments may carry. See
- * `memory/provenance-markers.md` for the vocabulary and the rule that absence is the lowest
- * class.
+ * Every provenance marker the SDK's doc comments may carry. The rule that absence is the
+ * lowest class is why the list is closed and why adding one is a deliberate act.
  *
  * Declared as data rather than parsed out of a pattern so that the set is greppable and
  * `provenance.test.ts` can assert the prompt carries none of them without duplicating a regex.

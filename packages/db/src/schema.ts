@@ -434,7 +434,7 @@ export const goofUsageEvents = sqliteTable(
  * The parent of `generation_events`. It replaced `goof_generation_attempts`, which held only
  * repair rounds and recorded nothing about triage, drafting, or a description that was refused
  * before a round was ever spent — so a refusal left no trace and nothing accumulated the data
- * that says where triage's line falls. See `docs/Goof Creation Flow.md`, "The request log".
+ * that says where triage's line falls.
  *
  * **Not in the definition tables and not cascading from anything a streamer can delete.** A
  * run that never converged has no definition and never will, and those rows are precisely the

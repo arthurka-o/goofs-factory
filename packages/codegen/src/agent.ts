@@ -2,8 +2,7 @@
  * The thin wrapper around `ai@7`'s tool loop that the codegen path uses under v2.
  *
  * The agent loop, parallel tool execution, step budgets and lifecycle hooks are all already
- * in `ai@7.0.66` (see `memory/ai-sdk-agent-loop.md`). What is *not* already there is the
- * shape this codebase wants:
+ * in `ai@7.0.66`. What is *not* already there is the shape this codebase wants:
  *
  * - **The structured answer is a tool call, not parsed text.** Every vendor that ships an
  *   Anthropic- or OpenAI-compatible tool-use surface returns the structured answer as a real
@@ -54,8 +53,8 @@ import { type CodegenTool } from "./tools";
 /**
  * A row the runner logs to the `generation_events` table on every tool invocation.
  *
- * Shape is what the dashboard's "model activity" timeline panel reads (`docs/The Generation
- * Prompt.md` § "Visibility design"). Two kinds, both keyed by the round they belong to:
+ * Shape is what the dashboard's "model activity" timeline panel reads. Two kinds, both
+ * keyed by the round they belong to:
  *
  * - `kind: "tool-call"`  — the model asked for `name` with `args` at `t`. One row per
  *   invocation, written before the call runs.
@@ -132,9 +131,9 @@ export interface RunAgentOptions<S extends z.ZodTypeAny> {
    * well-behaved round leaves steps on the table. This only bites a model that never
    * answers, which throws `LlmAnswerUnusableError` rather than returning.
    *
-   * Tuned against the v2-first-shot battery (`measurements/2026-09-20-pre-v2-benchmark`):
-   * empty-scenarios cases converge in ~9 steps, full-draft cases (5 scenarios + the
-   * tests file) take 12+. Eight was the empty-scenarios tuning; bumping absorbs the
+   * Tuned against the v2-first-shot battery: empty-scenarios cases converge in ~9 steps,
+   * full-draft cases (5 scenarios + the tests file) take 12+. Eight was the empty-scenarios
+   * tuning; bumping absorbs the
    * wider prompt without making the average round much more expensive, since most
    * steps are short tool-result returns rather than full reasoning turns.
    */
@@ -152,9 +151,8 @@ export interface RunAgentOptions<S extends z.ZodTypeAny> {
    *
    * Defaults to `maxOutputTokens`, which is the invariant worth keeping: a v2 round may
    * take as many steps as it likes and may not spend more than v1 spent on the same call.
-   * That is 13× the output a converging round has been measured at (1.1–2.5k tokens, see
-   * `measurements/2026-09-20-pre-v2-benchmark/runs/v2-first-shot/README.md`) and well under
-   * the 48,608 a wandering one spent on 2026-09-21 without ever submitting.
+   * That is 13× the output a converging round has been measured at (1.1–2.5k tokens) and
+   * well under the 48,608 a wandering one spent on 2026-09-21 without ever submitting.
    */
   maxTotalOutputTokens?: number;
   /** Cap the output tokens. Same number the v1 path uses for the same call. */

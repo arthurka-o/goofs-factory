@@ -40,7 +40,7 @@ An LLM collapses thousands of simultaneous chat messages into *one* decision. Th
 - **Overlay**: the map with territory ownership, current turn, the AI's ruling text, score.
 - **Backend**: turn state machine; collects chat suggestions into a live feed, runs a poll on the shortlist, feeds the winner to the LLM as an adjudication prompt, applies the structured verdict to board state.
 - **Control panel**: advance turn, **hand-pick the shortlist from the incoming suggestion feed**, open/close poll, override a ruling (essential — the bit *is* arguing with the AI), edit territory ownership, adjust score.
-- **Gap this exposes**: **polls are a missing primitive.** ~~They should be a provider abstraction from day one.~~ Revised 2026-09-07 ([Platforms.md](Platforms.md)): polls go *per-platform* under `goof.twitch` — Tier C, token reserved, namespace designed when a goof forces it. Also the first goof needing state that survives across separate streams, and an explicit streamer-override control on LLM output.
+- **Gap this exposes**: **polls are a missing primitive.** ~~They should be a provider abstraction from day one.~~ Revised 2026-09-07: polls go *per-platform* under `goof.twitch` — Tier C, token reserved, namespace designed when a goof forces it. Also the first goof needing state that survives across separate streams, and an explicit streamer-override control on LLM output.
 - **How the shortlist actually gets made**: Doug reads chat and picks the funniest suggestions himself. That's not a stopgap for missing automation — it's faster and funnier than an LLM filter, and it's the norm across his goofs. See the note on manual curation below.
 
 ## 2. Multi-agent AI casts
@@ -221,7 +221,7 @@ So the submission-pool primitive should expose all three and let the goof (or th
 - *Persona*. The LLM primitive takes an initial prompt; that prompt is the persona. It needs to be streamer-editable at runtime (live prompt tweaking is half the entertainment in the GeoGuessr and TABS goofs) and it should carry the optional presentation bits a persona implies — a display name, a portrait, a voice alias. But there is no separate "persona primitive" to build.
 
 **Missing entirely from the current model**
-- *Polls* — **per-platform** under `goof.twitch` (revised 2026-09-07, [Platforms.md](Platforms.md); not the neutral abstraction first proposed here). Tier C: capability token reserved, namespace deferred until a goof forces its shape. AI Invasion depends on this; today we only model chat messages.
+- *Polls* — **per-platform** under `goof.twitch` (revised 2026-09-07; not the neutral abstraction first proposed here). Tier C: capability token reserved, namespace deferred until a goof forces its shape. AI Invasion depends on this; today we only model chat messages.
 - *Channel points / predictions* — Endless Debate's betting layer. Likely the same shape of abstraction as polls.
 - *Stable viewer identity* — a durable chat-user↔entity mapping. Chess and both battle royales need it.
 - *Structured command parsing* — `!join rock 50 50`. Currently would be ad-hoc regex in generated code.

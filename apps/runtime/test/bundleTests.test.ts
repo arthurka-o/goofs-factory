@@ -54,7 +54,7 @@ describe("a bundle's own tests", () => {
 /**
  * Bingo, with a mark that fades on its own after five seconds.
  *
- * The shape of sentence `docs/STATUS.md` calls out as unassertable: *"the card stays on screen
+ * The shape of sentence called out as unassertable: *"the card stays on screen
  * for five seconds before fading out"* is a real timer, and `test.advance` used to move
  * `goof.now()` and nothing else — so a case written for it could never pass, and the repair
  * loop's answer was to keep buying rounds to fix a goof that was already right.

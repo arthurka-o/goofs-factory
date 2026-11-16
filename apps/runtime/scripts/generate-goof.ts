@@ -4,8 +4,7 @@
  * Describe → generate → validate → repair → compile. No screens, no triage, no scenarios, and
  * **no database**: it calls `generateGoof` directly rather than through `GenerationJobs`, so
  * this is the pipeline on its own, pointed at a description and watched — what the creation
- * flow's later steps needed working before they were worth building around
- * ([the creation flow](../../../docs/Goof%20Creation%20Flow.md)).
+ * flow's later steps needed working before they were worth building around.
  *
  * It compiles the result through the runtime's own `compileBundle` rather than stopping at
  * validation, because "compilation is a precondition of storage" is the property that moves
@@ -16,7 +15,7 @@
  * `apps/runtime/generated/<slug>` and nowhere else. No definition, no version, no instance —
  * so after a run that spent real tokens there is nothing to open on the platform and poke at.
  * `generate-web` is the end-to-end path that stores; use it when the goal is a working goof
- * rather than a measurement of the rounds. (`docs/STATUS.md`.)
+ * rather than a measurement of the rounds.
  *
  *   pnpm --filter @goofs/runtime generate-goof "a bingo board the streamer writes themselves"
  *   pnpm --filter @goofs/runtime generate-goof --attempts 6 --out /tmp/goof -
@@ -169,7 +168,7 @@ if (args.printPrompt) {
   // model get sent?" means; the default `bundle` shape is a *repair* round, which omits the
   // example and reads about a third smaller. Printing the repair shape under a command whose
   // whole job is to describe the real one is how the prompt-size table in
-  // `docs/The Generation Prompt.md` came to claim a 78% saving that the prompt does not have.
+  // A prompt change came to claim a 78% saving that the prompt does not have.
   console.log(buildSystemPrompt(example, args.platforms, args.callShape));
   // Two user turns now, on one shared system prompt: the tests are written first and by their
   // own call, and the round that writes the code is shown them as input it may not change.

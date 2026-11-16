@@ -18,7 +18,7 @@ import { normalizeTier } from "./normalize";
  */
 export const TWITCH_PLATFORM_SOURCE: ChatSourceIdentity = { id: "twitch", label: "Twitch" };
 
-/** `/streams` has no "count changed" event, so the count is polled. ~45s per `docs/Platforms.md`. */
+/** `/streams` has no "count changed" event, so the count is polled. ~45s. */
 const VIEWER_POLL_MS = 45_000;
 
 /** A subscription Twitch never confirms is indistinguishable from a channel where nothing happens. */

@@ -13,7 +13,7 @@ import type { GoofInstanceRuntime } from "../src/goof/instance";
 import { createTestPlatform, seededGoof, waitFor, type TestPlatform } from "./harness";
 
 /**
- * Rehearsal, reworked (`docs/Rehearsal.md`): a **take** is one of a goof's own `logic.test.ts`
+ * Rehearsal, reworked: a **take** is one of a goof's own `logic.test.ts`
  * cases replayed against its live instance so the streamer can watch it on the overlay. The
  * self-driving cast, the burst and the LLM chatter are gone.
  *
@@ -307,7 +307,7 @@ describe("TakePlayer", () => {
   });
 
   /**
-   * Phase 2 (`docs/Rehearsal.md`): a case written with `test.beat(...)` markers paces beat to
+   * Phase 2: a case written with `test.beat(...)` markers paces beat to
    * beat — the actions between two beats fire back to back and only a beat is a step.
    */
   test("a beat-paced case steps on beats, not on every action", async () => {

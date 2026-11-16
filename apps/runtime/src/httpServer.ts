@@ -101,7 +101,7 @@ export function createHttpServer(deps: HttpServerDeps) {
       ok: true,
       provider: { name: provider.name, model: provider.model, real: provider.real },
       placeholder: placeholderDescription(),
-      // v1 is a 1-of-N pick with Twitch the only option (`docs/Platforms.md`). The list is here
+      // v1 is a 1-of-N pick with Twitch the only option. The list is here
       // rather than hardcoded in the web app so adding `youtube` is a runtime change.
       platforms: { options: [{ id: "twitch", label: "Twitch" }], default: ["twitch"] },
     });
@@ -427,7 +427,7 @@ export function createHttpServer(deps: HttpServerDeps) {
       /**
        * A take replays one of this goof's own `logic.test.ts` cases against its live instance
        * so the streamer can watch it on the overlay. Progress streams over the socket as
-       * `take` events; this returns once it has started. See `docs/Rehearsal.md`.
+       * `take` events; this returns once it has started.
        */
       case "playTake":
         await deps.manager.playTake(instanceId, action.index, action.mode);

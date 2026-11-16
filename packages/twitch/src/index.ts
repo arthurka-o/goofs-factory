@@ -2,8 +2,8 @@
  * The Twitch platform integration: scopes, the simulated source a rehearsal drives, and the
  * per-instance router that swaps between simulated and real.
  *
- * `docs/Platforms.md` lifts the platform-name ban for exactly this package — Twitch is a
- * product choice a streamer makes, not a backend swapped under them, so it is named here the
+ * The platform-name ban is lifted for exactly this package — Twitch is a product choice a
+ * streamer makes, not a backend swapped under them, so it is named here the
  * same way `@goofs/tts` names its vendors. The goof-facing *contract* (`TwitchContext`,
  * `TwitchSource`, the payload types) lives in `@goofs/goof-sdk`, because a doc comment there
  * is shipped to the generation model.

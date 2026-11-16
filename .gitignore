@@ -10,9 +10,9 @@ apps/runtime/.codegen-tmp/
 .env
 *.log
 # Measurement logs are the evidence: token counts, cache hits and wall times live
-# in them, and measurements/README.md keeps them verbatim on purpose. Undo *.log
-# for that directory only.
-!measurements/**/*.log
+# in them, and the measurement READMEs keep them verbatim on purpose. Undo
+# *.log for that directory only.
+!quarantine/measurements/**/*.log
 .obsidian/
 .trash/
 apps/runtime/.goof-cache/

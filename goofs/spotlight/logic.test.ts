@@ -9,7 +9,7 @@ import type { State } from "./state";
  * None of this is reachable by a static check. Every one of these assertions passes or fails
  * on behaviour that typechecks either way.
  *
- * These cases are also this goof's **takes** (`docs/Rehearsal.md`): replayed against the live
+ * These cases are also this goof's **takes**: replayed against the live
  * instance so the streamer watches each one on the overlay. `demonstrates` maps a case to the
  * situation it shows; `test.beat(...)` marks where a live replay pauses so a human can look.
  * **Order is deliberate** — the headline take (a viewer picked and spotlighted) is first,

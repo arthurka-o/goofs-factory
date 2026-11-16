@@ -12,7 +12,7 @@ import type {
  * viewer count and the event streams, normalized, with nothing decided on the goof's behalf.
  *
  * **No source injected → every method is a logged no-op.** That is the "before the streamer
- * finished connecting Twitch" case (`docs/Platforms.md` open question 2): consistent with
+ * finished connecting Twitch" case: consistent with
  * `goof.audio.play` on an unassigned control, the goof degrades to doing nothing visible and
  * the streamer sees why in the panel log, once, rather than a crash. The warning is deduped
  * the same way `useCapability` and `warnOnceAboutClip` are.

@@ -21,7 +21,7 @@ import { recordPreInstallUsage } from "./usage";
  * It replaced `goof_generation_attempts`, which recorded only repair rounds. Triage verdicts,
  * drafted scenarios, the streamer's approve/edit, and a description refused before a round was
  * ever spent went nowhere — so a refusal left no trace and nothing accumulated the data that
- * says where triage's line falls. See `docs/Goof Creation Flow.md`, "The request log".
+ * says where triage's line falls.
  *
  * **Injected into `GenerationJobs`** like `runTests` and `resolveProvider`, so a test can
  * substitute or inspect it and so the runtime keeps one writer for `generation_runs`,

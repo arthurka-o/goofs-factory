@@ -472,7 +472,7 @@ async function generateObjectViaSchema<T>(
  * The `if (opts.tools)` branch above is kept as a guard against accidental v1 callers
  * passing tools (none do today) so the mistake is loud rather than silent.
  *
- * **Vendor split** (the Open Question in `docs/The Generation Prompt.md`):
+ * **Vendor split**:
  * `Output.object({ schema })` for Anthropic and OpenAI; `Output.json()` (text + footer +
  * manual parse) for DeepSeek and MiniMax. The latter is exactly the path `vendor.ts:165-178`
  * documents as broken on MiniMax for tool-use-based structured output, and the v2 wiring has

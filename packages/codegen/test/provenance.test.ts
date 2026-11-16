@@ -19,7 +19,7 @@ const REPO_ROOT = resolve(fileURLToPath(import.meta.url), "..", "..", "..", ".."
 
 
 /**
- * Provenance markers: `memory/provenance-markers.md` holds the rule, this holds it to it.
+ * Provenance markers: the rule is that absence is the lowest class; this holds it to it.
  *
  * One rule, checked because it is cheap to break and expensive to notice. A marker is review
  * apparatus for Arthur. `@goofs/goof-sdk`'s doc comments are compiled into the generation
@@ -96,7 +96,7 @@ describe("provenance markers", () => {
         hit,
         -1,
         `the generation prompt carries "${marker}" at offset ${hit}. Markers are ` +
-          `review apparatus and must not be shipped — see memory/provenance-markers.md`
+          `review apparatus and must not be shipped`
       );
     }
   });

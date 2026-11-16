@@ -512,7 +512,7 @@ export class GoofInstanceRuntime {
     this.durable.flush();
   }
 
-  /* --- Take playback. Driven by TakePlayer; see docs/Rehearsal.md. ------------------- */
+  /* --- Take playback. Driven by TakePlayer. ------------------------------------------ */
 
   /** This goof's `logic.test.ts` cases, in bundle order — the takes the panel can play. */
   takeCases(): GoofTestCase<unknown, PlatformId>[] {

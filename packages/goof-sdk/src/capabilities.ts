@@ -12,10 +12,10 @@
  * `controls` and `log` are universal, free, and always present; declaring them would be
  * ceremony that every bundle repeats and nobody reads.
  *
- * **Platform reach is per-platform, under a `twitch:` prefix.** `docs/Platforms.md` replaced
- * the reserved single `stats` token — which the contract dry-run found could only ever be `[]`
- * for a viewer-count goof, i.e. the exact opposite of the truth — with tokens named for the
- * platform the reach belongs to. `twitch:viewers` (the polled count) and `twitch:events`
+ * **Platform reach is per-platform, under a `twitch:` prefix.** The reserved single `stats`
+ * token — which the contract dry-run found could only ever be `[]` for a viewer-count goof,
+ * i.e. the exact opposite of the truth — was replaced with tokens named for the platform the
+ * reach belongs to. `twitch:viewers` (the polled count) and `twitch:events`
  * (raid / follow / sub / gift / resub / cheer, and stream online/offline) are **implemented**:
  * they have `goof.twitch.viewers` and `goof.twitch.events` / `goof.twitch.stream` behind them.
  * `twitch:channel-points`, `twitch:predictions`, `twitch:polls` and `twitch:hype-train` are
@@ -33,8 +33,8 @@
  * It came up the first time a real streamer watched a real goof announce a pick in their own
  * chat and asked why it was speaking for them. The honest answer was that nothing had ever
  * asked them, and nothing could have: the declaration had no way to say it. Splitting the token
- * is what lets [Step 4 of the creation flow](../../../docs/Goof%20Creation%20Flow.md) put
- * "it will post in your chat" in front of a streamer as a sentence they can delete.
+ * is what lets the creation flow put "it will post in your chat" in front of a streamer as a
+ * sentence they can delete.
  *
  * Note what this does *not* yet do. `useCapability` warns; it does not block, and the manifest
  * is the bundle's own declaration rather than a grant the streamer issues. So the split buys

@@ -4,7 +4,7 @@ import { env } from "./env";
 /**
  * Twitch OAuth, the sign-in side.
  *
- * The full read roadmap is requested at sign-up (`docs/Platforms.md`), not per goof — re-auth
+ * The full read roadmap is requested at sign-up, not per goof — re-auth
  * to add a scope later is real friction. This must match `TWITCH_SCOPES` in `@goofs/twitch`
  * (which `apps/runtime` reads); the two apps deploy separately and cannot import each other, so
  * `twitch-probe` diffs the scopes actually granted against the runtime's copy to catch drift.

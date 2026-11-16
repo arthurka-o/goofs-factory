@@ -5,10 +5,10 @@
 # mechanical score for each case lives in its run directory; the human score
 # (Beta.md rubric) is applied per case after the run completes.
 #
-#   ./measurements/2026-09-20-pre-v2-benchmark/run.sh --tier A
-#   ./measurements/2026-09-20-pre-v2-benchmark/run.sh --tier B --case chat-driven-counter
-#   ./measurements/2026-09-20-pre-v2-benchmark/run.sh --tier B --tag v1-2026-09-20
-#   ./measurements/2026-09-20-pre-v2-benchmark/run.sh --tier A --timeout 180
+#   ./quarantine/measurements/2026-09-20-pre-v2-benchmark/run.sh --tier A
+#   ./quarantine/measurements/2026-09-20-pre-v2-benchmark/run.sh --tier B --case chat-driven-counter
+#   ./quarantine/measurements/2026-09-20-pre-v2-benchmark/run.sh --tier B --tag v1-2026-09-20
+#   ./quarantine/measurements/2026-09-20-pre-v2-benchmark/run.sh --tier A --timeout 180
 #
 # This spends real money. Tier A is ~$0.50 cold, Tier B is ~$2 cold, against
 # MiniMax-M3 / DeepSeek-pro pricing.
@@ -23,8 +23,8 @@
 
 set -euo pipefail
 
-REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-FIXTURE="$REPO_ROOT/measurements/2026-09-20-pre-v2-benchmark/cases.ts"
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
+FIXTURE="$REPO_ROOT/quarantine/measurements/2026-09-20-pre-v2-benchmark/cases.ts"
 cd "$REPO_ROOT"
 
 TIER="A"
@@ -46,11 +46,11 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-OUT_DIR="${OUT_DIR:-measurements/2026-09-20-pre-v2-benchmark/runs/${TAG}}"
+OUT_DIR="${OUT_DIR:-quarantine/measurements/2026-09-20-pre-v2-benchmark/runs/${TAG}}"
 mkdir -p "$OUT_DIR"
 # **Absolute, and this is a fix rather than tidying.** `pnpm --filter` runs
 # `generate-web` with its cwd set to the *package* directory, so a relative
-# `--out measurements/...` resolved to `apps/runtime/measurements/...` and wrote
+# `--out quarantine/measurements/...` resolved to `apps/runtime/quarantine/measurements/...` and wrote
 # every bundle and `run.json` into the wrong tree. The 2026-09-21 v2 run is still
 # split across two roots because of it: the logs this script redirects landed in
 # the repo, the run output did not. Both copies are partial and neither is
@@ -151,9 +151,9 @@ done < <(rows_of <<<"$descriptions_json")
 
 echo
 if [[ $timed_out -gt 0 ]]; then
-  echo "Done. ${fail} of ${count} run(s) failed (${timed_out} hit the ${TIMEOUT}s ceiling). Score each ${OUT_DIR}/<slug>/ with the Beta.md rubric."
+  echo "Done. ${fail} of ${count} run(s) failed (${timed_out} hit the ${TIMEOUT}s ceiling). Score each ${OUT_DIR}/<slug>/ with the beta rubric."
 else
-  echo "Done. ${fail} of ${count} run(s) failed. Score each ${OUT_DIR}/<slug>/ with the Beta.md rubric."
+  echo "Done. ${fail} of ${count} run(s) failed. Score each ${OUT_DIR}/<slug>/ with the beta rubric."
 fi
 echo "A case with no run.json did not converge — that is a result, not a gap in the run."
 

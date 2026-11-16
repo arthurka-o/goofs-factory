@@ -451,7 +451,7 @@ ${renderWatchableGuidance(scenarios.length > 0)}
  * The instruction that makes a case *watchable*, not just correct.
  *
  * A goof's `logic.test.ts` is replayed against the live instance as a **take** — the streamer
- * watches each situation on the real overlay (`docs/Rehearsal.md`). A case written only for CI
+ * watches each situation on the real overlay. A case written only for CI
  * is a bad take: a burst is two hundred silent `say()`s, a cooldown jumps the clock with
  * nothing to see. Two cheap markers fix that without touching a single assertion:
  *
@@ -749,8 +749,8 @@ export function buildRevisePrompt(
  *
  * **Why a revision needed this as much as a repair did, and more.** The closing line of
  * `buildRevisePrompt` read *"Answer with the complete bundle again — every file, including the
- * ones you did not touch."* That is the instruction STATUS.md names as the cause of the
- * 2026-09-28 racing-animation bug, and it was still sitting on the step-13 prompt: a
+ * ones you did not touch."* That is the instruction that caused the 2026-09-28
+ * racing-animation bug, and it was still sitting on the step-13 prompt: a
  * revision is the one call a streamer watches happen, against an overlay and a control panel
  * they are looking at *right then*, and the prompt told the model to rewrite the whole thing.
  * Rounds 2+ of a revision have been `edit_file`-shaped since `1c10eb4`; round 1 — the one

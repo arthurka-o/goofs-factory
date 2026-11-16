@@ -12,7 +12,7 @@
  * costume, and that is the failure worth catching mechanically.
  *
  * Markers are stripped from the generation prompt by `surface.ts`, so the vocabulary is free to
- * live in `@goofs/goof-sdk`'s doc comments. See `memory/provenance-markers.md`.
+ * live in `@goofs/goof-sdk`'s doc comments.
  *
  * No network, no credentials, no metered spend. `pnpm test` holds the assertions.
  */
@@ -26,16 +26,13 @@ import { REPO_ROOT } from "../test/harness";
 const CLASSES = ["decided:", "observed:", "measured:", "inferred:"] as const;
 type Class = (typeof CLASSES)[number];
 
-/** Source-bearing trees. `goofs/` is included — contract goofs are read by the harness. */
-const ROOTS = [
-  "packages",
-  "apps",
-  "goofs",
-  "memory",
-  "docs",
-  "test",
-  "measurements",
-];
+/**
+ * Source-bearing trees. `goofs/` is included — contract goofs are read by the harness.
+ *
+ * `quarantine/` is deliberately absent. It holds documents that were never checked against the
+ * code, and a claim in one of them is not a claim about this tree.
+ */
+const ROOTS = ["packages", "apps", "goofs", "docs", "test"];
 
 const FILES = /\.(ts|tsx|md)$/;
 const SKIP_DIR = new Set(["node_modules", ".next", ".turbo", "dist", ".git"]);
