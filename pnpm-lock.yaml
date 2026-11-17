@@ -248,6 +248,28 @@ importers:
         specifier: ^5.9.2
         version: 5.9.3
 
+  packages/harness:
+    dependencies:
+      '@goofs/goof-sdk':
+        specifier: workspace:*
+        version: link:../goof-sdk
+      '@goofs/llm':
+        specifier: workspace:*
+        version: link:../llm
+      ai:
+        specifier: ^7.0.66
+        version: 7.0.66(zod@4.4.3)
+      zod:
+        specifier: ^4.4.3
+        version: 4.4.3
+    devDependencies:
+      '@types/node':
+        specifier: ^22.10.0
+        version: 22.20.1
+      tsx:
+        specifier: ^4.23.12
+        version: 4.23.12
+
   packages/llm:
     dependencies:
       '@ai-sdk/anthropic':
