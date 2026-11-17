@@ -1,0 +1,21 @@
+{
+  "name": "@goofs/harness",
+  "private": true,
+  "version": "0.0.1",
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@goofs/goof-sdk": "workspace:*",
+    "@goofs/llm": "workspace:*",
+    "ai": "^7.0.66",
+    "zod": "^4.4.3"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "tsx": "^4.23.12"
+  }
+}
