@@ -31,3 +31,7 @@ belongs in a design doc, not here.
 - `harness_use_cases.md` — the use cases, and nothing else.
 - `harness_knowledge_base.md` — capabilities and policies.
 - `harness_research.md` — the AI SDK, and the alternatives to it.
+- `research/` — the harness design's research inputs, not design. `harness_practice.md`
+  covers the practice and tooling literature, `harness_software_factory.md` the
+  software-factory one. Read them for the evidence behind a decision, not for the
+  decision itself.
