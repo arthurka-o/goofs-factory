@@ -28,6 +28,7 @@ Arthur reviews this folder manually and deletes what he wants gone.
 | `Sessions/`, `archive/` | session notes and drafts |
 | `refactor-graph.html` | a dependency graph, generated once |
 | `goofs-readme.md`, `test-browser-readme.md` | per-package READMEs |
+| `harness-architecture/` | a first cut at the harness, as TypeScript — the five phases, the artifacts, the tools |
 
 ## What replaced them
 
