@@ -131,6 +131,19 @@ Four things to know:
    `toolCallConcurrency` in `7.0.140` to force them sequential. **Not in our pinned
    `7.0.66`** — see A10. Our tools have ordering side effects (`edit_file` then
    `run_tests`), so this is on the upgrade checklist.
+5. **An `execute` that only throws breaks the SDK's inference.** Verified against the
+   pinned `7.0.66`: a body whose only statement is `throw` infers a return type of
+   `never`, and `never` collapses the SDK's inference — `inputSchema` is then checked
+   against `FlexibleSchema<never>` and the call does not compile, whatever the schema
+   is and however the arguments are typed. Writing the return type out
+   (`execute: async (args): Promise<string> => { throw … }`) fixes it, and the
+   arguments are then inferred from the schema as usual. Worth knowing because the
+   natural way to stub a tool is a body that throws.
+
+   The same friction is why the existing `packages/codegen/src/tools.ts` keeps its own
+   `CodegenTool` shape instead of using the SDK's helper directly. The harness does
+   not need that indirection — the explicit return type is enough — but it is the
+   reason the shape exists.
 
 ## A5. Stop conditions
 
