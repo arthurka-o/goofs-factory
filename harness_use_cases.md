@@ -57,6 +57,11 @@ The streamer and the model talk in a chat window, with an artifacts column besid
 model writes the design document when it has a materially better version of it, and the
 panel shows the current one.
 
+**The first thing settled is whether we can do it at all.** The model has the capability
+list, so it can say "we can do that" or "we cannot do that, but here is what is close".
+That happens in the conversation, before any document is written, and it costs nothing —
+it is a conversation, not a model call.
+
 The streamer can never edit the document. They read it, they approve it or they don't, and
 if something is wrong they say so in the chat and the model rewrites it.
 
@@ -175,15 +180,34 @@ is no separate prose spec in between.
 
 ### The environment the tests run in
 
-The model cannot actually call any APIs or integrations. So the tests run against
-**stubs** of every integration: chat is a stub, text to speech is a stub, the LLM is a
-stub, OBS is a stub. The tests are written on top of those stubs.
+The model cannot actually call any APIs or integrations. So the tests run with the
+**vendor calls replaced** and nothing else: the real chat, TTS and LLM code runs, and the
+call it would make to the vendor is answered by a recorded response.
+
+**The fake is at the vendor, not at the primitive.** A test therefore exercises the
+primitive's own logic — parsing the vendor's answer, mapping its errors, choosing the
+voice, filtering the chat — which is the code that actually breaks. Faking the primitive
+instead would test only the generated bundle's logic and leave ours untested.
+
+**The shape cannot drift.** The fakes are written in TypeScript against the real
+interfaces, so `tsc` fails the build when the real API moves. Behaviour can still drift —
+a fake that returns `""` where the vendor returns `null` or throws — and that one is a
+rule and a review, not a compiler.
+
+**The fakes are recorded, not invented.** Each one replays a real vendor response, kept
+in the repo as a fixture. So a test never touches the network and never needs a
+credential, and the fake shows the primitive a payload shaped like the real one.
+
+**The fake is controllable, and it records.** A test tells the fake what the world does
+(*the viewer says hello*), and then asserts on what the goof asked the world to do
+(*it asked the TTS to speak "Hello!"*). That is the observable surface of a test: the
+calls that crossed the boundary, not the pixels.
+
+**The platform owns the fakes, not the harness.** They are test infrastructure for our own
+primitive packages. The harness only needs the model to know how to drive them.
 
 Logic that touches nothing external is tested the same way — there is no second kind of
 test.
-
-A useful side effect: the tests never touch the network and never need a credential, so
-they can run anywhere, for free.
 
 ### What it produces
 
@@ -193,12 +217,9 @@ is fixed before any code exists — the code cannot change the tests it is grade
 ### Open
 
 - **How much context does the test-writing model need?** The design document, the contract
-  surface, the stub API and the testing surface are four different things with four
+  surface, the fake API and the testing surface are four different things with four
   different sizes. Deferred — this is a prompt-optimisation question, not a use-case
   question.
-- **How closely must a stub match the real integration?** A stub that is more forgiving
-  than the thing it stands in for produces a test that passes and a goof that breaks on
-  stream. The failure is silent and it shows up live.
 
 ### Tests can be changed — through a gate, not a ban
 
@@ -278,6 +299,28 @@ paid for again on every attempt. A fresh call carries the failure report and not
 
 **Tools: none.** The harness runs the tests itself.
 
+### When the build fails
+
+The harness runs the tests itself. If they fail, it does not retry blindly — it launches
+an **analysis agent** and asks it one question: which of the three things is wrong?
+
+**It carries everything** — the code, the tests, the document, and the failures — and the
+prompt says how to go from one step to the next. The steps are in this order:
+
+1. **The code.** Does the bundle fail to do what the test says? Then the code is wrong,
+   and the repair is a fresh build call carrying the analysis.
+2. **The test.** Does the code actually do what the test says and the test still fails? Or
+   does the test assert something the document never promised? Then the test is wrong, and
+   the change goes through the gate — the streamer sees a behaviour diff.
+3. **The document.** Do the tests match the code and both contradict the document? Then the
+   document is wrong, and that is the streamer's to change, not ours.
+
+The order is the point. Each step is conditional on the previous one not explaining the
+failure, and the first one that does is the answer. The document is last because it is the
+thing the streamer approved — changing it is a conversation, not a repair.
+
+**This is in V1.** The analysis agent is part of the first version, not a later addition.
+
 ### Economics
 
 One-shot expected cost is `C/p` input and `bundle/p` output, where `p` is the success
@@ -294,7 +337,10 @@ but not always."
 - If the implementation is only checked against the tests, a model that misread the
   document when writing the tests produces a bundle that passes its own misreading. The
   streamer approves the test list alongside the document, so the gap is narrower — but the
-  sentence is model-authored, and it can still drift from what the code asserts.
+  sentence is model-authored, and it can still drift from what the code asserts. **The
+  analysis agent is what catches it**: it checks the code, then the tests, then the
+  document, so a test that contradicts the document is found in the third step rather than
+  passing quietly.
 
 ---
 

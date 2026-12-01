@@ -34,6 +34,12 @@ schedule nobody keeps.
 * **Platform reach beyond chat** — viewer count, follows, subs, raids, channel points.
   These are per-platform, not a neutral abstraction.
 * **The integrations** — what each one can and cannot do.
+* **The fake API** — how a test drives the recorded vendors: what the world does, and
+  what the test can assert about what was asked of it.
+
+**One surface, two callers.** The contract surface the model is shown is the same one the
+generated tests call and the same one the generated bundle calls. The tests are not
+written against a parallel API, so a test that passes is a test of the thing that ships.
 
 ### How it is derived
 
@@ -58,6 +64,13 @@ catalogue.
 same way — *"add YouTube chat"* names an integration the existing design document does not
 mention — so the revision carries the wider list, or pulls capabilities on demand. That is
 the one phase where the list is not narrowable.
+
+**The full catalogue goes in exactly one step: the brainstorm.** That is where the decision
+"can we do this at all?" is made, so that is where the model has to see everything we can
+do. Everywhere else the list is filtered.
+
+So as the integrations grow, exactly one prompt grows — the one where the streamer is in
+the room and the decision is being made. Every other step stays narrow.
 
 *Open: does the capability list go in the prompt whole, or is there a tool to pull one
 piece on demand?* — settled for now: filtered, not pulled on demand, except in revisions.
