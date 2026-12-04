@@ -57,6 +57,7 @@ async function handle(request: TestWorkerRequest): Promise<ValidationProblem[]> 
     const results = await runGoofTests({
       start: compiled.start,
       initialState: compiled.initialState,
+      capabilities: compiled.capabilities,
       cases: compiled.tests,
       onCaseStart: (name) => send({ type: "progress", stage: "case", name }),
     });
