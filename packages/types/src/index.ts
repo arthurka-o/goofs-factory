@@ -19,6 +19,10 @@ import type {
   Viewer,
 } from "@goofs/goof-sdk";
 
+// The generation-run vocabulary of the harness rewrite. The `Generation*` types further down
+// are what the current runtime and web speak; they go when that code does.
+export * from "./generation";
+
 export type { PlatformId } from "@goofs/goof-sdk";
 
 export interface Streamer {
