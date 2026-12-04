@@ -1,0 +1,161 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import type { ChatTurn, RunEvent, RunJob } from "@goofs/types";
+import { RunView } from "@/app/_home/RunView";
+
+/**
+ * The chat over a goof that is already running: ask for a change, or ask how something works.
+ *
+ * A message is a job, followed exactly as a build is. What comes back is one of three things, and
+ * telling them apart is the whole point of this screen: a new version the streamer promotes from
+ * the list underneath, an answer that changed nothing, or a refusal that says whether it can be
+ * overridden.
+ */
+
+const POLL_MS = 2000;
+
+export function Chat({
+  instanceId,
+  canRevise,
+  onChanged,
+}: {
+  instanceId: string;
+  /** False for a library goof: the streamer's own copy is made before the message is sent. */
+  canRevise: boolean;
+  /** A turn settled — the version list and the panel both have something new to show. */
+  onChanged: () => void;
+}) {
+  const [messages, setMessages] = useState<ChatTurn[]>([]);
+  const [text, setText] = useState("");
+  /** The message in flight, kept so "build it anyway" can resend the one that was refused. */
+  const [sent, setSent] = useState("");
+  const [job, setJob] = useState<RunJob | null>(null);
+  const [events, setEvents] = useState<RunEvent[]>([]);
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    const res = await fetch(`/api/instances/${instanceId}/chat`);
+    const body = (await res.json()) as { ok: boolean; messages?: ChatTurn[] };
+    if (body.ok && body.messages) setMessages(body.messages);
+  }, [instanceId]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const jobId = job?.id;
+  const running = job?.status === "running";
+
+  useEffect(() => {
+    if (!running || jobId === undefined) return;
+
+    let cancelled = false;
+    const timer = setInterval(async () => {
+      const res = await fetch(`/api/goofs/${jobId}`);
+      const body = (await res.json()) as {
+        ok: boolean;
+        job?: RunJob;
+        events?: RunEvent[];
+        error?: string;
+      };
+      if (cancelled) return;
+
+      if (!res.ok || !body.job) {
+        setError(body.error ?? "Lost track of that message — the server may have restarted.");
+        setJob(null);
+        setEvents([]);
+        return;
+      }
+      setJob(body.job);
+      setEvents(body.events ?? []);
+      if (body.job.status !== "running") {
+        // The reply is a message, and a turn that changed files is a version: both are the
+        // server's to tell, so both are re-read rather than guessed at from the events.
+        void load();
+        onChanged();
+      }
+    }, POLL_MS);
+
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [jobId, running, load, onChanged]);
+
+  const send = async (message: string, override = false) => {
+    setError(null);
+    setSending(true);
+    setSent(message);
+    try {
+      if (!canRevise) {
+        const fork = await fetch(`/api/instances/${instanceId}/fork`, { method: "POST" });
+        if (!fork.ok) throw new Error("Could not make your own copy of this goof.");
+        onChanged();
+      }
+      const res = await fetch(`/api/instances/${instanceId}/chat`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ text: message, override }),
+      });
+      const body = (await res.json()) as { ok: boolean; job?: RunJob; error?: string };
+      if (!body.ok || !body.job) throw new Error(body.error ?? "Could not send that.");
+      setMessages((current) => [...current, { role: "streamer", text: message, at: Date.now() }]);
+      setJob(body.job);
+      setEvents([]);
+      setText("");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSending(false);
+    }
+  };
+
+  return (
+    <section className="chat">
+      {messages.length === 0 ? (
+        <p className="muted">Ask for a change, or ask how something works.</p>
+      ) : null}
+      {messages.map((message, index) => (
+        <p key={index} className={message.role === "streamer" ? "hint" : "muted"}>
+          <strong>{message.role === "streamer" ? "You" : "Goof"}:</strong> {message.text}
+        </p>
+      ))}
+
+      <label className="field">
+        <span>Say something</span>
+        <textarea
+          rows={2}
+          value={text}
+          placeholder="e.g. make the winner's name bigger, and clear it after 10 seconds"
+          onChange={(event) => setText(event.target.value)}
+          disabled={sending || running}
+        />
+      </label>
+      {canRevise ? null : (
+        <p className="muted hint">
+          This is a library goof — sending a message makes your own copy of it first.
+        </p>
+      )}
+      <button
+        type="button"
+        className="primary"
+        disabled={!text.trim() || sending || running}
+        onClick={() => void send(text.trim())}
+      >
+        {sending ? "Sending…" : running ? "Working on it…" : "Send"}
+      </button>
+
+      {error ? <p className="form-error">{error}</p> : null}
+
+      {job ? (
+        <RunView
+          job={job}
+          events={events}
+          onOverride={sent ? () => void send(sent, true) : undefined}
+        />
+      ) : null}
+    </section>
+  );
+}
