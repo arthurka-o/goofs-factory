@@ -45,7 +45,7 @@ export function createWorkspace(input: WorkspaceInput): Workspace {
   // The enum is the bundle's own files, and leaving `logic.test.ts` out of it is the mechanism
   // rather than an omission: a round told its test is failing has no way to name the file, so
   // the cheapest fix available to it is not weakening the assertion.
-  const path = z.enum(
+  const filePath = z.enum(
     Object.keys(files).filter((name) => input.testsEditable || name !== BUNDLE_TEST) as [string, ...string[]]
   );
 
@@ -59,22 +59,22 @@ export function createWorkspace(input: WorkspaceInput): Workspace {
       tool(
         "read_file",
         "The contents of one file in the bundle, exactly as it is now. Read a file before editing it if you are not sure what it says.",
-        z.object({ path }),
+        z.object({ path: filePath }),
         ({ path }) => files[path]
       ),
       tool(
         "write_file",
         "Replace a whole file with new contents. For a change to part of a file use edit_file, which is cheaper and tells you what changed.",
-        z.object({ path, contents: z.string() }),
+        z.object({ path: filePath, contents: z.string() }),
         ({ path, contents }) => {
           files[path] = contents;
-          return written(`Wrote ${path}, ${contents.split("\n").length} lines.`, path, contents);
+          return written(`Wrote ${path}.`, path, contents);
         }
       ),
       tool(
         "edit_file",
         "Change one part of one file. oldText is the text as it is in the file now, copied exactly including indentation, and it has to appear only once — so include a line or two either side. An empty newText deletes it. Reports the lines changed and any syntax errors the change introduced.",
-        z.object({ path, oldText: z.string(), newText: z.string() }),
+        z.object({ path: filePath, oldText: z.string(), newText: z.string() }),
         ({ path, oldText, newText }) => {
           const result = replaceUnique(files[path], oldText, newText);
           if (!result.ok) return result.reason;
