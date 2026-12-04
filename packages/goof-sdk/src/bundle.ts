@@ -82,7 +82,7 @@ export function checkBundleShape(files: GoofBundleFiles): BundleProblem[] {
   let totalBytes = 0;
   for (const [path, contents] of Object.entries(files)) {
     totalBytes += utf8Bytes(contents);
-    if (path.includes("..") || path.startsWith("/")) {
+    if (path.startsWith("/") || path.split("/").includes("..")) {
       problems.push({ file: path, message: "Bundle paths must be relative and contain no '..'" });
     }
   }
