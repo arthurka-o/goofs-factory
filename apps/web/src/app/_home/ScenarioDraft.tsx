@@ -6,34 +6,16 @@ import type { Scenario, ScenarioProblem, SubmittedScenario } from "@goofs/types"
 /**
  * The review step: the sentences the model drafted, for the streamer to read and change.
  *
- * **Why this step exists at all** — it is the one screen a person reads instead of a machine,
- * and the failure it catches is the only one nothing downstream can. A model that misread the
- * description writes tests encoding the misreading, code that passes them, and reports
- * success: a green suite and the wrong goof, with every check in the pipeline agreeing. Five
- * sentences catch it in seconds — and catch it while the misreading is still one paragraph
- * rather than five files.
+ * It exists because it is the one screen a person reads instead of a machine, and the failure it
+ * catches is the only one nothing downstream can. A model that misread the description writes
+ * tests encoding the misreading, code that passes them, and reports success: a green suite and
+ * the wrong goof. Five sentences catch it in seconds, before code exists to freeze it.
  *
- * It renders inside the timeline's body rather than replacing it, because it is the *next
- * thing in the same process*, not a different screen. The timeline already says "Checked we
- * can build it" and "Worked out what it would do"; the sentences are what came out of that,
- * and a streamer deciding whether to approve should not have to cross a page boundary to
- * see how far the run got.
- *
- * **Read by default, edited on click.** This is the OpenCode / Claude Code move and it is
- * mostly about honesty: five textboxes read as a form to be filled in, and the common case
- * is a streamer reading five sentences and pressing one button. A row is text until you
- * click it. Nothing is lost by that — the click is on the row, not behind a pencil icon.
- *
- * **Approving is one click.** A creation flow that cannot be rushed gets abandoned mid-stream,
- * which is exactly when someone wants a new goof. The sentences are editable because that is
- * what makes approving them mean something; nothing here forces an edit.
- *
- * **A parked sentence keeps its place.** Triage can refuse one sentence out of five, and
- * the other four still build. Parking it in place, rather than moving it out or blocking the
- * whole set, is what lets a streamer fix one clause and keep the goof.
+ * Read by default, edited on click: five textboxes read as a form to fill in, and the common
+ * case is reading five sentences and pressing one button. A parked sentence keeps its place, so
+ * one sentence triage refused does not lose the other four.
  */
 
-/** A drafted sentence plus what this screen knows about it. */
 interface DraftRow extends Scenario {
   /** Stable across edits and additions, so a verdict cannot slide onto another sentence. */
   key: string;
@@ -52,9 +34,7 @@ export interface ScenarioDraftProps {
   onApprove?: (scenarios: SubmittedScenario[]) => void;
 }
 
-/** Keys are only unique within a screen, and this one adds rows while it is open. */
 let nextKey = 0;
-const freshKey = (): string => `added-${nextKey++}`;
 
 export function ScenarioDraft({
   rows: incoming,
@@ -66,7 +46,7 @@ export function ScenarioDraft({
     incoming.map((row, index) => ({
       ...row,
       // The index, not the text: an edit changes the text, and the key is what keeps a parked
-      // verdict attached to the sentence it was about while the streamer rewrites it.
+      // verdict on the sentence it was about while the streamer rewrites it.
       key: String(index),
       problem: problems.find((problem) => problem.index === index),
     }))
@@ -74,50 +54,33 @@ export function ScenarioDraft({
   /** The row being edited, by key. One at a time: two open editors is a form again. */
   const [editing, setEditing] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
-  const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
 
-  /**
-   * Focus the editor once it is on screen.
-   *
-   * An effect rather than `autoFocus`, because `autoFocus` fires during the commit phase of
-   * the click that opened it — before React has finished swapping the button out — and the
-   * resulting mount-then-immediately-blur is what left a row stuck half-rendered.
-   */
+  // An effect rather than `autoFocus`, which fires before React has swapped the button out and
+  // left the editor half-rendered.
   useEffect(() => {
     if (editing !== null) inputRef.current?.focus();
   }, [editing]);
-
-  const startEdit = (row: DraftRow) => {
-    setEditing(row.key);
-    setDraft(row.text);
-  };
 
   const commit = () => {
     if (editing === null) return;
     const key = editing;
     const text = draft.trim();
     setEditing(null);
-    if (text.length === 0) return;
     setRows((current) =>
-      current.map((row) => {
-        if (row.key !== key) return row;
-        // **Only mark it edited if it actually changed.** This flag is what scopes the second
-        // triage pass, so clicking a sentence and changing nothing would otherwise send an
-        // untouched sentence through another triage call — a real round spent to relearn the
-        // verdict it already had, and a pencil on screen for a sentence nobody touched.
-        if (row.text === text) return row;
-        return { ...row, text, edited: true };
-      })
+      text.length === 0
+        ? current.filter((row) => row.key !== key)
+        : current.map((row) =>
+            // `edited` is what scopes the second triage pass, so a sentence nobody changed must
+            // not go back through the gate: that is a call spent to relearn its own verdict.
+            row.key === key && row.text !== text ? { ...row, text, edited: true } : row
+          )
     );
   };
 
-  /**
-   * A sentence the model left out. Added at the end, `outward: false` — a streamer typing a
-   * line is describing behaviour for their stream, and "posts in chat as you" is a decision
-   * the model makes from the description, not one to infer from a text box.
-   */
+  /** A sentence the model left out. `outward: false`: "posts in chat as you" is the model's call. */
   const addRow = () => {
-    const key = freshKey();
+    const key = `added-${nextKey++}`;
     setRows((current) => [...current, { key, text: "", outward: false, edited: true }]);
     setEditing(key);
     setDraft("");
@@ -126,7 +89,6 @@ export function ScenarioDraft({
   const approved = rows
     .filter((row) => row.text.trim().length > 0)
     .map(({ text, outward, edited }) => ({ text: text.trim(), outward, edited }));
-
   const parked = rows.filter((row) => row.problem !== undefined).length;
 
   return (
@@ -143,93 +105,82 @@ export function ScenarioDraft({
       </header>
 
       <ol className="gt-draft-list">
-        {rows.map((row) => {
-          const isEditing = !readOnly && editing === row.key;
-          return (
-            <li
-              key={row.key}
-              className={[
-                "gt-draft-row",
-                row.problem ? "is-parked" : "",
-                row.edited ? "is-edited" : "",
-                isEditing ? "is-editing" : "",
-              ]
-                .filter(Boolean)
-                .join(" ")}
-            >
-              <span className="gt-draft-index" aria-hidden>
-                {row.problem ? "!" : row.edited ? "✎" : "·"}
-              </span>
+        {rows.map((row) => (
+          <li
+            key={row.key}
+            className={[
+              "gt-draft-row",
+              row.problem ? "is-parked" : "",
+              row.edited ? "is-edited" : "",
+              !readOnly && editing === row.key ? "is-editing" : "",
+            ]
+              .filter(Boolean)
+              .join(" ")}
+          >
+            <span className="gt-draft-index" aria-hidden>
+              {row.problem ? "!" : row.edited ? "✎" : "·"}
+            </span>
 
-              {/*
-                The cell holds the text *and* its verdict, so the row itself never has to
-                wrap. Two earlier versions had the verdict as a third flex child and let the
-                row wrap to give it a line: with `align-items: baseline` that combination
-                intermittently dropped the sentence onto its own line, indented under a bullet
-                that was meant to sit beside it. One wrapper, `flex-wrap: nowrap`, and the
-                question cannot come up.
-              */}
-              <div className="gt-draft-cell">
-                {isEditing ? (
-                  <textarea
-                    ref={inputRef}
-                    className="gt-draft-input"
-                    rows={2}
-                    value={draft}
-                    placeholder="What should this one do?"
-                    onChange={(event) => setDraft(event.target.value)}
-                    onBlur={commit}
-                    onKeyDown={(event) => {
-                      // Enter commits, because a streamer who pressed Enter meant "that one is
-                      // right". Escape abandons it, and must not bubble to anything above.
-                      if (event.key === "Enter" && !event.shiftKey) {
-                        event.preventDefault();
-                        commit();
-                      }
-                      if (event.key === "Escape") {
-                        event.preventDefault();
-                        event.stopPropagation();
-                        setEditing(null);
-                      }
-                    }}
-                  />
-                ) : (
-                  <button
-                    type="button"
-                    className="gt-draft-text"
-                    disabled={readOnly}
-                    onClick={() => startEdit(row)}
-                    title={readOnly ? undefined : "Click to change this sentence"}
-                  >
-                    {row.text}
-                  </button>
-                )}
-
-                {row.problem ? (
-                  <p className="gt-draft-problem">
-                    {row.problem.reason}
-                    {row.problem.missing ? ` — ${row.problem.missing}` : null}
-                  </p>
-                ) : null}
-              </div>
-
-              {/*
-                The `outward` flag is invisible in the data the streamer never sees, and it is
-                the one that burned spotlight: a goof that talks in the streamer's channel
-                looked identical to one that does not, and nobody noticed until it was asked.
-                A sentence that means "as you" says so here, before anything is built.
-              */}
-              {row.outward ? (
-                <span
-                  className="gt-draft-tag gt-draft-tag-outward"
-                  title="This one posts in your chat, as you"
+            {/* The cell holds the text and its verdict, so the row itself never wraps. */}
+            <div className="gt-draft-cell">
+              {!readOnly && editing === row.key ? (
+                <textarea
+                  ref={inputRef}
+                  className="gt-draft-input"
+                  rows={2}
+                  value={draft}
+                  placeholder="What should this one do?"
+                  onChange={(event) => setDraft(event.target.value)}
+                  onBlur={commit}
+                  onKeyDown={(event) => {
+                    // Enter commits, because a streamer who pressed Enter meant "that one is
+                    // right". Escape abandons it and must not bubble.
+                    if (event.key === "Enter" && !event.shiftKey) {
+                      event.preventDefault();
+                      commit();
+                    }
+                    if (event.key === "Escape") {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      setEditing(null);
+                    }
+                  }}
+                />
+              ) : (
+                <button
+                  type="button"
+                  className="gt-draft-text"
+                  disabled={readOnly}
+                  onClick={() => {
+                    setEditing(row.key);
+                    setDraft(row.text);
+                  }}
+                  title={readOnly ? undefined : "Click to change this sentence"}
                 >
-                  as you
-                </span>
+                  {row.text}
+                </button>
+              )}
+
+              {row.problem ? (
+                <p className="gt-draft-problem">
+                  {row.problem.reason}
+                  {row.problem.missing ? ` — ${row.problem.missing}` : null}
+                </p>
               ) : null}
-            </li>
-          );
-        })}
+            </div>
+
+            {/* The flag that burned spotlight: a goof that talks in the streamer's channel
+                looked identical to one that does not, until it was asked. */}
+            {row.outward ? (
+              <span
+                className="gt-draft-tag gt-draft-tag-outward"
+                title="This one posts in your chat, as you"
+              >
+                as you
+              </span>
+            ) : null}
+          </li>
+        ))}
       </ol>
 
       {!readOnly && onApprove ? (
@@ -242,14 +193,13 @@ export function ScenarioDraft({
           >
             Build it
           </button>
-          {/* Adding beats re-describing. The common miss is a sentence the model dropped, and
-              the fix for that is one more line, not another pass through the description box. */}
+          {/* Adding beats re-describing: the common miss is a sentence the model dropped. */}
           <button type="button" onClick={addRow}>
             Add a sentence
           </button>
           <span className="gt-draft-hint muted">
             {parked > 0
-              ? "Fix or delete the flagged sentence to build the rest."
+              ? "Fix or clear the flagged sentence to build the rest."
               : "Click any sentence to change it."}
           </span>
         </div>

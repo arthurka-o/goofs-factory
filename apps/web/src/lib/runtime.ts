@@ -1,15 +1,16 @@
 import "server-only";
 import type { ControlValue } from "@goofs/goof-sdk";
 import type {
+  ChatTurn,
   CreateContext,
   DeleteImpact,
-  GenerationJob,
   InstanceSnapshot,
   LibraryGoofSummary,
   PlatformAction,
   PlatformId,
+  RunEvent,
+  RunJob,
   SubmittedScenario,
-  ToolEventView,
   VersionSummary,
 } from "@goofs/types";
 import { env } from "./env";
@@ -90,7 +91,7 @@ export async function fetchCreateContext(): Promise<CreateContext> {
 
 /**
  * Starts a generation. Returns as soon as the job exists — the work outlives this request by
- * minutes, so the caller polls {@link fetchGenerationJob} rather than waiting on a response.
+ * minutes, so the caller polls {@link fetchRun} rather than waiting on a response.
  */
 export async function startGeneration(
   streamerId: string,
@@ -98,8 +99,8 @@ export async function startGeneration(
   override = false,
   scenarios: SubmittedScenario[] = [],
   platforms?: PlatformId[]
-): Promise<GenerationJob> {
-  const { job } = await call<{ job: GenerationJob }>("/goofs", {
+): Promise<RunJob> {
+  const { job } = await call<{ job: RunJob }>("/goofs", {
     method: "POST",
     body: JSON.stringify({ streamerId, description, override, scenarios, platforms }),
   });
@@ -107,38 +108,32 @@ export async function startGeneration(
 }
 
 /**
- * One poll of a running (or recently finished) generation: the job, plus the tool rows its
- * agent loop has written so far.
- *
- * Both in one response, because both are the same run and the screen is waiting on both: a
- * second call for the steps would be a second round trip on a poll that already happens every
- * couple of seconds. `toolEvents` is `[]` on a v1 run, or one that has not reached its first
- * round — an empty list is "no steps yet", not an error.
+ * One poll of a run: the job, plus the events it has written so far. Both in one response
+ * because both are the same run and the screen is waiting on both — a second call would be a
+ * second round trip on a poll that already happens every couple of seconds.
  *
  * `streamerId` is not decoration: the runtime resolves the job *through* it, and answers 404 for
  * one that belongs to somebody else. It comes from the session, which is why this is a required
  * argument rather than something the call site can forget.
  */
-export async function fetchGenerationJob(
+export async function fetchRun(
   streamerId: string,
   jobId: string
-): Promise<{ job: GenerationJob; toolEvents: ToolEventView[] }> {
-  return call<{ job: GenerationJob; toolEvents: ToolEventView[] }>(
+): Promise<{ job: RunJob; events: RunEvent[] }> {
+  return call<{ job: RunJob; events: RunEvent[] }>(
     `/goofs/jobs/${encodeURIComponent(jobId)}?streamerId=${encodeURIComponent(streamerId)}`
   );
 }
 
 /**
- * Stops a running generation. The runtime unwinds the run loop at the next phase boundary,
- * so any vendor call already in flight still finishes on the vendor side and bills for its
- * tokens — but the next round never starts.
+ * Stops a running generation. A vendor call already in flight still finishes on the vendor side
+ * and bills for its tokens, but nothing after it starts; the job settles as `cancelled` and the
+ * next poll says so.
  *
- * Returns the runtime's status as `{ ok, status }`: 200 means the signal was sent, 404 means
- * the job is unknown or owned by another streamer (both surface the same), 409 means it had
- * already finished. The screen polls through all three: 200/409 both mean "stop the polling",
- * 404 means the runtime forgot the job and the screen should restart from the description.
+ * 404 (gone, or not yours) and 409 (already finished) both come back as a non-200 status rather
+ * than an exception, because the screen's answer to all three is the same: keep polling.
  */
-export async function cancelGeneration(
+export async function cancelRun(
   streamerId: string,
   jobId: string
 ): Promise<{ ok: boolean; status: number }> {
@@ -150,8 +145,7 @@ export async function cancelGeneration(
     return { ok: true, status: 200 };
   } catch (err) {
     const status = err instanceof RuntimeApiError ? err.status : 500;
-    // 404 and 409 are both "stop polling" outcomes from the screen's point of view.
-    return { ok: status === 200, status };
+    return { ok: false, status };
   }
 }
 
@@ -189,16 +183,25 @@ export async function fetchVersions(instanceId: string): Promise<VersionsView> {
   );
 }
 
-/** Step 13: revise the goof this instance runs. Returns the job to poll (as generation does). */
-export async function startRevision(
+/** One message against the goof this instance runs. Returns the job to poll, as a build does. */
+export async function sendChat(
   instanceId: string,
-  feedback: string
-): Promise<GenerationJob> {
-  const { job } = await call<{ job: GenerationJob }>(
-    `/instances/${encodeURIComponent(instanceId)}/revise`,
-    { method: "POST", body: JSON.stringify({ feedback }) }
-  );
+  text: string,
+  override = false
+): Promise<RunJob> {
+  const { job } = await call<{ job: RunJob }>(`/instances/${encodeURIComponent(instanceId)}/chat`, {
+    method: "POST",
+    body: JSON.stringify({ text, override }),
+  });
   return job;
+}
+
+/** The visible chat so far, oldest first. Tool calls are not part of it. */
+export async function fetchChat(instanceId: string): Promise<ChatTurn[]> {
+  const { messages } = await call<{ messages: ChatTurn[] }>(
+    `/instances/${encodeURIComponent(instanceId)}/chat`
+  );
+  return messages;
 }
 
 export async function repinInstance(
