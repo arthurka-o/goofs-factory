@@ -12,6 +12,11 @@ import { tokens } from "./tokens";
  * product exists to avoid.
  */
 
+/**
+ * A name on a pill. `emphasis` is for the one being spotlighted right now.
+ *
+ * @example <NameTag name="viewer42" emphasis />
+ */
 export function NameTag({
   name,
   emphasis = false,
@@ -39,6 +44,11 @@ export function NameTag({
   );
 }
 
+/**
+ * A round picture, with a `?` in place of an image nobody has uploaded yet.
+ *
+ * @example <Avatar imageUrl={url} />
+ */
 export function Avatar({
   imageUrl,
   alt = "",
@@ -101,6 +111,8 @@ export function Avatar({
  * component with a picture, and read the picture as a requirement. **Speech with no bound
  * component is silent to the eye:** the amplitude is published to a channel nobody is
  * listening on, and the overlay looks broken while the audio is fine.
+ *
+ * @example <SpeakingAvatar speaker="narrator" name="Narrator" />
  */
 export function SpeakingAvatar({
   speaker = "default",
@@ -159,7 +171,11 @@ export function SpeakingAvatar({
   );
 }
 
-/** The current line of dialogue, captioned under whoever is speaking. */
+/**
+ * The current line of dialogue, captioned under whoever is speaking.
+ *
+ * @example <Subtitle text={state.line} />
+ */
 export function Subtitle({ text }: { text?: string | null }) {
   if (!text) return null;
   return (
@@ -182,7 +198,11 @@ export function Subtitle({ text }: { text?: string | null }) {
   );
 }
 
-/** A short attention-grabbing statement — chat's current answer, a vote result. */
+/**
+ * A short attention-grabbing statement — chat's current answer, a vote result.
+ *
+ * @example <Callout label="Winner" value={state.winner} />
+ */
 export function Callout({
   label,
   value,
@@ -225,6 +245,11 @@ export interface CellProps {
   highlighted?: boolean;
 }
 
+/**
+ * One square of a board: its label, and whether it is marked or highlighted.
+ *
+ * @example <Cell label="B-7" marked highlighted />
+ */
 export function Cell({ label, marked = false, highlighted = false }: CellProps) {
   return (
     <div
@@ -254,7 +279,11 @@ export function Cell({ label, marked = false, highlighted = false }: CellProps) 
   );
 }
 
-/** A grid of cells: bingo boards, chess boards, anything board-shaped. */
+/**
+ * A grid of cells: bingo boards, chess boards, anything board-shaped.
+ *
+ * @example <Board cols={5}>{cells.map((cell) => <Cell key={cell.id} label={cell.label} />)}</Board>
+ */
 export function Board({
   cols,
   children,
@@ -282,7 +311,11 @@ export function Board({
   );
 }
 
-/** Health, mana, progress — anything with a current value against a maximum. */
+/**
+ * Health, mana, progress — anything with a current value against a maximum.
+ *
+ * @example <StatBar label="viewers" value={count} max={threshold} />
+ */
 export function StatBar({
   label,
   value,
@@ -335,7 +368,12 @@ export function StatBar({
   );
 }
 
-/** A curtain over the whole stage — "only N people can watch this stream". */
+/**
+ * A curtain over the whole stage — "only N people can watch this stream". Children show only
+ * while the curtain is down.
+ *
+ * @example <Veil open={viewers >= cap}>Only {cap} viewers can watch this stream</Veil>
+ */
 export function Veil({
   open,
   children,
