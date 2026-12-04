@@ -3,16 +3,7 @@ import { generateObject, generateText, type LanguageModel, type LanguageModelUsa
 import { createAnthropic } from "@ai-sdk/anthropic";
 import { createDeepSeek } from "@ai-sdk/deepseek";
 import { createOpenAI } from "@ai-sdk/openai";
-import {
-  LlmNotConfiguredError,
-  type GenerateObjectOptions,
-  type GenerateTextOptions,
-  type LlmProvider,
-  type LlmUsage,
-  type LlmVendor,
-  type ProviderOptions,
-  type ReasoningEffort,
-} from "./types";
+import { LlmNotConfiguredError, type GenerateObjectOptions, type GenerateTextOptions, type LlmProvider, type LlmUsage, type LlmVendor, type ProviderOptions, type ReasoningEffort } from "./types";
 
 /**
  * The only file allowed to import a vendor AI SDK package. Every vendor here is reached through the
@@ -27,8 +18,8 @@ interface VendorSpec {
   defaultModel: string;
   createModel: (apiKey: string, modelId: string) => LanguageModel;
   /**
-   * This vendor's spelling of an effort. Undefined is a legitimate answer — "no such control" —
-   * and a caller asking for `"none"` then gets a model that thinks, which the usage row will say.
+   * This vendor's spelling of an effort. Undefined is a legitimate answer — "no such control" — and
+   * a caller asking for `"none"` then gets a model that thinks, which the usage row will say.
    */
   reasoningOptions?: (effort: ReasoningEffort) => ProviderOptions | undefined;
   /**
@@ -55,9 +46,9 @@ const VENDORS: Record<VendorName, VendorSpec> = {
     createModel: (apiKey, modelId) => createOpenAI({ apiKey })(modelId),
   },
   /**
-   * `@ai-sdk/deepseek` rather than OpenAI-compat, because it knows where the compatibility stops:
-   * it declines to send `response_format: json_schema`, which DeepSeek does not honour, and it
-   * reads `prompt_cache_hit_tokens`, which the OpenAI mapping would drop from our usage rows.
+   * `@ai-sdk/deepseek` rather than OpenAI-compat, because it knows where the compatibility stops: it
+   * declines to send `response_format: json_schema`, which DeepSeek does not honour, and it reads
+   * `prompt_cache_hit_tokens`, which the OpenAI mapping would drop from our usage rows.
    * `deepseek-chat` is an alias that billed as `deepseek-v4-flash`, which is why `usageOf` records
    * the model the response names rather than the one asked for.
    */
@@ -75,8 +66,8 @@ const VENDORS: Record<VendorName, VendorSpec> = {
     }),
   },
   /**
-   * Reached through the Anthropic surface, which the vendor marks "Recommended" and which matches
-   * the model (interleaved thinking, tool use first). Thinking is off by default there, so an unset
+   * Reached through the Anthropic surface, which the vendor marks "Recommended" and which matches the
+   * model (interleaved thinking, tool use first). Thinking is off by default there, so an unset
    * effort means none. `MiniMax-M3` answers structured output as plain *text* even though tools are
    * supported, and its adaptive thinking burns the output budget: `"none"` is the only effort that
    * leaves a parseable answer.
@@ -130,9 +121,9 @@ function createVendor(vendor: VendorName, override?: string): LlmProvider & LlmV
   const apiKey = process.env[spec.apiKeyEnv];
   if (!apiKey) throw new LlmNotConfiguredError(`${spec.apiKeyEnv} is not set`);
   /**
-   * `LLM_MODEL` is vendor-blind, deliberately: one deployment generates with one provider. The
-   * cost is that a leftover value from another vendor is rejected at the first call — loudly, and
-   * naming the model. `override` is a *role* asking for another model of the same vendor, so it wins.
+   * `LLM_MODEL` is vendor-blind, deliberately: one deployment generates with one provider. The cost
+   * is that a leftover value from another vendor is rejected at the first call — loudly, and naming
+   * the model. `override` is a *role* asking for another model of the same vendor, so it wins.
    */
   const modelId = override || process.env.LLM_MODEL || spec.defaultModel;
   const model = spec.createModel(apiKey, modelId);
@@ -186,10 +177,7 @@ function createVendor(vendor: VendorName, override?: string): LlmProvider & LlmV
 }
 
 /** Spread into a call, so "asked for nothing" and "offers nothing" both leave `providerOptions` absent. */
-function reasoningFor(
-  spec: VendorSpec,
-  effort: ReasoningEffort | undefined
-): { providerOptions?: ProviderOptions } {
+function reasoningFor(spec: VendorSpec, effort: ReasoningEffort | undefined): { providerOptions?: ProviderOptions } {
   const options = effort === undefined ? undefined : spec.reasoningOptions?.(effort);
   return options === undefined ? {} : { providerOptions: options };
 }
@@ -199,12 +187,7 @@ function reasoningFor(
  * text rather than through constrained decoding. Throws when it is not JSON or does not fit — which
  * is a completed, billed call, unlike an auth or transport failure, so retrying it is reasonable.
  */
-export function parseAnswerAsText(
-  text: string,
-  schema: z.ZodTypeAny,
-  vendor: string,
-  modelId: string
-): unknown {
+export function parseAnswerAsText(text: string, schema: z.ZodTypeAny, vendor: string, modelId: string): unknown {
   let json: unknown;
   try {
     json = JSON.parse(text);
@@ -213,9 +196,7 @@ export function parseAnswerAsText(
   }
   const parsed = schema.safeParse(json);
   if (!parsed.success) {
-    throw new Error(`${vendor}/${modelId} answered outside the requested schema`, {
-      cause: parsed.error,
-    });
+    throw new Error(`${vendor}/${modelId} answered outside the requested schema`, { cause: parsed.error });
   }
   return parsed.data;
 }
@@ -239,10 +220,10 @@ function timed(usage: LlmUsage, startedAt: number): LlmUsage {
 }
 
 /**
- * The SDK's per-call usage, in our shape. The cached count is part of `inputTokens` and the
- * reasoning count part of `outputTokens`, so both are carried across as-is and never added in.
- * Zeroes rather than undefined when a vendor reports nothing: a row of zeroes is visibly wrong in a
- * way a missing row is not.
+ * The SDK's per-call usage, in our shape. The cached count is part of `inputTokens` and the reasoning
+ * count part of `outputTokens`, so both are carried across as-is and never added in. Zeroes rather
+ * than undefined when a vendor reports nothing: a row of zeroes is visibly wrong in a way a missing
+ * row is not.
  */
 export function usageOf(
   provider: string,
