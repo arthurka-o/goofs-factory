@@ -2,13 +2,13 @@ import { z } from "zod";
 import type { GenerateObjectOptions, LlmProvider, LlmUsage } from "./types";
 
 /**
- * Scripted model output for any prompt, with no credentials and no metered spend — the
- * counterpart of `@goofs/tts`'s fixture, and what makes a rehearsal runnable on a fresh checkout.
+ * Scripted model output for any prompt, with no credentials and no metered spend — the counterpart
+ * of `@goofs/tts`'s fixture, and what makes a rehearsal runnable on a fresh checkout.
  *
  * Deterministic per prompt, so a rehearsal can be repeated: "it broke when chat said something
  * weird" is only actionable if the weird thing comes back. It is emphatically not a simulator: it
- * does not read the prompt, and its strings come from a fixed bank. Use it to prove the wiring
- * runs; use a real vendor to judge anything about quality.
+ * does not read the prompt, and its strings come from a fixed bank. Use it to prove the wiring runs;
+ * use a real vendor to judge anything about quality.
  */
 export function createFixtureProvider(): LlmProvider {
   return {
@@ -22,13 +22,13 @@ export function createFixtureProvider(): LlmProvider {
     },
 
     async generateObject<T>(opts: GenerateObjectOptions<T>) {
-      // Driven off `z.toJSONSchema` rather than zod's internals: `_def` shapes are private and
-      // have already moved once between zod majors. Unrepresentable pieces become `{}` instead of
+      // Driven off `z.toJSONSchema` rather than zod's internals: `_def` shapes are private and have
+      // already moved once between zod majors. Unrepresentable pieces become `{}` instead of
       // throwing — a fixture that refuses to run is worse than one the caller then rejects.
       const shape = z.toJSONSchema(opts.schema as z.ZodType, { unrepresentable: "any" }) as JsonSchema;
       const parsed = opts.schema.safeParse(fill(shape, seedOf(opts.prompt)));
-      // Parsed rather than returned raw, so a shape the fixture cannot satisfy fails here, loudly,
-      // rather than three layers up in code that had every right to trust the contract.
+      // Parsed rather than returned raw, so a shape it cannot satisfy fails here, loudly, rather
+      // than three layers up in code that had every right to trust the contract.
       if (!parsed.success) {
         throw new Error(
           `[llm fixture] could not build a value matching the requested schema: ${parsed.error.message}`
@@ -54,10 +54,6 @@ const LINES = [
   "PogChamp",
   "someone clip that",
   "this is peak content",
-  "F",
-  "actually insane",
-  "hi mods",
-  "first time catching you live!",
 ];
 
 const WORDS = ["goblin", "pixel", "banana", "wizard", "toaster", "midnight", "cactus", "velvet"];
@@ -153,9 +149,9 @@ function pick<T>(items: readonly T[], seed: number): T {
 }
 
 /**
- * Estimated, and labelled as such by `provider: "fixture"` on every row. Zeroes would be the
- * literal answer but would leave the metering path unexercised except against a paid vendor —
- * the one place a bug in it is expensive.
+ * Estimated, and labelled as such by `provider: "fixture"` on every row. Zeroes would be the literal
+ * answer but would leave the metering path unexercised except against a paid vendor — the one place
+ * a bug in it is expensive.
  */
 function estimateUsage(system: string | undefined, prompt: string, output: string): LlmUsage {
   const tokens = (text: string) => Math.ceil(text.length / 4);
