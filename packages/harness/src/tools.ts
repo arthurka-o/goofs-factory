@@ -88,7 +88,7 @@ export function createWorkspace(input: WorkspaceInput): Workspace {
       ),
       tool(
         "run_checks",
-        "Check the bundle as it stands for anything that would stop it running: missing files, banned APIs, type errors, and approved sentences with no test case. Run it after editing.",
+        "Check the bundle as it stands for anything that would stop it running: missing files, banned APIs, type errors, a missing `logic.test.ts`, and a capability no approved sentence licenses. Run it after editing.",
         z.object({}),
         () => show(input.check(files, { scenarios, platforms }), "No problems.")
       ),

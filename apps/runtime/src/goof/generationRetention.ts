@@ -36,7 +36,9 @@ export interface PruneResult {
 }
 
 export function pruneGenerationHistory(db: Db, options: PruneOptions): PruneResult {
-  if (options.olderThanDays <= 0) return { redactedRuns: 0 };
+  // A `GENERATION_RETENTION_DAYS` that is not a number disables retention rather than crashing
+  // the boot that calls this: `NaN <= 0` is false, and a cutoff built from it throws.
+  if (!Number.isFinite(options.olderThanDays) || options.olderThanDays <= 0) return { redactedRuns: 0 };
 
   const now = options.now ?? new Date();
   const cutoff = new Date(now.getTime() - options.olderThanDays * 24 * 60 * 60 * 1000).toISOString();
@@ -126,7 +128,9 @@ function redactEvent(event: RunEvent | null): RunEvent | null {
     case "message":
       return { ...event, text: "" };
     case "problems":
-      return { ...event, problems: [] };
+      // A problem's message quotes the streamer's sentences and the model's code; which file,
+      // which line and how many are the envelope.
+      return { ...event, problems: event.problems.map((problem) => ({ ...problem, message: "" })) };
     case "retry":
       return { ...event, reason: "" };
     case "error":

@@ -4,7 +4,7 @@ import { BUNDLE_ENTRY, BUNDLE_TEST } from "@goofs/goof-sdk";
 import type { ChatTurn, Problem, RunEvent, Scenario } from "@goofs/types";
 import type { z } from "zod";
 import { MAX_FOLLOW_UPS } from "../src/caps";
-import type { BundleFiles, ChatRequest, Model, RunTests } from "../src/ports";
+import type { BundleFiles, ChatRequest, Model, RunTests, StopReason } from "../src/ports";
 import { scenarioTriageSchema } from "../src/schemas";
 import { createSession, type Gate } from "../src/session";
 
@@ -36,8 +36,20 @@ const FAILING: Problem[] = [
   { file: BUNDLE_TEST, line: 0, message: "the counter starts at zero: expected 0 to equal 1" },
 ];
 
-/** One scripted round: the tools the model calls, in order, then what it says. */
-type Round = { calls?: { name: string; args: unknown }[]; says?: string };
+/** What a turn says when its tool loop hit a ceiling rather than the model choosing to stop. */
+const CUT_OFF = "I ran out of room to work before I finished, so that answer is cut short.";
+
+/**
+ * One scripted round: the tools the model calls, in order, then what it says. `stopped` is why the
+ * loop ended when it was not the model's choice, and `throws` fails the round outright.
+ */
+type Round = {
+  calls?: { name: string; args: unknown }[];
+  says?: string;
+  stopped?: StopReason;
+  /** The round fails instead of answering. The function runs first, so it can stop the session. */
+  throws?: () => Error;
+};
 
 function scripted(rounds: Round[]) {
   const requests: ChatRequest[] = [];
@@ -51,13 +63,20 @@ function scripted(rounds: Round[]) {
       requests.push({ ...req, messages: [...req.messages] });
       const round = rounds[requests.length - 1];
       if (round === undefined) throw new Error(`the script has no round ${requests.length}`);
+      if (round.throws !== undefined) throw round.throws();
       for (const call of round.calls ?? []) {
         const tool = req.tools.find((candidate) => candidate.name === call.name);
         if (tool === undefined) throw new Error(`no tool called ${call.name}`);
         await tool.execute(call.args);
       }
       const text = round.says ?? "";
-      return { messages: [{ role: "assistant", content: text }], text, usage: USAGE, stopped: "model", steps: 1 };
+      return {
+        messages: [{ role: "assistant", content: text }],
+        text,
+        usage: USAGE,
+        stopped: round.stopped ?? "model",
+        steps: 1,
+      };
     },
   };
   return { model, requests };
@@ -73,10 +92,20 @@ const gate = (answer: Partial<Answer> = {}): Gate => async () => ({
 });
 
 function open(
-  over: { rounds?: Round[]; runTests?: RunTests; gate?: Gate; testsEditable?: boolean; history?: ChatTurn[] } = {}
+  over: {
+    rounds?: Round[];
+    runTests?: RunTests;
+    gate?: Gate;
+    testsEditable?: boolean;
+    history?: ChatTurn[];
+    override?: boolean;
+    /** The session's signal, so a test can stop the turn it started. */
+    controller?: AbortController;
+  } = {}
 ) {
   const script = scripted(over.rounds ?? [{ says: "Nothing to change." }]);
   const events: RunEvent[] = [];
+  const controller = over.controller ?? new AbortController();
   const session = createSession(
     {
       model: script.model,
@@ -91,10 +120,11 @@ function open(
     scenarios: APPROVED,
     history: over.history,
     testsEditable: over.testsEditable ?? true,
-    signal: new AbortController().signal,
+    override: over.override,
+    signal: controller.signal,
     emit: (event) => events.push(event),
   });
-  return { session, events, requests: script.requests };
+  return { session, events, requests: script.requests, controller };
 }
 
 /** What a round was asked to act on: the last message it was sent. */
@@ -239,17 +269,52 @@ test("the gate refuses before any work: a policy refusal is final, a missing cap
     outcome: "refused",
     reason: "Not that.",
     overridable: false,
+    usage: USAGE,
   });
   assert.deepEqual(await session.say("show the viewer count"), {
     outcome: "refused",
     reason: "No viewer count.",
     overridable: true,
+    missing: "viewer count",
+    usage: USAGE,
   });
   assert.equal(requests.length, 0, "a refusal costs no turn");
   assert.deepEqual(events, [
     { kind: "message", role: "streamer", text: "do the bad thing" },
     { kind: "message", role: "streamer", text: "show the viewer count" },
   ]);
+});
+
+test("do it anyway answers a refusal and nothing else: the gate still runs, and its answer stands", async () => {
+  let asked = 0;
+  const { session } = open({
+    override: true,
+    rounds: [
+      {
+        calls: [{ name: "edit_file", args: { path: BUNDLE_ENTRY, oldText: "count + 1", newText: "count + 2" } }],
+        says: "It shows the viewer count now.",
+      },
+    ],
+    gate: async () => {
+      asked += 1;
+      return {
+        object: {
+          problems: [{ index: 1, verdict: "cannot_build", reason: "No viewer count.", missing: "viewer count" }],
+          outward: [1],
+        },
+        usage: USAGE,
+        attempts: 1,
+      };
+    },
+  });
+  const result = await session.say("show the viewer count");
+
+  assert.equal(asked, 1, "the gate still runs: its answer is what the turn is allowed to do");
+  assert.ok(result.outcome === "ok");
+  assert.equal(result.changed, true);
+  // The refusal is ignored, but the sentence keeps the licence the gate gave it: whether it posts
+  // in the streamer's chat is what `chat:send` is checked against.
+  assert.deepEqual(result.scenarios, [...APPROVED, { text: "show the viewer count", outward: true }]);
 });
 
 test("in repair mode the model cannot reach the test file, so it fixes the code instead", async () => {
@@ -270,6 +335,90 @@ test("in repair mode the model cannot reach the test file, so it fixes the code 
 
   assert.ok(result.outcome === "ok");
   assert.equal(session.files()[BUNDLE_TEST], BUNDLE[BUNDLE_TEST], "the assertion came back untouched");
+});
+
+test("a repair turn is not a conversation: no gate, no sentence, no chat, and the text is the message", async () => {
+  let asked = 0;
+  const { session, events, requests } = open({
+    testsEditable: false,
+    runTests: async (files) => (files[BUNDLE_ENTRY].includes("count + 2") ? [] : FAILING),
+    rounds: [
+      {
+        calls: [{ name: "edit_file", args: { path: BUNDLE_ENTRY, oldText: "count + 1", newText: "count + 2" } }],
+        says: "Fixed the code the test was complaining about.",
+      },
+    ],
+    gate: async () => {
+      asked += 1;
+      return { object: { problems: [], outward: [] }, usage: USAGE, attempts: 1 };
+    },
+  });
+  const result = await session.say("the test fails");
+
+  assert.equal(asked, 0, "a repair turn is the harness repairing its own build, so it is not gated");
+  assert.ok(result.outcome === "ok");
+  assert.equal(result.changed, true);
+  assert.deepEqual(result.scenarios, APPROVED, "a repair turn approves no sentence");
+  assert.deepEqual(events.filter((event) => event.kind === "message"), [], "the streamer is shown nothing");
+  assert.deepEqual(
+    requests[0].messages,
+    [{ role: "user", content: "the test fails" }],
+    "the repair prompt is the whole first message: no files and no sentences inlined"
+  );
+});
+
+test("a turn that ran out of room says so, and an empty answer becomes that one line", async () => {
+  const steps = open({ rounds: [{ says: "It goes up by two.", stopped: "steps" }] });
+  const budget = open({ rounds: [{ says: "It goes up by two.", stopped: "budget" }] });
+  const nothing = open({ rounds: [{ stopped: "budget" }] });
+
+  const said = await steps.session.say("it should go up by two");
+  const also = await budget.session.say("it should go up by two");
+  const empty = await nothing.session.say("it should go up by two");
+
+  assert.ok(said.outcome === "ok");
+  assert.equal(said.reply, `It goes up by two.\n\n${CUT_OFF}`);
+  assert.ok(also.outcome === "ok");
+  assert.equal(also.reply, `It goes up by two.\n\n${CUT_OFF}`);
+  assert.ok(empty.outcome === "ok");
+  assert.equal(empty.reply, CUT_OFF, "nothing said, so the line about being cut short is all there is");
+});
+
+test("a turn cut short is still verified: a failing test fails it, cut-off line and all", async () => {
+  const { session } = open({
+    runTests: async () => FAILING,
+    rounds: [
+      { says: "I changed it.", stopped: "budget" },
+      { says: "I changed it again.", stopped: "budget" },
+    ],
+  });
+  const result = await session.say("make it start at one");
+
+  assert.ok(result.outcome === "failed");
+  assert.deepEqual(result.problems, FAILING);
+  assert.match(result.reply, /I ran out of room to work before I finished/);
+});
+
+test("a turn that never finished closes its row: cancelled when it was stopped, failed otherwise", async () => {
+  const controller = new AbortController();
+  const cancelled = open({
+    controller,
+    rounds: [
+      {
+        throws: () => {
+          controller.abort();
+          return new Error("the model gave up");
+        },
+      },
+    ],
+  });
+  const failed = open({ rounds: [{ throws: () => new Error("the model gave up") }] });
+
+  await assert.rejects(cancelled.session.say("stop it"), /the model gave up/);
+  await assert.rejects(failed.session.say("stop it"), /the model gave up/);
+
+  assert.deepEqual(cancelled.events.at(-1), { kind: "turn", turn: 1, status: "cancelled" });
+  assert.deepEqual(failed.events.at(-1), { kind: "turn", turn: 1, status: "failed" });
 });
 
 test("a chat turn may not rewrite the case for a sentence nobody changed", async () => {

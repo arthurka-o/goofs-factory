@@ -70,7 +70,7 @@ export interface SessionInput {
   history?: ChatTurn[];
   /** False while repairing a fresh build, so a failing test cannot be talked out of its assertion. */
   testsEditable: boolean;
-  /** "Do it anyway": skip the message gate, as a build skips the description gate. */
+  /** "Do it anyway": answers a refusal and nothing else — the gate still runs; only its refusal is ignored. */
   override?: boolean;
   signal: AbortSignal;
   emit: Emit;
