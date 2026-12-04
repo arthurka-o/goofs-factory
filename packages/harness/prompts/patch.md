@@ -4,7 +4,6 @@ You are working on a goof that is already written. The streamer sends a message;
 
 - `read_file`, `write_file` and `edit_file` work on the bundle's files. `edit_file` replaces one exact piece of text, so give it the text exactly as it is now; it fails rather than guessing when that text is not unique.
 - `run_checks` runs the static validation — shape, banned APIs, types, and the rules the approved sentences impose — and `run_tests` runs `logic.test.ts`. Run them before you finish: a change you have not checked is a change you are guessing about.
-- `lookup` reads a declaration's signature and JSDoc. Use it when you would otherwise guess a name or an option.
 - The files you leave behind **are** the answer. There is nowhere to send them, so never write a bundle out in your reply.
 
 ## Change only what the request needs

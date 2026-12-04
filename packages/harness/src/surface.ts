@@ -3,22 +3,19 @@
  * themselves so a prompt can never promise a contract that no longer exists.
  *
  * Declarations rather than source: signatures and doc comments carry the contract, bodies are
- * noise the model pays for by the token. One compiler program per package emits them, and every
- * question the slots ask — capabilities, control kinds, what a name declares — is read back out
- * of that emitted text.
+ * noise the model pays for by the token. One compiler program per package emits them, and the
+ * questions the other slots ask — capabilities, control kinds — are read back out of that
+ * emitted text.
  */
 import { createRequire } from "node:module";
 import { dirname, relative } from "node:path";
 import ts from "typescript";
 import { IMPLEMENTED_CAPABILITIES, type GoofCapability, type PlatformId } from "@goofs/goof-sdk";
-import type { Lookup } from "./ports";
 
 /** The prompt slots this module computes. Plain text, all of it. */
 export interface SurfaceSlots {
   /** Declarations of `goof-sdk` and `overlay-primitives`, for the platforms picked. */
   surface: string;
-  /** Every declaration's name and first sentence, so the model knows what it can look up. */
-  sdk_index: string;
   /** The `goof-sdk` testing declarations, for the calls that write `logic.test.ts`. */
   testing_surface: string;
   /** The capabilities that have something behind them, one per line. */
@@ -77,21 +74,16 @@ function declarationsOf(packageName: string): Map<string, string> {
   return files;
 }
 
-/** One name the surface can answer for: its declaration, its doc comment, that comment's first sentence. */
+/** One name the declarations declare: the node, and its text with its doc comment. */
 interface Entry {
   node: ts.Node;
   text: string;
-  summary: string;
 }
 
 function entry(node: ts.Node, file: ts.SourceFile): Entry {
   const docs = ts.getLeadingCommentRanges(file.text, node.pos) ?? [];
   const doc = docs.filter((range) => file.text.startsWith("/**", range.pos)).at(-1);
-  const text = file.text.slice(doc?.pos ?? node.getStart(file), node.end).trim();
-  const comment = (text.match(/^\/\*\*([\s\S]*?)\*\//)?.[1] ?? "").replace(/^[ \t]*\* ?/gm, "").trim();
-  const first = comment.split(/\n\s*\n/)[0];
-  const sentence = (first.match(/^.+?\.(?=\s|$)/s)?.[0] ?? first.split("\n")[0]).replace(/\s+/g, " ");
-  return { node, text, summary: sentence.length > 140 ? `${sentence.slice(0, 137)}…` : sentence };
+  return { node, text: file.text.slice(doc?.pos ?? node.getStart(file), node.end).trim() };
 }
 
 function declaredNames(statement: ts.Statement): string[] {
@@ -143,9 +135,9 @@ function describePlatforms(platforms: readonly PlatformId[]): string {
 }
 
 /** Memoized per platform set: it costs a compiler program per package and cannot change while the process lives. */
-const built = new Map<string, { slots: SurfaceSlots; names: Map<string, Entry> }>();
+const built = new Map<string, SurfaceSlots>();
 
-function build(platforms: readonly PlatformId[]): { slots: SurfaceSlots; names: Map<string, Entry> } {
+function build(platforms: readonly PlatformId[]): SurfaceSlots {
   const key = [...platforms].sort().join(",");
   const cached = built.get(key);
   if (cached) return cached;
@@ -173,48 +165,17 @@ function build(platforms: readonly PlatformId[]): { slots: SurfaceSlots; names: 
   const testing = declarationsOf("@goofs/goof-sdk").get("testing.d.ts");
   if (!testing) throw new Error("@goofs/goof-sdk no longer emits testing.d.ts.");
 
-  const result = {
-    names,
-    slots: {
-      surface: blocks.join("\n\n"),
-      sdk_index: [...names]
-        .map(([name, { summary }]) => `- \`${name}\`${summary === "" ? "" : ` — ${summary}`}`)
-        .sort()
-        .join("\n"),
-      testing_surface: stripMarkers(testing).trim(),
-      capabilities: implementedCapabilities(platforms, names).map((capability) => `- ${capability}`).join("\n"),
-      controls: [...memberNames(names, "ControlKind")].sort().map((kind) => `- ${kind}`).join("\n"),
-      platforms: describePlatforms(platforms),
-    },
+  const slots: SurfaceSlots = {
+    surface: blocks.join("\n\n"),
+    testing_surface: stripMarkers(testing).trim(),
+    capabilities: implementedCapabilities(platforms, names).map((capability) => `- ${capability}`).join("\n"),
+    controls: [...memberNames(names, "ControlKind")].sort().map((kind) => `- ${kind}`).join("\n"),
+    platforms: describePlatforms(platforms),
   };
-  built.set(key, result);
-  return result;
+  built.set(key, slots);
+  return slots;
 }
 
 export function deriveSurface(platforms: readonly PlatformId[]): SurfaceSlots {
-  return build(platforms).slots;
-}
-
-/** Declarations for the named members, from the same index the surface is rendered from. */
-export function createLookup(platforms: readonly PlatformId[]): Lookup {
-  const { names } = build(platforms);
-  const miss = (name: string) =>
-    `No declaration named ${name}. Closest: ${closest(name, names.keys()).join(", ") || "none"}.`;
-  return (wanted) => wanted.map((name) => names.get(name)?.text ?? miss(name)).join("\n\n");
-}
-
-/** The names nearest a miss — longest shared prefix — so a typo costs one call, not a guess. */
-function closest(name: string, candidates: Iterable<string>): string[] {
-  const wanted = name.toLowerCase();
-  return [...candidates]
-    .map((candidate) => {
-      const other = candidate.toLowerCase();
-      let shared = 0;
-      while (shared < wanted.length && wanted[shared] === other[shared]) shared++;
-      return { candidate, shared };
-    })
-    .filter(({ shared }) => shared >= 3)
-    .sort((a, b) => b.shared - a.shared || (a.candidate < b.candidate ? -1 : 1))
-    .slice(0, 3)
-    .map(({ candidate }) => candidate);
+  return build(platforms);
 }

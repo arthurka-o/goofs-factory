@@ -37,12 +37,12 @@ export type BundleFiles = GoofBundleFiles;
 /** How hard the model should think. Named for the effect; each vendor's spelling stays in `@goofs/llm`. */
 export type Reasoning = "none" | "low" | "high";
 
-/** One stage's budget. `output` is per model call; `totalOutput` bounds a whole tool loop. */
+/** One stage's budget. A stage is a single call; only a chat turn, which has a tool loop, sets the bounds. */
 export interface Caps {
   output: number;
-  steps: number;
-  totalOutput?: number;
   reasoning: Reasoning;
+  steps?: number;
+  totalOutput?: number;
 }
 
 /** Static validation. Pure: no model, no process, no disk. */
@@ -54,9 +54,6 @@ export type Check = (
 /** Runs the bundle's own `logic.test.ts`. The runtime implements it in a child process. */
 export type RunTests = (files: BundleFiles, signal: AbortSignal) => Promise<Problem[]>;
 
-/** Declarations for the named SDK members, or a note saying which names were not found. */
-export type Lookup = (names: string[]) => string;
-
 /** A tool the model may call. The loop knows nothing about any specific tool. */
 export interface Tool {
   name: string;
@@ -67,16 +64,16 @@ export interface Tool {
 
 export type Emit = (event: RunEvent) => void;
 
+/**
+ * One call, one structured answer, no tools: the whole platform surface is in the system prompt,
+ * so there is nothing for a stage to look up.
+ */
 export interface CompleteRequest<S extends z.ZodTypeAny> {
   system: string;
   prompt: string;
   schema: S;
-  tools: Tool[];
   caps: Caps;
   signal: AbortSignal;
-  /** Where tool rows go, and the turn they belong to. A stage's tools report turn 0. */
-  emit: Emit;
-  turn: number;
   /** Appended to the prompt on the one retry after an unusable answer. */
   retryNote?: string;
 }
@@ -102,10 +99,9 @@ export interface Model {
   readonly name: string;
   readonly model: string;
   /**
-   * One call, one structured answer. With tools, the answer arrives as a terminal
-   * `submit_answer` tool call so the model is free to use the other tools first; with no tools
-   * it is a plain structured-output call, which is what the vendors that answer in text rather
-   * than in a tool call need. One retry on an unusable answer.
+   * One call, one structured answer. A vendor that answers in text rather than in a tool call
+   * gets the schema at the tail of the prompt and its answer parsed; the registry says which.
+   * One retry on an unusable answer.
    */
   complete<S extends z.ZodTypeAny>(
     req: CompleteRequest<S>

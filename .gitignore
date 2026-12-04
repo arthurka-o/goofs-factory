@@ -5,6 +5,7 @@ node_modules
 .agent-tmp/
 .worktrees/
 .fleet/
+.pnpm-store/
 **/dist
 **/.next
 **/.next-harness

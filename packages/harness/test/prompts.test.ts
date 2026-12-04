@@ -19,7 +19,6 @@ const names = readdirSync(dir("prompts")).map((file) => file.replace(/\.md$/, ""
 
 const slots: PromptSlots = {
   surface: "// surface",
-  sdk_index: "- `chat.onMessage` — fires per message.",
   testing_surface: "interface GoofTest {}",
   capabilities: "chat:read\nchat:send",
   controls: "button\ntext",
@@ -30,7 +29,9 @@ const slots: PromptSlots = {
   tests: "export default [];",
   files: "```ts\n// state.ts\nexport const initialState = {};\n```",
   problems: "- logic.ts:3: boom",
+  missing: "- A viewer is picked.",
   feedback: "make it louder",
+  reply: "Added a louder button.",
 };
 
 test("every prompt file renders with every slot, and leaves no placeholder", () => {
@@ -99,7 +100,7 @@ test("no prompt prose is left in TypeScript: no literal over 400 characters, too
     const ast = ts.createSourceFile(file, source, ts.ScriptTarget.ES2022, true);
     const visit = (node: ts.Node): void => {
       const long = (ts.isStringLiteralLike(node) || ts.isTemplateExpression(node)) && node.getText(ast).length > 400;
-      if (long && !isToolDescription(node)) {
+      if (long && !isExempt(node)) {
         offenders.push(`${file}: ${node.getText(ast).slice(0, 60)}…`);
       }
       ts.forEachChild(node, visit);
@@ -109,8 +110,13 @@ test("no prompt prose is left in TypeScript: no literal over 400 characters, too
   assert.deepEqual(offenders, []);
 });
 
-/** A `description` beside an `inputSchema` is a tool telling the model what it is for. */
-function isToolDescription(node: ts.Node): boolean {
+/**
+ * Two long literals that are not prompt prose: a `description` beside an `inputSchema`, which is a
+ * tool telling the model what it is for, and the synthetic module the in-memory compiler checks a
+ * bundle against, which is a compiler fixture.
+ */
+function isExempt(node: ts.Node): boolean {
+  if (node.getText().startsWith("`import type {")) return true;
   const property = node.parent;
   if (!ts.isPropertyAssignment(property) || property.name.getText() !== "description") return false;
   const object = property.parent;

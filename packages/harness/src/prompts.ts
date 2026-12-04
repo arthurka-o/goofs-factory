@@ -16,6 +16,7 @@ export type PromptName =
   | "scenarios"
   | "triage-scenarios"
   | "tests"
+  | "tests-fix"
   | "bundle"
   | "patch"
   | "repair"
@@ -25,7 +26,6 @@ export type PromptName =
 /** Every slot a prompt file may reference. Computed, never prose. */
 export interface PromptSlots {
   surface: string;
-  sdk_index: string;
   testing_surface: string;
   capabilities: string;
   controls: string;
@@ -36,7 +36,11 @@ export interface PromptSlots {
   tests: string;
   files: string;
   problems: string;
+  /** Approved sentences with no case named after them, as a list. */
+  missing: string;
   feedback: string;
+  /** What the model said it did, for the changelog. */
+  reply: string;
 }
 
 const PROMPTS = fileURLToPath(new URL("../prompts/", import.meta.url));
