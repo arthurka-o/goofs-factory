@@ -36,6 +36,8 @@ const ANCHOR_POSITION: Record<AnchorPoint, CSSProperties> = {
  * `background: transparent` and `overflow: hidden` are set explicitly rather than inherited:
  * OBS's Browser Source defaults do not reliably reach child elements, and a stray scrollbar
  * or opaque backdrop on stream is a confusing thing to debug live.
+ *
+ * @example <Stage><Anchor at="bottom-right"><NameTag name={state.winner} /></Anchor></Stage>
  */
 export function Stage({ children }: { children?: ReactNode }) {
   return (
@@ -55,6 +57,11 @@ export function Stage({ children }: { children?: ReactNode }) {
   );
 }
 
+/**
+ * Pins its children to one point of the stage, inside the safe area.
+ *
+ * @example <Anchor at="top-center"><NameTag name="viewer42" /></Anchor>
+ */
 export function Anchor({
   at,
   children,
@@ -78,6 +85,11 @@ export function Anchor({
   );
 }
 
+/**
+ * Lays its children out in a row or a column.
+ *
+ * @example <Stack direction="row" gap="8px">{items}</Stack>
+ */
 export function Stack({
   direction = "column",
   gap = tokens.space[3],
@@ -103,7 +115,11 @@ export function Stack({
   );
 }
 
-/** A generic framed surface, for whatever the component vocabulary doesn't cover yet. */
+/**
+ * A generic framed surface, for whatever the component vocabulary doesn't cover yet.
+ *
+ * @example <Panel>{content}</Panel>
+ */
 export function Panel({
   children,
   padding = tokens.space[4],
