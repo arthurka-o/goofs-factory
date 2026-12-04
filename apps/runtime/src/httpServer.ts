@@ -12,10 +12,7 @@ import type {
 } from "@goofs/types";
 import { env } from "./env";
 import { placeholderDescription } from "./goof/example";
-import {
-  toJobView,
-  type GenerationJobs,
-} from "./goof/generation";
+import type { RunJobs } from "./goof/jobs";
 import { GenerationUnavailableError } from "./goof/errors";
 import {
   canReviseInPlace,
@@ -34,7 +31,8 @@ export interface HttpServerDeps {
   manager: GoofManager;
   /** Injection, bursts and the cast drive this directly; instance routing is the manager's. */
   simulated: SimulatedChatSource;
-  generation: GenerationJobs;
+  /** The job map the generation routes below run on. */
+  runs: RunJobs;
 }
 
 /**
@@ -108,114 +106,157 @@ export function createHttpServer(deps: HttpServerDeps) {
   });
 
   /**
-   * Starts a generation and answers immediately with the job to poll. Four rounds against a
-   * real vendor outlasts every proxy in the path, so the work cannot happen inside the request.
+   * Starts a build and answers immediately with the job to poll: a whole build outlasts every
+   * proxy in the path, so the work cannot happen inside the request.
+   *
+   * `override` is the streamer resubmitting past a triage refusal. Whether that is allowed at all
+   * was decided when the refusal was written — see `TriageReport.overridable`. `scenarios` present
+   * means this is the second call: they have read what would be built and approved it.
    */
-  app.post("/goofs", (req, res) => {
-    const body = req.body as {
-      streamerId?: unknown;
-      description?: unknown;
-      override?: unknown;
-      scenarios?: unknown;
-      platforms?: unknown;
-    };
-    const description = String(body.description ?? "").trim();
-    if (!description) {
-      res.status(400).json({ ok: false, error: "Describe the goof you want." });
-      return;
-    }
-    // The web app attaches the signed-in account; only the runtime's own CLI omits it, and
-    // that path calls `generation.start` directly rather than coming through here.
-    const streamerId = String(body.streamerId ?? "").trim();
-    if (!streamerId) {
-      res.status(400).json({ ok: false, error: "streamerId is required" });
-      return;
-    }
-
-    try {
-      // `override` is the streamer resubmitting past a triage refusal. Whether that is allowed
-      // at all was decided when the refusal was written — see `TriageReport.overridable`.
-      //
-      // `scenarios` present means this is the second call: the streamer has read what would be
-      // built and approved it. Absent means the first, which drafts those sentences.
-      const job = deps.generation.start(description, {
-        streamerId,
-        override: body.override === true,
-        scenarios: toSubmittedScenarios(body.scenarios),
-        platforms: toPlatforms(body.platforms),
-      });
-      res.json({ ok: true, job: toJobView(job) });
-    } catch (err) {
-      // 409 rather than 500: nothing is broken, the request is just not one we will serve —
-      // no vendor configured, or a generation already running for this streamer.
-      if (err instanceof GenerationUnavailableError) {
-        res.status(409).json({ ok: false, error: err.message });
+  app.post(
+    "/goofs",
+    (req, res) => {
+      const body = req.body as {
+        streamerId?: unknown;
+        description?: unknown;
+        override?: unknown;
+        scenarios?: unknown;
+        platforms?: unknown;
+      };
+      const description = String(body.description ?? "").trim();
+      if (!description) {
+        res.status(400).json({ ok: false, error: "Describe the goof you want." });
         return;
       }
-      throw err;
+      // The web app attaches the signed-in account; only the runtime's own CLI omits it, and that
+      // path does not come through here.
+      const streamerId = String(body.streamerId ?? "").trim();
+      if (!streamerId) {
+        res.status(400).json({ ok: false, error: "streamerId is required" });
+        return;
+      }
+
+      try {
+        const job = deps.runs.start({
+          streamerId,
+          description,
+          platforms: toPlatforms(body.platforms),
+          override: body.override === true,
+          scenarios: toSubmittedScenarios(body.scenarios),
+        });
+        res.json({ ok: true, job });
+      } catch (err) {
+        // 409 rather than 500: nothing is broken, the request is just not one we will serve —
+        // a build already running for this streamer, or the daily token cap.
+        if (err instanceof GenerationUnavailableError) {
+          res.status(409).json({ ok: false, error: err.message });
+          return;
+        }
+        throw err;
+      }
     }
-  });
+  );
 
   /**
-   * The poll: the job, plus the tool rows its agent loop has written so far.
+   * The poll: the job, plus every event its run has written so far.
    *
    * **Ownership is checked here**, and the check is a `streamerId` on the query string because
-   * `GenerationJobs.get` takes the requesting streamer and reports a mismatch as absent. The
-   * response is the whole run — description, drafted sentences, per-round problems, tool
-   * timeline — so this is the route where an unchecked id would hand over a generation outright.
-   *
-   * 404 covers both "no such job" and "not yours" — a 403 would confirm the id exists.
+   * `RunJobs.get` takes the requesting streamer and reports a mismatch as absent. 404 covers both
+   * "no such job" and "not yours" — a 403 would confirm the id exists.
    */
-  app.get("/goofs/jobs/:id", (req, res) => {
-    const streamerId =
-      typeof req.query.streamerId === "string" ? req.query.streamerId : "";
-    if (!streamerId) {
-      res.status(400).json({ ok: false, error: "streamerId is required" });
-      return;
+  app.get(
+    "/goofs/jobs/:id",
+    (req, res) => {
+      const streamerId =
+        typeof req.query.streamerId === "string" ? req.query.streamerId : "";
+      if (!streamerId) {
+        res.status(400).json({ ok: false, error: "streamerId is required" });
+        return;
+      }
+      const job = deps.runs.get(req.params.id, streamerId);
+      if (!job) {
+        // Also what a restart looks like: jobs live in memory, so "gone" and "never existed"
+        // are the same answer here, and the screen treats both as start again.
+        res.status(404).json({ ok: false, error: "No such generation job" });
+        return;
+      }
+      res.json({ ok: true, job, events: deps.runs.events(job.id) });
     }
-    const job = deps.generation.get(req.params.id, streamerId);
-    if (!job) {
-      // Also what a restart looks like: jobs live in memory, so "gone" and "never existed"
-      // are the same answer here, and the screen treats both as start again.
-      res.status(404).json({ ok: false, error: "No such generation job" });
-      return;
-    }
-    // The tool rows ride along with the job rather than behind a second route. A poll already
-    // comes here every couple of seconds and the run's steps are what the screen is waiting on,
-    // so a separate call would be a second round trip for a strictly smaller piece of the same
-    // run. Always present, empty on a v1 run or one that has not reached its first round yet.
-    res.json({
-      ok: true,
-      job: toJobView(job),
-      toolEvents: deps.generation.toolEvents(job.id),
-    });
-  });
+  );
 
   /**
-   * Stop a running generation. The run loop checks the cancel signal at every phase
-   * boundary (triage, draft, repair round, store), so an aborted job unwinds without
-   * spending the next phase. A vendor call already in flight when the streamer hits Stop
-   * still finishes on the vendor side — that cost is real.
-   *
-   * 404 covers both "no such job" and "not yours". 409 means the job has already
-   * finished — the run loop is no longer listening, but the streamer still sees their
-   * completed result via the normal poll.
+   * Stop a running job. 404 covers both "no such job" and "not yours". 409 means it had already
+   * finished — the run is no longer listening, but the streamer still sees their result via the
+   * normal poll.
    */
-  app.delete("/goofs/jobs/:id", (req, res) => {
-    const streamerId =
-      typeof req.query.streamerId === "string" ? req.query.streamerId : "";
-    if (!streamerId) {
-      res.status(400).json({ ok: false, error: "streamerId is required" });
-      return;
+  app.delete(
+    "/goofs/jobs/:id",
+    (req, res) => {
+      const streamerId =
+        typeof req.query.streamerId === "string" ? req.query.streamerId : "";
+      if (!streamerId) {
+        res.status(400).json({ ok: false, error: "streamerId is required" });
+        return;
+      }
+      const result = deps.runs.cancel(req.params.id, streamerId);
+      if (!result.ok) {
+        const status = result.reason === "already finished" ? 409 : 404;
+        res.status(status).json({ ok: false, error: result.reason ?? "cancel failed" });
+        return;
+      }
+      res.json({ ok: true });
     }
-    const result = deps.generation.cancel(req.params.id, streamerId);
-    if (!result.ok) {
-      const status = result.reason === "already finished" ? 409 : 404;
-      res.status(status).json({ ok: false, error: result.reason ?? "cancel failed" });
-      return;
+  );
+
+  /** One message against the goof this instance runs. Replaces `/revise`. */
+  app.post(
+    "/instances/:id/chat",
+    (req, res) => {
+      const instance = instanceRow(deps.db, req.params.id);
+      if (!instance) {
+        res.status(404).json({ ok: false, error: "No such goof" });
+        return;
+      }
+      const body = req.body as { text?: unknown; override?: unknown };
+      const text = String(body.text ?? "").trim();
+      if (!text) {
+        res.status(400).json({ ok: false, error: "Say what you want changed." });
+        return;
+      }
+      try {
+        const job = deps.runs.startChat({
+          streamerId: instance.streamerId,
+          instanceId: instance.id,
+          definitionId: instance.goofDefinitionId,
+          fromVersion: instance.pinnedVersion,
+          text,
+          // "Do it anyway", answering a refusal that offered it. Whether it is offered at all was
+          // decided when the refusal was written — see `TriageReport.overridable`.
+          override: body.override === true,
+        });
+        res.json({ ok: true, job });
+      } catch (err) {
+        if (err instanceof GenerationUnavailableError) {
+          res.status(409).json({ ok: false, error: err.message });
+          return;
+        }
+        throw err;
+      }
     }
-    res.json({ ok: true });
-  });
+  );
+
+  /** The visible chat of an instance, oldest first. Tool calls are not part of it. */
+  app.get(
+    "/instances/:id/chat",
+    (req, res) => {
+      const instance = instanceRow(deps.db, req.params.id);
+      if (!instance) {
+        res.status(404).json({ ok: false, error: "No such goof" });
+        return;
+      }
+      res.json({ ok: true, messages: deps.runs.history(instance.id) });
+    }
+  );
 
   // --- Library, versions, forking, and step 13 ----------------------------------------------
   //
@@ -285,35 +326,6 @@ export function createHttpServer(deps: HttpServerDeps) {
     await deps.manager.forget(req.params.id);
     const result = deleteInstance(deps.db, req.params.id);
     res.json({ ok: true, ...result });
-  });
-
-  /** Step 13: revise the goof this instance runs. The new version is stored; the instance is not repinned. */
-  app.post("/instances/:id/revise", (req, res) => {
-    const instance = instanceRow(deps.db, req.params.id);
-    if (!instance) {
-      res.status(404).json({ ok: false, error: "No such goof" });
-      return;
-    }
-    const feedback = String((req.body as { feedback?: unknown }).feedback ?? "").trim();
-    if (!feedback) {
-      res.status(400).json({ ok: false, error: "Say what you want changed." });
-      return;
-    }
-    try {
-      const job = deps.generation.startRevision({
-        streamerId: instance.streamerId,
-        definitionId: instance.goofDefinitionId,
-        fromVersion: instance.pinnedVersion,
-        feedback,
-      });
-      res.json({ ok: true, job: toJobView(job) });
-    } catch (err) {
-      if (err instanceof GenerationUnavailableError) {
-        res.status(409).json({ ok: false, error: err.message });
-        return;
-      }
-      throw err;
-    }
   });
 
   /** Promote / rollback: repin this instance to another version of its definition. */
@@ -480,7 +492,7 @@ export function createHttpServer(deps: HttpServerDeps) {
 }
 
 /**
- * The scenarios as they arrive over the wire — untrusted, and reaching a codegen prompt.
+ * The scenarios as they arrive over the wire — untrusted, and reaching a prompt.
  *
  * Coerced rather than rejected: a sentence is text, and the only structural facts that matter
  * are that it is a non-empty string and that the two booleans are booleans. `outward` from a
@@ -494,7 +506,6 @@ function toPlatforms(raw: unknown): PlatformId[] {
   const picked = raw.filter((p): p is PlatformId => known.includes(p as PlatformId));
   return picked.length > 0 ? picked : ["twitch"];
 }
-
 function toSubmittedScenarios(raw: unknown): SubmittedScenario[] {
   if (!Array.isArray(raw)) return [];
 

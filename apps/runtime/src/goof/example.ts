@@ -1,6 +1,6 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { WorkedExample } from "@goofs/codegen";
+import type { WorkedExample } from "@goofs/harness";
 import type { GoofBundleFiles } from "@goofs/goof-sdk";
 import { CONTRACT_GOOFS } from "./seed";
 

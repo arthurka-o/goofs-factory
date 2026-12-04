@@ -1,5 +1,6 @@
 import { createServer } from "node:http";
-import { resolveLlmProvider } from "@goofs/llm";
+import { createHarness, createModel } from "@goofs/harness";
+import { resolveLlmProvider, resolveLlmVendor } from "@goofs/llm";
 import { resolveTtsRegistry } from "@goofs/tts";
 import { env } from "./env";
 import { db } from "./db";
@@ -8,9 +9,11 @@ import { TWITCH_SOURCE } from "./chatSource/twitch";
 import { SimulatedTwitchSource } from "@goofs/twitch";
 import { GoofManager } from "./goof/manager";
 import { TwitchSources } from "./twitch/registry";
-import { agentLoopTools, GenerationJobs } from "./goof/generation";
+import { loadWorkedExample } from "./goof/example";
+import { RunJobs } from "./goof/jobs";
 import { pruneGenerationHistory } from "./goof/generationRetention";
 import { seedContractGoofs } from "./goof/seed";
+import { runBundleTests } from "./goof/testRunner";
 import { createHttpServer } from "./httpServer";
 import { attachWsServer, broadcast, setOverlayEventHandler } from "./wsServer";
 import { pruneTtsCache } from "./ttsPrune";
@@ -31,6 +34,16 @@ async function main(): Promise<void> {
     `[runtime] LLM provider: ${llm.name} (${llm.model})` +
       (llm.real ? "" : " — scripted output, not a real model")
   );
+
+  // The generation path, wired once: the harness against the same vendor a running goof gets, the
+  // worked example read off `goofs/`, and the bundle test runner. Generation needs a real vendor —
+  // the fixture has canned answers for a goof and no model for the harness — so a checkout with no
+  // keys boots and serves everything else, and says so at the first build.
+  const harness = createHarness({
+    model: createModel(resolveLlmVendor()),
+    runTests: (files, signal) => runBundleTests(files, { signal }),
+    example: await loadWorkedExample(env.goofsDir),
+  });
 
   // Both chat sources run for the whole process; each goof instance's router picks which it is
   // wired to, by its persisted `chatMode` (see `GoofManager`). Rehearsal is not a separate
@@ -113,13 +126,7 @@ async function main(): Promise<void> {
     db,
     manager,
     simulated,
-    generation: new GenerationJobs({
-      db,
-      goofsDir: env.goofsDir,
-      cacheRoot: env.goofCacheDir,
-      streamerId: env.streamerId,
-      tools: agentLoopTools(),
-    }),
+    runs: new RunJobs({ db, cacheRoot: env.goofCacheDir, harness }),
   });
 
   const server = createServer(app);

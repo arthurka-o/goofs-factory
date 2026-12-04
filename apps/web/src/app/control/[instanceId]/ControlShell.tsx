@@ -12,7 +12,6 @@ import { ShellChrome, type Account, type SectionId } from "@/app/_home/ShellChro
 
 const HREF: Record<SectionId, string> = {
   make: "/?s=make",
-  history: "/?s=history",
   goofs: "/?s=goofs",
   usage: "/?s=usage",
   assets: "/?s=assets",

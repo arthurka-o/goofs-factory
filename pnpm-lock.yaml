@@ -17,15 +17,15 @@ importers:
 
   apps/runtime:
     dependencies:
-      '@goofs/codegen':
-        specifier: workspace:*
-        version: link:../../packages/codegen
       '@goofs/db':
         specifier: workspace:*
         version: link:../../packages/db
       '@goofs/goof-sdk':
         specifier: workspace:*
         version: link:../../packages/goof-sdk
+      '@goofs/harness':
+        specifier: workspace:*
+        version: link:../../packages/harness
       '@goofs/llm':
         specifier: workspace:*
         version: link:../../packages/llm
@@ -171,49 +171,6 @@ importers:
         specifier: ^5.9.2
         version: 5.9.3
 
-  packages/codegen:
-    dependencies:
-      '@goofs/goof-sdk':
-        specifier: workspace:*
-        version: link:../goof-sdk
-      '@goofs/llm':
-        specifier: workspace:*
-        version: link:../llm
-      '@goofs/overlay-primitives':
-        specifier: workspace:*
-        version: link:../overlay-primitives
-      '@goofs/types':
-        specifier: workspace:*
-        version: link:../types
-      '@types/react':
-        specifier: ^19.2.18
-        version: 19.2.18
-      '@typescript-eslint/parser':
-        specifier: ^8.67.0
-        version: 8.67.0(eslint@10.8.1)(typescript@5.9.3)
-      ai:
-        specifier: ^7.0.66
-        version: 7.0.66(zod@4.4.3)
-      eslint:
-        specifier: ^10.8.1
-        version: 10.8.1
-      typescript:
-        specifier: ^5.9.2
-        version: 5.9.3
-      zod:
-        specifier: ^4.4.3
-        version: 4.4.3
-    devDependencies:
-      '@goofs/contract-goofs':
-        specifier: workspace:*
-        version: link:../../goofs
-      '@types/node':
-        specifier: ^22.10.0
-        version: 22.20.1
-      tsx:
-        specifier: ^4.23.12
-        version: 4.23.12
-
   packages/db:
     dependencies:
       '@goofs/goof-sdk':
@@ -256,6 +213,12 @@ importers:
       '@goofs/llm':
         specifier: workspace:*
         version: link:../llm
+      '@goofs/overlay-primitives':
+        specifier: workspace:*
+        version: link:../overlay-primitives
+      '@goofs/types':
+        specifier: workspace:*
+        version: link:../types
       ai:
         specifier: ^7.0.66
         version: 7.0.66(zod@4.4.3)
@@ -263,12 +226,27 @@ importers:
         specifier: ^4.4.3
         version: 4.4.3
     devDependencies:
+      '@goofs/contract-goofs':
+        specifier: workspace:*
+        version: link:../../goofs
       '@types/node':
         specifier: ^22.10.0
         version: 22.20.1
+      '@types/react':
+        specifier: ^19.2.18
+        version: 19.2.18
+      '@typescript-eslint/parser':
+        specifier: ^8.67.0
+        version: 8.67.0(eslint@10.8.1)(typescript@5.9.3)
+      eslint:
+        specifier: ^10.8.1
+        version: 10.8.1
       tsx:
         specifier: ^4.23.12
         version: 4.23.12
+      typescript:
+        specifier: ^5.9.2
+        version: 5.9.3
 
   packages/llm:
     dependencies:

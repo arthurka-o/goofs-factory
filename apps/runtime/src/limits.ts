@@ -79,7 +79,7 @@ export function dailyPlatformTokens(db: Db): DailyTokens {
  * Pre-flight for the two token caps. Throws `LimitExceededError` (which extends
  * `GenerationUnavailableError`, so it surfaces as 409) on either breach.
  *
- * Called from `GenerationJobs.start` / `startRevision` before any token is spent, and from
+ * Called from `RunJobs.start` / `startChat` before any token is spent, and from
  * the runtime goof context before each LLM/TTS call. Cheap — two aggregate queries, each
  * covered by `(streamerId, createdAt)`.
  */

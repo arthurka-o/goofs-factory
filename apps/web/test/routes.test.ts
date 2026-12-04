@@ -46,7 +46,7 @@ const goofs = await import("@/app/api/goofs/route");
 const libraryRoute = await import("@/app/api/library/route");
 const installRoute = await import("@/app/api/library/[definitionId]/install/route");
 const versionsRoute = await import("@/app/api/instances/[id]/versions/route");
-const reviseRoute = await import("@/app/api/instances/[id]/revise/route");
+const chatRoute = await import("@/app/api/instances/[id]/chat/route");
 const versionRoute = await import("@/app/api/instances/[id]/version/route");
 const forkRoute = await import("@/app/api/instances/[id]/fork/route");
 const instanceRoute = await import("@/app/api/instances/[id]/route");
@@ -477,7 +477,7 @@ describe("library, versions, and step-13 routes", () => {
     assert.doesNotMatch(calls[0].body, /someone-elses-id/);
   });
 
-  test("versions / revise / version / fork all 404 for a non-owner", async () => {
+  test("versions / chat / version / fork all 404 for a non-owner", async () => {
     const other = "other-session";
     db.insert(streamers).values({ id: "streamer-2" }).onConflictDoNothing().run();
     db.insert(sessions)
@@ -497,15 +497,15 @@ describe("library, versions, and step-13 routes", () => {
     );
     assert.equal(versions.status, 404);
 
-    const revise = await reviseRoute.POST(
-      new Request(`http://web.test/api/instances/${INSTANCE}/revise`, {
+    const chat = await chatRoute.POST(
+      new Request(`http://web.test/api/instances/${INSTANCE}/chat`, {
         method: "POST",
         headers: { cookie, "content-type": "application/json" },
-        body: JSON.stringify({ feedback: "change it" }),
+        body: JSON.stringify({ text: "change it" }),
       }) as never,
       { params: Promise.resolve({ id: INSTANCE }) }
     );
-    assert.equal(revise.status, 404);
+    assert.equal(chat.status, 404);
 
     const version = await versionRoute.POST(
       new Request(`http://web.test/api/instances/${INSTANCE}/version`, {
@@ -568,28 +568,28 @@ describe("library, versions, and step-13 routes", () => {
     assert.equal(body.deletedDefinition, true);
   });
 
-  test("the owner's revise reaches the runtime and returns the job", async () => {
-    captureRuntime(JSON.stringify({ ok: true, job: { id: "job-rev", status: "running" } }));
-    const res = await reviseRoute.POST(
-      new Request(`http://web.test/api/instances/${INSTANCE}/revise`, {
+  test("the owner's message reaches the runtime and returns the job", async () => {
+    captureRuntime(JSON.stringify({ ok: true, job: { id: "job-chat", status: "running" } }));
+    const res = await chatRoute.POST(
+      new Request(`http://web.test/api/instances/${INSTANCE}/chat`, {
         method: "POST",
         headers: { cookie: COOKIE, "content-type": "application/json" },
-        body: JSON.stringify({ feedback: "make the name bigger" }),
+        body: JSON.stringify({ text: "make the name bigger" }),
       }) as never,
       { params: Promise.resolve({ id: INSTANCE }) }
     );
     assert.equal(res.status, 200);
     const body = (await res.json()) as { job: { id: string } };
-    assert.equal(body.job.id, "job-rev");
+    assert.equal(body.job.id, "job-chat");
   });
 
-  test("revise with no feedback is a 400 before the runtime is touched", async () => {
+  test("a message with no words is a 400 before the runtime is touched", async () => {
     const calls = captureRuntime();
-    const res = await reviseRoute.POST(
-      new Request(`http://web.test/api/instances/${INSTANCE}/revise`, {
+    const res = await chatRoute.POST(
+      new Request(`http://web.test/api/instances/${INSTANCE}/chat`, {
         method: "POST",
         headers: { cookie: COOKIE, "content-type": "application/json" },
-        body: JSON.stringify({ feedback: "   " }),
+        body: JSON.stringify({ text: "   " }),
       }) as never,
       { params: Promise.resolve({ id: INSTANCE }) }
     );

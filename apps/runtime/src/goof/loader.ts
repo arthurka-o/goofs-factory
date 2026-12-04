@@ -4,9 +4,12 @@ import { existsSync } from "node:fs";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { formatProblems, lintBundle } from "@goofs/codegen";
+import { formatProblems, lintBundle } from "@goofs/harness";
 import {
+  BUNDLE_CAPABILITIES,
+  BUNDLE_CONTROLS,
   BUNDLE_ENTRY,
+  BUNDLE_STATE,
   BUNDLE_TEST,
   BUNDLE_VIEW,
   canonicalizeBundle,
@@ -200,7 +203,7 @@ export async function compileBundle(
   const viewOut = join(outDir, "view.mjs");
   const hasView = typeof files[BUNDLE_VIEW] === "string";
 
-  const cached = !options.force && existsSync(logicOut);
+  const cached = !options.force && existsSync(logicOut) && (!hasView || existsSync(viewOut));
 
   if (!cached) {
     const srcDir = join(outDir, "src");
@@ -286,11 +289,25 @@ export async function compileBundle(
     bundleHash,
     start: module.start,
     tests: module.tests ?? [],
-    initialState: module.initialState ?? {},
-    controlsManifest: module.controls ?? [],
-    capabilities: module.capabilities ?? [],
+    initialState: requiredExport(BUNDLE_STATE, "initialState", module.initialState),
+    controlsManifest: requiredExport(BUNDLE_CONTROLS, "controls", module.controls),
+    capabilities: requiredExport(BUNDLE_CAPABILITIES, "capabilities", module.capabilities),
     viewChunkPath: hasView ? viewOut : null,
   };
+}
+
+/**
+ * `?? []` read "the bundle declared nothing" out of an artifact that said nothing at all —
+ * the inversion of why `capabilities.ts` is required rather than optional. An export that is
+ * not there is a bundle that does not load.
+ */
+function requiredExport<T>(file: string, name: string, value: T | undefined): T {
+  if (value === undefined) {
+    throw new BundleCompileError("Bundle is missing a required export", [
+      `${file} must export ${name}`,
+    ]);
+  }
+  return value;
 }
 
 function formatEsbuildError(error: esbuild.Message): string {

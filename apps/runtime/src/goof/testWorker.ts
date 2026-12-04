@@ -1,5 +1,5 @@
 import { BUNDLE_TEST, type GoofBundleFiles } from "@goofs/goof-sdk";
-import type { ValidationProblem } from "@goofs/codegen";
+import type { Problem } from "@goofs/types";
 import { runGoofTests } from "@goofs/platform-primitives";
 import { compileBundle } from "./loader";
 
@@ -32,17 +32,17 @@ export interface TestWorkerRequest {
 export type TestWorkerMessage =
   | { type: "progress"; stage: "compiling" }
   | { type: "progress"; stage: "case"; name: string }
-  | { type: "done"; problems: ValidationProblem[] };
+  | { type: "done"; problems: Problem[] };
 
 function send(message: TestWorkerMessage): void {
   process.send?.(message);
 }
 
-function problem(message: string): ValidationProblem[] {
+function problem(message: string): Problem[] {
   return [{ file: BUNDLE_TEST, line: 0, message }];
 }
 
-async function handle(request: TestWorkerRequest): Promise<ValidationProblem[]> {
+async function handle(request: TestWorkerRequest): Promise<Problem[]> {
   send({ type: "progress", stage: "compiling" });
 
   try {
@@ -57,6 +57,7 @@ async function handle(request: TestWorkerRequest): Promise<ValidationProblem[]> 
     const results = await runGoofTests({
       start: compiled.start,
       initialState: compiled.initialState,
+      capabilities: compiled.capabilities,
       cases: compiled.tests,
       onCaseStart: (name) => send({ type: "progress", stage: "case", name }),
     });
@@ -83,7 +84,7 @@ async function handle(request: TestWorkerRequest): Promise<ValidationProblem[]> 
  * waiting for the event loop to drain. Without it a bundle whose `start` set an interval
  * would be indistinguishable from one that hangs, and would burn the parent's whole timeout.
  */
-function finish(problems: ValidationProblem[]): void {
+function finish(problems: Problem[]): void {
   process.send?.({ type: "done", problems } satisfies TestWorkerMessage, () => process.exit(0));
 }
 
