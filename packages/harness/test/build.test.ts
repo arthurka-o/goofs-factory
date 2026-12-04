@@ -236,7 +236,6 @@ test("a failing test goes to the repair round, and a repair that does not fix it
 test("the changelog is the model's lines, trimmed and capped", async () => {
   const model = scripted([[changelogSchema, [{ lines: [" one ", "", "two", "three", "four"] }]]]);
   const { lines, usage: billed } = await createChangelog(deps(model))({
-    previousScenarios: [],
     scenarios: approved,
     feedback: "make it louder",
     reply: "added a louder button",

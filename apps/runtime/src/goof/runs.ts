@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { goofDefinitionVersions, type Db, type GoofDefinitionRow } from "@goofs/db";
 import type { Harness, SessionInput } from "@goofs/harness";
-import type { GenerationOutcome, Problem, SubmittedScenario, TriageReport } from "@goofs/types";
+import type { Problem, RunOutcome, SubmittedScenario, TriageReport } from "@goofs/types";
 import type { ChatBasis, LoggedRun, RunLog } from "./generationLog";
 import type { TrackedJob } from "./jobs";
 import { definitionScenarios } from "./library";
@@ -18,15 +18,6 @@ export interface RunDeps {
   /** Where compiled bundles are cached — the loader's, and so the manager's. */
   cacheRoot: string;
   harness: Harness;
-}
-
-/**
- * The way past the message gate, which is not on `SessionInput` in this branch's copy of the
- * contract. The harness has to honour it — skip the gate for this message — or an overridden turn
- * is gated again and comes back refused.
- */
-interface ChatInput extends SessionInput {
-  override?: boolean;
 }
 
 export interface RunContext {
@@ -149,7 +140,7 @@ export async function runChat(ctx: ChatContext): Promise<void> {
     }
 
     const previous = definitionScenarios(deps.db, basis.definitionId);
-    const input: ChatInput = {
+    const input: SessionInput = {
       files: version.files,
       description: definition.description,
       platforms: definition.platforms,
@@ -167,7 +158,7 @@ export async function runChat(ctx: ChatContext): Promise<void> {
 
     if (turn.outcome === "refused") {
       job.status = "blocked";
-      job.triage = refusal(turn.reason, turn.overridable);
+      job.triage = refusal(turn.reason, turn.overridable, turn.missing);
       return settle(ctx, "refused");
     }
 
@@ -178,7 +169,7 @@ export async function runChat(ctx: ChatContext): Promise<void> {
 
     job.status = "done";
     // An answer, not a change: nothing to store, and so no version and no changelog.
-    if (!turn.changed) return settle(ctx, "answered" as GenerationOutcome);
+    if (!turn.changed) return settle(ctx, "answered");
 
     // Best-effort, and before the store rather than after: the changelog is written by the insert
     // that creates the version, so a version row is never rewritten to add one.
@@ -186,7 +177,6 @@ export async function runChat(ctx: ChatContext): Promise<void> {
     try {
       changelog = (
         await deps.harness.changelog({
-          previousScenarios: previous,
           scenarios: turn.scenarios,
           feedback: job.description,
           reply: turn.reply,
@@ -235,10 +225,11 @@ export async function runChat(ctx: ChatContext): Promise<void> {
 }
 
 /** A chat refusal as the screen presents it: the reason, and whether "do it anyway" is offered. */
-function refusal(reason: string, overridable: boolean): TriageReport {
+function refusal(reason: string, overridable: boolean, missing?: string): TriageReport {
   return {
     outcome: overridable ? "cannot_build" : "will_not_build",
     reason,
+    ...(missing !== undefined ? { missing } : {}),
     overridable,
   };
 }
@@ -286,7 +277,7 @@ function cancel(ctx: RunContext): void {
   settle(ctx, "cancelled");
 }
 
-function settle(ctx: RunContext, outcome: GenerationOutcome, definitionId?: string): void {
+function settle(ctx: RunContext, outcome: RunOutcome, definitionId?: string): void {
   ctx.job.finishedAt = Date.now();
   ctx.log.finish(ctx.run, {
     outcome,

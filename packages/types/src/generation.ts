@@ -183,6 +183,31 @@ export interface ChatTurn {
 export type RunJobStatus = "running" | "scenarios" | "blocked" | "done" | "failed" | "cancelled";
 
 /**
+ * How a run ended, written once when it finishes and never changed. Open vocabulary at the
+ * column — a new terminal state is a new string here rather than a migration.
+ *
+ * `drafted` is terminal because the pause for the streamer to approve sentences lives in the
+ * browser: a job holding a human stall would be lost by every restart, sentences and all.
+ */
+export type RunOutcome =
+  | "built"
+  /** A chat turn wrote version N+1 into a definition that already existed. */
+  | "revised"
+  /** A chat turn answered and changed nothing: no version, no changelog. */
+  | "answered"
+  /** The run handed sentences to the screen and stopped. */
+  | "drafted"
+  | "refused"
+  | "failed-nonconvergent"
+  /** Two rounds came back with the identical problems: a test no bundle could satisfy. */
+  | "failed-stuck"
+  /** The checks passed and the real loader disagreed with them. */
+  | "failed-compile"
+  | "failed-error"
+  /** The streamer pressed Stop. Nothing went wrong. */
+  | "cancelled";
+
+/**
  * A generation in flight, as the screens see it.
  *
  * `kind: "build"` is a fresh goof (which may stop at `scenarios` for the streamer to approve, or

@@ -6,9 +6,20 @@ export * from "./schemas";
 
 export { createModel, AnswerUnusableError } from "./model";
 export { createCheck } from "./checks";
+/** The banned-API lint on its own: the loader runs it before it compiles anything. */
+export { lintBundle } from "./lint";
 export { createWorkspace, type Workspace, type WorkspaceInput } from "./tools";
 export { deriveSurface, type SurfaceSlots } from "./surface";
-export { renderPrompt, type PromptName, type PromptSlots } from "./prompts";
+export {
+  formatExample,
+  formatFiles,
+  formatProblemList,
+  formatScenarios,
+  formatSessionStart,
+  renderPrompt,
+  type PromptName,
+  type PromptSlots,
+} from "./prompts";
 export { runStage, type StageContext, type StageSpec, type StageResult } from "./stage";
 export { createBuild, createChangelog } from "./build";
 export { createSession } from "./session";

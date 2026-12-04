@@ -54,7 +54,7 @@ export const env = {
   publicUrl: required("RUNTIME_PUBLIC_URL", "http://localhost:4001"),
 
   // The runtime's own streamer id, used at boot for the contract-goof seed and as the default
-  // `streamerId` for `GenerationJobs` when called from a CLI script (generate-web, revise-web).
+  // `streamerId` for a CLI script that talks to the database directly.
   // The HTTP server passes the signed-in streamer per request, so this is a fallback for the
   // operator-facing scripts rather than the live multi-streamer path; see `apps/web`'s
   // `resolveStreamerForTwitch` for how the seeded row is claimed by the first matching sign-in.
