@@ -22,8 +22,6 @@ const JOB_TTL_MS = 30 * 60 * 1000;
 /** The wire shape plus the one field a browser has no business seeing. */
 export interface TrackedJob extends RunJob {
   streamerId: string;
-  /** On `RunJob` in the contracts; declared here too because this branch predates that commit. */
-  stuck?: boolean;
 }
 
 export function jobView(job: TrackedJob): RunJob {

@@ -47,8 +47,11 @@ function sameProblems(a: Problem[], b: Problem[]): boolean {
   );
 }
 
+/** What a turn says when its tool loop hit a ceiling rather than the model choosing to stop. */
+const CUT_OFF = "I ran out of room to work before I finished, so that answer is cut short.";
+
 export function createSession(deps: HarnessDeps, gate: Gate = runStage): Harness["open"] {
-  return ({ description, platforms, scenarios, history, testsEditable, signal, emit, files: input }) => {
+  return ({ description, platforms, scenarios, history, testsEditable, override, signal, emit, files: input }) => {
     const files: BundleFiles = { ...input };
     const check = createCheck();
     const surface = deriveSurface(platforms);
@@ -63,6 +66,13 @@ export function createSession(deps: HarnessDeps, gate: Gate = runStage): Harness
     const visible: ChatTurn[] = [...(history ?? [])];
     let approved = scenarios;
     let turns = 0;
+    /**
+     * A turn that may not edit `logic.test.ts` is the harness repairing its own build: the text is
+     * the rendered repair prompt, not something a person typed. So it is not gated, it is not a new
+     * sentence, it writes nothing to the visible chat, and it is the whole first message — the
+     * session does not add the files and sentences it already carries.
+     */
+    const repair = !testsEditable;
 
     /**
      * The static checks, then the bundle's own tests once it checks out, then — for a turn allowed
@@ -105,114 +115,153 @@ export function createSession(deps: HarnessDeps, gate: Gate = runStage): Harness
       files: () => files,
 
       async say(text: string): Promise<TurnResult> {
-        emit({ kind: "message", role: "streamer", text });
         const messages: ModelMessage[] = visible.map((turn): ModelMessage => ({
           role: turn.role === "streamer" ? "user" : "assistant",
           content: turn.text,
         }));
-        // On screen whatever comes of it: a refusal leaves the message there with no reply under it.
-        visible.push({ role: "streamer", text, at: Date.now() });
+        let judged: Scenario[];
 
-        // The message is the new sentence, and the only one the gate is asked to judge.
-        const judged: Scenario[] = [...approved, { text, outward: false }];
-        const index = judged.length - 1;
-        const { object } = await gate(
-          { model: deps.model, emit, signal },
-          {
-            name: "triage-scenarios",
-            system: renderPrompt("system-gate", {}),
-            prompt: renderPrompt("triage-scenarios", {
-              platforms: surface.platforms,
-              capabilities: surface.capabilities,
-              controls: surface.controls,
-              description,
-              scenarios: formatScenarios(judged, [index]),
-            }),
-            schema: scenarioTriageSchema,
-            caps: CAPS["triage-scenarios"],
+        if (repair) {
+          judged = approved;
+          messages.push({ role: "user", content: text });
+        } else {
+          emit({ kind: "message", role: "streamer", text });
+          // On screen whatever comes of it: a refusal leaves the message there with no reply under it.
+          visible.push({ role: "streamer", text, at: Date.now() });
+
+          // The message is the new sentence, and the only one the gate is asked to judge.
+          judged = [...approved, { text, outward: false }];
+          const index = judged.length - 1;
+          const { object, usage } = await gate(
+            { model: deps.model, emit, signal },
+            {
+              name: "triage-scenarios",
+              system: renderPrompt("system-gate", {}),
+              prompt: renderPrompt("triage-scenarios", {
+                platforms: surface.platforms,
+                capabilities: surface.capabilities,
+                controls: surface.controls,
+                description,
+                scenarios: formatScenarios(judged, [index]),
+              }),
+              schema: scenarioTriageSchema,
+              caps: CAPS["triage-scenarios"],
+            }
+          );
+          const verdict = normalizeScenarioTriage(object, judged, [index]);
+          // "Do it anyway" answers a refusal and nothing else, so the gate still runs: what it says
+          // about the sentence beyond refusing it — whether it posts as the streamer — is the
+          // licence `chat:send` is checked against, and a turn that never learned that could not
+          // declare the capability the streamer just insisted on.
+          if (override !== true) {
+            if (verdict.refusal !== undefined) {
+              return { outcome: "refused", reason: verdict.refusal, overridable: false, usage };
+            }
+            const refused = verdict.problems[0];
+            if (refused !== undefined) {
+              return {
+                outcome: "refused",
+                reason: refused.reason,
+                overridable: true,
+                ...(refused.missing !== undefined ? { missing: refused.missing } : {}),
+                usage,
+              };
+            }
           }
-        );
-        const verdict = normalizeScenarioTriage(object, judged, [index]);
-        if (verdict.refusal !== undefined) {
-          return { outcome: "refused", reason: verdict.refusal, overridable: false };
+          judged[index].outward = verdict.reclassified.get(index) === true;
+          messages.push({
+            role: "user",
+            content: formatSessionStart({ description, scenarios: judged, files, message: text }),
+          });
         }
-        const refused = verdict.problems[0];
-        if (refused !== undefined) return { outcome: "refused", reason: refused.reason, overridable: true };
-        judged[index].outward = verdict.reclassified.get(index) === true;
-        messages.push({
-          role: "user",
-          content: formatSessionStart({ description, scenarios: judged, files, message: text }),
-        });
 
         const turn = ++turns;
         emit({ kind: "turn", turn, status: "started" });
-        const workspace = createWorkspace({
-          files,
-          check,
-          runTests: deps.runTests,
-          scenarios: judged,
-          platforms,
-          testsEditable,
-          signal,
-        });
-        // From the start of the turn, not of the round: a follow-up must not launder a rewrite by
-        // comparing the file against what the round before it left there.
-        const originalTests = files[BUNDLE_TEST] ?? "";
-        const usages: Usage[] = [];
-        let problems: Problem[] = [];
-        let previous: Problem[] = [];
-        let stuck = false;
-        let reply = "";
-
-        for (let round = 0; round <= MAX_FOLLOW_UPS; round++) {
-          const chat = await deps.model.chat({
-            system,
-            messages,
-            tools: workspace.tools,
-            caps: CAPS.patch,
-            signal,
-            emit,
-            turn,
-          });
-          messages.push(...chat.messages);
-          usages.push(chat.usage);
-          reply = chat.text;
-          problems = await verify(judged, originalTests);
-          if (problems.length === 0) break;
-          // Identical problems twice running: nothing the model is allowed to change moved the
-          // outcome, so the cause is an assertion no bundle could satisfy and asking again buys the
-          // same answer.
-          if (sameProblems(previous, problems)) {
-            stuck = true;
-            break;
-          }
-          if (round === MAX_FOLLOW_UPS) break;
-          previous = problems;
-          messages.push({ role: "user", content: `These problems remain:\n\n${formatProblemList(problems)}` });
-        }
-
-        const usage = addUsage(usages[0], usages.slice(1));
-        emit({ kind: "message", role: "model", text: reply });
-        visible.push({ role: "model", text: reply, at: Date.now() });
-        if (problems.length > 0) {
-          emit({ kind: "turn", turn, status: "failed", usage });
-          return {
-            outcome: "failed",
+        try {
+          const workspace = createWorkspace({
             files,
-            problems,
-            stuck,
-            // A stuck turn names no sentence: the defect survives any rewording of it.
-            failingScenarios: stuck ? [] : failingScenarioNames(problems, judged),
-            reply,
-            usage,
-          };
+            check,
+            runTests: deps.runTests,
+            scenarios: judged,
+            platforms,
+            testsEditable,
+            signal,
+          });
+          // From the start of the turn, not of the round: a follow-up must not launder a rewrite by
+          // comparing the file against what the round before it left there.
+          const originalTests = files[BUNDLE_TEST] ?? "";
+          const usages: Usage[] = [];
+          let problems: Problem[] = [];
+          let previous: Problem[] = [];
+          let stuck = false;
+          let reply = "";
+          let cutOff = false;
+
+          for (let round = 0; round <= MAX_FOLLOW_UPS; round++) {
+            const chat = await deps.model.chat({
+              system,
+              messages,
+              tools: workspace.tools,
+              caps: CAPS.patch,
+              signal,
+              emit,
+              turn,
+            });
+            messages.push(...chat.messages);
+            usages.push(chat.usage);
+            reply = chat.text;
+            // A loop that ended on a ceiling rather than on the model: what it wrote is verified
+            // like anything else, but it never got to finish saying what it did.
+            cutOff = chat.stopped !== "model";
+            problems = await verify(judged, originalTests);
+            // A test run that was stopped answers with a problem, and asking again would only
+            // spend on a signal that is already dead.
+            if (signal.aborted) throw new Error("The run was stopped.");
+            if (problems.length === 0) break;
+            // Identical problems twice running: nothing the model is allowed to change moved the
+            // outcome, so the cause is an assertion no bundle could satisfy and asking again buys the
+            // same answer.
+            if (sameProblems(previous, problems)) {
+              stuck = true;
+              break;
+            }
+            if (round === MAX_FOLLOW_UPS) break;
+            previous = problems;
+            messages.push({ role: "user", content: `These problems remain:\n\n${formatProblemList(problems)}` });
+          }
+
+          const usage = addUsage(usages[0], usages.slice(1));
+          if (cutOff) reply = reply.trim() === "" ? CUT_OFF : `${reply.trim()}\n\n${CUT_OFF}`;
+          // A repair turn is not a conversation: the streamer said nothing and is shown nothing.
+          if (!repair) {
+            emit({ kind: "message", role: "model", text: reply });
+            visible.push({ role: "model", text: reply, at: Date.now() });
+          }
+          if (problems.length > 0) {
+            emit({ kind: "turn", turn, status: "failed", usage });
+            return {
+              outcome: "failed",
+              files,
+              problems,
+              stuck,
+              // A stuck turn names no sentence: the defect survives any rewording of it.
+              failingScenarios: stuck ? [] : failingScenarioNames(problems, judged),
+              reply,
+              usage,
+            };
+          }
+          // Only a turn that landed approves the message: an answer, and a turn that gave up, leave
+          // the sentences as they were.
+          const changed = workspace.changed;
+          if (changed) approved = judged;
+          emit({ kind: "turn", turn, status: "ok", usage });
+          return { outcome: "ok", changed, files, scenarios: approved, reply, usage };
+        } catch (err) {
+          // A turn that never finished still closes its row: an open one reads as a run in flight,
+          // and a cancelled run is not a failed one.
+          emit({ kind: "turn", turn, status: signal.aborted ? "cancelled" : "failed" });
+          throw err;
         }
-        // Only a turn that landed approves the message: an answer, and a turn that gave up, leave
-        // the sentences as they were.
-        const changed = workspace.changed;
-        if (changed) approved = judged;
-        emit({ kind: "turn", turn, status: "ok", usage });
-        return { outcome: "ok", changed, files, scenarios: approved, reply, usage };
       },
     };
   };

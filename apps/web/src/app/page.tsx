@@ -15,7 +15,6 @@ import { UsagePanel } from "./_home/UsagePanel";
 import { LibraryView } from "./_home/LibraryView";
 import { AssetLibraryView } from "./_home/AssetLibraryView";
 import { SettingsView } from "./_home/SettingsView";
-import { HistoryView } from "./_home/HistoryView";
 
 /**
  * The streamer's home. Logged out it is only a sign-in; logged in it is the dashboard app
@@ -26,7 +25,7 @@ import { HistoryView } from "./_home/HistoryView";
  */
 export const dynamic = "force-dynamic";
 
-const SECTIONS: SectionId[] = ["make", "history", "goofs", "usage", "assets", "library", "settings"];
+const SECTIONS: SectionId[] = ["make", "goofs", "usage", "assets", "library", "settings"];
 
 export default async function Home({
   searchParams,
@@ -69,7 +68,6 @@ export default async function Home({
 
   const sections: Record<SectionId, ReactNode> = {
     make: <MakeGoof context={context} />,
-    history: <HistoryView />,
     goofs: <YourGoofs goofs={goofs} siteUrl={env.siteUrl} />,
     usage: (
       <UsagePanel

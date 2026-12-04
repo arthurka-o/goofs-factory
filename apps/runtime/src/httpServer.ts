@@ -12,7 +12,6 @@ import type {
 } from "@goofs/types";
 import { env } from "./env";
 import { placeholderDescription } from "./goof/example";
-import type { GenerationJobs } from "./goof/generation";
 import type { RunJobs } from "./goof/jobs";
 import { GenerationUnavailableError } from "./goof/errors";
 import {
@@ -32,13 +31,8 @@ export interface HttpServerDeps {
   manager: GoofManager;
   /** Injection, bursts and the cast drive this directly; instance routing is the manager's. */
   simulated: SimulatedChatSource;
-  /**
-   * The old generation path, which nothing here calls any more. It stays in the shape only until
-   * integration wires `runs` from `index.ts` and deletes the old files with it.
-   */
-  generation: GenerationJobs;
   /** The job map the generation routes below run on. */
-  runs?: RunJobs;
+  runs: RunJobs;
 }
 
 /**
@@ -121,7 +115,7 @@ export function createHttpServer(deps: HttpServerDeps) {
    */
   app.post(
     "/goofs",
-    withRuns(deps, (runs, req, res) => {
+    (req, res) => {
       const body = req.body as {
         streamerId?: unknown;
         description?: unknown;
@@ -143,7 +137,7 @@ export function createHttpServer(deps: HttpServerDeps) {
       }
 
       try {
-        const job = runs.start({
+        const job = deps.runs.start({
           streamerId,
           description,
           platforms: toPlatforms(body.platforms),
@@ -160,7 +154,7 @@ export function createHttpServer(deps: HttpServerDeps) {
         }
         throw err;
       }
-    })
+    }
   );
 
   /**
@@ -172,22 +166,22 @@ export function createHttpServer(deps: HttpServerDeps) {
    */
   app.get(
     "/goofs/jobs/:id",
-    withRuns(deps, (runs, req, res) => {
+    (req, res) => {
       const streamerId =
         typeof req.query.streamerId === "string" ? req.query.streamerId : "";
       if (!streamerId) {
         res.status(400).json({ ok: false, error: "streamerId is required" });
         return;
       }
-      const job = runs.get(req.params.id, streamerId);
+      const job = deps.runs.get(req.params.id, streamerId);
       if (!job) {
         // Also what a restart looks like: jobs live in memory, so "gone" and "never existed"
         // are the same answer here, and the screen treats both as start again.
         res.status(404).json({ ok: false, error: "No such generation job" });
         return;
       }
-      res.json({ ok: true, job, events: runs.events(job.id) });
-    })
+      res.json({ ok: true, job, events: deps.runs.events(job.id) });
+    }
   );
 
   /**
@@ -197,27 +191,27 @@ export function createHttpServer(deps: HttpServerDeps) {
    */
   app.delete(
     "/goofs/jobs/:id",
-    withRuns(deps, (runs, req, res) => {
+    (req, res) => {
       const streamerId =
         typeof req.query.streamerId === "string" ? req.query.streamerId : "";
       if (!streamerId) {
         res.status(400).json({ ok: false, error: "streamerId is required" });
         return;
       }
-      const result = runs.cancel(req.params.id, streamerId);
+      const result = deps.runs.cancel(req.params.id, streamerId);
       if (!result.ok) {
         const status = result.reason === "already finished" ? 409 : 404;
         res.status(status).json({ ok: false, error: result.reason ?? "cancel failed" });
         return;
       }
       res.json({ ok: true });
-    })
+    }
   );
 
   /** One message against the goof this instance runs. Replaces `/revise`. */
   app.post(
     "/instances/:id/chat",
-    withRuns(deps, (runs, req, res) => {
+    (req, res) => {
       const instance = instanceRow(deps.db, req.params.id);
       if (!instance) {
         res.status(404).json({ ok: false, error: "No such goof" });
@@ -230,7 +224,7 @@ export function createHttpServer(deps: HttpServerDeps) {
         return;
       }
       try {
-        const job = runs.startChat({
+        const job = deps.runs.startChat({
           streamerId: instance.streamerId,
           instanceId: instance.id,
           definitionId: instance.goofDefinitionId,
@@ -248,20 +242,20 @@ export function createHttpServer(deps: HttpServerDeps) {
         }
         throw err;
       }
-    })
+    }
   );
 
   /** The visible chat of an instance, oldest first. Tool calls are not part of it. */
   app.get(
     "/instances/:id/chat",
-    withRuns(deps, (runs, req, res) => {
+    (req, res) => {
       const instance = instanceRow(deps.db, req.params.id);
       if (!instance) {
         res.status(404).json({ ok: false, error: "No such goof" });
         return;
       }
-      res.json({ ok: true, messages: runs.history(instance.id) });
-    })
+      res.json({ ok: true, messages: deps.runs.history(instance.id) });
+    }
   );
 
   // --- Library, versions, forking, and step 13 ----------------------------------------------
@@ -527,24 +521,6 @@ function toSubmittedScenarios(raw: unknown): SubmittedScenario[] {
 function instanceRow(db: Db, id: string) {
   const [row] = db.select().from(goofInstances).where(eq(goofInstances.id, id)).limit(1).all();
   return row;
-}
-
-/**
- * The generation routes run on `deps.runs`, which `index.ts` does not pass yet — wiring it is
- * integration's, since `index.ts` is not this unit's file. Until then they answer 503 instead of
- * crashing, and the `generation` field above is what the old callers still construct.
- */
-function withRuns(
-  deps: HttpServerDeps,
-  handler: (runs: RunJobs, req: Request<Record<string, string>>, res: Response) => void
-) {
-  return (req: Request<Record<string, string>>, res: Response): void => {
-    if (!deps.runs) {
-      res.status(503).json({ ok: false, error: "Generation is not wired in this process" });
-      return;
-    }
-    handler(deps.runs, req, res);
-  };
 }
 
 function requireInternalToken(req: Request, res: Response, next: NextFunction): void {

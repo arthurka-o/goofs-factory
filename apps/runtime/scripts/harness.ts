@@ -20,13 +20,11 @@ import { z } from "zod";
 import { goofDefinitions, goofDefinitionVersions, goofInstances } from "@goofs/db";
 import type { PlatformId } from "@goofs/goof-sdk";
 import {
-  bundleSchema, CAPS, createHarness, createModel, deriveSurface, renderPrompt, runStage,
-  scenariosSchema, testsSchema, triageSchema,
-  type BundleFiles, type Harness, type Model, type PromptName, type RunTests, type WorkedExample,
+  bundleSchema, CAPS, createHarness, createModel, deriveSurface, formatExample, formatScenarios,
+  renderPrompt, runStage, scenariosSchema, testsSchema, triageSchema,
+  type BundleFiles, type Harness, type Model, type PromptName, type PromptSlots, type RunTests,
+  type WorkedExample,
 } from "@goofs/harness";
-// The prompt formatters exist but `index.ts` does not re-export them yet; that wiring is
-// integration's. Until it does, the slots have to be filled through the module they live in.
-import { formatExample, formatScenarios } from "@goofs/harness/src/prompts";
 import { resolveLlmVendor } from "@goofs/llm";
 import { extensionForContentType, resolveTtsProvider } from "@goofs/tts";
 import type { Problem, RunEvent, Scenario, Usage } from "@goofs/types";
@@ -43,7 +41,7 @@ const USAGE = `harness <command> [args] [--out dir] [--tests file]
   prompts                                every prompt, rendered
   llm | twitch | tts                     connectivity probes`;
 
-const PROMPTS: PromptName[] = ["system-code", "system-gate", "triage", "scenarios", "triage-scenarios", "tests", "bundle", "patch", "repair", "changelog", "retry"];
+const PROMPTS: PromptName[] = ["system-code", "system-gate", "triage", "scenarios", "triage-scenarios", "tests", "tests-fix", "bundle", "patch", "repair", "changelog", "retry"];
 
 /** One stage and what it needs to run alone. `tests` and `bundle` share a battery: both need sentences. */
 const STAGES = {
@@ -94,17 +92,12 @@ export async function runCli(argv: string[], cli: Cli): Promise<number> {
     return 0;
   }
   if (command === "llm") {
-    // Built as a variable, not a literal: this branch's `CompleteRequest` still requires the
-    // `tools` / `emit` / `turn` fields that the contracts have since dropped.
     const request = {
       system: "You invent small Twitch stream games.",
       prompt: "Invent one, in the given shape.",
       schema: z.object({ name: z.string(), players: z.number().int().min(2).max(8), rules: z.array(z.string()).min(2) }),
       caps: CAPS.triage,
       signal,
-      emit,
-      tools: [],
-      turn: 0,
     };
     const { object, usage } = await cli.model.complete(request);
     cli.say(`${cli.model.name}/${cli.model.model}: ${JSON.stringify(object)} — ${spent(usage)}`);
@@ -272,8 +265,8 @@ async function twitch(seconds: number, cli: Cli): Promise<number> {
   return 0;
 }
 
-/** Every slot a prompt may reference. Unannotated: the slot set moves with the prompt files. */
-function slotsFor(cli: Cli, item: Case, tests: string) {
+/** Every slot a prompt may reference, which is the whole set: a prompt that needs one is missing it. */
+function slotsFor(cli: Cli, item: Case, tests: string): PromptSlots {
   return {
     ...deriveSurface(cli.platforms),
     example: formatExample(cli.example),
@@ -328,7 +321,7 @@ async function main(): Promise<void> {
   }
   const model = createModel(vendor);
   const example = await loadWorkedExample(env.goofsDir);
-  const runTests: RunTests = (files) => runBundleTests(files);
+  const runTests: RunTests = (files, signal) => runBundleTests(files, { signal });
   process.exit(
     await runCli(process.argv.slice(2), {
       model,

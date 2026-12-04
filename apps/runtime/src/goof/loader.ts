@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { formatProblems, lintBundle } from "@goofs/codegen";
+import { formatProblems, lintBundle } from "@goofs/harness";
 import {
   BUNDLE_CAPABILITIES,
   BUNDLE_CONTROLS,

@@ -69,7 +69,7 @@ function utf8Bytes(text: string): number {
   return bytes;
 }
 
-/** Structural checks only — no typechecking, no linting. Those live in `@goofs/codegen`. */
+/** Structural checks only — no typechecking, no linting. Those live in `@goofs/harness`. */
 export function checkBundleShape(files: GoofBundleFiles): BundleProblem[] {
   const problems: BundleProblem[] = [];
 

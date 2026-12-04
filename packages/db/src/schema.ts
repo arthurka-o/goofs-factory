@@ -15,9 +15,9 @@ import type {
   Viewer,
 } from "@goofs/goof-sdk";
 import type {
-  GenerationEventPayload,
-  GenerationOutcome,
   GoofSpec,
+  RunEvent,
+  RunOutcome,
   Scenario,
   VoiceBinding,
 } from "@goofs/types";
@@ -456,10 +456,9 @@ export const generationRuns = sqliteTable(
     origin: text("origin").$type<"web" | "cli">().notNull().default("web"),
     /**
      * Set once, when the run ends. Null while it is still going. An open vocabulary on purpose
-     * — a new terminal state is a new string, not a migration. `GenerationOutcome` is the
-     * known set.
+     * — a new terminal state is a new string, not a migration. `RunOutcome` is the known set.
      */
-    outcome: text("outcome").$type<GenerationOutcome>(),
+    outcome: text("outcome").$type<RunOutcome>(),
     /** Set iff a bundle compiled and was stored. `set null` so removing the goof keeps the run. */
     definitionId: text("definition_id").references(() => goofDefinitions.id, {
       onDelete: "set null",
@@ -467,10 +466,15 @@ export const generationRuns = sqliteTable(
     /** The run was built past a triage refusal, on the streamer's insistence. */
     overridden: integer("overridden", { mode: "boolean" }).notNull().default(false),
     /**
-     * Reserved for step 13: `{ definitionId, fromVersion }` when a run is a revision of an
-     * existing goof rather than a fresh build. Always null until that flow exists.
+     * What a chat run started from: the instance the message was typed into, the definition
+     * behind it, and the version that instance ran. Null for a fresh build. `instanceId` is
+     * what the chat history is found by.
      */
-    basis: text("basis", { mode: "json" }).$type<{ definitionId: string; fromVersion: number }>(),
+    basis: text("basis", { mode: "json" }).$type<{
+      instanceId: string;
+      definitionId: string;
+      fromVersion: number;
+    }>(),
     startedAt: text("started_at").notNull().default(now),
     finishedAt: text("finished_at"),
     /**
@@ -488,19 +492,18 @@ export const generationRuns = sqliteTable(
 );
 
 /**
- * One step of a generation: a triage verdict, a drafted scenario set, the streamer's approval,
- * a repair round, the compile. Append-only, ordered by `seq` within a run.
+ * One `RunEvent` of a run: a stage, a turn, a tool call, a message, a set of problems.
+ * Append-only, ordered by `seq` within a run.
  *
- * **The step vocabulary is not in this schema.** `kind` is a bare string so that adding,
- * removing or reordering a pipeline step needs no migration — the known set and the payload
- * shapes live in `@goofs/types` (`GenerationEventKind`, `GenerationEventPayload`), and the
- * mapping from a kind to a word a streamer reads is a web concern that never enters a shared
- * package. What this table guarantees is the envelope: a run has ordered events, each carries
- * timing, a status, token counts where a model was called, and a JSON payload.
+ * **The vocabulary is not in this schema.** `kind` is a bare string so that adding, removing or
+ * reordering an event needs no migration — the known set and the payload shapes are `RunEvent`
+ * in `@goofs/types`, and the mapping from a kind to a word a streamer reads is a web concern
+ * that never enters a shared package. What this table guarantees is the envelope: a run has
+ * ordered events, each carries timing, a status, token counts where a model was called, and a
+ * JSON payload.
  *
- * `files` holds the bundle a `round` (or `compile`) produced — the only durable record of what
- * the model wrote, kept here rather than in the definition tables so code that failed
- * validation can never be loaded by any path that reads a goof.
+ * `round`, `role`, `retries` and `files` were written by the path this replaced and are left
+ * as they are: the harness writes one row per event and keeps no bundle on a failed run.
  */
 export const generationEvents = sqliteTable(
   "generation_events",
@@ -511,15 +514,15 @@ export const generationEvents = sqliteTable(
       .references(() => generationRuns.id, { onDelete: "cascade" }),
     /** Monotonic within the run. Ordering is data, not a fixed list of steps. */
     seq: integer("seq").notNull(),
-    /** `GenerationEventKind` is the known set; the column is any string. */
+    /** `RunEvent["kind"]` is the known set; the column is any string. */
     kind: text("kind").notNull(),
-    /** `GenerationEventStatus`: ok | failed | skipped | refused | running. */
+    /** The event's own status where it has one (`stage`, `turn`), `ok` otherwise. */
     status: text("status").notNull(),
-    /** Only on `kind: "round"`. */
+    /** Not written any more: a turn's number is in its payload. */
     round: integer("round"),
-    /** From `LlmUsage`, on events that made a model call; null otherwise. */
+    /** From `Usage`, on events that made a model call; null otherwise. */
     model: text("model"),
-    /** `"generate"` | `"draft"` — which model role answered. */
+    /** Not written any more: there is one model role. */
     role: text("role"),
     inputTokens: integer("input_tokens"),
     outputTokens: integer("output_tokens"),
@@ -527,9 +530,10 @@ export const generationEvents = sqliteTable(
     cachedInputTokens: integer("cached_input_tokens"),
     reasoningTokens: integer("reasoning_tokens"),
     latencyMs: integer("latency_ms"),
-    /** Retries the call absorbed before answering — folded in, as `generateGoof` folds their usage. */
+    /** Not written any more: a retry is its own `retry` event, with its own usage. */
     retries: integer("retries").notNull().default(0),
-    payload: text("payload", { mode: "json" }).$type<GenerationEventPayload>(),
+    payload: text("payload", { mode: "json" }).$type<RunEvent>(),
+    /** Not written any more: a bundle that failed is not kept anywhere. */
     files: text("files", { mode: "json" }).$type<Record<string, string>>(),
     createdAt: text("created_at").notNull().default(now),
   },

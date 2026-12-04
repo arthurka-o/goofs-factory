@@ -70,6 +70,8 @@ export interface SessionInput {
   history?: ChatTurn[];
   /** False while repairing a fresh build, so a failing test cannot be talked out of its assertion. */
   testsEditable: boolean;
+  /** "Do it anyway": skip the message gate, as a build skips the description gate. */
+  override?: boolean;
   signal: AbortSignal;
   emit: Emit;
 }
@@ -90,6 +92,10 @@ export type TurnResult =
       reason: string;
       /** Whether "do it anyway" is offered: true for a missing capability, false for a policy refusal. */
       overridable: boolean;
+      /** What the platform has no way to do, when that is what is wrong with the message. */
+      missing?: string;
+      /** What the gate cost. A refusal is a billed call like any other. */
+      usage: Usage;
     }
   | {
       outcome: "failed";
@@ -107,7 +113,6 @@ export interface Session {
 }
 
 export interface ChangelogInput {
-  previousScenarios: Scenario[];
   scenarios: Scenario[];
   /** The streamer's message, verbatim. */
   feedback: string;
