@@ -5,7 +5,7 @@ import {
   createMinimaxProvider,
   createOpenAiProvider,
 } from "./vendor";
-import { LlmNotConfiguredError, type LlmProvider } from "./types";
+import { LlmNotConfiguredError, type LlmProvider, type LlmVendor } from "./types";
 
 export * from "./types";
 export { createFixtureProvider } from "./fixture";
@@ -110,4 +110,9 @@ export function resolveLlmProvider(role: LlmRole = "default"): LlmProvider {
     }
     throw err;
   }
+}
+
+/** Unit A. The same choice of vendor and model, as the harness's model port needs it. */
+export function resolveLlmVendor(_role: LlmRole = "default"): LlmVendor {
+  throw new Error("not implemented");
 }

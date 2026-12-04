@@ -4,6 +4,7 @@ node_modules
 # they survive between sandboxed shell calls.
 .agent-tmp/
 .worktrees/
+.fleet/
 **/dist
 **/.next
 **/.next-harness
