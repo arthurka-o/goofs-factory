@@ -1,19 +1,34 @@
 /**
  * The AI SDK calls behind the `Model` port: one structured answer, or one chat turn.
  *
- * With tools, the answer is a terminal `submit_answer` tool call, so the model is free to use the
- * other tools first and the loop ends on the step that answers — without that it ran to the step
- * budget, took the last answer and threw the rest away. Without tools it is a plain
- * structured-output call: the vendors every measurement came from answer in text, and the SDK's
- * object mode forces a tool choice that would kill a tool loop.
+ * A stage is one structured-output call with no tools — the whole platform surface is in its
+ * system prompt, so there is nothing to look up. A chat turn is a tool loop over a working copy.
+ * The vendors every measurement came from answer structured output as text rather than in a tool
+ * call, and the SDK's object mode forces a tool choice that would kill a tool loop, which is what
+ * `LlmVendor.answer` is for.
  */
-import { generateObject, generateText, hasToolCall, NoObjectGeneratedError, stepCountIs, tool, type LanguageModel, type Prompt, type ToolSet } from "ai";
+import {
+  generateObject,
+  generateText,
+  NoObjectGeneratedError,
+  stepCountIs,
+  tool,
+  type LanguageModel,
+  type ToolSet,
+} from "ai";
 import { parseAnswerAsText, usageOf, type LlmVendor } from "@goofs/llm";
 import type { z } from "zod";
-import { addUsage, type Caps, type ChatRequest, type CompleteRequest, type Emit, type Model, type StopReason, type Tool, type Usage } from "./ports";
-
-/** The terminal tool that carries a structured answer. A domain name, so it cannot collide with a caller's. */
-const SUBMIT = "submit_answer";
+import {
+  addUsage,
+  type Caps,
+  type ChatRequest,
+  type CompleteRequest,
+  type Emit,
+  type Model,
+  type StopReason,
+  type Tool,
+  type Usage,
+} from "./ports";
 
 /** One attempt at a structured answer: the answer, or why it cannot be used. */
 type Attempt<S extends z.ZodTypeAny> =
@@ -77,19 +92,6 @@ function instrument(tools: Tool[], emit: Emit, turn: number): ToolSet {
   );
 }
 
-/**
- * The answer, exposed as a tool. `execute` is a no-op: the SDK has parsed the arguments against the
- * schema by the time it would run, and a result could only tempt the model into another turn.
- */
-const submitTool = (schema: z.ZodTypeAny) =>
-  tool({
-    description:
-      "Submit the structured answer. Call this exactly once, when you have everything you need: " +
-      "the arguments are the answer itself.",
-    inputSchema: schema,
-    execute: () => "",
-  });
-
 export function createModel(vendor: LlmVendor): Model {
   const languageModel = (): LanguageModel => {
     if (vendor.languageModel === undefined) {
@@ -104,28 +106,7 @@ export function createModel(vendor: LlmVendor): Model {
     latencyMs: Date.now() - started,
   });
 
-  /** One tool loop: the tool set, the caps' ceilings, and the terminal answer when there is one. */
-  async function loop(prompt: Prompt, tools: ToolSet, caps: Caps, signal: AbortSignal, terminal?: string) {
-    const started = Date.now();
-    const result = await generateText({
-      model: languageModel(),
-      ...prompt,
-      tools,
-      stopWhen: [
-        ...(terminal === undefined ? [] : [hasToolCall(terminal)]),
-        stepCountIs(caps.steps),
-        // `maxOutputTokens` is per model call, so on its own it does not bound a loop at all: a
-        // twelve-step round could spend twelve times the budget.
-        ({ steps }) => spentOutput(steps) >= (caps.totalOutput ?? caps.output),
-      ],
-      maxOutputTokens: caps.output,
-      abortSignal: signal,
-      providerOptions: optionsFor(caps),
-    });
-    return { result, usage: usageOfCall(result.usage, result.response.modelId, started) };
-  }
-
-  /** No tools: a plain structured-output call, or text plus a schema footer for a vendor that answers in text. */
+  /** One structured answer: `generateObject`, or text plus a schema footer for a vendor that answers in text. */
   async function structured<S extends z.ZodTypeAny>(req: CompleteRequest<S>, prompt: string): Promise<Attempt<S>> {
     const started = Date.now();
     const common = {
@@ -159,50 +140,44 @@ export function createModel(vendor: LlmVendor): Model {
     }
   }
 
-  async function attempt<S extends z.ZodTypeAny>(req: CompleteRequest<S>, prompt: string): Promise<Attempt<S>> {
-    if (req.tools.length === 0) return structured(req, prompt);
-    const tools = { ...instrument(req.tools, req.emit, req.turn), [SUBMIT]: submitTool(req.schema) };
-    const { result, usage } = await loop({ system: req.system, prompt }, tools, req.caps, req.signal, SUBMIT);
-    const call = result.toolCalls.find((c) => c.toolName === SUBMIT);
-    if (call === undefined) {
-      const why = stoppedBy(result.steps, req.caps);
-      const reason = `${vendor.name}/${vendor.model} did not submit an answer — stopped on ${why}`;
-      return { reason, text: result.text, usage };
-    }
-    // The SDK validates the arguments against the schema, so `invalid` means the model answered
-    // outside the shape, and those raw arguments are the only evidence of why.
-    if (call.invalid) return { reason: offShape, text: JSON.stringify(call.input), usage };
-    return { object: call.input as z.infer<S>, usage };
-  }
-
   return {
     name: vendor.name,
     model: vendor.model,
 
     async complete<S extends z.ZodTypeAny>(req: CompleteRequest<S>) {
-      const first = await attempt(req, req.prompt);
+      const first = await structured(req, req.prompt);
       if ("object" in first) return first;
       // One retry, and only one: an off-shape answer is usually on-shape the second time, and a
       // third call is spend. The first attempt was billed, so its usage belongs to the answer.
-      const retry = await attempt(req, [req.prompt, req.retryNote].filter(Boolean).join("\n\n"));
+      const retry = await structured(req, [req.prompt, req.retryNote].filter(Boolean).join("\n\n"));
       const usage = addUsage(first.usage, [retry.usage]);
       if ("object" in retry) return { object: retry.object, usage };
       throw new AnswerUnusableError(retry.reason, usage, retry.text, retry.cause);
     },
 
     async chat(req: ChatRequest) {
-      const { result, usage } = await loop(
-        { system: req.system, messages: req.messages },
-        instrument(req.tools, req.emit, req.turn),
-        req.caps,
-        req.signal
-      );
+      const started = Date.now();
+      const result = await generateText({
+        model: languageModel(),
+        system: req.system,
+        messages: req.messages,
+        tools: instrument(req.tools, req.emit, req.turn),
+        stopWhen: [
+          stepCountIs(req.caps.steps ?? 1),
+          // `maxOutputTokens` is per model call, so on its own it does not bound a loop at all: a
+          // twenty-step turn could spend twenty times the budget.
+          ({ steps }) => spentOutput(steps) >= (req.caps.totalOutput ?? req.caps.output),
+        ],
+        maxOutputTokens: req.caps.output,
+        abortSignal: req.signal,
+        providerOptions: optionsFor(req.caps),
+      });
       return {
         // Every step's messages, not `response.messages`: in `ai@7` that is the final step alone,
         // and appending it would drop the tool calls the earlier steps made.
         messages: result.responseMessages,
         text: result.text,
-        usage,
+        usage: usageOfCall(result.usage, result.response.modelId, started),
         stopped: stoppedBy(result.steps, req.caps),
         steps: result.steps.length,
       };

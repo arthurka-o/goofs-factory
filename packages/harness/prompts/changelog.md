@@ -4,6 +4,10 @@ The change they asked for, in their words:
 
 "{{feedback}}"
 
+What was done about it, as reported by the model that did it:
+
+"{{reply}}"
+
 The sentences the goof is held to now:
 
 {{scenarios}}

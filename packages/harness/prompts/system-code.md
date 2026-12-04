@@ -61,12 +61,6 @@ Everything below is the real type surface of the two packages a bundle may impor
 
 When the sentence above names a platform, pass it as the second type argument — `GoofContext<State, "twitch">` in `logic.ts` and `GoofTestCase<State, "twitch">[]` in `logic.test.ts` — and use its namespace freely: it degrades to a logged no-op until the streamer finishes connecting, so never guard for it.
 
-If you need a JSDoc comment, an overload signature or a precise return type that the surface above does not expose, ask for it through the tool: `lookup("chat.onMessage")`, `lookup("Pool")`, `lookup("Stage")` — one tool covers methods, types and overlay components. Reach for it when you would otherwise be guessing, and not before: every call costs tokens, so fetch only what you will actually use.
-
-The names below are what the platform exposes. Their signatures, JSDoc and examples come from `lookup` when you need them.
-
-{{sdk_index}}
-
 ## A complete bundle
 
 {{example}}

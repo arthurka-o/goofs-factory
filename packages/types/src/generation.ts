@@ -219,6 +219,8 @@ export interface RunJob {
   };
   error?: string;
   problems?: Problem[];
+  /** The last two rounds came back with the identical problems: a test no bundle could satisfy. */
+  stuck?: boolean;
   /**
    * Approved sentences whose own test case failed, so a give-up screen can point at the
    * sentence. Empty on a stuck run: the cause there is a test no bundle could satisfy, and

@@ -14,7 +14,6 @@ function workspace(over: Partial<WorkspaceInput> = {}) {
     files: { ...FILES },
     check: () => [],
     runTests: async () => [],
-    lookup: (names) => `declarations for ${names.join(", ")}`,
     scenarios: [{ text: "The counter starts at zero", outward: false }],
     platforms: ["twitch"],
     testsEditable: false,
@@ -105,9 +104,11 @@ test("writing the same bytes back is not a change", async () => {
   assert.equal(ws.changed, false);
 });
 
-test("lookup answers for the names it was given", async () => {
-  const { call } = workspace();
-  assert.equal(await call("lookup", { names: ["chat.onMessage", "Stage"] }), "declarations for chat.onMessage, Stage");
+test("a bundle with no view can gain one", async () => {
+  const { ws, call } = workspace();
+  assert.match(await call("read_file", { path: "view.tsx" }), /no view\.tsx/);
+  await call("write_file", { path: "view.tsx", contents: "export default () => null;\n" });
+  assert.equal(ws.changed, true);
 });
 
 test("arguments that do not fit come back as text, not an exception", async () => {

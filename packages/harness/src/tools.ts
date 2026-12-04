@@ -1,10 +1,10 @@
 /** Unit D. The tools a session gives the model, over one working copy. */
 import ts from "typescript";
 import { z } from "zod";
-import { BUNDLE_TEST } from "@goofs/goof-sdk";
+import { BUNDLE_TEST, BUNDLE_VIEW } from "@goofs/goof-sdk";
 import type { PlatformId } from "@goofs/goof-sdk";
 import type { Scenario } from "@goofs/types";
-import type { BundleFiles, Check, Lookup, Problem, RunTests, Tool } from "./ports";
+import type { BundleFiles, Check, Problem, RunTests, Tool } from "./ports";
 import { formatProblems } from "./problems";
 import { replaceUnique } from "./edit";
 
@@ -13,7 +13,6 @@ export interface WorkspaceInput {
   files: BundleFiles;
   check: Check;
   runTests: RunTests;
-  lookup: Lookup;
   scenarios: Scenario[];
   platforms: PlatformId[];
   /** False while repairing a fresh build: `logic.test.ts` is then not in the file enum. */
@@ -42,11 +41,14 @@ const ECHO_FILE_ABOVE_LINES = 8;
 export function createWorkspace(input: WorkspaceInput): Workspace {
   const { files, scenarios, platforms, signal } = input;
   const original: BundleFiles = { ...files };
-  // The enum is the bundle's own files, and leaving `logic.test.ts` out of it is the mechanism
-  // rather than an omission: a round told its test is failing has no way to name the file, so
-  // the cheapest fix available to it is not weakening the assertion.
+  // The enum is the bundle's own files, plus `view.tsx` whether or not it exists yet — a streamer
+  // asking for an overlay is a legitimate turn. Leaving `logic.test.ts` out of it is the mechanism
+  // rather than an omission: a round told its test is failing has no way to name the file, so the
+  // cheapest fix available to it is not weakening the assertion.
   const filePath = z.enum(
-    Object.keys(files).filter((name) => input.testsEditable || name !== BUNDLE_TEST) as [string, ...string[]]
+    [...new Set([...Object.keys(files), BUNDLE_VIEW])].filter(
+      (name) => input.testsEditable || name !== BUNDLE_TEST
+    ) as [string, ...string[]]
   );
 
   return {
@@ -60,7 +62,7 @@ export function createWorkspace(input: WorkspaceInput): Workspace {
         "read_file",
         "The contents of one file in the bundle, exactly as it is now. Read a file before editing it if you are not sure what it says.",
         z.object({ path: filePath }),
-        ({ path }) => files[path]
+        ({ path }) => files[path] ?? `There is no ${path} in this bundle yet.`
       ),
       tool(
         "write_file",
@@ -95,12 +97,6 @@ export function createWorkspace(input: WorkspaceInput): Workspace {
         "Run the bundle's own tests against the files as they stand, and report which cases failed and why. Run it once run_checks is clean.",
         z.object({}),
         async () => show(await input.runTests(files, signal), "Every test passed.")
-      ),
-      tool(
-        "lookup",
-        "Look up names in the platform SDK and return their declarations and documentation: methods (chat.onMessage, tts.speak), types (ControlDescriptor, GoofTestCase) and overlay components (Stage, Callout). Use it before calling an API whose exact signature you are unsure of.",
-        z.object({ names: z.array(z.string()) }),
-        ({ names }) => input.lookup(names)
       ),
     ],
   };

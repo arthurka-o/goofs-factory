@@ -1,10 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { PROVENANCE_MARKERS, createLookup, deriveSurface, type SurfaceSlots } from "../src/surface";
+import { PROVENANCE_MARKERS, deriveSurface, type SurfaceSlots } from "../src/surface";
 
 const SLOTS: (keyof SurfaceSlots)[] = [
   "surface",
-  "sdk_index",
   "testing_surface",
   "capabilities",
   "controls",
@@ -41,11 +40,10 @@ test("what the slots list is read out of the declarations", () => {
 
 test("no provenance marker reaches a prompt", () => {
   for (const platforms of [[], ["twitch"]] as const) {
-    const { surface, testing_surface, sdk_index } = deriveSurface(platforms);
+    const { surface, testing_surface } = deriveSurface(platforms);
     for (const marker of PROVENANCE_MARKERS) {
       assert.ok(!surface.includes(marker), `${marker} is in the surface`);
       assert.ok(!testing_surface.includes(marker), `${marker} is in the testing surface`);
-      assert.ok(!sdk_index.includes(marker), `${marker} is in the index`);
     }
   }
 });
@@ -54,22 +52,4 @@ test("a primitive's usage example travels with its declaration", () => {
   const { surface } = deriveSurface([]);
   assert.ok(surface.includes('@example <Anchor at="top-center">'));
   assert.ok(surface.includes('<SpeakingAvatar speaker="narrator"'));
-});
-
-test("lookup answers from the same declarations the surface prints", () => {
-  const { surface } = deriveSurface(["twitch"]);
-  const lookup = createLookup(["twitch"]);
-  for (const name of ["GoofContext", "ControlDescriptor", "TwitchContext", "Stage"]) {
-    const answer = lookup([name]);
-    assert.ok(answer.length > 0, `lookup(${name}) said nothing`);
-    assert.ok(surface.includes(answer), `lookup(${name}) is not text the surface contains`);
-  }
-});
-
-test("a name that is not there gets a note naming what is closest", () => {
-  const lookup = createLookup([]);
-  const answer = lookup(["GoofContxt", "chat.onMessage"]);
-  assert.match(answer, /No declaration named GoofContxt\. Closest: .*GoofContext/);
-  assert.match(answer, /No declaration named chat\.onMessage\./);
-  assert.match(lookup(["TwitchContext"]), /No declaration named TwitchContext/);
 });

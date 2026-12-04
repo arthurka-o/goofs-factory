@@ -4,10 +4,10 @@ export * from "./caps";
 export * from "./problems";
 export * from "./schemas";
 
-export { createModel } from "./model";
+export { createModel, AnswerUnusableError } from "./model";
 export { createCheck } from "./checks";
 export { createWorkspace, type Workspace, type WorkspaceInput } from "./tools";
-export { deriveSurface, createLookup, type SurfaceSlots } from "./surface";
+export { deriveSurface, type SurfaceSlots } from "./surface";
 export { renderPrompt, type PromptName, type PromptSlots } from "./prompts";
 export { runStage, type StageContext, type StageSpec, type StageResult } from "./stage";
 export { createBuild, createChangelog } from "./build";

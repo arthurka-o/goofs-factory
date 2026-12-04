@@ -1,7 +1,7 @@
 /** Unit F. The one-shot stage runner: one call, one answer, one correction, events. */
 import type { z } from "zod";
 import type { StageName, Usage } from "@goofs/types";
-import type { Caps, Emit, Model, Tool } from "./ports";
+import type { Caps, Emit, Model } from "./ports";
 
 export interface StageContext {
   model: Model;
@@ -15,7 +15,6 @@ export interface StageSpec<S extends z.ZodTypeAny> {
   system: string;
   prompt: string;
   schema: S;
-  tools?: Tool[];
   caps: Caps;
   /**
    * Inspects the answer and returns a correction to ask once more with, or `""` for none. The
