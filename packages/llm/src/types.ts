@@ -326,3 +326,25 @@ export interface LlmObjectCompletion<T> {
 
 /** Thrown at resolve time, so a missing key is a startup-shaped failure, not a mid-stream one. */
 export class LlmNotConfiguredError extends Error {}
+
+/**
+ * A vendor as the harness's model port sees it: the SDK model itself, plus the few things about
+ * a vendor that were measured rather than assumed. Separate from `LlmProvider`, which is what a
+ * *running goof* is handed — the two have different consumers and different lifetimes, and one
+ * vendor registration builds both.
+ */
+export interface LlmVendor {
+  readonly name: string;
+  readonly model: string;
+  /** False for the credential-free fixture, which has no model to drive a tool loop with. */
+  readonly real: boolean;
+  readonly languageModel?: LanguageModel;
+  /** This vendor's `providerOptions` for an effort, or undefined when it has no such control. */
+  readonly reasoning: (effort: ReasoningEffort) => ProviderOptions | undefined;
+  /** Overrides the caller's effort on calls whose thinking breaks a parseable answer. */
+  readonly reasoningDefault?: ReasoningEffort;
+  /** Whether a structured answer comes back in a tool call or as text. */
+  readonly answer: "tool" | "json";
+  /** The schema spelled out at the tail of the prompt, for the vendors that need it. */
+  readonly schemaFooter?: (schema: z.ZodTypeAny) => string;
+}
