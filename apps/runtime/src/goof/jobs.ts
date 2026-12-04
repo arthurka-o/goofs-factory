@@ -22,6 +22,8 @@ const JOB_TTL_MS = 30 * 60 * 1000;
 /** The wire shape plus the one field a browser has no business seeing. */
 export interface TrackedJob extends RunJob {
   streamerId: string;
+  /** On `RunJob` in the contracts; declared here too because this branch predates that commit. */
+  stuck?: boolean;
 }
 
 export function jobView(job: TrackedJob): RunJob {
@@ -77,6 +79,8 @@ export class RunJobs {
     definitionId: string;
     fromVersion: number;
     text: string;
+    /** "Do it anyway": the answer to a refusal the platform offered it for, and to nothing else. */
+    override?: boolean;
   }): RunJob {
     const definition = this.definition(params.definitionId);
     // A version is the streamer's to write only on a definition they own: a library goof is
@@ -85,6 +89,11 @@ export class RunJobs {
       throw new GenerationUnavailableError(
         "This goof is from the library. Make your own copy of it first, then change that."
       );
+    }
+    // A policy refusal is not the streamer's to wave away, so an override is honoured only when
+    // the turn before it was refused with "do it anyway" on offer.
+    if (params.override === true && !this.overridable(params.instanceId)) {
+      throw new GenerationUnavailableError("There is no refusal here to build past. Send it again.");
     }
     this.claim(params.streamerId);
 
@@ -102,6 +111,7 @@ export class RunJobs {
       startedAt: Date.now(),
       description: params.text,
       platforms: definition.platforms,
+      ...(params.override === true ? { overridden: true } : {}),
     };
     const signal = this.track(job);
 
@@ -148,6 +158,15 @@ export class RunJobs {
     }
     // Checked before a token is spent: discovering the cap after round one would have billed it.
     assertWithinTokenBudget(this.deps.db, streamerId);
+  }
+
+  /** Whether this instance's last chat turn was refused with "do it anyway" on offer. */
+  private overridable(instanceId: string): boolean {
+    let last: TrackedJob | undefined;
+    for (const { job } of this.jobs.values()) {
+      if (job.kind === "chat" && job.instanceId === instanceId) last = job;
+    }
+    return last?.status === "blocked" && last.triage?.overridable === true;
   }
 
   private track(job: TrackedJob): AbortSignal {

@@ -4,16 +4,11 @@ import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
-import { and, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import {
-  createDb,
-  goofDefinitions,
-  goofDefinitionVersions,
-  goofInstances,
-  goofUsageEvents,
-  type Db,
+  createDb, goofDefinitions, goofDefinitionVersions, goofInstances, goofUsageEvents, type Db,
 } from "@goofs/db";
-import type { BuildInput, BuildResult, Harness, TurnResult } from "@goofs/harness";
+import type { BuildInput, BuildResult, Harness, SessionInput, TurnResult } from "@goofs/harness";
 import type { GoofBundleFiles } from "@goofs/goof-sdk";
 import type { ChatTurn, RunEvent, RunJob, Usage } from "@goofs/types";
 import { env } from "../src/env";
@@ -21,10 +16,7 @@ import { RunJobs } from "../src/goof/jobs";
 import { createHttpServer } from "../src/httpServer";
 import { readBundle } from "./harness";
 
-/**
- * The generation routes against a stub harness: what the platform does with what the harness
- * returns — the job, the event rows, the version, the pinning, the cancellation.
- */
+/** The generation routes against a stub harness: what the platform does with what the harness returns. */
 
 const STREAMER = "runs-streamer";
 const DESCRIPTION = "a bingo board chat can fill in";
@@ -34,6 +26,10 @@ const SENTENCES = [
   { text: "the streamer can write the squares", outward: false },
 ];
 const APPROVED = SENTENCES.map((sentence) => ({ ...sentence, edited: false }));
+const headers = { authorization: `Bearer ${env.internalApiToken}`, "content-type": "application/json" };
+
+/** `stuck` is on `RunJob` in the contracts; this branch predates the commit that added it. */
+type Job = RunJob & { stuck?: boolean };
 
 let dir: string;
 let db: Db;
@@ -41,11 +37,11 @@ let server: Server;
 let base: string;
 let files: GoofBundleFiles;
 
-/** What the stub harness answers next. Each test sets what it needs before it posts. */
+/** What the stub harness answers next, and what the chat session was opened with. */
 const script: {
   build?: (input: BuildInput) => Promise<BuildResult>;
   turn?: TurnResult;
-  changelog?: string[];
+  opened?: SessionInput & { override?: boolean };
 } = {};
 
 const stub: Harness = {
@@ -53,81 +49,69 @@ const stub: Harness = {
     input.emit({ kind: "stage", stage: "triage", status: "ok", usage: USAGE });
     return script.build!(input);
   },
-  open(input) {
-    return {
-      async say(text) {
-        input.emit({ kind: "message", role: "streamer", text });
-        input.emit({ kind: "message", role: "model", text: "Done." });
-        return script.turn!;
-      },
-      files: () => input.files,
-    };
-  },
-  async changelog() {
-    return { lines: script.changelog ?? ["The squares are pink now."], usage: USAGE };
-  },
+  open: (input) => ({
+    ...(script.opened = input),
+    say: async (text) => {
+      input.emit({ kind: "message", role: "streamer", text });
+      input.emit({ kind: "message", role: "model", text: "Done." });
+      return script.turn!;
+    },
+    files: () => input.files,
+  }),
+  changelog: async () => ({ lines: ["The squares are pink now."], usage: USAGE }),
 };
 
-const headers = {
-  authorization: `Bearer ${env.internalApiToken}`,
-  "content-type": "application/json",
-};
-
-async function post(path: string, body: unknown): Promise<RunJob> {
+async function post(path: string, body: unknown): Promise<Job> {
   const res = await fetch(`${base}${path}`, { method: "POST", headers, body: JSON.stringify(body) });
-  const json = (await res.json()) as { job: RunJob; error?: string };
+  const json = (await res.json()) as { job: Job; error?: string };
   assert.equal(res.status, 200, json.error);
   return json.job;
 }
 
-async function poll(jobId: string, streamerId = STREAMER) {
-  const res = await fetch(`${base}/goofs/jobs/${jobId}?streamerId=${streamerId}`, { headers });
-  return {
-    status: res.status,
-    ...((await res.json()) as { job: RunJob; events: RunEvent[] }),
-  };
-}
-
-/** Polls until the job has finished, whatever it finished as. */
-async function settled(jobId: string): Promise<{ job: RunJob; events: RunEvent[] }> {
+/** Polls `GET /goofs/jobs/:id` until the job has finished, whatever it finished as. */
+async function settled(jobId: string): Promise<{ job: Job; events: RunEvent[] }> {
   for (let attempt = 0; attempt < 600; attempt++) {
-    const result = await poll(jobId);
+    const res = await fetch(`${base}/goofs/jobs/${jobId}?streamerId=${STREAMER}`, { headers });
+    const result = (await res.json()) as { job: Job; events: RunEvent[] };
     if (result.job.finishedAt !== undefined) return result;
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
   throw new Error(`job ${jobId} never settled`);
 }
 
-function built(): BuildResult {
-  return {
-    outcome: "built",
-    files,
-    name: "Bingo Board",
-    summary: "A board the streamer writes and marks.",
-    caveats: ["It does not shout when a square is marked."],
-    scenarios: SENTENCES,
-    usage: USAGE,
-  };
-}
+const built = (): BuildResult => ({
+  outcome: "built",
+  files,
+  name: "Bingo Board",
+  summary: "A board the streamer writes and marks.",
+  caveats: ["It does not shout when a square is marked."],
+  scenarios: SENTENCES,
+  usage: USAGE,
+});
 
 /** A stored goof, built through the route a streamer uses. */
-async function builtJob(): Promise<RunJob> {
+async function builtJob(): Promise<Job> {
   script.build = async () => built();
   const job = await post("/goofs", { streamerId: STREAMER, description: DESCRIPTION, scenarios: APPROVED });
   return (await settled(job.id)).job;
 }
 
+async function turn(instanceId: string, text: string): Promise<Job> {
+  return (await settled((await post(`/instances/${instanceId}/chat`, { text })).id)).job;
+}
+
+const versionsOf = (definitionId: string) =>
+  db.select().from(goofDefinitionVersions).where(eq(goofDefinitionVersions.definitionId, definitionId)).all();
+const instanceOf = (instanceId: string) =>
+  db.select().from(goofInstances).where(eq(goofInstances.id, instanceId)).all()[0];
+
 before(async () => {
   dir = await mkdtemp(join(tmpdir(), "goofs-runs-"));
   db = createDb(join(dir, "test.db"));
   files = await readBundle("bingo");
-
+  // The routes under test resolve a job and nothing else.
   const app = createHttpServer({
-    db,
-    // The routes under test resolve a job and nothing else.
-    manager: {} as never,
-    simulated: {} as never,
-    generation: {} as never,
+    db, manager: {} as never, simulated: {} as never, generation: {} as never,
     runs: new RunJobs({ db, cacheRoot: join(dir, "goof-cache"), harness: stub }),
   });
   server = createServer(app);
@@ -152,198 +136,133 @@ describe("a build", () => {
 
     assert.equal(drafted.status, "scenarios");
     assert.deepEqual(drafted.scenarios, SENTENCES);
-    assert.deepEqual(
-      events.map((event) => event.kind),
-      ["stage"],
-      "the poll carries the run's events"
-    );
+    assert.deepEqual(events.map((event) => event.kind), ["stage"], "the poll carries the run's events");
   });
 
-  test("that triage blocks carries the verdict, and the override reaches the harness", async () => {
-    script.build = async () => ({
-      outcome: "blocked",
-      report: { outcome: "cannot_build", reason: "No viewer count.", missing: "stats", overridable: true },
-    });
+  test("that triage blocks, then is overridden, stores version 1 and installs the instance", async () => {
+    const report = { outcome: "cannot_build", reason: "No viewer count.", missing: "stats", overridable: true } as const;
+    script.build = async () => ({ outcome: "blocked", report });
     const blocked = await post("/goofs", { streamerId: STREAMER, description: "show the viewer count" });
     const first = await settled(blocked.id);
     assert.equal(first.job.status, "blocked");
     assert.equal(first.job.triage?.overridable, true);
 
-    let override: boolean | undefined;
-    script.build = async (input) => {
-      override = input.override;
+    let input: BuildInput | undefined;
+    script.build = async (given) => {
+      input = given;
       return built();
     };
     const again = await post("/goofs", {
       streamerId: STREAMER,
       description: "show the viewer count",
       override: true,
+      scenarios: APPROVED,
     });
-    const second = await settled(again.id);
+    const { job: done } = await settled(again.id);
+    const { definitionId, instanceId } = done.result!;
 
-    assert.equal(override, true, "the harness is told the gate is skipped");
-    assert.equal(second.job.status, "done");
-    assert.equal(second.job.overridden, true);
-  });
-
-  test("from approved sentences stores version 1 and installs the instance", async () => {
-    let submitted: unknown;
-    script.build = async (input) => {
-      submitted = input.scenarios;
-      return built();
-    };
-
-    const job = await post("/goofs", { streamerId: STREAMER, description: DESCRIPTION, scenarios: APPROVED });
-    const { job: done } = await settled(job.id);
-
-    assert.deepEqual(submitted, APPROVED, "the approved sentences reach the harness as submitted");
+    assert.equal(input?.override, true, "the harness is told the gate is skipped");
+    assert.deepEqual(input?.scenarios, APPROVED, "the approved sentences reach it as submitted");
     assert.equal(done.status, "done");
+    assert.equal(done.overridden, true);
     assert.equal(done.result?.name, "Bingo Board");
     assert.equal(done.result?.summary, "A board the streamer writes and marks.");
     assert.deepEqual(done.caveats, ["It does not shout when a square is marked."]);
-
-    const { definitionId, instanceId } = done.result!;
-    const versions = db
-      .select()
-      .from(goofDefinitionVersions)
-      .where(eq(goofDefinitionVersions.definitionId, definitionId))
-      .all();
-    assert.deepEqual(
-      versions.map((version) => version.version),
-      [1]
-    );
-    const [instance] = db.select().from(goofInstances).where(eq(goofInstances.id, instanceId!)).all();
-    assert.equal(instance.pinnedVersion, 1);
-    assert.equal(instance.streamerId, STREAMER);
-
-    const spend = db.select().from(goofUsageEvents).where(eq(goofUsageEvents.runId, job.id)).all();
-    assert.deepEqual(
-      spend.map((row) => [row.kind, row.inputTokens, row.outputTokens]),
-      [["llm", 10, 20]],
-      "a model call that never produced a goof is still billed"
-    );
-
-    const stranger = await poll(job.id, "someone-else");
+    assert.deepEqual(versionsOf(definitionId).map((version) => version.version), [1]);
+    assert.equal(instanceOf(instanceId!).pinnedVersion, 1);
+    const spend = db.select().from(goofUsageEvents).where(eq(goofUsageEvents.runId, again.id)).all();
+    assert.deepEqual(spend.map((row) => [row.kind, row.inputTokens, row.outputTokens]), [["llm", 10, 20]]);
+    const stranger = await fetch(`${base}/goofs/jobs/${again.id}?streamerId=someone-else`, { headers });
     assert.equal(stranger.status, 404, "another streamer holding the id learns nothing");
   });
 });
 
 describe("a chat turn", () => {
   test("that changes files writes version 2 and leaves the instance pinned", async () => {
-    const stored = await builtJob();
-    const { definitionId, instanceId } = stored.result!;
-    script.turn = {
-      outcome: "ok",
-      changed: true,
-      files: { ...files, "logic.ts": `${files["logic.ts"]}\n// pink squares\n` },
-      scenarios: [...SENTENCES, { text: "the squares are pink", outward: false }],
-      reply: "Made them pink.",
-      usage: USAGE,
-    };
+    const { definitionId, instanceId } = (await builtJob()).result!;
+    const pink = { ...files, "logic.ts": `${files["logic.ts"]}\n// pink squares\n` };
+    const added = [...SENTENCES, { text: "the squares are pink", outward: false }];
+    script.turn = { outcome: "ok", changed: true, files: pink, scenarios: added, reply: "Made them pink.", usage: USAGE };
 
-    const job = await post(`/instances/${instanceId}/chat`, { text: "make the squares pink" });
-    const { job: done } = await settled(job.id);
+    const done = await turn(instanceId!, "make the squares pink");
 
     assert.equal(done.status, "done");
     assert.equal(done.result?.version, 2);
     assert.deepEqual(done.result?.changelog, ["The squares are pink now."]);
-
-    const [instance] = db.select().from(goofInstances).where(eq(goofInstances.id, instanceId!)).all();
-    assert.equal(instance.pinnedVersion, 1, "a live stream does not change under the streamer");
-
-    const [version] = db
-      .select()
-      .from(goofDefinitionVersions)
-      .where(
-        and(
-          eq(goofDefinitionVersions.definitionId, definitionId),
-          eq(goofDefinitionVersions.version, 2)
-        )
-      )
-      .all();
-    assert.equal(version.parentVersion, 1);
-    assert.deepEqual(version.changelog, ["The squares are pink now."]);
-
-    const [definition] = db
-      .select()
-      .from(goofDefinitions)
-      .where(eq(goofDefinitions.id, definitionId))
-      .all();
-    assert.deepEqual(definition.scenarios?.at(-1), { text: "the squares are pink", outward: false });
+    assert.equal(instanceOf(instanceId!).pinnedVersion, 1, "a live stream does not change under the streamer");
+    const version = versionsOf(definitionId).find((row) => row.version === 2)!;
+    assert.deepEqual([version.parentVersion, version.changelog], [1, ["The squares are pink now."]]);
+    const [definition] = db.select().from(goofDefinitions).where(eq(goofDefinitions.id, definitionId)).all();
+    assert.deepEqual(definition.scenarios?.at(-1), added.at(-1));
 
     const res = await fetch(`${base}/instances/${instanceId}/chat`, { headers });
     const { messages } = (await res.json()) as { messages: ChatTurn[] };
-    assert.deepEqual(
-      messages.map((message) => [message.role, message.text]),
-      [
-        ["streamer", "make the squares pink"],
-        ["model", "Done."],
-      ]
-    );
+    assert.deepEqual(messages.map((message) => [message.role, message.text]), [
+      ["streamer", "make the squares pink"],
+      ["model", "Done."],
+    ]);
   });
 
   test("that changes nothing stores no version", async () => {
-    const stored = await builtJob();
-    const { definitionId, instanceId } = stored.result!;
-    script.turn = {
-      outcome: "ok",
-      changed: false,
-      files,
-      scenarios: SENTENCES,
-      reply: "It already does that.",
-      usage: USAGE,
-    };
+    const { definitionId, instanceId } = (await builtJob()).result!;
+    script.turn = { outcome: "ok", changed: false, files, scenarios: SENTENCES, reply: "It already does.", usage: USAGE };
 
-    const job = await post(`/instances/${instanceId}/chat`, { text: "does it mark squares?" });
-    const { job: done } = await settled(job.id);
+    const done = await turn(instanceId!, "does it mark squares?");
 
     assert.equal(done.status, "done");
     assert.equal(done.result, undefined);
-    const versions = db
-      .select()
-      .from(goofDefinitionVersions)
-      .where(eq(goofDefinitionVersions.definitionId, definitionId))
-      .all();
-    assert.equal(versions.length, 1);
+    assert.equal(versionsOf(definitionId).length, 1);
   });
 
   test("the gate refuses carries the reason and whether it is overridable", async () => {
-    const stored = await builtJob();
-    script.turn = {
-      outcome: "refused",
-      reason: "That needs the platform to read your webcam.",
-      overridable: true,
-    };
+    const { instanceId } = (await builtJob()).result!;
+    script.turn = { outcome: "refused", reason: "That needs the platform to read your webcam.", overridable: true };
 
-    const job = await post(`/instances/${stored.result!.instanceId}/chat`, { text: "wobble my webcam" });
-    const { job: refused } = await settled(job.id);
+    const refused = await turn(instanceId!, "wobble my webcam");
 
     assert.equal(refused.status, "blocked");
     assert.equal(refused.triage?.reason, "That needs the platform to read your webcam.");
     assert.equal(refused.triage?.overridable, true);
   });
 
-  test("that fails carries the problems and the sentence in the way", async () => {
-    const stored = await builtJob();
-    const problems = [
-      { file: "logic.test.ts", line: 0, message: `${SENTENCES[0].text}: expected 1 to equal 2` },
-    ];
-    script.turn = {
-      outcome: "failed",
-      files,
-      problems,
-      stuck: false,
-      failingScenarios: [SENTENCES[0].text],
-      reply: "",
-      usage: USAGE,
-    };
+  test("that fails carries the problems and the sentence in the way, or says it is stuck", async () => {
+    const { instanceId } = (await builtJob()).result!;
+    const problems = [{ file: "logic.test.ts", line: 0, message: `${SENTENCES[0].text}: expected 1 to equal 2` }];
+    const failing = [SENTENCES[0].text];
+    script.turn = { outcome: "failed", files, problems, stuck: false, failingScenarios: failing, reply: "", usage: USAGE };
 
-    const job = await post(`/instances/${stored.result!.instanceId}/chat`, { text: "mark them all" });
-    const { job: failed } = await settled(job.id);
+    const failed = await turn(instanceId!, "mark them all");
 
     assert.equal(failed.status, "failed");
     assert.deepEqual(failed.problems, problems);
-    assert.deepEqual(failed.failingScenarios, [SENTENCES[0].text]);
+    assert.equal(failed.stuck, false);
+    assert.deepEqual(failed.failingScenarios, failing);
+
+    script.turn = { outcome: "failed", files, problems, stuck: true, failingScenarios: failing, reply: "", usage: USAGE };
+    const stuck = await turn(instanceId!, "mark them all");
+
+    assert.equal(stuck.stuck, true);
+    assert.deepEqual(stuck.failingScenarios, [], "a stuck run names no sentence to reword");
+    assert.match(stuck.error ?? "", /our side/);
+  });
+
+  test("an overridable refusal can be answered with \"do it anyway\", and nothing else can", async () => {
+    const { instanceId } = (await builtJob()).result!;
+    const ask = { method: "POST", headers, body: JSON.stringify({ text: "wobble my webcam", override: true }) };
+
+    // Nothing has been refused on this instance, so an override is not the streamer's to give.
+    assert.equal((await fetch(`${base}/instances/${instanceId}/chat`, ask)).status, 409);
+
+    script.turn = { outcome: "refused", reason: "That needs the platform to read your webcam.", overridable: true };
+    assert.equal((await turn(instanceId!, "wobble my webcam")).status, "blocked");
+
+    script.turn = { outcome: "ok", changed: false, files, scenarios: SENTENCES, reply: "Done.", usage: USAGE };
+    const job = await post(`/instances/${instanceId}/chat`, { text: "wobble my webcam", override: true });
+    const done = (await settled(job.id)).job;
+
+    assert.equal(done.status, "done");
+    assert.equal(done.overridden, true);
+    assert.equal(script.opened?.override, true, "the harness is told to skip the gate for this message");
   });
 });
 
@@ -355,13 +274,8 @@ describe("a cancelled job", () => {
       });
 
     const job = await post("/goofs", { streamerId: STREAMER, description: DESCRIPTION });
-    const res = await fetch(`${base}/goofs/jobs/${job.id}?streamerId=${STREAMER}`, {
-      method: "DELETE",
-      headers,
-    });
+    const res = await fetch(`${base}/goofs/jobs/${job.id}?streamerId=${STREAMER}`, { method: "DELETE", headers });
     assert.equal(res.status, 200);
-
-    const { job: cancelled } = await settled(job.id);
-    assert.equal(cancelled.status, "cancelled");
+    assert.equal((await settled(job.id)).job.status, "cancelled");
   });
 });

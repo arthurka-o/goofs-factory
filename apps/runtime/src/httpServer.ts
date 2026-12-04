@@ -223,7 +223,8 @@ export function createHttpServer(deps: HttpServerDeps) {
         res.status(404).json({ ok: false, error: "No such goof" });
         return;
       }
-      const text = String((req.body as { text?: unknown }).text ?? "").trim();
+      const body = req.body as { text?: unknown; override?: unknown };
+      const text = String(body.text ?? "").trim();
       if (!text) {
         res.status(400).json({ ok: false, error: "Say what you want changed." });
         return;
@@ -235,6 +236,9 @@ export function createHttpServer(deps: HttpServerDeps) {
           definitionId: instance.goofDefinitionId,
           fromVersion: instance.pinnedVersion,
           text,
+          // "Do it anyway", answering a refusal that offered it. Whether it is offered at all was
+          // decided when the refusal was written — see `TriageReport.overridable`.
+          override: body.override === true,
         });
         res.json({ ok: true, job });
       } catch (err) {
