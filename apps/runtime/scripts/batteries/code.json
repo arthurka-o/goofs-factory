@@ -1,0 +1,84 @@
+[
+  {
+    "name": "chat-as-single-agent",
+    "description": "Every 10 messages in chat one is picked randomly and played on stream.",
+    "scenarios": [
+      {
+        "text": "Every 10 chat messages, one is picked at random from that batch and the goof reads it out loud on stream, with the viewer's name and the message itself appearing on the overlay while it's spoken.",
+        "outward": false
+      },
+      {
+        "text": "A counter on the overlay ticks up live with each new chat message and resets to zero each time a pick happens, so viewers can see the next one coming.",
+        "outward": false
+      },
+      {
+        "text": "Before chat has produced 10 messages, no one has been picked yet and the overlay just shows the count starting from zero.",
+        "outward": false
+      },
+      {
+        "text": "If one chatter sends several messages in a row, each one of them is in the running, so the same viewer can be picked more than once in a single batch.",
+        "outward": false
+      },
+      {
+        "text": "The running count and the history of every pick so far are both still there after a restart.",
+        "outward": false
+      },
+      {
+        "text": "The goof also posts a line in the streamer's chat naming the viewer and the message that was just played, so anyone catching it on mute or late can still see what got picked.",
+        "outward": true
+      }
+    ]
+  },
+  {
+    "name": "chat-as-individuals",
+    "description": "Viewers type !fight to join a brawl, I press a button to run a round, and the AI narrates who won in the voice of a boxing announcer.",
+    "scenarios": [
+      {
+        "text": "When the streamer presses the round button, the AI picks one winner from everyone who typed !fight and narrates the result in a boxing announcer voice through the stream audio, with the winner highlighted on the overlay.",
+        "outward": false
+      },
+      {
+        "text": "Viewers who type !fight in chat appear on the brawl roster shown on the overlay.",
+        "outward": false
+      },
+      {
+        "text": "If no one has typed !fight yet, pressing the round button does nothing visible.",
+        "outward": false
+      },
+      {
+        "text": "A viewer who types !fight a second time is not added to the roster again.",
+        "outward": false
+      },
+      {
+        "text": "Every viewer who typed !fight before a stream restart is still on the roster when the stream comes back.",
+        "outward": false
+      }
+    ]
+  },
+  {
+    "name": "message-rewriting",
+    "description": "Read chat out loud but in the voice of a pirate — every chat message gets the pirate treatment and the overlay shows the original next to the rewritten.",
+    "scenarios": [
+      {
+        "text": "When a viewer posts a chat message, a pirate voice reads it aloud on stream while the overlay shows their original message next to a pirate-rewritten version.",
+        "outward": false
+      },
+      {
+        "text": "Each message is rewritten into pirate-speak with words like 'arr', 'matey', and 'ye' before being spoken.",
+        "outward": false
+      },
+      {
+        "text": "Before any chat messages have arrived, the overlay is blank.",
+        "outward": false
+      },
+      {
+        "text": "Each new chat message is processed in turn, so a viewer sending several messages in quick succession hears all of them read aloud one after another.",
+        "outward": false
+      },
+      {
+        "text": "There is nothing the goof keeps between sessions, so a restart looks identical to a stream that just started — no messages are replayed and no history is shown.",
+        "outward": false
+      }
+    ]
+  }
+]
