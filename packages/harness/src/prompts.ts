@@ -96,6 +96,26 @@ export function formatExample(example: WorkedExample): string {
   return `Asked for: "${example.description}"\n\n${formatFiles(example.files)}`;
 }
 
+/**
+ * The cold first message of a session: what the goof is for, what it must do, its files as they
+ * are, and the message that starts this turn. The files are inlined rather than left for
+ * `read_file` so a model can edit without reading first, and the sentences carry the `outward`
+ * mark — the licence for `chat:send` travels with the sentence or it does not exist.
+ */
+export function formatSessionStart(input: {
+  description: string;
+  scenarios: Scenario[];
+  files: BundleFiles;
+  message: string;
+}): string {
+  return [
+    `## What this goof is for\n\n"${input.description}"`,
+    `## What it must do\n\n${formatScenarios(input.scenarios)}`,
+    `## The files as they are\n\n${formatFiles(input.files)}`,
+    `## The streamer's message\n\n"${input.message}"`,
+  ].join("\n\n");
+}
+
 /** Problems as a list, capped. */
 export function formatProblemList(problems: Problem[]): string {
   return formatProblems(problems)
