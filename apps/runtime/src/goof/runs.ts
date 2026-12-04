@@ -5,8 +5,8 @@
 import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { goofDefinitionVersions, type Db, type GoofDefinitionRow } from "@goofs/db";
-import type { Harness } from "@goofs/harness";
-import type { GenerationOutcome, SubmittedScenario, TriageReport } from "@goofs/types";
+import type { Harness, SessionInput } from "@goofs/harness";
+import type { GenerationOutcome, Problem, SubmittedScenario, TriageReport } from "@goofs/types";
 import type { ChatBasis, LoggedRun, RunLog } from "./generationLog";
 import type { TrackedJob } from "./jobs";
 import { definitionScenarios } from "./library";
@@ -18,6 +18,15 @@ export interface RunDeps {
   /** Where compiled bundles are cached — the loader's, and so the manager's. */
   cacheRoot: string;
   harness: Harness;
+}
+
+/**
+ * The way past the message gate, which is not on `SessionInput` in this branch's copy of the
+ * contract. The harness has to honour it — skip the gate for this message — or an overridden turn
+ * is gated again and comes back refused.
+ */
+interface ChatInput extends SessionInput {
+  override?: boolean;
 }
 
 export interface RunContext {
@@ -70,9 +79,7 @@ export async function runBuild(ctx: RunContext): Promise<void> {
     }
 
     if (result.outcome === "failed") {
-      job.status = "failed";
-      job.problems = result.problems;
-      applyStuck(job, result.stuck, result.failingScenarios);
+      failed(job, result);
       return settle(ctx, result.stuck ? "failed-stuck" : "failed-nonconvergent");
     }
 
@@ -139,7 +146,7 @@ export async function runChat(ctx: ChatContext): Promise<void> {
     }
 
     const previous = definitionScenarios(deps.db, basis.definitionId);
-    const session = deps.harness.open({
+    const input: ChatInput = {
       files: version.files,
       description: definition.description,
       platforms: definition.platforms,
@@ -148,7 +155,9 @@ export async function runChat(ctx: ChatContext): Promise<void> {
       testsEditable: true,
       signal,
       emit: (event) => ctx.log.event(ctx.run, event),
-    });
+      ...(job.overridden ? { override: true } : {}),
+    };
+    const session = deps.harness.open(input);
 
     const turn = await session.say(job.description);
     if (signal.aborted) return cancel(ctx);
@@ -160,9 +169,7 @@ export async function runChat(ctx: ChatContext): Promise<void> {
     }
 
     if (turn.outcome === "failed") {
-      job.status = "failed";
-      job.problems = turn.problems;
-      applyStuck(job, turn.stuck, turn.failingScenarios);
+      failed(job, turn);
       return settle(ctx, turn.stuck ? "failed-stuck" : "failed-nonconvergent");
     }
 
@@ -235,15 +242,20 @@ function refusal(reason: string, overridable: boolean): TriageReport {
 
 /**
  * A stuck run failed because two rounds came back with the identical problems, which points at an
- * assertion no bundle could satisfy rather than at anything the streamer wrote — so it gets no
- * `failingScenarios` and a message that does not send them off to reword a sentence.
+ * assertion no bundle could satisfy rather than at anything the streamer wrote — so it names no
+ * sentence, and says so instead of sending them off to reword one that survives the reword.
  */
-function applyStuck(job: TrackedJob, stuck: boolean, failingScenarios: string[]): void {
-  if (stuck) {
+function failed(
+  job: TrackedJob,
+  result: { problems: Problem[]; stuck: boolean; failingScenarios: string[] }
+): void {
+  job.status = "failed";
+  job.problems = result.problems;
+  job.stuck = result.stuck;
+  job.failingScenarios = result.stuck ? [] : result.failingScenarios;
+  if (result.stuck) {
     job.error = "That failed on our side, not because of anything you wrote. Try again.";
-    return;
   }
-  job.failingScenarios = failingScenarios;
 }
 
 function fail(ctx: RunContext, err: unknown): void {
