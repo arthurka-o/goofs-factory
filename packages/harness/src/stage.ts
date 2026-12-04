@@ -1,7 +1,9 @@
 /** Unit F. The one-shot stage runner: one call, one answer, one correction, events. */
 import type { z } from "zod";
 import type { StageName, Usage } from "@goofs/types";
-import type { Caps, Emit, Model } from "./ports";
+import { AnswerUnusableError } from "./model";
+import { renderPrompt } from "./prompts";
+import { addUsage, type Caps, type Emit, type Model } from "./ports";
 
 export interface StageContext {
   model: Model;
@@ -31,8 +33,38 @@ export interface StageResult<S extends z.ZodTypeAny> {
 }
 
 export async function runStage<S extends z.ZodTypeAny>(
-  _ctx: StageContext,
-  _spec: StageSpec<S>
+  ctx: StageContext,
+  spec: StageSpec<S>
 ): Promise<StageResult<S>> {
-  throw new Error("not implemented");
+  const { emit, signal } = ctx;
+  emit({ kind: "stage", stage: spec.name, status: "started" });
+  // The note the model port appends when a vendor answers off-shape. A stage has no other retry.
+  const retryNote = renderPrompt("retry", {});
+  const ask = (prompt: string) =>
+    ctx.model.complete({ system: spec.system, prompt, schema: spec.schema, caps: spec.caps, signal, retryNote });
+
+  try {
+    let answer = await ask(spec.prompt);
+    let attempts = 1;
+    const correction = (await spec.after?.(answer.object)) ?? "";
+    if (correction !== "") {
+      emit({ kind: "retry", stage: spec.name, reason: correction });
+      // Appended, never inserted: a vendor's prefix cache keys on the prompt's leading bytes, and
+      // most of what this call reads is served from it.
+      const again = await ask(`${spec.prompt}\n\n${correction}`);
+      answer = { object: again.object, usage: addUsage(answer.usage, [again.usage]) };
+      attempts = 2;
+    }
+    emit({ kind: "stage", stage: spec.name, status: "ok", usage: answer.usage });
+    return { ...answer, attempts };
+  } catch (err) {
+    if (err instanceof AnswerUnusableError) {
+      // The one failure that was billed and produced something: the raw answer is the only
+      // evidence of why the prompt is failing, so it goes in the stream before the throw.
+      emit({ kind: "error", stage: spec.name, message: err.message, text: err.text, usage: err.usage });
+    } else {
+      emit({ kind: "stage", stage: spec.name, status: signal.aborted ? "cancelled" : "failed" });
+    }
+    throw err;
+  }
 }
