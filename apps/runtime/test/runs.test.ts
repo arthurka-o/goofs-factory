@@ -28,9 +28,6 @@ const SENTENCES = [
 const APPROVED = SENTENCES.map((sentence) => ({ ...sentence, edited: false }));
 const headers = { authorization: `Bearer ${env.internalApiToken}`, "content-type": "application/json" };
 
-/** `stuck` is on `RunJob` in the contracts; this branch predates the commit that added it. */
-type Job = RunJob & { stuck?: boolean };
-
 let dir: string;
 let db: Db;
 let server: Server;
@@ -41,7 +38,7 @@ let files: GoofBundleFiles;
 const script: {
   build?: (input: BuildInput) => Promise<BuildResult>;
   turn?: TurnResult;
-  opened?: SessionInput & { override?: boolean };
+  opened?: SessionInput;
 } = {};
 
 const stub: Harness = {
@@ -61,18 +58,18 @@ const stub: Harness = {
   changelog: async () => ({ lines: ["The squares are pink now."], usage: USAGE }),
 };
 
-async function post(path: string, body: unknown): Promise<Job> {
+async function post(path: string, body: unknown): Promise<RunJob> {
   const res = await fetch(`${base}${path}`, { method: "POST", headers, body: JSON.stringify(body) });
-  const json = (await res.json()) as { job: Job; error?: string };
+  const json = (await res.json()) as { job: RunJob; error?: string };
   assert.equal(res.status, 200, json.error);
   return json.job;
 }
 
 /** Polls `GET /goofs/jobs/:id` until the job has finished, whatever it finished as. */
-async function settled(jobId: string): Promise<{ job: Job; events: RunEvent[] }> {
+async function settled(jobId: string): Promise<{ job: RunJob; events: RunEvent[] }> {
   for (let attempt = 0; attempt < 600; attempt++) {
     const res = await fetch(`${base}/goofs/jobs/${jobId}?streamerId=${STREAMER}`, { headers });
-    const result = (await res.json()) as { job: Job; events: RunEvent[] };
+    const result = (await res.json()) as { job: RunJob; events: RunEvent[] };
     if (result.job.finishedAt !== undefined) return result;
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
@@ -90,13 +87,13 @@ const built = (): BuildResult => ({
 });
 
 /** A stored goof, built through the route a streamer uses. */
-async function builtJob(): Promise<Job> {
+async function builtJob(): Promise<RunJob> {
   script.build = async () => built();
   const job = await post("/goofs", { streamerId: STREAMER, description: DESCRIPTION, scenarios: APPROVED });
   return (await settled(job.id)).job;
 }
 
-async function turn(instanceId: string, text: string): Promise<Job> {
+async function turn(instanceId: string, text: string): Promise<RunJob> {
   return (await settled((await post(`/instances/${instanceId}/chat`, { text })).id)).job;
 }
 
@@ -111,7 +108,7 @@ before(async () => {
   files = await readBundle("bingo");
   // The routes under test resolve a job and nothing else.
   const app = createHttpServer({
-    db, manager: {} as never, simulated: {} as never, generation: {} as never,
+    db, manager: {} as never, simulated: {} as never,
     runs: new RunJobs({ db, cacheRoot: join(dir, "goof-cache"), harness: stub }),
   });
   server = createServer(app);
@@ -214,15 +211,29 @@ describe("a chat turn", () => {
     assert.equal(versionsOf(definitionId).length, 1);
   });
 
-  test("the gate refuses carries the reason and whether it is overridable", async () => {
+  test("the gate refuses carries the reason, what is missing and whether it is overridable", async () => {
     const { instanceId } = (await builtJob()).result!;
-    script.turn = { outcome: "refused", reason: "That needs the platform to read your webcam.", overridable: true };
+    script.turn = {
+      outcome: "refused",
+      reason: "That needs the platform to read your webcam.",
+      overridable: true,
+      missing: "webcam",
+      usage: USAGE,
+    };
 
     const refused = await turn(instanceId!, "wobble my webcam");
 
     assert.equal(refused.status, "blocked");
     assert.equal(refused.triage?.reason, "That needs the platform to read your webcam.");
     assert.equal(refused.triage?.overridable, true);
+    assert.equal(refused.triage?.missing, "webcam", "what the platform cannot do reaches the screen");
+
+    // A refusal that names nothing missing leaves the triage without one.
+    script.turn = { outcome: "refused", reason: "Not something to do.", overridable: true, usage: USAGE };
+    const plain = await turn(instanceId!, "do that instead");
+    assert.equal(plain.status, "blocked");
+    assert.equal(plain.triage?.reason, "Not something to do.");
+    assert.equal(plain.triage?.missing, undefined, "no missing capability is invented");
   });
 
   test("that fails carries the problems and the sentence in the way, or says it is stuck", async () => {
@@ -253,7 +264,7 @@ describe("a chat turn", () => {
     // Nothing has been refused on this instance, so an override is not the streamer's to give.
     assert.equal((await fetch(`${base}/instances/${instanceId}/chat`, ask)).status, 409);
 
-    script.turn = { outcome: "refused", reason: "That needs the platform to read your webcam.", overridable: true };
+    script.turn = { outcome: "refused", reason: "That needs the platform to read your webcam.", overridable: true, usage: USAGE };
     assert.equal((await turn(instanceId!, "wobble my webcam")).status, "blocked");
 
     script.turn = { outcome: "ok", changed: false, files, scenarios: SENTENCES, reply: "Done.", usage: USAGE };
@@ -262,7 +273,7 @@ describe("a chat turn", () => {
 
     assert.equal(done.status, "done");
     assert.equal(done.overridden, true);
-    assert.equal(script.opened?.override, true, "the harness is told to skip the gate for this message");
+    assert.equal(script.opened?.override, true, "the harness is told the refusal is overridden");
   });
 });
 
