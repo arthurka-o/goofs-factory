@@ -1,7 +1,8 @@
 /**
- * Reading problems: the two places a `Problem[]` is turned into something a person or a model
- * reads. Kept beside the type so the wording is stated once.
+ * Reading problems: the places a `Problem[]` is turned into something a person or a model
+ * reads, and the one guard that keeps a chat turn from quietly weakening an approved test.
  */
+import ts from "typescript";
 import { BUNDLE_TEST } from "@goofs/goof-sdk";
 import type { Problem, Scenario } from "@goofs/types";
 import { MAX_PROBLEMS_SHOWN } from "./caps";
@@ -46,4 +47,50 @@ export function failingScenarioNames(problems: Problem[], scenarios: Scenario[])
     if (texts.has(name)) failing.add(name);
   }
   return [...failing];
+}
+
+/**
+ * Sentences whose case was rewritten even though nobody asked for it.
+ *
+ * A chat turn may edit `logic.test.ts`, and "every approved sentence still has a case" is not a
+ * guard on its own: a model satisfies it with an empty case body. What a turn may do is add a
+ * case for a sentence the streamer just sent and drop the case for one they removed. A case
+ * whose sentence did not change has to come back byte-identical (whitespace aside), so a turn
+ * that cannot make the request without touching an approved assertion fails and says which
+ * sentence is in the way — rather than shipping a goof that passes a test it rewrote.
+ *
+ * A case is the object literal carrying a `name` string, which is how `logic.test.ts` is written
+ * against `GoofTestCase`. Parsed rather than matched by text, because the body is code.
+ */
+export function rewrittenCases(previous: string, next: string, unchanged: Scenario[]): string[] {
+  const before = caseBodies(previous);
+  const after = caseBodies(next);
+  return unchanged
+    .map((scenario) => scenario.text)
+    .filter((text) => {
+      const was = before.get(text);
+      return was !== undefined && after.has(text) && after.get(text) !== was;
+    });
+}
+
+function caseBodies(source: string): Map<string, string> {
+  const file = ts.createSourceFile(BUNDLE_TEST, source, ts.ScriptTarget.ES2022, true);
+  const bodies = new Map<string, string>();
+  const visit = (node: ts.Node): void => {
+    if (ts.isObjectLiteralExpression(node)) {
+      for (const property of node.properties) {
+        if (!ts.isPropertyAssignment(property)) continue;
+        if (!ts.isIdentifier(property.name) || property.name.text !== "name") continue;
+        if (!ts.isStringLiteralLike(property.initializer)) continue;
+        bodies.set(property.initializer.text, flatten(node.getText(file)));
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  return bodies;
+}
+
+function flatten(source: string): string {
+  return source.replace(/\s+/g, " ").trim();
 }

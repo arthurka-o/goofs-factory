@@ -12,15 +12,20 @@ import type {
   TriageReport,
   Usage,
 } from "@goofs/types";
-import type { BundleFiles, Check, Emit, Model, RunTests, WorkedExample } from "./ports";
+import type { BundleFiles, Emit, Model, RunTests, WorkedExample } from "./ports";
 
 export interface HarnessDeps {
   model: Model;
-  check: Check;
   runTests: RunTests;
   example: WorkedExample;
 }
 
+/**
+ * `stuck` means the last two rounds came back with the identical problems: the cause is a test
+ * no bundle could satisfy, not a sentence the streamer wrote. A stuck result therefore carries
+ * no `failingScenarios` — telling someone to reword a sentence sends them chasing a defect that
+ * survives the reword unchanged.
+ */
 export type BuildResult =
   /** Triage said no, or said yes to a narrower description. `report.overridable` is the way past. */
   | { outcome: "blocked"; report: TriageReport }
@@ -40,6 +45,7 @@ export type BuildResult =
       files: BundleFiles;
       scenarios: Scenario[];
       problems: Problem[];
+      stuck: boolean;
       failingScenarios: string[];
       usage: Usage;
     };
@@ -79,11 +85,17 @@ export type TurnResult =
       reply: string;
       usage: Usage;
     }
-  | { outcome: "refused"; reason: string }
+  | {
+      outcome: "refused";
+      reason: string;
+      /** Whether "do it anyway" is offered: true for a missing capability, false for a policy refusal. */
+      overridable: boolean;
+    }
   | {
       outcome: "failed";
       files: BundleFiles;
       problems: Problem[];
+      stuck: boolean;
       failingScenarios: string[];
       reply: string;
       usage: Usage;

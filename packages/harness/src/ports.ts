@@ -1,10 +1,11 @@
 /**
  * Everything the harness needs from the outside world, and nothing else.
  *
- * The harness never touches the database, the filesystem, esbuild or HTTP. A model is a port, a
- * static check is a port, running a bundle's own tests is a port (the runtime does it in a child
- * process), and so is emitting an event. That is what lets the whole generation path be driven
- * by a scripted model in a unit test.
+ * The harness never touches the database, the filesystem, esbuild or HTTP. A model is a port,
+ * running a bundle's own tests is a port (the runtime does it in a child process), and so is
+ * emitting an event. Static validation is *not* a port: it is pure and has one implementation,
+ * so it lives inside the harness. That is what lets the whole generation path be driven by a
+ * scripted model in a unit test.
  */
 import type { z } from "zod";
 import type { ModelMessage } from "ai";
@@ -51,15 +52,10 @@ export type Check = (
 ) => Problem[];
 
 /** Runs the bundle's own `logic.test.ts`. The runtime implements it in a child process. */
-export type RunTests = (files: BundleFiles) => Promise<Problem[]>;
+export type RunTests = (files: BundleFiles, signal: AbortSignal) => Promise<Problem[]>;
 
 /** Declarations for the named SDK members, or a note saying which names were not found. */
 export type Lookup = (names: string[]) => string;
-
-/** What a tool invocation reports: the call before it runs, the result after. */
-export type ToolRow =
-  | { phase: "call"; args?: unknown }
-  | { phase: "result"; ok: boolean; result?: string; error?: string; ms: number };
 
 /** A tool the model may call. The loop knows nothing about any specific tool. */
 export interface Tool {
@@ -67,9 +63,9 @@ export interface Tool {
   description: string;
   inputSchema: z.ZodTypeAny;
   execute(args: unknown): Promise<string> | string;
-  /** Set by whoever runs a turn, so tool rows carry that turn's number. */
-  onEvent?: (row: ToolRow) => void;
 }
+
+export type Emit = (event: RunEvent) => void;
 
 export interface CompleteRequest<S extends z.ZodTypeAny> {
   system: string;
@@ -78,6 +74,9 @@ export interface CompleteRequest<S extends z.ZodTypeAny> {
   tools: Tool[];
   caps: Caps;
   signal: AbortSignal;
+  /** Where tool rows go, and the turn they belong to. A stage's tools report turn 0. */
+  emit: Emit;
+  turn: number;
   /** Appended to the prompt on the one retry after an unusable answer. */
   retryNote?: string;
 }
@@ -88,20 +87,38 @@ export interface ChatRequest {
   tools: Tool[];
   caps: Caps;
   signal: AbortSignal;
+  emit: Emit;
+  turn: number;
 }
+
+/**
+ * Why a turn's tool loop ended. `model` is the ordinary exit; the other two are backstops, and
+ * which one fired is the difference between "the model stopped" and "it ran out of budget
+ * mid-edit" — a distinction worth keeping, because they have different fixes.
+ */
+export type StopReason = "model" | "steps" | "budget";
 
 export interface Model {
   readonly name: string;
   readonly model: string;
   /**
-   * One call, one structured answer. The answer arrives as a terminal `submit_answer` tool
-   * call, so the model is free to use the other tools first. One retry on an unusable answer.
+   * One call, one structured answer. With tools, the answer arrives as a terminal
+   * `submit_answer` tool call so the model is free to use the other tools first; with no tools
+   * it is a plain structured-output call, which is what the vendors that answer in text rather
+   * than in a tool call need. One retry on an unusable answer.
    */
   complete<S extends z.ZodTypeAny>(
     req: CompleteRequest<S>
   ): Promise<{ object: z.infer<S>; usage: Usage }>;
   /** One turn of a conversation with tools. Returns the messages to append to the history. */
-  chat(req: ChatRequest): Promise<{ messages: ModelMessage[]; text: string; usage: Usage }>;
+  chat(req: ChatRequest): Promise<{
+    messages: ModelMessage[];
+    text: string;
+    usage: Usage;
+    stopped: StopReason;
+    /** How many model calls the loop made. */
+    steps: number;
+  }>;
 }
 
 /** A real bundle the prompts show as the worked example. */
@@ -109,8 +126,6 @@ export interface WorkedExample {
   description: string;
   files: BundleFiles;
 }
-
-export type Emit = (event: RunEvent) => void;
 
 /**
  * Adds up what several calls cost, for a caller that made more than one.
