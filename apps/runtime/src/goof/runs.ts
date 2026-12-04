@@ -52,9 +52,12 @@ export interface ChatContext extends RunContext {
  */
 export async function runBuild(ctx: RunContext): Promise<void> {
   const { job, deps, signal } = ctx;
-  ctx.log.start(ctx.run);
 
   try {
+    ctx.log.start(ctx.run);
+    // The build started from these, so the screen shows them whether it stops, fails or finishes.
+    if (ctx.submitted) job.scenarios = ctx.submitted.map(({ text, outward }) => ({ text, outward }));
+
     const result = await deps.harness.build({
       description: job.description,
       platforms: job.platforms,
@@ -127,9 +130,9 @@ export async function runBuild(ctx: RunContext): Promise<void> {
  */
 export async function runChat(ctx: ChatContext): Promise<void> {
   const { job, deps, signal, basis, definition } = ctx;
-  ctx.log.start(ctx.run);
 
   try {
+    ctx.log.start(ctx.run);
     const [version] = deps.db
       .select({ files: goofDefinitionVersions.files })
       .from(goofDefinitionVersions)
