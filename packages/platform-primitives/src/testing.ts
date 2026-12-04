@@ -3,6 +3,7 @@ import type {
   ChatMessage,
   ChatSource,
   ControlValue,
+  GoofCapability,
   GoofStart,
   GoofTest,
   GoofTestCase,
@@ -49,6 +50,11 @@ export interface RunGoofTestsOptions<TState> {
   /** Its `state.ts` initial state. Each case starts from a fresh copy. */
   initialState: TState;
   cases: GoofTestCase<TState, PlatformId>[];
+  /**
+   * What the bundle's `capabilities.ts` declared. Absent means "assume everything", as it does
+   * for the context itself: a run with no bundle behind it has nothing to have declared.
+   */
+  capabilities?: readonly GoofCapability[];
   /**
    * Called as each case begins, before the goof's `start` runs for it.
    *
@@ -117,12 +123,19 @@ const ttsRegistry: TtsRegistry = {
 /**
  * A provider that answers from what the test pinned, and falls back to the fixture.
  *
- * The fallback matters more than the pinning: a goof that calls a model in a path the test
- * did not think about must still get an answer, or the test fails for a reason that has
- * nothing to do with what it was asserting. It must also never, under any circumstance, reach
- * a real vendor — a repair loop running generated tests would be spending on every round.
+ * The fallback matters for a call the test did not pin: a goof that calls a model in a path
+ * the test did not think about must still get an answer, or the test fails for a reason that
+ * has nothing to do with what it was asserting. It must also never, under any circumstance,
+ * reach a real vendor — a repair loop running generated tests would be spending on every round.
+ *
+ * A pin the goof could never have received is not an unpinned call, so it is reported through
+ * `onMismatch` and fails the case. Answering it from the fixture instead tells the repair loop
+ * a test passed against an answer the goof never saw.
  */
-function stubLlm(queue: (string | object)[]): LlmProvider {
+function stubLlm(
+  queue: (string | object)[],
+  onMismatch: (message: string) => void
+): LlmProvider {
   const fixture = createFixtureProvider();
 
   return {
@@ -132,34 +145,35 @@ function stubLlm(queue: (string | object)[]): LlmProvider {
 
     async generateText(opts) {
       const next = queue.shift();
-      if (typeof next === "string") {
-        return {
-          text: next,
-          usage: { provider: "test", model: "test", inputTokens: 0, outputTokens: 0 },
-        };
+      if (next === undefined) return fixture.generateText(opts);
+      if (typeof next !== "string") {
+        onMismatch(`Pinned llm answer is an object, and the goof asked for text: ${show(next)}`);
+        return fixture.generateText(opts);
       }
-      if (next !== undefined) queue.unshift(next);
-      return fixture.generateText(opts);
+      return {
+        text: next,
+        usage: { provider: "test", model: "test", inputTokens: 0, outputTokens: 0 },
+      };
     },
 
     async generateObject(opts) {
       const next = queue.shift();
-      if (next !== undefined && typeof next !== "string") {
-        // Parsed against the goof's own declared shape, so a test that pins an answer the
-        // goof could never have received fails here rather than three layers into the goof.
-        const parsed = opts.schema.safeParse(next);
-        if (!parsed.success) {
-          throw new AssertionFailed(
-            `Pinned llm answer does not fit the shape the goof asked for: ${show(next)}`
-          );
-        }
-        return {
-          object: parsed.data,
-          usage: { provider: "test", model: "test", inputTokens: 0, outputTokens: 0 },
-        };
+      if (next === undefined) return fixture.generateObject(opts);
+      if (typeof next === "string") {
+        onMismatch(`Pinned llm answer is text, and the goof asked for an object: ${show(next)}`);
+        return fixture.generateObject(opts);
       }
-      if (next !== undefined) queue.unshift(next);
-      return fixture.generateObject(opts);
+      // Parsed against the goof's own declared shape, so a test that pins an answer the
+      // goof could never have received fails here rather than three layers into the goof.
+      const parsed = opts.schema.safeParse(next);
+      if (!parsed.success) {
+        onMismatch(`Pinned llm answer does not fit the shape the goof asked for: ${show(next)}`);
+        return fixture.generateObject(opts);
+      }
+      return {
+        object: parsed.data,
+        usage: { provider: "test", model: "test", inputTokens: 0, outputTokens: 0 },
+      };
     },
   };
 }
@@ -203,6 +217,12 @@ async function runOne<TState>(
    *  awaiting loop the same way the real overlay's channel teardown does. */
   const lastClipId = new Map<string, string>();
   const llmQueue: (string | object)[] = [];
+  /**
+   * The first pin the goof could never have received. Raised by `settle` rather than thrown
+   * from the provider, because the context contains a goof's handler: a throw from inside one
+   * lands in the log and the case passes.
+   */
+  let badPin: string | undefined;
   const chatHandlers = new Set<(msg: ChatMessage) => void>();
 
   // Always present, so a goof that picked Twitch runs against a real (simulated) source rather
@@ -236,12 +256,15 @@ async function runOne<TState>(
   const handle = createGoofContext<TState>({
     chat,
     twitch,
-    llm: stubLlm(llmQueue),
+    llm: stubLlm(llmQueue, (message) => {
+      badPin ??= message;
+    }),
     initialState: state,
     controlValues: {},
     restoredPool: {},
     ttsRegistry,
     voiceBindings: () => ({}),
+    capabilities: options.capabilities,
     random: () => {
       if (draws.length === 0) return fallbackRandom();
       const value = draws[drawIndex % draws.length];
@@ -250,7 +273,10 @@ async function runOne<TState>(
     },
     now: () => clock,
     storeAudio: async () => "test://audio",
-    estimateSpeechDurationMs: () => 0,
+    // No `estimateSpeechDurationMs`: the director's own estimate is the one production uses,
+    // and under the fake clock it is what keeps a channel occupied for as long as the line
+    // would have played — the only way a case can see the drop policy at all.
+
     // Nothing here is a real overlay, so nothing will ever call `handle.speechEnded` /
     // `handle.audioEnded` on its own — a test using `{ await: true }` would otherwise sit out
     // the full production grace timer in real wall-clock time for every single case. Instead,
@@ -294,16 +320,21 @@ async function runOne<TState>(
    *
    * A handler can start more work — publish, which resolves, which lets a `speak` continue —
    * so draining once is not enough. The cap is a guard against a goof that schedules itself
-   * forever, and hitting it is not an error: a test asserting on a busy goof should see what
-   * it published, not a failure about how it got there.
+   * forever, and reaching it fails the case: a goof that never stops working cannot be
+   * asserted on, and passing quietly would send the repair loop looking for a defect that is
+   * not there.
    */
   async function settle(): Promise<void> {
     for (let round = 0; round < 50; round++) {
       const inflight = pending.splice(0);
       await Promise.all(inflight);
       await new Promise((resolve) => setImmediate(resolve));
+      if (badPin) throw new AssertionFailed(badPin);
       if (inflight.length === 0 && pending.length === 0) return;
     }
+    throw new AssertionFailed(
+      "The goof never stopped working: it was still starting new work after 50 rounds of settling."
+    );
   }
 
   // Built at the widest handle — base plus the Twitch steps — because the harness always
@@ -407,10 +438,16 @@ async function runOne<TState>(
 
   try {
     const cleanup = await options.start(handle.context);
-    await settle();
-    await testCase.run(test);
-    if (typeof cleanup === "function") cleanup();
-    return { name: testCase.name, passed: true };
+    try {
+      await settle();
+      await testCase.run(test);
+      // A pin can also be spent by work no action is waiting on, so the last word is here.
+      if (badPin) throw new AssertionFailed(badPin);
+      return { name: testCase.name, passed: true };
+    } finally {
+      // Both paths: a goof that fails its own test still has to release what it opened.
+      if (typeof cleanup === "function") cleanup();
+    }
   } catch (err) {
     return {
       name: testCase.name,
