@@ -23,6 +23,8 @@ import type {
 // are what the current runtime and web speak; they go when that code does.
 export * from "./generation";
 
+import type { Scenario, ScenarioProblem, SubmittedScenario, TriageReport } from "./generation";
+
 export type { PlatformId } from "@goofs/goof-sdk";
 
 export interface Streamer {
@@ -434,81 +436,6 @@ export interface InstanceSnapshot {
 export type GenerationStatus = "running" | "done" | "failed" | "blocked" | "scenarios";
 
 /**
- * One sentence of what the goof will do, in the streamer's language, before any code exists.
- *
- * The unit of the scenario-review step: a model that misread the description writes tests
- * encoding the misreading, code that passes them, and reports success — green suite, wrong
- * goof. Five sentences in front of a person catches that in seconds, and catches it *before*
- * code exists to freeze it.
- *
- * `text` is what the streamer reads and edits, and it becomes the name of the test case that
- * asserts it, so a failure reports as "Rerolling before anyone has joined does nothing" rather
- * than as an assertion diff.
- */
-export interface Scenario {
-  text: string;
-  /**
-   * Whether this sentence describes the goof acting **under the streamer's identity** —
-   * posting in their channel, where viewers cannot tell it from something they typed.
-   *
-   * A flag rather than a matter of the model's taste, because the one near miss this flow has
-   * had was exactly this: spotlight announced every pick in the channel, nobody noticed until
-   * its streamer asked why it was talking for them, and the missing scenario was the only one
-   * where the goof acted outward. With this, a bundle that declares `chat:send` against a
-   * scenario set with nothing outward in it is a validation problem rather than a surprise on
-   * a live channel.
-   */
-  outward: boolean;
-}
-
-/**
- * A sentence the streamer wrote that triage will not accept, and why — carried per sentence
- * rather than for the set.
- *
- * A verdict lands **inline on the offending sentence**: that one parks, the rest proceed.
- * Losing one scenario should not lose the goof, and by this point the streamer has a goof in
- * progress rather than a description, so the wall `TriageReport` produces would be the wrong
- * shape of answer.
- */
-export interface ScenarioProblem {
-  /** Index into the submitted list. */
-  index: number;
-  /** Addressed to the streamer, in the same voice as `TriageReport.reason`. */
-  reason: string;
-  /** What the platform has no way to do, when that is what is wrong with the sentence. */
-  missing?: string;
-}
-
-/**
- * A triage verdict, as the screen has to present it.
- *
- * Three outcomes and not two, because *we cannot* and *we will not* have to read differently:
- * one is a missing capability that might arrive, the other is a decision. Blurring them turns
- * a refusal into a perceived roadmap item. `partial` is the third, and the one triage is meant
- * to prefer — one impossible clause on an otherwise ordinary goof.
- */
-export type TriageOutcome = "cannot_build" | "will_not_build" | "partial";
-
-export interface TriageReport {
-  outcome: TriageOutcome;
-  /** Addressed to the streamer. For a refusal it is the entire message they get. */
-  reason: string;
-  /** `cannot_build`: what the platform has no way to do, in plain words. */
-  missing?: string;
-  /** `partial`: the clause set aside, and the description that would be built instead. */
-  dropped?: string;
-  buildable?: string;
-  /**
-   * Whether "build it anyway" is offered.
-   *
-   * True for a missing capability — triage is a filter and a wrong no is the expensive
-   * mistake, so the streamer keeps the last word. False for a policy refusal, where an
-   * override the streamer controls is not a policy.
-   */
-  overridable: boolean;
-}
-
-/**
  * What a stored version was generated from, frozen beside the code it produced.
  *
  * Lives on the version row rather than the definition because it is the *frozen* half: the
@@ -534,23 +461,6 @@ export interface GoofSpec {
   scenarios: Scenario[];
   /** True when this was built past a triage refusal, on the streamer's insistence. */
   overridden?: boolean;
-}
-
-/**
- * A scenario on its way back from the review screen.
- *
- * `edited` is what scopes the second triage pass: only sentences the streamer wrote or
- * changed are re-judged, because an untouched draft came from a description that has already
- * been through the gate. Most approvals change nothing and so cost nothing.
- *
- * It is also, deliberately, the way past a wrong no. A sentence triage set aside comes back
- * flagged; resubmitting it **untouched** marks it unedited, which is not re-judged and is
- * therefore built. The streamer keeps the last word here for the same reason they keep it at
- * step 2 — a wrong refusal is the expensive mistake, and one that cannot be argued with is the
- * expensive mistake with no recourse.
- */
-export interface SubmittedScenario extends Scenario {
-  edited: boolean;
 }
 
 export interface GenerationRound {

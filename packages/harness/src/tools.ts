@@ -13,11 +13,16 @@ export interface WorkspaceInput {
   platforms: PlatformId[];
   /** False while repairing a fresh build: `logic.test.ts` is then not in the file enum. */
   testsEditable: boolean;
+  signal: AbortSignal;
 }
 
 export interface Workspace {
   readonly files: BundleFiles;
-  /** True once any tool has written a file. A turn that never sets it is an answer, not a change. */
+  /**
+   * True once a tool has left some file's contents different from what it was handed. A
+   * `write_file` that writes the same bytes back is not a change, so this compares contents
+   * rather than counting calls.
+   */
   readonly changed: boolean;
   readonly tools: Tool[];
 }

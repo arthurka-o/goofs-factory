@@ -13,7 +13,7 @@ import {
   stripFence,
   triageReport,
 } from "../src/schemas";
-import { failingScenarioNames, formatProblems } from "../src/problems";
+import { failingScenarioNames, formatProblems, rewrittenCases } from "../src/problems";
 import { addUsage } from "../src/ports";
 
 const triage = (over: Partial<Parameters<typeof normalizeTriage>[0]> = {}) => ({
@@ -170,6 +170,26 @@ test("only a failed case named for an approved sentence is a failing scenario", 
     { file: "logic.ts", line: 0, message: "The board clears on Reset: boom" },
   ];
   assert.deepEqual(failingScenarioNames(problems, scenarios), ["The board clears on Reset"]);
+});
+
+test("a case whose sentence did not change has to come back identical", () => {
+  const previous = `const tests: GoofTestCase[] = [
+  { name: "the counter starts at zero", async run(test) { test.assertEqual(test.state().count, 0); } },
+  { name: "the counter goes up on press", async run(test) { await test.press("up"); test.assertEqual(test.state().count, 1); } },
+];`;
+  const scenarios = [
+    { text: "the counter starts at zero", outward: false },
+    { text: "the counter goes up on press", outward: false },
+    { text: "a sentence the streamer just sent", outward: false },
+  ];
+
+  const weakened = previous.replace("test.state().count, 0", "test.state().count, 5");
+  assert.deepEqual(rewrittenCases(previous, weakened, scenarios), ["the counter starts at zero"]);
+
+  // Reformatting is not rewriting, and a dropped case is the name check's business, not this one's.
+  assert.deepEqual(rewrittenCases(previous, previous.replace(/, /g, ",\n  "), scenarios), []);
+  const dropped = previous.replace(/  \{ name: "the counter goes up[\s\S]*?\},\n/, "");
+  assert.deepEqual(rewrittenCases(previous, dropped, scenarios), []);
 });
 
 test("usage adds up, and a field nobody reported stays unreported", () => {
