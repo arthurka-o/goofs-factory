@@ -12,13 +12,7 @@ import { Chat } from "./Chat";
  * chooses when to move, with "Switch to this". Every version is kept, with the changelog that
  * explains it.
  */
-export function VersionsAndChanges({
-  instanceId,
-  onChanged,
-}: {
-  instanceId: string;
-  onChanged: () => void;
-}) {
+export function VersionsAndChanges({ instanceId, onChanged }: { instanceId: string; onChanged: () => void }) {
   const [view, setView] = useState<VersionsView | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -43,8 +37,8 @@ export function VersionsAndChanges({
     if (
       !v.stateCompatibleWithPinned &&
       !window.confirm(
-        `Version ${v.version} changes the goof's saved data, so switching to it clears the` +
-          ` goof's current state (its board, pool, counters). Settings you typed are kept. Continue?`
+        `Version ${v.version} changes the goof's saved data, so switching to it clears the goof's` +
+          ` current state (its board, pool, counters). Settings you typed are kept. Continue?`
       )
     ) {
       return;
@@ -71,12 +65,8 @@ export function VersionsAndChanges({
   if (!view) {
     return (
       <section className="card">
-        <div className="card-head">
-          <h2>Versions &amp; changes</h2>
-        </div>
-        <div className="card-body">
-          <p className="muted">{error ?? "Loading…"}</p>
-        </div>
+        <div className="card-head"><h2>Versions &amp; changes</h2></div>
+        <div className="card-body"><p className="muted">{error ?? "Loading…"}</p></div>
       </section>
     );
   }
@@ -113,23 +103,14 @@ export function VersionsAndChanges({
                 {v.pinned ? <span className="badge">running</span> : null}
                 {v.parentVersion !== null ? <span className="muted"> from v{v.parentVersion}</span> : null}
                 {v.pinned ? null : (
-                  <button
-                    type="button"
-                    className="btn-quiet"
-                    disabled={busy !== null}
-                    onClick={() => void switchTo(v)}
-                  >
+                  <button type="button" className="btn-quiet" disabled={busy !== null} onClick={() => void switchTo(v)}>
                     {busy === `v${v.version}` ? "Switching…" : "Switch to this"}
                   </button>
                 )}
               </div>
-              {v.changelog && v.changelog.length > 0 ? (
+              {v.changelog?.length ? (
                 <ul className="version-changelog">
-                  {v.changelog.map((line, i) => (
-                    <li key={i} className="muted">
-                      {line}
-                    </li>
-                  ))}
+                  {v.changelog.map((line, i) => <li key={i} className="muted">{line}</li>)}
                 </ul>
               ) : (
                 <p className="muted hint">{v.version === 1 ? "First version." : "No notes."}</p>

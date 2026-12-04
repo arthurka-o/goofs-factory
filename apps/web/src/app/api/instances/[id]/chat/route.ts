@@ -7,15 +7,10 @@ import { instanceGuardFromRequest } from "@/lib/auth";
  * poll follows it), and a turn that changed files is a new version the streamer promotes from
  * the Versions panel — the instance is never repinned from here.
  */
-export async function POST(
-  req: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
-) {
+export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const guard = instanceGuardFromRequest(req, id);
-  if ("status" in guard) {
-    return NextResponse.json({ ok: false, error: guard.error }, { status: guard.status });
-  }
+  const gate = guard(req, id);
+  if (gate) return gate;
 
   const body = (await req.json()) as { text?: unknown; override?: unknown };
   const text = typeof body.text === "string" ? body.text.trim() : "";
@@ -24,35 +19,35 @@ export async function POST(
   }
 
   try {
-    const job = await sendChat(id, text, body.override === true);
-    return NextResponse.json({ ok: true, job });
+    return NextResponse.json({ ok: true, job: await sendChat(id, text, body.override === true) });
   } catch (err) {
-    const status = err instanceof RuntimeApiError ? err.status : 500;
-    return NextResponse.json(
-      { ok: false, error: err instanceof Error ? err.message : String(err) },
-      { status }
-    );
+    return failure(err);
   }
 }
 
 /** The visible chat so far, for the streamer to read back. */
-export async function GET(
-  req: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
-) {
+export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const guard = instanceGuardFromRequest(req, id);
-  if ("status" in guard) {
-    return NextResponse.json({ ok: false, error: guard.error }, { status: guard.status });
-  }
+  const gate = guard(req, id);
+  if (gate) return gate;
 
   try {
     return NextResponse.json({ ok: true, messages: await fetchChat(id) });
   } catch (err) {
-    const status = err instanceof RuntimeApiError ? err.status : 500;
-    return NextResponse.json(
-      { ok: false, error: err instanceof Error ? err.message : String(err) },
-      { status }
-    );
+    return failure(err);
   }
+}
+
+/** The ownership gate, as the answer to send when this browser does not own the instance. */
+function guard(req: NextRequest, id: string): NextResponse | null {
+  const result = instanceGuardFromRequest(req, id);
+  return "status" in result
+    ? NextResponse.json({ ok: false, error: result.error }, { status: result.status })
+    : null;
+}
+
+function failure(err: unknown): NextResponse {
+  const status = err instanceof RuntimeApiError ? err.status : 500;
+  const error = err instanceof Error ? err.message : String(err);
+  return NextResponse.json({ ok: false, error }, { status });
 }

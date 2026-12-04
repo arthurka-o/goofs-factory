@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { ChatTurn, RunEvent, RunJob } from "@goofs/types";
 import { RunView } from "@/app/_home/RunView";
 
@@ -8,18 +8,14 @@ import { RunView } from "@/app/_home/RunView";
  * The chat over a goof that is already running: ask for a change, or ask how something works.
  *
  * A message is a job, followed exactly as a build is. What comes back is one of three things, and
- * telling them apart is the whole point of this screen: a new version the streamer promotes from
- * the list underneath, an answer that changed nothing, or a refusal that says whether it can be
+ * telling them apart is the point of this screen: a new version the streamer promotes from the
+ * list underneath, an answer that changed nothing, or a refusal that says whether it can be
  * overridden.
  */
 
 const POLL_MS = 2000;
 
-export function Chat({
-  instanceId,
-  canRevise,
-  onChanged,
-}: {
+export function Chat({ instanceId, canRevise, onChanged }: {
   instanceId: string;
   /** False for a library goof: the streamer's own copy is made before the message is sent. */
   canRevise: boolean;
@@ -34,6 +30,10 @@ export function Chat({
   const [events, setEvents] = useState<RunEvent[]>([]);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // A ref, because the caller passes a fresh arrow every render and the poll must not be torn
+  // down and restarted each time the panel re-renders.
+  const changed = useRef(onChanged);
+  changed.current = onChanged;
 
   const load = useCallback(async () => {
     const res = await fetch(`/api/instances/${instanceId}/chat`);
@@ -54,12 +54,7 @@ export function Chat({
     let cancelled = false;
     const timer = setInterval(async () => {
       const res = await fetch(`/api/goofs/${jobId}`);
-      const body = (await res.json()) as {
-        ok: boolean;
-        job?: RunJob;
-        events?: RunEvent[];
-        error?: string;
-      };
+      const body = (await res.json()) as { ok: boolean; job?: RunJob; events?: RunEvent[]; error?: string };
       if (cancelled) return;
 
       if (!res.ok || !body.job) {
@@ -71,10 +66,12 @@ export function Chat({
       setJob(body.job);
       setEvents(body.events ?? []);
       if (body.job.status !== "running") {
-        // The reply is a message, and a turn that changed files is a version: both are the
-        // server's to tell, so both are re-read rather than guessed at from the events.
+        // The reply is a message and a changed turn is a version: both are the server's to tell,
+        // so both are re-read rather than guessed at from the events.
         void load();
-        onChanged();
+        changed.current();
+        // The box keeps the message until the turn is answered, so a refusal can be reworded.
+        if (body.job.status === "done") setText("");
       }
     }, POLL_MS);
 
@@ -82,7 +79,7 @@ export function Chat({
       cancelled = true;
       clearInterval(timer);
     };
-  }, [jobId, running, load, onChanged]);
+  }, [jobId, running, load]);
 
   const send = async (message: string, override = false) => {
     setError(null);
@@ -92,7 +89,7 @@ export function Chat({
       if (!canRevise) {
         const fork = await fetch(`/api/instances/${instanceId}/fork`, { method: "POST" });
         if (!fork.ok) throw new Error("Could not make your own copy of this goof.");
-        onChanged();
+        changed.current();
       }
       const res = await fetch(`/api/instances/${instanceId}/chat`, {
         method: "POST",
@@ -101,10 +98,12 @@ export function Chat({
       });
       const body = (await res.json()) as { ok: boolean; job?: RunJob; error?: string };
       if (!body.ok || !body.job) throw new Error(body.error ?? "Could not send that.");
-      setMessages((current) => [...current, { role: "streamer", text: message, at: Date.now() }]);
+      // On an override the message is already on screen, and the server has it once.
+      if (!override) {
+        setMessages((current) => [...current, { role: "streamer", text: message, at: Date.now() }]);
+      }
       setJob(body.job);
       setEvents([]);
-      setText("");
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -114,9 +113,7 @@ export function Chat({
 
   return (
     <section className="chat">
-      {messages.length === 0 ? (
-        <p className="muted">Ask for a change, or ask how something works.</p>
-      ) : null}
+      {messages.length === 0 ? <p className="muted">Ask for a change, or ask how something works.</p> : null}
       {messages.map((message, index) => (
         <p key={index} className={message.role === "streamer" ? "hint" : "muted"}>
           <strong>{message.role === "streamer" ? "You" : "Goof"}:</strong> {message.text}
@@ -134,9 +131,7 @@ export function Chat({
         />
       </label>
       {canRevise ? null : (
-        <p className="muted hint">
-          This is a library goof — sending a message makes your own copy of it first.
-        </p>
+        <p className="muted hint">This is a library goof — sending a message makes your own copy of it first.</p>
       )}
       <button
         type="button"
@@ -149,13 +144,7 @@ export function Chat({
 
       {error ? <p className="form-error">{error}</p> : null}
 
-      {job ? (
-        <RunView
-          job={job}
-          events={events}
-          onOverride={sent ? () => void send(sent, true) : undefined}
-        />
-      ) : null}
+      {job ? <RunView job={job} events={events} onOverride={sent ? () => void send(sent, true) : undefined} /> : null}
     </section>
   );
 }
