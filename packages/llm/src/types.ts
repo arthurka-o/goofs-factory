@@ -108,7 +108,10 @@ export interface LlmVendor {
   readonly reasoning: (effort: ReasoningEffort) => ProviderOptions | undefined;
   /** Overrides the caller's effort on calls whose thinking breaks a parseable answer. */
   readonly reasoningDefault?: ReasoningEffort;
-  /** Whether a structured answer comes back in a tool call or as text. */
+  /**
+   * Whether this vendor constrains a structured answer to the schema itself, or answers in text and
+   * has to be told it. Only a call with no tools reads this: with tools the answer is `submit_answer`.
+   */
   readonly answer: "tool" | "json";
   /** The schema spelled out at the tail of the prompt, for the vendors that need it. */
   readonly schemaFooter?: (schema: z.ZodTypeAny) => string;
