@@ -3,8 +3,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { ValidationProblem } from "@goofs/codegen";
 import { BUNDLE_TEST, type GoofBundleFiles } from "@goofs/goof-sdk";
+import type { Problem } from "@goofs/types";
 import type { TestWorkerMessage, TestWorkerRequest } from "./testWorker";
 
 const RUNTIME_PKG_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -39,9 +39,11 @@ const ENV_ALLOWLIST = ["PATH", "HOME", "TMPDIR", "TEMP", "TMP", "LANG", "LC_ALL"
 
 export interface RunBundleTestsOptions {
   timeoutMs?: number;
+  /** The streamer pressed Stop: kill the child and answer with the one problem that says so. */
+  signal?: AbortSignal;
 }
 
-function problem(message: string): ValidationProblem[] {
+function problem(message: string): Problem[] {
   return [{ file: BUNDLE_TEST, line: 0, message }];
 }
 
@@ -71,10 +73,11 @@ function problem(message: string): ValidationProblem[] {
 export async function runBundleTests(
   files: GoofBundleFiles,
   options: RunBundleTestsOptions = {}
-): Promise<ValidationProblem[]> {
+): Promise<Problem[]> {
   // Checked here rather than in the child so that a bundle without tests — which is not a
   // failing bundle — does not pay for a process to tell us so.
   if (typeof files[BUNDLE_TEST] !== "string") return [];
+  if (options.signal?.aborted === true) return problem("The run was stopped before the tests started.");
 
   const timeoutMs = options.timeoutMs ?? DEFAULT_TEST_TIMEOUT_MS;
 
@@ -97,7 +100,7 @@ export async function runBundleTests(
   const cacheRoot = await mkdtemp(join(tmpdir(), "goofs-test-"));
 
   try {
-    return await runInChild(files, cacheRoot, timeoutMs);
+    return await runInChild(files, cacheRoot, timeoutMs, options.signal);
   } finally {
     await rm(cacheRoot, { recursive: true, force: true });
   }
@@ -106,8 +109,9 @@ export async function runBundleTests(
 function runInChild(
   files: GoofBundleFiles,
   cacheRoot: string,
-  timeoutMs: number
-): Promise<ValidationProblem[]> {
+  timeoutMs: number,
+  signal: AbortSignal | undefined
+): Promise<Problem[]> {
   return new Promise((settle) => {
     /**
      * `node --import tsx` rather than the `tsx` binary, and with the runtime package as cwd.
@@ -136,7 +140,7 @@ function runInChild(
     let stderr = "";
     let done = false;
 
-    const finish = (problems: ValidationProblem[]) => {
+    const finish = (problems: Problem[]) => {
       if (done) return;
       done = true;
       clearTimeout(timer);
@@ -155,6 +159,12 @@ function runInChild(
         )
       );
     }, timeoutMs);
+
+    // The streamer pressed Stop. The caller throws this result away — it knows the run was
+    // cancelled — so what matters here is that the child dies now rather than at the timeout.
+    signal?.addEventListener("abort", () => finish(problem(`The run was stopped while ${stage}.`)), {
+      once: true,
+    });
 
     child.stderr?.on("data", (chunk: Buffer) => {
       // Bounded: a chatty crash must not be able to grow this without limit.

@@ -20,7 +20,7 @@ import { storeGoofVersion, type StoreOptions } from "./seed";
  * anyone; a streamer picks a version (latest by default) and is pinned to it. A **private**
  * definition is one streamer's — generated from a description, or forked from a library goof
  * because a shared definition cannot take an in-place new version. Revising a private goof
- * writes version N+1 (`GenerationJobs.startRevision`); revising a library goof forks it first.
+ * writes version N+1 (`RunJobs.startChat`); revising a library goof forks it first.
  */
 
 /** The latest `version` of a definition, or 0 if it somehow has none. */

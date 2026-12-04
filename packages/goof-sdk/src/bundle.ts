@@ -69,7 +69,7 @@ function utf8Bytes(text: string): number {
   return bytes;
 }
 
-/** Structural checks only — no typechecking, no linting. Those live in `@goofs/codegen`. */
+/** Structural checks only — no typechecking, no linting. Those live in `@goofs/harness`. */
 export function checkBundleShape(files: GoofBundleFiles): BundleProblem[] {
   const problems: BundleProblem[] = [];
 
@@ -82,7 +82,7 @@ export function checkBundleShape(files: GoofBundleFiles): BundleProblem[] {
   let totalBytes = 0;
   for (const [path, contents] of Object.entries(files)) {
     totalBytes += utf8Bytes(contents);
-    if (path.includes("..") || path.startsWith("/")) {
+    if (path.startsWith("/") || path.split("/").includes("..")) {
       problems.push({ file: path, message: "Bundle paths must be relative and contain no '..'" });
     }
   }

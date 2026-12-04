@@ -1,145 +1,80 @@
 import { randomUUID } from "node:crypto";
-import { eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import {
   generationEvents,
   generationRuns,
   type Db,
 } from "@goofs/db";
-import type { LlmUsage } from "@goofs/llm";
-import type {
-  GenerationEventKind,
-  GenerationEventPayload,
-  GenerationEventStatus,
-  GenerationOrigin,
-  GenerationOutcome,
-} from "@goofs/types";
+import type { ChatTurn, RunEvent, RunOutcome } from "@goofs/types";
 import { recordPreInstallUsage } from "./usage";
 
+/* --------------------------------------------------------------------------------------- */
+/* The run log                                                                                */
+/* --------------------------------------------------------------------------------------- */
+
 /**
- * The generation event log — the one place a run's history is written.
+ * A run's history, in the two tables that already hold it.
  *
- * It replaced `goof_generation_attempts`, which recorded only repair rounds. Triage verdicts,
- * drafted scenarios, the streamer's approve/edit, and a description refused before a round was
- * ever spent went nowhere — so a refusal left no trace and nothing accumulated the data that
- * says where triage's line falls.
- *
- * **Injected into `GenerationJobs`** like `runTests` and `resolveProvider`, so a test can
- * substitute or inspect it and so the runtime keeps one writer for `generation_runs`,
- * `generation_events`, and the `goof_usage_events` rows that pair with a model call. Folding
- * the usage write in here is what removes the scattered `meter()` / `onAttempt` duplication:
- * an event that carries `usage` bills it, once, against the run.
+ * One row per `RunEvent` in `generation_events`, and one `goof_usage_events` row per event that
+ * carries usage — a gate that spends unrecorded money is the same bug as a round that does. The
+ * whole event is the row's `payload`, so `GET /goofs/jobs/:id` hands the web back the list it was
+ * given; the envelope columns are what a query reads.
  */
 
-export interface GenerationLogRun {
+/** What a chat run started from: the instance it was typed into, and the version that instance ran. */
+export interface ChatBasis {
+  instanceId: string;
+  definitionId: string;
+  fromVersion: number;
+}
+
+export interface LoggedRun {
   runId: string;
   streamerId: string;
   description: string;
-  origin: GenerationOrigin;
-  /**
-   * Step 13: the definition and version this run is a revision of. Lands on
-   * `generation_runs.basis`, which was reserved for exactly this. Unset for a fresh build.
-   */
-  basis?: { definitionId: string; fromVersion: number };
+  basis?: ChatBasis;
 }
 
-export interface GenerationLogEvent {
-  kind: GenerationEventKind;
-  status: GenerationEventStatus;
-  /** Only for `kind: "round"`. */
-  round?: number;
-  /** Which model role answered, when one did. */
-  role?: "generate" | "draft";
-  /**
-   * Present on an event that made a model call. Promotes the token columns **and** writes the
-   * matching `goof_usage_events` row — a gate that spends unrecorded money is the same bug as
-   * a round that does.
-   */
-  usage?: LlmUsage;
-  latencyMs?: number;
-  /** Retries the call absorbed before answering. Their usage is already folded into `usage`. */
-  retries?: number;
-  payload?: GenerationEventPayload;
-  /** The bundle this event produced — `round` and `compile` only. */
-  files?: Record<string, string>;
-}
-
-export interface GenerationLogEnd {
-  outcome: GenerationOutcome;
-  /** Set iff a bundle compiled and was stored. */
-  definitionId?: string;
-  overridden?: boolean;
-}
-
-export interface GenerationLog {
-  startRun(run: GenerationLogRun): void;
-  event(runId: string, event: GenerationLogEvent): void;
-  finishRun(runId: string, end: GenerationLogEnd): void;
-}
-
-/**
- * The real writer. `seq` is `max + 1` per run, seeded from the table so it survives the
- * in-memory job map being dropped by a `tsx watch` restart mid-run.
- */
-export class DbGenerationLog implements GenerationLog {
-  private readonly streamers = new Map<string, string>();
-  private readonly seq = new Map<string, number>();
-  private readonly finished = new Set<string>();
-
+export class RunLog {
   constructor(private readonly db: Db) {}
 
-  startRun(run: GenerationLogRun): void {
-    this.streamers.set(run.runId, run.streamerId);
+  start(run: LoggedRun): void {
     this.db
       .insert(generationRuns)
       .values({
         id: run.runId,
         streamerId: run.streamerId,
         description: run.description,
-        origin: run.origin,
         basis: run.basis ?? null,
       })
       .run();
   }
 
-  event(runId: string, event: GenerationLogEvent): void {
-    const usage = event.usage;
+  event(run: LoggedRun, event: RunEvent): void {
+    const usage = "usage" in event ? event.usage : undefined;
 
     this.db
       .insert(generationEvents)
       .values({
         id: randomUUID(),
-        runId,
-        seq: this.nextSeq(runId),
+        runId: run.runId,
+        seq: this.nextSeq(run.runId),
         kind: event.kind,
-        status: event.status,
-        round: event.round ?? null,
+        status: statusOf(event),
         model: usage?.model ?? null,
-        role: event.role ?? null,
         inputTokens: usage?.inputTokens ?? null,
         outputTokens: usage?.outputTokens ?? null,
         cachedInputTokens: usage?.cachedInputTokens ?? null,
         reasoningTokens: usage?.reasoningTokens ?? null,
-        /**
-         * From the usage row rather than from `event.latencyMs`.
-         *
-         * The provider stamps it on every call, so the nine call sites that log a usage row
-         * get it without asking — and the column stops being a field that exists, is typed,
-         * is written to the database, and is null on every row because nobody passed it.
-         *
-         * `event.latencyMs` still wins where a caller times something *other* than a model
-         * call, which is the only reason both exist.
-         */
-        latencyMs: event.latencyMs ?? usage?.latencyMs ?? null,
-        retries: event.retries ?? 0,
-        payload: event.payload ?? null,
-        files: event.files ?? null,
+        latencyMs: usage?.latencyMs ?? null,
+        payload: event,
       })
       .run();
 
     if (usage !== undefined) {
       recordPreInstallUsage(
         this.db,
-        { streamerId: this.streamerFor(runId), runId },
+        { streamerId: run.streamerId, runId: run.runId },
         {
           kind: "llm",
           provider: usage.provider,
@@ -152,12 +87,10 @@ export class DbGenerationLog implements GenerationLog {
     }
   }
 
-  finishRun(runId: string, end: GenerationLogEnd): void {
-    // Idempotent: `run()` has many terminal branches and a `catch` behind all of them, so a
-    // second call after an error mid-teardown must not overwrite the real outcome.
-    if (this.finished.has(runId)) return;
-    this.finished.add(runId);
-
+  finish(
+    run: LoggedRun,
+    end: { outcome: RunOutcome; definitionId?: string; overridden?: boolean }
+  ): void {
     this.db
       .update(generationRuns)
       .set({
@@ -166,40 +99,56 @@ export class DbGenerationLog implements GenerationLog {
         overridden: end.overridden ?? false,
         finishedAt: new Date().toISOString(),
       })
-      .where(eq(generationRuns.id, runId))
+      .where(eq(generationRuns.id, run.runId))
       .run();
-
-    this.streamers.delete(runId);
-    this.seq.delete(runId);
   }
 
-  private nextSeq(runId: string): number {
-    let current = this.seq.get(runId);
-    if (current === undefined) {
-      const [row] = this.db
-        .select({ max: sql<number>`coalesce(max(${generationEvents.seq}), 0)` })
-        .from(generationEvents)
-        .where(eq(generationEvents.runId, runId))
-        .all();
-      current = row?.max ?? 0;
-    }
-    const next = current + 1;
-    this.seq.set(runId, next);
-    return next;
+  /** Every event of one run, oldest first — what the job poll renders. */
+  events(runId: string): RunEvent[] {
+    return this.db
+      .select({ payload: generationEvents.payload })
+      .from(generationEvents)
+      .where(eq(generationEvents.runId, runId))
+      .orderBy(generationEvents.seq)
+      .all()
+      .map((row) => row.payload as RunEvent);
   }
 
-  private streamerFor(runId: string): string {
-    const cached = this.streamers.get(runId);
-    if (cached !== undefined) return cached;
-    const [row] = this.db
-      .select({ streamerId: generationRuns.streamerId })
-      .from(generationRuns)
-      .where(eq(generationRuns.id, runId))
+  /** The visible chat of an instance: the `message` rows of every chat run it started. */
+  chat(instanceId: string): ChatTurn[] {
+    const rows = this.db
+      .select({ payload: generationEvents.payload, at: generationEvents.createdAt })
+      .from(generationEvents)
+      .innerJoin(generationRuns, eq(generationRuns.id, generationEvents.runId))
+      .where(
+        and(
+          eq(generationEvents.kind, "message"),
+          sql`json_extract(${generationRuns.basis}, '$.instanceId') = ${instanceId}`
+        )
+      )
+      .orderBy(generationEvents.createdAt, generationEvents.seq)
       .all();
-    if (row === undefined) {
-      throw new Error(`generation log: no run ${runId} — event() before startRun()`);
-    }
-    this.streamers.set(runId, row.streamerId);
-    return row.streamerId;
+
+    return rows.map((row) => {
+      const event = row.payload as Extract<RunEvent, { kind: "message" }>;
+      return { role: event.role, text: event.text, at: Date.parse(row.at) };
+    });
   }
+
+  /** `max + 1` per run, read from the table so it survives a restart mid-run. */
+  private nextSeq(runId: string): number {
+    const [row] = this.db
+      .select({ max: sql<number>`coalesce(max(${generationEvents.seq}), 0)` })
+      .from(generationEvents)
+      .where(eq(generationEvents.runId, runId))
+      .all();
+    return (row?.max ?? 0) + 1;
+  }
+}
+
+function statusOf(event: RunEvent): string {
+  if (event.kind === "stage" || event.kind === "turn") return event.status;
+  if (event.kind === "error") return "failed";
+  if (event.kind === "tool" && event.phase === "result" && !event.ok) return "failed";
+  return "ok";
 }

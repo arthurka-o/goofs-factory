@@ -46,7 +46,7 @@ interface LogLine {
 }
 
 const DRAWER_LABEL = {
-  revise: "Revise this goof",
+  revise: "Ask for a change",
   setup: "Setup",
   developer: "Developer",
 } as const;
@@ -513,7 +513,7 @@ export function ControlPanel({
 
         <span className="tally-actions">
           <button className="btn-quiet" onClick={() => setDrawer("revise")}>
-            Revise
+            Ask
           </button>
           <G id="setuptab" as="span">
             <button className="btn-quiet" onClick={() => setDrawer("setup")}>
