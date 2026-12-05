@@ -1,7 +1,6 @@
-import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { WorkedExample } from "@goofs/harness";
-import type { GoofBundleFiles } from "@goofs/goof-sdk";
+import { readBundleFiles } from "./bundleFiles";
 import { CONTRACT_GOOFS } from "./seed";
 
 /**
@@ -20,16 +19,6 @@ const DEFAULT_EXAMPLE_SLUG = "spotlight";
 
 export class NoSuchExampleError extends Error {}
 
-async function readBundle(dir: string): Promise<GoofBundleFiles> {
-  const files: GoofBundleFiles = {};
-  for (const entry of await readdir(dir, { withFileTypes: true })) {
-    if (entry.isFile() && /\.(ts|tsx)$/.test(entry.name)) {
-      files[entry.name] = await readFile(join(dir, entry.name), "utf8");
-    }
-  }
-  return files;
-}
-
 export async function loadWorkedExample(
   goofsDir: string,
   slug: string = DEFAULT_EXAMPLE_SLUG
@@ -42,7 +31,7 @@ export async function loadWorkedExample(
   }
 
   const dir = join(goofsDir, slug);
-  const files = await readBundle(dir).catch(() => {
+  const files = await readBundleFiles(dir).catch(() => {
     throw new NoSuchExampleError(`No bundle at ${dir}`);
   });
   if (Object.keys(files).length === 0) {

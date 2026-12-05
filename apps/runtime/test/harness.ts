@@ -1,4 +1,3 @@
-import { readdir, readFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createDb, type Db } from "@goofs/db";
@@ -9,6 +8,7 @@ import { SimulatedChatSource } from "../src/chatSource/simulated";
 import { TWITCH_SOURCE } from "../src/chatSource/twitch";
 import { SimulatedTwitchSource } from "@goofs/twitch";
 import { createFixtureProvider } from "@goofs/llm";
+import { readAllBundleFiles } from "../src/goof/bundleFiles";
 import { GoofManager } from "../src/goof/manager";
 import { seedContractGoofs, type SeededGoof } from "../src/goof/seed";
 import { TwitchSources } from "../src/twitch/registry";
@@ -24,17 +24,16 @@ export const GOOFS_DIR = join(REPO_ROOT, "goofs");
  * job is to compile whatever a bundle contains, and a reader that filtered by extension would
  * quietly stop handing it the cases it exists to handle.
  *
+ * That is why this asks for {@link readAllBundleFiles} and not the filtered reader the
+ * seeder uses: the difference between the two is exactly the point, so it is a named choice
+ * here rather than a flag somebody can flip by accident.
+ *
  * `@goofs/contract-goofs` is a devDependency of this app for the build graph rather than the
  * import graph: nothing here imports it, but turbo hashes a package's dependencies, and
  * without that edge a changed goof leaves these tests cached and green.
  */
 export async function readBundle(slug: string): Promise<GoofBundleFiles> {
-  const dir = join(GOOFS_DIR, slug);
-  const files: GoofBundleFiles = {};
-  for (const entry of await readdir(dir, { withFileTypes: true })) {
-    if (entry.isFile()) files[entry.name] = await readFile(join(dir, entry.name), "utf8");
-  }
-  return files;
+  return readAllBundleFiles(join(GOOFS_DIR, slug));
 }
 
 /** A synthesis request plus the vendor it was routed to, which is what voice binding decides. */
