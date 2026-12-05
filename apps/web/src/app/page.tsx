@@ -81,7 +81,7 @@ export default async function Home({
     assets: (
       <AssetLibraryView
         assets={listAssets(session.streamerId)}
-        usage={assetUsage(session.streamerId)}
+        usage={asset}
       />
     ),
     library: <LibraryView />,

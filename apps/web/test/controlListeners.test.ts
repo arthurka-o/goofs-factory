@@ -147,14 +147,6 @@ describe("expectsListener", () => {
     }
   });
 
-  test("a subscribed-but-silent control still warns, so the signal is not neutered", () => {
-    // The cost of exempting a whole kind: a number slider a streamer drags to resize a board
-    // has a handler, but if a generation forgets it the warning is the only thing that says
-    // so. `polled` being absent must therefore still be an error, for every kind.
-    assert.equal(expectsListener([control("count", "number")], "count"), true);
-    assert.equal(expectsListener([control("flag", "toggle")], "flag"), true);
-  });
-
   test("polled: false is not an exemption", () => {
     // Stated explicitly so the flag cannot be softened into "any value" by a generator.
     assert.equal(

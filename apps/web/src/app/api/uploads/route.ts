@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
-import { resolve } from "node:path";
+import { join } from "node:path";
 import { env } from "@/lib/env";
 import { sessionFromRequest } from "@/lib/auth";
 
@@ -47,12 +47,12 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: false, error: "Image is over 8MB" }, { status: 413 });
   }
 
-  const dir = resolve(process.cwd(), env.uploadsDir);
+  const dir = env.uploadsDir;
   await mkdir(dir, { recursive: true });
 
   // Random name with a whitelisted extension — the uploaded filename never reaches disk.
   const name = `${randomUUID()}${extension}`;
-  await writeFile(resolve(dir, name), Buffer.from(await file.arrayBuffer()));
+  await writeFile(join(dir, name), Buffer.from(await file.arrayBuffer()));
 
   return NextResponse.json({ ok: true, url: `/api/uploads/${name}` });
 }
