@@ -123,11 +123,9 @@ export function mount(container, options) {
 export interface CompileOptions {
   /** Content-addressed cache root. Disposable: anything here re-derives from source. */
   cacheRoot: string;
-  /** Skip the cache and rebuild. Only useful while iterating on a hand-written bundle. */
-  force?: boolean;
 }
 
-export function hashBundle(files: GoofBundleFiles): string {
+function hashBundle(files: GoofBundleFiles): string {
   return createHash("sha256").update(canonicalizeBundle(files)).digest("hex");
 }
 
@@ -203,7 +201,7 @@ export async function compileBundle(
   const viewOut = join(outDir, "view.mjs");
   const hasView = typeof files[BUNDLE_VIEW] === "string";
 
-  const cached = !options.force && existsSync(logicOut) && (!hasView || existsSync(viewOut));
+  const cached = existsSync(logicOut) && (!hasView || existsSync(viewOut));
 
   if (!cached) {
     const srcDir = join(outDir, "src");
@@ -267,10 +265,7 @@ export async function compileBundle(
     }
   }
 
-  // Cache-bust the ESM module registry: a rebuilt bundle at the same hash is the same code,
-  // but `force` exists precisely to load changed code without restarting the process.
-  const specifier =
-    pathToFileURL(logicOut).href + (options.force ? `?t=${Date.now()}` : "");
+  const specifier = pathToFileURL(logicOut).href;
   const module = (await import(specifier)) as {
     start?: GoofStart<unknown, PlatformId>;
     initialState?: unknown;

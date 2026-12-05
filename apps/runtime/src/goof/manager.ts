@@ -294,24 +294,6 @@ export class GoofManager {
     return this.runtimes.get(instanceId);
   }
 
-  /**
-   * Every pool command registered across the running instances that are **on simulated chat**,
-   * deduped — this is what the cast opts into.
-   *
-   * A union rather than a per-instance lookup, because every goof on one chat source hears all
-   * of it: the cast has to fan out the same way or it would be rehearsing a shape the real
-   * channel does not have. Instances on `live` chat are excluded — the cast cannot reach them,
-   * and a real viewer's join is the only thing that should fill a live pool.
-   */
-  poolCommands(): string[] {
-    const commands = new Set<string>();
-    for (const [instanceId, runtime] of this.runtimes) {
-      if (this.routers.get(instanceId)?.mode() === "live") continue;
-      for (const command of runtime.poolCommands()) commands.add(command);
-    }
-    return [...commands];
-  }
-
   /* --- Rehearsal: takes and filler. ------------------------------------------------ */
 
   private rehearsalState(runtime: GoofInstanceRuntime): InstanceSnapshot["rehearsal"] {

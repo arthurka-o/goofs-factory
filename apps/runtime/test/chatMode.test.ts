@@ -133,32 +133,6 @@ describe("chat mode is per instance", () => {
     assert.equal(snap.chatMode, "live", "but it can raise the real channel from inside it");
   });
 
-  test("the cast does not fill a pool on a live instance", async () => {
-    const dry = seededGoof(platform, SPOTLIGHT).instanceId;
-    const live = createInstance(platform.db, {
-      id: "inst-spotlight-live",
-      streamerId: "test-streamer",
-      definitionId: SPOTLIGHT,
-      version: 1,
-    });
-    await platform.manager.setInstancePanelMode(live, "live");
-    await platform.manager.startInstance(dry);
-    await platform.manager.startInstance(live);
-
-    assert.deepEqual(
-      platform.manager.poolCommands(),
-      ["!play"],
-      "the dry goof's command is what the cast opts into"
-    );
-
-    await platform.manager.setInstancePanelMode(dry, "live");
-    assert.deepEqual(
-      platform.manager.poolCommands(),
-      [],
-      "with nothing on the cast, it has nothing to join"
-    );
-  });
-
   test("mode survives a runtime restart", async () => {
     // A non-contract instance: the seed pins the contract goofs' modes on every boot, which is
     // its own tested behaviour — this is about an ordinary install persisting a deliberate switch.
