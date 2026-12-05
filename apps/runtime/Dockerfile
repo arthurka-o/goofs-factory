@@ -2,7 +2,7 @@
 # workspace packages (@goofs/platform-primitives, @goofs/db, ...) that ship TS source with no build
 # step of their own; tsx's loader hook transpiles those on import same as it does in dev, so
 # there's one code path instead of two. Simplest thing that works at single-streamer scale
-# (Implementation Plan's stated bias) — revisit if/when this needs a leaner image.
+# (the bias this was built with) — revisit if/when this needs a leaner image.
 #
 # Copies the whole monorepo rather than cherry-picking package.json files: pnpm's lockfile
 # covers every workspace package, so a partial copy breaks `--frozen-lockfile`. Costs build

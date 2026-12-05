@@ -5,10 +5,10 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createDb } from "@goofs/db";
-import { seedGoofBundle } from "../../../apps/runtime/src/goof/seed";
+import { seedGoofBundle } from "../../apps/runtime/src/goof/seed";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-export const REPO_ROOT = resolve(HERE, "..", "..", "..");
+export const REPO_ROOT = resolve(HERE, "..", "..");
 const FIXTURES_DIR = resolve(HERE, "..", "fixtures");
 
 /** Seeded only here. See `fixtures/duet/state.ts` for why it is not a third contract goof. */
