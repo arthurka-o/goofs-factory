@@ -17,7 +17,7 @@ import type { AssetKind, StoredAsset } from "@/lib/asset-types";
 import { ActionDeck, deckActions, deskControls } from "./ActionDeck";
 import { OverlayPreview } from "./OverlayPreview";
 import { DevPane, SetupPane, SpendTally } from "./Panes";
-import { TwitchChat } from "./TwitchChat";
+import { TwitchChat, type ActiveTake } from "./TwitchChat";
 import { VersionsAndChanges } from "./VersionsAndChanges";
 import { G, GuideDock, GuideProvider, GuideToggle } from "./guide/Guide";
 import { expectsListener } from "./controlListeners";
@@ -79,11 +79,7 @@ export function ControlPanel({
   const [takeEvents, setTakeEvents] = useState<TakeEvent[]>([]);
   // The take the panel is showing — kept after it finishes so its result stays on screen until
   // dismissed. `rehearsal.playing` from the snapshot only says whether one is *running*.
-  const [activeTake, setActiveTake] = useState<{
-    index: number;
-    name: string;
-    mode: "auto" | "step";
-  } | null>(null);
+  const [activeTake, setActiveTake] = useState<ActiveTake | null>(null);
   // Switching to live chat opens a real EventSub subscription and blocks on Twitch confirming
   // it — a few seconds the first time. A repeat toggle against an already-open connection is a
   // runtime no-op and resolves in milliseconds; only the slow case earns a pending mark, so the
