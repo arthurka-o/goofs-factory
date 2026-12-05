@@ -18,7 +18,13 @@ import { recordPreInstallUsage } from "./usage";
  * One row per `RunEvent` in `generation_events`, and one `goof_usage_events` row per event that
  * carries usage — a gate that spends unrecorded money is the same bug as a round that does. The
  * whole event is the row's `payload`, so `GET /goofs/jobs/:id` hands the web back the list it was
- * given; the envelope columns are what a query reads.
+ * given.
+ *
+ * The envelope columns a query reads are `kind`, `seq` and `createdAt`: what happened, in what
+ * order, and when. `status` is written too, because the column is `NOT NULL` with no default —
+ * it is a value the insert has to supply, not a signal anything reads. What a call cost is not
+ * duplicated onto the event row either: it lives in `goof_usage_events`, the table that is
+ * read, and in the event's own payload.
  */
 
 /** What a chat run started from: the instance it was typed into, and the version that instance ran. */
@@ -61,12 +67,6 @@ export class RunLog {
         seq: this.nextSeq(run.runId),
         kind: event.kind,
         status: statusOf(event),
-        model: usage?.model ?? null,
-        inputTokens: usage?.inputTokens ?? null,
-        outputTokens: usage?.outputTokens ?? null,
-        cachedInputTokens: usage?.cachedInputTokens ?? null,
-        reasoningTokens: usage?.reasoningTokens ?? null,
-        latencyMs: usage?.latencyMs ?? null,
         payload: event,
       })
       .run();
