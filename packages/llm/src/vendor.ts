@@ -146,6 +146,7 @@ function createVendor(vendor: VendorName, override?: string): LlmProvider & LlmV
         system: opts.system,
         prompt: opts.prompt,
         maxOutputTokens: opts.maxOutputTokens ?? 4096,
+        ...temperatureFor(opts.temperature),
         ...reasoningFor(spec, opts.reasoning),
       });
       return {
@@ -160,6 +161,7 @@ function createVendor(vendor: VendorName, override?: string): LlmProvider & LlmV
         model,
         system: opts.system,
         maxOutputTokens: opts.maxOutputTokens,
+        ...temperatureFor(opts.temperature),
         ...reasoningFor(spec, opts.reasoning),
       };
       if (spec.schemaLeadsTheRequest) {
@@ -180,6 +182,17 @@ function createVendor(vendor: VendorName, override?: string): LlmProvider & LlmV
 function reasoningFor(spec: VendorSpec, effort: ReasoningEffort | undefined): { providerOptions?: ProviderOptions } {
   const options = effort === undefined ? undefined : spec.reasoningOptions?.(effort);
   return options === undefined ? {} : { providerOptions: options };
+}
+
+/**
+ * Spread into a call, so "asked for nothing" leaves `temperature` absent rather than an explicit
+ * `undefined` — the vendor's own default is the answer to a control nobody set.
+ *
+ * A vendor that cannot honour it is not an error here: Anthropic with thinking on drops the
+ * temperature and says so in a warning, which is the vendor's business, not ours.
+ */
+function temperatureFor(temperature: number | undefined): { temperature?: number } {
+  return temperature === undefined ? {} : { temperature };
 }
 
 /**

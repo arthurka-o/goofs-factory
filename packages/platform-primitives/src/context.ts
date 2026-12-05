@@ -336,6 +336,16 @@ export function createGoofContext<TState>(
           prompt: withShape,
           system: opts?.system,
           schema,
+          // The ceiling the goof asked for, forwarded. It used to be dropped here while the
+          // sibling `complete` path forwarded it, so a goof that asked for a short structured
+          // answer got the vendor's default instead — and a truncated structured answer is
+          // unparseable JSON, not a short one. That makes the ceiling a correctness control
+          // rather than a tuning knob.
+          maxOutputTokens: opts?.maxOutputTokens,
+          // Spread rather than assigned, so "the goof asked for no temperature" stays *absent*
+          // rather than becoming an explicit undefined: a vendor's default is the answer to a
+          // control nobody set.
+          ...(opts?.temperature === undefined ? {} : { temperature: opts.temperature }),
         });
         deps.onMetered?.({
           kind: "llm",
@@ -529,6 +539,9 @@ export function createGoofContext<TState>(
           prompt,
           system: opts?.system,
           maxOutputTokens: opts?.maxOutputTokens,
+          // Same convention as the structured path above: a temperature nobody asked for stays
+          // *absent*, so the vendor's default is what answers.
+          ...(opts?.temperature === undefined ? {} : { temperature: opts.temperature }),
         });
         deps.onMetered?.({
           kind: "llm",

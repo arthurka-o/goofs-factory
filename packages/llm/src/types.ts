@@ -22,6 +22,12 @@ export interface GenerateTextOptions {
   maxOutputTokens?: number;
   /** Unset leaves the vendor's default, which may be to think. */
   reasoning?: ReasoningEffort;
+  /**
+   * How much the answer may vary, on the vendor's own scale: lower is more repeatable, higher
+   * is looser. Unset leaves the vendor's default — a model that was not asked for a
+   * temperature is not a model that asked for the default one.
+   */
+  temperature?: number;
 }
 
 export interface GenerateObjectOptions<T> {
@@ -31,6 +37,8 @@ export interface GenerateObjectOptions<T> {
   /** A ceiling on the answer, set generously: a truncated answer is unparseable JSON, not a short one. */
   maxOutputTokens?: number;
   reasoning?: ReasoningEffort;
+  /** As on {@link GenerateTextOptions}: unset leaves the vendor's default. */
+  temperature?: number;
 }
 
 /** What the call cost, as the vendor counted it — reported, not estimated, because that is what is billed. */
