@@ -1,6 +1,13 @@
 import "server-only";
 import { and, eq, gte, sql } from "drizzle-orm";
-import { assets, goofUsageEvents, streamers } from "@goofs/db";
+import {
+  assets,
+  billedTokensSql,
+  goofUsageEvents,
+  platformTokensInRollingDay,
+  rollingDayCutoff,
+  streamers,
+} from "@goofs/db";
 import { db } from "./db";
 
 /**
@@ -56,7 +63,9 @@ export function streamerUsage(streamerId: string): StreamerUsage {
 /**
  * One streamer's rolling 24h spend, summed across every metered call — pre-install and
  * runtime, LLM and TTS — so a single number against which `BETA_TOKENS_PER_USER_PER_DAY` is
- * the cap. Cached input tokens count: vendor-billed at a discount is still vendor-billed.
+ * the cap. The cap itself is enforced by the runtime's limiter, against the same shared sum
+ * (`billedTokensSql` in `@goofs/db`): the number on this panel and the number that decides
+ * whether the streamer is cut off have to be the same number.
  *
  * The 24h window is *rolling* rather than calendar UTC: a streamer who hits the cap at 23:50
  * is back in budget at 23:50 the next day, and the math is just `now - 1 day`. The index on
@@ -71,11 +80,7 @@ export interface DailyStreamerUsage {
 export function dailyStreamerUsage(streamerId: string): DailyStreamerUsage {
   const row = db
     .select({
-      tokens: sql<number>`coalesce(sum(
-        coalesce(${goofUsageEvents.inputTokens}, 0)
-        + coalesce(${goofUsageEvents.cachedInputTokens}, 0)
-        + coalesce(${goofUsageEvents.outputTokens}, 0)
-      ), 0)`,
+      tokens: billedTokensSql(goofUsageEvents),
       ttsCharacters: sql<number>`coalesce(sum(${goofUsageEvents.characters}), 0)`,
       calls: sql<number>`count(*)`,
     })
@@ -83,7 +88,7 @@ export function dailyStreamerUsage(streamerId: string): DailyStreamerUsage {
     .where(
       and(
         eq(goofUsageEvents.streamerId, streamerId),
-        gte(goofUsageEvents.createdAt, sql`datetime('now', '-1 day')`)
+        gte(goofUsageEvents.createdAt, rollingDayCutoff)
       )
     )
     .get();
@@ -94,20 +99,15 @@ export function dailyStreamerUsage(streamerId: string): DailyStreamerUsage {
   };
 }
 
-/** Platform-wide rolling 24h tokens, the number against `BETA_TOKENS_TOTAL_PER_DAY`. */
+/**
+ * Platform-wide rolling 24h tokens, the number against `BETA_TOKENS_TOTAL_PER_DAY`.
+ *
+ * The query is shared with the runtime's limiter (`platformTokensInRollingDay` in
+ * `@goofs/db`) — same sum, same window — because it is the same number: the one the runtime
+ * enforces the platform cap against and the one this page reports.
+ */
 export function dailyPlatformTokens(): number {
-  const row = db
-    .select({
-      tokens: sql<number>`coalesce(sum(
-        coalesce(${goofUsageEvents.inputTokens}, 0)
-        + coalesce(${goofUsageEvents.cachedInputTokens}, 0)
-        + coalesce(${goofUsageEvents.outputTokens}, 0)
-      ), 0)`,
-    })
-    .from(goofUsageEvents)
-    .where(gte(goofUsageEvents.createdAt, sql`datetime('now', '-1 day')`))
-    .get();
-  return row?.tokens ?? 0;
+  return platformTokensInRollingDay(db);
 }
 
 /**
@@ -136,7 +136,7 @@ export function hoursUntilReset(streamerId: string): number {
     .where(
       and(
         eq(goofUsageEvents.streamerId, streamerId),
-        gte(goofUsageEvents.createdAt, sql`datetime('now', '-1 day')`)
+        gte(goofUsageEvents.createdAt, rollingDayCutoff)
       )
     )
     .get();
@@ -163,29 +163,25 @@ export interface StreamerAdminRow {
 }
 
 export function adminStreamerRows(): StreamerAdminRow[] {
+  // Every raw SQL field in a subquery needs an alias before the outer query can name it —
+  // drizzle refuses to reference an unaliased expression — and the alias has to be *unique*
+  // across the three joined subqueries, because the outer query refers to them unqualified.
+  // Without them this function threw before it ever reached the database.
   const dailyTokens = db
     .select({
       streamerId: goofUsageEvents.streamerId,
-      tokens: sql<number>`coalesce(sum(
-        coalesce(${goofUsageEvents.inputTokens}, 0)
-        + coalesce(${goofUsageEvents.cachedInputTokens}, 0)
-        + coalesce(${goofUsageEvents.outputTokens}, 0)
-      ), 0)`,
+      tokens: billedTokensSql(goofUsageEvents).as("daily_tokens_value"),
     })
     .from(goofUsageEvents)
-    .where(gte(goofUsageEvents.createdAt, sql`datetime('now', '-1 day')`))
+    .where(gte(goofUsageEvents.createdAt, rollingDayCutoff))
     .groupBy(goofUsageEvents.streamerId)
     .as("daily_tokens");
 
   const lifetimeTokens = db
     .select({
       streamerId: goofUsageEvents.streamerId,
-      tokens: sql<number>`coalesce(sum(
-        coalesce(${goofUsageEvents.inputTokens}, 0)
-        + coalesce(${goofUsageEvents.cachedInputTokens}, 0)
-        + coalesce(${goofUsageEvents.outputTokens}, 0)
-      ), 0)`,
-      lastActiveAt: sql<string | null>`max(${goofUsageEvents.createdAt})`,
+      tokens: billedTokensSql(goofUsageEvents).as("lifetime_tokens_value"),
+      lastActiveAt: sql<string | null>`max(${goofUsageEvents.createdAt})`.as("last_active_at"),
     })
     .from(goofUsageEvents)
     .groupBy(goofUsageEvents.streamerId)
@@ -194,7 +190,7 @@ export function adminStreamerRows(): StreamerAdminRow[] {
   const assetBytes = db
     .select({
       streamerId: assets.streamerId,
-      bytes: sql<number>`coalesce(sum(${assets.bytes}), 0)`,
+      bytes: sql<number>`coalesce(sum(${assets.bytes}), 0)`.as("asset_bytes_value"),
     })
     .from(assets)
     .groupBy(assets.streamerId)
@@ -250,11 +246,7 @@ export function platformDailyHistory(days: number): DailyTotalPoint[] {
   const rows = db
     .select({
       date: sql<string>`date(${goofUsageEvents.createdAt})`,
-      tokens: sql<number>`coalesce(sum(
-        coalesce(${goofUsageEvents.inputTokens}, 0)
-        + coalesce(${goofUsageEvents.cachedInputTokens}, 0)
-        + coalesce(${goofUsageEvents.outputTokens}, 0)
-      ), 0)`,
+      tokens: billedTokensSql(goofUsageEvents),
     })
     .from(goofUsageEvents)
     .where(gte(sql`date(${goofUsageEvents.createdAt})`, cutoff))
