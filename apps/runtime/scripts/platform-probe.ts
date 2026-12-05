@@ -12,7 +12,8 @@
  * channel" from "broken integration".
  *
  * What it verifies:
- *   1. Auth — the stored user token refreshes and its grant covers the event scopes.
+ *   1. Auth — the stored user token refreshes and its grant covers the event scopes; a scope it
+ *      does not carry fails the probe, here as in `twitch-probe`.
  *   2. Viewer count / stream phase — one real Helix `GET /streams`, the exact call
  *      `TwitchPlatformSource.pollViewers()` makes. This half is fully verifiable: it is a plain
  *      request/response.
@@ -30,15 +31,9 @@
  *
  *   pnpm --filter @goofs/runtime platform-probe -- [seconds] [--trigger]
  */
-import { eq } from "drizzle-orm";
 import { EventSubWsListener } from "@twurple/eventsub-ws";
-import { streamers } from "@goofs/db";
-// Also imported for its side effect: it is what anchors `.env` to the repo root.
-import { env } from "../src/env";
-import { db } from "../src/db";
-import { TwitchAuthSession } from "@goofs/twitch/real";
-import { TWITCH_SCOPES } from "../src/chatSource/twitch";
 import { dropSep, fail } from "./lib/cli";
+import { assertGrant, CONNECT_FLOW_HINT, preflight, readGrant, resolveSession } from "./lib/twitch";
 
 const positional = dropSep(process.argv.slice(2));
 const listenSeconds = Number(positional[0]) || 45;
@@ -47,67 +42,21 @@ const showTriggers = process.argv.includes("--trigger");
 /** Matches `SUBSCRIPTION_TIMEOUT_MS` in `@goofs/twitch/real` — the runtime's own patience. */
 const ACCEPT_TIMEOUT_MS = 15_000;
 
-if (!env.twitchClientId || !env.twitchClientSecret) {
-  fail(
-    "TWITCH_CLIENT_ID / TWITCH_CLIENT_SECRET are not set",
-    "Register an app at https://dev.twitch.tv/console/apps and put both in the root .env"
-  );
-}
-
-const [row] = await db
-  .select()
-  .from(streamers)
-  .where(eq(streamers.id, env.streamerId))
-  .limit(1);
-
-if (!row) fail(`No streamer row for STREAMER_ID=${env.streamerId}`, "Start the runtime once to seed it");
-if (!row.twitchAccessTokenEnc || !row.twitchUserId) {
-  fail(
-    `Streamer ${env.streamerId} has no stored Twitch tokens`,
-    `Open ${process.env.SITE_URL ?? "http://localhost:3000"} and sign in with Twitch` +
-      ` (as ${env.streamerTwitchLogin || "the dogfood login"}, so this row is the one claimed)`
-  );
-}
-
-console.log(`streamer=${env.streamerId} twitchLogin=${row.twitchLogin} twitchUserId=${row.twitchUserId}`);
+const row = await preflight();
 
 /* --- 1. Auth and scopes -------------------------------------------------------------------- */
 
-const authSession = new TwitchAuthSession({
-  db,
-  streamerId: env.streamerId,
-  clientId: env.twitchClientId,
-  clientSecret: env.twitchClientSecret,
-});
-
-let session;
-try {
-  session = await authSession.ensure();
-} catch (error) {
-  fail("auth session could not be built", error instanceof Error ? error.message : String(error));
-}
+const { session } = await resolveSession();
 const uid = session.broadcasterUserId;
 
 /**
- * Asked of Twitch *after* `ensure()` has refreshed the stored token, so this is the grant on
- * the token step 3 will actually subscribe with — not the possibly-stale one in the DB row. A
- * missing event scope here predicts exactly which subscriptions will be rejected.
+ * The grant, read from the token the subscriptions below will actually use — see `readGrant`
+ * for why the refreshed token is the one to ask about. The scopes are kept for the per-type
+ * diagnosis further down: a subscription Twitch rejects is almost always a scope it never had.
+ * The verdict at the end asks this same grant the same question `twitch-probe` asks it.
  */
-let grantedScopes: string[] = [];
-try {
-  // `asUser` so this is the broadcaster's token, not an app token (which has no scopes).
-  const info = await session.apiClient.asUser(uid, (ctx) => ctx.getTokenInfo());
-  grantedScopes = info.scopes ?? [];
-  console.log(`token ok: login=${info.userName ?? "?"} scopes=[${grantedScopes.join(", ")}]`);
-  const missing = TWITCH_SCOPES.filter((scope) => !grantedScopes.includes(scope));
-  if (missing.length) {
-    console.log(`  missing scope(s): ${missing.join(", ")}`);
-    console.log(`  → re-run the Twitch connect flow; disconnect the app at`);
-    console.log(`    https://www.twitch.tv/settings/connections first so the consent screen re-shows`);
-  }
-} catch (error) {
-  console.log(`could not read token info: ${error instanceof Error ? error.message : String(error)}`);
-}
+const grant = await readGrant(session);
+const grantedScopes = grant.scopes;
 
 /* --- 2. Viewer count / stream phase (Helix) ---------------------------------------------- */
 
@@ -234,11 +183,14 @@ listener.stop();
 
 /* --- verdict --------------------------------------------------------------------------- */
 
+// The grant is the gate here as it is in `twitch-probe`: a scope this token does not carry means
+// the goof that needs it breaks during a stream, not during a probe. The per-type results above
+// are worth printing first — they say which subscriptions Twitch rejected — so the verdict on
+// the grant comes after them.
+assertGrant(grant);
+
 if (rejected > 0) {
-  fail(
-    `${rejected} of ${registered.length} EventSub subscription(s) rejected`,
-    "Re-run the Twitch connect flow — a scope is only granted if it was asked for at authorize time"
-  );
+  fail(`${rejected} of ${registered.length} EventSub subscription(s) rejected`, CONNECT_FLOW_HINT);
 }
 console.log(
   received > 0
