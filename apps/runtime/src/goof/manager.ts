@@ -5,7 +5,7 @@ import {
   goofInstances,
   type Db,
 } from "@goofs/db";
-import { BUNDLE_STATE, SDK_VERSION, type ChatSource, type TwitchSource } from "@goofs/goof-sdk";
+import { SDK_VERSION, type ChatSource, type TwitchSource } from "@goofs/goof-sdk";
 import type { LlmProvider } from "@goofs/llm";
 import type { SynthesisResult, TtsRegistry } from "@goofs/tts";
 import { TwitchSourceRouter, type SimulatedTwitchSource } from "@goofs/twitch";
@@ -17,6 +17,7 @@ import type { TwitchSources } from "../twitch/registry";
 import { asDescriptors, pruneControlValues } from "./controlValues";
 import { compileBundle, type CompiledBundle } from "./loader";
 import { GoofInstanceRuntime } from "./instance";
+import { stateCompatibleWith } from "./library";
 import { TakePlayer } from "./takePlayer";
 import { usageTotals } from "./usage";
 
@@ -499,8 +500,11 @@ export class GoofManager {
 
   /**
    * Whether switching `instanceId` to `version` of `definitionId` can keep the goof's live
-   * state — i.e. `state.ts` is byte-identical to what the instance runs now. The Versions
-   * panel shows this so a rollback that will wipe the board says so first.
+   * state. The Versions panel shows this so a rollback that will wipe the board says so first.
+   *
+   * The rule is {@link stateCompatibleWith}'s — the same one `listVersions` renders the panel
+   * from, so the panel and this route cannot tell the streamer two different things about the
+   * same switch.
    */
   stateCompatible(instanceId: string, definitionId: string, version: number): boolean {
     const [instance] = this.deps.db
@@ -515,10 +519,7 @@ export class GoofManager {
     if (!instance) return false;
     const current = this.versionRow(instance.goofDefinitionId, instance.pinnedVersion);
     const next = this.versionRow(definitionId, version);
-    return (
-      current?.files[BUNDLE_STATE] !== undefined &&
-      current.files[BUNDLE_STATE] === next?.files[BUNDLE_STATE]
-    );
+    return stateCompatibleWith(current, next);
   }
 
   async snapshot(instanceId: string): Promise<InstanceSnapshot> {
