@@ -16,8 +16,8 @@ Three source tiers, and the difference matters when a decision rests on one of t
 | **Reported** | A research agent read it and told me. I did not open it. |
 | **Self-reported** | The number comes from the party that benefits from it. |
 
-Nothing under `quarantine/` was read. Everything about our project in here comes from
-`docs/`, from the `harness_*.md` documents, and from the code.
+Everything about our project in here comes from `docs/`, from `docs/harness/`, and from the
+code.
 
 **This is the evidence, not a design.** It is the literature, and the list of decisions
 the evidence forces or suggests. The decisions are Arthur's, and several of them change a

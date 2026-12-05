@@ -6,8 +6,8 @@ import { REPO_ROOT, seededGoof, type TestPlatform } from "./harness";
 /**
  * Shared bits for the contract tests.
  *
- * `contract.test.ts` covered the four M-numbered "done when"s plus a few follow-on claims
- * (TTS provider-agnosticism, the `audio` control kind, the `twitch:viewers` capability).
+ * One `contract.test.ts` used to cover the four M-numbered "done when"s plus a few follow-on
+ * claims (TTS provider-agnosticism, the `audio` control kind, the `twitch:viewers` capability).
  * Splitting that into one file per describe turned these into the only pieces each one needs.
  */
 

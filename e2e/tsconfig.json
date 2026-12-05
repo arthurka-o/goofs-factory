@@ -1,5 +1,5 @@
 {
-  "extends": "../../tsconfig.base.json",
+  "extends": "../tsconfig.base.json",
   "compilerOptions": {
     // DOM as well as Node: this package runs in Node, but the fixture's `view.tsx` and the
     // in-page samplers passed to `page.evaluate` are browser code that Node never executes.

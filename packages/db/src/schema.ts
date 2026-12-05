@@ -55,9 +55,9 @@ export const streamers = sqliteTable(
 
 /**
  * A signed-in browser. One row per login; the id is an opaque token carried in an httpOnly
- * cookie. Twitch OAuth is the only sign-in ([Implementation Plan] "doubles as site login"), so
- * there is no password or email-verification state to keep here — just the streamer this
- * browser is acting as, and when the session lapses.
+ * cookie. Twitch OAuth is the only sign-in (it doubles as site login), so there is no password
+ * or email-verification state to keep here — just the streamer this browser is acting as, and
+ * when the session lapses.
  *
  * Deleted on logout and on expiry; cascades with the streamer.
  */
