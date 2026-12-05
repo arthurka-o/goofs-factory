@@ -9,6 +9,7 @@ import type { SimulatedTwitchSource } from "@goofs/twitch";
 import type { RuntimeEvent } from "@goofs/types";
 import type { GoofInstanceRuntime } from "./instance";
 import type { SimulatedChatSource } from "../chatSource/simulated";
+import { usesBeatPacing } from "./beats";
 
 /**
  * Plays one of a goof's `logic.test.ts` cases against its **live** instance so the streamer
@@ -369,17 +370,6 @@ class LiveGoofTest implements GoofTest<unknown>, TwitchTestSteps {
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-/**
- * Whether a case paces on `test.beat(...)` rather than on every action.
- *
- * A source scan of the compiled case function — `.beat(` survives compilation, and the
- * generator never reaches the handle through an alias. Wrong only for a hand-written case that
- * does, which then just paces per action: the safe direction.
- */
-function usesBeatPacing(run: GoofTestCase<unknown, PlatformId>["run"]): boolean {
-  return /\.beat\s*\(/.test(run.toString());
 }
 
 /** JSON-shaped deep equality, matching the CI harness — goof state is JSON by contract. */
