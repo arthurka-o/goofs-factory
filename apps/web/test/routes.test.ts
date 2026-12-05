@@ -30,15 +30,12 @@ process.env.RUNTIME_PUBLIC_URL = "http://runtime.test";
 process.env.INTERNAL_API_TOKEN = "internal-token";
 
 const {
-  generationEvents,
-  generationRuns,
   goofDefinitions,
   goofInstances,
   sessions,
   streamers,
 } = await import("@goofs/db");
 const { db } = await import("@/lib/db");
-const { eq } = await import("drizzle-orm");
 const uploads = await import("@/app/api/uploads/[file]/route");
 const assetsRoute = await import("@/app/api/assets/route");
 const assetFileRoute = await import("@/app/api/assets/[file]/route");
