@@ -127,12 +127,3 @@ export function resolveTtsProvider(): TtsProvider {
     throw err;
   }
 }
-
-/**
- * Whether the *operator asked for* real speech. Distinct from `provider.audible`, which says
- * whether they actually got it — the gap between the two is exactly the "you set
- * TTS_PROVIDER but no key" case, and the panel wants to name it rather than paper over it.
- */
-export function isTtsRequested(): boolean {
-  return readTtsProviderName() !== "silent";
-}

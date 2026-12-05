@@ -1,10 +1,10 @@
 import { createFixtureProvider } from "./fixture";
-import { createAnthropicProvider, createDeepSeekProvider, createLlmVendor, createMinimaxProvider, createOpenAiProvider, parseAnswerAsText, schemaFooter, usageOf } from "./vendor";
+import { createDeepSeekProvider, createLlmVendor, parseAnswerAsText, schemaFooter, usageOf } from "./vendor";
 import { LlmNotConfiguredError, type LlmProvider, type LlmVendor } from "./types";
 
 export * from "./types";
 export { createFixtureProvider } from "./fixture";
-export { createAnthropicProvider, createDeepSeekProvider, createLlmVendor, createMinimaxProvider, createOpenAiProvider, parseAnswerAsText, schemaFooter, usageOf } from "./vendor";
+export { createDeepSeekProvider, createLlmVendor, parseAnswerAsText, schemaFooter, usageOf } from "./vendor";
 
 /** Adding a vendor appends here, so inference below never changes what an existing `.env` resolves to. */
 const NAMES = ["anthropic", "openai", "deepseek", "minimax", "fixture"] as const;
@@ -65,12 +65,16 @@ function fixture(): LlmProvider & LlmVendor {
   return { ...createFixtureProvider(), reasoning: () => undefined, answer: "tool" };
 }
 
-/** The provider a *running goof* is handed. */
-export function resolveLlmProvider(role: LlmRole = "default"): LlmProvider {
+/**
+ * The provider a *running goof* is handed — and, because one registration builds one object, the
+ * vendor face as well. A running goof only ever calls the provider methods; the harness's model
+ * port wants the vendor face, and both come from the same resolved vendor.
+ */
+export function resolveLlmProvider(role: LlmRole = "default"): LlmProvider & LlmVendor {
   return resolve(role);
 }
 
 /** The same choice of vendor and model, as the harness's model port needs it. */
-export function resolveLlmVendor(role: LlmRole = "default"): LlmVendor {
-  return resolve(role);
+export function resolveLlmVendor(role: LlmRole = "default"): LlmProvider & LlmVendor {
+  return resolveLlmProvider(role);
 }

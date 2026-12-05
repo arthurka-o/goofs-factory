@@ -296,7 +296,6 @@ export const goofInstances = sqliteTable(
       .$type<Record<string, VoiceBinding | string>>()
       .notNull()
       .default({}),
-    anchor: text("anchor").notNull().default("bottom-center"),
     /**
      * Per *instance*, not per streamer and not per definition — so revoking one goof's
      * Browser Source URL doesn't invalidate every other one the streamer has configured,
@@ -499,8 +498,9 @@ export const generationRuns = sqliteTable(
  * reordering an event needs no migration — the known set and the payload shapes are `RunEvent`
  * in `@goofs/types`, and the mapping from a kind to a word a streamer reads is a web concern
  * that never enters a shared package. What this table guarantees is the envelope: a run has
- * ordered events, each carries timing, a status, token counts where a model was called, and a
- * JSON payload.
+ * ordered events, each carries a status, a time and a JSON payload. **The token counts are not
+ * on the row**: what a call cost lives in `goof_usage_events`, the table that is read, and in
+ * the event's own payload.
  *
  * `round`, `role`, `retries` and `files` were written by the path this replaced and are left
  * as they are: the harness writes one row per event and keeps no bundle on a failed run.
@@ -520,7 +520,7 @@ export const generationEvents = sqliteTable(
     status: text("status").notNull(),
     /** Not written any more: a turn's number is in its payload. */
     round: integer("round"),
-    /** From `Usage`, on events that made a model call; null otherwise. */
+    /** Not written any more: the model a call used is in `goof_usage_events` and in the payload. */
     model: text("model"),
     /** Not written any more: there is one model role. */
     role: text("role"),
