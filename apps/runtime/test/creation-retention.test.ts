@@ -180,8 +180,10 @@ describe("the generation log's retention window", () => {
 
     const stageRow = events.find((e) => e.kind === "stage")!;
     assert.equal(stageRow.status, "refused", "the envelope column says so too");
-    assert.equal(stageRow.inputTokens, 12, "token counts are kept");
-    assert.equal(stageRow.outputTokens, 5, "both of them");
+    assert.equal(stageRow.inputTokens, null, "the row does not duplicate what the call cost");
+    assert.equal(stageRow.outputTokens, null, "neither token count");
+    assert.equal(stage.usage?.inputTokens, 12, "the cost is read from the payload instead");
+    assert.equal(stage.usage?.outputTokens, 5, "both of them");
 
     const turn = payloadOf(events, "turn");
     assert.deepEqual(
