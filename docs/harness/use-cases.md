@@ -7,7 +7,7 @@
 ---
 
 Use cases only. Rules and preferences live in `AGENTS.md`. The model's knowledge of the
-platform lives in `harness_knowledge_base.md`.
+platform lives in `knowledge-base.md`.
 
 ### How the streamer experiences it
 
@@ -70,7 +70,7 @@ the document being approved. See the ordering under "What it produces".
 
 The model needs to know what we are able to do — every connection and every integration we
 can do. That is
-**[`harness_knowledge_base.md`](harness_knowledge_base.md)**.
+**[`knowledge-base.md`](knowledge-base.md)**.
 
 ### What it produces
 

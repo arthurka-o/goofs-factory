@@ -16,7 +16,7 @@ export type LlmProviderName = (typeof NAMES)[number];
  * above this package may say one.
  *
  * - `draft` — scenario drafting, and only that: on `deepseek-v4-flash` it held both rules
- *   `scenario-probe` checks while halving the wait before the review screen appears.
+ *   the scenarios battery checks while halving the wait before the review screen appears.
  * - `default` — everything else. Triage stays here because on flash the ten-case battery scored 8/10
  *   where the default model scores 10/10 twice over: not wrong about the misses, *inconsistent* about
  *   them, which is worse for the one call that can end a generation. A generation round stays here

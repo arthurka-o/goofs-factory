@@ -3,7 +3,7 @@
 * **Author:** research agent
 * **Status:** Research input to the harness design
 * **Date:** 2026-11-30
-* **Companion to:** `harness_software_factory.md` (the *software-factory* literature). This document covers the
+* **Companion to:** `harness-software-factory.md` (the *software-factory* literature). This document covers the
   *practice and tooling* literature: what actually works day to day, how harnesses are built, how they are
   evaluated, and where the evidence stops.
 

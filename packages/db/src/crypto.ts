@@ -1,8 +1,8 @@
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 
 /**
- * AES-256-GCM at-rest encryption for Twitch tokens (Implementation Plan: "Access + refresh
- * tokens stored encrypted in SQLite"). Key comes from TOKEN_ENCRYPTION_KEY (32 bytes, base64).
+ * AES-256-GCM at-rest encryption for Twitch tokens — access and refresh tokens are stored
+ * encrypted in SQLite. Key comes from TOKEN_ENCRYPTION_KEY (32 bytes, base64).
  */
 function getKey(): Buffer {
   const b64 = process.env.TOKEN_ENCRYPTION_KEY;
