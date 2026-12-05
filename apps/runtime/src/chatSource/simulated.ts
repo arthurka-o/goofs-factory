@@ -110,11 +110,6 @@ export class SimulatedChatSource implements ChatSource {
     return this.deps.source ?? REHEARSAL_SOURCE;
   }
 
-  /** The fabricated viewers, so the panel can show who is in the room. */
-  cast(): readonly CastMember[] {
-    return CAST;
-  }
-
   isFilling(): boolean {
     return this.fillerTimer !== null;
   }

@@ -158,19 +158,6 @@ export class GoofInstanceRuntime {
     return this.running;
   }
 
-  /**
-   * The pool commands this goof has registered, live from the running context.
-   *
-   * Read from the handle rather than from `this.pool`, and the difference matters: `this.pool`
-   * is the *persisted* snapshot, which only gains a command once somebody has joined it. The
-   * registry knows the command the moment `pool.create()` runs. Rehearsal needs the earlier
-   * one — its whole job is to produce the first join, so waiting for one would deadlock.
-   */
-  poolCommands(): string[] {
-    if (!this.handle) return [];
-    return Object.keys(this.handle.currentPool());
-  }
-
   async start(): Promise<void> {
     if (this.running) return;
 
@@ -508,10 +495,6 @@ export class GoofInstanceRuntime {
     this.durable.update({ voiceBindings: bindings });
   }
 
-  flush(): void {
-    this.durable.flush();
-  }
-
   /* --- Take playback. Driven by TakePlayer. ------------------------------------------ */
 
   /** This goof's `logic.test.ts` cases, in bundle order — the takes the panel can play. */
@@ -519,7 +502,15 @@ export class GoofInstanceRuntime {
     return this.deps.compiled.tests;
   }
 
-  /** What a case's `test.state()` / `controls()` / `pool()` read while a take drives this. */
+  /**
+   * What a case's `test.state()` / `controls()` / `pool()` read while a take drives this.
+   *
+   * The pool comes from the live registry rather than from `this.pool`, and the difference
+   * matters: `this.pool` is the *persisted* snapshot, which only gains a command once
+   * somebody has joined it, while the registry knows the command the moment `pool.create()`
+   * runs. A take needs the earlier one — its whole job is to produce the first join, so
+   * waiting for one would deadlock.
+   */
   currentState(): unknown {
     return this.data;
   }

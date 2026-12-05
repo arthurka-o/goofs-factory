@@ -9,7 +9,6 @@ import {
 } from "@goofs/db";
 import { BUNDLE_STATE, type GoofCapability } from "@goofs/goof-sdk";
 import type { DeleteImpact, LibraryGoofSummary, Scenario, VersionSummary } from "@goofs/types";
-import { asDescriptors } from "./controlValues";
 import { storeGoofVersion, type StoreOptions } from "./seed";
 
 /**

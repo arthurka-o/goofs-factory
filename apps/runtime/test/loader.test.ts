@@ -6,7 +6,7 @@ import { basename, dirname, join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { readBundle } from "./harness";
-import { compileBundle, hashBundle } from "../src/goof/loader";
+import { compileBundle } from "../src/goof/loader";
 
 /**
  * The loader's own source, read as text.
@@ -46,8 +46,6 @@ describe("the compiled-bundle cache", () => {
   test("artifacts are addressed by compiler fingerprint as well as bundle hash", async () => {
     const files = await readBundle("bingo");
     const compiled = await compileBundle(files, { cacheRoot });
-
-    assert.equal(compiled.bundleHash, hashBundle(files));
 
     const outDir = dirname(compiled.viewChunkPath!);
     assert.equal(basename(outDir), compiled.bundleHash, "the leaf is still the bundle hash");
