@@ -29,14 +29,12 @@ export type DraftRowInput = Scenario & { edited: boolean };
 export interface ScenarioDraftProps {
   rows: DraftRowInput[];
   problems: ScenarioProblem[];
-  /** History renders these as plain text — there is nobody left to approve them. */
-  readOnly?: boolean;
   onApprove?: (scenarios: SubmittedScenario[]) => void;
 }
 
 let nextKey = 0;
 
-export function ScenarioDraft({ rows: incoming, problems, readOnly = false, onApprove }: ScenarioDraftProps) {
+export function ScenarioDraft({ rows: incoming, problems, onApprove }: ScenarioDraftProps) {
   const [rows, setRows] = useState<DraftRow[]>(() =>
     incoming.map((row, index) => ({
       ...row,
@@ -99,7 +97,7 @@ export function ScenarioDraft({ rows: incoming, problems, readOnly = false, onAp
 
       <ol className="gt-draft-list">
         {rows.map((row) => {
-          const isEditing = !readOnly && editing === row.key;
+          const isEditing = editing === row.key;
           const className = `gt-draft-row${row.problem ? " is-parked" : ""}${row.edited ? " is-edited" : ""}${isEditing ? " is-editing" : ""}`;
           return (
             <li key={row.key} className={className}>
@@ -134,12 +132,11 @@ export function ScenarioDraft({ rows: incoming, problems, readOnly = false, onAp
                   <button
                     type="button"
                     className="gt-draft-text"
-                    disabled={readOnly}
                     onClick={() => {
                       setEditing(row.key);
                       setDraft(row.text);
                     }}
-                    title={readOnly ? undefined : "Click to change this sentence"}
+                    title="Click to change this sentence"
                   >
                     {row.text}
                   </button>
@@ -165,7 +162,7 @@ export function ScenarioDraft({ rows: incoming, problems, readOnly = false, onAp
         })}
       </ol>
 
-      {!readOnly && onApprove ? (
+      {onApprove ? (
         <div className="gt-draft-actions">
           <button type="button" className="primary" disabled={approved.length === 0} onClick={() => onApprove(approved)}>
             Build it
