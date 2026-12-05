@@ -18,30 +18,24 @@ import { useRouter } from "next/navigation";
 const STORAGE_KEY = "goofs.firstRunSeen";
 
 type Slide = {
-  /** Image source for the slide. `null` renders a placeholder slot until art lands. */
-  image: { src: string; alt: string } | null;
   headline: string;
   body: string;
 };
 
 const SLIDES: Slide[] = [
   {
-    image: null,
     headline: "What is this.",
     body: "Goofs are tiny interactive widgets your viewers trigger from chat. You drop them into OBS like a browser source.",
   },
   {
-    image: null,
     headline: "Pick or build.",
     body: "The library has ready-made ones. Or describe what you want and we'll build it for you.",
   },
   {
-    image: null,
     headline: "You're in control.",
     body: "A panel on your laptop runs them. Test mode rehearses against a fake chat before going live.",
   },
   {
-    image: null,
     headline: "Try one.",
     body: "Open a library goof, copy its browser source URL into OBS, and you're on stream.",
   },
@@ -121,11 +115,7 @@ export function FirstRun() {
     >
       <div className="firstrun-card">
         <div className="firstrun-image" aria-hidden>
-          {slide.image ? (
-            <img className="firstrun-image-img" src={slide.image.src} alt={slide.image.alt} />
-          ) : (
-            <span className="firstrun-image-placeholder">picture TBD</span>
-          )}
+          <span className="firstrun-image-placeholder">picture TBD</span>
         </div>
 
         <h2 id="firstrun-headline" className="firstrun-headline">

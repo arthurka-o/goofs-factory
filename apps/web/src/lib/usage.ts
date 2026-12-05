@@ -9,14 +9,10 @@ import { db } from "./db";
  * Deliberately not money and not "goof tokens": the conversion rates are undecided
  * ([Business Model]) and a made-up figure on a streamer's screen would be believed. The
  * dashboard shows these raw counts alongside the per-day window.
- *
- * `generationCalls` is LLM spend with no instance attached — triage, drafting, tests and every
- * repair round happen before an instance exists, so a null `goofInstanceId` is the marker.
  */
 export interface StreamerUsage {
   tts: { calls: number; characters: number };
   llm: { calls: number; inputTokens: number; outputTokens: number };
-  generationCalls: number;
   providers: string[];
 }
 
@@ -25,7 +21,6 @@ export function streamerUsage(streamerId: string): StreamerUsage {
     .select({
       kind: goofUsageEvents.kind,
       provider: goofUsageEvents.provider,
-      preInstall: sql<number>`(${goofUsageEvents.goofInstanceId} is null)`,
       calls: sql<number>`count(*)`,
       characters: sql<number>`coalesce(sum(${goofUsageEvents.characters}), 0)`,
       inputTokens: sql<number>`coalesce(sum(${goofUsageEvents.inputTokens}), 0)`,
@@ -33,17 +28,12 @@ export function streamerUsage(streamerId: string): StreamerUsage {
     })
     .from(goofUsageEvents)
     .where(eq(goofUsageEvents.streamerId, streamerId))
-    .groupBy(
-      goofUsageEvents.kind,
-      goofUsageEvents.provider,
-      sql`(${goofUsageEvents.goofInstanceId} is null)`
-    )
+    .groupBy(goofUsageEvents.kind, goofUsageEvents.provider)
     .all();
 
   const usage: StreamerUsage = {
     tts: { calls: 0, characters: 0 },
     llm: { calls: 0, inputTokens: 0, outputTokens: 0 },
-    generationCalls: 0,
     providers: [],
   };
   const providers = new Set<string>();
@@ -57,7 +47,6 @@ export function streamerUsage(streamerId: string): StreamerUsage {
       usage.llm.calls += row.calls;
       usage.llm.inputTokens += row.inputTokens;
       usage.llm.outputTokens += row.outputTokens;
-      if (row.preInstall) usage.generationCalls += row.calls;
     }
   }
   usage.providers = [...providers].sort();

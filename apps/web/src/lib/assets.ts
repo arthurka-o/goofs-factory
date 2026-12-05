@@ -1,7 +1,7 @@
 import "server-only";
 import { mkdir, readFile, readdir, stat, unlink, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { and, eq, sql } from "drizzle-orm";
 import { assets, type AssetRow } from "@goofs/db";
 import { db } from "./db";
@@ -58,6 +58,12 @@ export const ASSET_QUOTA_BYTES = MAX_TOTAL_BYTES_PER_STREAMER;
 
 /** TTS cache directory: same path the runtime's `TTS_AUDIO_DIR` resolves to. */
 const TTS_DIR = env.ttsAudioDir;
+
+/**
+ * Where the uploaded files live. `env.uploadsDir` is already absolute — `env.ts` anchors it to
+ * the repo root — so there is nothing left to resolve against the working directory.
+ */
+const UPLOADS_DIR = env.uploadsDir;
 
 /**
  * Bytes on disk in the TTS audio cache. Files are content-shaped but not content-addressed —
@@ -177,9 +183,8 @@ export async function storeUpload(streamerId: string, file: File): Promise<Uploa
   }
 
   const id = randomUUID();
-  const dir = resolve(process.cwd(), env.uploadsDir);
-  await mkdir(dir, { recursive: true });
-  await writeFile(resolve(dir, `${id}${type.ext}`), Buffer.from(await file.arrayBuffer()));
+  await mkdir(UPLOADS_DIR, { recursive: true });
+  await writeFile(join(UPLOADS_DIR, `${id}${type.ext}`), Buffer.from(await file.arrayBuffer()));
 
   const name = cleanName(file.name) || defaultName(type.kind);
   db.insert(assets)
@@ -234,7 +239,7 @@ export async function readAssetFile(fileSegment: string): Promise<AssetBytes | n
   if (!row || row.ext.toLowerCase() !== ext.toLowerCase()) return null;
 
   try {
-    const bytes = await readFile(resolve(process.cwd(), env.uploadsDir, `${id}${row.ext}`));
+    const bytes = await readFile(join(UPLOADS_DIR, `${id}${row.ext}`));
     return { bytes, contentType };
   } catch {
     return null;
@@ -252,7 +257,7 @@ export async function deleteAsset(streamerId: string, id: string): Promise<boole
 
   db.delete(assets).where(eq(assets.id, id)).run();
   try {
-    await unlink(resolve(process.cwd(), env.uploadsDir, `${id}${row.ext}`));
+    await unlink(join(UPLOADS_DIR, `${id}${row.ext}`));
   } catch {
     /* the row is the source of truth; a missing file is not an error worth surfacing */
   }
@@ -271,5 +276,3 @@ function cleanName(filename: string): string {
 function defaultName(kind: AssetKind): string {
   return kind === "audio" ? "Sound" : "Image";
 }
-
-export const _internals = { MAX_BYTES, MAX_TOTAL_BYTES_PER_STREAMER, TYPES };
