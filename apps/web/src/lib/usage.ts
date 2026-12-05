@@ -133,12 +133,23 @@ export function platformAssetsBytes(): number {
   return row?.bytes ?? 0;
 }
 
-/** Hours until a fresh 24h rolling window has no overlap with the oldest row in the window. */
-export function hoursUntilReset(): number {
+/**
+ * Hours until *this streamer's* rolling 24h window is clear of their own oldest call.
+ *
+ * Scoped to the streamer, like `dailyStreamerUsage` above: the panel promises "your oldest
+ * call ages out", and a platform-wide window set the countdown by the heaviest user's row
+ * instead — wrong for everyone else, and a table-wide scan on every dashboard render.
+ */
+export function hoursUntilReset(streamerId: string): number {
   const row = db
     .select({ oldest: sql<string | null>`min(${goofUsageEvents.createdAt})` })
     .from(goofUsageEvents)
-    .where(gte(goofUsageEvents.createdAt, sql`datetime('now', '-1 day')`))
+    .where(
+      and(
+        eq(goofUsageEvents.streamerId, streamerId),
+        gte(goofUsageEvents.createdAt, sql`datetime('now', '-1 day')`)
+      )
+    )
     .get();
   if (!row?.oldest) return 24;
   const ageMs = Date.now() - Date.parse(row.oldest);
