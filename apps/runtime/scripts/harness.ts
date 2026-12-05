@@ -25,9 +25,11 @@ import {
   type BundleFiles, type Harness, type Model, type PromptName, type PromptSlots, type RunTests,
   type WorkedExample,
 } from "@goofs/harness";
-import { resolveLlmVendor } from "@goofs/llm";
+// The token counts are printed by the package's own formatter: it phrases the cached figure as a
+// subset of the input one, so a reader does not add them.
+import { formatUsage, resolveLlmVendor } from "@goofs/llm";
 import { extensionForContentType, resolveTtsProvider } from "@goofs/tts";
-import type { Problem, RunEvent, Scenario, Usage } from "@goofs/types";
+import type { Problem, RunEvent, Scenario } from "@goofs/types";
 import { env } from "../src/env";
 import { loadWorkedExample } from "../src/goof/example";
 import { definitionScenarios } from "../src/goof/library";
@@ -100,7 +102,7 @@ export async function runCli(argv: string[], cli: Cli): Promise<number> {
       signal,
     };
     const { object, usage } = await cli.model.complete(request);
-    cli.say(`${cli.model.name}/${cli.model.model}: ${JSON.stringify(object)} — ${spent(usage)}`);
+    cli.say(`${cli.model.name}/${cli.model.model}: ${JSON.stringify(object)} — ${formatUsage(usage)}`);
     return 0;
   }
   if (command === "tts") {
@@ -142,7 +144,7 @@ async function stages(name: keyof typeof STAGES, args: Args, flags: Flags, cli: 
     const scored = item.expect === undefined || (object as { verdict?: string }).verdict === item.expect;
     if (!scored) misses += 1;
     const label = item.name ?? JSON.stringify(item.description.slice(0, 72));
-    cli.say(`${scored ? "  ok" : "MISS"}  ${label} — ${Date.now() - started}ms, ${spent(usage)}`);
+    cli.say(`${scored ? "  ok" : "MISS"}  ${label} — ${Date.now() - started}ms, ${formatUsage(usage)}`);
     cli.say(JSON.stringify(object, null, 2));
     if (!scored) cli.say(`  expected ${item.expect} — this case probes: ${item.why}`);
   }
@@ -299,10 +301,6 @@ function parse(argv: string[]): { args: Args; flags: Flags } {
 
 function battery(name: string): Case[] {
   return JSON.parse(readFileSync(new URL(`./batteries/${name}.json`, import.meta.url), "utf8")) as Case[];
-}
-
-function spent(usage: Usage): string {
-  return `in=${usage.inputTokens} out=${usage.outputTokens} cached=${usage.cachedInputTokens ?? "?"}`;
 }
 
 function writeFiles(dir: string, files: BundleFiles): void {
