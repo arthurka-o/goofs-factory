@@ -34,7 +34,16 @@ export function latestVersion(db: Db, definitionId: string): number {
   return row?.version ?? 0;
 }
 
-function versionRow(db: Db, definitionId: string, version: number) {
+/**
+ * One immutable version row — the definition's `version`th version, or `undefined` if the
+ * definition has no such version.
+ *
+ * The one place that query is written. The manager asks for the same row when it repins an
+ * instance and when it judges whether a switch keeps the goof's state, and two copies of
+ * "find version N of definition D" is two places for the definition/version pair to be
+ * spelled differently.
+ */
+export function versionRow(db: Db, definitionId: string, version: number) {
   const [row] = db
     .select()
     .from(goofDefinitionVersions)
