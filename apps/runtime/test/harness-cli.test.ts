@@ -99,7 +99,7 @@ describe("the harness CLI", () => {
     const code = await runCli(["llm"], cli);
 
     assert.equal(code, 0);
-    assert.equal(lines[0], 'fake/fake-1: {"name":"Brawl","players":4,"rules":["one","two"]} — in=7 out=11 cached=?');
+    assert.equal(lines[0], 'fake/fake-1: {"name":"Brawl","players":4,"rules":["one","two"]} — 7 in / 11 out');
   });
 
   test("an unknown subcommand prints the usage and exits non-zero", async () => {
