@@ -24,11 +24,13 @@ function pct(spent: number, cap: number): number {
 }
 
 export function UsagePanel({
+  streamerId,
   usage,
   daily,
   assetBytes,
   goofCount,
 }: {
+  streamerId: string;
   usage: StreamerUsage;
   daily: DailyStreamerUsage;
   assetBytes: number;
@@ -38,7 +40,7 @@ export function UsagePanel({
   const tokenPct = pct(daily.tokens, tokenCap);
   const assetCap = env.assetQuotaPerUserBytes;
   const assetPct = pct(assetBytes, assetCap);
-  const resetHours = hoursUntilReset();
+  const resetHours = hoursUntilReset(streamerId);
 
   return (
     <section className="usage">
