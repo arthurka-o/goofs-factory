@@ -16,7 +16,7 @@ import { CONTRACT_GOOFS } from "./seed";
  * definition row. Inventing a second one here would teach the model a mapping from description
  * to code that nothing else in the system agrees with.
  */
-export const DEFAULT_EXAMPLE_SLUG = "spotlight";
+const DEFAULT_EXAMPLE_SLUG = "spotlight";
 
 export class NoSuchExampleError extends Error {}
 
