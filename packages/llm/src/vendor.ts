@@ -90,20 +90,12 @@ const VENDORS: Record<VendorName, VendorSpec> = {
   },
 };
 
-export function createAnthropicProvider(model?: string): LlmProvider {
-  return createVendor("anthropic", model);
-}
-
-export function createOpenAiProvider(model?: string): LlmProvider {
-  return createVendor("openai", model);
-}
-
+/**
+ * DeepSeek under its own name. Every other vendor is reached through `createLlmVendor`; this
+ * alias is what the package's own test reaches for.
+ */
 export function createDeepSeekProvider(model?: string): LlmProvider {
   return createVendor("deepseek", model);
-}
-
-export function createMinimaxProvider(model?: string): LlmProvider {
-  return createVendor("minimax", model);
 }
 
 /** The same registration, as the harness's model port needs it. */

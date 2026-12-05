@@ -1,28 +1,38 @@
 export * from "./api";
-export * from "./ports";
-export * from "./caps";
-export * from "./problems";
-export * from "./schemas";
-
+/**
+ * The ports the harness is driven through, and the usage sum that keeps a multi-call turn's
+ * cost honest. `addUsage` stays exported because it is the one implementation of "add up what
+ * several calls cost" — a second copy of that arithmetic is a second thing to get wrong.
+ */
+export {
+  addUsage,
+  type BundleFiles,
+  type Caps,
+  type ChatRequest,
+  type CompleteRequest,
+  type Emit,
+  type Model,
+  type Reasoning,
+  type RunTests,
+  type StopReason,
+  type Tool,
+  type WorkedExample,
+} from "./ports";
+export { CAPS } from "./caps";
+export { formatProblems } from "./problems";
+export { bundleSchema, scenariosSchema, testsSchema, triageSchema } from "./schemas";
 export { createModel, AnswerUnusableError } from "./model";
-export { createCheck } from "./checks";
 /** The banned-API lint on its own: the loader runs it before it compiles anything. */
 export { lintBundle } from "./lint";
-export { createWorkspace, type Workspace, type WorkspaceInput } from "./tools";
 export { deriveSurface, type SurfaceSlots } from "./surface";
 export {
   formatExample,
-  formatFiles,
-  formatProblemList,
   formatScenarios,
-  formatSessionStart,
   renderPrompt,
   type PromptName,
   type PromptSlots,
 } from "./prompts";
 export { runStage, type StageContext, type StageSpec, type StageResult } from "./stage";
-export { createBuild, createChangelog } from "./build";
-export { createSession } from "./session";
 
 import type { Harness, HarnessDeps } from "./api";
 import { createBuild, createChangelog } from "./build";
