@@ -16,7 +16,7 @@
  * weaker claim — conflating the two is how the first build passed every milestone while being
  * wrong.
  */
-export type GuideStatus = "verified" | "partial" | "written" | "absent" | "redesign";
+export type GuideStatus = "verified" | "partial" | "written" | "redesign";
 
 export interface GuideEntry {
   title: string;
@@ -34,7 +34,6 @@ export const STATUS_LABEL: Record<GuideStatus, string> = {
   verified: "Runs today",
   partial: "Partly built",
   written: "Never run for real",
-  absent: "Not built",
   redesign: "Redesigned surface",
 };
 

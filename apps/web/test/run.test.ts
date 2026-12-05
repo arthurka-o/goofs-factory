@@ -163,7 +163,6 @@ test("a job that stops at scenarios is approved, and the approval is what gets b
   const screen = render("../src/app/_home/ScenarioDraft.tsx", "ScenarioDraft", {
     rows: review.job!.scenarios!.map((scenario) => ({ ...scenario, edited: false })),
     problems: review.job!.scenarioProblems,
-    readOnly: true,
   });
   const [first, second] = screen.split("</li>");
   assert.doesNotMatch(first!, /We cannot post as you/);
