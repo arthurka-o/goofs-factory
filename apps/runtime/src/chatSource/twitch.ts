@@ -43,7 +43,7 @@ const SUBSCRIPTION_TIMEOUT_MS = 15_000;
 
 /**
  * Real Twitch chat over Twurple's EventSub WebSocket — IRC/tmi.js is on Twitch's deprecation
- * path, so EventSub is the only forward-looking transport (Implementation Plan).
+ * path, so EventSub is the only forward-looking transport.
  */
 export class TwitchChatSource implements ChatSource {
   private handlers = new Set<(msg: ChatMessage) => void>();

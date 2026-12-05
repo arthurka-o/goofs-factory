@@ -1,6 +1,6 @@
 /**
  * A Twitch viewer. Platform concept, not a goof concept — the pool is the platform's to
- * collect, store, and restore across restarts (Implementation Plan, "Data model").
+ * collect, store, and restore across restarts.
  */
 export interface Viewer {
   userId: string;

@@ -152,6 +152,37 @@ importers:
         specifier: ^5.9.2
         version: 5.9.3
 
+  e2e:
+    dependencies:
+      '@goofs/db':
+        specifier: workspace:*
+        version: link:../packages/db
+      '@goofs/goof-sdk':
+        specifier: workspace:*
+        version: link:../packages/goof-sdk
+      '@goofs/overlay-primitives':
+        specifier: workspace:*
+        version: link:../packages/overlay-primitives
+    devDependencies:
+      '@types/node':
+        specifier: ^22.10.0
+        version: 22.20.1
+      '@types/react':
+        specifier: ^19.2.18
+        version: 19.2.18
+      playwright:
+        specifier: 1.62.1
+        version: 1.62.1
+      react:
+        specifier: ^19.2.8
+        version: 19.2.8
+      tsx:
+        specifier: ^4.23.12
+        version: 4.23.12
+      typescript:
+        specifier: ^5.9.2
+        version: 5.9.3
+
   goofs:
     dependencies:
       '@goofs/goof-sdk':
@@ -368,37 +399,6 @@ importers:
         specifier: workspace:*
         version: link:../goof-sdk
     devDependencies:
-      typescript:
-        specifier: ^5.9.2
-        version: 5.9.3
-
-  test/browser:
-    dependencies:
-      '@goofs/db':
-        specifier: workspace:*
-        version: link:../../packages/db
-      '@goofs/goof-sdk':
-        specifier: workspace:*
-        version: link:../../packages/goof-sdk
-      '@goofs/overlay-primitives':
-        specifier: workspace:*
-        version: link:../../packages/overlay-primitives
-    devDependencies:
-      '@types/node':
-        specifier: ^22.10.0
-        version: 22.20.1
-      '@types/react':
-        specifier: ^19.2.18
-        version: 19.2.18
-      playwright:
-        specifier: 1.62.1
-        version: 1.62.1
-      react:
-        specifier: ^19.2.8
-        version: 19.2.8
-      tsx:
-        specifier: ^4.23.12
-        version: 4.23.12
       typescript:
         specifier: ^5.9.2
         version: 5.9.3
