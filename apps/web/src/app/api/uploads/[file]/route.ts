@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { readFile } from "node:fs/promises";
-import { basename, extname, resolve } from "node:path";
+import { basename, extname, join } from "node:path";
 import { env } from "@/lib/env";
 
 const CONTENT_TYPES: Record<string, string> = {
@@ -23,7 +23,7 @@ export async function GET(
   }
 
   try {
-    const bytes = await readFile(resolve(process.cwd(), env.uploadsDir, name));
+    const bytes = await readFile(join(env.uploadsDir, name));
     return new NextResponse(new Uint8Array(bytes), {
       headers: {
         "content-type": contentType,
