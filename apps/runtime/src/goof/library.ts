@@ -104,12 +104,38 @@ export function listLibrary(db: Db, streamerId?: string): LibraryGoofSummary[] {
 }
 
 /**
+ * Whether switching a goof from the version it runs now to another version can keep its live
+ * state — **one rule, for the panel and the promote route alike**.
+ *
+ * - A target version that does not exist is never compatible: there is nothing to switch to.
+ * - If the version being switched *from* has no `state.ts`, there is no state to conflict
+ *   with, so the switch is compatible.
+ * - Otherwise the two `state.ts` payloads must be byte-identical.
+ *
+ * The middle clause is about a row the compiler cannot write — `checkBundleShape` requires
+ * `state.ts` — but the database can hold. Two predicates that each answer the question for
+ * the rows we happen to write today will disagree the first time they meet another, and the
+ * panel and the promote route must not tell the streamer two different things about the
+ * same switch.
+ */
+export function stateCompatibleWith(
+  current: { files: Record<string, string> } | undefined,
+  target: { files: Record<string, string> } | undefined
+): boolean {
+  if (!target) return false;
+  const currentState = current?.files[BUNDLE_STATE];
+  if (currentState === undefined) return true;
+  return currentState === target.files[BUNDLE_STATE];
+}
+
+/**
  * A definition's version history, as the Versions panel renders it — every rollback target,
  * its changelog, and whether switching to it keeps the goof's live state.
  *
  * `pinnedVersion` is the version the instance being viewed currently runs; `state.ts` bytes
- * decide `stateCompatibleWithPinned`, the same test `GoofManager.repin` uses to decide whether
- * a switch resets state.
+ * decide `stateCompatibleWithPinned`, by the rule in {@link stateCompatibleWith}. That is the
+ * same rule `GoofManager.stateCompatible` applies, so the panel and the promote route agree.
+ * (`GoofManager.repin` takes the reset decision from its caller — it does not make it.)
  */
 export function listVersions(
   db: Db,
@@ -123,7 +149,7 @@ export function listVersions(
     .orderBy(desc(goofDefinitionVersions.version))
     .all();
 
-  const pinnedState = rows.find((r) => r.version === pinnedVersion)?.files[BUNDLE_STATE];
+  const pinned = rows.find((r) => r.version === pinnedVersion);
 
   return rows.map((row) => ({
     version: row.version,
@@ -131,8 +157,7 @@ export function listVersions(
     changelog: row.changelog ?? null,
     compiledAt: row.compiledAt,
     pinned: row.version === pinnedVersion,
-    stateCompatibleWithPinned:
-      pinnedState === undefined || row.files[BUNDLE_STATE] === pinnedState,
+    stateCompatibleWithPinned: stateCompatibleWith(pinned, row),
   }));
 }
 
