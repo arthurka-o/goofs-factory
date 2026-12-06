@@ -1,6 +1,7 @@
 packages:
   - "apps/*"
   - "packages/*"
+  - "packages/integrations/*"
   - "goofs"
   - "e2e"
 allowBuilds:
