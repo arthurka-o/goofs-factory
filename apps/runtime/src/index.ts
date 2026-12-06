@@ -1,5 +1,5 @@
 import { createServer } from "node:http";
-import { createHarness, createModel } from "@goofs/harness";
+import { createHarness, createModel, registerIntegrations } from "@goofs/harness";
 import { resolveLlmProvider, resolveLlmVendor } from "@goofs/llm";
 import { resolveTtsRegistry } from "@goofs/tts";
 import { env } from "./env";
@@ -7,6 +7,7 @@ import { db } from "./db";
 import { SimulatedChatSource } from "./chat/simulated";
 import { TWITCH_SOURCE } from "./chat/twitch";
 import { SimulatedTwitchSource } from "@goofs/twitch";
+import { TWITCH_ABI } from "@goofs/twitch/abi";
 import { GoofManager } from "./goof/manager";
 import { TwitchSources } from "./platform/twitch";
 import { loadWorkedExample } from "./goof/example";
@@ -34,6 +35,11 @@ async function main(): Promise<void> {
     `[runtime] LLM provider: ${llm.name} (${llm.model})` +
       (llm.real ? "" : " — scripted output, not a real model")
   );
+
+  // Which integrations this deployment offers. The generation prompt and the capability list
+  // are built from these, so adding one is a line here and a package — nothing in the harness
+  // or the platform learns its name.
+  registerIntegrations([TWITCH_ABI]);
 
   // The generation path, wired once: the harness against the same vendor a running goof gets, the
   // worked example read off `goofs/`, and the bundle test runner. Generation needs a real vendor —
