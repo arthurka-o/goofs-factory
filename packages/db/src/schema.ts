@@ -85,11 +85,10 @@ export const sessions = sqliteTable(
  * has a library, and a slot references an item of the right kind".
  *
  * The stored **control value stays a URL** (`/api/assets/<id>`), not this id — a goof reads a
- * URL string exactly as it did when the value came from `/api/uploads`, and nothing in the
- * runtime has to resolve an id. This row exists for the web app: listing the picker, filtering
- * by kind, enforcing the quota, and deleting. The cost is that renaming or replacing an asset
- * does not propagate to slots already pointing at the old URL; acceptable for now, and the
- * same behaviour `image` already had.
+ * URL string and nothing in the runtime has to resolve an id. This row exists for the web app:
+ * listing the picker, filtering by kind, enforcing the quota, and deleting. The cost is that
+ * renaming or replacing an asset does not propagate to slots already pointing at the old URL;
+ * acceptable for now.
  */
 export const assets = sqliteTable(
   "assets",
