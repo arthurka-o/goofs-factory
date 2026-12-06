@@ -10,7 +10,12 @@
 import { createRequire } from "node:module";
 import { dirname, relative } from "node:path";
 import ts from "typescript";
-import { IMPLEMENTED_CAPABILITIES, type GoofCapability, type PlatformId } from "@goofs/goof-sdk";
+import {
+  abiCapabilityTokens,
+  IMPLEMENTED_CAPABILITIES,
+  type IntegrationAbi,
+  type PlatformId,
+} from "@goofs/goof-sdk";
 
 /** The prompt slots this module computes. Plain text, all of it. */
 export interface SurfaceSlots {
@@ -30,9 +35,6 @@ const require = createRequire(import.meta.url);
 
 /** Packages a bundle may import from. Nothing else resolves inside a generated bundle. */
 const CONTRACT_PACKAGES = ["@goofs/goof-sdk", "@goofs/overlay-primitives"] as const;
-
-/** Files describing one platform's namespace: in the surface only for a goof that picked it. */
-const PLATFORM_FILES: Record<PlatformId, readonly string[]> = { twitch: ["twitch.ts", "twitch.d.ts"] };
 
 /** Review apparatus for us, not contract text for a goof author: a marker points at a repo path. */
 export const PROVENANCE_MARKERS = ["measured:", "observed:", "inferred:", "decided:"] as const;
@@ -112,26 +114,48 @@ function memberNames(names: Map<string, Entry>, typeName: string): Set<string> {
 }
 
 /**
- * The capabilities that have something behind them, as opposed to the ones that have a name.
- * `twitch:*` needs one notch finer than the namespace: only for a goof that picked Twitch, and
- * only where `TwitchContext` declares the member.
+ * The capabilities a goof may declare: the neutral ones the context still implements itself,
+ * then one token per function the picked integrations offer. A token whose prefix belongs to a
+ * registered integration is never listed from the hand-written set — the ABI is the authority
+ * for those.
  */
-function implementedCapabilities(platforms: readonly PlatformId[], names: Map<string, Entry>): GoofCapability[] {
+function capabilityTokens(picked: readonly IntegrationAbi[], names: Map<string, Entry>): string[] {
   const context = memberNames(names, "GoofContext");
-  const picked = context.has("twitch") && platforms.includes("twitch");
-  const twitch = picked ? memberNames(names, "TwitchContext") : new Set<string>();
-  const prefix = "twitch:";
-  return IMPLEMENTED_CAPABILITIES.filter((capability) =>
-    capability.startsWith(prefix) ? twitch.has(capability.slice(prefix.length)) : context.has(capability.split(":")[0])
+  const prefixes = registered.map((abi) => `${abi.id}:`);
+  const neutral = IMPLEMENTED_CAPABILITIES.filter(
+    (capability) =>
+      !prefixes.some((prefix) => capability.startsWith(prefix)) &&
+      context.has(capability.split(":")[0])
   );
+  return [...neutral, ...picked.flatMap(abiCapabilityTokens)];
 }
 
-function describePlatforms(platforms: readonly PlatformId[]): string {
+function describePlatforms(
+  platforms: readonly PlatformId[],
+  picked: readonly IntegrationAbi[]
+): string {
   if (platforms.length === 0) {
     return "This goof targets no specific streaming platform — only the neutral core (chat, its own state, controls, voice, and the language model) is available.";
   }
-  const labels = platforms.map((platform) => platform[0].toUpperCase() + platform.slice(1)).join(" and ");
-  return `This goof targets ${labels}. ${labels}-specific reach (viewer count, stream lifecycle, raids, follows, subs, cheers) is available; anything specific to another platform is not.`;
+  const labels = picked.map((abi) => abi.label).join(" and ");
+  return `This goof targets ${labels}. ${picked.map((abi) => abi.summary).join(" ")}`;
+}
+
+/**
+ * The integrations this deployment offers, registered once at boot. The harness reads the set
+ * and never learns a name: which declaration files a platform contributes and which capability
+ * tokens it offers both come from the ABI.
+ */
+let registered: readonly IntegrationAbi[] = [];
+
+/** Registering changes what a surface renders, so the memoized slots are dropped. */
+export function registerIntegrations(abis: readonly IntegrationAbi[]): void {
+  registered = [...abis];
+  built.clear();
+}
+
+export function registeredIntegrations(): readonly IntegrationAbi[] {
+  return registered;
 }
 
 /** Memoized per platform set: it costs a compiler program per package and cannot change while the process lives. */
@@ -142,9 +166,22 @@ function build(platforms: readonly PlatformId[]): SurfaceSlots {
   const cached = built.get(key);
   if (cached) return cached;
 
-  const skip = new Set<string>();
-  for (const platform of Object.keys(PLATFORM_FILES) as PlatformId[])
-    if (!platforms.includes(platform)) for (const file of PLATFORM_FILES[platform]) skip.add(file);
+  const picked = registered.filter((abi) => platforms.includes(abi.id as PlatformId));
+  if (platforms.length > 0 && picked.length !== platforms.length) {
+    const missing = platforms.filter((platform) => !picked.some((abi) => abi.id === platform));
+    throw new Error(
+      `No integration is registered for ${missing.join(", ")}. Registered: ` +
+        `${registered.map((abi) => abi.id).join(", ") || "none"}.`
+    );
+  }
+
+  // An integration's declarations are in the surface only for a goof that picked it: the ABI
+  // names the files, and a registered integration nobody picked contributes nothing.
+  const skip = new Set<string>(
+    registered
+      .filter((abi) => !platforms.includes(abi.id as PlatformId))
+      .flatMap((abi) => abi.declarations)
+  );
 
   const names = new Map<string, Entry>();
   const blocks: string[] = [];
@@ -168,9 +205,9 @@ function build(platforms: readonly PlatformId[]): SurfaceSlots {
   const slots: SurfaceSlots = {
     surface: blocks.join("\n\n"),
     testing_surface: stripMarkers(testing).trim(),
-    capabilities: implementedCapabilities(platforms, names).map((capability) => `- ${capability}`).join("\n"),
+    capabilities: capabilityTokens(picked, names).map((capability) => `- ${capability}`).join("\n"),
     controls: [...memberNames(names, "ControlKind")].sort().map((kind) => `- ${kind}`).join("\n"),
-    platforms: describePlatforms(platforms),
+    platforms: describePlatforms(platforms, picked),
   };
   built.set(key, slots);
   return slots;
