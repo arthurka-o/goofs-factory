@@ -37,8 +37,8 @@ async function main(): Promise<void> {
   );
 
   // Which integrations this deployment offers. The generation prompt and the capability list
-  // are built from these, so adding one is a line here and a package — nothing in the harness
-  // or the platform learns its name.
+  // are built from these. What still names a platform: `packages/harness/src/typecheck.ts`, which
+  // picks the typed `start`/`cases` arities, and `GoofContext.twitch` in `@goofs/goof-sdk`.
   registerIntegrations([TWITCH_ABI]);
 
   // The generation path, wired once: the harness against the same vendor a running goof gets, the
