@@ -58,3 +58,11 @@ test("a primitive's usage example travels with its declaration", () => {
   assert.ok(surface.includes('@example <Anchor at="top-center">'));
   assert.ok(surface.includes('<SpeakingAvatar speaker="narrator"'));
 });
+
+test("a platform named twice is one platform", () => {
+  const once = deriveSurface(["twitch"]);
+  const twice = deriveSurface(["twitch", "twitch"]);
+  for (const slot of SLOTS) {
+    assert.equal(twice[slot], once[slot], `${slot} differs for a repeated platform`);
+  }
+});

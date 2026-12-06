@@ -158,12 +158,20 @@ export function registeredIntegrations(): readonly IntegrationAbi[] {
 const built = new Map<string, SurfaceSlots>();
 
 function build(platforms: readonly PlatformId[]): SurfaceSlots {
-  const key = [...platforms].sort().join(",");
+  // A platform named twice is one platform: the runtime keeps whatever the client sent.
+  const unique = [...new Set(platforms)];
+  const key = [...unique].sort().join(",");
   const cached = built.get(key);
   if (cached) return cached;
 
-  const picked = registered.filter((abi) => platforms.includes(abi.id as PlatformId));
-  const missing = platforms.filter((platform) => !picked.some((abi) => abi.id === platform));
+  if (registered.length === 0) {
+    throw new Error(
+      "No integration is registered, so no surface can be derived — call registerIntegrations([...]) first."
+    );
+  }
+
+  const picked = registered.filter((abi) => unique.includes(abi.id as PlatformId));
+  const missing = unique.filter((platform) => !picked.some((abi) => abi.id === platform));
   if (missing.length > 0) {
     throw new Error(
       `No integration is registered for ${missing.join(", ")}. Registered: ` +
@@ -175,23 +183,37 @@ function build(platforms: readonly PlatformId[]): SurfaceSlots {
   // names the files, and a registered integration nobody picked contributes nothing.
   const skip = new Set<string>(
     registered
-      .filter((abi) => !platforms.includes(abi.id as PlatformId))
+      .filter((abi) => !unique.includes(abi.id as PlatformId))
       .flatMap((abi) => abi.declarations)
   );
 
   const names = new Map<string, Entry>();
   const blocks: string[] = [];
+  const emitted = new Set<string>();
   for (const packageName of CONTRACT_PACKAGES) {
     const files = declarationsOf(packageName);
     // Sorted, so one tree always renders byte-identical prompt text — the vendor's prefix cache
     // and any comparison between two runs both depend on it.
     for (const path of [...files.keys()].sort()) {
+      emitted.add(path);
       if (skip.has(path)) continue;
       const text = stripMarkers(files.get(path)!);
       blocks.push(`// ===== ${packageName}/${path} =====\n${text.trim()}`);
       const file = ts.createSourceFile(path, text, ts.ScriptTarget.ES2022);
       for (const statement of file.statements)
         for (const name of declaredNames(statement)) if (!names.has(name)) names.set(name, entry(statement, file));
+    }
+  }
+
+  // A name no contract package emits is a typo, and a typo means the declarations this ABI
+  // contributes are never skipped — a neutral goof would be shown them.
+  for (const abi of registered) {
+    for (const declaration of abi.declarations) {
+      if (emitted.has(declaration)) continue;
+      throw new Error(
+        `${abi.id}: the ABI names the declaration "${declaration}", which neither ` +
+          `${CONTRACT_PACKAGES.join(" nor ")} emits.`
+      );
     }
   }
 
@@ -203,7 +225,7 @@ function build(platforms: readonly PlatformId[]): SurfaceSlots {
     testing_surface: stripMarkers(testing).trim(),
     capabilities: capabilityTokens(picked, names).map((capability) => `- ${capability}`).join("\n"),
     controls: [...memberNames(names, "ControlKind")].sort().map((kind) => `- ${kind}`).join("\n"),
-    platforms: describePlatforms(platforms, picked),
+    platforms: describePlatforms(unique, picked),
   };
   built.set(key, slots);
   return slots;
