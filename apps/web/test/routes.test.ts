@@ -9,9 +9,9 @@ import { after, before, describe, test } from "node:test";
  *
  * Both are correct today and both would go unnoticed if a refactor dropped them: the overlay
  * URL's token is what stops a guessed instance id pulling up a streamer's private overlay,
- * and the `basename()` in the uploads route is the only thing standing between an attacker-
- * shaped path segment and `readFile`. Neither is exercised by the browser harness, which
- * only ever walks the happy path with the token it was handed.
+ * and the segment check in the asset file route is the only thing standing between an
+ * attacker-shaped path segment and `readFile`. Neither is exercised by the browser harness,
+ * which only ever walks the happy path with the token it was handed.
  *
  * Route handlers are plain functions, so this needs no Next server — just an env pointed at
  * a scratch database and a stubbed `fetch` where a handler would call the runtime.
@@ -36,7 +36,6 @@ const {
   streamers,
 } = await import("@goofs/db");
 const { db } = await import("@/lib/db");
-const uploads = await import("@/app/api/uploads/[file]/route");
 const assetsRoute = await import("@/app/api/assets/route");
 const assetFileRoute = await import("@/app/api/assets/[file]/route");
 const goofs = await import("@/app/api/goofs/route");
@@ -97,48 +96,38 @@ function captureRuntime(body = "export const mount = () => {};", status = 200) {
   return calls;
 }
 
-describe("the uploads route serves images and nothing else", () => {
+describe("the asset file route serves library rows and nothing else", () => {
   /**
-   * The assertion the `basename()` exists for. `secret.png` is a real, readable file with an
+   * The assertion the segment check exists for. `secret.png` is a real, readable file with an
    * allowed extension sitting one directory above the uploads root — so this 404 is the guard
-   * firing, not the file being absent. Drop the `basename()` and the same request returns it.
+   * firing, not the file being absent. `readAssetFile` accepts only `<uuid><ext>` and then
+   * reads the row's own name, so a segment cannot name anything but a library row.
    */
   test("a path segment cannot climb out of the uploads directory", async () => {
     await writeFile(join(dir, "secret.png"), "not yours");
 
-    const res = await GET_upload("../secret.png");
+    const res = await GET_asset("../secret.png");
 
     assert.equal(res.status, 404);
     assert.notEqual(await res.text(), "not yours");
   });
 
   test("an encoded traversal fares no better", async () => {
-    const res = await GET_upload("..%2Fsecret.png");
+    const res = await GET_asset("..%2Fsecret.png");
     assert.equal(res.status, 404);
   });
 
-  /** The allow-list is on the extension, so anything that is not an image is not served. */
-  test("a file that is not an image is refused even when it exists", async () => {
+  /** A file on disk with no library row behind it is not served, whatever its extension. */
+  test("a file that is not in the library is refused even when it exists", async () => {
     await writeFile(join(uploadsDir, "notes.txt"), "plain text");
 
-    const res = await GET_upload("notes.txt");
+    const res = await GET_asset("notes.txt");
 
     assert.equal(res.status, 404);
-    assert.match(await res.text(), /Not an image/);
   });
 
-  test("an uploaded image is served with the type its extension claims", async () => {
-    await writeFile(join(uploadsDir, "avatar.png"), "pretend png bytes");
-
-    const res = await GET_upload("avatar.png");
-
-    assert.equal(res.status, 200);
-    assert.equal(res.headers.get("content-type"), "image/png");
-    assert.equal(await res.text(), "pretend png bytes");
-  });
-
-  function GET_upload(file: string): Promise<Response> {
-    return uploads.GET(new Request("http://web.test/api/uploads/x"), {
+  function GET_asset(file: string): Promise<Response> {
+    return assetFileRoute.GET(new Request("http://web.test/api/assets/x"), {
       params: Promise.resolve({ file }),
     });
   }
