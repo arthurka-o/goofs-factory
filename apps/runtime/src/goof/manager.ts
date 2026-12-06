@@ -21,6 +21,7 @@ import { compileBundle, type CompiledBundle } from "./loader";
 import { GoofInstanceRuntime } from "./instance";
 import { stateCompatibleWith, versionRow } from "./library";
 import { rehearsalState, requireDryChat, type RehearsalSource } from "./rehearsal";
+import { instanceSnapshot } from "./snapshot";
 import { TakePlayer } from "./takePlayer";
 import { usageTotals } from "./usage";
 
@@ -509,59 +510,24 @@ export class GoofManager {
     const runtime = await this.load(instanceId);
 
     // Read again rather than reused from `load`: the instance row's modes move under a
-    // loaded runtime (see `readRows`), and the snapshot is what the panel reads.
+    // loaded runtime (see `readRows`), and the snapshot is what the panel reads. The
+    // projection in `snapshot.ts` never sees the row the runtime was built from.
     const { instance, definition, version } = this.readRows(instanceId);
 
-    return {
-      instance: {
-        id: instance.id,
-        streamerId: instance.streamerId,
-        goofDefinitionId: instance.goofDefinitionId,
-        pinnedVersion: instance.pinnedVersion,
-        running: runtime.isRunning(),
-        controlValues: runtime.currentControlValues(),
-        voiceBindings: runtime.currentVoiceBindings(),
-        overlayToken: instance.overlayToken,
-      },
-      definition: {
-        id: definition.id,
-        name: definition.name,
-        description: definition.description,
-        kind: definition.kind,
-        origin: definition.origin,
-        authorStreamerId: definition.authorStreamerId,
-        visibility: definition.visibility,
-        platforms: definition.platforms,
-      },
-      state: runtime.snapshot(),
-      running: runtime.isRunning(),
-      // Both per instance now. The router is the live truth once loaded; the row is what it
-      // was built from and they only differ for the row's own blink during a mode change.
-      panelMode: (instance.panelMode as InstanceSnapshot["panelMode"]) ?? "live",
-      chatMode:
-        this.routers.get(instanceId)?.mode() ??
-        (instance.chatMode as InstanceSnapshot["chatMode"]) ??
-        "live",
-      bundleHash: version.bundleHash,
+    return instanceSnapshot({
+      runtime,
+      instance,
+      definition,
+      version,
+      routerChatMode: this.routers.get(instanceId)?.mode(),
       hasView: this.viewChunkPath(version.bundleHash) !== null,
-      // Every vendor a voice may be bound to, so the panel can offer the choice, plus the
-      // one an unbound voice falls back to — which is what "will speech work at all" means.
-      tts: {
-        providers: this.deps.ttsRegistry.available.map((p) => ({
-          name: p.name,
-          audible: p.audible,
-          defaultVoiceId: p.defaultVoiceId,
-        })),
-        defaultProvider: this.deps.ttsRegistry.default.name,
-        configured: this.deps.ttsRegistry.default.audible,
-      },
-      requestedVoices: runtime.currentRequestedVoices(),
+      tts: this.deps.ttsRegistry,
       rehearsal: rehearsalState(runtime, this.rehearsalSource),
       // Read from the table rather than from a counter on the runtime object: spend is the
       // one thing that must survive a restart *and* be correct after one, and an in-memory
       // tally would silently reset to zero every deploy.
       usage: usageTotals(this.deps.db, instanceId),
-    };
+    });
   }
 
   viewChunkPath(bundleHash: string): string | null {
