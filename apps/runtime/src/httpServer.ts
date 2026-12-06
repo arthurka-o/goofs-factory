@@ -67,7 +67,7 @@ export function createHttpServer(deps: HttpServerDeps) {
   // as pure silence — audible speech, motionless avatar, no error anywhere.
   app.get("/tts/:file", (req, res) => {
     res.setHeader("Access-Control-Allow-Origin", "*");
-    const dir = process.env.TTS_AUDIO_DIR ?? join(process.cwd(), "data", "tts");
+    const dir = env.ttsAudioDir;
     const file = join(dir, basename(req.params.file));
     if (!existsSync(file)) {
       res.status(404).json({ ok: false, error: "No such audio" });
