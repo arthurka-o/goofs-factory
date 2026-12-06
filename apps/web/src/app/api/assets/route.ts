@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { sessionFromRequest } from "@/lib/auth";
 import { listAssets, storeUpload, type AssetKind } from "@/lib/assets";
+import { unauthorized } from "@/lib/guards";
 
 /**
  * The streamer's asset library. `GET ?kind=audio` backs the picker on an audio control; `POST`
@@ -8,9 +9,7 @@ import { listAssets, storeUpload, type AssetKind } from "@/lib/assets";
  */
 export async function GET(req: Request) {
   const session = sessionFromRequest(req);
-  if (!session) {
-    return NextResponse.json({ ok: false, error: "Sign in first." }, { status: 401 });
-  }
+  if (!session) return unauthorized();
 
   const kindParam = new URL(req.url).searchParams.get("kind");
   const kind =
@@ -21,9 +20,7 @@ export async function GET(req: Request) {
 
 export async function POST(req: Request) {
   const session = sessionFromRequest(req);
-  if (!session) {
-    return NextResponse.json({ ok: false, error: "Sign in first." }, { status: 401 });
-  }
+  if (!session) return unauthorized();
 
   const form = await req.formData();
   const file = form.get("file");

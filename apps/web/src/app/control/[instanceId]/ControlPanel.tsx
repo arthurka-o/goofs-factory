@@ -16,7 +16,7 @@ export type TakeEvent = Extract<RuntimeEvent, { type: "take" }>;
 import type { AssetKind, StoredAsset } from "@/lib/asset-types";
 import { ActionDeck, deckActions, deskControls } from "./ActionDeck";
 import { OverlayPreview } from "./OverlayPreview";
-import { DevPane, SetupPane, SpendTally } from "./Panes";
+import { DevPane, SetupPane, SpendTally, type LogLine } from "./Panes";
 import { TwitchChat, type ActiveTake } from "./TwitchChat";
 import { VersionsAndChanges } from "./VersionsAndChanges";
 import { G, GuideDock, GuideProvider, GuideToggle } from "./guide/Guide";
@@ -38,12 +38,6 @@ import { expectsListener } from "./controlListeners";
  * about any particular goof. Pointing this route at a different instance changes the whole desk
  * with no redeploy.
  */
-
-interface LogLine {
-  level: string;
-  message: string;
-  at: string;
-}
 
 const DRAWER_LABEL = {
   revise: "Ask for a change",

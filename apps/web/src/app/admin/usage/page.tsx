@@ -2,6 +2,7 @@ import { requireAdmin } from "@/lib/admin";
 import { adminStreamerRows, dailyPlatformTokens, platformDailyHistory } from "@/lib/usage";
 import { platformStorage } from "@/lib/storage";
 import { env } from "@/lib/env";
+import { fmt, pct } from "@/lib/format";
 import { Sparkline } from "./Sparkline";
 
 /**
@@ -13,14 +14,6 @@ import { Sparkline } from "./Sparkline";
  * the rate limit reads from, so what the admin sees is what the limiter enforces.
  */
 export const dynamic = "force-dynamic";
-
-function fmt(n: number): string {
-  return n.toLocaleString();
-}
-
-function pct(spent: number, cap: number): number {
-  return cap > 0 ? Math.min(100, Math.round((spent / cap) * 100)) : 0;
-}
 
 function formatBytes(n: number): string {
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(0)} KB`;

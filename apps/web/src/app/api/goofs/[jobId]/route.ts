@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
-import { cancelRun, fetchRun, RuntimeApiError } from "@/lib/runtime";
+import { cancelRun, fetchRun } from "@/lib/runtime";
 import { sessionFromRequest } from "@/lib/auth";
+import { runtimeFailure, unauthorized } from "@/lib/guards";
 
 /**
  * Polled by the build screen and by the chat while a run is in flight.
@@ -14,19 +15,14 @@ import { sessionFromRequest } from "@/lib/auth";
  */
 export async function GET(req: Request, { params }: { params: Promise<{ jobId: string }> }) {
   const session = sessionFromRequest(req);
-  if (!session) {
-    return NextResponse.json({ ok: false, error: "Sign in first." }, { status: 401 });
-  }
+  if (!session) return unauthorized();
+
   const { jobId } = await params;
 
   try {
     return NextResponse.json({ ok: true, ...(await fetchRun(session.streamerId, jobId)) });
   } catch (err) {
-    const status = err instanceof RuntimeApiError ? err.status : 500;
-    return NextResponse.json(
-      { ok: false, error: err instanceof Error ? err.message : String(err) },
-      { status }
-    );
+    return runtimeFailure(err);
   }
 }
 
@@ -39,9 +35,8 @@ export async function GET(req: Request, { params }: { params: Promise<{ jobId: s
  */
 export async function DELETE(req: Request, { params }: { params: Promise<{ jobId: string }> }) {
   const session = sessionFromRequest(req);
-  if (!session) {
-    return NextResponse.json({ ok: false, error: "Sign in first." }, { status: 401 });
-  }
+  if (!session) return unauthorized();
+
   const { jobId } = await params;
 
   const { status } = await cancelRun(session.streamerId, jobId);
