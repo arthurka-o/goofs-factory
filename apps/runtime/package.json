@@ -12,7 +12,8 @@
     "twitch-probe": "tsx scripts/twitch-probe.ts",
     "platform-probe": "tsx scripts/platform-probe.ts",
     "typecheck": "tsc --noEmit",
-    "test": "node --import tsx --test --test-concurrency=2 test/*.test.ts"
+    "test": "node --import tsx --test --test-concurrency=2 test/*.test.ts",
+    "lint": "eslint ."
   },
   "dependencies": {
     "@goofs/db": "workspace:*",
