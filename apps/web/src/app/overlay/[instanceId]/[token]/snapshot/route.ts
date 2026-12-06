@@ -1,8 +1,6 @@
 import { NextResponse } from "next/server";
-import { eq } from "drizzle-orm";
-import { goofInstances } from "@goofs/db";
-import { db } from "@/lib/db";
 import { fetchSnapshot } from "@/lib/runtime";
+import { overlayInstance, overlayNotFound } from "@/lib/overlay-token";
 
 /**
  * The overlay's re-sync, gated by the same overlay token as the page. Fetched once the
@@ -15,16 +13,7 @@ export async function GET(
 ) {
   const { instanceId, token } = await params;
 
-  const [instance] = db
-    .select()
-    .from(goofInstances)
-    .where(eq(goofInstances.id, instanceId))
-    .limit(1)
-    .all();
-
-  if (!instance || instance.overlayToken !== token) {
-    return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });
-  }
+  if (!overlayInstance(instanceId, token)) return overlayNotFound();
 
   try {
     return NextResponse.json({ ok: true, snapshot: await fetchSnapshot(instanceId) });
