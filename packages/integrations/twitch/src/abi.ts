@@ -12,9 +12,54 @@
  * generation prompt shows them verbatim. A declaration is TypeScript with its doc comments;
  * this table is the machine-readable half. Keeping them apart means neither has to be parsed
  * out of the other.
+ *
+ * What they do share is the list of function names, and that list is derived from
+ * `TwitchContext` below rather than written twice, so the two halves cannot disagree about
+ * which functions exist.
  */
-import type { LogLevel, TwitchEvent, TwitchSource, Unsubscribe } from "@goofs/goof-sdk";
-import type { Integration, IntegrationAbi } from "@goofs/goof-sdk/abi";
+import type { LogLevel, TwitchContext, TwitchEvent, TwitchSource, Unsubscribe } from "@goofs/goof-sdk";
+import type { AbiFunction, Integration, IntegrationAbi } from "@goofs/goof-sdk/abi";
+
+/**
+ * The dotted path of every function a namespace declares: a member that is itself callable is a
+ * leaf, anything else is a namespace to walk into.
+ */
+type DeclaredPaths<T> = {
+  [K in keyof T & string]: T[K] extends (...args: never[]) => unknown
+    ? K
+    : T[K] extends object
+      ? `${K}.${DeclaredPaths<T[K]>}`
+      : never;
+}[keyof T & string];
+
+/**
+ * Every function name `TwitchContext` promises, as the dotted path it has inside `goof.twitch`.
+ *
+ * The declarations are what a bundle typechecks against and what the generation prompt shows
+ * verbatim, so this is the list the table has to answer exactly: a name the table drops is a
+ * method a bundle can call and the runtime will not have, and a name the table adds is a method
+ * the runtime offers that no prompt described. Derived here rather than written twice, so the
+ * two halves cannot disagree about which functions exist.
+ */
+type TwitchFunctionName = DeclaredPaths<TwitchContext>;
+
+/**
+ * The functions `goof.twitch` exposes, checked against {@link TwitchFunctionName}: a declared
+ * name with no entry here, or an entry no declaration names, does not compile.
+ */
+const FUNCTIONS = {
+  "viewers.current": { kind: "get" },
+  "viewers.onChange": { kind: "subscribe" },
+  "stream.status": { kind: "get", capability: "twitch:events" },
+  "stream.onOnline": { kind: "subscribe", capability: "twitch:events" },
+  "stream.onOffline": { kind: "subscribe", capability: "twitch:events" },
+  "events.onRaid": { kind: "subscribe", capability: "twitch:events" },
+  "events.onFollow": { kind: "subscribe", capability: "twitch:events" },
+  "events.onSubscribe": { kind: "subscribe", capability: "twitch:events" },
+  "events.onResub": { kind: "subscribe", capability: "twitch:events" },
+  "events.onGift": { kind: "subscribe", capability: "twitch:events" },
+  "events.onCheer": { kind: "subscribe", capability: "twitch:events" },
+} satisfies Record<TwitchFunctionName, AbiFunction>;
 
 /**
  * What `goof.twitch` offers, as data.
@@ -31,19 +76,7 @@ export const TWITCH_ABI: IntegrationAbi = {
     "Twitch-specific reach (viewer count, stream lifecycle, raids, follows, subs, cheers) is " +
     "available; anything specific to another platform is not.",
   declarations: ["twitch.ts", "twitch.d.ts"],
-  functions: {
-    "viewers.current": { kind: "get" },
-    "viewers.onChange": { kind: "subscribe" },
-    "stream.status": { kind: "get", capability: "twitch:events" },
-    "stream.onOnline": { kind: "subscribe", capability: "twitch:events" },
-    "stream.onOffline": { kind: "subscribe", capability: "twitch:events" },
-    "events.onRaid": { kind: "subscribe", capability: "twitch:events" },
-    "events.onFollow": { kind: "subscribe", capability: "twitch:events" },
-    "events.onSubscribe": { kind: "subscribe", capability: "twitch:events" },
-    "events.onResub": { kind: "subscribe", capability: "twitch:events" },
-    "events.onGift": { kind: "subscribe", capability: "twitch:events" },
-    "events.onCheer": { kind: "subscribe", capability: "twitch:events" },
-  },
+  functions: FUNCTIONS,
 };
 
 /**
@@ -64,8 +97,13 @@ const NO_SOURCE_MESSAGE =
   "goof.twitch was used before Twitch is connected — finish connecting Twitch and this will " +
   "start working. Until then it does nothing.";
 
+/** The names in the table a handler can be registered on — the only names an event may feed. */
+type EventSubscriptionName = {
+  [K in keyof typeof FUNCTIONS]: (typeof FUNCTIONS)[K] extends { kind: "subscribe" } ? K : never;
+}[keyof typeof FUNCTIONS];
+
 /** The subscription each event type feeds. */
-const EVENT_BY_TYPE: Record<TwitchEvent["type"], string> = {
+const EVENT_BY_TYPE: Record<TwitchEvent["type"], EventSubscriptionName> = {
   raid: "events.onRaid",
   follow: "events.onFollow",
   subscribe: "events.onSubscribe",
@@ -77,7 +115,7 @@ const EVENT_BY_TYPE: Record<TwitchEvent["type"], string> = {
 };
 
 /** The subscriptions the event feed fills, by name. */
-const EVENT_SUBSCRIPTIONS = new Set(Object.values(EVENT_BY_TYPE));
+const EVENT_SUBSCRIPTIONS: ReadonlySet<string> = new Set(Object.values(EVENT_BY_TYPE));
 
 /**
  * Builds the Twitch integration: the ABI, and an implementation that answers its function names.
