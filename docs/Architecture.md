@@ -1,24 +1,28 @@
 ## Components
 
-Every goof is made of three parts, and **all three are generated** — they ship together as one bundle (a goof *definition*, see below): an **OBS overlay** the goof's own view code, mounted into a generic host page we serve; a **backend script** driving the goof's logic; and a **control panel** the goof *publishes* its controls to (reroll, start/stop listening, mark a square), which our panel renders from whatever it currently publishes. Published rather than statically declared, because a goof should be able to invent controls for whatever the streamer described — a bingo square per cell, a chess piece per viewer — which no fixed list can express.
+Every goof is made of three parts, and **all three are generated** — they ship together as one bundle (a goof *definition*, see below):
+
+- **OBS overlay** — the goof's own view code, mounted into a generic host page we serve. Gated to a per-goof-instance URL, not publicly accessible.
+- **Backend script** — the code driving the goof's logic, combining our primitives.
+- **Control panel** — the goof *publishes* its controls (reroll, start/stop listening, mark a square); our panel renders whatever it currently publishes. Published rather than statically declared, because a goof should be able to invent controls for whatever the streamer described — a bingo square per cell, a chess piece per viewer — which no fixed list can express.
 
 ## Platform vs goof: the ownership boundary
 
 The single rule the codebase has to hold: **nothing goof-specific may live in a shared package.** If adding a second goof means editing our source, the boundary has been broken.
 
-*Enforced by* `apps/runtime/test/contract-shared-code-isolation.test.ts`: no shared package names one goof's concepts, and no shared package or goof contract names a vendor. The check exists because the rule was violated silently last time — `packages/types` shipped an `OverlayState` whose fields were one goof's, and every test still passed.
-
 A goof owns four things: its **state shape**, its **backend logic**, its **overlay view**, and its **declared controls**. The platform owns everything else — streamer auth (Twitch OAuth) and sessions, the dashboard, chat and stats connections, dry/live switching, chat input filtering, realtime fan-out, state persistence, TTS queueing, the overlay host shell, the control panel shell.
 
-The platform treats goof state as **opaque**: it stores `{ version, data }` and never reads inside `data`, and it never enumerates a goof's controls in its own types. Both are type-level (`packages/goof-sdk/src/schema.ts`), which is what makes the boundary cheap to keep — the goof contract has no room for a shared package's convenience.
+The platform treats goof state as **opaque**: it stores `{ version, data }` — the `updatedAt` on the wire is stamped when the snapshot is sent, not kept — and never reads inside `data`. It never enumerates a goof's controls in its own types; the control wire format is `{ controlId, value }`, open by construction.
 
-**Capabilities are passed into generated code, never imported by it.** A goof's entry point receives one context object carrying everything it may do. No module-level registries the goof reaches into — those cannot survive an isolate boundary, which makes them incompatible with the sandbox below; they quietly cap the product at one goof per streamer; and they make it impossible to run one definition as many instances (below), since the same loaded module could not serve two streamers at once. *Enforced by* `packages/harness/src/lint.ts`: a bundle may import the SDK, the overlay library and its own files, and nothing else.
-
-State is **durable**. Neither an overlay reload nor a runtime restart may lose it — a streamer should not lose a half-marked board because we deployed mid-stream. Resetting is an explicit platform control, never something that happens by accident of process lifetime. *Enforced by* `apps/runtime/test/contract-restart-restores-state.test.ts`.
+State is **durable**. Neither an overlay reload nor a runtime restart may lose it — a streamer should not lose a half-marked board because we deployed mid-stream. Resetting is an explicit platform control, never something that happens by accident of process lifetime.
 
 Audio is **the platform's**, end to end: a goof asks for text to be spoken *as* a named speaker, and delivery, playback, autoplay policy, channel concurrency, and the audio-reactive animation are ours. A goof never handles an audio URL. It never names a vendor's voice either — it names a **voice alias** for a role, which the streamer binds to a concrete voice on their instance, so one definition runs with different voices per streamer and changing speech vendor rebinds config rather than breaking every goof that ever asked for a voice. Several speakers may be voiced at once, so the platform runs a small fixed number of channels and enforces what happens when they're full — none of which generated code should have to reason about. This is what makes consistent TTS presentation a property of the system rather than something each generated goof is trusted to get right.
 
 Owning audio end to end includes knowing when it *stops*, which is the one fact the browser holds and the server does not — so the overlay reports a line's ending back to the runtime, and it is the only thing in the product that travels that direction. A goof asks to be told rather than being handed a duration to sleep on, because a duration is a guess and a guess drifts out of sync with the audio: invisible in review, obvious on stream. A cast reading a script is a recurring shape in the [Goof Catalog](Goof%20Catalog.md), and it is unbuildable without this.
+
+Corollary: **capabilities are passed into generated code, never imported by it.** A goof's entry point receives one context object carrying everything it may do. No module-level registries the goof reaches into — those cannot survive an isolate boundary, which makes them incompatible with the sandbox below; they quietly cap the product at one goof per streamer; and they make it impossible to run one definition as many instances (below), since the same loaded module could not serve two streamers at once.
+
+(This is written down because the first MVP build got it wrong in exactly these ways.)
 
 ## Generation vs runtime
 
@@ -74,13 +78,13 @@ This is deliberately broader than the TTS path, which is only the most obvious h
 
 ## Primitives & hosting
 
-Primitives are the ready-to-go TS scripts/types we build and maintain (chat, speech synthesis, LLMs, platform reach, others). LLMs combine them to produce a goof; they're the only way a goof's code touches the outside world. Where a primitive fronts a **commodity service with interchangeable vendors** — speech synthesis, LLM inference, and chat (Twitch/YouTube/Kick chat really is the same message shape everywhere) — that vendor sits behind a provider interface in its own package, and **no vendor's name or vocabulary appears anywhere else**. That spend is metered and marked up ([Business Model](Business%20Model.md)), so being able to shop cost and quality per vendor is a business capability; and a vendor's vocabulary leaking into the goof contract would make it unswappable exactly when leaving becomes attractive. They come in two halves: **server-side primitives**, reached through the context object passed into a goof's backend logic, and **overlay primitives**, the client-side components a goof's view composes. *Enforced by* the vendor check in `contract-shared-code-isolation.test.ts` and by the import allow list in `packages/harness/src/lint.ts`.
+Primitives are the ready-to-go TS scripts/types we build and maintain (chat, speech synthesis, LLMs, platform reach, others). LLMs combine them to produce a goof; they're the only way a goof's code touches the outside world. Where a primitive fronts a **commodity service with interchangeable vendors** — speech synthesis, LLM inference, and chat (Twitch/YouTube/Kick chat really is the same message shape everywhere) — that vendor sits behind a provider interface in its own package, and **no vendor's name or vocabulary appears anywhere else**. That spend is metered and marked up ([Business Model](Business%20Model.md)), so being able to shop cost and quality per vendor is a business capability; and a vendor's vocabulary leaking into the goof contract would make it unswappable exactly when leaving becomes attractive. They come in two halves: **server-side primitives**, reached through the context object passed into a goof's backend logic, and **overlay primitives**, the client-side components a goof's view composes.
 
 Platform *reach beyond chat* — viewer count, follows/subs/raids, channel points — is the exception, and deliberately: those aren't interchangeable (see the revision note under "Data sources & dry-mode"). They live in a per-platform package (`packages/twitch`) that owns the platform's vocabulary, surfaced to goofs as `goof.twitch.*`.
 
 Primitives should stay high-level (not thin `fetch` wrappers): the narrower the surface, the less the LLM has room to reinvent. The test is whether every caller has to finish the job by hand — if they do, the primitive stopped one step short, and each generated goof will finish it differently in code nothing can check. Asking a model for structured data is the clearest case: handed only a string, every goof re-invents prompting for JSON, parsing it, and validating it, so a goof declares the *shape* it wants instead and gets it back typed.
 
-The same swappability rule that keeps vendor names out of the goof contract applies to libraries in it. A goof describes a shape as a data literal rather than as a schema object, so no generated bundle depends on the validation library we happen to use, and the model writes an example rather than an API call — which is the thing it is best at. *Enforced by* the import allow list in `packages/harness/src/lint.ts`.
+The same swappability rule that keeps vendor names out of the goof contract applies to libraries in it. A goof describes a shape as a data literal rather than as a schema object, so no generated bundle depends on the validation library we happen to use, and the model writes an example rather than an API call — which is the thing it is best at.
 
 ## The overlay graphics library
 
@@ -97,9 +101,7 @@ The library also narrows what codegen has to get right. A view assembled from kn
 Backend scripts are LLM-generated, running multi-tenant on our infra — that needs real isolation, independent of who can view any given page:
 
 1. **Sandbox the execution** — each goof's backend script runs isolated per tenant: no filesystem access, no raw network, resource/time limits.
-2. **Capability-restricted API surface** — generated code can only call our primitives; it never gets raw network egress (e.g. `fetch`) of its own.
-3. **Sanitize anything chat-derived** before it's rendered — Twitch chat is attacker-controlled input by nature, independent of who can open the overlay page. Since the overlay view is itself generated, this has to be structural rather than a habit.
-
-Items 2 and 3 are enforced by `packages/harness/src/lint.ts` and checked by `packages/harness/test/lint.test.ts`: a bundle may not fetch, may not import a node built-in, may not touch `process`, may not use `dangerouslySetInnerHTML` or the DOM, and may import nothing but the SDK. Item 1 is the platform's own isolation and is not code in this repository.
+2. **Capability-restricted API surface** — generated code can only call our primitives; it never gets raw network egress (e.g. `fetch`) of its own. Primitives are the only thing with real API access.
+3. **Sanitize anything chat-derived** before it's rendered — Twitch chat is attacker-controlled input by nature, independent of who can open the overlay page. Since the overlay view is itself generated, this has to be structural rather than a habit: escape-by-default rendering, plus banning raw-HTML injection and network calls in view code at validation time.
 
 Gating overlay/control-panel URLs to the streamer is still good hygiene (stops someone stealing a streamer's private page), but it isn't the security boundary — the sandbox and the primitive-only API surface are.
