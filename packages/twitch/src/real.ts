@@ -13,16 +13,26 @@ import type {
 import { normalizeTier } from "./normalize";
 
 /**
- * This source's identity, the one place the string "twitch" is a *value* rather than contract
- * vocabulary. Matches `TWITCH_SOURCE` in the chat source — same channel, same label.
+ * This connection's identity, the one place the string "twitch" is a *value* rather than contract
+ * vocabulary.
+ *
+ * One identity for both Twitch surfaces — the chat source stamps it on every message it
+ * delivers, and this platform source reports it as its own — so a goof that partitions messages
+ * by origin sees the same id whichever surface delivered them. It is data, not vocabulary in the
+ * contract: a goof groups by the id and renders the label, and the moment it matches it against
+ * a literal it stops working on every other platform.
  */
-export const TWITCH_PLATFORM_SOURCE: ChatSourceIdentity = { id: "twitch", label: "Twitch" };
+export const TWITCH_SOURCE: ChatSourceIdentity = { id: "twitch", label: "Twitch" };
 
 /** `/streams` has no "count changed" event, so the count is polled. ~45s. */
 const VIEWER_POLL_MS = 45_000;
 
-/** A subscription Twitch never confirms is indistinguishable from a channel where nothing happens. */
-const SUBSCRIPTION_TIMEOUT_MS = 15_000;
+/**
+ * A subscription Twitch never confirms is indistinguishable from a channel nobody spoke in — or
+ * a stream where nothing happened — so the wait has to end and say so rather than hang. One
+ * number for both Twitch surfaces: the platform's patience is the runtime's patience.
+ */
+export const SUBSCRIPTION_TIMEOUT_MS = 15_000;
 
 export interface TwitchAuthSessionDeps {
   db: Db;
@@ -151,6 +161,12 @@ export interface TwitchPlatformSourceDeps {
  * does not re-run the whole handshake. Twitch degrades to *silence* — a dead subscription and
  * an idle channel look identical from the goof's side — so `connect()` either works or says why.
  *
+ * Not the same *wait*, though, and deliberately so: this one accepts the confirmation of **any**
+ * subscription it created — a raid needs no scope, so it is the honest canary for the socket
+ * itself — while the chat source waits for the chat subscription by name and says which scope
+ * is missing when Twitch refuses it. Sharing one implementation would mean one of the two
+ * surfaces waiting for something the other does not care about.
+ *
  * Everything a goof reads (`goof.twitch.*`) comes through this; the normalized `TwitchEvent`
  * union is the whole of what crosses out of here. No raw EventSub envelopes, no `_id` fields.
  */
@@ -189,7 +205,7 @@ export class TwitchPlatformSource implements TwitchSource {
   }
 
   identity(): ChatSourceIdentity {
-    return TWITCH_PLATFORM_SOURCE;
+    return TWITCH_SOURCE;
   }
 
   /* --- lifecycle --- */
