@@ -1,7 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server";
 import type { PlatformId, SubmittedScenario } from "@goofs/types";
-import { RuntimeApiError, startGeneration } from "@/lib/runtime";
+import { startGeneration } from "@/lib/runtime";
 import { sessionFromRequest } from "@/lib/auth";
+import { runtimeFailure, unauthorized } from "@/lib/guards";
 
 /**
  * Starts a generation. The browser never reaches the runtime directly, so this is where the
@@ -13,9 +14,7 @@ import { sessionFromRequest } from "@/lib/auth";
  */
 export async function POST(req: NextRequest) {
   const session = sessionFromRequest(req);
-  if (!session) {
-    return NextResponse.json({ ok: false, error: "Sign in first." }, { status: 401 });
-  }
+  if (!session) return unauthorized();
 
   const body = (await req.json()) as {
     description?: unknown;
@@ -45,10 +44,6 @@ export async function POST(req: NextRequest) {
     );
     return NextResponse.json({ ok: true, job });
   } catch (err) {
-    const status = err instanceof RuntimeApiError ? err.status : 500;
-    return NextResponse.json(
-      { ok: false, error: err instanceof Error ? err.message : String(err) },
-      { status }
-    );
+    return runtimeFailure(err);
   }
 }

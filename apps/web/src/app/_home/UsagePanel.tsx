@@ -4,6 +4,7 @@ import {
   type DailyStreamerUsage,
 } from "@/lib/usage";
 import { env } from "@/lib/env";
+import { fmt, pct } from "@/lib/format";
 
 /**
  * Plan and usage. Raw numbers — vendor-billed units straight off `goof_usage_events`.
@@ -15,14 +16,6 @@ import { env } from "@/lib/env";
  * cap tells them what they will hit. The numbers are honest because they are not pretending
  * to be currency.
  */
-function fmt(n: number): string {
-  return n.toLocaleString();
-}
-
-function pct(spent: number, cap: number): number {
-  return cap > 0 ? Math.min(100, Math.round((spent / cap) * 100)) : 0;
-}
-
 export function UsagePanel({
   streamerId,
   usage,

@@ -1,11 +1,13 @@
 import "server-only";
-import { mkdir, readFile, readdir, stat, unlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { and, eq, sql } from "drizzle-orm";
 import { assets, type AssetRow } from "@goofs/db";
 import { db } from "./db";
 import { env } from "./env";
+import { ASSET_MIME, CONTENT_TYPE_BY_EXT } from "./asset-mime";
+import { ttsCacheBytes } from "./tts-cache";
 import type { AssetKind, AssetUsage, StoredAsset } from "./asset-types";
 
 export type { AssetKind, AssetUsage, StoredAsset } from "./asset-types";
@@ -18,31 +20,9 @@ export type { AssetKind, AssetUsage, StoredAsset } from "./asset-types";
  * writes into, so an overlay still needs no CORS for it. What a control stores as its value is
  * the URL `/api/assets/<id><ext>`, not the row id: the runtime and the goof only ever see a
  * URL string, exactly as they did before a library existed.
+ *
+ * The types it accepts live in `./asset-mime`, which the legacy `/api/uploads` route reads too.
  */
-
-/** Only what an overlay can render or play, and nothing that could execute. */
-const TYPES: Record<string, { kind: AssetKind; ext: string }> = {
-  "image/png": { kind: "image", ext: ".png" },
-  "image/jpeg": { kind: "image", ext: ".jpg" },
-  "image/gif": { kind: "image", ext: ".gif" },
-  "image/webp": { kind: "image", ext: ".webp" },
-  "audio/mpeg": { kind: "audio", ext: ".mp3" },
-  "audio/ogg": { kind: "audio", ext: ".ogg" },
-  "audio/wav": { kind: "audio", ext: ".wav" },
-  "audio/x-wav": { kind: "audio", ext: ".wav" },
-  "audio/webm": { kind: "audio", ext: ".weba" },
-};
-
-const CONTENT_TYPE_BY_EXT: Record<string, string> = {
-  ".png": "image/png",
-  ".jpg": "image/jpeg",
-  ".gif": "image/gif",
-  ".webp": "image/webp",
-  ".mp3": "audio/mpeg",
-  ".ogg": "audio/ogg",
-  ".wav": "audio/wav",
-  ".weba": "audio/webm",
-};
 
 const MAX_BYTES = 12 * 1024 * 1024;
 
@@ -56,38 +36,11 @@ const MAX_TOTAL_BYTES_PER_STREAMER = env.assetQuotaPerUserBytes;
 /** The quota, exported for the library screen's meter. */
 export const ASSET_QUOTA_BYTES = MAX_TOTAL_BYTES_PER_STREAMER;
 
-/** TTS cache directory: same path the runtime's `TTS_AUDIO_DIR` resolves to. */
-const TTS_DIR = env.ttsAudioDir;
-
 /**
  * Where the uploaded files live. `env.uploadsDir` is already absolute — `env.ts` anchors it to
  * the repo root — so there is nothing left to resolve against the working directory.
  */
 const UPLOADS_DIR = env.uploadsDir;
-
-/**
- * Bytes on disk in the TTS audio cache. Files are content-shaped but not content-addressed —
- * the only thing the runtime does with them is hand them out to the overlay — so this walks
- * the directory every check, which is fine: uploads are the rare event, not the hot one.
- *
- * Returns 0 if the directory does not yet exist (fresh clone, no goofs synthesized yet).
- */
-async function ttsCacheBytes(): Promise<number> {
-  let total = 0;
-  let entries;
-  try {
-    entries = await readdir(TTS_DIR, { withFileTypes: true });
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") return 0;
-    throw err;
-  }
-  for (const entry of entries) {
-    if (!entry.isFile()) continue;
-    const fileStat = await stat(join(TTS_DIR, entry.name));
-    total += fileStat.size;
-  }
-  return total;
-}
 
 /** Longest a streamer-facing label is allowed to get, on upload or rename. */
 const MAX_NAME_LENGTH = 60;
@@ -136,7 +89,7 @@ export type UploadResult =
   | { ok: false; status: number; error: string };
 
 export async function storeUpload(streamerId: string, file: File): Promise<UploadResult> {
-  const type = TYPES[file.type];
+  const type = ASSET_MIME[file.type];
   if (!type) {
     return {
       ok: false,
