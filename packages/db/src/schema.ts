@@ -205,9 +205,10 @@ export const goofDefinitionVersions = sqliteTable(
      *
      * In the immutable row beside the files, so the pair stays honest: the definition's
      * description is a living string the streamer can rewrite, and this is what the code in
-     * *this* row was actually built against. Null for the contract goofs and for anything
-     * generated before scenarios existed, which is the truth rather than a gap — nobody
-     * approved anything.
+     * *this* row was actually built against. Null for the contract goofs and the browser
+     * harness fixture — ours rather than generated from a description someone approved, which
+     * is the truth rather than a gap: nobody approved anything. A generated goof always
+     * carries one, built from the sentences that were approved.
      */
     spec: text("spec", { mode: "json" }).$type<GoofSpec>(),
     /**
