@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { basename } from "node:path";
 import { sessionFromRequest } from "@/lib/auth";
 import { deleteAsset, normalizeAssetName, readAssetFile, renameAsset } from "@/lib/assets";
+import { unauthorized } from "@/lib/guards";
 
 /**
  * Serving is unauthenticated on purpose: an overlay in OBS carries no session, and the URL
@@ -35,9 +36,7 @@ export async function PATCH(
   { params }: { params: Promise<{ file: string }> }
 ) {
   const session = sessionFromRequest(req);
-  if (!session) {
-    return NextResponse.json({ ok: false, error: "Sign in first." }, { status: 401 });
-  }
+  if (!session) return unauthorized();
 
   const body = (await req.json().catch(() => null)) as { name?: unknown } | null;
   const name = normalizeAssetName(typeof body?.name === "string" ? body.name : "");
@@ -58,9 +57,8 @@ export async function DELETE(
   { params }: { params: Promise<{ file: string }> }
 ) {
   const session = sessionFromRequest(req);
-  if (!session) {
-    return NextResponse.json({ ok: false, error: "Sign in first." }, { status: 401 });
-  }
+  if (!session) return unauthorized();
+
   const { file } = await params;
   const removed = await deleteAsset(session.streamerId, idFromSegment(file));
   if (!removed) {

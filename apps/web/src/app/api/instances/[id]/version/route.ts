@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { repinInstance, RuntimeApiError } from "@/lib/runtime";
-import { instanceGuardFromRequest } from "@/lib/auth";
+import { repinInstance } from "@/lib/runtime";
+import { instanceGate, runtimeFailure } from "@/lib/guards";
 
 /**
  * Promote or roll back: repin this instance to another version. `resetState` is passed through
@@ -12,10 +12,8 @@ export async function POST(
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id } = await params;
-  const guard = instanceGuardFromRequest(req, id);
-  if ("status" in guard) {
-    return NextResponse.json({ ok: false, error: guard.error }, { status: guard.status });
-  }
+  const gate = instanceGate(req, id);
+  if (gate) return gate;
 
   const body = (await req.json()) as {
     version?: unknown;
@@ -34,10 +32,6 @@ export async function POST(
     });
     return NextResponse.json({ ok: true, ...result });
   } catch (err) {
-    const status = err instanceof RuntimeApiError ? err.status : 500;
-    return NextResponse.json(
-      { ok: false, error: err instanceof Error ? err.message : String(err) },
-      { status }
-    );
+    return runtimeFailure(err);
   }
 }
