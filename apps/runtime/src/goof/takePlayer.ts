@@ -11,7 +11,7 @@ import type {
 import { AssertionFailed, deepEqual, show } from "@goofs/platform-primitives";
 import type { SimulatedTwitchSource } from "@goofs/twitch";
 import type { RuntimeEvent } from "@goofs/types";
-import type { SimulatedChatSource } from "../chatSource/simulated";
+import type { SimulatedChatSource } from "../chat/simulated";
 import { usesBeatPacing } from "./beats";
 
 /**

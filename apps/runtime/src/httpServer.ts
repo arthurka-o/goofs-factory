@@ -24,7 +24,7 @@ import {
   listVersions,
 } from "./goof/library";
 import type { GoofManager } from "./goof/manager";
-import type { SimulatedChatSource } from "./chatSource/simulated";
+import type { SimulatedChatSource } from "./chat/simulated";
 
 export interface HttpServerDeps {
   db: Db;

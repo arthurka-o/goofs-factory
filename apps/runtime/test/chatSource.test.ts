@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import type { ChatMessage } from "@goofs/goof-sdk";
 import { TwitchPlatformSource, type TwitchAuthSession } from "@goofs/twitch/real";
-import { REHEARSAL_SOURCE, SimulatedChatSource } from "../src/chatSource/simulated";
-import { ChatSourceRouter } from "../src/chatSource/router";
-import { TWITCH_SOURCE } from "../src/chatSource/twitch";
+import { REHEARSAL_SOURCE, SimulatedChatSource } from "../src/chat/simulated";
+import { ChatSourceRouter } from "../src/chat/router";
+import { TWITCH_SOURCE } from "../src/chat/twitch";
 
 /**
  * A message carries where it came from, so a goof can partition chatters by origin — which is

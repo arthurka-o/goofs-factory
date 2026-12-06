@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import type { ChatMessage, ChatSource, Unsubscribe } from "@goofs/goof-sdk";
-import { FilteredChatSource, allowAllMessages, resolveChatFilter } from "../src/chatSource/filter";
+import { FilteredChatSource, allowAllMessages, resolveChatFilter } from "../src/chat/filter";
 
 function message(text: string): ChatMessage {
   return {

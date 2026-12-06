@@ -12,10 +12,10 @@ import type { LlmProvider } from "@goofs/llm";
 import type { SynthesisResult, TtsRegistry } from "@goofs/tts";
 import { TwitchSourceRouter, type SimulatedTwitchSource } from "@goofs/twitch";
 import type { ChatMode, InstanceSnapshot, PanelMode, RuntimeEvent } from "@goofs/types";
-import { ChatSourceRouter } from "../chatSource/router";
-import { FilteredChatSource, resolveChatFilter } from "../chatSource/filter";
-import type { SimulatedChatSource } from "../chatSource/simulated";
-import type { TwitchSources } from "../twitch/registry";
+import { ChatSourceRouter } from "../chat/router";
+import { FilteredChatSource, resolveChatFilter } from "../chat/filter";
+import type { SimulatedChatSource } from "../chat/simulated";
+import type { TwitchSources } from "../platform/twitch";
 import { asDescriptors, pruneControlValues } from "./controlValues";
 import { compileBundle, type CompiledBundle } from "./loader";
 import { GoofInstanceRuntime } from "./instance";
@@ -147,7 +147,7 @@ export class GoofManager {
       compiled,
       // Every instance reads chat through its own filter, so filtering is structural rather
       // than something each goof — or each future chat provider — has to remember. It passes
-      // everything through today; see `chatSource/filter.ts`.
+      // everything through today; see `chat/filter.ts`.
       chat: new FilteredChatSource(router, resolveChatFilter(instanceId)),
       twitch: twitchRouter,
       broadcast: this.deps.broadcast,
