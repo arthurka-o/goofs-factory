@@ -1,6 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { PROVENANCE_MARKERS, deriveSurface, type SurfaceSlots } from "../src/surface";
+import { registerIntegrations, PROVENANCE_MARKERS, deriveSurface, type SurfaceSlots } from "../src/surface";
+// Reached by path rather than as `@goofs/twitch`: the harness must not depend on an integration
+// package, so its own test reaches across instead. The assertion is against the real ABI.
+import { TWITCH_ABI } from "../../integrations/twitch/src/abi";
+
+registerIntegrations([TWITCH_ABI]);
 
 const SLOTS: (keyof SurfaceSlots)[] = [
   "surface",
@@ -52,4 +57,15 @@ test("a primitive's usage example travels with its declaration", () => {
   const { surface } = deriveSurface([]);
   assert.ok(surface.includes('@example <Anchor at="top-center">'));
   assert.ok(surface.includes('<SpeakingAvatar speaker="narrator"'));
+});
+
+test("a platform named twice is one platform", () => {
+  const once = deriveSurface(["twitch"]);
+  const twice = deriveSurface(["twitch", "twitch"]);
+  // The same memo key, so the second call returns the surface that was already built rather
+  // than a second one under the key "twitch,twitch".
+  assert.equal(twice, once, "a repeated platform built a second surface");
+  for (const slot of SLOTS) {
+    assert.equal(twice[slot], once[slot], `${slot} differs for a repeated platform`);
+  }
 });

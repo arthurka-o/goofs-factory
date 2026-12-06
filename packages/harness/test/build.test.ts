@@ -7,6 +7,10 @@ import { createBuild, createChangelog } from "../src/build";
 import type { CompleteRequest, Model, Problem, RunEvent, RunTests, Scenario, SubmittedScenario, Usage } from "../src/ports";
 import { bundleAnswerToFiles, bundleSchema, changelogSchema, scenarioTriageSchema } from "../src/schemas";
 import { scenariosSchema, testsSchema, triageSchema } from "../src/schemas";
+import { registerIntegrations } from "../src/surface";
+import { TWITCH_ABI } from "../../integrations/twitch/src/abi";
+
+registerIntegrations([TWITCH_ABI]);
 
 const approved: Scenario[] = [{ text: "the counter starts at zero", outward: false }];
 const submitted: SubmittedScenario[] = approved.map((scenario) => ({ ...scenario, edited: false }));

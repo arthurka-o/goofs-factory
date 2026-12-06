@@ -7,6 +7,10 @@ import { MAX_FOLLOW_UPS } from "../src/caps";
 import type { BundleFiles, ChatRequest, Model, RunTests, StopReason } from "../src/ports";
 import { scenarioTriageSchema } from "../src/schemas";
 import { createSession, type Gate } from "../src/session";
+import { registerIntegrations } from "../src/surface";
+import { TWITCH_ABI } from "../../integrations/twitch/src/abi";
+
+registerIntegrations([TWITCH_ABI]);
 
 /** A bundle the real check passes: a counter with one case, named for the one approved sentence. */
 const BUNDLE: BundleFiles = {

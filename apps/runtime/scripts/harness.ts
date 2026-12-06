@@ -21,7 +21,7 @@ import { goofDefinitions, goofDefinitionVersions, goofInstances } from "@goofs/d
 import type { PlatformId } from "@goofs/goof-sdk";
 import {
   bundleSchema, CAPS, createHarness, createModel, deriveSurface, formatExample, formatScenarios,
-  renderPrompt, runStage, scenariosSchema, testsSchema, triageSchema,
+  renderPrompt, registerIntegrations, runStage, scenariosSchema, testsSchema, triageSchema,
   type BundleFiles, type Harness, type Model, type PromptName, type PromptSlots, type RunTests,
   type WorkedExample,
 } from "@goofs/harness";
@@ -29,10 +29,14 @@ import {
 // subset of the input one, so a reader does not add them.
 import { formatUsage, resolveLlmVendor } from "@goofs/llm";
 import type { Problem, RunEvent, Scenario } from "@goofs/types";
+import { TWITCH_ABI } from "@goofs/twitch/abi";
 import { env } from "../src/env";
 import { loadWorkedExample } from "../src/goof/example";
 import { definitionScenarios } from "../src/goof/library";
 import { runBundleTests } from "../src/generation/test-runner";
+
+// At module scope, not in `main()`: the tests import `runCli` from here and never run `main()`.
+registerIntegrations([TWITCH_ABI]);
 
 const USAGE = `harness <command> [args] [--out dir] [--tests file]
 
