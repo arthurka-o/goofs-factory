@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   extensionForContentType,
   type SynthesisResult,
@@ -55,8 +56,32 @@ export function normalizeVoiceBindings(
   return out;
 }
 
-function audioDir(): string {
-  return process.env.TTS_AUDIO_DIR ?? join(process.cwd(), "data", "tts");
+/**
+ * The repo root, from this file's own location — `packages/platform-primitives/src` is three
+ * levels below it — and not from `process.cwd()`.
+ *
+ * The processes that load this package run from their own app directory, and the directory
+ * the platform keeps its TTS audio in must not depend on how a process was started: the same
+ * platform, launched two ways, would keep two caches and measure neither.
+ */
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
+
+/**
+ * The one derivation of the TTS audio directory.
+ *
+ * `TTS_AUDIO_DIR` may be relative — the root `.env` ships `./data/tts` — and a relative path
+ * reaches `res.sendFile` as a 500 ("path must be absolute") rather than as a wrong-but-working
+ * directory, so the failure lands on the streamer as audio that never arrives. A relative value
+ * is therefore anchored to the repo root, which is where the `.env` that sets it lives and the
+ * only base a relative path in it can mean.
+ *
+ * Unset means the repo root's `data/tts`. That is the directory the web app measures for the
+ * platform storage total, so a second derivation of it would leave the cap counting bytes that
+ * are not there while the runtime writes into a directory nobody looks at. An empty value is a
+ * misconfiguration, not an instruction to write into the repo root.
+ */
+export function ttsAudioDir(): string {
+  return resolve(REPO_ROOT, process.env.TTS_AUDIO_DIR || "data/tts");
 }
 
 function publicBaseUrl(): string {
@@ -69,7 +94,7 @@ function publicBaseUrl(): string {
  * them, and it means adding a provider never means reimplementing file handling.
  */
 export async function storeSpeechAudio(result: SynthesisResult): Promise<string> {
-  const dir = audioDir();
+  const dir = ttsAudioDir();
   mkdirSync(dir, { recursive: true });
   const name = `${randomUUID()}${extensionForContentType(result.contentType)}`;
   writeFileSync(join(dir, name), result.audio);
