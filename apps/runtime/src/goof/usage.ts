@@ -41,6 +41,14 @@ export function recordUsage(db: Db, who: UsageAttribution, usage: MeteredUsage):
 }
 
 /**
+ * Why this one stays in `goof/` instead of moving to `generation/` with the rest of the
+ * pre-instance spend: the pre-install row and the runtime row are the same row, written by the
+ * same helper (`writeUsageRow`), which the instance-scoped `recordUsage` above also uses.
+ * Moving this function alone leaves that helper behind, and the only ways to share it across the
+ * new boundary are a second copy of it or a `goof/`-imports-`generation/` edge, which the
+ * directory layout forbids.
+ */
+/**
  * Spend from before an instance exists — triage, generation, every repair round.
  *
  * A separate entry point rather than loosening {@link UsageAttribution}, because the runtime's
