@@ -55,6 +55,33 @@ test("a view gets the extra bans and keeps the universal ones", () => {
   assert.deepEqual(lintBundle({ "logic.ts": `export default function start() { document.title = "x"; }` }), []);
 });
 
+test("capabilities are handed in, never imported", () => {
+  // The ban list's message has always said "only static imports from the goof SDK are
+  // allowed". Nothing checked it, so a bundle could import the platform directly — and
+  // esbuild bundles whatever resolves, so `@goofs/db` would have come along with it.
+  assert.match(messages("logic.ts", `import { zod } from "zod";`), /data literal, not a schema object/);
+  assert.match(
+    messages("logic.ts", `import { tts } from "@goofs/platform-primitives";`),
+    /capabilities are handed in, never imported/,
+  );
+  assert.match(messages("logic.ts", `import { db } from "@goofs/db";`), /capabilities are handed in, never imported/);
+  assert.match(
+    messages("view.tsx", `export { x } from "@goofs/platform-primitives";`),
+    /capabilities are handed in, never imported/,
+  );
+
+  // The two packages a bundle may use, and its own files, are untouched.
+  assert.deepEqual(
+    lintBundle({
+      "logic.ts": `import type { GoofContext } from "@goofs/goof-sdk";
+import type { State } from "./state";
+import { tts } from "@goofs/overlay-primitives";
+export default function start(goof: GoofContext<State>) { return null; }`,
+    }),
+    [],
+  );
+});
+
 test("a problem names the file and the line, which is what makes the feedback actionable", () => {
   const problems = lintBundle({
     "state.ts": `export const initialState = { n: 0 };`,

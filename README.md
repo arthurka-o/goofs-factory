@@ -2,8 +2,9 @@
 
 A streamer describes a goof — a chat-driven game, a TTS viewer takeover, an AI persona — and an
 LLM builds it out of our primitives: an OBS overlay, a backend script, and a control panel.
-[docs/Vision.md](docs/Vision.md) says why; [docs/Architecture.md](docs/Architecture.md) holds the
-one rule this codebase exists to keep — nothing goof-specific may live in a shared package.
+[docs/Vision.md](docs/Vision.md) says why. The one rule this codebase exists to keep: nothing
+goof-specific may live in a shared package — if adding a second goof means editing our source,
+the boundary has broken.
 
 ## Layout
 

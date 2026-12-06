@@ -33,8 +33,7 @@ export interface ChatSourceIdentity {
  *
  * A goof can see *which* source a message arrived from, and cannot see what kind of thing that
  * source is: real or simulated, one vendor or another. Dry-mode reports the identity of
- * whatever it stands in for, so a goof still cannot tell it is being rehearsed
- * (Architecture.md, "Data sources & dry-mode").
+ * whatever it stands in for, so a goof still cannot tell it is being rehearsed.
  *
  * The shape stays normalized — no badges, no raw IRC tags, nothing that only one platform has.
  */
