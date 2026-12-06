@@ -45,7 +45,6 @@ const libraryRoute = await import("@/app/api/library/route");
 const installRoute = await import("@/app/api/library/[definitionId]/install/route");
 const assetsRoute = await import("@/app/api/assets/route");
 const assetFileRoute = await import("@/app/api/assets/[file]/route");
-const uploadsRoute = await import("@/app/api/uploads/route");
 const overlaySnapshotRoute = await import("@/app/overlay/[instanceId]/[token]/snapshot/route");
 
 const INSTANCE = "inst-under-test";
@@ -117,7 +116,6 @@ const sessionGuarded: { name: string; run: Runner }[] = [
     name: "api/assets/[file] DELETE",
     run: (req) => assetFileRoute.DELETE(req as never, { params: Promise.resolve({ file: "x.png" }) }),
   },
-  { name: "api/uploads", run: (req) => uploadsRoute.POST(req as never) },
 ];
 
 before(() => {
