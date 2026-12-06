@@ -189,13 +189,13 @@ function build(platforms: readonly PlatformId[]): SurfaceSlots {
 
   const names = new Map<string, Entry>();
   const blocks: string[] = [];
-  const emitted = new Set<string>();
+  const emittedPaths = new Set<string>();
   for (const packageName of CONTRACT_PACKAGES) {
     const files = declarationsOf(packageName);
     // Sorted, so one tree always renders byte-identical prompt text — the vendor's prefix cache
     // and any comparison between two runs both depend on it.
     for (const path of [...files.keys()].sort()) {
-      emitted.add(path);
+      emittedPaths.add(path);
       if (skip.has(path)) continue;
       const text = stripMarkers(files.get(path)!);
       blocks.push(`// ===== ${packageName}/${path} =====\n${text.trim()}`);
@@ -209,7 +209,7 @@ function build(platforms: readonly PlatformId[]): SurfaceSlots {
   // contributes are never skipped — a neutral goof would be shown them.
   for (const abi of registered) {
     for (const declaration of abi.declarations) {
-      if (emitted.has(declaration)) continue;
+      if (emittedPaths.has(declaration)) continue;
       throw new Error(
         `${abi.id}: the ABI names the declaration "${declaration}", which neither ` +
           `${CONTRACT_PACKAGES.join(" nor ")} emits.`
