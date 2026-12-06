@@ -191,16 +191,11 @@ export class InstancePersistence {
       pool: patch.pool ?? current?.pool ?? {},
     };
 
-    // `updatedAt` is not on the type any more — nothing read it — but the column is still
-    // written: the schema owns it, and it is what a query about how old a snapshot is reads.
-    const updatedAt = new Date().toISOString();
-
     this.db
       .insert(goofStateSnapshots)
       .values({
         goofInstanceId: this.instanceId,
         version: next.version,
-        updatedAt,
         data: next.data,
         controls: next.controls,
         pool: next.pool,
@@ -209,7 +204,6 @@ export class InstancePersistence {
         target: goofStateSnapshots.goofInstanceId,
         set: {
           version: next.version,
-          updatedAt,
           data: next.data,
           controls: next.controls,
           pool: next.pool,
