@@ -20,10 +20,6 @@ import { createTestPlatform, seededGoof, waitFor, type TestPlatform } from "./ha
 
 const SPOTLIGHT = "def-spotlight";
 
-interface SpotlightState {
-  selected: { userId: string; displayName: string } | null;
-}
-
 /** Everyone the goof has in its one pool, by login. */
 function joined(platform: TestPlatform, instanceId: string): string[] {
   const runtime = platform.manager.get(instanceId)!;

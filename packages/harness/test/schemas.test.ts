@@ -188,7 +188,7 @@ test("a case whose sentence did not change has to come back identical", () => {
 
   // Reformatting is not rewriting, and a dropped case is the name check's business, not this one's.
   assert.deepEqual(rewrittenCases(previous, previous.replace(/, /g, ",\n  "), scenarios), []);
-  const dropped = previous.replace(/  \{ name: "the counter goes up[\s\S]*?\},\n/, "");
+  const dropped = previous.replace(/ {2}\{ name: "the counter goes up[\s\S]*?\},\n/, "");
   assert.deepEqual(rewrittenCases(previous, dropped, scenarios), []);
 });
 

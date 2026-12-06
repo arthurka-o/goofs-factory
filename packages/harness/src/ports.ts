@@ -10,15 +10,7 @@
 import type { z } from "zod";
 import type { ModelMessage } from "ai";
 import type { GoofBundleFiles, PlatformId } from "@goofs/goof-sdk";
-import type {
-  Problem,
-  RunEvent,
-  Scenario,
-  ScenarioProblem,
-  SubmittedScenario,
-  TriageReport,
-  Usage,
-} from "@goofs/types";
+import type { Problem, RunEvent, Scenario, Usage } from "@goofs/types";
 
 export type {
   Problem,
