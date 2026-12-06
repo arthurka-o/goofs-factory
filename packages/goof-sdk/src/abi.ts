@@ -1,5 +1,5 @@
 /**
- * The integration ABI: what an integration offers a goof, as a versioned table, and the seam the
+ * The integration ABI: what an integration offers a goof, as a table, and the seam the
  * platform dispatches on. One table per integration, owned by the integration's own package.
  *
  * Deliberately not re-exported from `index.ts`: the prompt surface is every declaration the
