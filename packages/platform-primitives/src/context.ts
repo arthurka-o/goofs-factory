@@ -23,12 +23,7 @@ import { createTwitchDirector } from "./twitch";
 import { describeSpec, objectToZod } from "./schema";
 import { PoolRegistry } from "./pool";
 import { GoofStateHandle } from "./state";
-import {
-  normalizeVoiceBindings,
-  SpeechDirector,
-  type Speech,
-  type VoiceResolver,
-} from "./tts";
+import { SpeechDirector, type Speech, type VoiceResolver } from "./tts";
 
 /**
  * Every metered call routes through one shape, attributed to one instance. `provider` is

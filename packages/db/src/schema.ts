@@ -287,12 +287,11 @@ export const goofInstances = sqliteTable(
      * judgement per role, so one goof can voice a cheap filler line and an expensive punchline
      * on two different providers.
      *
-     * Rows written before the vendor was part of a binding hold a bare voice id string.
-     * `normalizeVoiceBindings` reads both shapes; the JSON column meant no DDL change, so the
-     * migration is entirely at the read boundary.
+     * One shape, always: every writer sends `{ provider, voiceId }`, and the panel edits the
+     * same shape, so there is no other reading of a binding.
      */
     voiceBindings: text("voice_bindings", { mode: "json" })
-      .$type<Record<string, VoiceBinding | string>>()
+      .$type<Record<string, VoiceBinding>>()
       .notNull()
       .default({}),
     /**
