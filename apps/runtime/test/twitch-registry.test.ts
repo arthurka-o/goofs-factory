@@ -6,10 +6,10 @@ import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, describe, test } from "node:test";
 import { createDb } from "@goofs/db";
 import type { ChatSource, TwitchSource } from "@goofs/goof-sdk";
-import { SimulatedChatSource } from "../src/chatSource/simulated";
-import { TWITCH_SOURCE } from "../src/chatSource/twitch";
+import { SimulatedChatSource } from "../src/chat/simulated";
+import { TWITCH_SOURCE } from "../src/chat/twitch";
 import { SimulatedTwitchSource } from "@goofs/twitch";
-import { TwitchSources } from "../src/twitch/registry";
+import { TwitchSources } from "../src/platform/twitch";
 
 /**
  * The bug that broke day-2 was the runtime holding one Twitch connection for the whole process,

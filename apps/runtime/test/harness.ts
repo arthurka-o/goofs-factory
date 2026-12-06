@@ -4,14 +4,14 @@ import { createDb, type Db } from "@goofs/db";
 import type { GoofBundleFiles } from "@goofs/goof-sdk";
 import type { SynthesisRequest, TtsProvider, TtsRegistry } from "@goofs/tts";
 import type { RuntimeEvent } from "@goofs/types";
-import { SimulatedChatSource } from "../src/chatSource/simulated";
-import { TWITCH_SOURCE } from "../src/chatSource/twitch";
+import { SimulatedChatSource } from "../src/chat/simulated";
+import { TWITCH_SOURCE } from "../src/chat/twitch";
 import { SimulatedTwitchSource } from "@goofs/twitch";
 import { createFixtureProvider } from "@goofs/llm";
 import { readAllBundleFiles } from "../src/goof/bundleFiles";
 import { GoofManager } from "../src/goof/manager";
 import { seedContractGoofs, type SeededGoof } from "../src/goof/seed";
-import { TwitchSources } from "../src/twitch/registry";
+import { TwitchSources } from "../src/platform/twitch";
 
 const TEST_DIR = dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = resolve(TEST_DIR, "..", "..", "..");

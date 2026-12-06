@@ -1,7 +1,7 @@
 import type { Db } from "@goofs/db";
 import type { ChatSource, TwitchSource } from "@goofs/goof-sdk";
 import { TwitchAuthSession, TwitchPlatformSource } from "@goofs/twitch/real";
-import { TwitchChatSource } from "../chatSource/twitch";
+import { TwitchChatSource } from "../chat/twitch";
 
 /**
  * Owns the **per-streamer** Twitch wiring the runtime used to keep one of, globally.

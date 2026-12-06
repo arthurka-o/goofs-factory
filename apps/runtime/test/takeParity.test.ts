@@ -3,7 +3,7 @@ import { describe, test } from "node:test";
 import { AssertionFailed, runGoofTests } from "@goofs/platform-primitives";
 import type { GoofTestCase, PlatformId } from "@goofs/goof-sdk";
 import type { RuntimeEvent } from "@goofs/types";
-import { SimulatedChatSource } from "../src/chatSource/simulated";
+import { SimulatedChatSource } from "../src/chat/simulated";
 import { SimulatedTwitchSource } from "@goofs/twitch";
 import { TakePlayer, type TakeRuntime } from "../src/goof/takePlayer";
 

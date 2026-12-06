@@ -12,7 +12,7 @@
  *
  *   pnpm --filter @goofs/runtime twitch-probe -- [seconds] [--send]
  */
-import { TwitchChatSource } from "../src/chatSource/twitch";
+import { TwitchChatSource } from "../src/chat/twitch";
 import { dropSep, fail } from "./lib/cli";
 import { assertGrant, preflight, readGrant, resolveSession } from "./lib/twitch";
 

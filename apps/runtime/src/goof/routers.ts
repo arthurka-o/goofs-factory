@@ -1,5 +1,5 @@
 import type { TwitchSourceRouter } from "@goofs/twitch";
-import type { ChatSourceRouter } from "../chatSource/router";
+import type { ChatSourceRouter } from "../chat/router";
 
 /**
  * The two router maps every loaded instance has: one chat router and one Twitch platform
