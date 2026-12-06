@@ -296,7 +296,7 @@ export function createGoofContext<TState>(
 
   const twitch = createIntegrationNamespace(
     createTwitchIntegration({ source: deps.twitch, onLog: deps.onLog }),
-    { useCapability, onLog: deps.onLog, guard }
+    { useCapability, guard }
   );
 
   /**
