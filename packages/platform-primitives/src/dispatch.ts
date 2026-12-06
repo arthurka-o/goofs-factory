@@ -1,4 +1,5 @@
-import type { AbiFunction, Integration, LogLevel, Unsubscribe } from "@goofs/goof-sdk";
+import type { LogLevel, Unsubscribe } from "@goofs/goof-sdk";
+import type { AbiFunction, Integration } from "@goofs/goof-sdk/abi";
 
 /**
  * The one way the platform reaches an integration.
