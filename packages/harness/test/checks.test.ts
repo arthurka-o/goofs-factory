@@ -6,6 +6,10 @@ import { test } from "node:test";
 import { BUNDLE_CAPABILITIES, BUNDLE_TEST, type PlatformId } from "@goofs/goof-sdk";
 import { createCheck } from "../src/checks";
 import type { BundleFiles, Scenario } from "../src/ports";
+import { registerIntegrations } from "../src/surface";
+import { TWITCH_ABI } from "../../integrations/twitch/src/abi";
+
+registerIntegrations([TWITCH_ABI]);
 
 const check = createCheck();
 const approved: Scenario[] = [{ text: "the counter starts at zero", outward: false }];
