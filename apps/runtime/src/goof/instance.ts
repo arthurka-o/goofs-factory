@@ -1,10 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Db, GoofDefinitionRow, GoofDefinitionVersionRow, GoofInstanceRow } from "@goofs/db";
-import {
-  createGoofContext,
-  normalizeVoiceBindings,
-  type GoofRuntimeHandle,
-} from "@goofs/platform-primitives";
+import { createGoofContext, type GoofRuntimeHandle } from "@goofs/platform-primitives";
 import type { LlmProvider } from "@goofs/llm";
 import type { SynthesisResult, TtsRegistry } from "@goofs/tts";
 import type {
@@ -118,12 +114,7 @@ export class GoofInstanceRuntime {
     this.controls = persisted?.controls ?? deps.version.controlsManifest ?? [];
     this.pool = persisted?.pool ?? {};
     this.controlValues = deps.instance.controlValues ?? {};
-    // Normalized on the way in, so a row written before bindings carried a vendor is read as
-    // "the default vendor, this voice" — which is exactly what it meant when it was written.
-    this.voiceBindings = normalizeVoiceBindings(
-      deps.instance.voiceBindings,
-      deps.ttsRegistry.default.name
-    );
+    this.voiceBindings = deps.instance.voiceBindings;
 
     // The take concern lives in its own module; this instance keeps the surface and
     // delegates. The host is closures rather than the instance itself, so `takeSession.ts`

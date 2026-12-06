@@ -34,29 +34,6 @@ export interface Speech {
 export type VoiceResolver = (alias: string | undefined) => VoiceBinding | undefined;
 
 /**
- * Reads both the current binding shape and the bare voice id strings written before a binding
- * carried its vendor. A legacy string meant "the deployment's provider, this voice", and the
- * deployment's provider is exactly what `defaultProvider` still is — so the old meaning is
- * preserved rather than guessed at.
- *
- * At the read boundary rather than in a data migration because the column is JSON: the shape
- * changed with no DDL, and bindings rewrite themselves the first time a streamer saves.
- */
-export function normalizeVoiceBindings(
-  stored: Record<string, VoiceBinding | string> | null | undefined,
-  defaultProvider: string
-): Record<string, VoiceBinding> {
-  const out: Record<string, VoiceBinding> = {};
-  for (const [alias, value] of Object.entries(stored ?? {})) {
-    out[alias] =
-      typeof value === "string"
-        ? { provider: defaultProvider, voiceId: value }
-        : { provider: value.provider, voiceId: value.voiceId };
-  }
-  return out;
-}
-
-/**
  * The repo root, from this file's own location — `packages/platform-primitives/src` is three
  * levels below it — and not from `process.cwd()`.
  *
