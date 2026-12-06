@@ -24,7 +24,7 @@ export { bundleSchema, scenariosSchema, testsSchema, triageSchema } from "./sche
 export { createModel, AnswerUnusableError } from "./model";
 /** The banned-API lint on its own: the loader runs it before it compiles anything. */
 export { lintBundle } from "./lint";
-export { deriveSurface, type SurfaceSlots } from "./surface";
+export { deriveSurface, registerIntegrations, registeredIntegrations, type SurfaceSlots } from "./surface";
 export {
   formatExample,
   formatScenarios,
