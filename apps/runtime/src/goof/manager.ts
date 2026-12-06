@@ -16,11 +16,11 @@ import { ChatSourceRouter } from "../chatSource/router";
 import { FilteredChatSource, resolveChatFilter } from "../chatSource/filter";
 import type { SimulatedChatSource } from "../chatSource/simulated";
 import type { TwitchSources } from "../twitch/registry";
-import { countBeats } from "./beats";
 import { asDescriptors, pruneControlValues } from "./controlValues";
 import { compileBundle, type CompiledBundle } from "./loader";
 import { GoofInstanceRuntime } from "./instance";
 import { stateCompatibleWith, versionRow } from "./library";
+import { rehearsalState, requireDryChat, type RehearsalSource } from "./rehearsal";
 import { TakePlayer } from "./takePlayer";
 import { usageTotals } from "./usage";
 
@@ -81,6 +81,11 @@ export class GoofManager {
   private compiled = new Map<string, CompiledBundle>();
   /** One take at a time, process-wide — see the class comment on `TakePlayer`. */
   private readonly takePlayer: TakePlayer;
+  /**
+   * The rehearsal's own state, stitched together for `rehearsal.ts`: the take in flight
+   * belongs to the take player, the filler to the simulated cast.
+   */
+  private readonly rehearsalSource: RehearsalSource;
 
   constructor(private readonly deps: GoofManagerDeps) {
     this.takePlayer = new TakePlayer(
@@ -90,6 +95,10 @@ export class GoofManager {
         ? {}
         : { stepBeatMs: deps.takeBeatMs, spokenBeatMs: deps.takeBeatMs }
     );
+    this.rehearsalSource = {
+      playing: () => this.takePlayer.playing(),
+      isFilling: () => this.deps.simulated.isFilling(),
+    };
   }
 
   async load(instanceId: string): Promise<GoofInstanceRuntime> {
@@ -319,28 +328,6 @@ export class GoofManager {
 
   /* --- Rehearsal: takes and filler. ------------------------------------------------ */
 
-  private rehearsalState(runtime: GoofInstanceRuntime): InstanceSnapshot["rehearsal"] {
-    const playing = this.takePlayer.playing();
-    return {
-      filler: this.deps.simulated.isFilling(),
-      takes: runtime.takeCases().map((testCase, index) => ({
-        index,
-        name: testCase.name,
-        // How many `test.beat(...)` markers the case has — the panel uses it to tell a
-        // watchable take (a headline the streamer plays) from a lean edge-case check. The
-        // scan, and the pacing question it also answers, live in `beats.ts`.
-        beats: countBeats(testCase.run),
-        ...(typeof testCase.demonstrates === "number"
-          ? { demonstrates: testCase.demonstrates }
-          : {}),
-      })),
-      playing:
-        playing && playing.instanceId === runtime.instanceId
-          ? { index: playing.index, name: playing.name, mode: playing.mode }
-          : null,
-    };
-  }
-
   /**
    * Reset the instance and replay one of its `logic.test.ts` cases against it, streaming
    * progress over the socket. Returns once the take has *started* — it runs on after that and
@@ -350,9 +337,7 @@ export class GoofManager {
     if (this.takePlayer.isPlaying()) await this.takePlayer.stop();
 
     const runtime = await this.load(instanceId);
-    if (this.routers.get(instanceId)?.mode() !== "dry") {
-      throw new Error("Switch this goof's chat source to Simulated to play a take.");
-    }
+    requireDryChat(this.routers.get(instanceId)?.mode());
     if (runtime.takeCases()[index] === undefined) {
       throw new Error(`This goof has no take at index ${index}`);
     }
@@ -571,7 +556,7 @@ export class GoofManager {
         configured: this.deps.ttsRegistry.default.audible,
       },
       requestedVoices: runtime.currentRequestedVoices(),
-      rehearsal: this.rehearsalState(runtime),
+      rehearsal: rehearsalState(runtime, this.rehearsalSource),
       // Read from the table rather than from a counter on the runtime object: spend is the
       // one thing that must survive a restart *and* be correct after one, and an in-memory
       // tally would silently reset to zero every deploy.
