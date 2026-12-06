@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import type { GoofBundleFiles } from "@goofs/goof-sdk";
 import { readBundle } from "./harness";
-import { runBundleTests } from "../src/goof/testRunner";
+import { runBundleTests } from "../src/generation/testRunner";
 
 /**
  * The generated-test path, proven against the two hand-written bundles.

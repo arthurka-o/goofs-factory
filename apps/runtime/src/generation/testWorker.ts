@@ -1,10 +1,10 @@
 import { BUNDLE_TEST, type GoofBundleFiles } from "@goofs/goof-sdk";
 import type { Problem } from "@goofs/types";
 import { runGoofTests } from "@goofs/platform-primitives";
-import { compileBundle } from "./loader";
+import { compileBundle } from "../goof/loader";
 
 /**
- * The child half of {@link ../goof/testRunner.runBundleTests}: compiles a generated bundle and
+ * The child half of {@link ../generation/testRunner.runBundleTests}: compiles a generated bundle and
  * runs its own `logic.test.ts`, in a process that is expendable.
  *
  * Everything model-written executes here and nowhere else. That is the entire point — the

@@ -12,7 +12,7 @@ import type {
 } from "@goofs/types";
 import { env } from "./env";
 import { placeholderDescription } from "./goof/example";
-import type { RunJobs } from "./goof/jobs";
+import type { RunJobs } from "./generation/jobs";
 import { GenerationUnavailableError } from "./goof/errors";
 import {
   canReviseInPlace,

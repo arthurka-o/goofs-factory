@@ -11,9 +11,9 @@ import { goofDefinitions, type GoofDefinitionRow } from "@goofs/db";
 import type { PlatformId } from "@goofs/goof-sdk";
 import type { ChatTurn, RunEvent, RunJob, SubmittedScenario } from "@goofs/types";
 import { assertWithinTokenBudget } from "../limits";
-import { GenerationUnavailableError } from "./errors";
+import { GenerationUnavailableError } from "../goof/errors";
 import { RunLog, type ChatBasis, type LoggedRun } from "./generationLog";
-import { canReviseInPlace } from "./library";
+import { canReviseInPlace } from "../goof/library";
 import { runBuild, runChat, type RunDeps } from "./runs";
 
 /** Finished jobs kept only long enough for a poll to find them after a redirect. */
