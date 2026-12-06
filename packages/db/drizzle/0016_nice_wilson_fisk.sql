@@ -1,1 +1,0 @@
-ALTER TABLE `goof_state_snapshots` DROP COLUMN `updated_at`;
