@@ -16,14 +16,14 @@ import { ChatSourceRouter } from "../chat/router";
 import { FilteredChatSource, resolveChatFilter } from "../chat/filter";
 import type { SimulatedChatSource } from "../chat/simulated";
 import type { TwitchSources } from "../platform/twitch";
-import { asDescriptors, pruneControlValues } from "./controlValues";
+import { asDescriptors, pruneControlValues } from "./control-values";
 import { compileBundle, type CompiledBundle } from "./loader";
 import { GoofInstanceRuntime } from "./instance";
 import { stateCompatibleWith, versionRow } from "./library";
 import { rehearsalState, requireDryChat, type RehearsalSource } from "./rehearsal";
 import { disposeAllRouters, disposeInstanceRouters, type RouterMaps } from "./routers";
 import { instanceSnapshot } from "./snapshot";
-import { TakePlayer } from "./takePlayer";
+import { TakePlayer } from "./take-player";
 import { usageTotals } from "./usage";
 
 export interface GoofManagerDeps {

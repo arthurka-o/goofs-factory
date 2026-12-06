@@ -8,7 +8,7 @@ import type { RuntimeEvent } from "@goofs/types";
 import { TWITCH_SOURCE } from "../src/chat/twitch";
 import { SimulatedChatSource } from "../src/chat/simulated";
 import { SimulatedTwitchSource } from "@goofs/twitch";
-import { TakePlayer, type TakeRuntime } from "../src/goof/takePlayer";
+import { TakePlayer, type TakeRuntime } from "../src/goof/take-player";
 import { createTestPlatform, seededGoof, waitFor, type TestPlatform } from "./harness";
 
 /**

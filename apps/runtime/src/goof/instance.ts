@@ -18,7 +18,7 @@ import type {
 import type { GoofStateSnapshot, RuntimeEvent, VoiceBinding } from "@goofs/types";
 import type { CompiledBundle } from "./loader";
 import { InstancePersistence } from "./persistence";
-import { TakeSession, pinnableLlm } from "./takeSession";
+import { TakeSession, pinnableLlm } from "./take-session";
 import { recordUsage, type UsageAttribution } from "./usage";
 import { tokenBudgetError } from "../limits";
 
@@ -117,7 +117,7 @@ export class GoofInstanceRuntime {
     this.voiceBindings = deps.instance.voiceBindings;
 
     // The take concern lives in its own module; this instance keeps the surface and
-    // delegates. The host is closures rather than the instance itself, so `takeSession.ts`
+    // delegates. The host is closures rather than the instance itself, so `take-session.ts`
     // never has to know what a `GoofInstanceRuntime` is.
     this.takeSession = new TakeSession(
       {
@@ -455,7 +455,7 @@ export class GoofInstanceRuntime {
 
   /*
    * The take concern — the armed clock and draws, the pinned llm queue, the collected lines
-   * and the pending work — lives in `takeSession.ts`, and so does the documentation for each
+   * and the pending work — lives in `take-session.ts`, and so does the documentation for each
    * of these. What is here is the surface the panel and `TakePlayer` already call: the same
    * names, the same signatures, the same behaviour, each one a straight forward.
    */

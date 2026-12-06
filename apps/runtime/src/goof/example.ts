@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import type { WorkedExample } from "@goofs/harness";
-import { readBundleFiles } from "./bundleFiles";
+import { readBundleFiles } from "./bundle-files";
 import { CONTRACT_GOOFS } from "./seed";
 
 /**

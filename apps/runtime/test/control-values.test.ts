@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import type { ControlDescriptor } from "@goofs/goof-sdk";
-import { asDescriptors, pruneControlValues } from "../src/goof/controlValues";
+import { asDescriptors, pruneControlValues } from "../src/goof/control-values";
 
 const text = (id: string): ControlDescriptor => ({ id, kind: "text", label: id });
 

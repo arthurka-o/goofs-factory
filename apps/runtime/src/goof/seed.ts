@@ -15,8 +15,8 @@ import {
   type PlatformId,
 } from "@goofs/goof-sdk";
 import type { GoofSpec } from "@goofs/types";
-import { readBundleFiles } from "./bundleFiles";
-import { asDescriptors, pruneControlValues } from "./controlValues";
+import { readBundleFiles } from "./bundle-files";
+import { asDescriptors, pruneControlValues } from "./control-values";
 import { compileBundle } from "./loader";
 
 /**

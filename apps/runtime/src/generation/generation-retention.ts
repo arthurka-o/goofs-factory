@@ -5,7 +5,7 @@ import type { RunEvent } from "@goofs/types";
 /**
  * What the generation event log keeps, and for how long.
  *
- * The log is three things at once (see `generationLog.ts`), and they age differently. The
+ * The log is three things at once (see `generation-log.ts`), and they age differently. The
  * **envelope** — a run's verdict, its outcome, what each call cost — is the request log, and
  * refusal rate is a question about the whole of history rather than the last quarter, so it is
  * kept without limit. The **streamer's words** — the description they typed, the sentences they
