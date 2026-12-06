@@ -1,10 +1,10 @@
-import type { LogLevel, Unsubscribe } from "@goofs/goof-sdk";
-import type { AbiFunction, Integration } from "@goofs/goof-sdk/abi";
+import type { Unsubscribe } from "@goofs/goof-sdk";
+import { abiCapabilityToken, type AbiFunction, type Integration } from "@goofs/goof-sdk/abi";
 
 /**
  * The one way the platform reaches an integration.
  *
- * An integration publishes an ABI — a versioned table of the functions it exposes, keyed by
+ * An integration publishes an ABI — a table of the functions it exposes, keyed by
  * the dotted path each one has inside the namespace a goof sees — and answers by name. This
  * reads that table once and builds the object a goof is handed, so the platform above it
  * holds no per-integration code: a new integration is a new package with a new ABI, not a
@@ -18,8 +18,6 @@ import type { AbiFunction, Integration } from "@goofs/goof-sdk/abi";
 export interface IntegrationHooks {
   /** Charges a capability token to the bundle's declaration, warning once when undeclared. */
   useCapability: (token: string) => void;
-  /** The instance's log — the panel's error surface. */
-  onLog: (level: LogLevel, message: string) => void;
   /**
    * Wraps a callback the goof wrote and the platform calls, so a handler that throws is
    * contained. `createGoofContext` already has one; it is passed in rather than duplicated.
@@ -84,7 +82,7 @@ export function createIntegrationNamespace(
         };
 
       case "call":
-        return (args?: Record<string, unknown>): Promise<unknown> => {
+        return async (args?: Record<string, unknown>): Promise<unknown> => {
           hooks.useCapability(token);
           return integration.call(name, args);
         };
@@ -105,7 +103,7 @@ export function createIntegrationNamespace(
 
   for (const [name, fn] of Object.entries(abi.functions)) {
     const segments = name.split(".");
-    const token = fn.capability ?? `${abi.id}:${segments[0]}`;
+    const token = abiCapabilityToken(abi, name, fn);
     const method = buildMethod(name, fn, token);
 
     let parent = root;
@@ -142,7 +140,14 @@ export function createIntegrationNamespace(
   const materialize = (node: AbiNode): Record<string, unknown> => {
     const out: Record<string, unknown> = {};
     for (const [segment, child] of node.children) {
-      out[segment] = child.leaf !== undefined ? child.method : materialize(child);
+      // Defined rather than assigned: assigning a `__proto__` key into a plain object replaces
+      // the prototype instead of adding an own property, and the method silently disappears.
+      Object.defineProperty(out, segment, {
+        value: child.leaf !== undefined ? child.method : materialize(child),
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
     }
     return out;
   };
