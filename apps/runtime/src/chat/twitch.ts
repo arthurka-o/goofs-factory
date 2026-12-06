@@ -209,7 +209,9 @@ export class TwitchChatSource implements ChatSource {
       // line and a sent one are otherwise identical, and the streamer is the only one who can
       // tell why their channel refused it.
       if (error instanceof ChatMessageDroppedError) {
-        throw new Error(`Twitch dropped the message (${error.code ?? "no reason given"})`);
+        throw new Error(`Twitch dropped the message (${error.code ?? "no reason given"})`, {
+          cause: error,
+        });
       }
       throw error;
     }

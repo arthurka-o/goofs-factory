@@ -1,5 +1,5 @@
 import { createFixtureProvider } from "./fixture";
-import { createDeepSeekProvider, createLlmVendor, parseAnswerAsText, schemaFooter, usageOf } from "./vendor";
+import { createLlmVendor } from "./vendor";
 import { LlmNotConfiguredError, type LlmProvider, type LlmVendor } from "./types";
 
 export * from "./types";

@@ -10,7 +10,7 @@ import { SimulatedChatSource } from "../src/chat/simulated";
 import { TWITCH_SOURCE } from "../src/chat/twitch";
 import { SimulatedTwitchSource } from "@goofs/twitch";
 import { createFixtureProvider } from "@goofs/llm";
-import type { SynthesisRequest, TtsProvider, TtsRegistry } from "@goofs/tts";
+import type { SynthesisRequest, TtsRegistry } from "@goofs/tts";
 import { GoofManager } from "../src/goof/manager";
 import { createInstance, seedContractGoofs } from "../src/goof/seed";
 import { TwitchSources } from "../src/platform/twitch";

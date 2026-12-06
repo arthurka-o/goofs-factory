@@ -138,7 +138,8 @@ function AccountMenu({
         onClick={() => setOpen((v) => !v)}
       >
         {account.avatar ? (
-          // eslint-disable-next-line @next/next/no-img-element
+          // The avatar URL is whatever the streamer set, so it is not a build-time import and
+          // `next/image` would need a loader for it: a plain `<img>` is the honest one.
           <img className="account-avatar" src={account.avatar} alt="" width={26} height={26} />
         ) : (
           <span className="account-avatar account-avatar-blank" aria-hidden />

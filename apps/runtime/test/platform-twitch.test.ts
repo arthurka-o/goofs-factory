@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, describe, test } from "node:test";
 import { createDb } from "@goofs/db";
-import type { ChatSource, TwitchSource } from "@goofs/goof-sdk";
 import { SimulatedChatSource } from "../src/chat/simulated";
 import { TWITCH_SOURCE } from "../src/chat/twitch";
 import { SimulatedTwitchSource } from "@goofs/twitch";
