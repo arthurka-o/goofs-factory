@@ -167,8 +167,8 @@ function build(platforms: readonly PlatformId[]): SurfaceSlots {
   if (cached) return cached;
 
   const picked = registered.filter((abi) => platforms.includes(abi.id as PlatformId));
-  if (platforms.length > 0 && picked.length !== platforms.length) {
-    const missing = platforms.filter((platform) => !picked.some((abi) => abi.id === platform));
+  const missing = platforms.filter((platform) => !picked.some((abi) => abi.id === platform));
+  if (missing.length > 0) {
     throw new Error(
       `No integration is registered for ${missing.join(", ")}. Registered: ` +
         `${registered.map((abi) => abi.id).join(", ") || "none"}.`
