@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { fetchChat, RuntimeApiError, sendChat } from "@/lib/runtime";
-import { instanceGuardFromRequest } from "@/lib/auth";
+import { fetchChat, sendChat } from "@/lib/runtime";
+import { instanceGate, runtimeFailure } from "@/lib/guards";
 
 /**
  * The chat over one instance. A message is a job like a build is (the same `/api/goofs/[jobId]`
@@ -9,7 +9,7 @@ import { instanceGuardFromRequest } from "@/lib/auth";
  */
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const gate = guard(req, id);
+  const gate = instanceGate(req, id);
   if (gate) return gate;
 
   const body = (await req.json()) as { text?: unknown; override?: unknown };
@@ -21,33 +21,19 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   try {
     return NextResponse.json({ ok: true, job: await sendChat(id, text, body.override === true) });
   } catch (err) {
-    return failure(err);
+    return runtimeFailure(err);
   }
 }
 
 /** The visible chat so far, for the streamer to read back. */
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const gate = guard(req, id);
+  const gate = instanceGate(req, id);
   if (gate) return gate;
 
   try {
     return NextResponse.json({ ok: true, messages: await fetchChat(id) });
   } catch (err) {
-    return failure(err);
+    return runtimeFailure(err);
   }
-}
-
-/** The ownership gate, as the answer to send when this browser does not own the instance. */
-function guard(req: NextRequest, id: string): NextResponse | null {
-  const result = instanceGuardFromRequest(req, id);
-  return "status" in result
-    ? NextResponse.json({ ok: false, error: result.error }, { status: result.status })
-    : null;
-}
-
-function failure(err: unknown): NextResponse {
-  const status = err instanceof RuntimeApiError ? err.status : 500;
-  const error = err instanceof Error ? err.message : String(err);
-  return NextResponse.json({ ok: false, error }, { status });
 }

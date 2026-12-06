@@ -4,16 +4,8 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { env } from "@/lib/env";
 import { sessionFromRequest } from "@/lib/auth";
-
-/** Only what an overlay can actually render, and nothing that could execute. */
-const ALLOWED = new Map([
-  ["image/png", ".png"],
-  ["image/jpeg", ".jpg"],
-  ["image/gif", ".gif"],
-  ["image/webp", ".webp"],
-]);
-
-const MAX_BYTES = 8 * 1024 * 1024;
+import { IMAGE_EXT_BY_TYPE } from "@/lib/asset-mime";
+import { unauthorized } from "@/lib/guards";
 
 /**
  * Legacy `/api/uploads` — kept for the overlay's old image controls that still point here. The
@@ -21,13 +13,16 @@ const MAX_BYTES = 8 * 1024 * 1024;
  * surfaces; this route is a thinner write path that exists because some overlays were deployed
  * before the library existed. Per-file cap only; a streamer who hits `MAX_BYTES` is pointed at
  * `/api/assets` by the dashboard's rename flow.
+ *
+ * It takes images only, and that is a narrowing of the library's own table rather than a
+ * second one: an overlay image control takes a picture, not a sound.
  */
+
+const MAX_BYTES = 8 * 1024 * 1024;
 
 /** Backs the `image` control kind: the stored value is the URL this returns. */
 export async function POST(req: NextRequest) {
-  if (!sessionFromRequest(req)) {
-    return NextResponse.json({ ok: false, error: "Sign in first." }, { status: 401 });
-  }
+  if (!sessionFromRequest(req)) return unauthorized();
 
   const form = await req.formData();
   const file = form.get("file");
@@ -36,7 +31,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: false, error: "No file uploaded" }, { status: 400 });
   }
 
-  const extension = ALLOWED.get(file.type);
+  const extension = IMAGE_EXT_BY_TYPE.get(file.type);
   if (!extension) {
     return NextResponse.json(
       { ok: false, error: `Unsupported image type: ${file.type || "unknown"}` },
