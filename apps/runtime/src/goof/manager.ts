@@ -21,6 +21,7 @@ import { compileBundle, type CompiledBundle } from "./loader";
 import { GoofInstanceRuntime } from "./instance";
 import { stateCompatibleWith, versionRow } from "./library";
 import { rehearsalState, requireDryChat, type RehearsalSource } from "./rehearsal";
+import { disposeAllRouters, disposeInstanceRouters, type RouterMaps } from "./routers";
 import { instanceSnapshot } from "./snapshot";
 import { TakePlayer } from "./takePlayer";
 import { usageTotals } from "./usage";
@@ -262,6 +263,11 @@ export class GoofManager {
       .get();
   }
 
+  /** The two router maps, as the teardown helpers want them. */
+  private get routerMaps(): RouterMaps {
+    return { routers: this.routers, twitchRouters: this.twitchRouters };
+  }
+
   /** The chat-source sub-switch, valid while an instance's panel is in `test`. */
   async setInstanceChatMode(instanceId: string, chatMode: ChatMode): Promise<void> {
     this.deps.db
@@ -384,10 +390,7 @@ export class GoofManager {
       await runtime.stop();
       this.runtimes.delete(instanceId);
     }
-    this.routers.get(instanceId)?.dispose();
-    this.routers.delete(instanceId);
-    this.twitchRouters.get(instanceId)?.dispose();
-    this.twitchRouters.delete(instanceId);
+    disposeInstanceRouters(instanceId, this.routerMaps);
   }
 
   /**
@@ -451,10 +454,7 @@ export class GoofManager {
       this.runtimes.delete(instanceId);
     }
     // The rebuilt instance gets a fresh router from `load()`; drop the old one's subscription.
-    this.routers.get(instanceId)?.dispose();
-    this.routers.delete(instanceId);
-    this.twitchRouters.get(instanceId)?.dispose();
-    this.twitchRouters.delete(instanceId);
+    disposeInstanceRouters(instanceId, this.routerMaps);
 
     this.deps.db
       .update(goofInstances)
@@ -542,10 +542,7 @@ export class GoofManager {
     for (const runtime of this.runtimes.values()) {
       await runtime.suspend();
     }
-    for (const router of this.routers.values()) router.dispose();
-    this.routers.clear();
-    for (const router of this.twitchRouters.values()) router.dispose();
-    this.twitchRouters.clear();
+    disposeAllRouters(this.routerMaps);
     this.runtimes.clear();
     this.compiled.clear();
   }
