@@ -16,11 +16,13 @@ import { ChatSourceRouter } from "../chatSource/router";
 import { FilteredChatSource, resolveChatFilter } from "../chatSource/filter";
 import type { SimulatedChatSource } from "../chatSource/simulated";
 import type { TwitchSources } from "../twitch/registry";
-import { countBeats } from "./beats";
 import { asDescriptors, pruneControlValues } from "./controlValues";
 import { compileBundle, type CompiledBundle } from "./loader";
 import { GoofInstanceRuntime } from "./instance";
 import { stateCompatibleWith, versionRow } from "./library";
+import { rehearsalState, requireDryChat, type RehearsalSource } from "./rehearsal";
+import { disposeAllRouters, disposeInstanceRouters, type RouterMaps } from "./routers";
+import { instanceSnapshot } from "./snapshot";
 import { TakePlayer } from "./takePlayer";
 import { usageTotals } from "./usage";
 
@@ -81,6 +83,11 @@ export class GoofManager {
   private compiled = new Map<string, CompiledBundle>();
   /** One take at a time, process-wide — see the class comment on `TakePlayer`. */
   private readonly takePlayer: TakePlayer;
+  /**
+   * The rehearsal's own state, stitched together for `rehearsal.ts`: the take in flight
+   * belongs to the take player, the filler to the simulated cast.
+   */
+  private readonly rehearsalSource: RehearsalSource;
 
   constructor(private readonly deps: GoofManagerDeps) {
     this.takePlayer = new TakePlayer(
@@ -90,6 +97,10 @@ export class GoofManager {
         ? {}
         : { stepBeatMs: deps.takeBeatMs, spokenBeatMs: deps.takeBeatMs }
     );
+    this.rehearsalSource = {
+      playing: () => this.takePlayer.playing(),
+      isFilling: () => this.deps.simulated.isFilling(),
+    };
   }
 
   async load(instanceId: string): Promise<GoofInstanceRuntime> {
@@ -252,6 +263,11 @@ export class GoofManager {
       .get();
   }
 
+  /** The two router maps, as the teardown helpers want them. */
+  private get routerMaps(): RouterMaps {
+    return { routers: this.routers, twitchRouters: this.twitchRouters };
+  }
+
   /** The chat-source sub-switch, valid while an instance's panel is in `test`. */
   async setInstanceChatMode(instanceId: string, chatMode: ChatMode): Promise<void> {
     this.deps.db
@@ -319,28 +335,6 @@ export class GoofManager {
 
   /* --- Rehearsal: takes and filler. ------------------------------------------------ */
 
-  private rehearsalState(runtime: GoofInstanceRuntime): InstanceSnapshot["rehearsal"] {
-    const playing = this.takePlayer.playing();
-    return {
-      filler: this.deps.simulated.isFilling(),
-      takes: runtime.takeCases().map((testCase, index) => ({
-        index,
-        name: testCase.name,
-        // How many `test.beat(...)` markers the case has — the panel uses it to tell a
-        // watchable take (a headline the streamer plays) from a lean edge-case check. The
-        // scan, and the pacing question it also answers, live in `beats.ts`.
-        beats: countBeats(testCase.run),
-        ...(typeof testCase.demonstrates === "number"
-          ? { demonstrates: testCase.demonstrates }
-          : {}),
-      })),
-      playing:
-        playing && playing.instanceId === runtime.instanceId
-          ? { index: playing.index, name: playing.name, mode: playing.mode }
-          : null,
-    };
-  }
-
   /**
    * Reset the instance and replay one of its `logic.test.ts` cases against it, streaming
    * progress over the socket. Returns once the take has *started* — it runs on after that and
@@ -350,9 +344,7 @@ export class GoofManager {
     if (this.takePlayer.isPlaying()) await this.takePlayer.stop();
 
     const runtime = await this.load(instanceId);
-    if (this.routers.get(instanceId)?.mode() !== "dry") {
-      throw new Error("Switch this goof's chat source to Simulated to play a take.");
-    }
+    requireDryChat(this.routers.get(instanceId)?.mode());
     if (runtime.takeCases()[index] === undefined) {
       throw new Error(`This goof has no take at index ${index}`);
     }
@@ -398,10 +390,7 @@ export class GoofManager {
       await runtime.stop();
       this.runtimes.delete(instanceId);
     }
-    this.routers.get(instanceId)?.dispose();
-    this.routers.delete(instanceId);
-    this.twitchRouters.get(instanceId)?.dispose();
-    this.twitchRouters.delete(instanceId);
+    disposeInstanceRouters(instanceId, this.routerMaps);
   }
 
   /**
@@ -465,10 +454,7 @@ export class GoofManager {
       this.runtimes.delete(instanceId);
     }
     // The rebuilt instance gets a fresh router from `load()`; drop the old one's subscription.
-    this.routers.get(instanceId)?.dispose();
-    this.routers.delete(instanceId);
-    this.twitchRouters.get(instanceId)?.dispose();
-    this.twitchRouters.delete(instanceId);
+    disposeInstanceRouters(instanceId, this.routerMaps);
 
     this.deps.db
       .update(goofInstances)
@@ -524,59 +510,24 @@ export class GoofManager {
     const runtime = await this.load(instanceId);
 
     // Read again rather than reused from `load`: the instance row's modes move under a
-    // loaded runtime (see `readRows`), and the snapshot is what the panel reads.
+    // loaded runtime (see `readRows`), and the snapshot is what the panel reads. The
+    // projection in `snapshot.ts` never sees the row the runtime was built from.
     const { instance, definition, version } = this.readRows(instanceId);
 
-    return {
-      instance: {
-        id: instance.id,
-        streamerId: instance.streamerId,
-        goofDefinitionId: instance.goofDefinitionId,
-        pinnedVersion: instance.pinnedVersion,
-        running: runtime.isRunning(),
-        controlValues: runtime.currentControlValues(),
-        voiceBindings: runtime.currentVoiceBindings(),
-        overlayToken: instance.overlayToken,
-      },
-      definition: {
-        id: definition.id,
-        name: definition.name,
-        description: definition.description,
-        kind: definition.kind,
-        origin: definition.origin,
-        authorStreamerId: definition.authorStreamerId,
-        visibility: definition.visibility,
-        platforms: definition.platforms,
-      },
-      state: runtime.snapshot(),
-      running: runtime.isRunning(),
-      // Both per instance now. The router is the live truth once loaded; the row is what it
-      // was built from and they only differ for the row's own blink during a mode change.
-      panelMode: (instance.panelMode as InstanceSnapshot["panelMode"]) ?? "live",
-      chatMode:
-        this.routers.get(instanceId)?.mode() ??
-        (instance.chatMode as InstanceSnapshot["chatMode"]) ??
-        "live",
-      bundleHash: version.bundleHash,
+    return instanceSnapshot({
+      runtime,
+      instance,
+      definition,
+      version,
+      routerChatMode: this.routers.get(instanceId)?.mode(),
       hasView: this.viewChunkPath(version.bundleHash) !== null,
-      // Every vendor a voice may be bound to, so the panel can offer the choice, plus the
-      // one an unbound voice falls back to — which is what "will speech work at all" means.
-      tts: {
-        providers: this.deps.ttsRegistry.available.map((p) => ({
-          name: p.name,
-          audible: p.audible,
-          defaultVoiceId: p.defaultVoiceId,
-        })),
-        defaultProvider: this.deps.ttsRegistry.default.name,
-        configured: this.deps.ttsRegistry.default.audible,
-      },
-      requestedVoices: runtime.currentRequestedVoices(),
-      rehearsal: this.rehearsalState(runtime),
+      tts: this.deps.ttsRegistry,
+      rehearsal: rehearsalState(runtime, this.rehearsalSource),
       // Read from the table rather than from a counter on the runtime object: spend is the
       // one thing that must survive a restart *and* be correct after one, and an in-memory
       // tally would silently reset to zero every deploy.
       usage: usageTotals(this.deps.db, instanceId),
-    };
+    });
   }
 
   viewChunkPath(bundleHash: string): string | null {
@@ -591,10 +542,7 @@ export class GoofManager {
     for (const runtime of this.runtimes.values()) {
       await runtime.suspend();
     }
-    for (const router of this.routers.values()) router.dispose();
-    this.routers.clear();
-    for (const router of this.twitchRouters.values()) router.dispose();
-    this.twitchRouters.clear();
+    disposeAllRouters(this.routerMaps);
     this.runtimes.clear();
     this.compiled.clear();
   }
