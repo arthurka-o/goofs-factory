@@ -16,20 +16,19 @@ export type { AssetKind, AssetUsage, StoredAsset } from "./asset-types";
  * The streamer's media library. One row per uploaded file, owned by a streamer, tagged with a
  * kind an `image` or `audio` control filters against.
  *
- * The file lives under `UPLOADS_DIR` named `<id><ext>` — the same directory `/api/uploads`
- * writes into, so an overlay still needs no CORS for it. What a control stores as its value is
- * the URL `/api/assets/<id><ext>`, not the row id: the runtime and the goof only ever see a
- * URL string, exactly as they did before a library existed.
+ * The file lives under `UPLOADS_DIR` named `<id><ext>`, so an overlay still needs no CORS for
+ * it. What a control stores as its value is the URL `/api/assets/<id><ext>`, not the row id:
+ * the runtime and the goof only ever see a URL string, and nothing has to resolve an id.
  *
- * The types it accepts live in `./asset-mime`, which the legacy `/api/uploads` route reads too.
+ * The types it accepts live in `./asset-mime`.
  */
 
 const MAX_BYTES = 12 * 1024 * 1024;
 
 /**
  * Per-streamer ceiling, env-driven. The closed-beta default is 50 MB. A row with an owner is
- * what lets this be per-account — the old `/api/uploads` had a single 500 MB ceiling across
- * every account, so one signed-in streamer could fill it for everyone.
+ * what lets this be per-account: a single ceiling across every account would let one signed-in
+ * streamer fill it for everyone.
  */
 const MAX_TOTAL_BYTES_PER_STREAMER = env.assetQuotaPerUserBytes;
 
