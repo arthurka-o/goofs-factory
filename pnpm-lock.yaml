@@ -40,7 +40,7 @@ importers:
         version: link:../../packages/harness
       '@goofs/llm':
         specifier: workspace:*
-        version: link:../../packages/llm
+        version: link:../../packages/integrations/llm
       '@goofs/overlay-primitives':
         specifier: workspace:*
         version: link:../../packages/overlay-primitives
@@ -49,10 +49,10 @@ importers:
         version: link:../../packages/platform-primitives
       '@goofs/tts':
         specifier: workspace:*
-        version: link:../../packages/tts
+        version: link:../../packages/integrations/tts
       '@goofs/twitch':
         specifier: workspace:*
-        version: link:../../packages/twitch
+        version: link:../../packages/integrations/twitch
       '@goofs/types':
         specifier: workspace:*
         version: link:../../packages/types
@@ -246,7 +246,7 @@ importers:
         version: link:../goof-sdk
       '@goofs/llm':
         specifier: workspace:*
-        version: link:../llm
+        version: link:../integrations/llm
       '@goofs/overlay-primitives':
         specifier: workspace:*
         version: link:../overlay-primitives
@@ -282,7 +282,7 @@ importers:
         specifier: ^5.9.2
         version: 5.9.3
 
-  packages/llm:
+  packages/integrations/llm:
     dependencies:
       '@ai-sdk/anthropic':
         specifier: ^4.0.39
@@ -299,6 +299,49 @@ importers:
       zod:
         specifier: ^4.4.3
         version: 4.4.3
+    devDependencies:
+      '@types/node':
+        specifier: ^22.10.0
+        version: 22.20.1
+      tsx:
+        specifier: ^4.23.12
+        version: 4.23.12
+      typescript:
+        specifier: ^5.9.2
+        version: 5.9.3
+
+  packages/integrations/tts:
+    devDependencies:
+      '@types/node':
+        specifier: ^22.10.0
+        version: 22.20.1
+      tsx:
+        specifier: ^4.23.12
+        version: 4.23.12
+      typescript:
+        specifier: ^5.9.2
+        version: 5.9.3
+
+  packages/integrations/twitch:
+    dependencies:
+      '@goofs/db':
+        specifier: workspace:*
+        version: link:../../db
+      '@goofs/goof-sdk':
+        specifier: workspace:*
+        version: link:../../goof-sdk
+      '@twurple/api':
+        specifier: ^8.1.4
+        version: 8.1.4(@twurple/auth@8.1.4)
+      '@twurple/auth':
+        specifier: ^8.1.4
+        version: 8.1.4
+      '@twurple/eventsub-ws':
+        specifier: ^8.1.4
+        version: 8.1.4(@twurple/api@8.1.4(@twurple/auth@8.1.4))
+      drizzle-orm:
+        specifier: ^0.45.2
+        version: 0.45.2(@types/better-sqlite3@9.6.0)(better-sqlite3@13.0.3)
     devDependencies:
       '@types/node':
         specifier: ^22.10.0
@@ -329,62 +372,19 @@ importers:
         version: link:../goof-sdk
       '@goofs/llm':
         specifier: workspace:*
-        version: link:../llm
+        version: link:../integrations/llm
       '@goofs/tts':
         specifier: workspace:*
-        version: link:../tts
+        version: link:../integrations/tts
       '@goofs/twitch':
         specifier: workspace:*
-        version: link:../twitch
+        version: link:../integrations/twitch
       '@goofs/types':
         specifier: workspace:*
         version: link:../types
       zod:
         specifier: ^4.4.3
         version: 4.4.3
-    devDependencies:
-      '@types/node':
-        specifier: ^22.10.0
-        version: 22.20.1
-      tsx:
-        specifier: ^4.23.12
-        version: 4.23.12
-      typescript:
-        specifier: ^5.9.2
-        version: 5.9.3
-
-  packages/tts:
-    devDependencies:
-      '@types/node':
-        specifier: ^22.10.0
-        version: 22.20.1
-      tsx:
-        specifier: ^4.23.12
-        version: 4.23.12
-      typescript:
-        specifier: ^5.9.2
-        version: 5.9.3
-
-  packages/twitch:
-    dependencies:
-      '@goofs/db':
-        specifier: workspace:*
-        version: link:../db
-      '@goofs/goof-sdk':
-        specifier: workspace:*
-        version: link:../goof-sdk
-      '@twurple/api':
-        specifier: ^8.1.4
-        version: 8.1.4(@twurple/auth@8.1.4)
-      '@twurple/auth':
-        specifier: ^8.1.4
-        version: 8.1.4
-      '@twurple/eventsub-ws':
-        specifier: ^8.1.4
-        version: 8.1.4(@twurple/api@8.1.4(@twurple/auth@8.1.4))
-      drizzle-orm:
-        specifier: ^0.45.2
-        version: 0.45.2(@types/better-sqlite3@9.6.0)(better-sqlite3@13.0.3)
     devDependencies:
       '@types/node':
         specifier: ^22.10.0
