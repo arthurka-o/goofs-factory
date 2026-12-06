@@ -11,6 +11,11 @@ import type {
  *
  * Only right when no live provider is being impersonated. `index.ts` passes the identity of the
  * source dry-mode replaces instead, so a goof cannot tell rehearsal from the real thing.
+ *
+ * The same fallback under another name is the Twitch *platform* simulator's
+ * (`REHEARSAL_TWITCH_SOURCE` in `@goofs/twitch`) — one value, declared once per layer. They
+ * stay apart while chat stays vendor-neutral: the package that would hold both is a package
+ * that is not Twitch's, and there is not one yet.
  */
 export const REHEARSAL_SOURCE: ChatSourceIdentity = { id: "rehearsal", label: "Rehearsal" };
 

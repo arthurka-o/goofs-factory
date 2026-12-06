@@ -8,9 +8,9 @@
  *
  * `apps/web/src/lib/twitch.ts` holds its own copy for the sign-in redirect — the web app and the
  * runtime deploy separately and a Next bundle should not pull in this package's Twitch client.
- * `twitch-probe` reads the scopes actually granted to the stored token and diffs them against
- * this list, so drift between the two copies is *detected* at the point it would otherwise cost
- * a stream rather than assumed away.
+ * `apps/runtime/scripts/lib/twitch.ts` reads the scopes actually granted to the refreshed token
+ * and diffs them against this list, so drift between the two copies is *detected* at the point it
+ * would otherwise cost a stream rather than assumed away.
  */
 export const TWITCH_SCOPES = [
   /** Receive `channel.chat.message` over EventSub. Without it no message ever arrives. */

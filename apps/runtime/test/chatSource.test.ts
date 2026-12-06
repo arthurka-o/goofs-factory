@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import type { ChatMessage } from "@goofs/goof-sdk";
+import { TwitchPlatformSource, type TwitchAuthSession } from "@goofs/twitch/real";
 import { REHEARSAL_SOURCE, SimulatedChatSource } from "../src/chatSource/simulated";
 import { ChatSourceRouter } from "../src/chatSource/router";
 import { TWITCH_SOURCE } from "../src/chatSource/twitch";
@@ -71,5 +72,21 @@ describe("chat messages carry the source that delivered them", () => {
     second.inject("pat", "after");
 
     assert.deepEqual(labels, ["First", "Second"]);
+  });
+});
+
+/**
+ * The origin id is the *content* of the origin bit: a goof groups chatters by it, so the two
+ * Twitch surfaces have to report the same one. Two declarations of the identity would be two
+ * ids for one channel, and a goof comparing them would split a stream that is not split —
+ * visible only on air, where it costs the bit the goof was built for.
+ */
+describe("the Twitch connection has one identity across both surfaces", () => {
+  test("the platform source reports the identity the chat source stamps on messages", () => {
+    // The platform source's identity needs no session — only `connect()` does — so this is the
+    // real source's answer, not a stand-in for it.
+    const platform = new TwitchPlatformSource({ authSession: {} as TwitchAuthSession });
+
+    assert.deepEqual(platform.identity(), TWITCH_SOURCE);
   });
 });
