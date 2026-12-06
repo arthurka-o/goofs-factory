@@ -1,33 +1,22 @@
 import { ApiClient, ChatMessageDroppedError } from "@twurple/api";
 import { EventSubWsListener } from "@twurple/eventsub-ws";
-import type {
-  ChatMessage,
-  ChatSource,
-  ChatSourceIdentity,
-  Unsubscribe,
-} from "@goofs/goof-sdk";
-import type { TwitchAuthSession } from "@goofs/twitch/real";
+import type { ChatMessage, ChatSource, Unsubscribe } from "@goofs/goof-sdk";
+import {
+  SUBSCRIPTION_TIMEOUT_MS,
+  TWITCH_SOURCE,
+  type TwitchAuthSession,
+} from "@goofs/twitch/real";
 
 /**
  * This provider's identity, stamped on every message it delivers.
  *
- * The one place the string "twitch" is allowed to be a *value* a goof can see. It is data, not
- * vocabulary in the contract: a goof groups by it and renders the label, and the moment it
- * matches it against a literal it stops working on every other platform.
+ * It is declared in `@goofs/twitch` — the package that owns Twitch's vocabulary — so the string
+ * "twitch" is a *value* there and not contract vocabulary anywhere else. It is the same identity
+ * the Twitch platform source reports, so a goof that partitions messages by origin sees one id
+ * across both surfaces. And it is data, not vocabulary: a goof groups by it and renders the
+ * label, and the moment it matches it against a literal it stops working on every other platform.
  */
-export const TWITCH_SOURCE: ChatSourceIdentity = { id: "twitch", label: "Twitch" };
-
-/**
- * The full Twitch OAuth roadmap requested at sign-in — chat plus the stream-event scopes
- * `goof.twitch` needs — lives in `@goofs/twitch`, which both this source and the platform
- * source read. `apps/web`'s connect route holds its own copy because the two apps deploy
- * separately; `twitch-probe` diffs the granted scopes against this list, so drift is *detected*
- * at the point it would otherwise cost a stream.
- *
- * This source itself only *uses* `user:read:chat` + `user:write:chat`; the rest are granted at
- * the same authorize step so a goof that reads raids or subs needs no re-auth later.
- */
-export { TWITCH_SCOPES } from "@goofs/twitch/scopes";
+export { TWITCH_SOURCE };
 
 /**
  * Derived rather than imported: the class lives in `@twurple/eventsub-base`, which is a
@@ -38,12 +27,13 @@ type ChatSubscription = ReturnType<EventSubWsListener["onChannelChatMessage"]>;
 /** Likewise derived: what unbinding one of the listener's event bindings needs. */
 type EventListener = ReturnType<EventSubWsListener["onSubscriptionCreateSuccess"]>;
 
-/** A subscription Twitch never confirms is indistinguishable from a channel nobody spoke in. */
-const SUBSCRIPTION_TIMEOUT_MS = 15_000;
-
 /**
  * Real Twitch chat over Twurple's EventSub WebSocket — IRC/tmi.js is on Twitch's deprecation
  * path, so EventSub is the only forward-looking transport.
+ *
+ * It only *uses* `user:read:chat` + `user:write:chat`. The full Twitch OAuth roadmap — chat
+ * plus the stream-event scopes `goof.twitch` needs — is requested at the same authorize step
+ * (`@goofs/twitch/scopes`), so a goof that reads raids or subs needs no re-auth later.
  */
 export class TwitchChatSource implements ChatSource {
   private handlers = new Set<(msg: ChatMessage) => void>();
