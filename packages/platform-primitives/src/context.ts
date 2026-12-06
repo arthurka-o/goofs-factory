@@ -11,15 +11,17 @@ import type {
   LogLevel,
   ObjectSpec,
   PlatformId,
+  TwitchContext,
   TwitchSource,
   Unsubscribe,
   Viewer,
 } from "@goofs/goof-sdk";
 import type { SynthesisResult, TtsRegistry } from "@goofs/tts";
+import { createTwitchIntegration } from "@goofs/twitch/abi";
 import type { VoiceBinding } from "@goofs/types";
 import { ClipDirector } from "./audio";
 import { ControlRegistry } from "./controls";
-import { createTwitchDirector } from "./twitch";
+import { createIntegrationNamespace } from "./dispatch";
 import { describeSpec, objectToZod } from "./schema";
 import { PoolRegistry } from "./pool";
 import { GoofStateHandle } from "./state";
@@ -224,9 +226,9 @@ export function createGoofContext<TState>(
    * message would otherwise turn the panel's log into a denial of service against itself.
    * Routing through `onLog` means the streamer sees it in the panel for free.
    */
-  const declared = new Set(deps.capabilities ?? ALL_CAPABILITIES);
-  const warned = new Set<GoofCapability>();
-  const useCapability = (name: GoofCapability): void => {
+  const declared = new Set<string>(deps.capabilities ?? ALL_CAPABILITIES);
+  const warned = new Set<string>();
+  const useCapability = (name: string): void => {
     if (declared.has(name) || warned.has(name)) return;
     warned.add(name);
     deps.onLog("warn", `Used capability "${name}" without declaring it in capabilities.ts`);
@@ -292,11 +294,10 @@ export function createGoofContext<TState>(
     awaitTimeoutMs: deps.awaitClipTimeoutMs,
   });
 
-  const twitchDirector = createTwitchDirector({
-    source: deps.twitch,
-    useCapability,
-    onLog: deps.onLog,
-  });
+  const twitch = createIntegrationNamespace(
+    createTwitchIntegration({ source: deps.twitch, onLog: deps.onLog }),
+    { useCapability, onLog: deps.onLog, guard }
+  );
 
   /**
    * Written as a named generic rather than inline on the context object so the descriptor's
@@ -489,7 +490,7 @@ export function createGoofContext<TState>(
       },
     },
 
-    twitch: twitchDirector.context,
+    twitch: twitch.namespace as TwitchContext,
 
     state: {
       get: () => state.get(),
@@ -577,7 +578,7 @@ export function createGoofContext<TState>(
       subscriptions.length = 0;
       speech.dispose();
       clips.dispose();
-      twitchDirector.dispose();
+      twitch.dispose();
       pools.dispose();
       controls.dispose();
     },
