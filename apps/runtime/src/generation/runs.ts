@@ -9,9 +9,9 @@ import type { Harness, SessionInput } from "@goofs/harness";
 import type { Problem, RunOutcome, SubmittedScenario, TriageReport } from "@goofs/types";
 import type { ChatBasis, LoggedRun, RunLog } from "./generationLog";
 import type { TrackedJob } from "./jobs";
-import { definitionScenarios } from "./library";
-import { BundleCompileError } from "./loader";
-import { storeGoofBundle, storeGoofVersion } from "./seed";
+import { definitionScenarios } from "../goof/library";
+import { BundleCompileError } from "../goof/loader";
+import { storeGoofBundle, storeGoofVersion } from "../goof/seed";
 
 export interface RunDeps {
   db: Db;

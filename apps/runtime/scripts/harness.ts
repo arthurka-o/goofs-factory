@@ -32,7 +32,7 @@ import type { Problem, RunEvent, Scenario } from "@goofs/types";
 import { env } from "../src/env";
 import { loadWorkedExample } from "../src/goof/example";
 import { definitionScenarios } from "../src/goof/library";
-import { runBundleTests } from "../src/goof/testRunner";
+import { runBundleTests } from "../src/generation/testRunner";
 
 const USAGE = `harness <command> [args] [--out dir] [--tests file]
 

@@ -6,7 +6,7 @@ import {
   type Db,
 } from "@goofs/db";
 import type { ChatTurn, RunEvent, RunOutcome } from "@goofs/types";
-import { recordPreInstallUsage } from "./usage";
+import { recordPreInstallUsage } from "../goof/usage";
 
 /* --------------------------------------------------------------------------------------- */
 /* The run log                                                                                */
