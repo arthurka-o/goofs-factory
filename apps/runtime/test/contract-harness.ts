@@ -8,7 +8,8 @@ import { REPO_ROOT, seededGoof, type TestPlatform } from "./harness";
  *
  * One `contract.test.ts` used to cover the four M-numbered "done when"s plus a few follow-on
  * claims (TTS provider-agnosticism, the `audio` control kind, the `twitch:viewers` capability).
- * Splitting that into one file per describe turned these into the only pieces each one needs.
+ * Splitting that into one file per describe turned these into the only pieces each one needs —
+ * the `contract-*.test.ts` files that import from here are what it became.
  */
 
 export interface SpotlightState {

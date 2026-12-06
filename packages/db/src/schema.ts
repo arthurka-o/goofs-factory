@@ -207,7 +207,9 @@ export const goofDefinitionVersions = sqliteTable(
      * description is a living string the streamer can rewrite, and this is what the code in
      * *this* row was actually built against. Null for the contract goofs and the browser
      * harness fixture — ours rather than generated from a description someone approved, which
-     * is the truth rather than a gap: nobody approved anything. A generated goof always
+     * is the truth rather than a gap: nobody approved anything — and for a fork of a
+     * spec-less source, which copies its source's spec and so ends up with none, though it is
+     * still written with `origin: "generated"`. A goof generated from an approved description
      * carries one, built from the sentences that were approved.
      */
     spec: text("spec", { mode: "json" }).$type<GoofSpec>(),
