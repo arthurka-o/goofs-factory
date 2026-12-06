@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { createTestPlatform, seededGoof, waitFor } from "./harness";
-import { BINGO, SPOTLIGHT, type BingoState, type SpotlightState } from "./contractHarness";
+import { BINGO, SPOTLIGHT, type BingoState, type SpotlightState } from "./contract-harness";
 
 let dir: string;
 

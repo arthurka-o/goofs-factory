@@ -6,7 +6,7 @@ import { after, before, describe, test } from "node:test";
 import { goofInstances } from "@goofs/db";
 import { createInstance } from "../src/goof/seed";
 import { createTestPlatform, seededGoof, waitFor, type TestPlatform } from "./harness";
-import { BINGO, type BingoState } from "./contractHarness";
+import { BINGO, type BingoState } from "./contract-harness";
 
 let dir: string;
 let platform: TestPlatform;

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import type { RuntimeEvent } from "@goofs/types";
 import { createTestPlatform, seededGoof, waitFor, type TestPlatform } from "./harness";
-import { declaredCapabilities, SPOTLIGHT, BINGO, type BingoState, type SpotlightState } from "./contractHarness";
+import { declaredCapabilities, SPOTLIGHT, BINGO, type BingoState, type SpotlightState } from "./contract-harness";
 
 let dir: string;
 let platform: TestPlatform;

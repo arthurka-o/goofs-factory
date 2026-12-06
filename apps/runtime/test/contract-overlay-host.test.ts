@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { themeToCssVars, defaultTheme } from "@goofs/overlay-primitives/tokens";
 import { createTestPlatform, seededGoof, type TestPlatform } from "./harness";
-import { BINGO, SOUNDBOARD, SPOTLIGHT } from "./contractHarness";
+import { BINGO, SOUNDBOARD, SPOTLIGHT } from "./contract-harness";
 
 let dir: string;
 let platform: TestPlatform;

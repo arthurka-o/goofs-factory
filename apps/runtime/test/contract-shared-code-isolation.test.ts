@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, test } from "node:test";
-import { REPO_ROOT } from "./contractHarness";
+import { REPO_ROOT } from "./contract-harness";
 
 /**
  * The rule this codebase exists to hold. It is checked mechanically because it was
