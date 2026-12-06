@@ -7,7 +7,7 @@
  * it answers that table by name, reading the source.
  *
  * **The declarations are not part of the ABI.** `declarations` names the files that describe
- * this namespace to a model — `twitch.ts` and the `twitch.d.ts` the compiler emits from it —
+ * this namespace to a model — the `twitch.d.ts` the compiler emits from `twitch.ts` —
  * and those live in `@goofs/goof-sdk`, because a bundle typechecks against them and the
  * generation prompt shows them verbatim. A declaration is TypeScript with its doc comments;
  * this table is the machine-readable half. Keeping them apart means neither has to be parsed
@@ -75,7 +75,7 @@ export const TWITCH_ABI: IntegrationAbi = {
   summary:
     "Twitch-specific reach (viewer count, stream lifecycle, raids, follows, subs, cheers) is " +
     "available; anything specific to another platform is not.",
-  declarations: ["twitch.ts", "twitch.d.ts"],
+  declarations: ["twitch.d.ts"],
   functions: FUNCTIONS,
 };
 
