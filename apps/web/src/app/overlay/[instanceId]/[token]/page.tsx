@@ -1,12 +1,10 @@
 import { notFound } from "next/navigation";
-import { eq } from "drizzle-orm";
-import { goofInstances } from "@goofs/db";
 // The tokens subpath, not the barrel: this is a server component, and the barrel pulls in
 // components that use hooks.
 import { themeToCssVars, type ThemeOverrides } from "@goofs/overlay-primitives/tokens";
-import { db } from "@/lib/db";
 import { env } from "@/lib/env";
 import { fetchSnapshot } from "@/lib/runtime";
+import { overlayInstance } from "@/lib/overlay-token";
 import { OverlayClient } from "./OverlayClient";
 
 /**
@@ -34,15 +32,10 @@ export default async function OverlayPage({
   const { instanceId, token } = await params;
   const preview = (await searchParams).preview === "1";
 
-  const [instance] = db
-    .select()
-    .from(goofInstances)
-    .where(eq(goofInstances.id, instanceId))
-    .limit(1)
-    .all();
+  const instance = overlayInstance(instanceId, token);
 
   // 404 rather than 403 on a bad token: no reason to confirm the instance exists.
-  if (!instance || instance.overlayToken !== token) notFound();
+  if (!instance) notFound();
 
   const snapshot = await fetchSnapshot(instanceId).catch(() => null);
   if (!snapshot) notFound();

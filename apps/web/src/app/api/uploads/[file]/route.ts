@@ -2,13 +2,7 @@ import { NextResponse } from "next/server";
 import { readFile } from "node:fs/promises";
 import { basename, extname, join } from "node:path";
 import { env } from "@/lib/env";
-
-const CONTENT_TYPES: Record<string, string> = {
-  ".png": "image/png",
-  ".jpg": "image/jpeg",
-  ".gif": "image/gif",
-  ".webp": "image/webp",
-};
+import { IMAGE_TYPE_BY_EXT } from "@/lib/asset-mime";
 
 export async function GET(
   _req: Request,
@@ -17,7 +11,7 @@ export async function GET(
   const { file } = await params;
   // basename() before touching the filesystem: the path segment is attacker-shaped input.
   const name = basename(file);
-  const contentType = CONTENT_TYPES[extname(name).toLowerCase()];
+  const contentType = IMAGE_TYPE_BY_EXT.get(extname(name).toLowerCase());
   if (!contentType) {
     return NextResponse.json({ ok: false, error: "Not an image" }, { status: 404 });
   }
