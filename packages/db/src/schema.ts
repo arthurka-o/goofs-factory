@@ -297,6 +297,13 @@ export const goofInstances = sqliteTable(
       .notNull()
       .default({}),
     /**
+     * Nothing reads or writes this column any more, but `0000_harsh_goblin_queen.sql` creates it
+     * and no migration drops it, so the declaration has to stay or `db:push` / `drizzle-kit
+     * generate` would emit a drop nobody asked for. Dropping it is a migration, not a schema
+     * edit.
+     */
+    anchor: text("anchor").notNull().default("bottom-center"),
+    /**
      * Per *instance*, not per streamer and not per definition — so revoking one goof's
      * Browser Source URL doesn't invalidate every other one the streamer has configured,
      * and two streamers running the same library goof never share a URL.
