@@ -318,7 +318,6 @@ export const goofStateSnapshots = sqliteTable("goof_state_snapshots", {
     .primaryKey()
     .references(() => goofInstances.id, { onDelete: "cascade" }),
   version: integer("version").notNull().default(0),
-  updatedAt: text("updated_at").notNull().default(now),
   data: text("data", { mode: "json" }).$type<unknown>(),
   controls: text("controls", { mode: "json" })
     .$type<ControlDescriptor[]>()
