@@ -26,7 +26,6 @@
     "@goofs/twitch": "workspace:*",
     "@goofs/types": "workspace:*",
     "@twurple/api": "^8.1.4",
-    "@twurple/auth": "^8.1.4",
     "@twurple/eventsub-ws": "^8.1.4",
     "dotenv": "^17.4.2",
     "drizzle-orm": "^0.45.2",
@@ -38,9 +37,7 @@
     "zod": "^4.4.3"
   },
   "devDependencies": {
-    "@ai-sdk/anthropic": "^4.0.39",
     "@goofs/contract-goofs": "workspace:*",
-    "ai": "^7.0.66",
     "@types/express": "^5.0.6",
     "@types/node": "^22.10.0",
     "@types/ws": "^8.18.1",
