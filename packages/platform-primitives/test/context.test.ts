@@ -8,6 +8,7 @@ import type {
 } from "@goofs/goof-sdk";
 import type { TtsProvider, TtsRegistry } from "@goofs/tts";
 import { createFixtureProvider, type LlmProvider } from "@goofs/llm";
+import { SimulatedTwitchSource } from "@goofs/twitch";
 import { createGoofContext, type GoofContextDeps, type MeteredUsage } from "../src/context";
 
 const chat: ChatSource = {
@@ -702,5 +703,27 @@ test("the credential-free fixture answers a structured call in shape", async () 
   assert.ok(["smug", "panicked", "bored"].includes(turn.mood));
   assert.ok(Array.isArray(turn.panels));
   assert.equal(goof.metered.length, 1, "rehearsed generation is still metered");
+  goof.dispose();
+});
+
+test("a twitch handler that throws is contained and logged, not thrown at the source", () => {
+  const source = new SimulatedTwitchSource();
+  const goof = build(["twitch:events"], { twitch: source });
+  goof.context.twitch.events.onRaid(() => {
+    throw new Error("the goof is broken");
+  });
+
+  // If the handler were not guarded, this throws out of the source's emit loop and the test
+  // fails here rather than on the assertion below.
+  source.raid({ viewers: 3 });
+
+  assert.ok(
+    goof.logs.some(
+      (l) =>
+        l.level === "error" &&
+        l.message === "The handler for twitch.events.onRaid failed: the goof is broken"
+    ),
+    `the instance log was ${JSON.stringify(goof.logs)}`
+  );
   goof.dispose();
 });

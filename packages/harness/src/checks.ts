@@ -8,6 +8,7 @@ import { BUNDLE_CAPABILITIES, BUNDLE_TEST, RESERVED_CAPABILITIES, checkBundleSha
 import type { BundleFiles, Check, PlatformId, Problem, Scenario } from "./ports";
 import { lintBundle } from "./lint";
 import { typecheckBundle } from "./typecheck";
+import { registeredIntegrations } from "./surface";
 
 export function createCheck(): Check {
   return (files, { scenarios, platforms }) => {
@@ -62,12 +63,13 @@ function checkScenarios(tests: string | undefined, scenarios: Scenario[], declar
 
 /**
  * The two ways a `capabilities.ts` declaration can name a token that typechecks but is not actually
- * available: a reserved name with no namespace behind it yet, or a `twitch:*` name on a goof that did
- * not pick Twitch. Both are a repair round, not a compile error — the token is a valid
+ * available: a reserved name with no namespace behind it yet, or a token belonging to a registered
+ * integration this goof did not pick. Both are a repair round, not a compile error — the token is a
  * `GoofCapability` string.
  */
 function checkCapabilities(declared: string[], platforms: readonly PlatformId[]): Problem[] {
   const problems: Problem[] = [];
+  const registered = registeredIntegrations();
 
   for (const token of declared) {
     if ((RESERVED_CAPABILITIES as readonly string[]).includes(token)) {
@@ -80,13 +82,14 @@ function checkCapabilities(declared: string[], platforms: readonly PlatformId[])
       });
       continue;
     }
-    if (token.startsWith("twitch:") && !platforms.includes("twitch")) {
+    const abi = registered.find((candidate) => token.startsWith(`${candidate.id}:`));
+    if (abi !== undefined && !platforms.includes(abi.id as PlatformId)) {
       problems.push({
         file: BUNDLE_CAPABILITIES,
         line: 0,
         message:
-          `\`${token}\` is a Twitch capability, but this goof did not pick Twitch as its ` +
-          `platform, so \`goof.twitch\` is not available. Drop it.`,
+          `\`${token}\` is a ${abi.label} capability, but this goof did not pick ${abi.label} as its ` +
+          `platform, so \`goof.${abi.id}\` is not available. Drop it.`,
       });
     }
   }
