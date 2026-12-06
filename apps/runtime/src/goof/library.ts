@@ -58,7 +58,7 @@ export function versionRow(db: Db, definitionId: string, version: number) {
   return row;
 }
 
-/** The living scenarios on the definition, falling back to the latest version's frozen copy. */
+/** The living scenarios on the definition — the ones a revision accrues to. */
 export function definitionScenarios(db: Db, definitionId: string): Scenario[] {
   const [def] = db
     .select({ scenarios: goofDefinitions.scenarios })
@@ -66,9 +66,7 @@ export function definitionScenarios(db: Db, definitionId: string): Scenario[] {
     .where(eq(goofDefinitions.id, definitionId))
     .limit(1)
     .all();
-  if (def?.scenarios && def.scenarios.length > 0) return def.scenarios;
-  const latest = versionRow(db, definitionId, latestVersion(db, definitionId));
-  return latest?.spec?.scenarios ?? [];
+  return def?.scenarios ?? [];
 }
 
 /**
