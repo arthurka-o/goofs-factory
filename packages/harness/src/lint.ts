@@ -43,6 +43,51 @@ const NONDETERMINISM = [
   },
 ];
 
+/**
+ * The only packages a bundle may import.
+ *
+ * A goof reaches the outside world through the context object it is handed. Importing the
+ * platform instead reaches past that: the bundle pulls in the database, or another shared
+ * package, and gets capabilities it was never given.
+ */
+const ALLOWED_IMPORTS = new Set(["@goofs/goof-sdk", "@goofs/overlay-primitives"]);
+
+/**
+ * The allow list, read off the parse tree. An esquery attribute selector cannot express it:
+ * `!=` against a missing attribute is true, so "an import that is not allowed" also matches
+ * every `export const` in the file.
+ */
+function importOffences(source: string, path: string): Problem[] {
+  const { ast } = tsParser.parseForESLint(source, {
+    ecmaFeatures: { jsx: path.endsWith(".tsx") },
+  });
+
+  const offences: Problem[] = [];
+  for (const node of ast.body) {
+    if (
+      node.type !== "ImportDeclaration" &&
+      node.type !== "ExportNamedDeclaration" &&
+      node.type !== "ExportAllDeclaration"
+    ) {
+      continue;
+    }
+    const from = node.source?.value;
+    if (typeof from !== "string") continue;
+    if (from.startsWith(".")) continue;
+    if (ALLOWED_IMPORTS.has(from)) continue;
+
+    offences.push({
+      file: path,
+      line: node.loc.start.line,
+      message:
+        from === "zod"
+          ? "A shape is a data literal, not a schema object — describe the shape in the data and let the platform validate it."
+          : `A bundle may only import @goofs/goof-sdk, @goofs/overlay-primitives, or its own files — capabilities are handed in, never imported (imported "${from}").`,
+    });
+  }
+  return offences;
+}
+
 /** Applies to every file in a bundle. */
 const UNIVERSAL = [
   {
@@ -113,8 +158,11 @@ export function lintBundle(files: BundleFiles): Problem[] {
     });
 
     // Severity 2 only: a warning is a nudge for the model, not a reason to reject a bundle.
-    return messages
-      .filter((message) => message.severity === 2)
-      .map((message) => ({ file: path, line: message.line, message: message.message }));
+    return [
+      ...messages
+        .filter((message) => message.severity === 2)
+        .map((message) => ({ file: path, line: message.line, message: message.message })),
+      ...importOffences(source, path),
+    ];
   });
 }
