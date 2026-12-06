@@ -1,6 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { PROVENANCE_MARKERS, deriveSurface, type SurfaceSlots } from "../src/surface";
+import { registerIntegrations, PROVENANCE_MARKERS, deriveSurface, type SurfaceSlots } from "../src/surface";
+// Reached by path rather than as `@goofs/twitch`: the harness must not depend on an integration
+// package, so its own test reaches across instead. The assertion is against the real ABI.
+import { TWITCH_ABI } from "../../integrations/twitch/src/abi";
+
+registerIntegrations([TWITCH_ABI]);
 
 const SLOTS: (keyof SurfaceSlots)[] = [
   "surface",
