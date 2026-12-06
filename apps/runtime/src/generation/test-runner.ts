@@ -5,10 +5,10 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { BUNDLE_TEST, type GoofBundleFiles } from "@goofs/goof-sdk";
 import type { Problem } from "@goofs/types";
-import type { TestWorkerMessage, TestWorkerRequest } from "./testWorker";
+import type { TestWorkerMessage, TestWorkerRequest } from "./test-worker";
 
 const RUNTIME_PKG_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
-const WORKER_PATH = join(dirname(fileURLToPath(import.meta.url)), "testWorker.ts");
+const WORKER_PATH = join(dirname(fileURLToPath(import.meta.url)), "test-worker.ts");
 
 /**
  * How long a bundle's whole test run gets, including the child's startup and esbuild.
@@ -52,7 +52,7 @@ function problem(message: string): Problem[] {
  * shape the repair loop already speaks.
  *
  * This is the platform executing generated code in order to *decide whether to keep it*, and
- * it happens in a child process that exists for the length of one run — see `testWorker.ts`.
+ * it happens in a child process that exists for the length of one run — see `test-worker.ts`.
  * The isolation is what the timeout is built on: killing a thread that is spinning inside
  * generated code is not something a single process can do to itself, so for as long as this
  * ran in-process a generated `while (true)` hung the runtime. That was tolerable while

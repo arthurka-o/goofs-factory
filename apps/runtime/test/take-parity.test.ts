@@ -5,7 +5,7 @@ import type { GoofTestCase, PlatformId } from "@goofs/goof-sdk";
 import type { RuntimeEvent } from "@goofs/types";
 import { SimulatedChatSource } from "../src/chat/simulated";
 import { SimulatedTwitchSource } from "@goofs/twitch";
-import { TakePlayer, type TakeRuntime } from "../src/goof/takePlayer";
+import { TakePlayer, type TakeRuntime } from "../src/goof/take-player";
 
 /**
  * The product promise, checked: **if a take passes in rehearsal it passes in CI.**

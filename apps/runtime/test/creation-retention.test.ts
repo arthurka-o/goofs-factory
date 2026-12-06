@@ -6,12 +6,12 @@ import { after, before, describe, test } from "node:test";
 import { eq } from "drizzle-orm";
 import { createDb, generationEvents, generationRuns, type Db } from "@goofs/db";
 import type { RunEvent, Usage } from "@goofs/types";
-import { RunLog } from "../src/generation/generationLog";
+import { RunLog } from "../src/generation/generation-log";
 import {
   deleteGenerationHistoryForStreamer,
   deleteGenerationRun,
   pruneGenerationHistory,
-} from "../src/generation/generationRetention";
+} from "../src/generation/generation-retention";
 
 /**
  * The log holds streamer-authored text indefinitely for our benefit; the retention window is

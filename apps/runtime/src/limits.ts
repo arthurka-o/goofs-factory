@@ -29,7 +29,7 @@ import { GenerationUnavailableError } from "./goof/errors";
  * nobody would report, since both numbers look plausible.
  *
  * `LimitExceededError extends GenerationUnavailableError` — both go to HTTP 409 via the same
- * catch in `httpServer.ts`, and the streaming screen reads them as the same "try again later"
+ * catch in `http-server.ts`, and the streaming screen reads them as the same "try again later"
  * shape. The `kind` distinguishes them in logs and in the admin alerts.
  */
 

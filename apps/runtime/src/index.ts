@@ -11,12 +11,12 @@ import { GoofManager } from "./goof/manager";
 import { TwitchSources } from "./platform/twitch";
 import { loadWorkedExample } from "./goof/example";
 import { RunJobs } from "./generation/jobs";
-import { pruneGenerationHistory } from "./generation/generationRetention";
+import { pruneGenerationHistory } from "./generation/generation-retention";
 import { seedContractGoofs } from "./goof/seed";
-import { runBundleTests } from "./generation/testRunner";
-import { createHttpServer } from "./httpServer";
-import { attachWsServer, broadcast, setOverlayEventHandler } from "./wsServer";
-import { pruneTtsCache } from "./ttsPrune";
+import { runBundleTests } from "./generation/test-runner";
+import { createHttpServer } from "./http-server";
+import { attachWsServer, broadcast, setOverlayEventHandler } from "./ws-server";
+import { pruneTtsCache } from "./tts-prune";
 
 async function main(): Promise<void> {
   // Resolved once, here, and passed down from this point. Everything downstream sees a

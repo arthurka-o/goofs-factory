@@ -7,7 +7,7 @@ import { and, eq } from "drizzle-orm";
 import { goofDefinitionVersions, type Db, type GoofDefinitionRow } from "@goofs/db";
 import type { Harness, SessionInput } from "@goofs/harness";
 import type { Problem, RunOutcome, SubmittedScenario, TriageReport } from "@goofs/types";
-import type { ChatBasis, LoggedRun, RunLog } from "./generationLog";
+import type { ChatBasis, LoggedRun, RunLog } from "./generation-log";
 import type { TrackedJob } from "./jobs";
 import { definitionScenarios } from "../goof/library";
 import { BundleCompileError } from "../goof/loader";

@@ -8,7 +8,7 @@ import { SimulatedChatSource } from "../src/chat/simulated";
 import { TWITCH_SOURCE } from "../src/chat/twitch";
 import { SimulatedTwitchSource } from "@goofs/twitch";
 import { createFixtureProvider } from "@goofs/llm";
-import { readAllBundleFiles } from "../src/goof/bundleFiles";
+import { readAllBundleFiles } from "../src/goof/bundle-files";
 import { GoofManager } from "../src/goof/manager";
 import { seedContractGoofs, type SeededGoof } from "../src/goof/seed";
 import { TwitchSources } from "../src/platform/twitch";

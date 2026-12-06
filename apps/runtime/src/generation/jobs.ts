@@ -12,7 +12,7 @@ import type { PlatformId } from "@goofs/goof-sdk";
 import type { ChatTurn, RunEvent, RunJob, SubmittedScenario } from "@goofs/types";
 import { assertWithinTokenBudget } from "../limits";
 import { GenerationUnavailableError } from "../goof/errors";
-import { RunLog, type ChatBasis, type LoggedRun } from "./generationLog";
+import { RunLog, type ChatBasis, type LoggedRun } from "./generation-log";
 import { canReviseInPlace } from "../goof/library";
 import { runBuild, runChat, type RunDeps } from "./runs";
 

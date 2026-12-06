@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { describe, test } from "node:test";
 import type { GoofTestCase, PlatformId } from "@goofs/goof-sdk";
 import { countBeats, usesBeatPacing } from "../src/goof/beats";
-import { readAllBundleFiles, readBundleFiles } from "../src/goof/bundleFiles";
+import { readAllBundleFiles, readBundleFiles } from "../src/goof/bundle-files";
 
 /**
  * The two duplications this file guards, both of which failed *quietly* when they drifted.
