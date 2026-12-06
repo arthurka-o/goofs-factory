@@ -1,6 +1,6 @@
 ## Free tier
 
-- 3 static goofs per month, picked from the library (the curated/tested permanent roster, per [Architecture](Architecture.md)) — these only cost us server compute, no LLM/TTS spend, since they're pre-built and just run.
+- 3 static goofs per month, picked from the library (the curated/tested permanent roster) — these only cost us server compute, no LLM/TTS spend, since they're pre-built and just run.
 - Also includes continued access to any static goofs the streamer generated themselves while they were on a paid plan — downgrading doesn't take those away, since a static goof just runs deterministically once it exists.
 
 ## Paid plan

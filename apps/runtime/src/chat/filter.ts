@@ -3,10 +3,9 @@ import type { ChatMessage, ChatSource, Unsubscribe } from "@goofs/goof-sdk";
 /**
  * The seam where chat content policy is applied — and today it applies none.
  *
- * Architecture.md requires filtering to be a property of the chat primitive, applied once on
- * ingestion, so that *every* goof reading chat gets filtered input rather than only the ones
- * that speak it aloud. The reason it belongs here rather than in generated code is that a goof
- * must not be able to opt out and an LLM writing the seventh goof must not be able to forget.
+ * Filtering belongs here rather than in generated code so that *every* goof reading chat gets
+ * filtered input rather than only the ones that speak it aloud: a goof must not be able to opt
+ * out, and an LLM writing the seventh goof must not be able to forget.
  *
  * What exists now is the placement of that rule, not the rule. Twitch already drops the worst
  * of it channel-side, so a pass-through is an acceptable first implementation while the real
@@ -14,8 +13,8 @@ import type { ChatMessage, ChatSource, Unsubscribe } from "@goofs/goof-sdk";
  * rules better than we do — is still unbuilt. Landing the seam first is what keeps that later
  * work a change to one function instead of a search through every consumer of chat.
  *
- * This is a *content* concern, and entirely separate from the escaping rules in the security
- * model: React escaping renders a slur harmlessly and still puts it on stream.
+ * This is a *content* concern, and entirely separate from escaping: React escaping renders a
+ * slur harmlessly and still puts it on stream.
  */
 
 /**
