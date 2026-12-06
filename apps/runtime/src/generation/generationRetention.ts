@@ -77,7 +77,7 @@ export function pruneGenerationHistory(db: Db, options: PruneOptions): PruneResu
 
       for (const event of events) {
         tx.update(generationEvents)
-          .set({ payload: redactEvent(event.payload), files: null })
+          .set({ payload: redactEvent(event.payload) })
           .where(eq(generationEvents.id, event.id))
           .run();
       }

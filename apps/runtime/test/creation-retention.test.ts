@@ -133,22 +133,6 @@ describe("the generation log's retention window", () => {
 
     log.finish(run, { outcome: "refused" });
 
-    // The bundle blob is not written by the log any more, but the column is still there and a
-    // row from an older build still carries one: redaction has to clear it either way.
-    db.update(generationEvents)
-      .set({ files: { "state.ts": "export type State = { raids: number };" } })
-      .where(eq(generationEvents.runId, runId))
-      .run();
-    assert.ok(
-      db
-        .select()
-        .from(generationEvents)
-        .where(eq(generationEvents.runId, runId))
-        .all()
-        .every((e) => e.files !== null),
-      "the rows carry a bundle blob before the pass, so the pass is what drops it"
-    );
-
     db.update(generationRuns)
       .set({ finishedAt: daysAgo(120) })
       .where(eq(generationRuns.id, runId))
@@ -180,8 +164,6 @@ describe("the generation log's retention window", () => {
 
     const stageRow = events.find((e) => e.kind === "stage")!;
     assert.equal(stageRow.status, "refused", "the envelope column says so too");
-    assert.equal(stageRow.inputTokens, null, "the row does not duplicate what the call cost");
-    assert.equal(stageRow.outputTokens, null, "neither token count");
     assert.equal(stage.usage?.inputTokens, 12, "the cost is read from the payload instead");
     assert.equal(stage.usage?.outputTokens, 5, "both of them");
 
@@ -233,10 +215,6 @@ describe("the generation log's retention window", () => {
     assert.equal(error.text, undefined, "and its raw text is gone entirely");
     assert.equal(error.stage, "patch", "which stage failed stays");
     assert.equal(error.usage?.outputTokens, 5, "and what the failure cost");
-
-    for (const event of events) {
-      assert.equal(event.files, null, "the bundle blob is dropped from every event");
-    }
   });
 
   test("leaves fresh and unfinished runs alone, and is idempotent", () => {

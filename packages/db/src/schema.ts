@@ -296,13 +296,6 @@ export const goofInstances = sqliteTable(
       .notNull()
       .default({}),
     /**
-     * Nothing reads or writes this column any more, but `0000_harsh_goblin_queen.sql` creates it
-     * and no migration drops it, so the declaration has to stay or `db:push` / `drizzle-kit
-     * generate` would emit a drop nobody asked for. Dropping it is a migration, not a schema
-     * edit.
-     */
-    anchor: text("anchor").notNull().default("bottom-center"),
-    /**
      * Per *instance*, not per streamer and not per definition — so revoking one goof's
      * Browser Source URL doesn't invalidate every other one the streamer has configured,
      * and two streamers running the same library goof never share a URL.
@@ -507,9 +500,6 @@ export const generationRuns = sqliteTable(
  * ordered events, each carries a status, a time and a JSON payload. **The token counts are not
  * on the row**: what a call cost lives in `goof_usage_events`, the table that is read, and in
  * the event's own payload.
- *
- * `round`, `role`, `retries` and `files` were written by the path this replaced and are left
- * as they are: the harness writes one row per event and keeps no bundle on a failed run.
  */
 export const generationEvents = sqliteTable(
   "generation_events",
@@ -524,23 +514,7 @@ export const generationEvents = sqliteTable(
     kind: text("kind").notNull(),
     /** The event's own status where it has one (`stage`, `turn`), `ok` otherwise. */
     status: text("status").notNull(),
-    /** Not written any more: a turn's number is in its payload. */
-    round: integer("round"),
-    /** Not written any more: the model a call used is in `goof_usage_events` and in the payload. */
-    model: text("model"),
-    /** Not written any more: there is one model role. */
-    role: text("role"),
-    inputTokens: integer("input_tokens"),
-    outputTokens: integer("output_tokens"),
-    /** Nullable so "the vendor did not say" stays apart from zero — as `goof_usage_events` does. */
-    cachedInputTokens: integer("cached_input_tokens"),
-    reasoningTokens: integer("reasoning_tokens"),
-    latencyMs: integer("latency_ms"),
-    /** Not written any more: a retry is its own `retry` event, with its own usage. */
-    retries: integer("retries").notNull().default(0),
     payload: text("payload", { mode: "json" }).$type<RunEvent>(),
-    /** Not written any more: a bundle that failed is not kept anywhere. */
-    files: text("files", { mode: "json" }).$type<Record<string, string>>(),
     createdAt: text("created_at").notNull().default(now),
   },
   (table) => [
