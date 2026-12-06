@@ -13,14 +13,8 @@
  * this table is the machine-readable half. Keeping them apart means neither has to be parsed
  * out of the other.
  */
-import type {
-  Integration,
-  IntegrationAbi,
-  LogLevel,
-  TwitchEvent,
-  TwitchSource,
-  Unsubscribe,
-} from "@goofs/goof-sdk";
+import type { LogLevel, TwitchEvent, TwitchSource, Unsubscribe } from "@goofs/goof-sdk";
+import type { Integration, IntegrationAbi } from "@goofs/goof-sdk/abi";
 
 /**
  * What `goof.twitch` offers, as data.
