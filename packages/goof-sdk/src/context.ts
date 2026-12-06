@@ -105,12 +105,12 @@ export type LogLevel = "info" | "warn" | "error";
  * Everything a goof may do. This object is *passed into* the goof's `start()`, never
  * imported by it.
  *
- * That is not a style preference. Architecture.md names sandboxed execution as the real
- * security boundary, and a sandboxed isolate cannot share a module-level registry with the
- * host process — so an import-and-look-up API shape would make the eventual sandbox
- * migration a rewrite of every goof ever generated. Passing one object in means that object
- * becomes an RPC proxy under a sandbox and generated code is untouched. It is also what
- * lets one compiled definition serve many instances at once, each with its own context.
+ * That is not a style preference. Sandboxed execution is the real security boundary, and a
+ * sandboxed isolate cannot share a module-level registry with the host process — so an
+ * import-and-look-up API shape would make the eventual sandbox migration a rewrite of every
+ * goof ever generated. Passing one object in means that object becomes an RPC proxy under a
+ * sandbox and generated code is untouched. It is also what lets one compiled definition serve
+ * many instances at once, each with its own context.
  *
  * Note what is absent: no `streamerId` parameter anywhere. The context is already scoped to
  * one instance for one streamer, so a goof cannot name another streamer to reach them.
