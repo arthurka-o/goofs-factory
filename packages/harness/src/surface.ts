@@ -10,12 +10,8 @@
 import { createRequire } from "node:module";
 import { dirname, relative } from "node:path";
 import ts from "typescript";
-import {
-  abiCapabilityTokens,
-  IMPLEMENTED_CAPABILITIES,
-  type IntegrationAbi,
-  type PlatformId,
-} from "@goofs/goof-sdk";
+import { IMPLEMENTED_CAPABILITIES, type PlatformId } from "@goofs/goof-sdk";
+import { abiCapabilityTokens, type IntegrationAbi } from "@goofs/goof-sdk/abi";
 
 /** The prompt slots this module computes. Plain text, all of it. */
 export interface SurfaceSlots {
