@@ -413,6 +413,90 @@ test("an unbound alias still meters the concrete voice the vendor billed for", a
 });
 
 /* --------------------------------------------------------------------------------------- */
+/* LLM options                                                                              */
+/* --------------------------------------------------------------------------------------- */
+
+/**
+ * The controls a goof sets on a call have to reach the vendor. They used to reach it on one path
+ * and not the other, which is the kind of half-wiring that reads as "the model ignored me" rather
+ * than as a bug: a goof asking for a short structured answer got the vendor's default ceiling,
+ * and a truncated structured answer is unparseable JSON, not a short one.
+ */
+test("the ceiling and the temperature a goof asks for reach the vendor, on both paths", async () => {
+  const ceilings: (number | undefined)[] = [];
+  const temperatures: (number | undefined)[] = [];
+  const goof = build(["llm"], {
+    llm: stubLlm(
+      async (opts) => {
+        ceilings.push(opts.maxOutputTokens);
+        temperatures.push(opts.temperature);
+        return {
+          text: "an answer",
+          usage: { provider: "anthropic", model: "test-model", inputTokens: 1, outputTokens: 1 },
+        };
+      },
+      async (opts) => {
+        ceilings.push(opts.maxOutputTokens);
+        temperatures.push(opts.temperature);
+        return {
+          object: opts.schema.parse({ line: "a line" }),
+          usage: { provider: "anthropic", model: "test-model", inputTokens: 1, outputTokens: 1 },
+        };
+      }
+    ),
+  });
+
+  await goof.context.llm.complete("a prompt", { maxOutputTokens: 512, temperature: 0.2 });
+  await goof.context.llm.generateObject(
+    "a prompt",
+    { line: "string" },
+    { maxOutputTokens: 256, temperature: 0.2 }
+  );
+
+  assert.deepEqual(ceilings, [512, 256], "the structured path dropped the ceiling it was handed");
+  assert.deepEqual(temperatures, [0.2, 0.2], "the temperature reached neither path");
+
+  goof.dispose();
+});
+
+/**
+ * "The goof asked for nothing" and "the goof asked for `undefined`" are different requests, and
+ * only the first one leaves the vendor's own default in charge. The field is therefore absent
+ * rather than present-and-empty, the same distinction the usage column keeps.
+ */
+test("a temperature nobody asked for is absent, not an explicit undefined", async () => {
+  const sent: object[] = [];
+  const goof = build(["llm"], {
+    llm: stubLlm(
+      async (opts) => {
+        sent.push(opts);
+        return {
+          text: "an answer",
+          usage: { provider: "anthropic", model: "test-model", inputTokens: 1, outputTokens: 1 },
+        };
+      },
+      async (opts) => {
+        sent.push(opts);
+        return {
+          object: opts.schema.parse({ line: "a line" }),
+          usage: { provider: "anthropic", model: "test-model", inputTokens: 1, outputTokens: 1 },
+        };
+      }
+    ),
+  });
+
+  await goof.context.llm.complete("a prompt");
+  await goof.context.llm.generateObject("a prompt", { line: "string" });
+
+  assert.equal(sent.length, 2);
+  for (const options of sent) {
+    assert.equal("temperature" in options, false, "the vendor's default is the answer to a control nobody set");
+  }
+
+  goof.dispose();
+});
+
+/* --------------------------------------------------------------------------------------- */
 /* Structured output                                                                         */
 /* --------------------------------------------------------------------------------------- */
 

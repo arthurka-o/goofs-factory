@@ -1,5 +1,11 @@
-import { and, eq, gte, sql } from "drizzle-orm";
-import { goofUsageEvents, type Db } from "@goofs/db";
+import { and, eq, gte } from "drizzle-orm";
+import {
+  billedTokensSql,
+  goofUsageEvents,
+  platformTokensInRollingDay,
+  rollingDayCutoff,
+  type Db,
+} from "@goofs/db";
 import { env } from "./env";
 import { GenerationUnavailableError } from "./goof/errors";
 
@@ -13,12 +19,17 @@ import { GenerationUnavailableError } from "./goof/errors";
  *  - **platform-wide daily tokens** — same query minus the streamer filter. Catches the case
  *    the per-streamer guard cannot: a thousand streamers spending 100k tokens each.
  *
- * Cached input tokens are counted: vendor-billed at a discount is still vendor-billed. The
- * 24h window is rolling (`now - 1 day`) so "midnight reset" never moves a streamer into or
+ * The 24h window is rolling (`now - 1 day`) so "midnight reset" never moves a streamer into or
  * out of the cap.
  *
+ * The sum itself — cached input tokens counted, because vendor-billed at a discount is still
+ * vendor-billed — and the cutoff it is measured over live in `@goofs/db` (`billedTokensSql`,
+ * `rollingDayCutoff`), because the dashboard shows the streamer the very same number this
+ * limiter enforces: a cap checked against one sum and displayed as another is a disagreement
+ * nobody would report, since both numbers look plausible.
+ *
  * `LimitExceededError extends GenerationUnavailableError` — both go to HTTP 409 via the same
- * catch in `httpServer.ts`, and the streaming screen reads them as the same "try again later"
+ * catch in `http-server.ts`, and the streaming screen reads them as the same "try again later"
  * shape. The `kind` distinguishes them in logs and in the admin alerts.
  */
 
@@ -42,37 +53,28 @@ export interface DailyTokens {
 export function dailyTokensForStreamer(db: Db, streamerId: string): DailyTokens {
   const row = db
     .select({
-      tokens: sql<number>`coalesce(sum(
-        coalesce(${goofUsageEvents.inputTokens}, 0)
-        + coalesce(${goofUsageEvents.cachedInputTokens}, 0)
-        + coalesce(${goofUsageEvents.outputTokens}, 0)
-      ), 0)`,
+      tokens: billedTokensSql(goofUsageEvents),
     })
     .from(goofUsageEvents)
     .where(
       and(
         eq(goofUsageEvents.streamerId, streamerId),
-        gte(goofUsageEvents.createdAt, sql`datetime('now', '-1 day')`)
+        gte(goofUsageEvents.createdAt, rollingDayCutoff)
       )
     )
     .get();
   return { tokens: row?.tokens ?? 0 };
 }
 
-/** Platform-wide rolling 24h tokens. */
+/**
+ * Platform-wide rolling 24h tokens.
+ *
+ * The query itself is shared with the dashboard (`platformTokensInRollingDay`), because this
+ * is the number the platform cap is measured against and the number the admin page shows;
+ * only the database handle differs between the two apps.
+ */
 export function dailyPlatformTokens(db: Db): DailyTokens {
-  const row = db
-    .select({
-      tokens: sql<number>`coalesce(sum(
-        coalesce(${goofUsageEvents.inputTokens}, 0)
-        + coalesce(${goofUsageEvents.cachedInputTokens}, 0)
-        + coalesce(${goofUsageEvents.outputTokens}, 0)
-      ), 0)`,
-    })
-    .from(goofUsageEvents)
-    .where(gte(goofUsageEvents.createdAt, sql`datetime('now', '-1 day')`))
-    .get();
-  return { tokens: row?.tokens ?? 0 };
+  return { tokens: platformTokensInRollingDay(db) };
 }
 
 /**

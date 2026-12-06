@@ -1,15 +1,15 @@
 /**
  * One CLI for the generation path: a subcommand per stage, the two whole flows, the prompt dump
- * and the three connectivity probes. A stage subcommand given no description runs its battery
+ * and the connectivity probe. A stage subcommand given no description runs its battery
  * from `scripts/batteries/*.json`.
  *
  *   pnpm --filter @goofs/runtime harness triage
  *   pnpm --filter @goofs/runtime harness build "a bingo board chat can fill in" --out /tmp/goof
  *   pnpm --filter @goofs/runtime harness chat <instanceId> "make the squares pink"
  *   pnpm --filter @goofs/runtime harness prompts
- *   pnpm --filter @goofs/runtime harness llm | twitch | tts
+ *   pnpm --filter @goofs/runtime harness llm
  *
- * Real money on everything but `prompts`, `twitch` and `tts`.
+ * Real money on everything but `prompts`.
  */
 import "../src/env";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -25,13 +25,14 @@ import {
   type BundleFiles, type Harness, type Model, type PromptName, type PromptSlots, type RunTests,
   type WorkedExample,
 } from "@goofs/harness";
-import { resolveLlmVendor } from "@goofs/llm";
-import { extensionForContentType, resolveTtsProvider } from "@goofs/tts";
-import type { Problem, RunEvent, Scenario, Usage } from "@goofs/types";
+// The token counts are printed by the package's own formatter: it phrases the cached figure as a
+// subset of the input one, so a reader does not add them.
+import { formatUsage, resolveLlmVendor } from "@goofs/llm";
+import type { Problem, RunEvent, Scenario } from "@goofs/types";
 import { env } from "../src/env";
 import { loadWorkedExample } from "../src/goof/example";
 import { definitionScenarios } from "../src/goof/library";
-import { runBundleTests } from "../src/goof/testRunner";
+import { runBundleTests } from "../src/generation/test-runner";
 
 const USAGE = `harness <command> [args] [--out dir] [--tests file]
 
@@ -39,7 +40,7 @@ const USAGE = `harness <command> [args] [--out dir] [--tests file]
   build "<description>"                  draft the sentences, approve them, build
   chat <instanceId> "<text>"              one message against a stored goof
   prompts                                every prompt, rendered
-  llm | twitch | tts                     connectivity probes`;
+  llm                                   connectivity probe`;
 
 const PROMPTS: PromptName[] = ["system-code", "system-gate", "triage", "scenarios", "triage-scenarios", "tests", "tests-fix", "bundle", "patch", "repair", "changelog", "retry"];
 
@@ -85,7 +86,6 @@ export async function runCli(argv: string[], cli: Cli): Promise<number> {
   if (command in STAGES) return stages(command as keyof typeof STAGES, args.slice(1), flags, cli, signal, emit);
   if (command === "build") return build(args.slice(1), flags, cli, signal, emit);
   if (command === "chat") return chat(args.slice(1), flags, cli, signal, emit);
-  if (command === "twitch") return twitch(Number(args[1]) || 30, cli);
   if (command === "prompts") {
     const slots = slotsFor(cli, battery("code")[0], "");
     for (const name of PROMPTS) cli.say(`\n===== ${name} =====\n${renderPrompt(name, slots)}`);
@@ -100,19 +100,7 @@ export async function runCli(argv: string[], cli: Cli): Promise<number> {
       signal,
     };
     const { object, usage } = await cli.model.complete(request);
-    cli.say(`${cli.model.name}/${cli.model.model}: ${JSON.stringify(object)} — ${spent(usage)}`);
-    return 0;
-  }
-  if (command === "tts") {
-    const provider = resolveTtsProvider();
-    if (!provider.audible) {
-      cli.say("TTS resolved to silence — check the provider's credentials");
-      return 1;
-    }
-    const audio = await provider.synthesize({ text: "Testing, one two three." });
-    const path = join(flags.out ?? ".", `${provider.name}-probe${extensionForContentType(audio.contentType)}`);
-    writeFileSync(path, audio.audio);
-    cli.say(`${audio.audio.byteLength} bytes -> ${path}`);
+    cli.say(`${cli.model.name}/${cli.model.model}: ${JSON.stringify(object)} — ${formatUsage(usage)}`);
     return 0;
   }
   cli.say(USAGE);
@@ -142,7 +130,7 @@ async function stages(name: keyof typeof STAGES, args: Args, flags: Flags, cli: 
     const scored = item.expect === undefined || (object as { verdict?: string }).verdict === item.expect;
     if (!scored) misses += 1;
     const label = item.name ?? JSON.stringify(item.description.slice(0, 72));
-    cli.say(`${scored ? "  ok" : "MISS"}  ${label} — ${Date.now() - started}ms, ${spent(usage)}`);
+    cli.say(`${scored ? "  ok" : "MISS"}  ${label} — ${Date.now() - started}ms, ${formatUsage(usage)}`);
     cli.say(JSON.stringify(object, null, 2));
     if (!scored) cli.say(`  expected ${item.expect} — this case probes: ${item.why}`);
   }
@@ -239,32 +227,6 @@ async function chat(args: Args, flags: Flags, cli: Cli, signal: AbortSignal, emi
   return 0;
 }
 
-async function twitch(seconds: number, cli: Cli): Promise<number> {
-  const { TwitchAuthSession } = await import("@goofs/twitch/real");
-  const { TwitchChatSource } = await import("../src/chatSource/twitch");
-  const { db } = await import("../src/db");
-  const source = new TwitchChatSource(
-    new TwitchAuthSession({
-      db,
-      streamerId: env.streamerId,
-      clientId: env.twitchClientId,
-      clientSecret: env.twitchClientSecret,
-    })
-  );
-  await source.connect();
-  cli.say(`Twitch accepted the subscription — listening ${seconds}s`);
-  let received = 0;
-  source.onMessage((message) => {
-    received += 1;
-    cli.say(`  ${message.displayName}: ${message.text}`);
-  });
-  await new Promise((resolve) => setTimeout(resolve, seconds * 1000));
-  source.disconnect();
-  // Zero messages is not a failure: it is an unproven read path, and saying so is the point.
-  cli.say(received > 0 ? `ok: ${received} message(s)` : "INCONCLUSIVE: live, and nobody talked");
-  return 0;
-}
-
 /** Every slot a prompt may reference, which is the whole set: a prompt that needs one is missing it. */
 function slotsFor(cli: Cli, item: Case, tests: string): PromptSlots {
   return {
@@ -301,10 +263,6 @@ function battery(name: string): Case[] {
   return JSON.parse(readFileSync(new URL(`./batteries/${name}.json`, import.meta.url), "utf8")) as Case[];
 }
 
-function spent(usage: Usage): string {
-  return `in=${usage.inputTokens} out=${usage.outputTokens} cached=${usage.cachedInputTokens ?? "?"}`;
-}
-
 function writeFiles(dir: string, files: BundleFiles): void {
   mkdirSync(dir, { recursive: true });
   for (const [path, contents] of Object.entries(files)) writeFileSync(join(dir, path), contents, "utf8");
@@ -315,7 +273,7 @@ async function main(): Promise<void> {
   const vendor = resolveLlmVendor();
   // Measuring against the credential-free fixture proves nothing, so only the free subcommands
   // are allowed to run without a vendor.
-  if (!vendor.real && !["prompts", "twitch", "tts"].includes(command)) {
+  if (!vendor.real && !["prompts"].includes(command)) {
     console.error("No LLM vendor is configured — set LLM_PROVIDER and its key, then run `harness llm`.");
     process.exit(1);
   }

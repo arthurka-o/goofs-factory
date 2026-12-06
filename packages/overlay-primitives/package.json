@@ -10,7 +10,8 @@
     "./tokens": "./src/tokens.ts"
   },
   "scripts": {
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint ."
   },
   "peerDependencies": {
     "react": "^19.2.8"

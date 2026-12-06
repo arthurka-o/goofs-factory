@@ -8,7 +8,6 @@ import {
   readTtsProviderName,
   resolveTtsProvider,
   resolveTtsRegistry,
-  isTtsRequested,
 } from "../src/index";
 
 const TTS_ENV = [
@@ -92,8 +91,9 @@ describe("provider selection", () => {
 
     assert.equal(provider.name, "silent");
     // The distinction that matters: the operator asked for speech and did not get it. The
-    // panel must be able to say so rather than reporting TTS as working.
-    assert.equal(isTtsRequested(), true, "the operator did ask for real speech");
+    // panel must be able to say so rather than reporting TTS as working — which is why the
+    // name the operator asked for is still readable next to the provider that answered.
+    assert.equal(readTtsProviderName(), "elevenlabs", "the operator did ask for real speech");
     assert.equal(provider.audible, false, "but nothing will actually be heard");
   });
 
@@ -139,7 +139,7 @@ describe("the fixture provider", () => {
     process.env.TTS_PROVIDER = "fixture";
     assert.equal(readTtsProviderName(), "fixture");
     assert.equal(resolveTtsProvider().name, "fixture");
-    assert.equal(isTtsRequested(), true);
+    assert.notEqual(readTtsProviderName(), "silent", "the operator asked for a provider that speaks");
   });
 
   test("ignores the text, which is the whole reason it is not a simulator", async () => {

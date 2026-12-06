@@ -1,23 +1,29 @@
-import { and, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import {
-  goofDefinitionVersions,
   goofDefinitions,
   goofInstances,
   type Db,
+  type GoofDefinitionRow,
+  type GoofDefinitionVersionRow,
+  type GoofInstanceRow,
 } from "@goofs/db";
-import { BUNDLE_STATE, SDK_VERSION, type ChatSource, type TwitchSource } from "@goofs/goof-sdk";
+import { SDK_VERSION, type ChatSource, type TwitchSource } from "@goofs/goof-sdk";
 import type { LlmProvider } from "@goofs/llm";
 import type { SynthesisResult, TtsRegistry } from "@goofs/tts";
 import { TwitchSourceRouter, type SimulatedTwitchSource } from "@goofs/twitch";
 import type { ChatMode, InstanceSnapshot, PanelMode, RuntimeEvent } from "@goofs/types";
-import { ChatSourceRouter } from "../chatSource/router";
-import { FilteredChatSource, resolveChatFilter } from "../chatSource/filter";
-import type { SimulatedChatSource } from "../chatSource/simulated";
-import type { TwitchSources } from "../twitch/registry";
-import { asDescriptors, pruneControlValues } from "./controlValues";
+import { ChatSourceRouter } from "../chat/router";
+import { FilteredChatSource, resolveChatFilter } from "../chat/filter";
+import type { SimulatedChatSource } from "../chat/simulated";
+import type { TwitchSources } from "../platform/twitch";
+import { asDescriptors, pruneControlValues } from "./control-values";
 import { compileBundle, type CompiledBundle } from "./loader";
 import { GoofInstanceRuntime } from "./instance";
-import { TakePlayer } from "./takePlayer";
+import { stateCompatibleWith, versionRow } from "./library";
+import { rehearsalState, requireDryChat, type RehearsalSource } from "./rehearsal";
+import { disposeAllRouters, disposeInstanceRouters, type RouterMaps } from "./routers";
+import { instanceSnapshot } from "./snapshot";
+import { TakePlayer } from "./take-player";
 import { usageTotals } from "./usage";
 
 export interface GoofManagerDeps {
@@ -77,6 +83,11 @@ export class GoofManager {
   private compiled = new Map<string, CompiledBundle>();
   /** One take at a time, process-wide — see the class comment on `TakePlayer`. */
   private readonly takePlayer: TakePlayer;
+  /**
+   * The rehearsal's own state, stitched together for `rehearsal.ts`: the take in flight
+   * belongs to the take player, the filler to the simulated cast.
+   */
+  private readonly rehearsalSource: RehearsalSource;
 
   constructor(private readonly deps: GoofManagerDeps) {
     this.takePlayer = new TakePlayer(
@@ -86,44 +97,17 @@ export class GoofManager {
         ? {}
         : { stepBeatMs: deps.takeBeatMs, spokenBeatMs: deps.takeBeatMs }
     );
+    this.rehearsalSource = {
+      playing: () => this.takePlayer.playing(),
+      isFilling: () => this.deps.simulated.isFilling(),
+    };
   }
 
   async load(instanceId: string): Promise<GoofInstanceRuntime> {
     const existing = this.runtimes.get(instanceId);
     if (existing) return existing;
 
-    const [instance] = this.deps.db
-      .select()
-      .from(goofInstances)
-      .where(eq(goofInstances.id, instanceId))
-      .limit(1)
-      .all();
-    if (!instance) throw new Error(`No goof instance ${instanceId}`);
-
-    const [definition] = this.deps.db
-      .select()
-      .from(goofDefinitions)
-      .where(eq(goofDefinitions.id, instance.goofDefinitionId))
-      .limit(1)
-      .all();
-    if (!definition) throw new Error(`No goof definition ${instance.goofDefinitionId}`);
-
-    const [version] = this.deps.db
-      .select()
-      .from(goofDefinitionVersions)
-      .where(
-        and(
-          eq(goofDefinitionVersions.definitionId, instance.goofDefinitionId),
-          eq(goofDefinitionVersions.version, instance.pinnedVersion)
-        )
-      )
-      .limit(1)
-      .all();
-    if (!version) {
-      throw new Error(
-        `Instance ${instanceId} pins version ${instance.pinnedVersion} of ${definition.name}, which does not exist`
-      );
-    }
+    const { instance, definition, version } = this.readRows(instanceId);
 
     if (version.sdkVersion !== SDK_VERSION) {
       // Flagged on load rather than left to fail in an interesting way mid-stream.
@@ -163,7 +147,7 @@ export class GoofManager {
       compiled,
       // Every instance reads chat through its own filter, so filtering is structural rather
       // than something each goof — or each future chat provider — has to remember. It passes
-      // everything through today; see `chatSource/filter.ts`.
+      // everything through today; see `chat/filter.ts`.
       chat: new FilteredChatSource(router, resolveChatFilter(instanceId)),
       twitch: twitchRouter,
       broadcast: this.deps.broadcast,
@@ -177,6 +161,57 @@ export class GoofManager {
 
     this.runtimes.set(instanceId, runtime);
     return runtime;
+  }
+
+  /**
+   * The three rows an instance is made of: the instance, the definition it points at, and the
+   * version it pins.
+   *
+   * Read in one place because `load` and `snapshot` both need all three, and because the
+   * interesting failure is the same one both times — an instance whose row, definition or
+   * pinned version is missing — so it should say the same thing whichever asked. Naming the
+   * missing row is also what lets the caller narrow: there is no `!` left in the snapshot,
+   * because by the time it reads these rows they are known to exist.
+   *
+   * **Read fresh every time, deliberately.** `load` hands back the runtime it already has
+   * without re-reading anything, so the two callers do not always read the same instant:
+   * `setInstancePanelMode` and `setInstanceChatMode` change the instance row's modes under a
+   * runtime that stays loaded, and the snapshot has to report the mode the streamer just
+   * chose rather than the one the row carried when the runtime was built.
+   */
+  private readRows(instanceId: string): {
+    instance: GoofInstanceRow;
+    definition: GoofDefinitionRow;
+    version: GoofDefinitionVersionRow;
+  } {
+    const [instance] = this.deps.db
+      .select()
+      .from(goofInstances)
+      .where(eq(goofInstances.id, instanceId))
+      .limit(1)
+      .all();
+    if (!instance) throw new Error(`No goof instance ${instanceId}`);
+
+    const [definition] = this.deps.db
+      .select()
+      .from(goofDefinitions)
+      .where(eq(goofDefinitions.id, instance.goofDefinitionId))
+      .limit(1)
+      .all();
+    if (!definition) throw new Error(`No goof definition ${instance.goofDefinitionId}`);
+
+    const version = versionRow(
+      this.deps.db,
+      instance.goofDefinitionId,
+      instance.pinnedVersion
+    );
+    if (!version) {
+      throw new Error(
+        `Instance ${instanceId} pins version ${instance.pinnedVersion} of ${definition.name}, which does not exist`
+      );
+    }
+
+    return { instance, definition, version };
   }
 
   private sourceFor(streamerId: string, chatMode: ChatMode): ChatSource {
@@ -226,6 +261,11 @@ export class GoofManager {
       .where(eq(goofInstances.id, instanceId))
       .limit(1)
       .get();
+  }
+
+  /** The two router maps, as the teardown helpers want them. */
+  private get routerMaps(): RouterMaps {
+    return { routers: this.routers, twitchRouters: this.twitchRouters };
   }
 
   /** The chat-source sub-switch, valid while an instance's panel is in `test`. */
@@ -293,47 +333,7 @@ export class GoofManager {
     return this.runtimes.get(instanceId);
   }
 
-  /**
-   * Every pool command registered across the running instances that are **on simulated chat**,
-   * deduped — this is what the cast opts into.
-   *
-   * A union rather than a per-instance lookup, because every goof on one chat source hears all
-   * of it: the cast has to fan out the same way or it would be rehearsing a shape the real
-   * channel does not have. Instances on `live` chat are excluded — the cast cannot reach them,
-   * and a real viewer's join is the only thing that should fill a live pool.
-   */
-  poolCommands(): string[] {
-    const commands = new Set<string>();
-    for (const [instanceId, runtime] of this.runtimes) {
-      if (this.routers.get(instanceId)?.mode() === "live") continue;
-      for (const command of runtime.poolCommands()) commands.add(command);
-    }
-    return [...commands];
-  }
-
   /* --- Rehearsal: takes and filler. ------------------------------------------------ */
-
-  private rehearsalState(runtime: GoofInstanceRuntime): InstanceSnapshot["rehearsal"] {
-    const playing = this.takePlayer.playing();
-    return {
-      filler: this.deps.simulated.isFilling(),
-      takes: runtime.takeCases().map((testCase, index) => ({
-        index,
-        name: testCase.name,
-        // How many `test.beat(...)` markers the case has — the panel uses it to tell a
-        // watchable take (a headline the streamer plays) from a lean edge-case check. Source
-        // scan, the same heuristic `takePlayer.ts` uses for pacing.
-        beats: [...String(testCase.run).matchAll(/\.beat\s*\(/g)].length,
-        ...(typeof testCase.demonstrates === "number"
-          ? { demonstrates: testCase.demonstrates }
-          : {}),
-      })),
-      playing:
-        playing && playing.instanceId === runtime.instanceId
-          ? { index: playing.index, name: playing.name, mode: playing.mode }
-          : null,
-    };
-  }
 
   /**
    * Reset the instance and replay one of its `logic.test.ts` cases against it, streaming
@@ -344,9 +344,7 @@ export class GoofManager {
     if (this.takePlayer.isPlaying()) await this.takePlayer.stop();
 
     const runtime = await this.load(instanceId);
-    if (this.routers.get(instanceId)?.mode() !== "dry") {
-      throw new Error("Switch this goof's chat source to Simulated to play a take.");
-    }
+    requireDryChat(this.routers.get(instanceId)?.mode());
     if (runtime.takeCases()[index] === undefined) {
       throw new Error(`This goof has no take at index ${index}`);
     }
@@ -392,10 +390,7 @@ export class GoofManager {
       await runtime.stop();
       this.runtimes.delete(instanceId);
     }
-    this.routers.get(instanceId)?.dispose();
-    this.routers.delete(instanceId);
-    this.twitchRouters.get(instanceId)?.dispose();
-    this.twitchRouters.delete(instanceId);
+    disposeInstanceRouters(instanceId, this.routerMaps);
   }
 
   /**
@@ -433,8 +428,12 @@ export class GoofManager {
       return; // Already there.
     }
 
-    const oldVersion = this.versionRow(instance.goofDefinitionId, instance.pinnedVersion);
-    const newVersion = this.versionRow(newDefinitionId, target.version);
+    const oldVersion = versionRow(
+      this.deps.db,
+      instance.goofDefinitionId,
+      instance.pinnedVersion
+    );
+    const newVersion = versionRow(this.deps.db, newDefinitionId, target.version);
     if (!newVersion) {
       throw new Error(`No version ${target.version} of definition ${newDefinitionId}`);
     }
@@ -455,10 +454,7 @@ export class GoofManager {
       this.runtimes.delete(instanceId);
     }
     // The rebuilt instance gets a fresh router from `load()`; drop the old one's subscription.
-    this.routers.get(instanceId)?.dispose();
-    this.routers.delete(instanceId);
-    this.twitchRouters.get(instanceId)?.dispose();
-    this.twitchRouters.delete(instanceId);
+    disposeInstanceRouters(instanceId, this.routerMaps);
 
     this.deps.db
       .update(goofInstances)
@@ -482,25 +478,13 @@ export class GoofManager {
     }
   }
 
-  private versionRow(definitionId: string, version: number) {
-    const [row] = this.deps.db
-      .select()
-      .from(goofDefinitionVersions)
-      .where(
-        and(
-          eq(goofDefinitionVersions.definitionId, definitionId),
-          eq(goofDefinitionVersions.version, version)
-        )
-      )
-      .limit(1)
-      .all();
-    return row;
-  }
-
   /**
    * Whether switching `instanceId` to `version` of `definitionId` can keep the goof's live
-   * state — i.e. `state.ts` is byte-identical to what the instance runs now. The Versions
-   * panel shows this so a rollback that will wipe the board says so first.
+   * state. The Versions panel shows this so a rollback that will wipe the board says so first.
+   *
+   * The rule is {@link stateCompatibleWith}'s — the same one `listVersions` renders the panel
+   * from, so the panel and this route cannot tell the streamer two different things about the
+   * same switch.
    */
   stateCompatible(instanceId: string, definitionId: string, version: number): boolean {
     const [instance] = this.deps.db
@@ -513,91 +497,37 @@ export class GoofManager {
       .limit(1)
       .all();
     if (!instance) return false;
-    const current = this.versionRow(instance.goofDefinitionId, instance.pinnedVersion);
-    const next = this.versionRow(definitionId, version);
-    return (
-      current?.files[BUNDLE_STATE] !== undefined &&
-      current.files[BUNDLE_STATE] === next?.files[BUNDLE_STATE]
+    const current = versionRow(
+      this.deps.db,
+      instance.goofDefinitionId,
+      instance.pinnedVersion
     );
+    const next = versionRow(this.deps.db, definitionId, version);
+    return stateCompatibleWith(current, next);
   }
 
   async snapshot(instanceId: string): Promise<InstanceSnapshot> {
     const runtime = await this.load(instanceId);
 
-    const [instance] = this.deps.db
-      .select()
-      .from(goofInstances)
-      .where(eq(goofInstances.id, instanceId))
-      .limit(1)
-      .all();
-    const [definition] = this.deps.db
-      .select()
-      .from(goofDefinitions)
-      .where(eq(goofDefinitions.id, instance!.goofDefinitionId))
-      .limit(1)
-      .all();
-    const [version] = this.deps.db
-      .select()
-      .from(goofDefinitionVersions)
-      .where(
-        and(
-          eq(goofDefinitionVersions.definitionId, instance!.goofDefinitionId),
-          eq(goofDefinitionVersions.version, instance!.pinnedVersion)
-        )
-      )
-      .limit(1)
-      .all();
+    // Read again rather than reused from `load`: the instance row's modes move under a
+    // loaded runtime (see `readRows`), and the snapshot is what the panel reads. The
+    // projection in `snapshot.ts` never sees the row the runtime was built from.
+    const { instance, definition, version } = this.readRows(instanceId);
 
-    return {
-      instance: {
-        id: instance!.id,
-        streamerId: instance!.streamerId,
-        goofDefinitionId: instance!.goofDefinitionId,
-        pinnedVersion: instance!.pinnedVersion,
-        running: runtime.isRunning(),
-        controlValues: runtime.currentControlValues(),
-        voiceBindings: runtime.currentVoiceBindings(),
-        overlayToken: instance!.overlayToken,
-      },
-      definition: {
-        id: definition!.id,
-        name: definition!.name,
-        description: definition!.description,
-        kind: definition!.kind,
-        origin: definition!.origin,
-        authorStreamerId: definition!.authorStreamerId,
-        visibility: definition!.visibility,
-        platforms: definition!.platforms,
-      },
-      state: runtime.snapshot(),
-      running: runtime.isRunning(),
-      // Both per instance now. The router is the live truth once loaded; the row is what it
-      // was built from and they only differ for the row's own blink during a mode change.
-      panelMode: (instance!.panelMode as InstanceSnapshot["panelMode"]) ?? "live",
-      chatMode:
-        this.routers.get(instanceId)?.mode() ??
-        (instance!.chatMode as InstanceSnapshot["chatMode"]) ??
-        "live",
-      bundleHash: version!.bundleHash,
-      hasView: this.viewChunkPath(version!.bundleHash) !== null,
-      // Every vendor a voice may be bound to, so the panel can offer the choice, plus the
-      // one an unbound voice falls back to — which is what "will speech work at all" means.
-      tts: {
-        providers: this.deps.ttsRegistry.available.map((p) => ({
-          name: p.name,
-          audible: p.audible,
-          defaultVoiceId: p.defaultVoiceId,
-        })),
-        defaultProvider: this.deps.ttsRegistry.default.name,
-        configured: this.deps.ttsRegistry.default.audible,
-      },
-      requestedVoices: runtime.currentRequestedVoices(),
-      rehearsal: this.rehearsalState(runtime),
+    return instanceSnapshot({
+      runtime,
+      instance,
+      definition,
+      version,
+      routerChatMode: this.routers.get(instanceId)?.mode(),
+      hasView: this.viewChunkPath(version.bundleHash) !== null,
+      tts: this.deps.ttsRegistry,
+      rehearsal: rehearsalState(runtime, this.rehearsalSource),
       // Read from the table rather than from a counter on the runtime object: spend is the
       // one thing that must survive a restart *and* be correct after one, and an in-memory
       // tally would silently reset to zero every deploy.
       usage: usageTotals(this.deps.db, instanceId),
-    };
+    });
   }
 
   viewChunkPath(bundleHash: string): string | null {
@@ -612,10 +542,7 @@ export class GoofManager {
     for (const runtime of this.runtimes.values()) {
       await runtime.suspend();
     }
-    for (const router of this.routers.values()) router.dispose();
-    this.routers.clear();
-    for (const router of this.twitchRouters.values()) router.dispose();
-    this.twitchRouters.clear();
+    disposeAllRouters(this.routerMaps);
     this.runtimes.clear();
     this.compiled.clear();
   }

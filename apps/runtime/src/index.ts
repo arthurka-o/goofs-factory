@@ -4,19 +4,19 @@ import { resolveLlmProvider, resolveLlmVendor } from "@goofs/llm";
 import { resolveTtsRegistry } from "@goofs/tts";
 import { env } from "./env";
 import { db } from "./db";
-import { SimulatedChatSource } from "./chatSource/simulated";
-import { TWITCH_SOURCE } from "./chatSource/twitch";
+import { SimulatedChatSource } from "./chat/simulated";
+import { TWITCH_SOURCE } from "./chat/twitch";
 import { SimulatedTwitchSource } from "@goofs/twitch";
 import { GoofManager } from "./goof/manager";
-import { TwitchSources } from "./twitch/registry";
+import { TwitchSources } from "./platform/twitch";
 import { loadWorkedExample } from "./goof/example";
-import { RunJobs } from "./goof/jobs";
-import { pruneGenerationHistory } from "./goof/generationRetention";
+import { RunJobs } from "./generation/jobs";
+import { pruneGenerationHistory } from "./generation/generation-retention";
 import { seedContractGoofs } from "./goof/seed";
-import { runBundleTests } from "./goof/testRunner";
-import { createHttpServer } from "./httpServer";
-import { attachWsServer, broadcast, setOverlayEventHandler } from "./wsServer";
-import { pruneTtsCache } from "./ttsPrune";
+import { runBundleTests } from "./generation/test-runner";
+import { createHttpServer } from "./http-server";
+import { attachWsServer, broadcast, setOverlayEventHandler } from "./ws-server";
+import { pruneTtsCache } from "./tts-prune";
 
 async function main(): Promise<void> {
   // Resolved once, here, and passed down from this point. Everything downstream sees a
@@ -106,16 +106,17 @@ async function main(): Promise<void> {
   // are not a replay path, so losing a stale file is free; we boot more often than the cache
   // could plausibly need sweeping, and the check is O(n) over a directory that is bounded by
   // its own cap.
-  const ttsDir = process.env.TTS_AUDIO_DIR ?? "";
-  if (ttsDir) {
-    const ttsPrune = await pruneTtsCache(ttsDir, env.ttsCacheBytes);
-    if (ttsPrune.deletedFiles > 0) {
-      console.log(
-        `[runtime] pruned ${ttsPrune.deletedFiles} TTS file(s) ` +
-          `(${(ttsPrune.bytesBefore / 1024 / 1024).toFixed(1)} MB → ` +
-          `${(ttsPrune.bytesAfter / 1024 / 1024).toFixed(1)} MB)`
-      );
-    }
+  //
+  // The directory is the one the audio is written to and served from, so the sweep cannot be
+  // pointed at a directory that holds nothing: a cache that is never pruned is a cache with no
+  // ceiling.
+  const ttsPrune = await pruneTtsCache(env.ttsAudioDir, env.ttsCacheBytes);
+  if (ttsPrune.deletedFiles > 0) {
+    console.log(
+      `[runtime] pruned ${ttsPrune.deletedFiles} TTS file(s) ` +
+        `(${(ttsPrune.bytesBefore / 1024 / 1024).toFixed(1)} MB → ` +
+        `${(ttsPrune.bytesAfter / 1024 / 1024).toFixed(1)} MB)`
+    );
   }
 
   // Resumes whatever was live when the process last went away — a mid-stream deploy or

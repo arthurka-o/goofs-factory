@@ -12,79 +12,25 @@
  *
  *   pnpm --filter @goofs/runtime twitch-probe -- [seconds] [--send]
  */
-import { eq } from "drizzle-orm";
-import { streamers, decryptToken } from "@goofs/db";
-// Also imported for its side effect: it is what anchors `.env` to the repo root.
-import { env } from "../src/env";
-import { db } from "../src/db";
-import { TwitchAuthSession } from "@goofs/twitch/real";
-import { TWITCH_SCOPES, TwitchChatSource } from "../src/chatSource/twitch";
+import { TwitchChatSource } from "../src/chat/twitch";
 import { dropSep, fail } from "./lib/cli";
+import { assertGrant, preflight, readGrant, resolveSession } from "./lib/twitch";
 
 /** See `dropSep` — positional args first, the `--send` flag checked separately. */
 const positional = dropSep(process.argv.slice(2));
 const listenSeconds = Number(positional[0]) || 30;
 const alsoSend = process.argv.includes("--send");
 
-if (!env.twitchClientId || !env.twitchClientSecret) {
-  fail(
-    "TWITCH_CLIENT_ID / TWITCH_CLIENT_SECRET are not set",
-    "Register an app at https://dev.twitch.tv/console/apps and put both in the root .env"
-  );
-}
+const row = await preflight();
 
-const [row] = await db
-  .select()
-  .from(streamers)
-  .where(eq(streamers.id, env.streamerId))
-  .limit(1);
+const { auth, session } = await resolveSession();
 
-if (!row) fail(`No streamer row for STREAMER_ID=${env.streamerId}`, "Start the runtime once to seed it");
-if (!row.twitchAccessTokenEnc || !row.twitchUserId) {
-  fail(
-    `Streamer ${env.streamerId} has no stored Twitch tokens`,
-    `Open ${process.env.SITE_URL ?? "http://localhost:3000"} and sign in with Twitch` +
-      ` (as ${env.streamerTwitchLogin || "the dogfood login"}, so this row is the one claimed)`
-  );
-}
+// The grant before the connection: a scope this token does not carry is the difference between
+// "the channel was quiet" and "chat could never have arrived", and only one of those is a
+// channel problem.
+assertGrant(await readGrant(session));
 
-console.log(`streamer=${env.streamerId} twitchLogin=${row.twitchLogin} twitchUserId=${row.twitchUserId}`);
-
-/**
- * Asked of Twitch rather than of our own records, because the grant is Twitch's opinion and
- * ours is a cache of it. This is also the only place the scope list in `apps/web`'s connect
- * route is checked against the one the chat source needs — they are two copies in two
- * separately deployed apps, and this is where a drift between them becomes visible.
- */
-const validateRes = await fetch("https://id.twitch.tv/oauth2/validate", {
-  headers: { authorization: `OAuth ${decryptToken(row.twitchAccessTokenEnc)}` },
-});
-
-if (validateRes.ok) {
-  const info = (await validateRes.json()) as { login: string; scopes: string[]; expires_in: number };
-  const missing = TWITCH_SCOPES.filter((scope) => !info.scopes.includes(scope));
-  console.log(
-    `token ok: login=${info.login} expires_in=${info.expires_in}s scopes=[${info.scopes.join(", ")}]`
-  );
-  if (missing.length) {
-    fail(
-      `token is missing required scope(s): ${missing.join(", ")}`,
-      "Re-run the connect flow — Twitch only grants scopes that were asked for at authorize time"
-    );
-  }
-} else {
-  // Not fatal on its own: an expired access token is exactly what the refresh at connect fixes.
-  console.log(`token expired or invalid (${validateRes.status}) — expecting the refresh to recover it`);
-}
-
-const source = new TwitchChatSource(
-  new TwitchAuthSession({
-    db,
-    streamerId: env.streamerId,
-    clientId: env.twitchClientId,
-    clientSecret: env.twitchClientSecret,
-  })
-);
+const source = new TwitchChatSource(auth);
 
 const connectStarted = Date.now();
 try {

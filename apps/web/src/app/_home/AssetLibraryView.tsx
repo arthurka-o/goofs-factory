@@ -214,7 +214,8 @@ function AssetCard({
     <li className="assetcard">
       <div className={`assetcard-media assetcard-media-${asset.kind}`}>
         {asset.kind === "image" ? (
-          // eslint-disable-next-line @next/next/no-img-element
+          // The asset URL is served by our own asset route at runtime, so `next/image` has
+          // nothing to optimize: a plain `<img>` is the honest one.
           <img src={asset.url} alt="" loading="lazy" />
         ) : (
           <audio controls preload="none" src={asset.url} />

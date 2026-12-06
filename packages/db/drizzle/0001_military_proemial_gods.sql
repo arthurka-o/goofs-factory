@@ -1,1 +1,0 @@
-ALTER TABLE `goof_instances` ADD `voice_bindings` text DEFAULT '{}' NOT NULL;

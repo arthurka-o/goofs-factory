@@ -8,7 +8,6 @@ export interface PersistedGoofState {
   data: unknown;
   controls: ControlDescriptor[];
   pool: Record<string, Viewer[]>;
-  updatedAt: string;
 }
 
 /**
@@ -103,7 +102,6 @@ export class InstancePersistence {
       data: row.data,
       controls: row.controls ?? [],
       pool: row.pool ?? {},
-      updatedAt: row.updatedAt,
     };
   }
 
@@ -191,7 +189,6 @@ export class InstancePersistence {
       data: "data" in patch ? patch.data : current?.data,
       controls: patch.controls ?? current?.controls ?? [],
       pool: patch.pool ?? current?.pool ?? {},
-      updatedAt: new Date().toISOString(),
     };
 
     this.db
@@ -199,7 +196,6 @@ export class InstancePersistence {
       .values({
         goofInstanceId: this.instanceId,
         version: next.version,
-        updatedAt: next.updatedAt,
         data: next.data,
         controls: next.controls,
         pool: next.pool,
@@ -208,7 +204,6 @@ export class InstancePersistence {
         target: goofStateSnapshots.goofInstanceId,
         set: {
           version: next.version,
-          updatedAt: next.updatedAt,
           data: next.data,
           controls: next.controls,
           pool: next.pool,

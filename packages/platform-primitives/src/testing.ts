@@ -64,7 +64,14 @@ export interface RunGoofTestsOptions<TState> {
   onCaseStart?: (name: string) => void;
 }
 
-class AssertionFailed extends Error {}
+/**
+ * A failed assertion.
+ *
+ * One class for both paths: the CI harness turns it into a case result, and the runtime's
+ * take path recognises it to know the failure has already been reported to the panel. Two
+ * classes would mean a take could report a failure CI never saw, or the other way round.
+ */
+export class AssertionFailed extends Error {}
 
 /**
  * Deep structural equality, written here rather than imported.
@@ -72,8 +79,11 @@ class AssertionFailed extends Error {}
  * `node:assert` would do it, but this package is imported by the runtime and by browser view
  * code alike and reaches for no Node built-in anywhere else. The cases a goof's test actually
  * compares are JSON-shaped — state is, by contract — so this handles exactly that.
+ *
+ * The runtime's take path asserts against the same values CI does, through this same
+ * function: one copy, so a take cannot pass here and fail there.
  */
-function deepEqual(a: unknown, b: unknown): boolean {
+export function deepEqual(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true;
   if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
   if (Array.isArray(a) !== Array.isArray(b)) return false;
@@ -88,9 +98,61 @@ function deepEqual(a: unknown, b: unknown): boolean {
   );
 }
 
-function show(value: unknown): string {
+/**
+ * How a value reads inside a failure message: JSON, cut off so a whole state's worth of it
+ * cannot bury the sentence that failed.
+ */
+export function show(value: unknown): string {
   const text = JSON.stringify(value) ?? String(value);
   return text.length > 200 ? `${text.slice(0, 200)}…` : text;
+}
+
+/** How many rounds of draining the settle loop will do before it gives up. */
+const SETTLE_ROUNDS = 50;
+
+/**
+ * Waits until the work has stopped, rather than for a fixed number of turns.
+ *
+ * A handler can start more work — publish, which resolves, which lets a `speak` continue —
+ * so draining once is not enough. The cap is a guard against a goof that schedules itself
+ * forever.
+ *
+ * **The two callers want opposite things from the cap**, which is why reaching it is the
+ * caller's decision and not this function's:
+ *
+ * - **CI** (`runGoofTests`): reaching the cap **fails the case**. A goof that never stops
+ *   working cannot be asserted on, and passing quietly would send the repair loop looking
+ *   for a defect that is not there.
+ * - **A live take** (`GoofInstanceRuntime.settleTake`): reaching the cap **gives up quietly**
+ *   and the take carries on. Nobody is waiting on a rehearsal for a verdict, and the take is
+ *   not what failed — the goof is.
+ *
+ * That difference is the seam where a take and CI could drift, so it now lives in one place
+ * with both policies named, rather than in two copies of the loop.
+ *
+ * `pending` is read afresh on every round: the runtime's queue is disarmed when the take
+ * ends, and a queue that has gone away means there is nothing left to wait for.
+ *
+ * `check` runs after every round and may return the message the work failed with — CI uses it
+ * to fail a case whose pinned answer the goof could never have received.
+ *
+ * Returns whether the work stopped. `false` means the cap was reached.
+ */
+export async function settle(
+  pending: () => Promise<unknown>[] | null,
+  check?: () => string | undefined
+): Promise<boolean> {
+  for (let round = 0; round < SETTLE_ROUNDS; round++) {
+    const queue = pending();
+    if (!queue) return true;
+    const inflight = queue.splice(0);
+    await Promise.all(inflight);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    const failure = check?.();
+    if (failure !== undefined) throw new AssertionFailed(failure);
+    if (inflight.length === 0 && queue.length === 0) return true;
+  }
+  return false;
 }
 
 /**
@@ -318,23 +380,22 @@ async function runOne<TState>(
   /**
    * Waits until the goof has stopped working, rather than for a fixed number of turns.
    *
-   * A handler can start more work — publish, which resolves, which lets a `speak` continue —
-   * so draining once is not enough. The cap is a guard against a goof that schedules itself
-   * forever, and reaching it fails the case: a goof that never stops working cannot be
-   * asserted on, and passing quietly would send the repair loop looking for a defect that is
+   * The loop itself is {@link settle}, shared with the runtime's take path; what CI adds
+   * are the two verdicts the loop leaves to its caller — a pin the goof could never have
+   * received fails the case, and a goof that never stops working fails it too, because a
+   * goof that cannot be asserted on would send the repair loop looking for a defect that is
    * not there.
    */
-  async function settle(): Promise<void> {
-    for (let round = 0; round < 50; round++) {
-      const inflight = pending.splice(0);
-      await Promise.all(inflight);
-      await new Promise((resolve) => setImmediate(resolve));
-      if (badPin) throw new AssertionFailed(badPin);
-      if (inflight.length === 0 && pending.length === 0) return;
-    }
-    throw new AssertionFailed(
-      "The goof never stopped working: it was still starting new work after 50 rounds of settling."
+  async function settleCase(): Promise<void> {
+    const stopped = await settle(
+      () => pending,
+      () => (badPin ? badPin : undefined)
     );
+    if (!stopped) {
+      throw new AssertionFailed(
+        `The goof never stopped working: it was still starting new work after ${SETTLE_ROUNDS} rounds of settling.`
+      );
+    }
   }
 
   // Built at the widest handle — base plus the Twitch steps — because the harness always
@@ -351,14 +412,14 @@ async function runOne<TState>(
 
     async press(controlId: string, value: ControlValue = null) {
       const handled = handle.dispatchControl(controlId, value);
-      await settle();
+      await settleCase();
       return handled;
     },
 
     async say(text: string, from = "test_viewer") {
       const message = chatMessage(from, text, clock, sequence++);
       for (const handler of chatHandlers) handler(message);
-      await settle();
+      await settleCase();
     },
 
     random(values: number[]) {
@@ -373,41 +434,41 @@ async function runOne<TState>(
 
     async setViewers(count: number | null) {
       twitch.setViewers(count);
-      await settle();
+      await settleCase();
     },
     async raid(opts: { from?: string; viewers: number }) {
       twitch.raid(opts);
-      await settle();
+      await settleCase();
     },
     async follow(from?: string) {
       twitch.follow(from);
-      await settle();
+      await settleCase();
     },
     async sub(opts: { from?: string; tier?: 1 | 2 | 3; gifted?: boolean } = {}) {
       twitch.subscribe(opts);
-      await settle();
+      await settleCase();
     },
     async resub(
       opts: { from?: string; tier?: 1 | 2 | 3; cumulativeMonths?: number; message?: string } = {}
     ) {
       twitch.resub(opts);
-      await settle();
+      await settleCase();
     },
     async gift(opts: { gifter?: string | null; tier?: 1 | 2 | 3; total?: number } = {}) {
       twitch.gift(opts);
-      await settle();
+      await settleCase();
     },
     async cheer(opts: { user?: string | null; bits: number; message?: string }) {
       twitch.cheer(opts);
-      await settle();
+      await settleCase();
     },
     async streamOnline() {
       twitch.streamOnline();
-      await settle();
+      await settleCase();
     },
     async streamOffline() {
       twitch.streamOffline();
-      await settle();
+      await settleCase();
     },
 
     async advance(ms: number) {
@@ -416,8 +477,8 @@ async function runOne<TState>(
       // with a `setTimeout`, and the promise it is holding is what the test is waiting on — so
       // the timers that fall inside the window fire here, settled between batches, before the
       // case gets to look.
-      await timers.fireDue(settle);
-      await settle();
+      await timers.fireDue(settleCase);
+      await settleCase();
     },
 
     // A pacing marker for a live take. Nothing to do here: a case under CI has already settled
@@ -439,7 +500,7 @@ async function runOne<TState>(
   try {
     const cleanup = await options.start(handle.context);
     try {
-      await settle();
+      await settleCase();
       await testCase.run(test);
       // A pin can also be spent by work no action is waiting on, so the last word is here.
       if (badPin) throw new AssertionFailed(badPin);

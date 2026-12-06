@@ -71,6 +71,7 @@ export default async function Home({
     goofs: <YourGoofs goofs={goofs} siteUrl={env.siteUrl} />,
     usage: (
       <UsagePanel
+        streamerId={session.streamerId}
         usage={usage}
         daily={daily}
         assetBytes={asset.bytes}
@@ -80,7 +81,7 @@ export default async function Home({
     assets: (
       <AssetLibraryView
         assets={listAssets(session.streamerId)}
-        usage={assetUsage(session.streamerId)}
+        usage={asset}
       />
     ),
     library: <LibraryView />,

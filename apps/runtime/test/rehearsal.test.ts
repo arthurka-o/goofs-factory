@@ -3,13 +3,12 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
-import type { GoofTestCase } from "@goofs/goof-sdk";
+import type { GoofTestCase, PlatformId } from "@goofs/goof-sdk";
 import type { RuntimeEvent } from "@goofs/types";
-import { TWITCH_SOURCE } from "../src/chatSource/twitch";
-import { SimulatedChatSource } from "../src/chatSource/simulated";
+import { TWITCH_SOURCE } from "../src/chat/twitch";
+import { SimulatedChatSource } from "../src/chat/simulated";
 import { SimulatedTwitchSource } from "@goofs/twitch";
-import { TakePlayer } from "../src/goof/takePlayer";
-import type { GoofInstanceRuntime } from "../src/goof/instance";
+import { TakePlayer, type TakeRuntime } from "../src/goof/take-player";
 import { createTestPlatform, seededGoof, waitFor, type TestPlatform } from "./harness";
 
 /**
@@ -260,7 +259,12 @@ describe("filler and the chat feed", () => {
  * abort do not need a goof written to produce them.
  */
 describe("TakePlayer", () => {
-  function fakeRuntime(cases: GoofTestCase<unknown>[]): GoofInstanceRuntime {
+  /**
+   * A stand-in for a running instance, shaped by `TakeRuntime` — the narrow interface the
+   * player actually takes. No cast: the fake has to keep satisfying the same contract the
+   * live instance does, so a member the player starts using cannot be forgotten here.
+   */
+  function fakeRuntime(cases: GoofTestCase<unknown, PlatformId>[]): TakeRuntime {
     const noop = () => {};
     return {
       instanceId: "fake",
@@ -284,8 +288,7 @@ describe("TakePlayer", () => {
       advanceClock: noop,
       pinRandom: noop,
       pinLlm: noop,
-      isRunning: () => true,
-    } as unknown as GoofInstanceRuntime;
+    };
   }
 
   test("reports a failing assertion and ends the take", async () => {

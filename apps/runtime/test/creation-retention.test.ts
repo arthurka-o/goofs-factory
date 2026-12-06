@@ -6,12 +6,12 @@ import { after, before, describe, test } from "node:test";
 import { eq } from "drizzle-orm";
 import { createDb, generationEvents, generationRuns, type Db } from "@goofs/db";
 import type { RunEvent, Usage } from "@goofs/types";
-import { RunLog } from "../src/goof/generationLog";
+import { RunLog } from "../src/generation/generation-log";
 import {
   deleteGenerationHistoryForStreamer,
   deleteGenerationRun,
   pruneGenerationHistory,
-} from "../src/goof/generationRetention";
+} from "../src/generation/generation-retention";
 
 /**
  * The log holds streamer-authored text indefinitely for our benefit; the retention window is
@@ -133,22 +133,6 @@ describe("the generation log's retention window", () => {
 
     log.finish(run, { outcome: "refused" });
 
-    // The bundle blob is not written by the log any more, but the column is still there and a
-    // row from an older build still carries one: redaction has to clear it either way.
-    db.update(generationEvents)
-      .set({ files: { "state.ts": "export type State = { raids: number };" } })
-      .where(eq(generationEvents.runId, runId))
-      .run();
-    assert.ok(
-      db
-        .select()
-        .from(generationEvents)
-        .where(eq(generationEvents.runId, runId))
-        .all()
-        .every((e) => e.files !== null),
-      "the rows carry a bundle blob before the pass, so the pass is what drops it"
-    );
-
     db.update(generationRuns)
       .set({ finishedAt: daysAgo(120) })
       .where(eq(generationRuns.id, runId))
@@ -180,8 +164,8 @@ describe("the generation log's retention window", () => {
 
     const stageRow = events.find((e) => e.kind === "stage")!;
     assert.equal(stageRow.status, "refused", "the envelope column says so too");
-    assert.equal(stageRow.inputTokens, 12, "token counts are kept");
-    assert.equal(stageRow.outputTokens, 5, "both of them");
+    assert.equal(stage.usage?.inputTokens, 12, "the cost is read from the payload instead");
+    assert.equal(stage.usage?.outputTokens, 5, "both of them");
 
     const turn = payloadOf(events, "turn");
     assert.deepEqual(
@@ -231,10 +215,6 @@ describe("the generation log's retention window", () => {
     assert.equal(error.text, undefined, "and its raw text is gone entirely");
     assert.equal(error.stage, "patch", "which stage failed stays");
     assert.equal(error.usage?.outputTokens, 5, "and what the failure cost");
-
-    for (const event of events) {
-      assert.equal(event.files, null, "the bundle blob is dropped from every event");
-    }
   });
 
   test("leaves fresh and unfinished runs alone, and is idempotent", () => {

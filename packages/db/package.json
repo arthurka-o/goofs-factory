@@ -8,7 +8,8 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "generate": "drizzle-kit generate",
-    "push": "drizzle-kit push"
+    "push": "drizzle-kit push",
+    "lint": "eslint ."
   },
   "dependencies": {
     "@goofs/goof-sdk": "workspace:*",

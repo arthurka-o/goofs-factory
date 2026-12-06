@@ -5,14 +5,27 @@ import type { MeteredUsage } from "@goofs/platform-primitives";
 import type { InstanceUsage } from "@goofs/types";
 
 /**
- * Who a metered call is billed to. Three ids rather than one, because the row outlives all
- * three: usage carries no foreign keys (see the schema), so anything a bill needs to name has
- * to be on the row at the moment it is written.
+ * Who a metered call is billed to. Three billing ids rather than one, because the row outlives
+ * all three: usage carries no foreign keys (see the schema), so anything a bill needs to name
+ * has to be on the row at the moment it is written.
+ *
+ * The instance and definition ids are parameters because a row written before either of them
+ * existed cannot name them. The default demands both, so a runtime row cannot go missing one
+ * by accident; the pre-install path asks for `null` outright rather than widening the
+ * default and letting that happen.
  */
-export interface UsageAttribution {
+export interface UsageAttribution<
+  InstanceId extends string | null = string,
+  DefinitionId extends string | null = string
+> {
   streamerId: string;
-  goofInstanceId: string;
-  goofDefinitionId: string;
+  goofInstanceId: InstanceId;
+  goofDefinitionId: DefinitionId;
+  /**
+   * The generation this call belongs to, so its cost is one query rather than a timestamp
+   * correlation against `generation_events`. Null for a runtime row.
+   */
+  runId?: string | null;
 }
 
 /**
@@ -28,42 +41,45 @@ export function recordUsage(db: Db, who: UsageAttribution, usage: MeteredUsage):
 }
 
 /**
+ * Why this one stays in `goof/` instead of moving to `generation/` with the rest of the
+ * pre-instance spend: the pre-install row and the runtime row are the same row, written by the
+ * same helper (`writeUsageRow`), which the instance-scoped `recordUsage` above also uses.
+ * Moving this function alone leaves that helper behind, and the only ways to share it across the
+ * new boundary are a second copy of it or a `goof/`-imports-`generation/` edge, which the
+ * directory layout forbids.
+ */
+/**
  * Spend from before an instance exists — triage, generation, every repair round.
  *
  * A separate entry point rather than loosening {@link UsageAttribution}, because the runtime's
  * three-id guarantee is worth keeping at the type level: a running goof that writes a row
  * without an instance is a bug, and a signature that permits it stops saying so. Here the
  * missing ids are the truth rather than an omission, which is why this function names the
- * case instead of accepting `null` into the general one.
+ * case instead of letting the general entry point take a row with no instance.
  *
- * The definition id is optional within the optional: a generation that fails never produces a
- * definition, so its rows carry the streamer alone. That is the floor — **every metered call
+ * A pre-install row names the streamer and nothing else: the instance does not exist yet, and
+ * a generation that fails never produces a definition. That is the floor — **every metered call
  * can name who to bill**, whatever else it cannot name.
  */
 export function recordPreInstallUsage(
   db: Db,
-  who: { streamerId: string; goofDefinitionId?: string | null; runId?: string | null },
+  who: { streamerId: string; runId?: string | null },
   usage: MeteredUsage
 ): void {
-  const attribution = {
+  const attribution: UsageAttribution<null, null> = {
     streamerId: who.streamerId,
     goofInstanceId: null,
-    goofDefinitionId: who.goofDefinitionId ?? null,
-    // The generation this call belongs to, so its cost is one query rather than a timestamp
-    // correlation against `generation_events`. Null only for the test that calls this directly.
+    goofDefinitionId: null,
     runId: who.runId ?? null,
   };
   writeUsageRow(db, attribution, usage);
 }
 
-interface UsageRowAttribution {
-  streamerId: string;
-  goofInstanceId: string | null;
-  goofDefinitionId: string | null;
-  runId?: string | null;
-}
-
-function writeUsageRow(db: Db, who: UsageRowAttribution, usage: MeteredUsage): void {
+function writeUsageRow(
+  db: Db,
+  who: UsageAttribution<string | null, string | null>,
+  usage: MeteredUsage
+): void {
   db.insert(goofUsageEvents)
     .values({
       id: randomUUID(),

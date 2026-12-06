@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { and, eq } from "drizzle-orm";
 import {
@@ -16,7 +15,8 @@ import {
   type PlatformId,
 } from "@goofs/goof-sdk";
 import type { GoofSpec } from "@goofs/types";
-import { asDescriptors, pruneControlValues } from "./controlValues";
+import { readBundleFiles } from "./bundle-files";
+import { asDescriptors, pruneControlValues } from "./control-values";
 import { compileBundle } from "./loader";
 
 /**
@@ -98,16 +98,6 @@ export interface SeededGoof {
   instanceId: string;
   version: number;
   bundleHash: string;
-}
-
-async function readBundle(dir: string): Promise<GoofBundleFiles> {
-  const files: GoofBundleFiles = {};
-  for (const entry of await readdir(dir, { withFileTypes: true })) {
-    if (!entry.isFile()) continue;
-    if (!/\.(ts|tsx)$/.test(entry.name)) continue;
-    files[entry.name] = await readFile(join(dir, entry.name), "utf8");
-  }
-  return files;
 }
 
 /** One bundle directory's worth of identity, supplied by whoever is doing the seeding. */
@@ -201,7 +191,7 @@ export async function seedGoofBundle(
   options: SeedOptions,
   fixture: GoofFixture
 ): Promise<SeededGoof> {
-  const files = await readBundle(join(options.goofsDir, fixture.slug));
+  const files = await readBundleFiles(join(options.goofsDir, fixture.slug));
   return storeGoofBundle(options, files, {
     definitionId: fixture.definitionId,
     instanceId: `inst-${fixture.slug}`,

@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "test:browser": "node --import tsx --test test/*.test.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint ."
   },
   "dependencies": {
     "@goofs/db": "workspace:*",
