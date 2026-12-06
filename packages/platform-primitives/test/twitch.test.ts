@@ -1,22 +1,27 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { GoofCapability, LogLevel } from "@goofs/goof-sdk";
+import type { LogLevel, TwitchContext } from "@goofs/goof-sdk";
 import { SimulatedTwitchSource } from "@goofs/twitch";
-import { createTwitchDirector } from "../src/twitch";
+import { createTwitchIntegration } from "@goofs/twitch/abi";
+import { createIntegrationNamespace } from "../src/dispatch";
 
 interface Harness {
   logs: { level: LogLevel; message: string }[];
-  used: GoofCapability[];
+  used: string[];
 }
 
 function makeDirector(source?: SimulatedTwitchSource) {
   const h: Harness = { logs: [], used: [] };
-  const handle = createTwitchDirector({
-    source,
-    useCapability: (name) => h.used.push(name),
-    onLog: (level, message) => h.logs.push({ level, message }),
-  });
-  return { ...handle, h };
+  const onLog = (level: LogLevel, message: string) => h.logs.push({ level, message });
+  const guard = <TArgs extends unknown[]>(_what: string, handler: (...args: TArgs) => unknown) =>
+    (...args: TArgs): void => {
+      handler(...args);
+    };
+  const handle = createIntegrationNamespace(
+    createTwitchIntegration({ source, onLog }),
+    { useCapability: (token) => h.used.push(token), onLog, guard }
+  );
+  return { context: handle.namespace as TwitchContext, dispose: handle.dispose, h };
 }
 
 test("with no source injected, every method is a logged no-op — once", () => {
