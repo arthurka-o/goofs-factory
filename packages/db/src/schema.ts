@@ -141,9 +141,9 @@ export const goofDefinitions = sqliteTable("goof_definitions", {
    * every time a new version is stored (`storeGoofVersion`), so a future revision starts from
    * the latest understanding rather than replaying the first one.
    *
-   * Null for every definition created before step 13 existed — a reader wanting the scenarios
-   * for such a goof falls back to the latest version's `spec.scenarios`, which is the honest
-   * source for a goof nobody has revised.
+   * Null when nobody approved any sentences for it — the contract goofs, and anything
+   * generated without them. `storeGoofVersion` writes this column and the version row's
+   * `spec.scenarios` from the same spec, so the two copies never disagree.
    */
   scenarios: text("scenarios", { mode: "json" }).$type<Scenario[]>(),
   /**
@@ -224,7 +224,7 @@ export const goofDefinitionVersions = sqliteTable(
      * Plain-language bullets, written by a cheap model call after this version compiled, saying
      * what changed from `parentVersion` — for a streamer on an older version deciding whether to
      * move. Stream terms, not diffs. Never mutated after insert, like everything else in this
-     * row. Null for a first version and anything generated before step 13.
+     * row. Null for a first version and for the contract goofs.
      */
     changelog: text("changelog", { mode: "json" }).$type<string[]>(),
     /** Flags an instance as needing regeneration on load if the SDK moved under it. */
