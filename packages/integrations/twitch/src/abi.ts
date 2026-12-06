@@ -70,7 +70,6 @@ const FUNCTIONS = {
  */
 export const TWITCH_ABI: IntegrationAbi = {
   id: "twitch",
-  version: 1,
   label: "Twitch",
   summary:
     "Twitch-specific reach (viewer count, stream lifecycle, raids, follows, subs, cheers) is " +
