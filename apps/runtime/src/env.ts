@@ -1,6 +1,7 @@
 import { config as loadDotenv } from "dotenv";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { ttsAudioDir } from "@goofs/platform-primitives/src/tts";
 
 const RUNTIME_PKG_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const REPO_ROOT = resolve(RUNTIME_PKG_DIR, "..", "..");
@@ -25,18 +26,6 @@ loadDotenv({ path: resolve(REPO_ROOT, ".env"), quiet: true });
  */
 function fromRepoRoot(path: string): string {
   return resolve(REPO_ROOT, path);
-}
-
-/**
- * Normalized in place, rather than exported, because two independent readers derive it: this
- * process's `/tts/:file` route and `@goofs/platform-primitives`, which owns audio storage and
- * reads the variable itself. Rewriting it once here is what keeps them agreeing — the root
- * `.env` sets `./data/tts`, and a relative path reaches `res.sendFile` as a 500 ("path must be
- * absolute") rather than as a wrong-but-working directory, so the failure lands on the streamer
- * as audio that never arrives.
- */
-if (process.env.TTS_AUDIO_DIR) {
-  process.env.TTS_AUDIO_DIR = fromRepoRoot(process.env.TTS_AUDIO_DIR);
 }
 
 function required(name: string, fallback?: string): string {
@@ -97,4 +86,14 @@ export const env = {
    * no replay path exists yet, so oldest-first loss is fine.
    */
   ttsCacheBytes: Number(process.env.BETA_TTS_CACHE_BYTES ?? 5 * 1024 * 1024 * 1024),
+
+  /**
+   * Where the TTS audio lives — the same directory `@goofs/platform-primitives` writes into.
+   *
+   * Derived there, once: this process writes the audio, serves it at `/tts/:file` and prunes
+   * it at boot, and the web app measures the same directory for the platform storage total.
+   * Four readings of one variable is how the writer and the measurer end up looking at two
+   * directories, which is a cap nobody enforces.
+   */
+  ttsAudioDir: ttsAudioDir(),
 };
