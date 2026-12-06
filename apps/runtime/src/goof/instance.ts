@@ -3,6 +3,7 @@ import type { Db, GoofDefinitionRow, GoofDefinitionVersionRow, GoofInstanceRow }
 import {
   createGoofContext,
   normalizeVoiceBindings,
+  settle,
   type GoofRuntimeHandle,
 } from "@goofs/platform-primitives";
 import type {
@@ -567,19 +568,18 @@ export class GoofInstanceRuntime {
    * Waits for whatever a take's last step actually started — a control handler's promise,
    * chiefly, which is how a real `await goof.tts.speak(...)` inside it gets waited on here
    * instead of guessed at with a fixed pause. Draining is repeated because a settled promise's
-   * continuation can register more work (`state.publish` after the `speak` that preceded it),
-   * the same shape `runGoofTests`'s own `settle()` loops on in CI. A no-op outside a take.
+   * continuation can register more work (`state.publish` after the `speak` that preceded it).
+   *
+   * The loop is {@link settle}, the same one CI drains with — one copy, so a take and
+   * CI cannot settle differently. It differs from CI in one deliberate way: reaching the cap
+   * gives up quietly here, where CI fails the case, because a rehearsal is a person watching
+   * a panel and there is nobody to hand a failure to. The two policies are named in
+   * `settle` itself.
+   *
+   * A no-op outside a take.
    */
   async settleTake(): Promise<void> {
-    if (!this.takePending) return;
-    for (let round = 0; round < 50; round++) {
-      const pending = this.takePending;
-      if (!pending) return;
-      const inflight = pending.splice(0);
-      await Promise.all(inflight);
-      await new Promise<void>((resolve) => setImmediate(resolve));
-      if (inflight.length === 0 && pending.length === 0) return;
-    }
+    await settle(() => this.takePending);
   }
 
   advanceClock(ms: number): void {

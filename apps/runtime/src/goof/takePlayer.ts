@@ -1,13 +1,16 @@
 import type {
+  ControlDescriptor,
   ControlValue,
   GoofTest,
   GoofTestCase,
   PlatformId,
+  PlayedClip,
   TwitchTestSteps,
+  Viewer,
 } from "@goofs/goof-sdk";
+import { AssertionFailed, deepEqual, show } from "@goofs/platform-primitives";
 import type { SimulatedTwitchSource } from "@goofs/twitch";
 import type { RuntimeEvent } from "@goofs/types";
-import type { GoofInstanceRuntime } from "./instance";
 import type { SimulatedChatSource } from "../chatSource/simulated";
 import { usesBeatPacing } from "./beats";
 
@@ -36,8 +39,43 @@ const STEP_BEAT_MS = 900;
 /** Extra pause when the step produced a spoken line, roughly the length of one. */
 const SPOKEN_BEAT_MS = 2_500;
 
-class AssertionFailed extends Error {}
 class TakeAborted extends Error {}
+
+/**
+ * Everything a take needs from a running instance — the narrow half of `GoofInstanceRuntime`.
+ *
+ * `GoofInstanceRuntime` satisfies this structurally, so the panel's live instance is still
+ * what plays a take; this only says out loud which parts of it a take touches. It is a type
+ * declaration and nothing more: the members themselves stay on the instance, because the
+ * take is a mode the instance is put into, not a thing it owns.
+ */
+export interface TakeRuntime {
+  readonly instanceId: string;
+  /** This goof's `logic.test.ts` cases, in bundle order — the takes the panel can play. */
+  takeCases(): GoofTestCase<unknown, PlatformId>[];
+  /** Back to `initialState` before the case runs, the way the panel's Reset control does it. */
+  resetState(): Promise<void>;
+  /** Arm take mode: the clock, the draws and the collected lines. */
+  beginTake(): void;
+  /** Disarm it — back to the wall clock, real randomness, real model. */
+  endTake(): void;
+  /** Wait for whatever the last step started. */
+  settleTake(): Promise<void>;
+  currentState(): unknown;
+  currentControls(): ControlDescriptor[];
+  currentPool(): Record<string, Viewer[]>;
+  takeSpokenLines(): { text: string; as: string }[];
+  takePlayedClips(): PlayedClip[];
+  takeAudioStops(): string[];
+  recentLogs(): { level: string; message: string }[];
+  dispatchControl(controlId: string, value: ControlValue): boolean;
+  /** Move the clock the case's `advance()` moved. */
+  advanceClock(ms: number): void;
+  /** Fix what `goof.random()` returns. */
+  pinRandom(values: number[]): void;
+  /** Fix what `goof.llm` answers. */
+  pinLlm(answers: (string | object)[]): void;
+}
 
 /** Overridable in tests, so a suite can exercise the real pacing path without the wait. */
 export interface TakePlayerOptions {
@@ -90,7 +128,7 @@ export class TakePlayer {
    * on simulated chat.
    */
   async play(
-    runtime: GoofInstanceRuntime,
+    runtime: TakeRuntime,
     index: number,
     options: PlayTakeOptions
   ): Promise<void> {
@@ -240,7 +278,7 @@ export class TakePlayer {
  */
 class LiveGoofTest implements GoofTest<unknown>, TwitchTestSteps {
   constructor(
-    private readonly runtime: GoofInstanceRuntime,
+    private readonly runtime: TakeRuntime,
     private readonly simulated: SimulatedChatSource,
     private readonly simulatedTwitch: SimulatedTwitchSource,
     private readonly pace: (label: string, kind: "action" | "beat") => Promise<void>,
@@ -350,6 +388,18 @@ class LiveGoofTest implements GoofTest<unknown>, TwitchTestSteps {
     this.runtime.pinLlm(answers);
   }
 
+  /**
+   * The assertions, through CI's own engine: `deepEqual`, `show` and `AssertionFailed` all
+   * come from `@goofs/platform-primitives`, the same ones a bundle's cases are run with in
+   * CI. A take and CI therefore judge the same values the same way and raise the same
+   * failure — one copy of the engine, which is the only reason "if a take passes in
+   * rehearsal it passes in CI" is a fact rather than a hope.
+   *
+   * The one string that is not the same on both sides is the label the panel reads: it is
+   * the case's own message, while CI's failure text goes on to spell out the actual and the
+   * expected values. The failure the two paths raise is identical; only the panel's summary
+   * of it is shorter.
+   */
   assert(condition: boolean, message: string): void {
     this.reportAssert(condition, message);
     if (!condition) throw new AssertionFailed(message);
@@ -370,24 +420,4 @@ class LiveGoofTest implements GoofTest<unknown>, TwitchTestSteps {
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-/** JSON-shaped deep equality, matching the CI harness — goof state is JSON by contract. */
-function deepEqual(a: unknown, b: unknown): boolean {
-  if (Object.is(a, b)) return true;
-  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
-  if (Array.isArray(a) !== Array.isArray(b)) return false;
-  const aKeys = Object.keys(a as object);
-  const bKeys = Object.keys(b as object);
-  if (aKeys.length !== bKeys.length) return false;
-  return aKeys.every(
-    (key) =>
-      Object.prototype.hasOwnProperty.call(b, key) &&
-      deepEqual((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key])
-  );
-}
-
-function show(value: unknown): string {
-  const text = JSON.stringify(value) ?? String(value);
-  return text.length > 200 ? `${text.slice(0, 200)}…` : text;
 }
