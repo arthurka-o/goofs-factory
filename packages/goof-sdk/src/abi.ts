@@ -27,8 +27,6 @@ export interface AbiFunction {
    * nothing declares.
    */
   capability?: string;
-  /** True when a call reaches a vendor or a third party and may be billed. */
-  metered?: boolean;
 }
 
 /**
@@ -43,8 +41,6 @@ export interface AbiFunction {
 export interface IntegrationAbi {
   /** The namespace a goof sees, `goof.<id>`, and the prefix of every capability token. */
   id: string;
-  /** Bumped whenever a function is removed or its kind changes. */
-  version: number;
   /** What the describe screen and the prompt call it: `"Twitch"`. */
   label: string;
   /**
@@ -59,9 +55,10 @@ export interface IntegrationAbi {
    */
   functions: Record<string, AbiFunction>;
   /**
-   * The declaration files that describe this namespace to a model, named the way the surface
-   * builder reads them — relative to the package's source directory, both the `.ts` and the
-   * emitted `.d.ts`: `["twitch.ts", "twitch.d.ts"]`.
+   * The emitted declaration files that describe this namespace to a model, relative to the
+   * contract package's source directory: `["twitch.d.ts"]`. `deriveSurface` throws when a name
+   * here is one neither contract package emits, so a misspelling cannot silently stop excluding
+   * them from a goof that did not pick this integration.
    */
   declarations: readonly string[];
 }
@@ -83,16 +80,22 @@ export interface Integration {
 }
 
 /**
- * Every capability token this ABI offers, in the order its functions declare them, deduplicated.
+ * The capability token one function is charged to: the function's own `capability` when it sets
+ * one, and otherwise the integration's id and the first segment of the function's path — so
+ * `viewers.current` and `viewers.onChange` are both `twitch:viewers`.
  *
- * The default token is the integration's id and the first segment of the function's path, so
- * `viewers.current` and `viewers.onChange` are both `twitch:viewers`. `capability` on a function
- * overrides it.
+ * The default rule is written here once: `abiCapabilityTokens` and the dispatcher both call it,
+ * so the tokens the prompt advertises and the tokens a goof is charged cannot drift.
  */
+export function abiCapabilityToken(abi: IntegrationAbi, name: string, fn: AbiFunction): string {
+  return fn.capability ?? `${abi.id}:${name.split(".")[0]}`;
+}
+
+/** Every capability token this ABI offers, in the order its functions declare them, deduplicated. */
 export function abiCapabilityTokens(abi: IntegrationAbi): string[] {
   const tokens: string[] = [];
   for (const [name, fn] of Object.entries(abi.functions)) {
-    const token = fn.capability ?? `${abi.id}:${name.split(".")[0]}`;
+    const token = abiCapabilityToken(abi, name, fn);
     if (!tokens.includes(token)) tokens.push(token);
   }
   return tokens;
