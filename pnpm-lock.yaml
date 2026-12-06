@@ -59,9 +59,6 @@ importers:
       '@twurple/api':
         specifier: ^8.1.4
         version: 8.1.4(@twurple/auth@8.1.4)
-      '@twurple/auth':
-        specifier: ^8.1.4
-        version: 8.1.4
       '@twurple/eventsub-ws':
         specifier: ^8.1.4
         version: 8.1.4(@twurple/api@8.1.4(@twurple/auth@8.1.4))
@@ -90,9 +87,6 @@ importers:
         specifier: ^4.4.3
         version: 4.4.3
     devDependencies:
-      '@ai-sdk/anthropic':
-        specifier: ^4.0.39
-        version: 4.0.39(zod@4.4.3)
       '@goofs/contract-goofs':
         specifier: workspace:*
         version: link:../../goofs
@@ -105,9 +99,6 @@ importers:
       '@types/ws':
         specifier: ^8.18.1
         version: 8.18.1
-      ai:
-        specifier: ^7.0.66
-        version: 7.0.66(zod@4.4.3)
       tsx:
         specifier: ^4.23.12
         version: 4.23.12
