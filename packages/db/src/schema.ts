@@ -85,11 +85,10 @@ export const sessions = sqliteTable(
  * has a library, and a slot references an item of the right kind".
  *
  * The stored **control value stays a URL** (`/api/assets/<id>`), not this id — a goof reads a
- * URL string exactly as it did when the value came from `/api/uploads`, and nothing in the
- * runtime has to resolve an id. This row exists for the web app: listing the picker, filtering
- * by kind, enforcing the quota, and deleting. The cost is that renaming or replacing an asset
- * does not propagate to slots already pointing at the old URL; acceptable for now, and the
- * same behaviour `image` already had.
+ * URL string and nothing in the runtime has to resolve an id. This row exists for the web app:
+ * listing the picker, filtering by kind, enforcing the quota, and deleting. The cost is that
+ * renaming or replacing an asset does not propagate to slots already pointing at the old URL;
+ * acceptable for now.
  */
 export const assets = sqliteTable(
   "assets",
@@ -142,9 +141,9 @@ export const goofDefinitions = sqliteTable("goof_definitions", {
    * every time a new version is stored (`storeGoofVersion`), so a future revision starts from
    * the latest understanding rather than replaying the first one.
    *
-   * Null for every definition created before step 13 existed — a reader wanting the scenarios
-   * for such a goof falls back to the latest version's `spec.scenarios`, which is the honest
-   * source for a goof nobody has revised.
+   * Null when nobody approved any sentences for it — the contract goofs, and anything
+   * generated without them. `storeGoofVersion` writes this column and the version row's
+   * `spec.scenarios` from the same spec, so the two copies never disagree.
    */
   scenarios: text("scenarios", { mode: "json" }).$type<Scenario[]>(),
   /**
@@ -206,9 +205,12 @@ export const goofDefinitionVersions = sqliteTable(
      *
      * In the immutable row beside the files, so the pair stays honest: the definition's
      * description is a living string the streamer can rewrite, and this is what the code in
-     * *this* row was actually built against. Null for the contract goofs and for anything
-     * generated before scenarios existed, which is the truth rather than a gap — nobody
-     * approved anything.
+     * *this* row was actually built against. Null for the contract goofs and the browser
+     * harness fixture — ours rather than generated from a description someone approved, which
+     * is the truth rather than a gap: nobody approved anything — and for a fork of a
+     * spec-less source, which copies its source's spec and so ends up with none, though it is
+     * still written with `origin: "generated"`. A goof generated from an approved description
+     * carries one, built from the sentences that were approved.
      */
     spec: text("spec", { mode: "json" }).$type<GoofSpec>(),
     /**
@@ -225,7 +227,7 @@ export const goofDefinitionVersions = sqliteTable(
      * Plain-language bullets, written by a cheap model call after this version compiled, saying
      * what changed from `parentVersion` — for a streamer on an older version deciding whether to
      * move. Stream terms, not diffs. Never mutated after insert, like everything else in this
-     * row. Null for a first version and anything generated before step 13.
+     * row. Null for a first version and for the contract goofs.
      */
     changelog: text("changelog", { mode: "json" }).$type<string[]>(),
     /** Flags an instance as needing regeneration on load if the SDK moved under it. */
@@ -288,15 +290,13 @@ export const goofInstances = sqliteTable(
      * judgement per role, so one goof can voice a cheap filler line and an expensive punchline
      * on two different providers.
      *
-     * Rows written before the vendor was part of a binding hold a bare voice id string.
-     * `normalizeVoiceBindings` reads both shapes; the JSON column meant no DDL change, so the
-     * migration is entirely at the read boundary.
+     * One shape, always: every writer sends `{ provider, voiceId }`, and the panel edits the
+     * same shape, so there is no other reading of a binding.
      */
     voiceBindings: text("voice_bindings", { mode: "json" })
-      .$type<Record<string, VoiceBinding | string>>()
+      .$type<Record<string, VoiceBinding>>()
       .notNull()
       .default({}),
-    anchor: text("anchor").notNull().default("bottom-center"),
     /**
      * Per *instance*, not per streamer and not per definition — so revoking one goof's
      * Browser Source URL doesn't invalidate every other one the streamer has configured,
@@ -321,7 +321,6 @@ export const goofStateSnapshots = sqliteTable("goof_state_snapshots", {
     .primaryKey()
     .references(() => goofInstances.id, { onDelete: "cascade" }),
   version: integer("version").notNull().default(0),
-  updatedAt: text("updated_at").notNull().default(now),
   data: text("data", { mode: "json" }).$type<unknown>(),
   controls: text("controls", { mode: "json" })
     .$type<ControlDescriptor[]>()
@@ -499,11 +498,9 @@ export const generationRuns = sqliteTable(
  * reordering an event needs no migration — the known set and the payload shapes are `RunEvent`
  * in `@goofs/types`, and the mapping from a kind to a word a streamer reads is a web concern
  * that never enters a shared package. What this table guarantees is the envelope: a run has
- * ordered events, each carries timing, a status, token counts where a model was called, and a
- * JSON payload.
- *
- * `round`, `role`, `retries` and `files` were written by the path this replaced and are left
- * as they are: the harness writes one row per event and keeps no bundle on a failed run.
+ * ordered events, each carries a status, a time and a JSON payload. **The token counts are not
+ * on the row**: what a call cost lives in `goof_usage_events`, the table that is read, and in
+ * the event's own payload.
  */
 export const generationEvents = sqliteTable(
   "generation_events",
@@ -518,23 +515,7 @@ export const generationEvents = sqliteTable(
     kind: text("kind").notNull(),
     /** The event's own status where it has one (`stage`, `turn`), `ok` otherwise. */
     status: text("status").notNull(),
-    /** Not written any more: a turn's number is in its payload. */
-    round: integer("round"),
-    /** From `Usage`, on events that made a model call; null otherwise. */
-    model: text("model"),
-    /** Not written any more: there is one model role. */
-    role: text("role"),
-    inputTokens: integer("input_tokens"),
-    outputTokens: integer("output_tokens"),
-    /** Nullable so "the vendor did not say" stays apart from zero — as `goof_usage_events` does. */
-    cachedInputTokens: integer("cached_input_tokens"),
-    reasoningTokens: integer("reasoning_tokens"),
-    latencyMs: integer("latency_ms"),
-    /** Not written any more: a retry is its own `retry` event, with its own usage. */
-    retries: integer("retries").notNull().default(0),
     payload: text("payload", { mode: "json" }).$type<RunEvent>(),
-    /** Not written any more: a bundle that failed is not kept anywhere. */
-    files: text("files", { mode: "json" }).$type<Record<string, string>>(),
     createdAt: text("created_at").notNull().default(now),
   },
   (table) => [

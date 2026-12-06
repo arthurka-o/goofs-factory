@@ -16,7 +16,7 @@
  * weaker claim — conflating the two is how the first build passed every milestone while being
  * wrong.
  */
-export type GuideStatus = "verified" | "partial" | "written" | "absent" | "redesign";
+export type GuideStatus = "verified" | "partial" | "written" | "redesign";
 
 export interface GuideEntry {
   title: string;
@@ -34,7 +34,6 @@ export const STATUS_LABEL: Record<GuideStatus, string> = {
   verified: "Runs today",
   partial: "Partly built",
   written: "Never run for real",
-  absent: "Not built",
   redesign: "Redesigned surface",
 };
 
@@ -99,7 +98,7 @@ export const GUIDE: Record<string, GuideEntry> = {
     what: "Presses reach the goof through the runtime, and a press that nothing is listening for tells you so.",
     how:
       "The browser never talks to the runtime directly for anything privileged — the internal token is attached server-side in the API route, which keeps the gate in one place. Dispatch returns whether anything was listening, so a press on a control the goof has since stopped handling surfaces as a no-op instead of vanishing silently.",
-    where: "app/api/instances/[id]/control/route.ts · httpServer.ts",
+    where: "app/api/instances/[id]/control/route.ts · http-server.ts",
     code: "const handled = runtime.dispatchControl(body.controlId, body.value ?? null);\nres.json({ ok: true, handled });",
   },
 
@@ -140,7 +139,7 @@ export const GUIDE: Record<string, GuideEntry> = {
       "Live is the working panel. Test reveals the rehearsal deck and a second switch: read a fabricated audience, or watch your real channel — without leaving the test surface. Per goof, so one can be on air while you build another.",
     how:
       "Both chat sources run for the whole process; each goof's own router is wired to one of them by its persisted `chatMode`, and switching re-wires it mid-run without a restart — the goof never notices. Every goof on one source hears an identical stream, mode by mode, exactly as one Twitch channel feeds everyone. A goof in Test on simulated chat and a goof in Live are fully isolated: takes, filler and injection reach only the simulated side. The simulated path is verified end to end; the real-platform connection has never once run against a live app, so treat Live chat as unproven.",
-    where: "runtime/src/goof/manager.ts · chatSource/router.ts",
+    where: "runtime/src/goof/manager.ts · chat/router.ts",
     code: "// One router per instance, wired by its persisted chatMode.\nconst router = new ChatSourceRouter(this.sourceFor(chatMode), chatMode);\n// setInstanceChatMode: swap the source under a running goof.\nthis.routers.get(instanceId)?.setActive(this.sourceFor(next), next);",
   },
 
@@ -150,7 +149,7 @@ export const GUIDE: Record<string, GuideEntry> = {
     what: "Chat as anyone you like. Join commands work, so you can nudge a goof into a state by hand.",
     how:
       "The compose box lands on `injectChatMessage`, which reaches every goof on simulated chat — one rehearsal channel, mirroring one Twitch channel. A join command fills the pool, a selection publishes state, a message from the selected viewer dispatches speech, the push lands over the socket, and the REST snapshot agrees with it: verified end to end. Filler is the same path with canned lines on a timer; a take is the same path with a script.",
-    where: "runtime/src/chatSource/simulated.ts",
+    where: "runtime/src/chat/simulated.ts",
     code: "case \"injectChatMessage\":\n  deps.simulated.inject(action.userLogin, action.text);\n  break;",
   },
 
@@ -161,7 +160,7 @@ export const GUIDE: Record<string, GuideEntry> = {
       "This goof's own test cases, played against the live instance so you watch each one land on the overlay. Auto paces itself; Step waits for a click. Each starts by resetting the goof. The list leads with the situations worth watching — cases with two or more `test.beat` pause points — and folds the lean edge-case checks (empty, repeat, restart) into a disclosure. A `demonstrates` tag shows which approved sentence a case is the demo of.",
     how:
       "A take is a `logic.test.ts` case — the same code that runs in CI, the same designed inputs. `TakePlayer` resets the instance and runs `case.run()` with a `GoofTest` whose `say()`/`press()`/`advance()` drive the running goof (`simulated.inject`, `dispatchControl`, an overridable clock) instead of an in-memory fake, pausing between steps and streaming each assertion's result here. A case written with `test.beat(\"…\")` markers (a no-op in CI) paces beat to beat, so a loop of joins is one pause not twenty; a case without them paces every action, collapsing identical consecutive ones. If a take passes in rehearsal it passes in CI. The old self-driving cast, the burst and the LLM chatter are gone. Built, not yet exercised against a real generated goof.",
-    where: "runtime/src/goof/takePlayer.ts · packages/goof-sdk/src/testing.ts",
+    where: "runtime/src/goof/take-player.ts · packages/goof-sdk/src/testing.ts",
     code: "// The case is written against initialState, so a faithful replay starts there.\nawait runtime.resetState();\nruntime.beginTake();\nawait testCase.run(new LiveGoofTest(runtime, simulated, pace, reportAssert));",
   },
 

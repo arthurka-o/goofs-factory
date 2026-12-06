@@ -1,17 +1,16 @@
 import "server-only";
-import { readdir, stat } from "node:fs/promises";
-import { join } from "node:path";
 import { env } from "./env";
 import { platformAssetsBytes } from "./usage";
+import { ttsCacheBytes } from "./tts-cache";
 
 /**
  * Closed-beta storage breakdown — assets + TTS — compared to the platform total cap. Returned
  * to the admin page as the "where are we spending our bytes" headline.
  *
- * `env.ttsAudioDir` is anchored to the repo root the same way `apps/runtime/src/env.ts`
- * anchors it on boot, so the two processes see one directory even though their cwds differ.
+ * The TTS half is the cache directory's own size, walked by `./tts-cache` — the same walk the
+ * upload path does, so the number the admin reads and the number the platform cap is checked
+ * against are the same bytes rather than two measurements of the same directory.
  */
-const TTS_DIR = env.ttsAudioDir;
 
 export interface PlatformStorage {
   assetsBytes: number;
@@ -22,7 +21,7 @@ export interface PlatformStorage {
 }
 
 export async function platformStorage(): Promise<PlatformStorage> {
-  const [assetsBytes, ttsBytes] = await Promise.all([Promise.resolve(platformAssetsBytes()), ttsDirBytes()]);
+  const [assetsBytes, ttsBytes] = await Promise.all([Promise.resolve(platformAssetsBytes()), ttsCacheBytes()]);
   const totalBytes = assetsBytes + ttsBytes;
   return {
     assetsBytes,
@@ -31,21 +30,4 @@ export async function platformStorage(): Promise<PlatformStorage> {
     capBytes: env.storageTotalBytes,
     pct: env.storageTotalBytes > 0 ? Math.min(100, Math.round((totalBytes / env.storageTotalBytes) * 100)) : 0,
   };
-}
-
-async function ttsDirBytes(): Promise<number> {
-  let total = 0;
-  let entries;
-  try {
-    entries = await readdir(TTS_DIR, { withFileTypes: true });
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") return 0;
-    throw err;
-  }
-  for (const entry of entries) {
-    if (!entry.isFile()) continue;
-    const fileStat = await stat(join(TTS_DIR, entry.name));
-    total += fileStat.size;
-  }
-  return total;
 }

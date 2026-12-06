@@ -7,7 +7,8 @@
   "types": "./src/index.ts",
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "node --import tsx --test --test-concurrency=2 test/*.test.ts"
+    "test": "node --import tsx --test --test-concurrency=2 test/*.test.ts",
+    "lint": "eslint ."
   },
   "dependencies": {
     "@goofs/goof-sdk": "workspace:*",

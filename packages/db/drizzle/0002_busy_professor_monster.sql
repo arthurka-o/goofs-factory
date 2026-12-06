@@ -1,1 +1,0 @@
-ALTER TABLE `goof_definition_versions` ADD `capabilities` text DEFAULT '[]' NOT NULL;

@@ -22,7 +22,8 @@ import { G } from "./guide/Guide";
  * link, voices, spend) or a control the goof itself declared.
  */
 
-interface LogLine {
+/** One line of the goof's log, as it arrives over the socket. */
+export interface LogLine {
   level: string;
   message: string;
   at: string;

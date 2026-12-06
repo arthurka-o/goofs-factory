@@ -105,28 +105,6 @@ p {
   gap: 1rem;
 }
 
-/* The dashboard route still uses this narrower column. */
-.panel {
-  max-width: 52rem;
-  margin: 0 auto;
-  padding: 2rem 1.5rem 4rem;
-  display: flex;
-  flex-direction: column;
-  gap: 1.5rem;
-}
-.panel > header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 1rem;
-}
-.panel section {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--r-lg);
-  padding: 1.25rem;
-}
-
 /* ===================================================================
    FIRST RUN — gacha-style intro shown once on first dashboard visit
    =================================================================== */
@@ -172,8 +150,9 @@ p {
     opacity: 1;
   }
 }
-/* A clearly unfinished slot — dashed border + label. Grep for `.firstrun-image-placeholder`
-   when art is ready; replace the slide's `image: null` with `{ src, alt }`. */
+/* A clearly unfinished slot — dashed border + label. The slide carries no image of its own,
+   so the placeholder is the only thing this slot renders; the art lands with the slide, and
+   the `<img>` goes back beside the label when it does. */
 .firstrun-image {
   position: relative;
   aspect-ratio: 16 / 9;
@@ -183,11 +162,6 @@ p {
   display: grid;
   place-items: center;
   overflow: hidden;
-}
-.firstrun-image-img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
 }
 .firstrun-image-placeholder {
   font-family: var(--mono);
@@ -1190,46 +1164,6 @@ p {
   color: var(--text);
 }
 
-.inject {
-  display: grid;
-  grid-template-columns: minmax(0, 7rem) minmax(0, 1fr) auto;
-  gap: 0.4rem;
-}
-/* Size box first, then the actions it applies to — they wrap onto a second row once a goof
-   registers commands, since "Burst !play" is much wider than "Burst". */
-.burst {
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
-  flex-wrap: wrap;
-  margin-top: 0.6rem;
-}
-.burst input {
-  width: 5rem;
-}
-.pool + .pool {
-  margin-top: 0.7rem;
-}
-.pool-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: 0.5rem;
-  margin-bottom: 0.4rem;
-}
-.chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.3rem;
-}
-.chip {
-  padding: 0.15rem 0.5rem;
-  border-radius: 999px;
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-size: 0.75rem;
-  font-weight: 550;
-}
 /* role · vendor · voice id · remove. The vendor column is sized to its content rather than
    sharing evenly: it holds one short word, and an even split starves the two free-text
    fields that actually need the room. */
@@ -1378,11 +1312,6 @@ textarea {
   color: var(--muted);
   text-decoration: none;
 }
-.badge.running {
-  color: var(--success);
-  border-color: color-mix(in srgb, var(--success) 45%, var(--border));
-}
-
 .error {
   padding: 0.6rem 0.9rem;
   border-radius: var(--r-md);
@@ -1390,21 +1319,6 @@ textarea {
   border: 1px solid color-mix(in srgb, var(--danger) 45%, var(--border));
   color: var(--text);
   font-size: 0.88rem;
-}
-
-/* Plain prose lists — the affordance list on the create screen, its hints, and the round
-   log during a generation. Kept unstyled beyond spacing on purpose: these are sentences a
-   streamer reads, and anything that makes them look like options invites clicking them. */
-.affordances {
-  margin: 0;
-  padding-left: 1.1rem;
-  display: flex;
-  flex-direction: column;
-  gap: 0.35rem;
-  font-size: 0.9rem;
-}
-.affordances li {
-  color: var(--text);
 }
 
 /* The review list at step 5. Each sentence is a field rather than a line of prose, because
@@ -1435,26 +1349,6 @@ textarea {
 }
 .scenario textarea {
   width: 100%;
-}
-
-.instances {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 1rem;
-}
-.instances a {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  color: var(--text);
-  text-decoration: none;
-  font-size: 1.05rem;
-}
-.instances a:hover strong {
-  color: var(--accent);
 }
 
 pre {
@@ -1687,11 +1581,6 @@ summary {
   border-color: color-mix(in srgb, var(--warn) 40%, transparent);
   background: color-mix(in srgb, var(--warn) 12%, transparent);
 }
-.g-status-absent {
-  color: var(--danger);
-  border-color: color-mix(in srgb, var(--danger) 40%, transparent);
-  background: color-mix(in srgb, var(--danger) 12%, transparent);
-}
 .g-status-redesign {
   color: var(--guide);
   border-color: color-mix(in srgb, var(--guide) 40%, transparent);
@@ -1785,24 +1674,6 @@ summary {
   display: flex;
   align-items: center;
   gap: 0.9rem;
-}
-.token-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4rem;
-  padding: 0.35rem 0.7rem;
-  border-radius: 999px;
-  background: var(--accent-soft);
-  border: 1px solid rgba(168, 85, 247, 0.28);
-  font-weight: 600;
-  font-size: 13px;
-}
-.token-pill .muted {
-  font-weight: 400;
-  font-size: 12px;
-}
-.token-coin {
-  color: var(--accent);
 }
 
 /* --- account menu --- */
@@ -2099,71 +1970,6 @@ summary {
   outline: none;
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-soft);
-}
-
-/**
- * The build log. A vertical list of steps the generation has walked through; new rows
- * appear at the bottom and older ones stay. Each row is a status dot + a title + an
- * optional detail ("— 1 problem to fix"), and the active row has a pulsing dot instead
- * of a tick.
- */
-.step-log {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 0.55rem;
-}
-.step {
-  display: flex;
-  align-items: center;
-  gap: 0.7rem;
-  font-size: 14px;
-  color: var(--muted);
-}
-.step-detail {
-  color: var(--faint);
-  font-size: 13px;
-}
-.step-dot {
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  background: var(--faint);
-  flex: none;
-  position: relative;
-}
-.step-active {
-  color: var(--text);
-}
-.step-active .step-dot {
-  background: var(--accent);
-  box-shadow: 0 0 0 0 var(--accent-soft);
-  animation: step-pulse 1.4s ease-out infinite;
-}
-.step-done {
-  color: var(--text);
-}
-.step-done .step-dot {
-  background: var(--success);
-}
-.step-failed {
-  color: var(--text);
-}
-.step-failed .step-dot {
-  background: var(--danger);
-}
-@keyframes step-pulse {
-  0% {
-    box-shadow: 0 0 0 0 var(--accent-soft);
-  }
-  70% {
-    box-shadow: 0 0 0 8px transparent;
-  }
-  100% {
-    box-shadow: 0 0 0 0 transparent;
-  }
 }
 
 .dash-empty {
@@ -2506,7 +2312,7 @@ summary {
   font-size: 9px;
 }
 
-/* --- library (mock) --- */
+/* --- library (real) --- */
 .library-grid {
   list-style: none;
   margin: 0;
@@ -2558,11 +2364,6 @@ summary {
   margin: 0.4rem 0;
   font-size: 12px;
   color: var(--danger, #d9534f);
-}
-.form-ok {
-  margin: 0.4rem 0;
-  font-size: 12px;
-  color: var(--ok, #3c9a5f);
 }
 .version-list {
   list-style: none;
@@ -2778,10 +2579,9 @@ summary {
 /* ----------------------------------------------------------------------
  * Generation timeline (the v2 model-activity panel)
  *
- * One vertical log with three levels: preface (triage / draft / tests),
- * rounds (each with its tool stream and outcome), and the pause/fail/done
- * action card. The aesthetic is OpenCode-shaped: monospace tool glyphs,
- * hairline connectors, no decorative chrome.
+ * One vertical log with two levels: preface rows (triage / draft / tests)
+ * and the pause/fail/done action card. The aesthetic is OpenCode-shaped:
+ * monospace tool glyphs, no decorative chrome.
  * -------------------------------------------------------------------- */
 
 .gt {
@@ -2789,18 +2589,6 @@ summary {
   border: 1px solid var(--border);
   border-radius: var(--r);
   padding: 1rem 1.25rem 1.25rem;
-}
-
-/*
- * Inside a History row the parent already supplies the card chrome — the inner .gt would
- * draw a second border on top of it. Drop the border (and the rounding, which would
- * otherwise look mismatched against the parent's edges) and let the timeline breathe.
- */
-.history-row-body .gt {
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  padding: 0.75rem 0 0;
 }
 
 .gt-head {
@@ -2823,13 +2611,6 @@ summary {
   color: var(--muted);
   font-size: 0.92rem;
   line-height: 1.4;
-}
-
-.gt-head-meta {
-  display: flex;
-  gap: 0.5rem;
-  font-size: 0.85rem;
-  color: var(--muted);
 }
 
 .gt-spinner {
@@ -2863,10 +2644,6 @@ summary {
   padding: 0.3rem 0;
   font-size: 0.92rem;
   color: var(--muted);
-}
-
-.gt-row-pre.is-done {
-  color: var(--fg);
 }
 
 /*
@@ -2916,141 +2693,6 @@ summary {
   font-size: 0.82rem;
 }
 
-/* Round sections — one per round, with its tool stream inside. */
-.gt-round {  border-left: 2px solid var(--border);
-  margin-left: 0.6rem;
-  padding: 0.5rem 0 0.5rem 1rem;
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-}
-
-.gt-round-ok {
-  border-left-color: var(--accent);
-}
-
-/*
- * A round that failed and was fixed by a later one. Muted on purpose: it is the normal shape
- * of a repair loop, not an alarm, and it is not where the run ended. Anything as loud as
- * `failed` here trains a streamer to ignore the colour that actually matters.
- */
-.gt-round-repaired {
-  border-left-color: color-mix(in srgb, var(--warn) 55%, var(--border));
-}
-
-.gt-round-paused {
-  border-left-color: #c08a2a;
-}
-
-.gt-round-failed {
-  border-left-color: var(--danger, #c0392b);
-}
-
-.gt-round-active {
-  border-left-color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 4%, transparent);
-  border-radius: var(--r-sm);
-}
-
-.gt-round-head {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  flex-wrap: wrap;
-}
-
-.gt-round-meta {
-  margin-left: auto;
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-}
-
-.gt-round-dot {
-  width: 0.55rem;
-  height: 0.55rem;
-  border-radius: 50%;
-  background: var(--border);
-  flex-shrink: 0;
-}
-
-.gt-round-dot-ok {
-  background: var(--accent);
-}
-
-.gt-round-dot-paused {
-  background: #c08a2a;
-}
-
-.gt-round-dot-failed {
-  background: var(--danger, #c0392b);
-}
-
-.gt-round-dot-active {
-  background: var(--accent);
-  box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 25%, transparent);
-  animation: gt-pulse 1.5s ease-in-out infinite;
-}
-
-@keyframes gt-pulse {
-  0%,
-  100% {
-    box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 25%, transparent);
-  }
-  50% {
-    box-shadow: 0 0 0 7px color-mix(in srgb, var(--accent) 8%, transparent);
-  }
-}
-
-.gt-round-title {
-  font-weight: 500;
-}
-
-.gt-round-time {
-  color: var(--muted);
-  font-family: var(--mono);
-  font-size: 0.82rem;
-}
-
-.gt-badge {
-  font-size: 0.72rem;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  padding: 0.1rem 0.45rem;
-  border-radius: 999px;
-  border: 1px solid var(--border);
-  color: var(--muted);
-  background: var(--sunk);
-}
-
-.gt-badge-ok {
-  color: var(--accent);
-  border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
-}
-
-/* See `.gt-round-repaired` — a badge as loud as `failed` for the ordinary case is a badge
-   that stops being read. */
-.gt-badge-repaired {
-  color: color-mix(in srgb, var(--warn) 75%, var(--text));
-  border-color: color-mix(in srgb, var(--warn) 30%, var(--border));
-}
-
-.gt-badge-paused {
-  color: #c08a2a;
-  border-color: color-mix(in srgb, #c08a2a 40%, var(--border));
-}
-
-.gt-badge-failed {
-  color: var(--danger, #c0392b);
-  border-color: color-mix(in srgb, var(--danger, #c0392b) 40%, var(--border));
-}
-
-.gt-badge-active {
-  color: var(--accent);
-  border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
-}
-
 /* The agent's tool stream — one row per tool invocation. */
 .gt-steps {
   list-style: none;
@@ -3059,17 +2701,6 @@ summary {
   display: flex;
   flex-direction: column;
   gap: 0.15rem;
-}
-
-/*
- * The steps of the round in flight, sitting under their row rather than inside a round card.
- *
- * Indented to the same gutter the preface rows' labels sit at, so it reads as "these belong to
- * the line above" — the thing that was missing when a round had no card to live in and the
- * streamer was told a round was happening with no evidence that it was.
- */
-.gt-steps-inflight {
-  margin: 0.15rem 0 0.35rem 1.9rem;
 }
 
 .gt-step {
@@ -3088,14 +2719,6 @@ summary {
 
 .gt-step-failed {
   color: var(--danger, #c0392b);
-}
-
-.gt-step-dup {
-  opacity: 0.65;
-}
-
-.gt-step-dup:hover {
-  opacity: 1;
 }
 
 .gt-step-glyph {
@@ -3117,115 +2740,10 @@ summary {
   font-size: 0.86rem;
 }
 
-.gt-step-dup-tag {
-  margin-left: 0.4rem;
-  color: var(--muted);
-  font-family: var(--sans, system-ui);
-  font-size: 0.78rem;
-  font-style: italic;
-}
-
 .gt-step-time {
   color: var(--muted);
   font-family: var(--mono);
   font-size: 0.8rem;
-}
-
-.gt-step-error-inline {
-  color: var(--danger, #c0392b);
-  font-size: 0.8rem;
-  cursor: help;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 18rem;
-}
-
-/*
- * Reasoning preview — a one-line italic that sits inline with the tool name. Always
- * visible when present, full reasoning lives behind the "show reasoning" toggle.
- * Collapsed-by-default is the streamer's preference (per the OpenCode-shape read):
- * the preview is the "what was the model thinking" hint, the full text is the
- * "i actually need to know" deeper dive.
- */
-.gt-step-reasoning-preview {
-  margin-left: 0.5rem;
-  color: var(--muted);
-  font-style: italic;
-  font-size: 0.82rem;
-  font-family: var(--sans, system-ui);
-}
-
-/*
- * Batch tool calls (`lookup({names: [...]})`) render as one row that expands on click
- * to show the per-name list. The primary row carries the count in `what` and shares
- * `durationMs` with all the names — one tool call, one wall-time number.
- */
-.gt-step-batch-toggle {
-  background: transparent;
-  border: 0;
-  color: var(--muted);
-  font-size: 0.78rem;
-  cursor: pointer;
-  padding: 0;
-  text-decoration: underline dotted;
-}
-
-.gt-step-batch-toggle:hover {
-  color: var(--fg);
-}
-
-.gt-step-batch-list {
-  grid-column: 2 / -1;
-  list-style: none;
-  margin: 0.25rem 0 0;
-  padding: 0.4rem 0.6rem;
-  background: var(--sunk);
-  border-radius: var(--r-sm);
-  display: flex;
-  flex-direction: column;
-  gap: 0.1rem;
-}
-
-.gt-step-batch-item {
-  display: flex;
-  align-items: baseline;
-  gap: 0.5rem;
-  font-size: 0.82rem;
-}
-
-.gt-step-batch-item.gt-step-failed {
-  color: var(--danger, #c0392b);
-}
-
-.gt-step-batch-name {
-  font-family: var(--mono);
-  font-size: 0.82rem;
-}
-
-.gt-step-reasoning-toggle {
-  background: transparent;
-  border: 0;
-  color: var(--muted);
-  font-size: 0.78rem;
-  cursor: pointer;
-  padding: 0;
-  text-decoration: underline dotted;
-}
-
-.gt-step-reasoning-toggle:hover {
-  color: var(--fg);
-}
-
-.gt-step-reasoning {
-  grid-column: 2 / -1;
-  padding: 0.5rem 0.75rem;
-  background: var(--sunk);
-  border-radius: var(--r-sm);
-  color: var(--muted);
-  font-size: 0.85rem;
-  line-height: 1.5;
-  white-space: pre-wrap;
 }
 
 /* Round-level problems (what came back from validation/tests). */
@@ -3487,177 +3005,4 @@ summary {
 
 .gt-pause-done {
   background: color-mix(in srgb, var(--accent) 6%, var(--sunk));
-}
-
-/* History list rows. */
-.dash-history {
-  display: flex;
-  flex-direction: column;
-  gap: 0.75rem;
-}
-
-.history-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-}
-
-.history-row {
-  background: var(--card);
-  border: 1px solid var(--border);
-  border-radius: var(--r);
-  overflow: hidden;
-}
-
-.history-row-head {
-  width: 100%;
-  display: grid;
-  grid-template-columns: 0.7rem 1fr auto auto 1rem;
-  gap: 0.75rem;
-  align-items: center;
-  padding: 0.75rem 1rem;
-  background: transparent;
-  border: 0;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.history-row-head:hover {
-  background: var(--sunk);
-}
-
-.history-dot {
-  width: 0.55rem;
-  height: 0.55rem;
-  border-radius: 50%;
-  background: var(--border);
-}
-
-.history-dot-paused {
-  background: #c08a2a;
-}
-
-.history-dot-running {
-  background: var(--accent);
-}
-
-.history-dot-done {
-  background: var(--accent);
-}
-
-.history-dot-failed {
-  background: var(--danger, #c0392b);
-}
-
-.history-dot-blocked {
-  background: var(--muted);
-}
-
-.history-dot-scenarios {
-  background: var(--muted);
-}
-
-.history-row-desc {
-  color: var(--fg);
-  font-size: 0.92rem;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.history-row-status {
-  font-size: 0.78rem;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  padding: 0.1rem 0.5rem;
-  border-radius: 999px;
-  border: 1px solid var(--border);
-}
-
-.history-status-paused {
-  color: #c08a2a;
-  border-color: color-mix(in srgb, #c08a2a 40%, var(--border));
-}
-
-.history-status-running {
-  color: var(--accent);
-  border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
-}
-
-.history-status-done {
-  color: var(--accent);
-  border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
-}
-
-.history-status-failed {
-  color: var(--danger, #c0392b);
-  border-color: color-mix(in srgb, var(--danger, #c0392b) 40%, var(--border));
-}
-
-.history-status-blocked,
-.history-status-scenarios {
-  color: var(--muted);
-}
-
-.history-row-time {
-  font-size: 0.85rem;
-}
-
-.history-row-caret {
-  color: var(--muted);
-  font-size: 0.85rem;
-}
-
-.history-row-body {
-  padding: 0.5rem 1rem 1rem;
-  border-top: 1px solid var(--border);
-}
-
-/* Preview route — standalone visual review of the timeline, no auth. */
-.preview-page {
-  max-width: 920px;
-  margin: 2rem auto;
-  padding: 0 1.25rem;
-  display: flex;
-  flex-direction: column;
-  gap: 2rem;
-}
-
-.preview-head h1 {
-  margin: 0 0 0.5rem;
-  font-size: 1.4rem;
-}
-
-.preview-head p {
-  margin: 0;
-  color: var(--muted);
-  font-size: 0.95rem;
-  line-height: 1.5;
-}
-
-.preview-grid {
-  display: flex;
-  flex-direction: column;
-  gap: 2rem;
-}
-
-.preview-grid section {
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-}
-
-.preview-grid h2 {
-  margin: 0;
-  font-size: 1.1rem;
-}
-
-.preview-grid p.muted {
-  margin: 0;
 }

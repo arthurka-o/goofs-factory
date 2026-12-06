@@ -19,6 +19,9 @@
     "test:browser": {
       "cache": false
     },
-    "lint": {}
+    "lint": {
+      "dependsOn": ["^build"],
+      "outputs": []
+    }
   }
 }

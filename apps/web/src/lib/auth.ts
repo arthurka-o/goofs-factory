@@ -20,6 +20,9 @@ import type { TwitchTokens, TwitchUser } from "./twitch";
 const COOKIE = "gf_session";
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
+/** The refusal a route gives when the request carries no signed-in session. */
+export const SIGN_IN_REQUIRED = "Sign in first.";
+
 export interface Session {
   streamerId: string;
   streamer: StreamerRow;
@@ -28,12 +31,18 @@ export interface Session {
 /**
  * Reads and validates the session cookie. Per-request memoized: a page and its API siblings all
  * call this and there is no reason to hit SQLite more than once a render.
+ */
+export const getSession = cache(
+  async (): Promise<Session | null> => sessionFromToken((await cookies()).get(COOKIE)?.value)
+);
+
+/**
+ * The session a token names, or null. The one place the row is read and the expiry checked.
  *
  * A lapsed row is deleted on read rather than swept on a timer — the next visit after expiry is
  * exactly when we have the id in hand and a write is cheap.
  */
-export const getSession = cache(async (): Promise<Session | null> => {
-  const token = (await cookies()).get(COOKIE)?.value;
+function sessionFromToken(token: string | null | undefined): Session | null {
   if (!token) return null;
 
   const row = db
@@ -51,7 +60,7 @@ export const getSession = cache(async (): Promise<Session | null> => {
   }
 
   return { streamerId: row.streamer.id, streamer: row.streamer };
-});
+}
 
 /**
  * Turns a completed Twitch OAuth into the streamer this browser signs in as, and stores the
@@ -135,26 +144,12 @@ export async function destroySession(): Promise<void> {
 }
 
 /**
- * Route-handler variant: same lookup, but reads the token off a `Request` rather than the
- * ambient `cookies()` store. Returns null instead of redirecting — a JSON route answers 401,
- * it does not bounce the browser.
+ * Route-handler variant: same lookup — `sessionFromToken` — but reads the token off a `Request`
+ * rather than the ambient `cookies()` store. Returns null instead of redirecting — a JSON route
+ * answers 401, it does not bounce the browser.
  */
 export function sessionFromRequest(req: Request): Session | null {
-  const token = readCookie(req.headers.get("cookie"), COOKIE);
-  if (!token) return null;
-
-  const row = db
-    .select({ session: sessions, streamer: streamers })
-    .from(sessions)
-    .innerJoin(streamers, eq(sessions.streamerId, streamers.id))
-    .where(eq(sessions.id, token))
-    .get();
-  if (!row) return null;
-  if (Date.parse(row.session.expiresAt) < Date.now()) {
-    db.delete(sessions).where(eq(sessions.id, token)).run();
-    return null;
-  }
-  return { streamerId: row.streamer.id, streamer: row.streamer };
+  return sessionFromToken(readCookie(req.headers.get("cookie"), COOKIE));
 }
 
 /**
@@ -166,7 +161,7 @@ export function instanceGuardFromRequest(
   instanceId: string
 ): { session: Session } | { status: number; error: string } {
   const session = sessionFromRequest(req);
-  if (!session) return { status: 401, error: "Sign in first." };
+  if (!session) return { status: 401, error: SIGN_IN_REQUIRED };
 
   const instance = db
     .select({ streamerId: goofInstances.streamerId })

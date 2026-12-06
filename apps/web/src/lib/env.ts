@@ -33,6 +33,23 @@ function fromRepoRoot(path: string): string {
   return resolve(REPO_ROOT, path);
 }
 
+/**
+ * The TTS audio directory — the same directory the runtime writes into.
+ *
+ * `@goofs/platform-primitives` owns that derivation and the runtime reads it from there, but
+ * this app cannot import that package: it is not one of `apps/web`'s dependencies, and adding
+ * one is not this cleanup's business. So this is the web app's copy of the same rule — a
+ * relative `TTS_AUDIO_DIR` is anchored to the repo root, an absolute one is used as it is, and
+ * an unset one means the repo root's `data/tts`.
+ *
+ * The two must not drift. This app caps the platform's storage by measuring the directory the
+ * runtime writes into; a second rule would leave the cap counting bytes that are not there
+ * while the real audio grows unchecked.
+ */
+export function ttsAudioDir(): string {
+  return fromRepoRoot(process.env.TTS_AUDIO_DIR || "data/tts");
+}
+
 export const env = {
   databasePath: fromRepoRoot(required("DATABASE_PATH", "data/goofs.db")),
   internalApiToken: required("INTERNAL_API_TOKEN", "dev-internal-token"),
@@ -54,11 +71,12 @@ export const env = {
   /** Backs the `image` control kind. Same-origin, so overlays need no CORS for pictures. */
   uploadsDir: fromRepoRoot(process.env.UPLOADS_DIR ?? "data/uploads"),
   /**
-   * Resolved against the repo root, mirroring what `apps/runtime/src/env.ts` does on boot —
-   * so the platform-total storage check (web side) and the TTS cache prune (runtime side)
-   * see the same directory, even though each process starts from its own cwd.
+   * The directory the runtime synthesises into. Resolved against the repo root, the same rule
+   * `@goofs/platform-primitives` applies — so the platform-total storage check (web side) and
+   * the TTS cache prune (runtime side) see the same directory, even though each process
+   * starts from its own cwd.
    */
-  ttsAudioDir: fromRepoRoot(process.env.TTS_AUDIO_DIR ?? "data/tts"),
+  ttsAudioDir: ttsAudioDir(),
 
   // --- Closed-beta limits. Env-driven so they can be tuned per deployment without a rebuild.
   // All have safe defaults; the closed-beta caps are in the runtime's env module. The two

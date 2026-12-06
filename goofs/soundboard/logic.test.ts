@@ -7,9 +7,10 @@ import type { State } from "./state";
  * What the bundle owes is the right slots and no surprises.
  *
  * The audio actually playing on a press is a runtime-level fact — the overlay event is emitted
- * by the instance, not by the goof — so it is asserted in `apps/runtime/test/contract.test.ts`
- * where a real instance and a real broadcast exist, the same place spotlight's speech is
- * checked.
+ * by the instance, not by the goof — so it is asserted in
+ * `apps/runtime/test/contract-audio.test.ts`, where a real instance and a real broadcast
+ * exist, at the same level as spotlight's speech in
+ * `apps/runtime/test/contract-two-goofs-one-platform.test.ts`.
  */
 const tests: GoofTestCase<State>[] = [
   {

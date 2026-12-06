@@ -1,11 +1,13 @@
 import "server-only";
-import { mkdir, readFile, readdir, stat, unlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { and, eq, sql } from "drizzle-orm";
 import { assets, type AssetRow } from "@goofs/db";
 import { db } from "./db";
 import { env } from "./env";
+import { ASSET_MIME, CONTENT_TYPE_BY_EXT } from "./asset-mime";
+import { ttsCacheBytes } from "./tts-cache";
 import type { AssetKind, AssetUsage, StoredAsset } from "./asset-types";
 
 export type { AssetKind, AssetUsage, StoredAsset } from "./asset-types";
@@ -14,74 +16,30 @@ export type { AssetKind, AssetUsage, StoredAsset } from "./asset-types";
  * The streamer's media library. One row per uploaded file, owned by a streamer, tagged with a
  * kind an `image` or `audio` control filters against.
  *
- * The file lives under `UPLOADS_DIR` named `<id><ext>` — the same directory `/api/uploads`
- * writes into, so an overlay still needs no CORS for it. What a control stores as its value is
- * the URL `/api/assets/<id><ext>`, not the row id: the runtime and the goof only ever see a
- * URL string, exactly as they did before a library existed.
+ * The file lives under `UPLOADS_DIR` named `<id><ext>`, so an overlay still needs no CORS for
+ * it. What a control stores as its value is the URL `/api/assets/<id><ext>`, not the row id:
+ * the runtime and the goof only ever see a URL string, and nothing has to resolve an id.
+ *
+ * The types it accepts live in `./asset-mime`.
  */
-
-/** Only what an overlay can render or play, and nothing that could execute. */
-const TYPES: Record<string, { kind: AssetKind; ext: string }> = {
-  "image/png": { kind: "image", ext: ".png" },
-  "image/jpeg": { kind: "image", ext: ".jpg" },
-  "image/gif": { kind: "image", ext: ".gif" },
-  "image/webp": { kind: "image", ext: ".webp" },
-  "audio/mpeg": { kind: "audio", ext: ".mp3" },
-  "audio/ogg": { kind: "audio", ext: ".ogg" },
-  "audio/wav": { kind: "audio", ext: ".wav" },
-  "audio/x-wav": { kind: "audio", ext: ".wav" },
-  "audio/webm": { kind: "audio", ext: ".weba" },
-};
-
-const CONTENT_TYPE_BY_EXT: Record<string, string> = {
-  ".png": "image/png",
-  ".jpg": "image/jpeg",
-  ".gif": "image/gif",
-  ".webp": "image/webp",
-  ".mp3": "audio/mpeg",
-  ".ogg": "audio/ogg",
-  ".wav": "audio/wav",
-  ".weba": "audio/webm",
-};
 
 const MAX_BYTES = 12 * 1024 * 1024;
 
 /**
  * Per-streamer ceiling, env-driven. The closed-beta default is 50 MB. A row with an owner is
- * what lets this be per-account — the old `/api/uploads` had a single 500 MB ceiling across
- * every account, so one signed-in streamer could fill it for everyone.
+ * what lets this be per-account: a single ceiling across every account would let one signed-in
+ * streamer fill it for everyone.
  */
 const MAX_TOTAL_BYTES_PER_STREAMER = env.assetQuotaPerUserBytes;
 
 /** The quota, exported for the library screen's meter. */
 export const ASSET_QUOTA_BYTES = MAX_TOTAL_BYTES_PER_STREAMER;
 
-/** TTS cache directory: same path the runtime's `TTS_AUDIO_DIR` resolves to. */
-const TTS_DIR = env.ttsAudioDir;
-
 /**
- * Bytes on disk in the TTS audio cache. Files are content-shaped but not content-addressed —
- * the only thing the runtime does with them is hand them out to the overlay — so this walks
- * the directory every check, which is fine: uploads are the rare event, not the hot one.
- *
- * Returns 0 if the directory does not yet exist (fresh clone, no goofs synthesized yet).
+ * Where the uploaded files live. `env.uploadsDir` is already absolute — `env.ts` anchors it to
+ * the repo root — so there is nothing left to resolve against the working directory.
  */
-async function ttsCacheBytes(): Promise<number> {
-  let total = 0;
-  let entries;
-  try {
-    entries = await readdir(TTS_DIR, { withFileTypes: true });
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") return 0;
-    throw err;
-  }
-  for (const entry of entries) {
-    if (!entry.isFile()) continue;
-    const fileStat = await stat(join(TTS_DIR, entry.name));
-    total += fileStat.size;
-  }
-  return total;
-}
+const UPLOADS_DIR = env.uploadsDir;
 
 /** Longest a streamer-facing label is allowed to get, on upload or rename. */
 const MAX_NAME_LENGTH = 60;
@@ -130,7 +88,7 @@ export type UploadResult =
   | { ok: false; status: number; error: string };
 
 export async function storeUpload(streamerId: string, file: File): Promise<UploadResult> {
-  const type = TYPES[file.type];
+  const type = ASSET_MIME[file.type];
   if (!type) {
     return {
       ok: false,
@@ -177,9 +135,8 @@ export async function storeUpload(streamerId: string, file: File): Promise<Uploa
   }
 
   const id = randomUUID();
-  const dir = resolve(process.cwd(), env.uploadsDir);
-  await mkdir(dir, { recursive: true });
-  await writeFile(resolve(dir, `${id}${type.ext}`), Buffer.from(await file.arrayBuffer()));
+  await mkdir(UPLOADS_DIR, { recursive: true });
+  await writeFile(join(UPLOADS_DIR, `${id}${type.ext}`), Buffer.from(await file.arrayBuffer()));
 
   const name = cleanName(file.name) || defaultName(type.kind);
   db.insert(assets)
@@ -234,7 +191,7 @@ export async function readAssetFile(fileSegment: string): Promise<AssetBytes | n
   if (!row || row.ext.toLowerCase() !== ext.toLowerCase()) return null;
 
   try {
-    const bytes = await readFile(resolve(process.cwd(), env.uploadsDir, `${id}${row.ext}`));
+    const bytes = await readFile(join(UPLOADS_DIR, `${id}${row.ext}`));
     return { bytes, contentType };
   } catch {
     return null;
@@ -252,7 +209,7 @@ export async function deleteAsset(streamerId: string, id: string): Promise<boole
 
   db.delete(assets).where(eq(assets.id, id)).run();
   try {
-    await unlink(resolve(process.cwd(), env.uploadsDir, `${id}${row.ext}`));
+    await unlink(join(UPLOADS_DIR, `${id}${row.ext}`));
   } catch {
     /* the row is the source of truth; a missing file is not an error worth surfacing */
   }
@@ -271,5 +228,3 @@ function cleanName(filename: string): string {
 function defaultName(kind: AssetKind): string {
   return kind === "audio" ? "Sound" : "Image";
 }
-
-export const _internals = { MAX_BYTES, MAX_TOTAL_BYTES_PER_STREAMER, TYPES };

@@ -12,8 +12,8 @@ import type { BuildInput, BuildResult, Harness, SessionInput, TurnResult } from 
 import type { GoofBundleFiles } from "@goofs/goof-sdk";
 import type { ChatTurn, RunEvent, RunJob, Usage } from "@goofs/types";
 import { env } from "../src/env";
-import { RunJobs } from "../src/goof/jobs";
-import { createHttpServer } from "../src/httpServer";
+import { RunJobs } from "../src/generation/jobs";
+import { createHttpServer } from "../src/http-server";
 import { readBundle } from "./harness";
 
 /** The generation routes against a stub harness: what the platform does with what the harness returns. */

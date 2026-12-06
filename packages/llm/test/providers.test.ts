@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { z } from "zod";
-import { createFixtureProvider, readLlmProviderName, resolveLlmProvider, resolveLlmVendor, schemaFooter } from "../src/index";
+import { createDeepSeekProvider, createFixtureProvider, readLlmProviderName, resolveLlmProvider, resolveLlmVendor, schemaFooter } from "../src/index";
 
 const LLM_ENV = ["LLM_PROVIDER", "LLM_MODEL", "LLM_MODEL_DRAFT", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "DEEPSEEK_API_KEY", "MINIMAX_API_KEY"];
 const saved = new Map(LLM_ENV.map((key) => [key, process.env[key]]));
@@ -138,4 +138,65 @@ test("the schema a prompt-injected vendor is told to answer in goes at the very 
   const parsed = JSON.parse(footer.split("\n").at(-1)!);
   assert.deepEqual(parsed.required, ["tests", "count"]);
   assert.equal(parsed.properties.count.type, "integer");
+});
+
+/* --------------------------------------------------------------------------------------- */
+/* What reaches the vendor                                                                  */
+/* --------------------------------------------------------------------------------------- */
+
+/**
+ * The bodies a set of calls sent, with the network stubbed out.
+ *
+ * There is no vendor key here, and there must not be: a test that reached a model would spend
+ * money and answer differently every run. What is asserted is the *request* — the last thing
+ * this package decides before the model is asked — so the stub answers nothing a model could,
+ * and the call failing afterwards is the point rather than a problem.
+ */
+async function bodiesSent(...calls: (() => Promise<unknown>)[]): Promise<Record<string, unknown>[]> {
+  const sent: Record<string, unknown>[] = [];
+  const original = globalThis.fetch;
+  globalThis.fetch = (async (_url: unknown, init?: { body?: string }) => {
+    sent.push(JSON.parse(init?.body ?? "{}"));
+    return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
+  }) as unknown as typeof globalThis.fetch;
+  try {
+    for (const call of calls) {
+      try {
+        await call();
+      } catch {
+        // The stubbed vendor cannot answer, so the call fails — after the body was captured.
+      }
+    }
+  } finally {
+    globalThis.fetch = original;
+  }
+  return sent;
+}
+
+/**
+ * The last hop before the model, and the one that was dropping it: `temperature` was declared in
+ * the SDK, offered to every goof, and never sent. All four vendors reach the model through the
+ * same `ai` call shape, so one of them is the whole of it.
+ */
+test("the temperature a caller asks for is the temperature the vendor is asked for", async () => {
+  clearEnv();
+  process.env.DEEPSEEK_API_KEY = "test-key";
+  const provider = createDeepSeekProvider("deepseek-chat");
+  const schema = z.object({ line: z.string() });
+
+  const sent = await bodiesSent(
+    () => provider.generateText({ prompt: "a prompt", temperature: 0.2 }),
+    () => provider.generateText({ prompt: "a prompt" }),
+    () => provider.generateObject({ prompt: "a prompt", schema, temperature: 0.2, maxOutputTokens: 256 })
+  );
+
+  assert.equal(sent.length, 3);
+  assert.equal(sent[0].temperature, 0.2, "the temperature did not reach the request");
+  assert.equal(
+    "temperature" in sent[1],
+    false,
+    "an unasked-for temperature is absent, so the vendor's own default is what answers"
+  );
+  assert.equal(sent[2].temperature, 0.2, "the structured path dropped it too");
+  assert.equal(sent[2].max_tokens, 256, "and the ceiling reached the request");
 });

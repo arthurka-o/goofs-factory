@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { createTestPlatform, seededGoof, waitFor, type TestPlatform } from "./harness";
-import { CURTAIN, declaredCapabilities, type CurtainState } from "./contractHarness";
+import { CURTAIN, declaredCapabilities, type CurtainState } from "./contract-harness";
 
 let dir: string;
 let platform: TestPlatform;
