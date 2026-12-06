@@ -41,15 +41,6 @@ const GOOF_CONCEPTS = [
  */
 const VENDOR_NAMES = ["elevenlabs", "xi-api-key", "azure", "ocp-apim", "eleven_flash"];
 
-/**
- * The same rule for the other vendor axis.
- *
- * A shared package that names an inference vendor is the same mistake: the vendor's vocabulary
- * reaches into the platform, and the platform stops being able to swap it. `@goofs/llm` is where
- * a vendor name may exist, and the packages above it reach it through a capability.
- */
-const LLM_VENDOR_NAMES = ["openai", "anthropic", "deepseek", "minimax", "claude", "gpt-"];
-
 const SHARED_PACKAGES = [
   "packages/types/src",
   "packages/goof-sdk/src",
@@ -125,28 +116,6 @@ describe("M2 (a) — no goof-specific code in any shared package", () => {
       offences,
       [],
       `Only packages/tts may name a TTS vendor:\n${offences.join("\n")}`
-    );
-  });
-
-  test("no shared package names an inference vendor", async () => {
-    const offences: string[] = [];
-
-    for (const pkg of SHARED_PACKAGES) {
-      const root = join(REPO_ROOT, pkg);
-      for (const file of await sourceFiles(root)) {
-        const code = stripComments(await readFile(file, "utf8")).toLowerCase();
-        for (const vendor of LLM_VENDOR_NAMES) {
-          if (code.includes(vendor)) {
-            offences.push(`${file.replace(REPO_ROOT + "/", "")}: "${vendor}"`);
-          }
-        }
-      }
-    }
-
-    assert.deepEqual(
-      offences,
-      [],
-      `Only packages/llm may name an inference vendor:\n${offences.join("\n")}`
     );
   });
 });

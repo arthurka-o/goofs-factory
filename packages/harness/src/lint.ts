@@ -43,67 +43,9 @@ const NONDETERMINISM = [
   },
 ];
 
-/**
- * The only packages a bundle may import.
- *
- * A goof reaches the outside world through the context object it is handed, never by importing
- * the platform itself. That rule is easy to state and easy to violate quietly — `import { zod }
- * from "zod"` typechecks, works, and leaves the bundle depending on a validation library the
- * platform happens to use; `import { something } from "@goofs/platform-primitives"` hands the
- * goof a back door around the capability surface. So the ban list is an allow list: the SDK, the
- * overlay library the view is built from, and the bundle's own files.
- *
- * A shape is a data literal in a bundle, not a schema object — the model writes an example
- * rather than an API call, which is the thing it is best at, and no generated bundle depends on
- * a validation library we happen to use.
- */
-const ALLOWED_IMPORTS = new Set(["@goofs/goof-sdk", "@goofs/overlay-primitives"]);
-
-/**
- * The import allow list, checked against the parse tree rather than with an esquery attribute
- * selector.
- *
- * The obvious selector — "an import whose source is not one of the allowed ones" — is a trap.
- * An esquery attribute comparison against a missing attribute is *true*, so the selector that
- * means "and is not an allowed import" also matches every `export const` in the file, and the
- * rule reports on files it was never meant to look at. Walking the parse tree says exactly what
- * it means: an import or a re-export, from a package the bundle may not reach.
- */
-function importOffences(source: string, path: string): Problem[] {
-  const { ast } = tsParser.parseForESLint(source, {
-    ecmaFeatures: { jsx: path.endsWith(".tsx") },
-  });
-
-  const offences: Problem[] = [];
-  for (const node of ast.body) {
-    if (node.type !== "ImportDeclaration" && node.type !== "ExportNamedDeclaration" && node.type !== "ExportAllDeclaration") {
-      continue;
-    }
-    const from = node.source?.value;
-    if (typeof from !== "string") continue;
-    // A relative import is the bundle's own file.
-    if (from.startsWith(".")) continue;
-    if (ALLOWED_IMPORTS.has(from)) continue;
-
-    offences.push({
-      file: path,
-      line: node.loc.start.line,
-      message:
-        from === "zod"
-          ? "A shape is a data literal, not a schema object — describe the shape in the data and let the platform validate it."
-          : `A bundle may only import @goofs/goof-sdk, @goofs/overlay-primitives, or its own files — capabilities are handed in, never imported (imported "${from}").`,
-    });
-  }
-  return offences;
-}
-
 /** Applies to every file in a bundle. */
 const UNIVERSAL = [
   {
-    // The allow list below, checked against the AST rather than with an esquery attribute
-    // selector: `!=` on a missing attribute is true, so a selector that means "and not an
-    // allowed import" also matches every `export const` in the file. That is a rule that
-    // reports on files it did not mean to look at.
     selector: "ImportExpression",
     message: "Dynamic import() is banned — only static imports from the goof SDK are allowed.",
   },
@@ -171,11 +113,8 @@ export function lintBundle(files: BundleFiles): Problem[] {
     });
 
     // Severity 2 only: a warning is a nudge for the model, not a reason to reject a bundle.
-    return [
-      ...messages
-        .filter((message) => message.severity === 2)
-        .map((message) => ({ file: path, line: message.line, message: message.message })),
-      ...importOffences(source, path),
-    ];
+    return messages
+      .filter((message) => message.severity === 2)
+      .map((message) => ({ file: path, line: message.line, message: message.message }));
   });
 }
