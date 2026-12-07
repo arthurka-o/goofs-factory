@@ -72,10 +72,10 @@ export async function dispatchPlatformAction(
 }
 
 export async function fetchCreateContext(): Promise<CreateContext> {
-  const { provider, placeholder, platforms } = await call<CreateContext & { ok: true }>(
+  const { provider, placeholder, examples, platforms } = await call<CreateContext & { ok: true }>(
     "/goofs/new"
   );
-  return { provider, placeholder, platforms };
+  return { provider, placeholder, examples, platforms };
 }
 
 /**
