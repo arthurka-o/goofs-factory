@@ -1,7 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { CreateContext, RunEvent, RunJob, ScenarioProblem, SubmittedScenario } from "@goofs/types";
+import type {
+  CreateContext,
+  PlatformId,
+  RunEvent,
+  RunJob,
+  ScenarioProblem,
+  SubmittedScenario,
+} from "@goofs/types";
 import { RunView } from "./RunView";
 import { ScenarioDraft } from "./ScenarioDraft";
 
@@ -9,6 +16,7 @@ const POLL_MS = 2000;
 
 export function MakeGoof({ context }: { context: CreateContext | null }) {
   const [description, setDescription] = useState("");
+  const [platforms, setPlatforms] = useState<PlatformId[]>(context?.platforms.default ?? []);
   const [job, setJob] = useState<RunJob | null>(null);
   const [events, setEvents] = useState<RunEvent[]>([]);
   /** A failed run, back at the sentences so a failing one can be reworded or taken out. */
@@ -26,7 +34,7 @@ export function MakeGoof({ context }: { context: CreateContext | null }) {
       const res = await fetch("/api/goofs", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ description: text, override, scenarios, platforms: context?.platforms.default }),
+        body: JSON.stringify({ description: text, override, scenarios, platforms }),
       });
       const body = (await res.json()) as { ok: boolean; job?: RunJob; error?: string };
       if (!res.ok || !body.job) {
@@ -37,7 +45,7 @@ export function MakeGoof({ context }: { context: CreateContext | null }) {
       setEvents([]);
       setReworking(false);
     },
-    [context]
+    [platforms]
   );
 
   const jobId = job?.id;
@@ -85,10 +93,12 @@ export function MakeGoof({ context }: { context: CreateContext | null }) {
 
   if (!context) {
     return (
-      <section className="newgoof">
-        <h2>Make a goof</h2>
-        <p className="error">Cannot reach the runtime — start it with <code>pnpm dev</code>.</p>
-      </section>
+      <div className="goof-hero">
+        <h1 className="goof-hero__title">Make a goof</h1>
+        <p className="error">
+          Cannot reach the runtime — start it with <code>pnpm dev</code>.
+        </p>
+      </div>
     );
   }
 
@@ -127,30 +137,79 @@ export function MakeGoof({ context }: { context: CreateContext | null }) {
   }
 
   return (
-    <section className="newgoof">
-      <h2>Make a goof</h2>
-      <textarea
-        ref={fieldRef}
-        className="newgoof-field"
-        rows={4}
-        value={description}
-        placeholder={context.placeholder}
-        onChange={(event) => setDescription(event.target.value)}
-      />
-      <div className="row">
-        <button type="button" className="primary" disabled={description.trim().length === 0} onClick={() => void submit(description)}>
-          Build it
-        </button>
-        <button
-          type="button"
-          className="btn-quiet"
-          onClick={() => {
-            setDescription(context.placeholder);
-            fieldRef.current?.focus();
-          }}
+    <div className="goof-hero">
+      <h1 className="goof-hero__title">Make a goof</h1>
+      <p className="goof-hero__subtitle">
+        Describe the overlay you want on stream. We build it, test it, and hand you a panel.
+      </p>
+
+      <form
+        className="goof-hero__tray"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void submit(description);
+        }}
+      >
+        <div className="goof-hero__card">
+          <textarea
+            ref={fieldRef}
+            className="goof-hero__field"
+            rows={3}
+            value={description}
+            placeholder={context.placeholder}
+            onChange={(event) => setDescription(event.target.value)}
+          />
+          <div className="goof-hero__foot">
+            <button
+              type="submit"
+              className="goof-hero__submit"
+              aria-label="Build it"
+              disabled={description.trim().length === 0}
+            >
+              <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+                <path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" />
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <div
+          className="goof-hero__platforms"
+          role="radiogroup"
+          aria-labelledby="goof-platform-label"
         >
-          Try an example
-        </button>
+          <span className="goof-hero__platforms-label" id="goof-platform-label">
+            Platform
+          </span>
+          {context.platforms.options.map((option) => (
+            <label className="goof-hero__platform" key={option.id}>
+              <input
+                type="radio"
+                name="platform"
+                value={option.id}
+                checked={platforms.includes(option.id)}
+                onChange={() => setPlatforms([option.id])}
+              />
+              <span>{option.label}</span>
+            </label>
+          ))}
+        </div>
+      </form>
+
+      <div className="goof-hero__starters" role="group" aria-label="Start from an example">
+        {context.examples.map((example) => (
+          <button
+            key={example.name}
+            type="button"
+            className="goof-hero__starter"
+            onClick={() => {
+              setDescription(example.description);
+              fieldRef.current?.focus();
+            }}
+          >
+            {example.name}
+          </button>
+        ))}
       </div>
 
       {error ? <p className="error">{error}</p> : null}
@@ -161,7 +220,7 @@ export function MakeGoof({ context }: { context: CreateContext | null }) {
           its key, then check it with <code>llm-probe</code>.
         </p>
       )}
-    </section>
+    </div>
   );
 }
 
