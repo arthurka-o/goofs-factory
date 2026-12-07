@@ -5,15 +5,8 @@ import { useRouter } from "next/navigation";
 import type { LibraryGoofSummary } from "@goofs/types";
 
 /**
- * The real goof library — `visibility: "library"` definitions, added to a channel in one
- * click. Today that is the three contract goofs; the catalog fills it later.
- *
- * Adding creates a fresh instance pinned to the latest version and lands the streamer on its
- * control panel. Changing a library goof is a *fork* — offered from the control panel, not
- * here — because a shared definition cannot take an in-place new version.
- *
- * One installation per definition: once a goof is in the streamer's list the card reads
- * "Open" and jumps to the existing instance instead of adding another.
+ * Changing a library goof is a fork; a shared definition cannot take an in-place new version.
+ * One installation per definition; adding an installed goof opens the existing instance.
  */
 export function LibraryView() {
   const router = useRouter();

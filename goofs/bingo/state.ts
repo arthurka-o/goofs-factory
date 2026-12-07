@@ -1,17 +1,4 @@
-/**
- * Bingo board — the contract test. A board of whatever the streamer writes on it; they mark
- * squares from the control panel as they happen.
- *
- * Every part of this state is a *collection*, which is the point. The first build's state
- * merge shallow-spread its way through flat scalars and would have quietly done the wrong
- * thing to an array — and with only the spotlight goof to test against, nothing would ever
- * have surfaced it.
- *
- * The board starts **empty**. Shipping 25 stock squares would be us writing the streamer's
- * board for them, and the joke on a bingo board is the entire goof — it is theirs to write.
- * What matters is that whatever they write survives: squares are instance state, so they
- * outlast a reload, a restart, and the gap between two streams.
- */
+/** State fields must all be collections: the state merge shallow-spreads, so a scalar field would be merged wrongly. */
 export interface State {
   size: number;
   cells: string[];

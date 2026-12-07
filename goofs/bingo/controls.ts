@@ -5,11 +5,6 @@ export const BOARD_ID = "board";
 /** A grid press arrives as `<gridId>:<cellId>`, so this is what `onPrefix` listens for. */
 export const CELL_PREFIX = `${BOARD_ID}:`;
 
-/**
- * Editing the board is *operating* it, not configuring the instance — so these are declared as
- * a group, which is what puts them on the desk beside the board instead of in the rail with the
- * OBS URL. Without it the panel places by kind and a text field reads as config.
- */
 export const EDITOR_GROUP = "Edit squares";
 
 export const CELLS_TEXT_ID = "cellsText";
@@ -23,28 +18,12 @@ export function cellsToText(cells: string[]): string {
   return cells.join("\n");
 }
 
-/**
- * Text back to squares, normalized to exactly `count` of them.
- *
- * Lines are taken as written, including blanks: a half-filled board is the normal state of one
- * being written live, and dropping blank lines would renumber every square below the gap while
- * the streamer was typing. Too few lines pad with empties, too many truncate, so the board and
- * the size control can never disagree about how many squares exist.
- */
+/** Blank lines are kept as empty squares, so square indices never shift mid-typing; too few lines pad with empties, too many truncate to `count`. */
 export function textToCells(text: string, count: number): string[] {
   const lines = text.split("\n").map((line) => line.trim());
   return Array.from({ length: count }, (_, i) => lines[i] ?? EMPTY_CELL);
 }
 
-/**
- * The board is a control, not 25 loose buttons — and it is rebuilt from state and re-declared
- * every time a square is marked, renamed or the board resized, so the panel shows what is
- * actually on the board.
- *
- * This is why controls are published rather than statically declared. A fixed list could
- * express neither "one control per cell" nor "the labels changed" nor "there are 64 of them
- * now"; a goof has to be able to invent controls for whatever the streamer described.
- */
 export function buildControls(state: State): ControlDescriptor[] {
   return [
     {

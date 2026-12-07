@@ -3,15 +3,6 @@ import { goofDefinitionVersions } from "@goofs/db";
 import type { GoofCapability } from "@goofs/goof-sdk";
 import { REPO_ROOT, seededGoof, type TestPlatform } from "./harness";
 
-/**
- * Shared bits for the contract tests.
- *
- * One `contract.test.ts` used to cover the four M-numbered "done when"s plus a few follow-on
- * claims (TTS provider-agnosticism, the `audio` control kind, the `twitch:viewers` capability).
- * Splitting that into one file per describe turned these into the only pieces each one needs —
- * the `contract-*.test.ts` files that import from here are what it became.
- */
-
 export interface SpotlightState {
   selected: { userId: string; displayName: string } | null;
   imageUrl: string | null;
@@ -35,11 +26,7 @@ export const BINGO = "def-bingo";
 export const CURTAIN = "def-curtain";
 export const SOUNDBOARD = "def-soundboard";
 
-/**
- * What a definition declared in `capabilities.ts`, read back off the stored version row
- * rather than off the compiled bundle in memory — the row is the thing the platform will
- * query when it wants to reason about a goof it is not currently running.
- */
+/** Capabilities must be read from the stored version row, not the in-memory bundle: that row is what the platform queries for a goof it is not running. */
 export function declaredCapabilities(
   platform: TestPlatform,
   definitionId: string

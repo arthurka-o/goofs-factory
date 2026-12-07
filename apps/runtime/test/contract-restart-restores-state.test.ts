@@ -17,11 +17,6 @@ after(async () => {
 });
 
 describe("M2 (c) — a runtime restart restores state, controls, and the viewer pool", () => {
-  /**
-   * A streamer must not lose a half-marked board because we deployed mid-stream. This is the
-   * condition that makes durable state a property of the platform rather than a promise, and
-   * it is checked against a real second process-lifetime over the same database file.
-   */
   test("a half-marked board is still half-marked after the runtime dies", async () => {
     const before = await createTestPlatform(dir);
     const bingo = seededGoof(before, BINGO);

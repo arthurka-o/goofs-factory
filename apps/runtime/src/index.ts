@@ -20,10 +20,7 @@ import { attachWsServer, broadcast, setOverlayEventHandler } from "./ws-server";
 import { pruneTtsCache } from "./tts-prune";
 
 async function main(): Promise<void> {
-  // Resolved once, here, and passed down from this point. Everything downstream sees a
-  // TtsProvider and an LlmProvider and never learns which vendor either is. With no
-  // credentials configured they are the local stand-ins, so the whole speech and generation
-  // path still runs on a fresh checkout.
+  // Without credentials, TTS and LLM resolve to local stand-ins; speech and generation still run on a fresh checkout.
   const ttsRegistry = resolveTtsRegistry();
   console.log(
     `[runtime] TTS providers: ${ttsRegistry.available.map((p) => p.name).join(", ")} ` +
@@ -36,36 +33,17 @@ async function main(): Promise<void> {
       (llm.real ? "" : " — scripted output, not a real model")
   );
 
-  // Which integrations this deployment offers. The generation prompt and the capability list
-  // are built from these. What still names a platform: `packages/harness/src/typecheck.ts`, which
-  // picks the typed `start`/`cases` arities, and `GoofContext.twitch` in `@goofs/goof-sdk`.
   registerIntegrations([TWITCH_ABI]);
 
-  // The generation path, wired once: the harness against the same vendor a running goof gets, the
-  // worked example read off `goofs/`, and the bundle test runner. Generation needs a real vendor —
-  // the fixture has canned answers for a goof and no model for the harness — so a checkout with no
-  // keys boots and serves everything else, and says so at the first build.
+  // Generation needs a real LLM vendor; with no keys the checkout still boots and reports it at the first build.
   const harness = createHarness({
     model: createModel(resolveLlmVendor()),
     runTests: (files, signal) => runBundleTests(files, { signal }),
     example: await loadWorkedExample(env.goofsDir),
   });
 
-  // Both chat sources run for the whole process; each goof instance's router picks which it is
-  // wired to, by its persisted `chatMode` (see `GoofManager`). Rehearsal is not a separate
-  // environment — it is the same live goof runtime reading simulated chat instead of the
-  // channel, and a goof cannot tell the difference because nothing generated ever branches on
-  // it. The simulator wears the identity of the source it stands in for, so a goof reading
-  // `msg.source` in rehearsal sees exactly what it will see live; announcing itself as a
-  // simulator would hand generated code a way to detect that it is being rehearsed.
+  // The simulator reports the identity of the source it stands in for; never label it a simulator, or generated code could detect rehearsal.
   const simulated = new SimulatedChatSource({ source: TWITCH_SOURCE });
-  /**
-   * Per-streamer Twitch wiring. Constructed eagerly because it owns no sockets of its own —
-   * nothing connects until an instance goes `live`, at which point the manager asks the
-   * registry for the source pair belonging to that instance's `streamerId`. Two streamers
-   * mean two auth sessions, two chat sockets, two platform sockets; one streamer's two
-   * instances share all three, which is what keeps the `live` switch fast.
-   */
   const twitchSources = new TwitchSources({
     db,
     clientId: env.twitchClientId,
@@ -99,23 +77,14 @@ async function main(): Promise<void> {
     );
   }
 
-  // The generation log holds streamer-authored text; past the retention window a run's words
-  // are stripped and its counts kept. Off by default (`GENERATION_RETENTION_DAYS=0`) — this
-  // no-ops until there is real text to protect. Boot is the trigger when it is on: a streamer
-  // builds a goof now and then, not on a schedule, so a daily job would mostly run over nothing.
+  // Past the retention window a run's text is stripped and its counts kept; off by default (GENERATION_RETENTION_DAYS=0).
+  // Pruning runs at boot only.
   const pruned = pruneGenerationHistory(db, { olderThanDays: env.generationRetentionDays });
   if (pruned.redactedRuns > 0) {
     console.log(`[runtime] redacted ${pruned.redactedRuns} generation run(s) past the retention window`);
   }
 
-  // TTS audio cache — oldest-first eviction to stay under `BETA_TTS_CACHE_BYTES`. TTS files
-  // are not a replay path, so losing a stale file is free; we boot more often than the cache
-  // could plausibly need sweeping, and the check is O(n) over a directory that is bounded by
-  // its own cap.
-  //
-  // The directory is the one the audio is written to and served from, so the sweep cannot be
-  // pointed at a directory that holds nothing: a cache that is never pruned is a cache with no
-  // ceiling.
+  // The prune directory must be the one audio is written to and served from; a cache never pruned has no size ceiling.
   const ttsPrune = await pruneTtsCache(env.ttsAudioDir, env.ttsCacheBytes);
   if (ttsPrune.deletedFiles > 0) {
     console.log(

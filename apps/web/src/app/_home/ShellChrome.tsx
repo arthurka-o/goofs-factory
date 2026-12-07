@@ -2,15 +2,6 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
-/**
- * The app chrome shared by every signed-in screen: a functional top bar, then a two-column
- * body — the nav rail on the left, whatever the screen is on the right.
- *
- * It owns no section state of its own. The caller decides which nav item is lit (`active`) and
- * what a click means (`onSelect`): the dashboard flips local state, a deeper screen like the
- * control panel routes back home. That keeps this component identical on both.
- */
-
 export type SectionId = "make" | "goofs" | "usage" | "assets" | "library" | "settings";
 
 export interface Account {
@@ -57,10 +48,7 @@ export function ShellChrome({
         <div className="topbar-brand">Goofs Factory</div>
 
         <div className="topbar-right">
-          {/* No token pill. "Goof tokens" is the future credit / monetization unit and will
-              aggregate across vendors (LLM, TTS, later integrations) — it does not map 1:1
-              to raw LLM tokens. Until monetization lands there is no honest number to put
-              here. Daily spend is visible on the Usage panel for the streamer who wants it. */}
+          {/* Goof tokens are a credit unit that aggregates across vendors, not raw LLM tokens. */}
           <AccountMenu
             account={account}
             onSettings={() => onSelect("settings")}

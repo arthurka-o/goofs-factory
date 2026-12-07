@@ -20,12 +20,6 @@ after(async () => {
 });
 
 describe("TTS is provider-agnostic end to end", () => {
-  /**
-   * Starts spotlight and gets it to the point where it will actually speak. Written as a
-   * helper rather than shared setup because the restart test below swaps `platform` out from
-   * under everything after it — a test that assumed the previous test's state would pass or
-   * fail depending on the order the runner picked.
-   */
   async function readyToSpeak() {
     const { instanceId } = seededGoof(platform, SPOTLIGHT);
     await platform.manager.startInstance(instanceId);
@@ -46,11 +40,6 @@ describe("TTS is provider-agnostic end to end", () => {
     return { instanceId, runtime };
   }
 
-  /**
-   * The whole point of aliases: a goof names a *role*, the streamer binds that role to a
-   * concrete voice, and switching TTS providers rebinds one column instead of invalidating
-   * every goof that ever named a voice.
-   */
   test("a goof names a voice alias and the instance binds it", async () => {
     const { instanceId } = seededGoof(platform, SPOTLIGHT);
     await platform.manager.startInstance(instanceId);
@@ -122,11 +111,7 @@ describe("TTS is provider-agnostic end to end", () => {
     assert.equal(typeof snapshot.tts.configured, "boolean");
   });
 
-  /**
-   * The point of the whole registry: which vendor is worth paying for is a judgement per
-   * role. One goof, two speakers, two vendors — and with only one provider configured this
-   * assertion is unfalsifiable, which is why the harness fakes two.
-   */
+  /** Two vendors must be configured, or the two-vendor assertion is unfalsifiable. */
   test("two roles in one goof can be bound to two different vendors", async () => {
     const { instanceId, runtime } = await readyToSpeak();
     const before = platform.spoken.length;

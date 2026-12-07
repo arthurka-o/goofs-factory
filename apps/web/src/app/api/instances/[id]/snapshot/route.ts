@@ -2,11 +2,7 @@ import { NextResponse } from "next/server";
 import { fetchSnapshot, RuntimeApiError } from "@/lib/runtime";
 import { instanceGuardFromRequest } from "@/lib/auth";
 
-/**
- * Re-fetched by the control panel once its WebSocket is open. The server component already
- * supplies a snapshot for first paint; this closes the window between that render and the
- * socket being ready, so nothing that changed in between is missed.
- */
+/** The server component's snapshot can be stale before the WebSocket opens; this route re-fetches to cover that gap. */
 export async function GET(
   req: Request,
   { params }: { params: Promise<{ id: string }> }

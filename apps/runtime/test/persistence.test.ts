@@ -8,14 +8,7 @@ import { goofInstances } from "@goofs/db";
 import { createTestPlatform, seededGoof, type TestPlatform } from "./harness";
 import { InstancePersistence } from "../src/goof/persistence";
 
-/**
- * Long enough that the timer cannot fire during a test.
- *
- * A window short enough to wait out is a window a loaded machine can cross between the last
- * `update()` and the assertion below it — which would report a coalescing bug that is not
- * there. Nothing here needs the timer to fire: what is being asserted is that writes wait for
- * `flush()`, and `flush()` is called explicitly.
- */
+/** Keep the coalesce window long enough that the timer cannot fire mid-test; a short window yields false coalescing failures on a loaded machine. */
 const COALESCE_MS = 30_000;
 
 describe("durable instance state routes through one writer", () => {
@@ -97,11 +90,6 @@ describe("durable instance state routes through one writer", () => {
     durable.dispose();
   });
 
-  /**
-   * The guard the whole design rests on. Extending DurablePatch without saying where the field
-   * goes must fail loudly — silently dropping a durable write is precisely the bug that
-   * per-primitive persistence wiring produces.
-   */
   test("a field with no declared target throws instead of being dropped", () => {
     const durable = open();
 

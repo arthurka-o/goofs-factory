@@ -4,18 +4,6 @@ import type { GoofBundleFiles } from "@goofs/goof-sdk";
 import { readBundle } from "./harness";
 import { runBundleTests } from "../src/generation/test-runner";
 
-/**
- * The generated-test path, proven against the two hand-written bundles.
- *
- * Both, and for the same reason every other contract check is written against both: a runner
- * that worked for one goof would be indistinguishable from one hardcoded to it. Bingo drives
- * everything through controls and uses no capabilities; spotlight drives through chat, the
- * pool and TTS. Between them the driver's whole surface is exercised.
- *
- * The last test here is the one that matters most. A runner that reported every bundle as
- * passing would look exactly like a working one from the other two.
- */
-
 describe("a bundle's own tests", () => {
   for (const slug of ["spotlight", "bingo", "soundboard"]) {
     test(`${slug} passes its own logic.test.ts`, async () => {
@@ -33,9 +21,7 @@ describe("a bundle's own tests", () => {
 
   test("a goof that stops doing its job fails its own tests", async () => {
     const files = await readBundle("bingo");
-    // Marking a square becomes a no-op. It still typechecks, still lints, still compiles, and
-    // still renders a board — which is exactly the class of defect generation produces and
-    // static validation cannot see.
+    // Dropping `marked` from the publish is silent: it typechecks, lints, compiles, and still renders a board.
     files["logic.ts"] = files["logic.ts"].replace(
       "void goof.state.publish({ marked: next.marked, lines: next.lines });",
       "void goof.state.publish({ lines: next.lines });"
@@ -68,14 +54,6 @@ describe("a bundle's own tests", () => {
   });
 });
 
-/**
- * Bingo, with a mark that fades on its own after five seconds.
- *
- * The shape of sentence called out as unassertable: *"the card stays on screen
- * for five seconds before fading out"* is a real timer, and `test.advance` used to move
- * `goof.now()` and nothing else — so a case written for it could never pass, and the repair
- * loop's answer was to keep buying rounds to fix a goof that was already right.
- */
 const TIMED_FADE =
   "    void goof.state.publish({ marked: next.marked, lines: next.lines });\n    republish(next);";
 const FADING_FADE =
@@ -121,12 +99,7 @@ describe("a goof whose behaviour is a delay", () => {
     assert.deepEqual(await runBundleTests(files), []);
   });
 
-  /**
-   * The negative control, and the one that matters. If the harness fired every timer the moment
-   * it was set, the case above would pass and so would this one — and "five seconds" would be a
-   * fiction the harness told the model, which is worse than the gap it closed. A timer that has
-   * not been advanced to has not fired.
-   */
+  /** A timer that has not been advanced to has not fired. */
   test("a timer the case never advances to does not fire", async () => {
     const files = await bingoWithFadingMark(
       singleCase(
@@ -184,20 +157,7 @@ describe("a goof whose behaviour is a delay", () => {
   });
 });
 
-/**
- * What the child process is for.
- *
- * Each of these is a bundle that, run in the runtime's own process, would take the runtime
- * with it — a hang, an exit, a read of the environment the runtime was started with. They are
- * written by replacing bingo's `logic.test.ts` wholesale, because the defect has to live in
- * generated code that the platform agreed to run, which is exactly what a bundle's own tests
- * are.
- *
- * `globalThis.process` rather than `process`: the lint ban is written against the bare
- * identifier, and reaching it through the global object walks straight past it. That is a real
- * gap in a static check and it is the argument for the process boundary underneath — a bundle
- * only has to be caught by one of the two.
- */
+/** The lint ban covers the bare `process` identifier; `globalThis.process` reaches the API past it. */
 function bingoWithTest(source: string): Promise<GoofBundleFiles> {
   return readBundle("bingo").then((files) => ({ ...files, "logic.test.ts": source }));
 }

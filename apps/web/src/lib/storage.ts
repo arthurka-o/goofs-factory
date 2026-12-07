@@ -3,14 +3,7 @@ import { env } from "./env";
 import { platformAssetsBytes } from "./usage";
 import { ttsCacheBytes } from "./tts-cache";
 
-/**
- * Closed-beta storage breakdown — assets + TTS — compared to the platform total cap. Returned
- * to the admin page as the "where are we spending our bytes" headline.
- *
- * The TTS half is the cache directory's own size, walked by `./tts-cache` — the same walk the
- * upload path does, so the number the admin reads and the number the platform cap is checked
- * against are the same bytes rather than two measurements of the same directory.
- */
+/** ttsBytes comes from walking ./tts-cache, which must be the same directory the upload path writes to. */
 
 export interface PlatformStorage {
   assetsBytes: number;

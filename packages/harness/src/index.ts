@@ -1,9 +1,5 @@
 export * from "./api";
-/**
- * The ports the harness is driven through, and the usage sum that keeps a multi-call turn's
- * cost honest. `addUsage` stays exported because it is the one implementation of "add up what
- * several calls cost" — a second copy of that arithmetic is a second thing to get wrong.
- */
+/** Sum usage across several calls with `addUsage`; a second copy of that arithmetic is a second thing to get wrong. */
 export {
   addUsage,
   type BundleFiles,

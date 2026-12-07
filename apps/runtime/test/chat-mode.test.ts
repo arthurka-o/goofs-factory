@@ -8,14 +8,8 @@ import { createInstance } from "../src/goof/seed";
 import { createTestPlatform, seededGoof, waitFor, type TestPlatform } from "./harness";
 
 /**
- * Chat mode is **per instance**, not per process: a goof on air reading the real channel and
- * a goof being rehearsed against the fabricated cast run at the same time, each wired to its
- * own source. This is the property that lets a streamer build a second goof mid-broadcast
- * without pulling the first one off real chat.
- *
- * `platform.simulated` is the dry cast; `platform.twitch` stands in for the real platform
- * source (a `SimulatedChatSource` wearing the Twitch identity). An instance hears exactly one
- * of them, chosen by its persisted `chatMode`.
+ * `platform.twitch` and `platform.simulated` are both `SimulatedChatSource`s; no instance reaches real Twitch.
+ * An instance hears exactly one source, chosen by its persisted `chatMode`.
  */
 
 const SPOTLIGHT = "def-spotlight";

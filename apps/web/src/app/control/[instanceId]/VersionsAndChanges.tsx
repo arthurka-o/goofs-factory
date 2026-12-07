@@ -5,13 +5,6 @@ import type { VersionSummary } from "@goofs/types";
 import type { VersionsView } from "@/lib/runtime";
 import { Chat } from "./Chat";
 
-/**
- * The versions of the goof this instance runs, and the chat that adds to them.
- *
- * A turn that changed files is version N+1 and the instance stays where it is: the streamer
- * chooses when to move, with "Switch to this". Every version is kept, with the changelog that
- * explains it.
- */
 export function VersionsAndChanges({ instanceId, onChanged }: { instanceId: string; onChanged: () => void }) {
   const [view, setView] = useState<VersionsView | null>(null);
   const [busy, setBusy] = useState<string | null>(null);

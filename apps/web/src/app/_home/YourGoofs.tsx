@@ -12,12 +12,6 @@ export interface GoofRow {
   overlayToken: string;
 }
 
-/**
- * The "Your goofs" section. One "Customize" button in the header puts the whole grid into a
- * customize state — today that just surfaces a delete control on each card, but it is the home
- * for anything else that manages an installed goof rather than operating it (reorder, rename,
- * duplicate, …). Out of customize state the cards only do the everyday things: start, open, copy.
- */
 export function YourGoofs({ goofs, siteUrl }: { goofs: GoofRow[]; siteUrl: string }) {
   const [customizing, setCustomizing] = useState(false);
 

@@ -7,17 +7,6 @@ import type { GoofTestCase, PlatformId } from "@goofs/goof-sdk";
 import { countBeats, usesBeatPacing } from "../src/goof/beats";
 import { readAllBundleFiles, readBundleFiles } from "../src/goof/bundle-files";
 
-/**
- * The two duplications this file guards, both of which failed *quietly* when they drifted.
- *
- * The beat scan is asked two different questions by two different callers — the panel counts
- * a case's beats, the take player asks whether there are any — and the bundle reader is
- * asked two different questions by two different callers — the seeder wants a bundle's
- * source, the test harness wants everything the loader will be handed. Both are one
- * implementation now, and these are the tests that say what each answer has to be.
- */
-
-/** The bits of the test handle a case touches. The scan reads the source; it never runs it. */
 interface BeatTest {
   beat(label: string): void;
   say(text: string): void;
@@ -63,9 +52,7 @@ describe("the beat scan", () => {
   });
 
   test("the count and the pacing question are the same scan", () => {
-    // The panel counts beats and the take player asks whether there are any. If the two ever
-    // read different patterns again, a case the panel calls watchable would be paced per
-    // action — a take the streamer watches stutter.
+    // If the panel and the take player read different patterns, a case the panel calls watchable gets paced per action and the watched take stutters.
     for (const run of [twoBeats, noBeats]) {
       assert.equal(usesBeatPacing(run), countBeats(run) > 0);
     }
@@ -94,9 +81,7 @@ describe("the bundle readers", () => {
   });
 
   test("the unfiltered reader reads everything the loader will be handed", async () => {
-    // The harness's reader, deliberately wider: the loader's job is to compile whatever a
-    // bundle contains, and a reader that filtered by extension would quietly stop handing it
-    // the cases it exists to handle.
+    // The harness reader must not filter by extension; the loader compiles everything a bundle contains.
     const dir = await bundleDir();
     try {
       const files = await readAllBundleFiles(dir);

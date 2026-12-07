@@ -4,11 +4,8 @@ import { env } from "@/lib/env";
 import { authorizeUrl } from "@/lib/twitch";
 
 /**
- * Step one of sign-in: bounce to Twitch's consent screen.
- *
- * The `state` value is stored in an httpOnly cookie and checked on the way back — the only
- * thing standing between this and a login-CSRF. Short-lived because a consent screen left open
- * for ten minutes is already abandoned.
+ * The `state` value is stored in an httpOnly cookie and verified on the callback.
+ * It is the only defense against a login-CSRF.
  */
 export async function GET() {
   if (!env.twitchClientId) {

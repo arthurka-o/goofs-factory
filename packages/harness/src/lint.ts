@@ -1,20 +1,10 @@
-/**
- * The APIs a generated bundle may not reach. Generated code can only reach the outside world through
- * the capabilities handed to it in `GoofContext`, so anything that would open a second door is banned
- * outright rather than trusted not to appear — a goof's view renders attacker-controlled chat text and
- * is itself model-written, so this is structural rather than a habit somebody remembers.
- */
+/** Generated code reaches the outside world only through the capabilities handed to it in `GoofContext`; any API that opens a second door is banned. */
 import { Linter } from "eslint";
 import tsParser from "@typescript-eslint/parser";
 import { BUNDLE_VIEW } from "@goofs/goof-sdk";
 import type { BundleFiles, Problem } from "./ports";
 
-/**
- * Ambient randomness and clock reads: the only bans here that are not about security. A goof draws from
- * `goof.random()` and `goof.now()` so a run can be replayed — a test written against `Math.random` fails one
- * run in twenty, and in a capped repair loop an intermittent test is worse than none. In a view they are a
- * purity ban instead: a re-render can happen at any time.
- */
+/** Use `goof.random()` and `goof.now()` instead of `Math.random` and `Date.now`; a view must stay pure because a re-render can happen at any time. */
 const NONDETERMINISM = [
   {
     selector: "MemberExpression[object.name='Math'][property.name='random']",
@@ -43,20 +33,10 @@ const NONDETERMINISM = [
   },
 ];
 
-/**
- * The only packages a bundle may import.
- *
- * A goof reaches the outside world through the context object it is handed. Importing the
- * platform instead reaches past that: the bundle pulls in the database, or another shared
- * package, and gets capabilities it was never given.
- */
+/** A bundle may import only `@goofs/goof-sdk` and `@goofs/overlay-primitives`; any other import grants capabilities it was never handed. */
 const ALLOWED_IMPORTS = new Set(["@goofs/goof-sdk", "@goofs/overlay-primitives"]);
 
-/**
- * The allow list, read off the parse tree. An esquery attribute selector cannot express it:
- * `!=` against a missing attribute is true, so "an import that is not allowed" also matches
- * every `export const` in the file.
- */
+/** An esquery selector cannot express the allow list: `!=` against a missing attribute is true, so a "not allowed import" selector also matches every `export const`. */
 function importOffences(source: string, path: string): Problem[] {
   const { ast } = tsParser.parseForESLint(source, {
     ecmaFeatures: { jsx: path.endsWith(".tsx") },
@@ -116,12 +96,7 @@ const UNIVERSAL_RULES: Linter.RulesRecord = {
   "no-restricted-syntax": ["error", ...UNIVERSAL],
 };
 
-/**
- * Extra bans for `view.tsx`, where React escaping interpolated text by default is most of the
- * "sanitize anything chat-derived" requirement met structurally and these close the hatches around
- * it. Spreads the universal record: overriding a single rule once dropped the rest, which quietly
- * exempted the one attacker-facing file from `no-restricted-globals`.
- */
+/** `VIEW_RULES` must spread `UNIVERSAL_RULES`: overriding a single rule drops the rest, exempting view.tsx from the universal bans. */
 const VIEW_RULES: Linter.RulesRecord = {
   ...UNIVERSAL_RULES,
   "no-restricted-syntax": [

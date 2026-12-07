@@ -1,61 +1,16 @@
-/**
- * A fake `setTimeout` / `setInterval` for the test harness, driven by `test.advance()`.
- *
- * **Why this exists.** A goof's behaviour is allowed to be a real timer — *"the card stays on
- * screen for five seconds before fading out"* is a sentence a streamer approves, and nothing
- * about it is unreasonable. The harness simply could not check it: `advance` moved `goof.now()`
- * and nothing else, so a `setTimeout` the goof set never fired. A case asserting on one was
- * unwinnable from round one, and the repair loop's response was to keep buying rounds to fix a
- * goof that was already right.
- *
- * **What it is.** The four timer globals are swapped for the shim for the duration of one case,
- * and swapped back after it. Timers are keyed to the same logical clock `goof.now()` reads, so
- * `advance(5000)` fires everything due within five logical seconds — in deadline order, settling
- * the harness's pending work between batches, which is the order a real event loop would have
- * run them in. It costs no real time, which is the property that makes such a case both
- * readable and reproducible.
- *
- * **What it is not.** Not a fake-timers library, and the line is drawn at what a goof can
- * actually reach:
- *
- * - `setImmediate` and `queueMicrotask` are left alone. Both already resolve in real time, and
- *   the harness's own {@link ../testing.settle} drains on `setImmediate`.
- * - `Date` is left alone. The harness dates chat messages with it, and a goof is expected to
- *   read time through `goof.now()`. A delay the goof derives from `Date.now()` still works —
- *   whatever number reaches `setTimeout` is relative, and that is all this cares about.
- * - A timer a case never advances to does not fire. Time moves when a test says it does, and
- *   nowhere else.
- *
- * **One consequence worth knowing about.** A goof whose `start` blocks on a timer — `await new
- * Promise(r => setTimeout(r, 1000))` before returning — now never returns from `start`, where
- * before it waited out the second in real time and carried on. That is the right way round: such
- * a goof cannot be driven from outside at all, and the worker timeout names the case that hung
- * instead of the case quietly passing on a wall-clock accident.
- */
-
-/** Node's `setTimeout` also accepts extra arguments, which it hands to the callback. */
+/** Only `setTimeout`, `setInterval`, `clearTimeout` and `clearInterval` are shimmed; `Date` and `queueMicrotask` stay real, so read time via `goof.now()`. */
 export type TimerCallback = (...args: unknown[]) => void;
 
 interface ScheduledTimer {
   id: number;
   /** Logical ms at which this next fires. */
   at: number;
-  /**
-   * The repeat period for an interval, `0` for a one-shot.
-   *
-   * A separate {@link ScheduledTimer.repeat} rather than "a period of zero means one-shot",
-   * because `setInterval(fn, 0)` is a real interval that repeats as fast as the loop allows and
-   * reading it as a one-shot would quietly stop it after its first tick.
-   */
+  /** `every` may be `0`, so use `repeat` rather than a zero period to tell a one-shot from an interval. */
   every: number;
   repeat: boolean;
   callback: TimerCallback;
   args: unknown[];
-  /**
-   * Insertion order, so two timers due at the same instant fire in the order they were set —
-   * the tiebreak a real event loop also applies, and the one a test that sets a chain of
-   * zero-delay timeouts quietly depends on.
-   */
+  /** Two timers due at the same instant fire in the order they were set, not in map order. */
   seq: number;
 }
 
@@ -66,9 +21,8 @@ export interface TestTimersOptions {
    */
   now: () => number;
   /**
-   * Ceiling on callbacks fired by one `advance`, so a 24-hour jump across a 1ms interval cannot
-   * turn a round into a hang. Reaching it is not a failure — a case asserting on a busy goof
-   * should see what it published, not an error about how it got there.
+   * Caps callbacks fired by one `advance` so a long jump across a short interval cannot hang a round.
+   * Hitting the cap is not an error; the round still sees what was published.
    */
   maxFiresPerAdvance?: number;
 }
@@ -112,12 +66,7 @@ export class TestTimers {
     this.installed = true;
   }
 
-  /**
-   * Put the real globals back.
-   *
-   * Anything still scheduled goes with them. The registry belongs to one case, and a leftover
-   * interval reaching the next case would be a timer the next test cannot see or cancel.
-   */
+  /** Restoring the real globals also discards every pending timer, so none leaks into the next case. */
   restore(): void {
     if (!this.installed) return;
     const g = globalThis as Record<string, unknown>;
@@ -140,18 +89,7 @@ export class TestTimers {
 
   readonly clearInterval = (id?: number): void => this.cancel(id);
 
-  /**
-   * Fire everything due at the current clock, and return how many callbacks ran.
-   *
-   * `settle` is the harness's own drain, called after each batch rather than once at the end: a
-   * callback that publishes state or starts a chain of its own has to land before the next
-   * batch decides what is due, or a `setTimeout` scheduling a `setTimeout` would fire the
-   * second one against a clock the first one has not been allowed to move yet.
-   *
-   * A callback that throws propagates out of here and up through the test case, which reports
-   * it as that case's failure. That is better than the alternative — an exception escaping into
-   * the worker's `uncaughtException` takes every remaining case with it.
-   */
+  /** A callback that throws propagates out of `fireDue` and fails that case; it must not escape to the worker's `uncaughtException`, which would kill every remaining case. */
   async fireDue(settle: () => Promise<void>): Promise<number> {
     let fired = 0;
 
@@ -167,12 +105,7 @@ export class TestTimers {
         // A callback earlier in this same batch may have cancelled this one.
         if (!this.timers.has(timer.id)) continue;
 
-        // Rescheduled before it runs, so a `clearInterval` from inside its own callback still
-        // finds a live handle to cancel — the same order the real event loop uses.
-        //
-        // From its own previous deadline, not from now. An interval over a 10s advance fires
-        // ten times, because ten seconds passed — advancing it by `now` instead would fold all
-        // ten into one and silently change the goof's rate for the rest of the case.
+        // An interval is rescheduled from its previous deadline, not from now, so a 10s advance over a 1s interval fires it ten times.
         if (timer.repeat) {
           timer.at += timer.every;
         } else {

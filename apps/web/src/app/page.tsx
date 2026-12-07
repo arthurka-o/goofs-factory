@@ -16,13 +16,7 @@ import { LibraryView } from "./_home/LibraryView";
 import { AssetLibraryView } from "./_home/AssetLibraryView";
 import { SettingsView } from "./_home/SettingsView";
 
-/**
- * The streamer's home. Logged out it is only a sign-in; logged in it is the dashboard app
- * shell — a functional top bar, a nav rail, and one section at a time on the right.
- *
- * Real where the data is (goofs, raw usage, Twitch identity); mocked and labelled where it is
- * not (goof-token balance, library, settings).
- */
+/** Goof-token balance, library, and settings are mocked; goofs, raw usage, and Twitch identity are real. */
 export const dynamic = "force-dynamic";
 
 const SECTIONS: SectionId[] = ["make", "goofs", "usage", "assets", "library", "settings"];
@@ -61,9 +55,7 @@ export default async function Home({
   const daily = dailyStreamerUsage(session.streamerId);
   const asset = assetUsage(session.streamerId);
 
-  // The builder context (placeholder + provider info) lives in the runtime — it is the worked
-  // example the model is taught from. If the runtime is down the dashboard still renders; the
-  // builder section handles the missing-context state.
+  // Context is null when the runtime is down; the dashboard still renders and the builder section shows the missing-context state.
   const context = await fetchCreateContext().catch(() => null);
 
   const sections: Record<SectionId, ReactNode> = {

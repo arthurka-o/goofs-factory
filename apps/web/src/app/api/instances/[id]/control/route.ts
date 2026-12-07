@@ -2,11 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { dispatchControl, RuntimeApiError } from "@/lib/runtime";
 import { instanceGuardFromRequest } from "@/lib/auth";
 
-/**
- * Goof control dispatch. The body is `{ controlId, value }` and is never validated against
- * an enumerated list — the platform does not know what controls a goof has published, and
- * `board:7` has to work without anyone having declared it ahead of time.
- */
+/** controlId is never validated against a list of known controls; any string such as `board:7` is accepted. */
 export async function POST(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }

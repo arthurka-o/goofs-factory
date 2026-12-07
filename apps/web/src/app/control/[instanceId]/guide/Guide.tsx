@@ -10,17 +10,7 @@ import {
 } from "react";
 import { GUIDE, STATUS_LABEL, type GuideEntry } from "./entries";
 
-/**
- * The guide layer: a toggleable annotation pass over the real panel.
- *
- * It is a *layer*, not a mode — the panel stays fully operable with it on, and pins are
- * separate click targets from the controls they annotate. That matters because the thing worth
- * explaining is usually what happens when you press the button, so making you choose between
- * reading and pressing would defeat it.
- *
- * Kept visually distinct from the product on purpose (see `.g-pin` / `.g-dock` in globals.css):
- * an annotation that looks like a feature is worse than no annotation.
- */
+/** The guide is a layer, not a mode: the panel stays fully operable with it on, and pins are separate click targets from the controls they annotate. */
 
 interface GuideApi {
   on: boolean;
@@ -74,12 +64,7 @@ export function GuideToggle() {
   );
 }
 
-/**
- * Wraps a piece of UI and hangs a pin off it.
- *
- * Renders its wrapper element unconditionally rather than only when the guide is on, so
- * turning the layer on cannot reflow the panel underneath it.
- */
+/** The wrapper element renders unconditionally, so toggling the guide on cannot reflow the panel underneath it. */
 export function G({
   id,
   as: Tag = "div",

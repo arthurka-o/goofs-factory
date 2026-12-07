@@ -7,21 +7,6 @@ import { SimulatedChatSource } from "../src/chat/simulated";
 import { SimulatedTwitchSource } from "@goofs/twitch";
 import { TakePlayer, type TakeRuntime } from "../src/goof/take-player";
 
-/**
- * The product promise, checked: **if a take passes in rehearsal it passes in CI.**
- *
- * A take replays a goof's own `logic.test.ts` case against its live instance, and CI runs the
- * same case against a fake context. Two copies of the assertion engine meant two verdicts for
- * the same case — and the copy that drifted was the one nobody was looking at, because the
- * take path only runs when a streamer is watching. There is one engine now
- * (`@goofs/platform-primitives`), and this file is what keeps it one: it runs the same case
- * down both paths and holds them to the same verdict and the same words.
- *
- * It would fail if a second copy of `deepEqual`, `show` or `AssertionFailed` ever came back:
- * a different equality rule flips the verdict, a different `show` changes the message, and a
- * different failure class stops being the harness's own.
- */
-
 type Case = GoofTestCase<unknown, PlatformId>;
 
 /** A stand-in for a running instance, shaped by `TakeRuntime`. */
@@ -72,11 +57,7 @@ function takeVerdict(events: RuntimeEvent[]) {
   );
 }
 
-/**
- * A case that fails on an assertion, and keeps hold of the failure it raised so the test can
- * compare it with CI's. Rethrowing keeps the case failing on both sides — the point is to
- * compare two failures, not to make one of them disappear.
- */
+/** Rethrow after capturing: the case must fail on both paths so the two failures can be compared. */
 function failingCase(caught: { error?: unknown }, message = "the pick differs"): Case {
   return {
     name: "a case whose assertion fails",

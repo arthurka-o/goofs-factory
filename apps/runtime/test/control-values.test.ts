@@ -5,11 +5,6 @@ import { asDescriptors, pruneControlValues } from "../src/goof/control-values";
 
 const text = (id: string): ControlDescriptor => ({ id, kind: "text", label: id });
 
-/**
- * Persisting a valued control's value is the point — a streamer's board or threshold has to
- * survive a restart and the gap between two streams. These cover the other half: what happens
- * when the control itself goes away, and what must survive anyway.
- */
 describe("stale control values are dropped when the code stops declaring them", () => {
   test("a control the new version does not declare loses its value", () => {
     const { values, dropped } = pruneControlValues(
@@ -22,12 +17,7 @@ describe("stale control values are dropped when the code stops declaring them", 
     assert.deepEqual(dropped, ["gone"]);
   });
 
-  /**
-   * The exclusion that matters. A goof may declare valued controls at runtime that appear in no
-   * manifest — a field per persona, a threshold per team — and those are the values a streamer
-   * would be most annoyed to lose. The platform cannot tell a runtime-invented id from a stale
-   * one, so it only acts on what two manifests disagree about.
-   */
+  /** Valued controls declared only at runtime are never dropped: the platform cannot tell a runtime-invented id from a stale one, so it only acts where two manifests disagree. */
   test("a value from no manifest at all is left alone", () => {
     const { values, dropped } = pruneControlValues(
       { "persona:3": "Tony", declared: "x" },

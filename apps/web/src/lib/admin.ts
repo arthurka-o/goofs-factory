@@ -3,15 +3,7 @@ import { redirect } from "next/navigation";
 import { getSession } from "./auth";
 import { env } from "./env";
 
-/**
- * Closed-beta has one admin: Arthur. The gate is a Twitch login string in env, compared
- * case-insensitively against the signed-in session's `twitchLogin`. Empty env disables the
- * admin pages — useful locally without committing the admin's login to a checked-in file.
- *
- * Returns the session when the viewer matches; otherwise redirects to the dashboard root with
- * a flash message left as a follow-up (the closed beta has no flash infrastructure yet, so the
- * redirect is silent for now — adding `?denied=admin` here will wire it up once one exists).
- */
+/** An empty admin login env var disables the admin pages for everyone; set it locally instead of committing the admin login. */
 export async function requireAdmin(): Promise<NonNullable<Awaited<ReturnType<typeof getSession>>>> {
   const session = await getSession();
   if (!session) redirect("/");

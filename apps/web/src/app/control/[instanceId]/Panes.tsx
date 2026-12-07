@@ -12,17 +12,6 @@ import type {
 import { ActionDeck, settingControls } from "./ActionDeck";
 import { G } from "./guide/Guide";
 
-/**
- * The two drawers that are not Revise: Setup and Developer.
- *
- * Both used to be disclosures at the foot of the rail. They are config and debug — neither is
- * a monitoring surface — so in a panel whose job is "what is on my stream right now" they open
- * on request and are closed the rest of the time. Setup is the set-once things; Developer is
- * raw output. The panel stays generic: every field here is either platform-owned (the OBS
- * link, voices, spend) or a control the goof itself declared.
- */
-
-/** One line of the goof's log, as it arrives over the socket. */
 export interface LogLine {
   level: string;
   message: string;
@@ -88,10 +77,7 @@ export function SetupPane({
         />
       </G>
 
-      {/* Transparency is a stated product requirement, not a diagnostic — the compact readout
-          in the status bar is the glance; this is the breakdown, with the vendor named because
-          it is what makes the numbers mean anything. Raw quantities, because the token rates
-          do not exist yet and a made-up number here would be worse than an honest one. */}
+      {/* These are raw metered quantities, not money: token rates are undefined, so no cost figure is shown. */}
       <G id="spend" as="section" className="rail-sec">
         <h3>Spend</h3>
         <Spend usage={snapshot.usage} />
@@ -167,15 +153,7 @@ export function DevPane({
   );
 }
 
-/* --------------------------------------------------------------------------------------- */
-
-/**
- * The status-bar glance at what this instance has spent, in the units vendors bill on.
- *
- * Deliberately not money and not goof tokens: the conversion rates are an open question, and a
- * placeholder currency figure on a streamer's screen would be believed. An unpriced character
- * count is visibly a raw quantity. The breakdown, with vendors, is in the Setup drawer.
- */
+/* Counts are raw quantities, not money — conversion rates are undefined and a placeholder currency figure would be believed. */
 export function SpendTally({ usage }: { usage: InstanceUsage }) {
   if (usage.tts.calls === 0 && usage.llm.calls === 0) return null;
 
@@ -243,11 +221,6 @@ function Spend({ usage }: { usage: InstanceUsage }) {
   );
 }
 
-/**
- * Alias -> provider voice id. Aliases a goof has actually asked for are offered as one-click
- * additions, because otherwise a streamer has no way to discover what a generated goof decided
- * to call its voices.
- */
 function VoiceBindings({
   bindings,
   requested,
@@ -294,9 +267,7 @@ function VoiceBindings({
             onChange={(e) => edit(index, { alias: e.target.value })}
             onBlur={() => commit(rows)}
           />
-          {/* The vendor sits on the binding, not on the deployment: a cheap voice for filler
-              and an expensive one for the punchline is a judgement per role, and it is the
-              only place a streamer can make it. */}
+          {/* Vendor is chosen per role binding, not per deployment; different roles may use different vendors. */}
           <select
             value={binding.provider}
             aria-label={`Vendor for ${alias || "this role"}`}

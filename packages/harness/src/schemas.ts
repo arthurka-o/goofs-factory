@@ -1,11 +1,4 @@
-/**
- * Every answer the model can give, as a schema, and the rules that turn a raw answer into
- * something the next stage can trust.
- *
- * The schemas are flat and every field is required: optional fields and nesting are where
- * OpenAI-compatible vendors stop being compatible. Field descriptions are one short line each —
- * the guidance that used to live here is prompt text and belongs in `prompts/*.md`.
- */
+/** Schemas stay flat and every field is required; optional or nested fields break OpenAI-compatible vendors. */
 import { z } from "zod";
 import {
   BUNDLE_CAPABILITIES,
@@ -23,10 +16,6 @@ export const MAX_SCENARIOS = 7;
 
 /** A changelog longer than this is a summary nobody reads. */
 export const MAX_CHANGELOG_LINES = 3;
-
-/* --------------------------------------------------------------------------------------- */
-/* Triage: can we build it, and will we                                                       */
-/* --------------------------------------------------------------------------------------- */
 
 export const triageSchema = z.object({
   verdict: z
@@ -62,12 +51,7 @@ export interface TriageVerdict {
   buildable?: string;
 }
 
-/**
- * The one rule the prompt cannot enforce on itself: **a refusal that names nothing is not a
- * refusal.** A model asked to judge will sometimes decline on a feeling, and that reaches a
- * streamer as a flat no with no recourse. Downgrading to `build` costs a generation that might
- * fail; withholding costs the streamer entirely.
- */
+/** A `cannot_build` with no `missing` and a `will_not_build` with no `reason` are downgraded to `build`. */
 export function normalizeTriage(answer: TriageAnswer): TriageVerdict {
   const reason = answer.reason.trim();
   const missing = answer.missing.trim();
@@ -84,21 +68,14 @@ export function normalizeTriage(answer: TriageAnswer): TriageVerdict {
     verdict,
     reason,
     ...(verdict === "cannot_build" && missing.length > 0 ? { missing } : {}),
-    // A partial yes only means anything when both halves arrived. One without the other is a
-    // model half-answering a question it was not asked, and building the original is the honest
-    // reading.
+    // A partial yes requires both `dropped` and `buildable`; one alone is a half-answer, so the original is built.
     ...(verdict === "build" && dropped.length > 0 && buildable.length > 0
       ? { dropped, buildable }
       : {}),
   };
 }
 
-/**
- * The verdict as a screen has to present it, or `undefined` for a description that goes straight
- * through. A partial yes stops the build rather than quietly building the narrower goof: triage
- * may propose dropping a clause, it may not decide on the streamer's behalf that they did not
- * want it.
- */
+/** A partial yes stops the build: triage may propose dropping a clause, it may not decide for the streamer. */
 export function triageReport(verdict: TriageVerdict): TriageReport | undefined {
   if (verdict.verdict === "cannot_build") {
     return { outcome: "cannot_build", reason: verdict.reason, missing: verdict.missing, overridable: true };
@@ -118,10 +95,6 @@ export function triageReport(verdict: TriageVerdict): TriageReport | undefined {
   return undefined;
 }
 
-/* --------------------------------------------------------------------------------------- */
-/* Scenarios: what the goof will do, as sentences, before any code exists                      */
-/* --------------------------------------------------------------------------------------- */
-
 export const scenariosSchema = z.object({
   scenarios: z
     .array(
@@ -139,16 +112,6 @@ export const scenariosSchema = z.object({
     .describe("About five sentences describing what this goof will do."),
 });
 
-/**
- * Trim, drop the empty ones, drop repeats, cut to {@link MAX_SCENARIOS}. The cap is enforced
- * rather than requested: a model told "about five" that answers with twelve has produced a
- * screen that looks like it is working. Duplicates go because a repeated sentence reads as two
- * decisions and edits as one.
- *
- * An empty list is returned as an empty list. Nothing here invents a sentence to cover for a
- * model that produced none: a screen with no scenarios is a visible failure, a screen with one
- * fabricated sentence is a lie the streamer approves.
- */
 export function normalizeScenarios(list: { text: string; outward: boolean }[]): Scenario[] {
   const seen = new Set<string>();
   const kept: Scenario[] = [];
@@ -164,10 +127,6 @@ export function normalizeScenarios(list: { text: string; outward: boolean }[]): 
 
   return kept;
 }
-
-/* --------------------------------------------------------------------------------------- */
-/* Triage over the sentences the streamer wrote                                                */
-/* --------------------------------------------------------------------------------------- */
 
 export const scenarioTriageSchema = z.object({
   problems: z
@@ -205,12 +164,7 @@ export interface ScenarioTriage {
   refusal?: string;
 }
 
-/**
- * The same rule as {@link normalizeTriage} per sentence, plus two about a model answering a
- * question it was not asked: a verdict on a sentence nobody submitted for judgement is dropped
- * (re-litigating an untouched draft would let one call undo an approval the streamer gave), and
- * an index pointing at no sentence is dropped rather than clamped.
- */
+/** Verdicts on sentences nobody submitted for judgement are dropped; an index naming no sentence is dropped, not clamped. */
 export function normalizeScenarioTriage(
   answer: z.infer<typeof scenarioTriageSchema>,
   scenarios: Scenario[],
@@ -252,23 +206,11 @@ export function normalizeScenarioTriage(
   };
 }
 
-/* --------------------------------------------------------------------------------------- */
-/* Code                                                                                       */
-/* --------------------------------------------------------------------------------------- */
-
 export const testsSchema = z.object({
   tests: z.string().describe(`The contents of ${BUNDLE_TEST}.`),
 });
 
-/**
- * The bundle comes back as named string fields rather than a map of filename to contents: the
- * file set is closed, so an open map only buys the model the freedom to invent `helpers.ts` and
- * fail the shape check for it.
- *
- * `tests` is deliberately not a field here, and the absence is a mechanism: the acceptance
- * criteria are written by their own earlier call and injected, so a round told its test is
- * failing has no channel through which to weaken it.
- */
+/** `tests` is deliberately absent from the bundle schema: acceptance criteria come from an earlier call, so a failing round cannot weaken them. */
 export const bundleSchema = z.object({
   name: z.string().describe("A short name for this goof, in the streamer's own terms."),
   summary: z.string().describe("One sentence describing what it does, for the streamer."),
@@ -293,11 +235,6 @@ export const changelogSchema = z.object({
   lines: z.array(z.string()).describe("One to three plain sentences: what the goof does differently now."),
 });
 
-/**
- * Code arriving inside a JSON string field is sometimes fenced anyway, because a model that has
- * spent its whole life wrapping code in backticks does not stop for a schema. Stripping it costs
- * three lines; not stripping it costs a repair round on a file whose first line is "```ts".
- */
 export function stripFence(source: string): string {
   const fenced = /^\s*```(?:[a-zA-Z]*)\n([\s\S]*?)\n?```\s*$/.exec(source);
   return (fenced ? fenced[1] : source).trim();
@@ -331,13 +268,7 @@ export function bundleAnswerToFiles(answer: BundleAnswer, tests: string): Bundle
   return files;
 }
 
-/**
- * Which approved sentences have no case named after them.
- *
- * A substring search over the source rather than a parse: the name is a string literal and every
- * quoting style a model might reach for contains the sentence as written. Whitespace-insensitive,
- * so a name broken across two source lines still matches.
- */
+/** Matching is a whitespace-insensitive substring search, not a parse, so a name split across source lines still matches. */
 export function missingScenarioCases(tests: string, scenarios: Scenario[]): Scenario[] {
   const flattened = flatten(tests);
   return scenarios.filter((scenario) => !flattened.includes(flatten(scenario.text)));

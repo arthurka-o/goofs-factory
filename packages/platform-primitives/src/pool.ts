@@ -5,27 +5,13 @@ export interface PoolRegistryDeps {
   /** Pools restored from the state snapshot, keyed by command. */
   restored: Record<string, Viewer[]>;
   onChange: (pools: Record<string, Viewer[]>) => void;
-  /**
-   * The same source of randomness the goof gets as `goof.random`.
-   *
-   * Passed in rather than reached for, because `pickRandom` is the one platform primitive
-   * whose *result* a goof's test asserts on: "rerolling picks somebody in the pool" is
-   * checkable either way, but "rerolling twice in a row picks the same person" needs the
-   * platform's own draw to be reproducible too. A pool that ignored the seed would make the
-   * seed a half-measure.
-   */
+  /** random must be the same seeded source as `goof.random`; rerolling twice in a row must pick the same viewer. */
   random: () => number;
 }
 
 /**
- * Opt-in viewer pools. Viewers join by typing the pool's command; we never use the raw
- * `chatters` API, because being TTS'd and shown on stream is high-visibility enough that
- * consent-by-opt-in is the right default. (`chatters` stays a documented fallback if a pool
- * runs dry.)
- *
- * Pools are the *platform's* to store, not the goof's: losing one mid-stream would mean
- * asking every viewer to re-join, which is precisely the visible failure durable state
- * exists to prevent.
+ * Viewers join only by typing the pool's command; never add viewers via the raw `chatters` API.
+ * Fall back to `chatters` only when a pool runs dry.
  */
 export class PoolRegistry {
   private pools = new Map<string, Map<string, Viewer>>();

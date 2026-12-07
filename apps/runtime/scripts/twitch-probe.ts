@@ -1,17 +1,4 @@
-/**
- * Connects to real Twitch chat with the stored credentials and reports what actually happened.
- *
- * The counterpart of `llm-probe` and `tts-probe`, and it exists for a sharper version of their
- * reason. Those vendors degrade quietly to a fixture; Twitch degrades to *silence that looks
- * like an idle channel*. A wrong scope, an expired grant and a chat nobody has typed in yet all
- * present as zero messages, so the only honest check is to connect for real, confirm Twitch
- * accepted the subscription, and say which of those three it is.
- *
- * Read-only unless asked: it listens, and only sends if `--send` is passed, because the write
- * path puts text in a real channel that real viewers can see.
- *
- *   pnpm --filter @goofs/runtime twitch-probe -- [seconds] [--send]
- */
+/** Read-only unless `--send` is passed; `--send` posts text to a real channel that real viewers can see. */
 import { TwitchChatSource } from "../src/chat/twitch";
 import { dropSep, fail } from "./lib/cli";
 import { assertGrant, preflight, readGrant, resolveSession } from "./lib/twitch";
@@ -25,9 +12,7 @@ const row = await preflight();
 
 const { auth, session } = await resolveSession();
 
-// The grant before the connection: a scope this token does not carry is the difference between
-// "the channel was quiet" and "chat could never have arrived", and only one of those is a
-// channel problem.
+// A missing scope means chat could never have arrived, not that the channel was quiet.
 assertGrant(await readGrant(session));
 
 const source = new TwitchChatSource(auth);

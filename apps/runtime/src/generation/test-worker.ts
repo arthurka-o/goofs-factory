@@ -3,22 +3,7 @@ import type { Problem } from "@goofs/types";
 import { runGoofTests } from "@goofs/platform-primitives";
 import { compileBundle } from "../goof/loader";
 
-/**
- * The child half of {@link ../generation/test-runner.runBundleTests}: compiles a generated bundle and
- * runs its own `logic.test.ts`, in a process that is expendable.
- *
- * Everything model-written executes here and nowhere else. That is the entire point — the
- * parent can kill this process at any moment and lose nothing but a result it was going to
- * treat as a failure anyway, which is what makes a generated `while (true)` a failed round
- * instead of a hung runtime.
- *
- * **Editing this file does not restart `pnpm dev`.** The parent spawns it by path rather than
- * importing it, so it is not in the module graph `tsx watch` watches — touch a file the
- * runtime actually imports. The watcher only sees the module graph, and this file is not
- * in it.
- */
-
-/** Parent → child, once, over IPC. */
+/** Editing this file does not restart `pnpm dev`: the parent spawns it by path, so it is outside the `tsx watch` module graph. */
 export interface TestWorkerRequest {
   files: GoofBundleFiles;
   /** Parent-owned scratch dir. The parent cleans it up, because a killed child cannot. */
@@ -62,9 +47,6 @@ async function handle(request: TestWorkerRequest): Promise<Problem[]> {
       onCaseStart: (name) => send({ type: "progress", stage: "case", name }),
     });
 
-    // The test's own name, not just its assertion message: a repair round that is told "the
-    // top row wins — expected [[0,1,2,3,4]], got []" can see both what was being asserted and
-    // what happened, and those are different halves of the same sentence.
     return results
       .filter((result) => !result.passed)
       .map((result) => ({
@@ -79,11 +61,7 @@ async function handle(request: TestWorkerRequest): Promise<Problem[]> {
   }
 }
 
-/**
- * A goof can leave a timer or an open handle behind, so this exits explicitly rather than
- * waiting for the event loop to drain. Without it a bundle whose `start` set an interval
- * would be indistinguishable from one that hangs, and would burn the parent's whole timeout.
- */
+/** A generated bundle can leave a timer or open handle behind, so this exits explicitly; otherwise it would burn the parent's whole timeout. */
 function finish(problems: Problem[]): void {
   process.send?.({ type: "done", problems } satisfies TestWorkerMessage, () => process.exit(0));
 }

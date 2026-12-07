@@ -3,9 +3,8 @@ import { fetchChat, sendChat } from "@/lib/runtime";
 import { instanceGate, runtimeFailure } from "@/lib/guards";
 
 /**
- * The chat over one instance. A message is a job like a build is (the same `/api/goofs/[jobId]`
- * poll follows it), and a turn that changed files is a new version the streamer promotes from
- * the Versions panel — the instance is never repinned from here.
+ * Chat returns a job id; poll /api/goofs/[jobId] for the result, as with builds.
+ * Chat never repins the instance; changed files become a version promoted from the Versions panel.
  */
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;

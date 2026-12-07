@@ -33,11 +33,7 @@ function director(overrides: Partial<ConstructorParameters<typeof SpeechDirector
   return { instance, delivered };
 }
 
-/**
- * The regression this file exists for. speak() used to await the channel hold, so it resolved
- * when the line notionally *finished* rather than when it was dispatched — blocking the goof's
- * handler for seconds and contradicting the SDK contract.
- */
+/** speak() resolves when the line is dispatched, not after the estimated playback; awaiting it blocks the calling handler. */
 test("speak() resolves on dispatch, not after the estimated playback", async () => {
   const { instance, delivered } = director();
 

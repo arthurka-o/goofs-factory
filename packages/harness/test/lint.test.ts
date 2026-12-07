@@ -2,11 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { lintBundle } from "../src/lint";
 
-/**
- * Each ban is asserted to actually fire. A rule set that silently matches nothing looks exactly like
- * a rule set that is working, which is the failure mode worth guarding against when the thing being
- * checked is generated code nobody reads.
- */
+/** A ban rule that matches nothing passes these tests, so every new ban needs its own assertion. */
 const messages = (path: string, source: string) =>
   lintBundle({ [path]: source })
     .map((problem) => problem.message)
@@ -56,9 +52,6 @@ test("a view gets the extra bans and keeps the universal ones", () => {
 });
 
 test("capabilities are handed in, never imported", () => {
-  // The ban list's message has always said "only static imports from the goof SDK are
-  // allowed". Nothing checked it, so a bundle could import the platform directly — and
-  // esbuild bundles whatever resolves, so `@goofs/db` would have come along with it.
   assert.match(messages("logic.ts", `import { zod } from "zod";`), /data literal, not a schema object/);
   assert.match(
     messages("logic.ts", `import { tts } from "@goofs/platform-primitives";`),

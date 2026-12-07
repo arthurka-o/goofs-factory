@@ -7,17 +7,8 @@ import type { TakeEvent } from "./ControlPanel";
 import { G } from "./guide/Guide";
 
 /**
- * The chat panel, shaped like the one a streamer already has open next to OBS — colored names,
- * dense lines, a compose box at the foot.
- *
- * It is also the rehearsal surface. In Test mode on simulated chat it carries:
- *
- * - **Takes** — this goof's own `logic.test.ts` cases, played against the live instance so the
- *   streamer watches each one unfold on the overlay. Auto paces itself; Step waits for a click.
- * - **Filler** — a dumb on/off trickle of canned ambient lines so the pane is not frozen.
- * - **Inject** — the compose box, one message as a named fake viewer.
- *
- * On the real channel it is just a window: none of the above reaches live chat.
+ * Test-mode rehearsal controls — takes, filler, inject — never reach the live channel.
+ * The compose box sends only as a named fake viewer.
  */
 
 export interface ActiveTake {
@@ -146,10 +137,6 @@ function TakeDeck({
 }) {
   const [mode, setMode] = useState<"auto" | "step">("auto");
 
-  // A take with two or more beats is a situation worth watching — the headline the pipeline is
-  // asked to lead with. One with fewer is an empty/repeat/restart check: real, but not a show.
-  // If nothing clears the bar (an older or weakly-generated goof) everything stays in the main
-  // list rather than hiding behind a disclosure.
   const { featured, checks } = useMemo(() => {
     const watchable = rehearsal.takes.filter((t) => t.beats >= 2);
     return watchable.length === 0

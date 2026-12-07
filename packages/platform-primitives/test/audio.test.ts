@@ -23,14 +23,7 @@ function director(awaitTimeoutMs = 10_000) {
   return { clips, delivered };
 }
 
-/**
- * The same completion contract `speech.test.ts` establishes for `tts.speak`, applied to
- * `goof.audio.play`. Unlike speech there is no queue or channel budget to also exercise here —
- * a clip is never dropped or superseded by the director itself, only by the overlay's own
- * per-control channel — so what is asserted is narrower: dispatch is immediate, an awaiting
- * caller is released by the end signal or the timeout backstop, and a loop is released only by
- * an explicit stop or a superseding clip, never on its own.
- */
+/** The director never drops or supersedes a clip; only the overlay's per-control channel can end one. */
 describe("clip completion is reported by the overlay, not assumed", () => {
   test("a plain play resolves on dispatch; an awaiting one waits for the end signal", async () => {
     const { clips, delivered } = director();
@@ -72,10 +65,7 @@ describe("clip completion is reported by the overlay, not assumed", () => {
   });
 
   test("stopping a looping clip releases whoever was waiting on it", async () => {
-    // A loop never ends on its own — that is the whole point of the flag — so nothing but an
-    // explicit signal correlated to its id may resolve it. This stands in for what the overlay
-    // does: `goof.audio.stop` tears down the channel, which fires the same `onEnded` a natural
-    // finish would.
+    // A loop resolves only via an explicit end signal correlated to its id; `goof.audio.stop` fires the same `onEnded` as a natural finish.
     const { clips, delivered } = director();
 
     const awaited = clips.play(

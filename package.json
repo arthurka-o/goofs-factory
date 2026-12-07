@@ -20,7 +20,8 @@
     "globals": "^17.15.0",
     "turbo": "^2.10.10",
     "typescript": "^5.9.2",
-    "typescript-eslint": "^8.74.0"
+    "typescript-eslint": "^8.74.0",
+    "@goofs/eslint-rules": "workspace:*"
   },
   "packageManager": "pnpm@11.5.1"
 }

@@ -32,19 +32,8 @@ type Target = "snapshot" | "instance";
 interface FieldSpec {
   target: Target;
   /**
-   * Write through immediately instead of coalescing.
-   *
-   * The rule, and it is the whole reason this table exists: **coalesce what the goof drives,
-   * write through what a human drives and another process reads.** Snapshot fields change at
-   * goof frequency — a chatty goof publishing per chat message must not become a disk write per
-   * chat message. The instance-row fields change at human frequency and are read *by the web
-   * app in a different process* (the overlay's SSR pass and the control panel both read them
-   * off the row), so coalescing them buys nothing and opens a window where another process
-   * reads a stale value.
-   *
-   * Before this table the same split existed by accident: three call sites coalesced and one
-   * wrote through, with nothing recording which was intended. That is the failure worth
-   * designing out — not the divergence itself, which is correct.
+   * Instance fields are read by the web app in another process, so they write through immediately; coalescing them risks stale reads.
+   * Snapshot fields change at goof frequency and stay coalesced.
    */
   immediate?: boolean;
 }
@@ -65,16 +54,8 @@ type SnapshotPatch = Pick<DurablePatch, "version" | "data" | "controls" | "pool"
 type InstancePatch = Pick<DurablePatch, "controlValues" | "voiceBindings" | "running">;
 
 /**
- * Durable state for one goof instance, across both tables that hold it.
- *
- * Two different restarts both have to preserve state, and this handles the harder one: the
- * runtime process dying mid-stream (deploy, crash, VPS reboot). A streamer should not lose a
- * half-marked board because we deployed. Memory is the working copy; writes go through here.
- *
- * One writer rather than a persistence decision per primitive. Adding a primitive that owns
- * durable state means adding a key to `DurablePatch` and a row to `FIELDS` — not choosing,
- * again, between `store.update(...)` and a hand-rolled `db.update(goofInstances)` by looking
- * at whichever neighbour happened to be nearby.
+ * New durable state goes through this class: add a key to DurablePatch and a row to FIELDS.
+ * Do not hand-roll db.update(goofInstances) alongside it.
  */
 export class InstancePersistence {
   private pendingSnapshot: SnapshotPatch | null = null;

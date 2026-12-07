@@ -1,12 +1,4 @@
-/**
- * Per-stage budgets, as data.
- *
- * The numbers are starting values taken from what the current code spends, and the reasoning
- * levels are the measured ones: a gate is recognition and does not think; drafting thinks a
- * little; the calls that write code think hard, because cheaper rounds are worse rounds and a
- * worse round is another whole round. A stage is one call; only a chat turn has a tool loop to
- * bound. Re-measure with the CLI before treating any of it as settled.
- */
+/** A stage is one call; only a chat turn has a tool loop, so only one stage carries a `steps` cap. */
 import type { Caps } from "./ports";
 
 export const CAPS = {

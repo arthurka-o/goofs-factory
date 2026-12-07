@@ -2,44 +2,11 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
-/**
- * OBS's canvas. Every rendering of the preview is a scaled miniature of exactly this.
- *
- * 1920×1080 because that is OBS's default base resolution and what the overlay tokens are
- * sized for — `stage-safe-area` is 48px, an avatar is 220px, `font-size-2xl` is 64px, all
- * absolute. Laying the frame out at 720p would show those elements a third larger relative to
- * the stage than they land on an actual 1080p broadcast, which is the exact disagreement
- * between "looks right here" and "looks right in OBS" the preview exists to prevent.
- */
+/** Canvas must stay at OBS's 1920×1080 base resolution; absolute overlay tokens render a third larger at 720p than in OBS. */
 const CANVAS_W = 1920;
 const CANVAS_H = 1080;
 
-/**
- * The real overlay, in an iframe, at the same token-gated route OBS loads — the iframe adds
- * `?preview=1`, which swaps click-anywhere-to-unblock for a mute toggle this panel drives
- * (see `OverlayClient`). The pop-out window gets the bare URL, so it behaves like any tab.
- *
- * Deliberately not a reimplementation of the goof's view. If a preview renders the state
- * itself, it can agree with the panel while disagreeing with the stream — the one failure a
- * preview exists to prevent. Loading the actual route means "it looks right here" and "it looks
- * right in OBS" are the same claim.
- *
- * Two ways to see it bigger, because the controls — not the preview — are what the panel is
- * for:
- *
- * - **Expand**: the preview grows *in place*. The rail column widens and the preview grows with
- *   it, the deck stays right there and operable. This is the one for testing a change: press a
- *   control on the left, watch it land on the right, no window management.
- * - **Window**: the overlay route popped out on its own, to park on a second monitor next to
- *   OBS during an actual show.
- *
- * The iframe is inert (`pointer-events: none`) and starts muted regardless of size — audio is
- * the mute toggle's job, not a stray click's, so it can never double TTS onto the stream by
- * accident. It is always laid out at OBS's canvas size and scaled with a transform, never
- * stretched to the container: the overlay is responsive, so at a narrower width it lays out to
- * *that* width and composes differently from the stream — a preview that then looks fine while
- * disagreeing with OBS is the exact failure it exists to catch.
- */
+/** Never stretch the iframe to its container: lay it out at 1920×1080 and scale with a transform, or the responsive overlay composes differently than in OBS. */
 export function OverlayPreview({
   instanceId,
   overlayToken,
@@ -55,11 +22,6 @@ export function OverlayPreview({
   /** Controlled by the panel — it drives the desk grid, not just this card. */
   wide: boolean;
   onToggleWide?: () => void;
-  /**
-   * The test-mode stage: the preview is the whole point of the pane, so it is always open and
-   * always at size. Expand/Shrink and Hide would only be ways to break that, so they are gone;
-   * Window stays, for parking the overlay on a second monitor next to OBS.
-   */
   fixed?: boolean;
   /** Come up with audio on — test mode is "watching my own stream", and that has sound. */
   unmuted?: boolean;
@@ -148,9 +110,7 @@ function PreviewStage({
       const data = event.data as { type?: string; muted?: boolean } | null;
       if (data?.type !== "goofs:preview-audio-state") return;
       setMuted(Boolean(data.muted));
-      // Test mode wants sound without a click. Ask the overlay to unmute on its first report;
-      // if the browser refuses without a gesture in that frame, its next report re-mutes the
-      // chip and one click still fixes it.
+      // Auto-unmute can be refused without a user gesture; the overlay re-mutes on its next report and one click still fixes it.
       if (unmuted && data.muted && !autoUnmuteSent.current) {
         autoUnmuteSent.current = true;
         frameRef.current?.contentWindow?.postMessage(

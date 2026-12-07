@@ -4,19 +4,7 @@ import { motion } from "./motion";
 import { readNumericToken } from "./readToken";
 import { tokens } from "./tokens";
 
-/**
- * The component vocabulary, drawn from the Overlay line of every entry in the Goof Catalog
- * so the set is grounded in real goofs rather than invented. It is expected to grow as more
- * catalog goofs get built — a vocabulary derived from six entries will be wrong for the
- * seventh, and a library too rigid to extend would recreate the plugin-system failure this
- * product exists to avoid.
- */
-
-/**
- * A name on a pill. `emphasis` is for the one being spotlighted right now.
- *
- * @example <NameTag name="viewer42" emphasis />
- */
+/** @example <NameTag name="viewer42" emphasis /> */
 export function NameTag({
   name,
   emphasis = false,
@@ -87,31 +75,9 @@ export function Avatar({
 }
 
 /**
- * An avatar that moves to its **own** speaker's voice.
- *
- * Several speakers can be voiced at once — personas talking over each other, multiple
- * pieces reacting — so this binds to a named channel rather than to a global amplitude. The
- * motion itself lives here rather than in each generated view, which is what makes "all
- * TTS-driven overlays look consistent" a property of the system: every goof that voices
- * someone moves identically because it is the same component, not because each generated
- * view re-derived the same math.
- *
- * Amplitude is written straight to the element's transform rather than through React state.
- * At 60fps into an OBS Browser Source, re-rendering a component tree per frame competes with
- * video encoding on the streamer's own machine.
- *
- * **Every prop is optional, `imageUrl` included.** With no picture this is a named circle that
- * still moves to its speaker, which is the point: a goof that speaks does not need an image
- * control, an upload, or anything from the streamer to show *who is talking right now*. Reach
- * for it whenever a goof voices something.
- *
- * That is spelled out because the alternative is what actually happened. The first generated
- * goof that read chat aloud named its speaker correctly and then rendered a static panel, so
- * the line played with nothing on screen moving — the model had only ever been shown this
- * component with a picture, and read the picture as a requirement. **Speech with no bound
- * component is silent to the eye:** the amplitude is published to a channel nobody is
- * listening on, and the overlay looks broken while the audio is fine.
- *
+ * Drive amplitude via the element's transform, not React state; per-frame renders slow OBS encoding.
+ * Use for any voiced speech; imageUrl optional; unbound speech is silent to the eye.
+
  * @example <SpeakingAvatar speaker="narrator" name="Narrator" />
  */
 export function SpeakingAvatar({
@@ -151,11 +117,7 @@ export function SpeakingAvatar({
     <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: tokens.space[3] }}>
       <div
         ref={ref}
-        // Which channel this element is bound to, readable from the DOM. The binding is
-        // otherwise invisible — the transform is written imperatively and nothing about the
-        // rendered markup says whose voice moves it — so a wrong or missing subscription looks
-        // exactly like silence. The browser harness asserts per-speaker routing through this,
-        // and it is the same attribute to reach for when an overlay is motionless in OBS.
+        // data-goof-speaker shows which channel an element is bound to; check it when an overlay is motionless.
         data-goof-speaker={speaker}
         style={{
           transform: "scale(1) translateY(0)",
@@ -368,12 +330,7 @@ export function StatBar({
   );
 }
 
-/**
- * A curtain over the whole stage — "only N people can watch this stream". Children show only
- * while the curtain is down.
- *
- * @example <Veil open={viewers >= cap}>Only {cap} viewers can watch this stream</Veil>
- */
+/** @example <Veil open={viewers >= cap}>Only {cap} viewers can watch this stream</Veil> */
 export function Veil({
   open,
   children,

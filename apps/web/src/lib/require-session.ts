@@ -5,13 +5,7 @@ import { goofInstances, type GoofInstanceRow } from "@goofs/db";
 import { db } from "./db";
 import { getSession, type Session } from "./auth";
 
-/**
- * The Server-Component half of the session helpers. Kept apart from `./auth` because
- * `next/navigation` pulls in the app-router client context, which the route-handler tests
- * (run under `--conditions=react-server`) cannot load — and those only need `./auth`.
- */
-
-/** For pages that must not render without a login. */
+/** Route-handler tests run under `--conditions=react-server` and cannot load `next/navigation`; keep this module out of them. */
 export async function requireSession(): Promise<Session> {
   const session = await getSession();
   if (!session) redirect("/");
