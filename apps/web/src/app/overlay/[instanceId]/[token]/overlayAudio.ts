@@ -1,19 +1,7 @@
 import type { AudioBridge, SpeechFrame } from "@goofs/overlay-primitives";
 import { readNumericToken } from "@goofs/overlay-primitives";
 
-/**
- * The platform's audio graph, and the reason a goof never handles an audio URL.
- *
- * One analyser per *speaker*, not one globally: several voices may play at once, and each
- * bound component has to move to its own voice rather than to a summed amplitude. Keeping
- * this here rather than in generated view code is what makes consistent TTS presentation a
- * property of the system instead of something each generated goof is trusted to get right.
- *
- * Autoplay policy is handled here too. Browsers block audio without a user gesture; OBS's
- * Browser Source can be configured to allow it, but a streamer previewing the overlay URL in
- * Chrome would otherwise get silence and no explanation — a confusing failure with nothing
- * to do with the goof.
- */
+/** Browsers block audio without a user gesture; OBS Browser Source can be configured to allow it, but a Chrome preview of the overlay URL gets silence. */
 export class OverlayAudio implements AudioBridge {
   private context: AudioContext | null = null;
   /** Every channel routes through this on its way to the speakers; the preview mute toggle
@@ -26,13 +14,7 @@ export class OverlayAudio implements AudioBridge {
 
   constructor(
     private readonly themeRoot: () => Element | null,
-    /**
-     * Preview only. Come up muted — but muted here means the master gain is zero and the
-     * context keeps running, so lines play out silently *in real time*. Suspending instead
-     * froze them, and unmuting then replayed whatever was frozen from seconds ago; with a gain
-     * mute a finished line is simply gone, and a line still going is heard from its live
-     * position, in sync with the avatar.
-     */
+    /** Mute by zeroing master gain, not by suspending the context: suspension freezes lines and replays them on unmute. */
     private readonly startMuted = false
   ) {}
 
@@ -55,14 +37,7 @@ export class OverlayAudio implements AudioBridge {
     if (this.context?.state === "suspended") await this.context.resume();
   }
 
-  /**
-   * Unmute the preview: master gain to unity, and resume the context if the browser had it
-   * parked. Returns whether audio is actually audible afterwards — a browser can still refuse
-   * to start a context without a gesture in this frame.
-   *
-   * The gain is set *before* the await, deliberately: a `resume()` with no gesture behind it
-   * can stay pending forever, and anything after the await would then never run.
-   */
+  /** Set the gain before the await: a resume() with no gesture can stay pending forever, so code after it may never run. */
   async unlock(): Promise<boolean> {
     this.muted = false;
     this.ensureContext();
@@ -71,16 +46,7 @@ export class OverlayAudio implements AudioBridge {
     return this.audible;
   }
 
-  /**
-   * Mute the preview — and arm it muted on load. Only the master gain drops; the context is
-   * left running (best effort, never awaited) so a line playing while muted keeps advancing
-   * in real time rather than freezing and replaying on unmute.
-   *
-   * Not awaited on purpose. `resume()` without a gesture can hang indefinitely, and an earlier
-   * version that awaited it here left the trailing `rampMaster(0)` to fire much later — right
-   * on top of a subsequent unmute's `rampMaster(1)`, which is why unmuting used to take three
-   * clicks.
-   */
+  /** resume() is not awaited here: without a gesture it can hang and fire the mute ramp after a later unmute. */
   async mute(): Promise<void> {
     this.muted = true;
     const context = this.ensureContext();
@@ -107,17 +73,7 @@ export class OverlayAudio implements AudioBridge {
     return !this.muted && this.context?.state === "running";
   }
 
-  /**
-   * `opts.onEnded` fires exactly once, whenever this line stops for any reason: played out,
-   * superseded by a newer line for the same speaker, refused by autoplay policy, or failed to
-   * load. The runtime treats all four the same — the line is over — and a caller sequencing a
-   * cast must be released by every one of them, not only the happy path.
-   *
-   * `opts.gain` (0–1, default 1) and `opts.loop` come from goof-triggered playback: a hot clip
-   * that would bury a TTS line at unity, or a music bed held open until an explicit stop. A
-   * looping element never fires `ended`, so a looped channel is only freed by {@link
-   * stopChannel} or by a newer clip on the same channel.
-   */
+  /** `opts.onEnded` fires exactly once for every way a line ends — played out, superseded, refused, failed — not just the happy path. */
   async play(
     speaker: string,
     audioUrl: string,
@@ -134,12 +90,7 @@ export class OverlayAudio implements AudioBridge {
     element.crossOrigin = "anonymous";
     element.src = audioUrl;
     element.loop = opts?.loop ?? false;
-    // Detached media elements are collectable while their `play()` is still pending, and Chrome
-    // rejects that promise with "the media was removed from the document" — which the catch
-    // below then mistakes for a refused autoplay and drops the line. Silent, and invisible for
-    // as long as the only TTS provider was itself silent. Keeping the element in the document
-    // is what makes playback survive; it is hidden because the overlay is a video source and
-    // must never show a transport control.
+    // Keep the element in the document: a detached media element can be collected while play() is pending and Chrome rejects the promise.
     element.hidden = true;
     element.style.display = "none";
     document.body.appendChild(element);
@@ -148,9 +99,7 @@ export class OverlayAudio implements AudioBridge {
     const analyser = context.createAnalyser();
     analyser.fftSize = 256;
 
-    // The analyser is a pass-through; gain sits after it so the RMS the animation reads is the
-    // clip's own level, not the attenuated one — a music bed at 0.2 still moves a bound avatar
-    // as much as the clip warrants. A unity gain node is cheap enough to always insert.
+    // Gain must sit after the analyser so the RMS driving animations reflects the clip's own level, not the attenuated one.
     const gainNode = context.createGain();
     gainNode.gain.value = opts?.gain ?? 1;
     source.connect(analyser);
@@ -164,9 +113,7 @@ export class OverlayAudio implements AudioBridge {
       this.smoothing,
       (frame) => this.emit(speaker, frame),
       () => {
-        // Only clear the map when this channel is still the current one: a superseding line
-        // stops its predecessor *before* taking the slot, and deleting unconditionally would
-        // evict the new channel the moment the old one finished tearing down.
+        // Delete the map entry only if this channel is still current; a superseding line's teardown would otherwise evict the new one.
         if (this.channels.get(speaker) === channel) this.channels.delete(speaker);
         opts?.onEnded?.();
       }
@@ -175,9 +122,7 @@ export class OverlayAudio implements AudioBridge {
 
     try {
       await element.play();
-      // The per-frame RMS loop only feeds bound components. A soundboard clip has nothing
-      // bound to it, so skip the loop entirely — the audio is already routed to the
-      // destination above, and this is playing inside the machine encoding the video.
+      // The per-frame RMS loop only feeds bound components; with no listeners, skip it — the clip still plays to the destination.
       if ((this.listeners.get(speaker)?.size ?? 0) > 0) channel.start();
     } catch {
       // Autoplay refused. The page's gesture handler will resume the context; dropping this
@@ -186,11 +131,6 @@ export class OverlayAudio implements AudioBridge {
     }
   }
 
-  /**
-   * Ends whatever is playing on a channel — a goof calling `goof.audio.stop`, which for a
-   * non-looping clip that already finished is a no-op. Runs the channel's own teardown, so a
-   * bound component snaps back to rest exactly as it would at a natural end.
-   */
   stopChannel(speaker: string): void {
     this.channels.get(speaker)?.stop();
   }

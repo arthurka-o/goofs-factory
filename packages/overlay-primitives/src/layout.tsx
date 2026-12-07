@@ -1,12 +1,7 @@
 import type { CSSProperties, ReactNode } from "react";
 import { tokens } from "./tokens";
 
-/**
- * An OBS canvas is a known-size, transparent stage whose regions the streamer has already
- * spent on webcam, gameplay, and chat. So views position through anchors and safe areas,
- * never absolute coordinates: generated code stops guessing pixel offsets, and repositioning
- * a goof on stream becomes a setting the streamer changes rather than a code change.
- */
+/** Position views with anchors and safe areas, never absolute pixel coordinates. */
 export type AnchorPoint =
   | "top-left"
   | "top-center"
@@ -31,12 +26,8 @@ const ANCHOR_POSITION: Record<AnchorPoint, CSSProperties> = {
 };
 
 /**
- * The root every view renders into.
- *
- * `background: transparent` and `overflow: hidden` are set explicitly rather than inherited:
- * OBS's Browser Source defaults do not reliably reach child elements, and a stray scrollbar
- * or opaque backdrop on stream is a confusing thing to debug live.
- *
+ * OBS Browser Source defaults do not reach child elements, so set background and overflow explicitly on the root.
+
  * @example <Stage><Anchor at="bottom-right"><NameTag name={state.winner} /></Anchor></Stage>
  */
 export function Stage({ children }: { children?: ReactNode }) {

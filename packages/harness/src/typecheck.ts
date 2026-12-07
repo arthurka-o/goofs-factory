@@ -1,19 +1,10 @@
-/**
- * `tsc --noEmit` over a generated bundle, without the bundle ever touching a disk. The SDK's
- * type-level machinery only pays for itself if something runs the compiler before a bundle is
- * stored; in memory because a repair loop typechecks the same bundle several times.
- */
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { BUNDLE_TEST, BUNDLE_VIEW, type PlatformId } from "@goofs/goof-sdk";
 import type { BundleFiles, Problem } from "./ports";
 
-/**
- * Where the virtual bundle is resolved *from*. It does not exist and is never created — TS only
- * needs a starting point to walk upward from looking for `node_modules`, and this package's own is
- * where the SDK, the overlay primitives and `@types/react` are.
- */
+/** VIRTUAL_DIR does not exist and is never created; it only anchors TS's upward `node_modules` lookup. */
 const VIRTUAL_DIR = join(dirname(fileURLToPath(import.meta.url)), "__bundle__");
 
 const OPTIONS: ts.CompilerOptions = {
@@ -35,20 +26,14 @@ const OPTIONS: ts.CompilerOptions = {
 };
 
 /**
- * A Twitch goof may write `start` and its tests against either arity — the plain one, or the one that
- * buys it `goof.twitch` — and without both, a goof that took the typed signature failed every repair
- * round here. No platform picked means the neutral shape only.
+ * A Twitch goof may write `start` and its cases against either arity; both must typecheck.
+ * With no platform selected, only the plain signature is allowed.
  */
 function eitherArity(platforms: readonly PlatformId[], plain: string, twitch: string): string {
   return platforms.includes("twitch") ? `${plain} | ${twitch}` : plain;
 }
 
-/**
- * The module the platform synthesizes around a bundle, typechecked *with* it — the loader builds an
- * entry exactly like this at compile time. Every claim it makes is one the compiler can check first,
- * so cross-file coherence (a missing export, `logic.ts` against another `State`, a view reading a field
- * the state does not have) is an ordinary type error rather than a pass of its own.
- */
+/** The platform's loader synthesizes its compile-time entry exactly like this source; keep them in sync. */
 function contractSource(hasView: boolean, hasTests: boolean, platforms: readonly PlatformId[]): string {
   const start = eitherArity(platforms, `GoofStart<typeof initialState>`, `GoofStart<typeof initialState, "twitch">`);
   const cases = eitherArity(platforms, `GoofTestCase<typeof initialState>[]`, `GoofTestCase<typeof initialState, "twitch">[]`);
@@ -86,13 +71,7 @@ export function typecheckBundle(files: BundleFiles, platforms: readonly Platform
 
 const TESTS_CONTRACT_FILE = "__tests-contract.ts";
 
-/**
- * `tsc` over `logic.test.ts` alone, for the call that wrote it: nothing else exists yet, and nothing
- * after it may touch the file. What it can check is the SDK surface, which is most of what goes wrong
- * — a method invented on the handle, a name the SDK does not export, a default export that is not a
- * list of cases. What it cannot check is the state, and it must not pretend to: `./state` does not
- * exist yet, so an unresolved relative import and the implicit-any errors that follow are dropped.
- */
+/** `./state` does not exist yet, so unresolved relative imports and the implicit-any errors they cause are dropped. */
 export function typecheckTestsFile(tests: string, platforms: readonly PlatformId[]): Problem[] {
   const virtual = new Map<string, string>([
     [join(VIRTUAL_DIR, BUNDLE_TEST), tests],
@@ -161,10 +140,6 @@ function diagnose(
   return ts.getPreEmitDiagnostics(program).filter(keep).map(toProblem);
 }
 
-/**
- * Absolute paths out of a message the model is asked to act on: a mismatch between two `State` types
- * renders as two `import("/abs/path/state")` forms, and the model did not choose where they were checked.
- */
 function scrubPaths(message: string): string {
   return message
     .replace(/import\("([^"]+)"\)/g, (_match, path: string) => {

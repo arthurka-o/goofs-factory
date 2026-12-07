@@ -12,26 +12,13 @@ import type {
 } from "@goofs/goof-sdk";
 import { normalizeTier } from "./normalize";
 
-/**
- * This connection's identity, the one place the string "twitch" is a *value* rather than contract
- * vocabulary.
- *
- * One identity for both Twitch surfaces — the chat source stamps it on every message it
- * delivers, and this platform source reports it as its own — so a goof that partitions messages
- * by origin sees the same id whichever surface delivered them. It is data, not vocabulary in the
- * contract: a goof groups by the id and renders the label, and the moment it matches it against
- * a literal it stops working on every other platform.
- */
+/** The id is data, not contract vocabulary: match it against a literal and grouping breaks on every other platform. */
 export const TWITCH_SOURCE: ChatSourceIdentity = { id: "twitch", label: "Twitch" };
 
 /** `/streams` has no "count changed" event, so the count is polled. ~45s. */
 const VIEWER_POLL_MS = 45_000;
 
-/**
- * A subscription Twitch never confirms is indistinguishable from a channel nobody spoke in — or
- * a stream where nothing happened — so the wait has to end and say so rather than hang. One
- * number for both Twitch surfaces: the platform's patience is the runtime's patience.
- */
+/** Twitch never confirms a dead subscription, so the wait must end and report failure rather than hang. */
 export const SUBSCRIPTION_TIMEOUT_MS = 15_000;
 
 export interface TwitchAuthSessionDeps {
@@ -48,26 +35,7 @@ export interface TwitchSession {
   twitchLogin: string | null;
 }
 
-/**
- * **One `RefreshingAuthProvider` per streamer, shared by every Twitch consumer in the process** —
- * the chat source and the platform source both.
- *
- * Twitch rotates the refresh token on every use. Two providers against the same `streamers`
- * row, each with its own `onRefresh` persisting what comes back, is a clobbering race: whichever
- * refreshes second overwrites the other's freshly-rotated token, and the loser's in-memory copy
- * is now stale — the exact "stored token is invalid, next connect needs a re-auth" failure the
- * persistence hook exists to prevent. One provider, one hook, one in-memory token: no race.
- *
- * `ensure()` builds the session once from the stored tokens (refreshing immediately, via
- * `expiresIn: 0` — see the long comment in the chat source) and memoizes it; every later caller
- * gets the same `ApiClient`. A failed build is *not* memoized, so a consumer that connects
- * before the streamer has finished OAuth can retry after they have. `reset()` drops the session
- * so the next `ensure()` rebuilds — for a re-auth with a new token pair.
- *
- * Each consumer still runs its own `EventSubWsListener` (a second WebSocket is well within
- * Twitch's per-user limit and keeps the two lifecycles independent); only the auth and the
- * Helix client are shared.
- */
+/** One RefreshingAuthProvider per streamer row: Twitch rotates the refresh token on every use, so two providers clobber each other's token and the loser goes stale. */
 export class TwitchAuthSession {
   private session: Promise<TwitchSession> | null = null;
 
@@ -152,24 +120,7 @@ export interface TwitchPlatformSourceDeps {
   authSession: TwitchAuthSession;
 }
 
-/**
- * Real Twitch stream reach over Twurple's EventSub WebSocket + Helix polling.
- *
- * Mirrors `TwitchChatSource` deliberately: shares its {@link TwitchAuthSession} (so the two do
- * not race each other's token rotation), same "await a subscription confirmation or report why
- * not" contract, same `confirmed` fast path so a `test → live → test` toggle while rehearsing
- * does not re-run the whole handshake. Twitch degrades to *silence* — a dead subscription and
- * an idle channel look identical from the goof's side — so `connect()` either works or says why.
- *
- * Not the same *wait*, though, and deliberately so: this one accepts the confirmation of **any**
- * subscription it created — a raid needs no scope, so it is the honest canary for the socket
- * itself — while the chat source waits for the chat subscription by name and says which scope
- * is missing when Twitch refuses it. Sharing one implementation would mean one of the two
- * surfaces waiting for something the other does not care about.
- *
- * Everything a goof reads (`goof.twitch.*`) comes through this; the normalized `TwitchEvent`
- * union is the whole of what crosses out of here. No raw EventSub envelopes, no `_id` fields.
- */
+/** Unlike the chat source, this accepts the confirmation of any subscription it created, including a raid which needs no scope. */
 export class TwitchPlatformSource implements TwitchSource {
   private viewerHandlers = new Set<(count: number | null) => void>();
   private eventHandlers = new Set<(event: TwitchEvent) => void>();
@@ -367,13 +318,7 @@ export class TwitchPlatformSource implements TwitchSource {
     }
   }
 
-  /**
-   * Records the stream phase and, on a real transition, emits the lifecycle event a goof's
-   * `stream.onOnline` / `onOffline` handler is waiting for. Both the EventSub handlers and the
-   * Helix poll go through here, so whichever observes the change first emits it once and the
-   * other is a no-op. The first observation (from `"unknown"`) is not a transition — a handler
-   * registered in `start()` is not owed an event for state that was already true.
-   */
+  /** The first observation (previous === 'unknown') emits no event: a handler registered in start() is not owed one for pre-existing state. */
   private setStreamPhase(phase: StreamPhase): void {
     const previous = this.status;
     if (phase === previous) return;

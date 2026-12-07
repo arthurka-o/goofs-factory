@@ -1,12 +1,4 @@
-/**
- * The AI SDK calls behind the `Model` port: one structured answer, or one chat turn.
- *
- * A stage is one structured-output call with no tools — the whole platform surface is in its
- * system prompt, so there is nothing to look up. A chat turn is a tool loop over a working copy.
- * The vendors every measurement came from answer structured output as text rather than in a tool
- * call, and the SDK's object mode forces a tool choice that would kill a tool loop, which is what
- * `LlmVendor.answer` is for.
- */
+/** `generateObject` forces a tool choice that breaks a tool loop; these vendors answer as text, so use `LlmVendor.answer` instead. */
 import {
   generateObject,
   generateText,
@@ -38,12 +30,7 @@ type Attempt<S extends z.ZodTypeAny> =
 /** The parts of a step this file reads. */
 type Step = { toolCalls: unknown[]; usage: { outputTokens?: number } };
 
-/**
- * The model answered, was billed for it, and the answer could not be used — distinct from an auth or
- * transport failure, which produced no tokens, so retrying this one is reasonable. Carries the usage
- * because the caller's metering runs on the success path, and `text` because the raw answer is the
- * only evidence of why a prompt is failing.
- */
+/** An unusable answer still consumed tokens, so retrying is reasonable; auth or transport failures burned none. */
 export class AnswerUnusableError extends Error {
   constructor(message: string, readonly usage: Usage, readonly text: string, cause?: unknown) {
     super(message, { cause });
@@ -54,11 +41,7 @@ export class AnswerUnusableError extends Error {
 const spentOutput = (steps: Step[]): number =>
   steps.reduce((total, step) => total + (step.usage.outputTokens ?? 0), 0);
 
-/**
- * Which condition ended the loop. A last step that still wants tools was cut off by a ceiling, and
- * which one is the difference between "the model stopped" and "it ran out of budget mid-edit" —
- * different defects with different fixes, and this is the only thing that says which.
- */
+/** `budget` means the output-token ceiling was hit while the last step still wanted tools — a mid-edit cutoff, not a clean stop. */
 function stoppedBy(steps: Step[], caps: Caps): StopReason {
   const last = steps.at(-1);
   if (last === undefined || last.toolCalls.length === 0) return "model";

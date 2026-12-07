@@ -9,27 +9,7 @@ import type {
   VoiceBinding,
 } from "@goofs/types";
 
-/**
- * The snapshot **projection**: the shape the panel and the overlay both read, assembled out
- * of a running instance, the rows behind it, and the rehearsal state.
- *
- * Its own module because the projection is a mapping, not a lifecycle: every input is read
- * somewhere else and handed in, so the one rule that matters here — *which side of a mode
- * change wins* — is written once and is the same whoever asks for the snapshot.
- *
- * **The caller still reads the rows, and still reads them fresh.** `setInstancePanelMode`
- * and `setInstanceChatMode` move the instance row's modes under a runtime that stays loaded,
- * so a snapshot that reused the row the runtime was built from would report the mode the
- * streamer chose a minute ago. The re-read is load-bearing; this module never sees a cached
- * row because there is no cache to see.
- */
-
-/**
- * The live instance, read at the moment the snapshot is taken.
- *
- * Structural rather than `GoofInstanceRuntime`: the manager owns the runtime, and the
- * projection needs exactly five answers from it.
- */
+/** Rows must be re-read fresh: `setInstancePanelMode`/`setInstanceChatMode` mutate the row under a loaded runtime, so a reused row reports a stale mode. */
 export interface SnapshotRuntime {
   isRunning(): boolean;
   currentControlValues(): Record<string, ControlValue>;
@@ -47,11 +27,7 @@ export interface SnapshotInput {
   definition: GoofDefinitionRow;
   /** The version the instance pins. */
   version: GoofDefinitionVersionRow;
-  /**
-   * The chat router's live mode, when the instance is loaded at all. The router is the live
-   * truth once loaded; the row is what it was built from, and the two only differ for the
-   * row's own blink during a mode change.
-   */
+  /** Undefined until the instance loads; afterwards the router is the live truth and the row differs only during its own mode-change blink. */
   routerChatMode: ChatMode | undefined;
   /** Whether this bundle compiled a `view.tsx` — see `InstanceSnapshot.hasView`. */
   hasView: boolean;

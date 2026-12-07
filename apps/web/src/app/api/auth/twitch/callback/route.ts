@@ -3,13 +3,6 @@ import { env } from "@/lib/env";
 import { createSession, resolveStreamerForTwitch } from "@/lib/auth";
 import { exchangeCode, fetchUser } from "@/lib/twitch";
 
-/**
- * Step two of sign-in: Twitch redirects back here with a code. Exchange it, look up who they
- * are, resolve (or create) their streamer row, and hand the browser a session.
- *
- * The whole grant — identity plus the chat scopes — happens once here; there is no separate
- * "connect chat" step.
- */
 export async function GET(req: NextRequest) {
   const url = new URL(req.url);
   const code = url.searchParams.get("code");

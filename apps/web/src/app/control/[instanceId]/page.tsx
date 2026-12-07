@@ -10,14 +10,6 @@ import { ControlPanel } from "./ControlPanel";
 import { ControlShell } from "./ControlShell";
 import { RuntimeWaiting } from "./RuntimeWaiting";
 
-/**
- * The control panel shell. Like the overlay host, it is generic: it fetches whatever the
- * instance currently publishes and renders that. Pointing this route at a different instance
- * changes the whole panel with no redeploy and no code change.
- *
- * It renders inside the same dashboard chrome as the home screen (`ControlShell`) — a goof is
- * a screen within the app, not a page you leave it for.
- */
 export default async function ControlPage({
   params,
 }: {
@@ -51,13 +43,7 @@ export default async function ControlPage({
     </ControlShell>
   );
 
-  /**
-   * Retried rather than fetched once, because the common reason this fails is a runtime that
-   * is *coming back* rather than one that is absent: `tsx watch` restarts it on every edit to
-   * `apps/runtime/src`, and it takes a second or two. Landing here directly from a generation
-   * makes that overlap likely rather than rare, and one failed fetch used to turn it into a
-   * dead end that stayed dead after the runtime had recovered.
-   */
+  /** The runtime may be mid-restart (`tsx watch` restarts on every edit), so one failed fetch is not fatal: retry before giving up. */
   const snapshot = await fetchSnapshotWithRetry(instanceId);
   if (!snapshot) {
     return shell(

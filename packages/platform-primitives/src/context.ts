@@ -27,25 +27,12 @@ import { PoolRegistry } from "./pool";
 import { GoofStateHandle } from "./state";
 import { SpeechDirector, type Speech, type VoiceResolver } from "./tts";
 
-/**
- * Every metered call routes through one shape, attributed to one instance. `provider` is
- * part of it — and required — because rates differ per vendor: accounting that only counted
- * characters would silently misprice the moment the provider changed, and switching TTS
- * vendor is a config rebind here by design, so that moment is expected.
- *
- * The billed units are per-kind and stay apart rather than collapsing into one `units`
- * number. TTS bills characters; an LLM bills input and output at different rates, so a single
- * total could not be priced back out.
- */
+/** Units are per-kind and stay separate (TTS characters, LLM input/output), and `provider` is required because rates differ per vendor. */
 export interface MeteredUsage {
   kind: "tts" | "llm";
   /** The vendor actually called. */
   provider: string;
-  /**
-   * The provider-side SKU the rate hangs off: an LLM model id, or the concrete voice id for
-   * speech. Always the thing the vendor actually billed — for speech that means the
-   * provider's default when no alias was bound, not undefined, or the row cannot be priced.
-   */
+  /** For speech, `model` must be the provider's default voice id when no alias was bound, not undefined — an undefined model cannot be priced. */
   model?: string;
   /** The role the goof asked to speak as, so spend is answerable per voice, not just per goof. */
   voiceAlias?: string;
@@ -63,29 +50,9 @@ export interface MeteredUsage {
 
 export interface GoofContextDeps<TState> {
   chat: ChatSource;
-  /**
-   * The platform-side source behind `goof.twitch` — the real EventSub + Helix source, the
-   * simulated one a rehearsal drives, or the per-instance router between them.
-   *
-   * Optional, and **absent means the goof picked no platform, or Twitch is not connected yet**:
-   * every `goof.twitch` method becomes a logged no-op, the
-   * same shape as `goof.audio.play` on an unassigned control. A goof that did pick Twitch but
-   * whose streamer has not finished OAuth still gets a context built without this, so nothing
-   * needs to special-case it.
-   */
+  /** Absent means no platform picked or Twitch not connected yet: every `goof.twitch` method becomes a logged no-op. */
   twitch?: TwitchSource;
-  /**
-   * The model behind `goof.llm.complete`, **passed in** rather than imported.
-   *
-   * This was the one place the capability-passing rule was broken: `llmGenerateText` was
-   * called as a module-level function while chat and TTS were both injected, which meant the
-   * LLM was the only capability that could not be swapped, faked, or reasoned about from
-   * outside. It also could not have survived the sandbox boundary that the whole
-   * pass-it-in shape exists to make possible.
-   *
-   * Resolving to `@goofs/llm`'s fixture when no key is set is what keeps this credential-free
-   * on a fresh checkout, on the same terms as the TTS registry directly above.
-   */
+  /** Inject the LLM provider; never import `llmGenerateText` directly — a module-level call cannot be faked or sandboxed. */
   llm: LlmProvider;
   /** Already rehydrated by the caller — the goof's declared initial state if fresh. */
   initialState: TState;
@@ -93,20 +60,10 @@ export interface GoofContextDeps<TState> {
   restoredPool: Record<string, Viewer[]>;
   /** Every TTS vendor reachable here. Nothing above this line knows which ones they are. */
   ttsRegistry: TtsRegistry;
-  /**
-   * Instance config: voice alias -> the vendor and voice bound to that role. Read live rather
-   * than captured, so rebinding from the panel takes effect on the next line spoken without
-   * the streamer restarting a goof mid-segment.
-   */
+  /** Read at use time, not captured at setup: a panel rebinding must apply to the next line spoken. */
   voiceBindings: () => Record<string, VoiceBinding>;
   ttsChannels?: number;
-  /**
-   * What the bundle declared in `capabilities.ts`.
-   *
-   * Optional, and absent means "assume everything" — that keeps every existing caller working
-   * and means a context built without a bundle behind it (a test, a REPL) never warns about
-   * something it had no way to declare. The fixtures always pass theirs.
-   */
+  /** Absent means assume every capability; the `capabilities.ts` declaration only narrows what is allowed. */
   capabilities?: readonly GoofCapability[];
 
   onStateChange: (next: TState) => void | Promise<void>;
@@ -114,12 +71,7 @@ export interface GoofContextDeps<TState> {
   onControlValuesChange: (values: Record<string, ControlValue>) => void;
   onPoolChange: (pools: Record<string, Viewer[]>) => void;
   onSpeech: (speech: Speech) => void;
-  /**
-   * A goof triggered a clip through `goof.audio.play`. The clip URL is resolved here — from
-   * the named control's assigned value — so the runtime only fans it out, exactly as it does
-   * for {@link GoofContextDeps.onSpeech}. Carries `id` so the overlay's `audioEnded` report can
-   * be correlated back to this dispatch, the same role `onSpeech`'s `id` plays.
-   */
+  /** `id` must match the id later passed to `audioEnded`, so the overlay's report correlates to this dispatch. */
   onAudio: (clip: {
     controlId: string;
     url: string;
@@ -133,38 +85,17 @@ export interface GoofContextDeps<TState> {
   /** Every metered call routes through here, attributed to one instance. */
   onMetered?: (usage: MeteredUsage) => void;
   /**
-   * Fires *before* every metered call — LLM `complete`, LLM `generateObject`, and every TTS
-   * `speak`. The platform wires this to the closed-beta spend guard: a streamer who has used
-   * their daily token limit sees this throw, and the call never reaches the vendor.
-   *
-   * Optional. A test or a `fixture` deployment leaves it unset and every call goes through.
-   * The shape is intentional: throwing is the action, and the context's existing `guard`
-   * wrapper turns the throw into the right kind of log + error surface for the goof.
+   * Fires before every metered call; it may throw (closed-beta spend guard), and the call never reaches the vendor.
+   * Unset means every call goes through.
    */
   onPreCall?: (kind: "llm" | "tts") => void;
   /** Voice aliases this goof has actually asked for, so the panel can offer bindings. */
   onVoiceRequested?: (alias: string) => void;
 
-  /**
-   * What `goof.random` and `goof.now` return, and what `pool.pickRandom` draws from.
-   *
-   * Optional, defaulting to the real ones, so nothing that builds a context has to care —
-   * production never passes them. They exist so a goof's own test suite can seed the sequence
-   * and hold the clock still; see the comments on `GoofContext.random` for why a goof does not
-   * simply call `Math.random` itself.
-   */
   random?: () => number;
   now?: () => number;
 
-  /**
-   * Every guarded handler promise, as it is created.
-   *
-   * A goof's handlers are fire-and-forget by design — nothing above `guard` awaits them, which
-   * is what keeps one goof's slow turn from blocking the chat source's emit loop. That leaves
-   * a test with no way to know when a message it posted has been fully handled, so the test
-   * driver takes this seam and awaits what it collects. Production leaves it unset and the
-   * behaviour is unchanged.
-   */
+  /** Receives every guarded handler promise; tests await what it collects to know a posted message was fully handled. */
   onPending?: (work: Promise<unknown>) => void;
 
   /** Test seams. Production leaves these unset. */
@@ -180,52 +111,23 @@ export interface GoofRuntimeHandle<TState> {
   context: GoofContext<TState, PlatformId>;
   state: GoofStateHandle<TState>;
   dispatchControl(controlId: string, value: ControlValue): boolean;
-  /**
-   * The overlay reporting that a line stopped playing, forwarded to the speech director.
-   * On the handle rather than on the context because it is the platform talking to itself —
-   * a goof asks to be sequenced and is never told how the platform knows.
-   */
   speechEnded(speechId: string): void;
   /** Same idea as {@link speechEnded}, for a clip played through `goof.audio.play`. */
   audioEnded(clipId: string): void;
   currentControls(): ControlDescriptor[];
   currentControlValues(): Record<string, ControlValue>;
-  /**
-   * Put a snapshot of control values back, no handler dispatch. For the runtime restoring what
-   * a streamer had after a take borrowed the instance — a take replays its own `press()` calls
-   * for real, including any that assign a valued control (a clip, a label), so those become
-   * genuine changes to the live instance unless something puts the old ones back.
-   */
+  /** Restores a snapshot of control values with no handler dispatch — a replayed take's `press()` calls would otherwise change the live instance. */
   replaceControlValues(values: Record<string, ControlValue>): void;
   currentPool(): Record<string, Viewer[]>;
   dispose(): void;
 }
 
-/**
- * Builds the one object a goof is given, and the handle the platform keeps.
- *
- * One context per *instance*, so a single compiled definition can be started many times —
- * once per streamer running it — with fully independent state. The first build's
- * module-level `Map<streamerId, session>` that goof code reached into by id could not have
- * supported that at all, and could not survive an isolate boundary either.
- */
 export function createGoofContext<TState>(
   deps: GoofContextDeps<TState>
 ): GoofRuntimeHandle<TState> {
   const subscriptions: Unsubscribe[] = [];
 
-  /**
-   * Warn-only, deliberately. Nothing is withheld and nothing throws, so this change cannot
-   * break a goof mid-stream — the point of this pass is to land the *declaration*, which is
-   * the expensive thing to change once bundles are generated and stored. Withholding
-   * undeclared capabilities and typing `GoofContext` as a `Pick` over them both want the
-   * pre-M6 dry-run first, which is what reveals whether the real capability set is four
-   * namespaces or seventy.
-   *
-   * Once per instance per capability: a goof calling an undeclared `chat.onMessage` on every
-   * message would otherwise turn the panel's log into a denial of service against itself.
-   * Routing through `onLog` means the streamer sees it in the panel for free.
-   */
+  /** Undeclared capabilities only warn — nothing is withheld or thrown; warnings dedupe per instance per capability. */
   const declared = new Set<string>(deps.capabilities ?? ALL_CAPABILITIES);
   const warned = new Set<string>();
   const useCapability = (name: string): void => {
@@ -260,11 +162,7 @@ export function createGoofContext<TState>(
     random,
   });
 
-  /**
-   * Alias -> `{ provider, voiceId }`, from instance config. An unbound alias resolves to
-   * undefined, which the director reads as "the default vendor's default voice" — so a
-   * config gap degrades to a different-sounding voice rather than to a runtime failure.
-   */
+  /** An unbound alias resolves to undefined, which the director reads as the default vendor's default voice. */
   const resolveVoice: VoiceResolver = (alias) =>
     alias === undefined ? undefined : deps.voiceBindings()[alias];
 
@@ -299,11 +197,6 @@ export function createGoofContext<TState>(
     { useCapability, guard }
   );
 
-  /**
-   * Written as a named generic rather than inline on the context object so the descriptor's
-   * type parameter survives: the provider hands back a value typed by the Zod schema we
-   * built, and this is the one place that value is re-stated as the type the *goof* declared.
-   */
   async function generateObject<const TShape extends ObjectSpec>(
     prompt: string,
     shape: TShape,
@@ -312,16 +205,9 @@ export function createGoofContext<TState>(
     useCapability("llm");
 
     const schema = objectToZod(shape);
-    // Restated in the prompt as well as enforced on the way back. Both are generated from the
-    // one descriptor, which is the property the hand-written version could not have: there,
-    // the shape lived in a prompt string *and* in the parsing code, and nothing related the
-    // two, so a repair round could edit one and silently leave the other behind.
     const withShape = `${prompt}\n\nAnswer with an object of exactly this shape:\n${describeSpec(shape)}`;
 
-    // One retry, and only one. A model that answers off-shape usually answers on-shape the
-    // second time, and absorbing that is the point of the primitive — the alternative is every
-    // goof inventing its own fallback, which is what this replaced. Two failures means a
-    // prompt that cannot be satisfied, and a third call would just be spend.
+    // At most one retry: two failures mean the prompt cannot be satisfied, and a third call is pure spend.
     let lastError: unknown;
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
@@ -332,15 +218,9 @@ export function createGoofContext<TState>(
           prompt: withShape,
           system: opts?.system,
           schema,
-          // The ceiling the goof asked for, forwarded. It used to be dropped here while the
-          // sibling `complete` path forwarded it, so a goof that asked for a short structured
-          // answer got the vendor's default instead — and a truncated structured answer is
-          // unparseable JSON, not a short one. That makes the ceiling a correctness control
-          // rather than a tuning knob.
+          // `maxOutputTokens` must be forwarded: a truncated structured answer is unparseable JSON, so the ceiling is a correctness control.
           maxOutputTokens: opts?.maxOutputTokens,
-          // Spread rather than assigned, so "the goof asked for no temperature" stays *absent*
-          // rather than becoming an explicit undefined: a vendor's default is the answer to a
-          // control nobody set.
+          // Spread, not assign: an unset temperature must stay absent so the vendor's own default applies.
           ...(opts?.temperature === undefined ? {} : { temperature: opts.temperature }),
         });
         deps.onMetered?.({
@@ -371,22 +251,8 @@ export function createGoofContext<TState>(
   }
 
   /**
-   * Wraps a callback the *goof* wrote and the *platform* calls.
-   *
-   * Without this, a handler that throws — or an async one whose promise rejects — escapes into
-   * whatever happened to be calling it. For a chat handler that is the chat source's emit
-   * loop; for an async one it is an unhandled rejection, and nothing above installs a process
-   * handler for those, so Node exits. One goof's bad turn would take down every goof for every
-   * streamer on the box.
-   *
-   * It became urgent with `llm.generateObject`, whose whole contract is that it throws when a
-   * model will not answer in shape — but `llm.complete` could always do the same, and no goof
-   * had called it yet, so the hole had never been stood on. Contained here rather than at each
-   * call site because the context *is* the boundary between platform and goof: anything
-   * crossing it in this direction is untrusted by construction.
-   *
-   * Contained, not swallowed: it lands in the instance's log, which is the panel's error
-   * surface and M7's raw material.
+   * Goof handlers must go through `guard`: an escaping throw hits the chat emit loop; an escaping rejection exits Node.
+   * Contained, not swallowed — it lands in the instance log.
    */
   function guard<TArgs extends unknown[]>(
     what: string,
@@ -399,11 +265,7 @@ export function createGoofContext<TState>(
       try {
         const result = handler(...args);
         if (result instanceof Promise) {
-          // Attached before it is published, and never inside the optional call: `a?.(b)`
-          // does not evaluate `b` when `a` is nullish, so containment would silently stop
-          // happening in production — where `onPending` is always unset. `catch` is what
-          // contains the rejection, and what it returns is a promise safe to await, since
-          // that one never rejects.
+          // Attach the `catch` before publishing and outside the optional call: `a?.(b)` skips `b` when `a` is nullish, so containment would silently stop in production.
           const contained = result.catch(report);
           deps.onPending?.(contained);
         }
@@ -421,9 +283,7 @@ export function createGoofContext<TState>(
         subscriptions.push(unsubscribe);
         return unsubscribe;
       },
-      // Deliberately not the same capability as reading. This posts under the streamer's own
-      // account, indistinguishable to viewers from something they typed themselves, which is a
-      // different kind of act from observing — see `GoofCapability`.
+      // `chat.send` posts under the streamer's own account, indistinguishable from a user message — a different act from `chat:read`.
       send(text) {
         useCapability("chat:send");
         return deps.chat.sendMessage(text);
@@ -448,16 +308,7 @@ export function createGoofContext<TState>(
     },
 
     audio: {
-      // The clip is resolved here rather than in the runtime: `controls` already holds the
-      // assigned value and the declared kind, and keeping the lookup on this side means the
-      // runtime's fan-out is the same one-liner speech gets. A goof naming a control that has
-      // no clip, or one that is not an `audio` control, is told in its own log and nothing is
-      // broadcast.
-      //
-      // Warnings are deduped per control the same way `useCapability` is: a goof calling
-      // `audio.play` on every pick with nothing assigned would otherwise fill the panel log
-      // with one line per pick. The first is the useful one — "you meant to give this a
-      // sound" — and the rest are noise.
+      // A control with no assigned clip, or one that is not an `audio` control, logs a warning and broadcasts nothing; warnings dedupe per control.
       play: (controlId, opts) => {
         useCapability("audio");
 
@@ -520,16 +371,6 @@ export function createGoofContext<TState>(
       async complete(prompt, opts) {
         useCapability("llm");
 
-        // Metered *after* the call, from what the vendor reported. Metering before it — which
-        // is what this did — charged for calls that never happened, and charged them in prompt
-        // characters: not the billed quantity, not the whole prompt (the system message is
-        // absent), and blind to the completion, which is the expensive half.
-        //
-        // The goof still gets a string back. Usage is the platform's business and naming it in
-        // the SDK would invite generated code to reason about its own cost.
-        //
-        // `onPreCall` is the closed-beta spend guard: throws on the streamer's daily cap so
-        // a long-running goof stops cleanly rather than running up the bill.
         deps.onPreCall?.("llm");
         const result = await deps.llm.generateText({
           prompt,

@@ -22,11 +22,6 @@ after(async () => {
 });
 
 describe("M2 (b) — one definition, many instances, independent state", () => {
-  /**
-   * The cheapest possible proof that the definition/instance split and capability-passing
-   * actually hold. The first build's module-level `Map<streamerId, session>` that goof code
-   * reached into by id could not have passed this at all.
-   */
   test("two instances of the same definition share code and share nothing else", async () => {
     const bingo = seededGoof(platform, BINGO);
 

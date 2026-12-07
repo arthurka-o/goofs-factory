@@ -1,21 +1,6 @@
 import { z } from "zod";
 import type { FieldSpec, ObjectSpec } from "@goofs/goof-sdk";
 
-/**
- * Turns a goof's shape descriptor into what the provider interface underneath wants.
- *
- * This conversion is the whole reason `ObjectSpec` can be a plain data literal. The provider
- * takes a Zod schema, and handing *that* to goofs would put a library's vocabulary inside the
- * goof contract and make every generated bundle import it — so the vocabulary stops here,
- * exactly as a TTS vendor's does in `@goofs/tts`. A goof says `"smug|panicked"`; what a model
- * is actually asked for is our business.
- *
- * Deliberately in `platform-primitives` rather than in `@goofs/llm`: the descriptor is part of
- * the goof contract, and `@goofs/llm` is a provider abstraction that knows nothing about goofs
- * and should keep not knowing.
- */
-
-/** Thrown for a descriptor no amount of prompting could satisfy. */
 export class SchemaSpecError extends Error {}
 
 const SCALARS: Record<string, () => z.ZodType> = {
@@ -29,9 +14,8 @@ function scalarOrEnum(spec: string, path: string): z.ZodType {
   if (scalar) return scalar();
 
   const options = spec.split("|");
-  // A pipe is what distinguishes an enum from a typo. Without this, `"strng"` becomes a
-  // schema accepting only the literal text "strng" — a goof that fails at runtime on every
-  // call, for a reason nothing reports.
+  // A one-option descriptor like "strng" must be rejected, not turned into a literal-only schema
+  // that accepts only that text and fails at runtime on every call with no diagnostic.
   if (options.length < 2) {
     throw new SchemaSpecError(
       `${path}: "${spec}" is not a field type. Expected "string", "number", "boolean", ` +
@@ -92,15 +76,7 @@ export function objectToZod(spec: ObjectSpec, path = ""): z.ZodObject {
   return z.object(shape);
 }
 
-/**
- * The shape restated for the model, in the prompt.
- *
- * Structured-output APIs already constrain generation from the schema, so this is belt and
- * braces — but a field named `hpDelta` typed `number` tells a model nothing about sign or
- * scale, and naming the shape in the prompt measurably improves what comes back. It costs a
- * few dozen tokens and is generated from the same descriptor the validation uses, so the two
- * cannot drift, which was the defect in the hand-rolled version this replaces.
- */
+/** Naming the shape in the prompt measurably improves output quality, at a cost of a few dozen tokens. */
 export function describeSpec(spec: ObjectSpec): string {
   return JSON.stringify(spec, null, 2);
 }

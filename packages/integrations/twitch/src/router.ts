@@ -6,15 +6,7 @@ import type {
   Unsubscribe,
 } from "@goofs/goof-sdk";
 
-/**
- * The `TwitchSource` actually handed to a goof context. Forwards to whichever concrete source
- * — simulated or the real channel — its instance is currently wired to, so swapping never
- * restarts a goof or moves its handler registrations.
- *
- * **One per instance**, on the same `test`/`live` axis as `ChatSourceRouter`: a goof being
- * rehearsed reads the simulated source while a goof on air reads the channel, at the same time.
- * The concrete sources are shared; each instance's router picks which it is wired to.
- */
+/** One router per instance; the concrete sources are shared, so each instance only selects which it is wired to. */
 export class TwitchSourceRouter implements TwitchSource {
   private viewerHandlers = new Set<(count: number | null) => void>();
   private eventHandlers = new Set<(event: TwitchEvent) => void>();

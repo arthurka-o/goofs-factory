@@ -1,18 +1,8 @@
 import type { SynthesisResult, TtsProvider } from "./types";
 
 /**
- * A provider that returns silence.
- *
- * This is what makes the speech path — queueing, the channel budget, the drop policy,
- * delivery — exercisable with no credentials and no metered spend, which is the same reason
- * bingo uses no capabilities. It is selected automatically when nothing else is configured,
- * so a fresh checkout runs dry-mode end to end.
- *
- * It does **not** exercise the overlay's analyser graph, and an earlier version of this
- * comment claimed it did. The samples below are zeroed, so the analyser reads 128 for every
- * bin and `SpeakingAvatar` never moves — a browser run confirmed 299 reads, all silent. For
- * animation, use the `fixture` provider, which is credential-free in the same way and has an
- * actual amplitude envelope.
+ * Zeroed samples: the analyser reads 128 for every bin, so `SpeakingAvatar` never animates.
+ * Use the credential-free `fixture` provider for animation.
  */
 export function createSilentProvider(): TtsProvider {
   return {

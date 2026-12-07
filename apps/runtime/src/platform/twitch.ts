@@ -3,36 +3,12 @@ import type { ChatSource, TwitchSource } from "@goofs/goof-sdk";
 import { TwitchAuthSession, TwitchPlatformSource } from "@goofs/twitch/real";
 import { TwitchChatSource } from "../chat/twitch";
 
-/**
- * Owns the **per-streamer** Twitch wiring the runtime used to keep one of, globally.
- *
- * Why this exists: {@link TwitchAuthSession} wraps a `RefreshingAuthProvider` whose refresh
- * hook persists whatever rotated token Twitch hands back — exactly so two consumers against
- * the same `streamers` row do not race each other clobbering what the other just wrote. One
- * `RefreshingAuthProvider` per streamer was the original invariant; the bug this fixes is that
- * "per streamer" silently collapsed to "per process, using `env.streamerId`'s row", which is
- * fine for the one-streamer dogfood world and broken the moment a second real streamer goes
- * live — their instance ends up reading chat through the env streamer's tokens, and Twitch
- * either rejects the subscription (token is not for this channel) or, worse, connects for the
- * wrong channel and no error surfaces.
- *
- * Both Twitch consumers — chat and platform — share one `TwitchAuthSession` per streamer for
- * the same race-prevention reason; each still opens its own EventSub WebSocket (well within
- * Twitch's per-user limit, and the two lifecycles are independent). The registry memoizes the
- * trio on first use, so two instances of one streamer share sockets and two streamers get two
- * sockets — no cross-talk, no surprises when `connectTwitch` is called for streamer B while
- * streamer A's instance is mid-stream.
- */
+/** One `TwitchAuthSession` per streamer, shared by chat and platform: its refresh hook persists rotated tokens, so two sessions for one streamer race and clobber each other's writes. */
 export interface TwitchSourcesDeps {
   db: Db;
   clientId: string;
   clientSecret: string;
-  /**
-   * Test seam: the chat source factory. Production builds the real EventSub-backed source;
-   * the test harness plugs in a `SimulatedChatSource` so tests can drive `live`-routed
-   * instances without credentials. Receives the auth session for parity with the default
-   * factory, even though simulated sources ignore it.
-   */
+  /** Test seam: the harness injects a simulated chat source so `live`-routed instances run without credentials; the auth argument exists for parity and is ignored. */
   createChat?: (auth: TwitchAuthSession) => ChatSource;
   /**
    * Test seam: the platform source factory. Same shape as `createChat`; the harness plugs

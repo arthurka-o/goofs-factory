@@ -14,41 +14,13 @@ import type { RuntimeEvent } from "@goofs/types";
 import type { SimulatedChatSource } from "../chat/simulated";
 import { usesBeatPacing } from "./beats";
 
-/**
- * Plays one of a goof's `logic.test.ts` cases against its **live** instance so the streamer
- * can watch it unfold on the real overlay.
- *
- * A take reuses the `GoofTestCase` the pipeline already wrote — same code that runs in CI. The
- * only new thing is `LiveGoofTest` below: an implementation of the `GoofTest` handle whose
- * `say`/`press`/`advance` drive the running instance instead of an in-memory fake, and which
- * paces itself so a human can follow each step.
- *
- * **Two pacing granularities.** A case written with `test.beat("…")` markers (Phase 2 of
- * paces *beat to beat*: the actions between two beats fire back to back and
- * the take pauses only on a beat, which is what keeps a case that loops twenty joins from being
- * twenty pauses. A case with no beats falls back to pacing every action, collapsing a run of
- * identical consecutive ones (a `say()` loop) into a single pause.
- *
- * One take at a time, process-wide. `SimulatedChatSource.inject` fans out to every goof on
- * simulated chat (one rehearsal channel, mirroring one Twitch channel), so two takes at once
- * would cross-feed. In practice a streamer rehearses one goof at a time.
- */
-
-/** Auto mode's floor pause after a step, before checking whether the goof has settled. */
+/** Only one take at a time, process-wide: `SimulatedChatSource.inject` fans out to every goof on simulated chat, so concurrent takes cross-feed. */
 const STEP_BEAT_MS = 900;
 /** Extra pause when the step produced a spoken line, roughly the length of one. */
 const SPOKEN_BEAT_MS = 2_500;
 
 class TakeAborted extends Error {}
 
-/**
- * Everything a take needs from a running instance — the narrow half of `GoofInstanceRuntime`.
- *
- * `GoofInstanceRuntime` satisfies this structurally, so the panel's live instance is still
- * what plays a take; this only says out loud which parts of it a take touches. It is a type
- * declaration and nothing more: the members themselves stay on the instance, because the
- * take is a mode the instance is put into, not a thing it owns.
- */
 export interface TakeRuntime {
   readonly instanceId: string;
   /** This goof's `logic.test.ts` cases, in bundle order — the takes the panel can play. */
@@ -122,11 +94,7 @@ export class TakePlayer {
     return { instanceId, index, name, mode };
   }
 
-  /**
-   * Reset the instance, then run case `index` against it. Resolves when the take ends — played
-   * out, assertion-failed, or stopped. Assumes the caller has the instance loaded, running and
-   * on simulated chat.
-   */
+  /** Requires the caller to have the instance loaded, running, and on simulated chat. */
   async play(
     runtime: TakeRuntime,
     index: number,
@@ -191,9 +159,6 @@ export class TakePlayer {
           if (this.active) this.active.resumeStep = resolve;
         });
       } else {
-        // Waits for the step's own work to actually finish — a control handler's `await
-        // goof.tts.speak(...)` included — rather than guessing it is done after a fixed pause.
-        // See `GoofInstanceRuntime.settleTake`.
         await runtime.settleTake();
         const spokeDuring = runtime.takeSpokenLines().length > spokenAtLastPace;
         await delay(this.stepBeatMs + (spokeDuring ? this.spokenBeatMs : 0));
@@ -269,13 +234,6 @@ export class TakePlayer {
   }
 }
 
-/* --------------------------------------------------------------------------------------- */
-
-/**
- * The `GoofTest` handle, backed by a live instance instead of the CI fake context. Every
- * action fires against the real goof, then hands control to `pace` so the streamer sees it
- * land before the next one.
- */
 class LiveGoofTest implements GoofTest<unknown>, TwitchTestSteps {
   constructor(
     private readonly runtime: TakeRuntime,
@@ -388,18 +346,6 @@ class LiveGoofTest implements GoofTest<unknown>, TwitchTestSteps {
     this.runtime.pinLlm(answers);
   }
 
-  /**
-   * The assertions, through CI's own engine: `deepEqual`, `show` and `AssertionFailed` all
-   * come from `@goofs/platform-primitives`, the same ones a bundle's cases are run with in
-   * CI. A take and CI therefore judge the same values the same way and raise the same
-   * failure — one copy of the engine, which is the only reason "if a take passes in
-   * rehearsal it passes in CI" is a fact rather than a hope.
-   *
-   * The one string that is not the same on both sides is the label the panel reads: it is
-   * the case's own message, while CI's failure text goes on to spell out the actual and the
-   * expected values. The failure the two paths raise is identical; only the panel's summary
-   * of it is shorter.
-   */
   assert(condition: boolean, message: string): void {
     this.reportAssert(condition, message);
     if (!condition) throw new AssertionFailed(message);

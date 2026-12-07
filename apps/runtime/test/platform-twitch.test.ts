@@ -10,15 +10,6 @@ import { TWITCH_SOURCE } from "../src/chat/twitch";
 import { SimulatedTwitchSource } from "@goofs/twitch";
 import { TwitchSources } from "../src/platform/twitch";
 
-/**
- * The bug that broke day-2 was the runtime holding one Twitch connection for the whole process,
- * built against `env.streamerId`'s row. Any streamer's instance going `live` ended up reading
- * chat through whatever tokens the env streamer had — wrong broadcaster, wrong token, silent
- * channel or a subscription Twitch refuses. This file pins the fix: each `streamerId` resolves
- * to its own source pair, two streamers do not share, and one streamer's two instances share
- * without rebuilding.
- */
-
 describe("TwitchSources registry is per-streamer", () => {
   let dir: string;
   let registry: TwitchSources;
@@ -32,9 +23,6 @@ describe("TwitchSources registry is per-streamer", () => {
       db,
       clientId: "",
       clientSecret: "",
-      // Tag every construction with what was built and why — so the tests can tell "first call
-      // for streamer A built one chat + one platform" from "second streamer B caused two more
-      // constructions" without reaching into the registry.
       createChat: () => {
         factoryCalls.push("chat");
         return new SimulatedChatSource({ source: TWITCH_SOURCE });
@@ -85,9 +73,7 @@ describe("TwitchSources registry is per-streamer", () => {
     const bChat = registry.chatFor("streamer-b");
 
     await registry.connectChat("streamer-a");
-    // No observable change against the simulated chat itself (it has no `connect`). The point
-    // is that the registry's bookkeeping does not mutate `bChat` and that `chatFor` keeps
-    // handing back the same memoized object on either side.
+    // SimulatedChatSource has no `connect`, so only registry bookkeeping and object identity are observable here.
     assert.equal(registry.chatFor("streamer-a"), aChat);
     assert.equal(registry.chatFor("streamer-b"), bChat);
   });

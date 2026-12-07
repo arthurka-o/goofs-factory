@@ -14,17 +14,6 @@ import {
 } from "@goofs/db";
 import { dailyPlatformTokens, dailyTokensForStreamer } from "../src/limits";
 
-/**
- * The billed-token sum, and the window it is measured over.
- *
- * Both are shared with the dashboard (`@goofs/db`), because the number the limiter enforces
- * and the number the streamer is shown have to be the same number — and because they used to
- * be two copies of the same SQL, in two apps, with nothing to stop them drifting.
- *
- * So this file pins the *behaviour* of the shared pieces: what the sum counts, and — the
- * part that was a real bug — which rows the rolling 24h window contains.
- */
-
 const HOUR = 60 * 60 * 1000;
 
 let dir: string;
@@ -82,23 +71,10 @@ function windowedSumFor(streamerId: string): number {
   return row?.tokens ?? 0;
 }
 
-/**
- * The instant 24 hours ago, and the calendar date it falls on.
- *
- * The window used to be compared with `datetime('now','-1 day')`, which is
- * `2026-12-05 14:00:00` — a space where the stored timestamps have a `T`. SQLite compares
- * TEXT lexicographically, so `'T'` beat `' '` and *every* row on the cutoff's own calendar
- * date was counted, however old it was. The row below sits at midnight on that date: 24 to
- * 48 hours old, and always on the same date as the cutoff.
- */
 const cutoff = new Date(Date.now() - 24 * HOUR);
 const cutoffDate = cutoff.toISOString().slice(0, 10);
 const staleAt = `${cutoffDate}T00:00:00.000Z`;
-/**
- * If the cutoff instant is *exactly* midnight there is no row on that date older than the
- * window, so there is nothing to assert — a one-in-86-million edge, skipped rather than
- * failed.
- */
+/** When the cutoff lands exactly on midnight, no row on that date is older than the window, so the test skips. */
 const cutoffIsMidnight =
   cutoff.getUTCHours() === 0 &&
   cutoff.getUTCMinutes() === 0 &&
@@ -139,11 +115,7 @@ after(async () => {
 });
 
 describe("the shared billed-token sum", () => {
-  /**
-   * The rule the sum encodes: cached input tokens are a *subset* of the input they were
-   * billed for, and they are counted anyway — vendor-billed at a discount is still
-   * vendor-billed.
-   */
+  /** Cached tokens are a subset of the input tokens but are added again: vendor billing at a discount still counts. */
   test("counts input, cached and output together", () => {
     assert.equal(sharedSumFor(SPENDER), 100 + 40 + 10 + 200 + 0 + 20);
   });
@@ -175,11 +147,6 @@ describe("the shared billed-token sum", () => {
 });
 
 describe("the limiter reads the shared sum, not a copy of it", () => {
-  /**
-   * The drift this whole change exists to prevent: the limiter and the dashboard were two
-   * copies of this expression, and a copy that lost the cached term (or picked up the
-   * characters column) would move a cap the streamer could feel.
-   */
   test("the per-streamer cap is the shared sum over that streamer's rows", () => {
     assert.equal(dailyTokensForStreamer(db, SPENDER).tokens, sharedSumFor(SPENDER));
     assert.equal(dailyTokensForStreamer(db, OTHER).tokens, sharedSumFor(OTHER));
@@ -200,13 +167,7 @@ describe("the limiter reads the shared sum, not a copy of it", () => {
 });
 
 describe("the rolling 24h window", () => {
-  /**
-   * The defect: the cutoff was compared as `datetime('now','-1 day')` — `2026-12-05 14:00:00`
-   * — against timestamps written as `2026-12-05T09:00:00.000Z`. The comparison is
-   * lexicographic, `'T'` beats `' '`, so every row on the cutoff's calendar date counted,
-   * including rows nearly two days old. The window was up to a day wider than it claimed to
-   * be, **on the limiter that enforces it**.
-   */
+  /** SQLite compares TEXT lexicographically, so a cutoff shaped differently from created_at counts every row on the cutoff's date and widens the enforced cap by up to a day. */
   test(
     "a call from before the window opened is outside it, even on the cutoff's own date",
     { skip: cutoffIsMidnight ? "the cutoff instant is exactly midnight" : false },
@@ -243,11 +204,7 @@ describe("the rolling 24h window", () => {
     }
   );
 
-  /**
-   * The root cause, stated as an invariant rather than as a SQL string: the cutoff has to be
-   * the same *shape* as the timestamps it is compared against, or the comparison is a
-   * comparison of text and not of instants.
-   */
+  /** The cutoff must use the same text shape as created_at; a mismatched shape compares text instead of instants. */
   test("the cutoff is written in the same shape as the timestamps it is compared to", () => {
     const cutoffText =
       db.select({ c: rollingDayCutoff }).from(goofUsageEvents).limit(1).get()?.c ?? "";

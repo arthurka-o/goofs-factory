@@ -1,10 +1,6 @@
 import type { ControlDescriptor } from "./controls";
 
-/**
- * Bumped when the shape of `GoofContext` or the bundle contract changes. Stored on every
- * definition version so an instance running months-old generated code is flagged as needing
- * regeneration *on load*, rather than failing in an interesting way mid-stream.
- */
+/** Bump SDK_VERSION whenever the GoofContext shape or the bundle contract changes; instances running older generated code are flagged for regeneration on load. */
 export const SDK_VERSION = "7";
 
 /** A bundle is a set of files, always read and written as one unit. `path -> contents`. */
@@ -15,26 +11,10 @@ export const BUNDLE_VIEW = "view.tsx";
 export const BUNDLE_STATE = "state.ts";
 export const BUNDLE_CONTROLS = "controls.ts";
 export const BUNDLE_CAPABILITIES = "capabilities.ts";
-/**
- * Optional, and the one file that is never loaded into a running instance. It exports
- * `GoofTestCase`s that the generation pipeline runs against the goof before storing it; see
- * `./testing`.
- */
+/** logic.test.ts is never loaded into a running instance; the generation pipeline runs its GoofTestCases against the goof before storing it. */
 export const BUNDLE_TEST = "logic.test.ts";
 
-/**
- * `view.tsx` is optional: a goof with no overlay presence is legitimate, and the overlay
- * host renders nothing for it.
- *
- * `capabilities.ts` is required rather than optional. A bundle that may omit its declaration
- * defeats the point — "declared nothing" and "said nothing" would be indistinguishable, and
- * the platform could never tell a goof that touches nothing from one that forgot to say.
- *
- * inferred: the *cheapness* argument is a claim about this repo's state — two hand-written
- * bundles and nothing generated — not a property of the contract. That part should be re-argued
- * once real bundles exist. The requirement itself above is not up for that re-argument: it falls
- * out of the indistinguishability, which holds whatever is in `goofs/`.
- */
+/** `view.tsx` is optional. `capabilities.ts` is required: a bundle that omits it is indistinguishable from one that declares nothing. */
 export const REQUIRED_BUNDLE_FILES = [
   BUNDLE_STATE,
   BUNDLE_CONTROLS,
@@ -50,11 +30,7 @@ export interface BundleProblem {
   message: string;
 }
 
-/**
- * Counted by hand rather than with `Buffer` or `TextEncoder`: this package is the contract,
- * imported by Node runtime code and browser view code alike, so it reaches for no ambient
- * global that belongs to only one of them.
- */
+/** Imported by Node runtime and browser view code alike, so this package uses no ambient globals such as Buffer or TextEncoder. */
 function utf8Bytes(text: string): number {
   let bytes = 0;
   for (let i = 0; i < text.length; i++) {
@@ -95,21 +71,13 @@ export function checkBundleShape(files: GoofBundleFiles): BundleProblem[] {
   return problems;
 }
 
-/**
- * Stable serialization used as the input to `bundleHash`. Keys are sorted so two bundles
- * with the same files in a different insertion order hash identically — that is what makes
- * the hash a dedup key and not just a change detector.
- */
+/** Keys are sorted so bundles with the same files in a different order hash identically; the hash is a dedup key, not just a change detector. */
 export function canonicalizeBundle(files: GoofBundleFiles): string {
   const sorted = Object.keys(files).sort();
   return JSON.stringify(sorted.map((path) => [path, files[path]]));
 }
 
-/**
- * What a bundle's `view.tsx` default export receives, and the entirety of it. Theme reaches
- * the view as CSS custom properties on the host root rather than as a prop — that is what
- * lets a theme change restyle without re-rendering anything.
- */
+/** Theme reaches the view as CSS custom properties on the host root, not as a prop; the view receives state and controls only. */
 export interface GoofViewProps<TState = unknown> {
   state: TState;
   controls: Record<string, string | number | boolean | null>;

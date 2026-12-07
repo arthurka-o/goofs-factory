@@ -1,14 +1,7 @@
 import type { GoofTestCase } from "@goofs/goof-sdk";
 import type { State } from "./state";
 
-/**
- * Driven through `test.setViewers(n)` — the Twitch take step that moves the count the goof
- * reads — and `test.press("threshold" | "direction", …)` for the two controls.
- *
- * The comparison is a plain `>=` / `<=` with no flap-guard, so these can sit right on the
- * threshold: 7,999 is up, 8,000 is down, 8,000 → 7,999 lifts it again. That is the whole
- * behaviour.
- */
+/** No flap-guard: the threshold is a plain `>=`/`<=`, so 8,000 is down and 8,000 → 7,999 lifts the curtain again. */
 const tests: GoofTestCase<State, "twitch">[] = [
   {
     name: "The curtain is up while the stream is under the threshold",

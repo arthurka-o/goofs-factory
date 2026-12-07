@@ -10,14 +10,7 @@ import type { TestWorkerMessage, TestWorkerRequest } from "./test-worker";
 const RUNTIME_PKG_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const WORKER_PATH = join(dirname(fileURLToPath(import.meta.url)), "test-worker.ts");
 
-/**
- * How long a bundle's whole test run gets, including the child's startup and esbuild.
- *
- * Both hand-written goofs finish in milliseconds once running, and the fixed costs — Node
- * boot, tsx, a cold esbuild — are under a second. Fifteen is not a budget anything legitimate
- * approaches; it is the point past which "still working" and "never returning" stop being
- * worth telling apart.
- */
+/** Timeout covers the whole run, including the child's startup and esbuild. */
 export const DEFAULT_TEST_TIMEOUT_MS = 15_000;
 
 /**
@@ -27,13 +20,8 @@ export const DEFAULT_TEST_TIMEOUT_MS = 15_000;
 const WORKER_HEAP_MB = 512;
 
 /**
- * Environment handed to generated code.
- *
- * `.env` is loaded into the runtime's own environment and holds real vendor credentials. The
- * lint bans stop a bundle opening a socket, but nothing stops it *reading* `process.env` and
- * publishing what it finds into state, which the overlay and the panel both render. An
- * allowlist is the cheapest possible fix and it costs nothing here: compilation needs a PATH
- * and somewhere to write, and generated code needs neither.
+ * `.env` holds live vendor credentials, and generated code can read `process.env` and publish it into rendered state.
+ * Only allowlisted variables are passed to the child.
  */
 const ENV_ALLOWLIST = ["PATH", "HOME", "TMPDIR", "TEMP", "TMP", "LANG", "LC_ALL", "ESBUILD_BINARY_PATH"];
 
@@ -48,27 +36,8 @@ function problem(message: string): Problem[] {
 }
 
 /**
- * Compiles a bundle and runs its own `logic.test.ts` against it, reporting failures in the
- * shape the repair loop already speaks.
- *
- * This is the platform executing generated code in order to *decide whether to keep it*, and
- * it happens in a child process that exists for the length of one run — see `test-worker.ts`.
- * The isolation is what the timeout is built on: killing a thread that is spinning inside
- * generated code is not something a single process can do to itself, so for as long as this
- * ran in-process a generated `while (true)` hung the runtime. That was tolerable while
- * generation was a CLI someone was watching, and stopped being tolerable when `/create` put
- * the trigger behind a browser button.
- *
- * Three things the child boundary buys, in the order they matter:
- *
- * - **A hang is a failed round.** SIGKILL after {@link DEFAULT_TEST_TIMEOUT_MS}, reported as a
- *   problem naming whichever case was in flight, so the repair round can act on it.
- * - **Credentials are not in the room.** See {@link ENV_ALLOWLIST}.
- * - **A crash or an OOM costs one round**, not the process holding every live instance.
- *
- * What it is still not: generated code runs as this user, with this filesystem. The lint bans
- * are what keep it away from both, and they are static. A real sandbox is still the answer if
- * anything here is ever exposed to someone who is not the streamer who typed the description.
+ * A hang is a failed round, not a stuck runtime: SIGKILL after the timeout.
+ * Generated code runs as this user on this filesystem; lint bans are static, so sandbox it if exposed.
  */
 export async function runBundleTests(
   files: GoofBundleFiles,
@@ -82,20 +51,8 @@ export async function runBundleTests(
   const timeoutMs = options.timeoutMs ?? DEFAULT_TEST_TIMEOUT_MS;
 
   /**
-   * The scratch dir is owned by *this* process because a killed child cannot clean up after
-   * itself, and the timeout path is the one that matters most here.
-   *
-   * The `goofs-test-` prefix is paired with `--ignore` in this package's `dev` script. It used
-   * to be load-bearing: compiling here wrote a module, importing it put that module into `tsx
-   * watch`'s watched set — it watches the graph it actually loads, wherever that is — and the
-   * `rm` below then deleted a watched file, which tsx read as a change and restarted on. The
-   * restart landed just as a goof was stored and the streamer was redirected to its panel,
-   * which then could not reach the runtime; it cost an afternoon, because every visible symptom
-   * pointed at the store path.
-   *
-   * Moving the import into the child ends that by construction — this process no longer loads
-   * anything from here. The ignore stays as insurance for the next thing that compiles into a
-   * temp dir in-process, and because it is free.
+   * This process owns cleanup of the scratch dir because a killed child cannot clean up after itself.
+   * The `goofs-test-` prefix must stay paired with `--ignore` in the `dev` script.
    */
   const cacheRoot = await mkdtemp(join(tmpdir(), "goofs-test-"));
 
@@ -113,13 +70,7 @@ function runInChild(
   signal: AbortSignal | undefined
 ): Promise<Problem[]> {
   return new Promise((settle) => {
-    /**
-     * `node --import tsx` rather than the `tsx` binary, and with the runtime package as cwd.
-     *
-     * This is what the package's own `test` script already does, so it is the invocation
-     * proven to work here; the cwd is what makes the bare `tsx` specifier resolve, since it is
-     * a devDependency of this package and pnpm does not hoist it to the root.
-     */
+    /** Invoke as `node --import tsx` with cwd at the runtime package: pnpm does not hoist `tsx`, so the bare specifier must resolve there. */
     const child = spawn(
       process.execPath,
       ["--import", "tsx", `--max-old-space-size=${WORKER_HEAP_MB}`, WORKER_PATH],

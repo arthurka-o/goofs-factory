@@ -8,13 +8,8 @@ import {
 } from "@goofs/twitch/real";
 
 /**
- * This provider's identity, stamped on every message it delivers.
- *
- * It is declared in `@goofs/twitch` — the package that owns Twitch's vocabulary — so the string
- * "twitch" is a *value* there and not contract vocabulary anywhere else. It is the same identity
- * the Twitch platform source reports, so a goof that partitions messages by origin sees one id
- * across both surfaces. And it is data, not vocabulary: a goof groups by it and renders the
- * label, and the moment it matches it against a literal it stops working on every other platform.
+ * TWITCH_SOURCE is data, not contract vocabulary: group by it and render the label, never compare it to a literal.
+ * Comparing it to a literal breaks every other platform.
  */
 export { TWITCH_SOURCE };
 
@@ -27,52 +22,30 @@ type ChatSubscription = ReturnType<EventSubWsListener["onChannelChatMessage"]>;
 /** Likewise derived: what unbinding one of the listener's event bindings needs. */
 type EventListener = ReturnType<EventSubWsListener["onSubscriptionCreateSuccess"]>;
 
-/**
- * Real Twitch chat over Twurple's EventSub WebSocket — IRC/tmi.js is on Twitch's deprecation
- * path, so EventSub is the only forward-looking transport.
- *
- * It only *uses* `user:read:chat` + `user:write:chat`. The full Twitch OAuth roadmap — chat
- * plus the stream-event scopes `goof.twitch` needs — is requested at the same authorize step
- * (`@goofs/twitch/scopes`), so a goof that reads raids or subs needs no re-auth later.
- */
 export class TwitchChatSource implements ChatSource {
   private handlers = new Set<(msg: ChatMessage) => void>();
   private apiClient: ApiClient | null = null;
   private listener: EventSubWsListener | null = null;
   private broadcasterUserId: string | null = null;
   /**
-   * Set once Twitch has confirmed the chat subscription, cleared by `disconnect()` and by every
-   * transport event that means chat has stopped arriving (socket drop, revoke, subscription
-   * failure). It is the gate for `connect()`'s fast path: a switch back to live while this is
-   * still true is a no-op, so test→live→test while rehearsing no longer pays a token refresh, a
-   * websocket handshake and a subscription round-trip each time — nor does a second instance
-   * going live tear down the socket the first one is reading.
+   * True only after Twitch confirms the chat subscription; cleared by `disconnect()` and by any chat-stopped event.
+   * New failure paths must clear it, or `connect()` skips a real reconnect.
    */
   private confirmed = false;
 
   /**
-   * `authSession` is shared with the Twitch *platform* source — one `RefreshingAuthProvider`
-   * per streamer, so the two do not race each other persisting Twitch's rotated refresh token.
-   * See {@link TwitchAuthSession}.
+   * Shared with the Twitch platform source: one `RefreshingAuthProvider` per streamer.
+   * Never create a second — the two would race persisting Twitch's rotated refresh token.
    */
   constructor(private authSession: TwitchAuthSession) {}
 
   async connect(): Promise<void> {
-    // Already connected and confirmed: the caller (an instance switching to live chat) just
-    // wants a working subscription, and there is one. Rebuilding it here is what made the
-    // Live-chat switch feel slow — every toggle re-ran the whole handshake even when nothing
-    // had changed. Any path that means chat has actually stopped clears `confirmed`, so a real
-    // reconnect still falls through.
     if (this.confirmed && this.listener) return;
 
-    // Connecting twice without an intervening disconnect used to leave the first listener
-    // running, and every chat message was then delivered to every goof twice — as two viewers
-    // saying the same thing, which a poll or a vote counts rather than de-duplicates.
+    // `disconnect()` runs first: connecting twice without it leaves the old listener running, so every chat message is delivered twice — and counted twice by polls.
     this.disconnect();
 
-    // The shared session refreshes the token once (`expiresIn: 0`), persists the rotated pair,
-    // and hands back a Helix client both Twitch sources use — see `TwitchAuthSession`. A
-    // missing/invalid token throws here, exactly as the inline handshake used to.
+    // `ensure()` refreshes the token (`expiresIn: 0`), persists the rotated pair and returns a shared Helix client; it throws on a missing or invalid token.
     const session = await this.authSession.ensure();
     this.apiClient = session.apiClient;
     this.broadcasterUserId = session.broadcasterUserId;
@@ -80,16 +53,11 @@ export class TwitchChatSource implements ChatSource {
     const listener = new EventSubWsListener({ apiClient: this.apiClient });
     this.listener = listener;
 
-    // Everything below this line is about one failure mode: EventSub reporting trouble on a
-    // channel that simply looks quiet. A dead subscription and an idle chat are the same
-    // observation from the goof's side, so the transport has to say so itself.
     listener.onUserSocketConnect(() => {
       console.log(`[twitch] socket connected for ${session.twitchLogin ?? session.broadcasterUserId}`);
     });
     listener.onUserSocketDisconnect((_userId, error) => {
-      // Twurple reconnects on its own; this is here so the gap is visible in the log. Drop the
-      // fast path until a fresh `connect()` re-confirms — Twurple's silent re-subscribe is
-      // likely but not something to route live chat on.
+      // Twurple's silent re-subscribe is not trusted: clear `confirmed` so a fresh `connect()` re-confirms before live chat is routed.
       this.confirmed = false;
       console.warn(`[twitch] socket disconnected${error ? `: ${error.message}` : ""}`);
     });
@@ -124,17 +92,12 @@ export class TwitchChatSource implements ChatSource {
       }
     );
 
-    // `connect()` resolving used to mean "a websocket was opened", not "chat will arrive". A
-    // missing scope or a revoked authorization failed *after* the swap to live, so the panel
-    // showed live chat while the goof received nothing for the rest of the stream. Waiting for
-    // Twitch to confirm the subscription is what makes going live either work or say why.
+    // `connect()` resolves only after Twitch confirms the subscription; a missing scope or revoked authorization fails here, not silently later.
     try {
       await this.awaitSubscription(listener, subscription);
       this.confirmed = true;
     } catch (error) {
-      // A listener left running behind a rejected connect is a socket nobody owns: the caller
-      // stays in dry-mode, so nothing will ever stop it, and its reconnect attempts go on
-      // logging against credentials we have just reported as unusable.
+      // On a rejected connect the listener must be stopped: the caller stays in dry-mode, so nothing else stops it and it keeps reconnecting with unusable credentials.
       this.disconnect();
       throw error;
     }
@@ -148,10 +111,7 @@ export class TwitchChatSource implements ChatSource {
     if (subscription.verified) return Promise.resolve();
 
     return new Promise<void>((resolve, reject) => {
-      // Declared before the handlers that close over them. Twurple emits these from a settled
-      // API promise so none can fire during registration today, but a handler that reaches a
-      // `const` declared below it is one upstream change away from a ReferenceError in the
-      // path whose whole job is reporting failures clearly.
+      // Declared before the handlers that close over them: a handler firing before its `const` is initialized would throw a ReferenceError.
       let success: EventListener | undefined;
       let failure: EventListener | undefined;
       let timer: NodeJS.Timeout | undefined;
@@ -204,10 +164,8 @@ export class TwitchChatSource implements ChatSource {
     try {
       await this.apiClient.chat.sendChatMessage(this.broadcasterUserId, text);
     } catch (error) {
-      // Twitch accepts the call and drops the message — AutoMod, a channel-wide restriction,
-      // duplicate text. Reported rather than swallowed, because from the goof's side a dropped
-      // line and a sent one are otherwise identical, and the streamer is the only one who can
-      // tell why their channel refused it.
+      // Twitch can accept a message and drop it (AutoMod, channel restriction, duplicate text).
+      // Surface it as an error — a dropped line is otherwise indistinguishable from a sent one.
       if (error instanceof ChatMessageDroppedError) {
         throw new Error(`Twitch dropped the message (${error.code ?? "no reason given"})`, {
           cause: error,

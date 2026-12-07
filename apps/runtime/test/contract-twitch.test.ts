@@ -20,13 +20,6 @@ after(async () => {
 });
 
 describe("the twitch:viewers capability reaches a live fact about the stream", () => {
-  /**
-   * The fourth structurally different goof: a view and one capability (`twitch:viewers`) and
-   * nothing else — no chat, no pool, no metered vendor call. It is the point none of the other
-   * three cover: external reach that is neither chat nor a metered call. Everything it does is a
-   * property of how the platform delivers `goof.twitch.viewers` to a bundle, which is what makes
-   * it worth a contract test rather than trusting the fixture.
-   */
   test("the curtain goof reacts to the viewer count crossing its threshold", async () => {
     const { instanceId } = seededGoof(platform, CURTAIN);
     await platform.manager.startInstance(instanceId);
@@ -76,11 +69,7 @@ describe("the twitch:viewers capability reaches a live fact about the stream", (
   });
 
   test("the platform is honest about Twitch not being connected", async () => {
-    // The `test`/`dry` instances above read the simulated source and never hit this path; a
-    // goof whose context is built with no Twitch source at all degrades to a logged no-op
-    // rather than a crash. That behaviour is asserted at the unit level in
-    // `packages/platform-primitives`; here it is enough that the curtain goof, which calls
-    // `goof.twitch` in `start()`, produced no error broadcast starting up.
+    // A goof whose context has no Twitch source degrades to a logged no-op instead of throwing.
     const { instanceId } = seededGoof(platform, CURTAIN);
     const errors = platform
       .eventsFor(instanceId)

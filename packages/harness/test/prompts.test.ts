@@ -110,11 +110,7 @@ test("no prompt prose is left in TypeScript: no literal over 400 characters, too
   assert.deepEqual(offenders, []);
 });
 
-/**
- * Two long literals that are not prompt prose: a `description` beside an `inputSchema`, which is a
- * tool telling the model what it is for, and the synthetic module the in-memory compiler checks a
- * bundle against, which is a compiler fixture.
- */
+/** A `description` beside an `inputSchema` is tool metadata, not prompt prose, so it is exempt from the long-literal rule. */
 function isExempt(node: ts.Node): boolean {
   if (node.getText().startsWith("`import type {")) return true;
   const property = node.parent;

@@ -18,19 +18,6 @@ import { GOOFS_DIR } from "./harness";
 
 const SPOTLIGHT = "def-spotlight";
 
-/**
- * End-to-end check on the tenancy fix.
- *
- * The bug was: one shared `TwitchAuthSession` for the process, built against `env.streamerId`'s
- * row, so a second streamer's instance going `live` ended up reading chat through the env
- * streamer's tokens. With the registry wired through the manager, every streamer id is now a
- * distinct entry — and the manager must resolve sources per `streamerId`, not per process.
- *
- * The harness shares one simulated chat across all streamers (it predates the fix), so we
- * build our own manager here with a registry that **records** which streamer each entry was
- * built for, then assert the manager routes instances to entries that match their streamer.
- */
-
 describe("the manager routes live chat to the instance's streamer, not the process's", () => {
   let dir: string;
   let db: Db;
@@ -75,9 +62,6 @@ describe("the manager routes live chat to the instance's streamer, not the proce
       clientSecret: "",
       createChat: () => {
         const source = new SimulatedChatSource({ source: TWITCH_SOURCE });
-        // Stash on a per-call map: each factory invocation gets its own `streamerId` via the
-        // call site, which is the manager asking for that streamer's chat. We do not know the
-        // id here, so capture it lazily below by hooking the registry's chatFor.
         return source;
       },
       createPlatform: () => new SimulatedTwitchSource({ source: TWITCH_SOURCE }),
@@ -140,9 +124,6 @@ describe("the manager routes live chat to the instance's streamer, not the proce
     await manager.setInstancePanelMode(a, "live");
     await manager.setInstancePanelMode(b, "live");
 
-    // Force the manager to resolve the live source for each instance. `load` is what wires the
-    // router, and it asks `sourceFor(streamerId, chatMode)` — which now goes through the
-    // registry with the right id.
     await manager.load(a);
     await manager.load(b);
 
@@ -185,9 +166,7 @@ describe("the manager routes live chat to the instance's streamer, not the proce
     await manager.load(first);
     await manager.load(second);
 
-    // Two `load` calls for two instances of the same streamer — the registry memoizes, so the
-    // chat source handed back is the same object. A non-memoized registry would build two,
-    // doubling the socket count and the EventSub subscription load for no reason.
+    // The registry memoizes per streamer, so multiple instances of one streamer share a single chat source, socket, and EventSub subscription.
     assert.equal(
       chatsByStreamer.get("streamer-a"),
       registry.chatFor("streamer-a"),

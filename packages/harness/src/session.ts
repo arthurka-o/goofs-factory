@@ -1,11 +1,4 @@
-/**
- * Unit G. One chat turn over a working copy: the gate, the tool loop, and the follow-up rounds a
- * failed verification buys.
- *
- * A session starts cold — the files, the approved sentences and the visible chat as plain text —
- * so nothing here keeps a model's message history between turns. Within a turn the rounds do share
- * one conversation, because a follow-up has to see what the round before it changed.
- */
+/** No model message history persists between turns; the rounds within one turn share a single conversation. */
 import type { ModelMessage } from "ai";
 import { BUNDLE_TEST } from "@goofs/goof-sdk";
 import type { ChatTurn } from "@goofs/types";
@@ -32,11 +25,6 @@ export type Gate = (
   spec: StageSpec<typeof scenarioTriageSchema>
 ) => Promise<StageResult<typeof scenarioTriageSchema>>;
 
-/**
- * Same problems, same order. Rounds are deterministic enough (fixed test order, fixed validation
- * order) that no progress reproduces the list exactly, while a reshuffled list is progress of a
- * kind and deserves another round.
- */
 function sameProblems(a: Problem[], b: Problem[]): boolean {
   return (
     a.length === b.length &&
@@ -66,19 +54,10 @@ export function createSession(deps: HarnessDeps, gate: Gate = runStage): Harness
     const visible: ChatTurn[] = [...(history ?? [])];
     let approved = scenarios;
     let turns = 0;
-    /**
-     * A turn that may not edit `logic.test.ts` is the harness repairing its own build: the text is
-     * the rendered repair prompt, not something a person typed. So it is not gated, it is not a new
-     * sentence, it writes nothing to the visible chat, and it is the whole first message — the
-     * session does not add the files and sentences it already carries.
-     */
+    /** Repair turns (no `logic.test.ts` edit) skip the gate, add no sentence, emit no chat message, and are sent as the whole first message without files or sentences. */
     const repair = !testsEditable;
 
-    /**
-     * The static checks, then the bundle's own tests once it checks out, then — for a turn allowed
-     * to edit `logic.test.ts` — the guard on what it did to the cases. The guard is about the
-     * sentences approved before this turn: the new one is not approved until the turn lands.
-     */
+    /** The case guard checks only sentences approved before this turn; the turn's new sentence is not approved until the turn lands. */
     async function verify(judged: Scenario[], originalTests: string): Promise<Problem[]> {
       const problems = check(files, { scenarios: judged, platforms });
       if (problems.length > 0) {
@@ -149,10 +128,7 @@ export function createSession(deps: HarnessDeps, gate: Gate = runStage): Harness
             }
           );
           const verdict = normalizeScenarioTriage(object, judged, [index]);
-          // "Do it anyway" answers a refusal and nothing else, so the gate still runs: what it says
-          // about the sentence beyond refusing it — whether it posts as the streamer — is the
-          // licence `chat:send` is checked against, and a turn that never learned that could not
-          // declare the capability the streamer just insisted on.
+          // An override answers only a refusal; the gate still runs to check the sentence against the `chat:send` capability.
           if (override !== true) {
             if (verdict.refusal !== undefined) {
               return { outcome: "refused", reason: verdict.refusal, overridable: false, usage };
@@ -218,9 +194,6 @@ export function createSession(deps: HarnessDeps, gate: Gate = runStage): Harness
             // spend on a signal that is already dead.
             if (signal.aborted) throw new Error("The run was stopped.");
             if (problems.length === 0) break;
-            // Identical problems twice running: nothing the model is allowed to change moved the
-            // outcome, so the cause is an assertion no bundle could satisfy and asking again buys the
-            // same answer.
             if (sameProblems(previous, problems)) {
               stuck = true;
               break;

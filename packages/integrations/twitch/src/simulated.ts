@@ -13,23 +13,11 @@ export const REHEARSAL_TWITCH_SOURCE: ChatSourceIdentity = {
 };
 
 export interface SimulatedTwitchSourceDeps {
-  /**
-   * Which source this one is standing in for. Configurable for the same reason
-   * `SimulatedChatSource` makes it configurable: a goof must not be able to tell a rehearsal
-   * from the real channel, so dry-mode reports the identity of whatever it replaces.
-   */
+  /** A simulated source must be indistinguishable from the real channel: it reports the identity of whatever it replaces. */
   source?: ChatSourceIdentity;
 }
 
-/**
- * The rehearsal-side Twitch source: the count and the events a take drives, none of which a
- * goof can tell from the real thing.
- *
- * Parallel to `SimulatedChatSource`. `TakePlayer` reaches this through the `fire*` / `set*`
- * methods, exactly as it reaches chat through `inject`; the contract harness drives it
- * directly. It is the source an instance's `TwitchSourceRouter` points at while that instance
- * is in `test` / `dry`.
- */
+/** Stands in for the real Twitch source while an instance is in `test` / `dry`; `TwitchSourceRouter` points at it then. */
 export class SimulatedTwitchSource implements TwitchSource {
   private viewers: number | null = null;
   private status: StreamPhase = "unknown";

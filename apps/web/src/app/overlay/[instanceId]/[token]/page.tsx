@@ -7,26 +7,16 @@ import { fetchSnapshot } from "@/lib/runtime";
 import { overlayInstance } from "@/lib/overlay-token";
 import { OverlayClient } from "./OverlayClient";
 
-/**
- * The overlay host.
- *
- * Generic by construction: it knows the instance id and the bundle hash, and mounts whatever
- * view that bundle compiled to. Nothing here is aware of what any goof does — switching
- * which instance this URL points at changes what renders, with no redeploy and no code
- * change, which is the whole point of the milestone.
- *
- * The token gate is hygiene rather than the security boundary (that is the primitive-only
- * API surface and, later, the sandbox) — it stops someone who guesses an instance id from
- * pulling up a streamer's private overlay.
- */
+/** The token is not the security boundary; it only stops someone who guesses an instance id from opening a streamer's private overlay. */
 export default async function OverlayPage({
   params,
   searchParams,
 }: {
   params: Promise<{ instanceId: string; token: string }>;
-  /** `?preview=1` — set only by the control panel's own iframe/pop-out, never by an OBS Browser
-   *  Source. It asks `OverlayClient` to say plainly that audio is muted until clicked, instead
-   *  of staying quiet until a goof happens to attempt a line. See `OverlayClient`. */
+  /**
+   * `?preview=1` is set only by the control panel's iframe/pop-out, never by an OBS Browser Source.
+   * In preview mode `OverlayClient` states plainly that audio is muted until clicked.
+   */
   searchParams: Promise<{ preview?: string }>;
 }) {
   const { instanceId, token } = await params;
@@ -40,12 +30,7 @@ export default async function OverlayPage({
   const snapshot = await fetchSnapshot(instanceId).catch(() => null);
   if (!snapshot) notFound();
 
-  /**
-   * Theme resolves here, at runtime, into CSS custom properties on the host root — so
-   * restyling every goof a streamer owns is a value change on one row, and no generated
-   * bundle is rewritten. It reaches the view through the cascade rather than as a prop,
-   * which is what lets a theme change restyle without re-rendering anything.
-   */
+  /** Theme reaches the view as CSS custom properties on the host root via the cascade, not as a prop, so restyling needs no re-render. */
   const themeVars = themeToCssVars(
     (instance.themeOverrides ?? {}) as ThemeOverrides
   );

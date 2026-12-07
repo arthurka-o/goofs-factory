@@ -11,18 +11,7 @@ import { BUNDLE_STATE, type GoofCapability } from "@goofs/goof-sdk";
 import type { DeleteImpact, LibraryGoofSummary, Scenario, VersionSummary } from "@goofs/types";
 import { storeGoofVersion, type StoreOptions } from "./seed";
 
-/**
- * The goof library, forking, and version history — everything the definition/instance split
- * already supported and nothing had a reason to call until step 13.
- *
- * A **library** definition (`visibility: "library"`) is authored by us and instantiable by
- * anyone; a streamer picks a version (latest by default) and is pinned to it. A **private**
- * definition is one streamer's — generated from a description, or forked from a library goof
- * because a shared definition cannot take an in-place new version. Revising a private goof
- * writes version N+1 (`RunJobs.startChat`); revising a library goof forks it first.
- */
-
-/** The latest `version` of a definition, or 0 if it somehow has none. */
+/** Returns the highest version number, or 0 when the definition has no version row — 0 is a sentinel, never a real version. */
 export function latestVersion(db: Db, definitionId: string): number {
   const [row] = db
     .select({ version: goofDefinitionVersions.version })
@@ -34,15 +23,6 @@ export function latestVersion(db: Db, definitionId: string): number {
   return row?.version ?? 0;
 }
 
-/**
- * One immutable version row — the definition's `version`th version, or `undefined` if the
- * definition has no such version.
- *
- * The one place that query is written. The manager asks for the same row when it repins an
- * instance and when it judges whether a switch keeps the goof's state, and two copies of
- * "find version N of definition D" is two places for the definition/version pair to be
- * spelled differently.
- */
 export function versionRow(db: Db, definitionId: string, version: number) {
   const [row] = db
     .select()
@@ -69,11 +49,6 @@ export function definitionScenarios(db: Db, definitionId: string): Scenario[] {
   return def?.scenarios ?? [];
 }
 
-/**
- * Every `visibility: "library"` definition, joined to its latest version and — when a
- * `streamerId` is given — to that streamer's existing instance of it, so the card can open
- * an installed goof rather than add another.
- */
 export function listLibrary(db: Db, streamerId?: string): LibraryGoofSummary[] {
   const defs = db
     .select()
@@ -109,21 +84,7 @@ export function listLibrary(db: Db, streamerId?: string): LibraryGoofSummary[] {
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
-/**
- * Whether switching a goof from the version it runs now to another version can keep its live
- * state — **one rule, for the panel and the promote route alike**.
- *
- * - A target version that does not exist is never compatible: there is nothing to switch to.
- * - If the version being switched *from* has no `state.ts`, there is no state to conflict
- *   with, so the switch is compatible.
- * - Otherwise the two `state.ts` payloads must be byte-identical.
- *
- * The middle clause is about a row the compiler cannot write — `checkBundleShape` requires
- * `state.ts` — but the database can hold. Two predicates that each answer the question for
- * the rows we happen to write today will disagree the first time they meet another, and the
- * panel and the promote route must not tell the streamer two different things about the
- * same switch.
- */
+/** Compatible only when the target version exists and the two `state.ts` payloads are byte-identical; a current version without `state.ts` never conflicts. */
 export function stateCompatibleWith(
   current: { files: Record<string, string> } | undefined,
   target: { files: Record<string, string> } | undefined
@@ -134,15 +95,7 @@ export function stateCompatibleWith(
   return currentState === target.files[BUNDLE_STATE];
 }
 
-/**
- * A definition's version history, as the Versions panel renders it — every rollback target,
- * its changelog, and whether switching to it keeps the goof's live state.
- *
- * `pinnedVersion` is the version the instance being viewed currently runs; `state.ts` bytes
- * decide `stateCompatibleWithPinned`, by the rule in {@link stateCompatibleWith}. That is the
- * same rule `GoofManager.stateCompatible` applies, so the panel and the promote route agree.
- * (`GoofManager.repin` takes the reset decision from its caller — it does not make it.)
- */
+/** `pinnedVersion` must be the version the instance currently runs; each row's compatibility compares its `state.ts` bytes against that pinned version. */
 export function listVersions(
   db: Db,
   definitionId: string,
@@ -174,16 +127,7 @@ export interface InstallResult {
   alreadyInstalled: boolean;
 }
 
-/**
- * Adds a streamer's installation of a library goof, pinned to the latest version.
- *
- * The same shape as `createInstance` (`seed.ts`) — a fresh instance row, its own overlay
- * token, empty state — but resolving "latest" here rather than making the caller do it, since
- * "give me this goof" is what a library card's button means.
- *
- * **One installation per definition.** If the streamer already has an instance of this goof,
- * that instance is returned untouched — the library card opens it rather than adding another.
- */
+/** One installation per definition: if the streamer already has an instance, that instance is returned unchanged instead of a second one. */
 export function installFromLibrary(
   db: Db,
   params: { definitionId: string; streamerId: string }
@@ -262,18 +206,7 @@ export interface DeleteResult {
   deletedDefinition: boolean;
 }
 
-/**
- * Deletes a streamer's installation. The row's `goof_state_snapshots` cascade with it.
- *
- * A **private** definition with no other instance pointing at it is deleted as well — it is
- * unreachable once its last instance is gone (nothing browses definitions), and leaving the
- * bundle rows behind would be a slow leak. Its `goof_definition_versions` cascade;
- * `generation_runs.definition_id` is nulled, so the generation and spend history survives.
- *
- * A **library** definition is shared and always stays.
- *
- * The caller is responsible for evicting the running runtime first (`GoofManager.forget`).
- */
+/** The caller must evict the running runtime first (`GoofManager.forget`); a private definition left with no instances is deleted, library definitions always stay. */
 export function deleteInstance(db: Db, instanceId: string): DeleteResult {
   const instance = db
     .select()
@@ -310,15 +243,7 @@ export interface ForkResult {
   version: number;
 }
 
-/**
- * Forks a library goof into a new private definition owned by the streamer.
- *
- * v1 is a **byte copy** of the source version's files and frozen spec — a clean rollback
- * checkpoint and diff base — with `forkedFrom` recording where it came from. The caller repins
- * the instance to `<new def>@1` (`GoofManager.repin`); because `state.ts` is identical, that
- * repin keeps the goof's state and pool. A step-13 revision then runs on the private
- * definition.
- */
+/** The caller must repin the instance to `<newDefinitionId>@1` after forking; `state.ts` is copied byte-identically, so the repin keeps the goof's state. */
 export async function forkDefinition(
   options: StoreOptions,
   params: { definitionId: string; fromVersion: number; streamerId: string }
@@ -354,13 +279,7 @@ export async function forkDefinition(
   return { definitionId: stored.definitionId, version: stored.version };
 }
 
-/**
- * Whether an in-place revision is allowed, or the streamer has to fork first.
- *
- * A revision writes a new version, so it is only the streamer's to make on a definition they
- * own: a private one they authored (or forked). A library goof is shared — its versions are
- * ours — so "Customize" forks it.
- */
+/** In-place revision requires a private definition the streamer owns; library goofs must be forked into a private copy first. */
 export function canReviseInPlace(
   definition: { visibility: string; authorStreamerId: string | null },
   streamerId: string

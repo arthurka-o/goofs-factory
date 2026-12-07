@@ -4,14 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { ChatTurn, RunEvent, RunJob } from "@goofs/types";
 import { RunView } from "@/app/_home/RunView";
 
-/**
- * The chat over a goof that is already running: ask for a change, or ask how something works.
- *
- * A message is a job, followed exactly as a build is. What comes back is one of three things, and
- * telling them apart is the point of this screen: a new version the streamer promotes from the
- * list underneath, an answer that changed nothing, or a refusal that says whether it can be
- * overridden.
- */
+/** Each message is a job, followed exactly as a build is; the result is a new version, an unchanged answer, or a refusal. */
 
 const POLL_MS = 2000;
 

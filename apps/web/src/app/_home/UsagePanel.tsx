@@ -7,14 +7,8 @@ import { env } from "@/lib/env";
 import { fmt, pct } from "@/lib/format";
 
 /**
- * Plan and usage. Raw numbers — vendor-billed units straight off `goof_usage_events`.
- *
- * **Important distinction:** everything here is raw spend (LLM tokens, TTS characters) — NOT
- * "Goof tokens". Goof tokens are the future credit/monetization unit that will aggregate
- * across vendors and integrations; they will live in the topbar pill, not here. Until that
- * exists, this panel shows what the streamer is actually spending, and the limiter's daily
- * cap tells them what they will hit. The numbers are honest because they are not pretending
- * to be currency.
+ * Numbers are raw vendor-billed spend (LLM tokens, TTS characters), not Goof tokens.
+ * Goof tokens are a future credit unit for the topbar pill; the daily cap applies to raw tokens.
  */
 export function UsagePanel({
   streamerId,

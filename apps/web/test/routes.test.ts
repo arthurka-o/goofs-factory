@@ -4,22 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 
-/**
- * The two one-line defences the web app rests on, and nothing else here.
- *
- * Both are correct today and both would go unnoticed if a refactor dropped them: the overlay
- * URL's token is what stops a guessed instance id pulling up a streamer's private overlay,
- * and the segment check in the asset file route is the only thing standing between an
- * attacker-shaped path segment and `readFile`. Neither is exercised by the browser harness,
- * which only ever walks the happy path with the token it was handed.
- *
- * Route handlers are plain functions, so this needs no Next server — just an env pointed at
- * a scratch database and a stubbed `fetch` where a handler would call the runtime.
- *
- * `process.env` is written before the first import on purpose. `@/lib/env` reads it at module
- * scope and `@/lib/db` opens the database at module scope off the back of that, so a static
- * import here would open the developer's real `data/goofs.db`.
- */
+/** Set `process.env` before the first import: `@/lib/env` and `@/lib/db` read it at module scope, so a static import opens the real `data/goofs.db`. */
 
 const dir = await mkdtemp(join(tmpdir(), "goofs-web-"));
 const uploadsDir = join(dir, "uploads");
@@ -97,12 +82,7 @@ function captureRuntime(body = "export const mount = () => {};", status = 200) {
 }
 
 describe("the asset file route serves library rows and nothing else", () => {
-  /**
-   * The assertion the segment check exists for. `secret.png` is a real, readable file with an
-   * allowed extension sitting one directory above the uploads root — so this 404 is the guard
-   * firing, not the file being absent. `readAssetFile` accepts only `<uuid><ext>` and then
-   * reads the row's own name, so a segment cannot name anything but a library row.
-   */
+  /** `secret.png` exists one directory above the uploads root, so the 404 is the guard firing, not a missing file. */
   test("a path segment cannot climb out of the uploads directory", async () => {
     await writeFile(join(dir, "secret.png"), "not yours");
 
@@ -290,11 +270,7 @@ describe("the asset library is per-streamer and typed", () => {
 });
 
 describe("the overlay token gates the view chunk", () => {
-  /**
-   * Not just "the response is a 404": the runtime must never have been asked. The token is
-   * checked before anything is proxied, so a wrong one costs an attacker no information about
-   * whether the instance or the chunk exists.
-   */
+  /** The token is checked before anything is proxied, so a wrong token leaks no information about whether the instance or chunk exists. */
   test("a wrong token is refused without the runtime hearing about it", async () => {
     const calls = captureRuntime();
 
@@ -349,14 +325,7 @@ describe("the overlay token gates the view chunk", () => {
   }
 });
 
-/**
- * The approved sentences crossing the one hop between the browser and the runtime.
- *
- * Worth a test because the failure is silent in the worst way: scenarios dropped here reach
- * the runtime as an empty list, which is the shape meaning "this is the first call, draft
- * some" — so a lost approval reads as a fresh description and the streamer is shown the
- * review screen again instead of a goof.
- */
+/** An empty scenario list is the wire shape for "first call, draft some", so a dropped approval reads as a fresh description. */
 describe("starting a generation", () => {
   function captureBody(): { sent: string[] } {
     const sent: string[] = [];

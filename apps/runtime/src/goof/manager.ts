@@ -28,22 +28,8 @@ import { usageTotals } from "./usage";
 
 export interface GoofManagerDeps {
   db: Db;
-  /**
-   * The simulated chat source — always live, never streamer-scoped. Each instance's router is
-   * wired to it when its persisted `chatMode` is `dry`.
-   *
-   * The manager *does* drive the simulated source directly — a take replays a `logic.test.ts`
-   * case against a live instance, which the manager owns, and reaches the source through
-   * `inject`; filler is a plain on/off. It never drives the real Twitch source beyond going
-   * `live`, which the registry owns.
-   */
   simulated: SimulatedChatSource;
-  /**
-   * Per-streamer Twitch wiring. The manager asks the registry for the chat/platform source
-   * belonging to an instance's `streamerId`; the registry lazily constructs an auth session +
-   * sources on first use and reuses them on later requests, so two instances of one streamer
-   * share sockets and two streamers do not.
-   */
+  /** Two instances of one streamer share the same Twitch sockets; two different streamers never share. */
   twitchSources: TwitchSources;
 
   /**
@@ -66,13 +52,6 @@ export interface GoofManagerDeps {
   takeBeatMs?: number;
 }
 
-/**
- * Owns every goof instance on this process.
- *
- * The instance lifecycle is a persisted property, not a fact about process uptime: boot
- * starts everything marked running, so "the runtime restarted mid-stream" is a recoverable
- * event rather than a manual repair.
- */
 export class GoofManager {
   private runtimes = new Map<string, GoofInstanceRuntime>();
   /** One chat router per loaded instance, wired to the source its `chatMode` names. */
@@ -122,9 +101,6 @@ export class GoofManager {
       this.compiled.set(version.bundleHash, compiled);
     }
 
-    // One router per instance, wired to the source its persisted `chatMode` names. The goof
-    // holds the filtered wrapper around it for its whole run; `setInstanceChatMode` swaps what
-    // the router points at without the goof noticing.
     const chatMode = (instance.chatMode as ChatMode) ?? "live";
     const router = new ChatSourceRouter(
       this.sourceFor(instance.streamerId, chatMode),
@@ -145,9 +121,6 @@ export class GoofManager {
       definition,
       version,
       compiled,
-      // Every instance reads chat through its own filter, so filtering is structural rather
-      // than something each goof — or each future chat provider — has to remember. It passes
-      // everything through today; see `chat/filter.ts`.
       chat: new FilteredChatSource(router, resolveChatFilter(instanceId)),
       twitch: twitchRouter,
       broadcast: this.deps.broadcast,
@@ -163,22 +136,7 @@ export class GoofManager {
     return runtime;
   }
 
-  /**
-   * The three rows an instance is made of: the instance, the definition it points at, and the
-   * version it pins.
-   *
-   * Read in one place because `load` and `snapshot` both need all three, and because the
-   * interesting failure is the same one both times — an instance whose row, definition or
-   * pinned version is missing — so it should say the same thing whichever asked. Naming the
-   * missing row is also what lets the caller narrow: there is no `!` left in the snapshot,
-   * because by the time it reads these rows they are known to exist.
-   *
-   * **Read fresh every time, deliberately.** `load` hands back the runtime it already has
-   * without re-reading anything, so the two callers do not always read the same instant:
-   * `setInstancePanelMode` and `setInstanceChatMode` change the instance row's modes under a
-   * runtime that stays loaded, and the snapshot has to report the mode the streamer just
-   * chose rather than the one the row carried when the runtime was built.
-   */
+  /** Read fresh every call: `load` hands back its cached runtime, so modes set later would not show in a snapshot. */
   private readRows(instanceId: string): {
     instance: GoofInstanceRow;
     definition: GoofDefinitionRow;
@@ -226,13 +184,7 @@ export class GoofManager {
       : this.deps.simulatedTwitch;
   }
 
-  /**
-   * Re-wire one instance's router to the source `chatMode` names, mid-run and without a
-   * restart, then persist it. Switching to `live` connects the **per-streamer** sources —
-   * the registry memoizes them, so this is a no-op when the streamer is already connected —
-   * and lets a chat-source failure propagate, so a streamer going live either gets chat or
-   * hears why.
-   */
+  /** Switching to `live` connects the per-streamer sources and lets chat-source failures propagate to the caller. */
   private async applyChatMode(instanceId: string, chatMode: ChatMode): Promise<void> {
     const instance = this.streamerIdFor(instanceId);
     if (!instance) throw new Error(`No goof instance ${instanceId}`);
@@ -300,9 +252,7 @@ export class GoofManager {
       .where(eq(goofInstances.running, true))
       .all();
 
-    // One socket per streamer, not per process. A failure on one (no stream up, no credentials)
-    // must not stop others from resuming — a live-mode goof with the connection down just reads
-    // no chat until it returns.
+    // Reconnect failures are isolated per streamer: one streamer's failed connection must not block others from resuming.
     const liveStreamers = new Set(rows.filter((row) => row.chatMode === "live").map((row) => row.streamerId));
     for (const streamerId of liveStreamers) {
       try {
@@ -333,13 +283,7 @@ export class GoofManager {
     return this.runtimes.get(instanceId);
   }
 
-  /* --- Rehearsal: takes and filler. ------------------------------------------------ */
-
-  /**
-   * Reset the instance and replay one of its `logic.test.ts` cases against it, streaming
-   * progress over the socket. Returns once the take has *started* — it runs on after that and
-   * ends by a `take`/`done` event, so a `step`-mode take does not hang the request.
-   */
+  /* Returns once the take has started; it keeps running in the background and ends with a `take`/`done` event. */
   async playTake(instanceId: string, index: number, mode: "auto" | "step"): Promise<void> {
     if (this.takePlayer.isPlaying()) await this.takePlayer.stop();
 
@@ -378,12 +322,7 @@ export class GoofManager {
     if (runtime) await runtime.stop();
   }
 
-  /**
-   * Tears an instance's runtime out of memory ahead of its row being deleted: stop it (which
-   * flushes state, persists `running = false`, and tells the overlay to disconnect), then
-   * evict it so nothing writes a `goof_state_snapshots` row back after the cascade. A no-op
-   * for an instance that was never loaded.
-   */
+  /** Stop before evicting: a still-running runtime would write a `goof_state_snapshots` row back after the cascade delete. */
   async forget(instanceId: string): Promise<void> {
     const runtime = this.runtimes.get(instanceId);
     if (runtime) {
@@ -393,21 +332,7 @@ export class GoofManager {
     disposeInstanceRouters(instanceId, this.routerMaps);
   }
 
-  /**
-   * Repins an instance to a different version — a step-13 promote or rollback, a library
-   * "update available", or the second half of a fork (repin to `<new private def>@1`).
-   *
-   * `definitionId` moves too for a fork; it is the same definition for a promote or rollback.
-   * The instance must be **rebuilt** against the new version before anything else — its
-   * `initialState` and `controlsManifest` are captured at construction — so the loaded runtime
-   * is torn down (leaving `running` alone) and evicted, the row is updated, and `load` builds a
-   * fresh one.
-   *
-   * `resetState` is the caller's decision, made on whether `state.ts` changed: the opaque state
-   * blob a goof published against the old code may be the wrong shape for the new one. When
-   * true, the fresh runtime's `resetState()` drops it back to the new `initialState`; when
-   * false, the blob is carried across untouched (safe iff the shape did not change).
-   */
+  /** Repin must tear down and evict the loaded runtime: `initialState` and `controlsManifest` are captured at construction. */
   async repin(
     instanceId: string,
     target: { definitionId?: string; version: number; resetState: boolean }
@@ -470,22 +395,12 @@ export class GoofManager {
     if (target.resetState) await rebuilt.resetState();
     if (wasRunning) await rebuilt.start();
 
-    // Nudge the panel and overlay to refetch: their version label and control manifest have
-    // both moved. `resetState`/`start` above already broadcast one when they ran; this covers
-    // the quiet case (not running, no reset).
     if (!target.resetState && !wasRunning) {
       this.deps.broadcast({ type: "lifecycle", goofInstanceId: instanceId, running: false });
     }
   }
 
-  /**
-   * Whether switching `instanceId` to `version` of `definitionId` can keep the goof's live
-   * state. The Versions panel shows this so a rollback that will wipe the board says so first.
-   *
-   * The rule is {@link stateCompatibleWith}'s — the same one `listVersions` renders the panel
-   * from, so the panel and this route cannot tell the streamer two different things about the
-   * same switch.
-   */
+  /** Uses `stateCompatibleWith`'s rule, the one `listVersions` renders the panel from, so panel and route cannot disagree. */
   stateCompatible(instanceId: string, definitionId: string, version: number): boolean {
     const [instance] = this.deps.db
       .select({
@@ -509,9 +424,7 @@ export class GoofManager {
   async snapshot(instanceId: string): Promise<InstanceSnapshot> {
     const runtime = await this.load(instanceId);
 
-    // Read again rather than reused from `load`: the instance row's modes move under a
-    // loaded runtime (see `readRows`), and the snapshot is what the panel reads. The
-    // projection in `snapshot.ts` never sees the row the runtime was built from.
+    // Re-read the rows instead of reusing `load`'s: the instance row's modes change under a loaded runtime, so the snapshot would be stale.
     const { instance, definition, version } = this.readRows(instanceId);
 
     return instanceSnapshot({
@@ -523,9 +436,7 @@ export class GoofManager {
       hasView: this.viewChunkPath(version.bundleHash) !== null,
       tts: this.deps.ttsRegistry,
       rehearsal: rehearsalState(runtime, this.rehearsalSource),
-      // Read from the table rather than from a counter on the runtime object: spend is the
-      // one thing that must survive a restart *and* be correct after one, and an in-memory
-      // tally would silently reset to zero every deploy.
+      // Read spend from the table: an in-memory tally silently resets to zero on every restart or deploy.
       usage: usageTotals(this.deps.db, instanceId),
     });
   }
