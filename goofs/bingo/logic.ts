@@ -11,22 +11,13 @@ import {
 } from "./controls";
 import { EMPTY_CELL, type State } from "./state";
 
-/**
- * Uses **no capabilities at all** — no chat, no viewer pool, no TTS, no LLM. That is the
- * sharpest property this goof has: a goof touching nothing external is the strongest
- * available evidence that the platform's lifecycle isn't welded to the Twitch socket or the
- * TTS queue, and it is why this one can run in CI on every commit with no credentials.
- */
+/** Uses no external capabilities (no chat, viewer pool, TTS, or LLM) and needs no credentials, so it can run in CI on every commit. */
 export default function start(goof: GoofContext<State>) {
   const republish = (next: State) => {
-    // Re-declaring on every change is normal, not exceptional: the panel renders whatever
-    // the current declaration is, so the board's marks and labels live in the declaration
-    // itself.
+    // Controls must be re-declared on every change: the panel renders only the current declaration.
     goof.controls.declare(buildControls(next));
 
-    // The board is the truth and the editor is a view of it, so every path that changes the
-    // board writes the text back. Without this, shuffling or resizing would leave the textarea
-    // showing whatever was last typed while the board said something else.
+    // Every path that changes the board must write the text back, or the textarea desyncs from the board.
     goof.controls.set(CELLS_TEXT_ID, cellsToText(next.cells));
     goof.controls.set(SIZE_ID, next.size);
   };
@@ -49,13 +40,7 @@ export default function start(goof: GoofContext<State>) {
     republish(next);
   });
 
-  /**
-   * The whole board as text, one square per line.
-   *
-   * Rewriting the squares must not disturb the marks: a square keeps its position, so what is
-   * marked stays marked even when it now says something else. Normalizing to the current count
-   * is what keeps the board and the size control from ever disagreeing.
-   */
+  /** Renaming squares keeps marks by position and normalizes the cell count to the current size. */
   goof.controls.on(CELLS_TEXT_ID, (value) => {
     if (typeof value !== "string") return;
 

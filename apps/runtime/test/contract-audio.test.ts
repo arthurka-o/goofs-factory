@@ -21,12 +21,6 @@ after(async () => {
 });
 
 describe("the audio control kind plays a clip the goof never touches", () => {
-  /**
-   * The soundboard is the third structurally different goof: no view, no state, no capability,
-   * and a `logic.ts` that only declares its pads. Everything it does is a property of how the
-   * platform handles the `audio` control kind — which is exactly what makes it worth a contract
-   * test rather than trusting the fixture.
-   */
   test("a press on an audio control emits an audio event and the goof stays opaque", async () => {
     const { instanceId } = seededGoof(platform, SOUNDBOARD);
     await platform.manager.startInstance(instanceId);

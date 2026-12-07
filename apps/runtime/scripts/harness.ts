@@ -1,16 +1,4 @@
-/**
- * One CLI for the generation path: a subcommand per stage, the two whole flows, the prompt dump
- * and the connectivity probe. A stage subcommand given no description runs its battery
- * from `scripts/batteries/*.json`.
- *
- *   pnpm --filter @goofs/runtime harness triage
- *   pnpm --filter @goofs/runtime harness build "a bingo board chat can fill in" --out /tmp/goof
- *   pnpm --filter @goofs/runtime harness chat <instanceId> "make the squares pink"
- *   pnpm --filter @goofs/runtime harness prompts
- *   pnpm --filter @goofs/runtime harness llm
- *
- * Real money on everything but `prompts`.
- */
+/** Every subcommand except `prompts` calls paid providers and spends real money. */
 import "../src/env";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

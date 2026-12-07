@@ -38,9 +38,8 @@ export function OverlayClient({
   initialControls: Record<string, ControlValue>;
   wsUrl: string;
   /**
-   * True only when this is the control panel's own preview (`?preview=1`), never an OBS
-   * Browser Source. It swaps click-anywhere-to-unblock — right for OBS, wrong for a panel —
-   * for a mute toggle the panel drives over `postMessage`, and starts muted.
+   * preview is true only for the panel's own ?preview=1 URL, never an OBS Browser Source.
+   * Preview starts muted; unblocking is the panel's mute toggle, not click-anywhere.
    */
   preview?: boolean;
 }) {
@@ -48,12 +47,7 @@ export function OverlayClient({
   const audioRef = useRef<OverlayAudio | null>(null);
   const [blocked, setBlocked] = useState(false);
 
-  /**
-   * All of this is refs rather than state on purpose. The view chunk owns its own React
-   * root, so pushing a goof's state through *this* component's render would be a second,
-   * pointless reconciliation on every push — inside an OBS Browser Source that is
-   * re-rendering on the same machine encoding the video.
-   */
+  /** Keep goof state in refs, not React state — the view chunk owns its own root, so state here reconciles twice per push. */
   const stateRef = useRef<unknown>(initialState);
   const versionRef = useRef(initialVersion);
   const controlsRef = useRef(initialControls);
@@ -120,16 +114,6 @@ export function OverlayClient({
           return;
         }
         if (message.type === "audio") {
-          // A clip for an audio control — pressed on the panel, or triggered by the goof
-          // itself (`goof.audio.play`), which is the only source of `gain`/`loop`. Same
-          // platform-owned playback path as speech, minus the analyser subscription. One
-          // channel per control, so a repeat restarts that clip while different controls
-          // overlap.
-          //
-          // The report back up the socket happens for every dispatch, panel presses included
-          // — nothing is ever waiting on a panel press's id, and the runtime already has to
-          // tolerate an unknown id for the same reason `speechEnded` does, so there is no
-          // second code path here for "this one doesn't need reporting."
           const { id } = message;
           void audio.play(`sfx:${message.controlId}`, message.url, {
             gain: message.gain,
@@ -149,14 +133,7 @@ export function OverlayClient({
           return;
         }
         if (message.type === "speech") {
-          // The goof asked for text to be spoken as a speaker; everything from here is ours.
-          //
-          // The report back up the socket is the only thing this page ever sends. It exists
-          // because the runtime cannot know when a line stopped — it hands out audio and
-          // hears nothing — so a goof sequencing a cast had to guess at a duration. The
-          // socket may be gone by the time a line ends (OBS reloads its source mid-sentence),
-          // which is why the runtime treats a missing report as ordinary and falls back to
-          // its own estimate rather than waiting.
+          // The socket may be gone when a line ends (OBS reloads mid-sentence); the runtime falls back to its own duration estimate.
           const { speechId } = message;
           void audio.play(message.speaker, message.audioUrl, {
             onEnded: () => {
@@ -191,9 +168,8 @@ export function OverlayClient({
     const unblock = () => {
       void audio.resume().then(() => setBlocked(audio.isBlocked()));
     };
-    // In preview the control panel owns a deliberate mute toggle (the postMessage effect
-    // below), so a stray click in the frame must not start audio. In OBS or a direct browser
-    // tab, click-anywhere is the documented way to satisfy autoplay policy.
+    // Preview: the panel's mute toggle owns unmuting, so no click-anywhere-to-unblock listener.
+    // OBS or a direct tab: a click is required to satisfy browser autoplay policy.
     if (!preview) {
       window.addEventListener("pointerdown", unblock);
       window.addEventListener("keydown", unblock);
@@ -210,11 +186,7 @@ export function OverlayClient({
     };
   }, [instanceId, token, bundleHash, hasView, wsUrl, preview]);
 
-  /**
-   * Preview only. The panel's mute toggle talks to this over `postMessage` — the toggle lives
-   * up there because that is where a streamer looks for panel controls — and this reports the
-   * real context state back, so the toggle cannot claim audio is on when the browser refused.
-   */
+  /** Preview only: reports the real audio state to the panel over postMessage, so the toggle can't claim audio is on when the browser refused. */
   useEffect(() => {
     if (!preview) return;
 

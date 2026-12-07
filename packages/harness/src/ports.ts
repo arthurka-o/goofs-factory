@@ -1,12 +1,3 @@
-/**
- * Everything the harness needs from the outside world, and nothing else.
- *
- * The harness never touches the database, the filesystem, esbuild or HTTP. A model is a port,
- * running a bundle's own tests is a port (the runtime does it in a child process), and so is
- * emitting an event. Static validation is *not* a port: it is pure and has one implementation,
- * so it lives inside the harness. That is what lets the whole generation path be driven by a
- * scripted model in a unit test.
- */
 import type { z } from "zod";
 import type { ModelMessage } from "ai";
 import type { GoofBundleFiles, PlatformId } from "@goofs/goof-sdk";
@@ -80,20 +71,14 @@ export interface ChatRequest {
   turn: number;
 }
 
-/**
- * Why a turn's tool loop ended. `model` is the ordinary exit; the other two are backstops, and
- * which one fired is the difference between "the model stopped" and "it ran out of budget
- * mid-edit" — a distinction worth keeping, because they have different fixes.
- */
 export type StopReason = "model" | "steps" | "budget";
 
 export interface Model {
   readonly name: string;
   readonly model: string;
   /**
-   * One call, one structured answer. A vendor that answers in text rather than in a tool call
-   * gets the schema at the tail of the prompt and its answer parsed; the registry says which.
-   * One retry on an unusable answer.
+   * A vendor that answers in text rather than a tool call gets the schema at the tail of the prompt and its answer parsed.
+   * At most one retry on an unusable answer.
    */
   complete<S extends z.ZodTypeAny>(
     req: CompleteRequest<S>
@@ -116,12 +101,8 @@ export interface WorkedExample {
 }
 
 /**
- * Adds up what several calls cost, for a caller that made more than one.
- *
- * `cachedInputTokens` and `reasoningTokens` are subsets of the counts they sit beside, so they
- * are summed alongside them or the total stops adding up. Absent stays absent: if no call
- * reported one, the total did not learn it, and a zero would claim otherwise. `latencyMs` is
- * summed rather than averaged — the streamer waited for all of it.
+ * Absent counts stay undefined, never 0; latencyMs is summed, not averaged.
+ * cachedInputTokens and reasoningTokens are subsets of the counts beside them, not part of them.
  */
 export function addUsage(base: Usage, extra: Usage[]): Usage {
   if (extra.length === 0) return base;

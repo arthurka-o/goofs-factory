@@ -5,23 +5,7 @@ import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { eq } from "drizzle-orm";
 
-/**
- * The reset countdown on the usage panel, and the one thing it has to be true about: it is a
- * promise about *your* calls.
- *
- * "Resets as your oldest call in the last 24h ages out" sits next to a streamer's own token
- * meter, so the window it counts down has to be theirs. Read platform-wide, the countdown is
- * set by whoever used the platform most — wrong for every other streamer, and wrong quietly
- * rather than loudly, which is the worst way to be wrong.
- *
- * The same file also pins the two numbers the panel shows, because they are the numbers the
- * runtime's limiter enforces: the billed-token sum and the rolling 24h window it is measured
- * over. Both are shared with the runtime (`@goofs/db`), and both used to be written out
- * separately in each app.
- *
- * Same `process.env`-before-import discipline as `routes.test.ts`: `@/lib/db` opens the
- * database at module scope, off the back of the env var.
- */
+/** `process.env.DATABASE_PATH` must be set before importing `@/lib/db`, which opens the database at module scope. */
 
 const dir = await mkdtemp(join(tmpdir(), "goofs-usage-"));
 process.env.DATABASE_PATH = join(dir, "test.db");
@@ -36,14 +20,7 @@ const HOUR = 60 * 60 * 1000;
 /** The ISO shape the schema's `created_at` default writes, so the rows read like real ones. */
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
 
-/**
- * The instant 24 hours ago, and the calendar date it falls on.
- *
- * The window used to be compared with `datetime('now','-1 day')` — `2026-12-05 14:00:00` — a
- * space where the stored timestamps have a `T`. SQLite compares TEXT lexicographically, so
- * `'T'` beat `' '` and *every* row on the cutoff's own calendar date was counted, however
- * old it was.
- */
+/** SQLite compares TEXT lexicographically: `T` in an ISO timestamp sorts after the space in `datetime('now','-1 day')`, so the whole cutoff date falls inside the window. */
 const cutoff = new Date(Date.now() - 24 * HOUR);
 const cutoffDate = cutoff.toISOString().slice(0, 10);
 const staleAt = `${cutoffDate}T00:00:00.000Z`;
@@ -184,17 +161,9 @@ describe("the usage panel's reset countdown", () => {
   });
 });
 
-/**
- * The number the panel shows is the number the runtime's limiter enforces, so it is worth
- * pinning here as well as there: a copy of the sum that drifted would show the streamer one
- * figure and cut them off at another.
- */
+/** The panel's token count must be the same sum the runtime's limiter enforces. */
 describe("the panel's token meter", () => {
-  /**
-   * The rule the sum encodes: cached input tokens are a *subset* of the input they were
-   * billed for, and they are counted anyway — vendor-billed at a discount is still
-   * vendor-billed.
-   */
+  /** Cached input tokens are a subset of the input they were billed for, but are counted in addition to it. */
   test("counts input, cached and output together", () => {
     assert.equal(dailyStreamerUsage("streamer-cached").tokens, 100 + 40 + 10 + 200 + 0 + 20);
   });
@@ -218,20 +187,10 @@ describe("the panel's token meter", () => {
   });
 });
 
-/**
- * Every row inside the window, across every streamer: a's 2h call (150), b's 20h call (150),
- * the cached streamer's two calls (150 + 220) and the window streamer's hour-old call (10).
- * The stale calls — 72h, 96h and the cutoff-date one — are outside it.
- */
 const IN_WINDOW_TOTAL = 150 + 150 + 150 + 220 + 10;
 
 describe("the rolling 24h window", () => {
-  /**
-   * The defect: the cutoff was compared as `datetime('now','-1 day')` against timestamps
-   * written as `2026-12-05T09:00:00.000Z`. The comparison is lexicographic, `'T'` beats
-   * `' '`, so every row on the cutoff's calendar date counted — including rows up to two days
-   * old. The window was wider than it claimed to be, and the limiter enforced the wide one.
-   */
+  /** Comparing an ISO timestamp to `datetime('now','-1 day')` compares TEXT: `T` beats a space, so rows earlier on the cutoff's own date count as inside the window. */
   test(
     "a call from before the window opened is outside it, even on the cutoff's own date",
     { skip: cutoffIsMidnight ? "the cutoff instant is exactly midnight" : false },

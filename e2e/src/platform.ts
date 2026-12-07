@@ -37,36 +37,19 @@ export interface Platform {
   stop(): Promise<void>;
 }
 
-/**
- * Both real processes, against a scratch database, with the credential-free TTS fixture
- * provider bound.
- *
- * Deliberately the real `apps/runtime` and the real `apps/web` rather than anything
- * in-process: the failures this harness exists to catch — a media element that Chrome
- * collects mid-`play()`, an analyser reading a cross-origin stream as silence, a view chunk
- * 404ing on a dotted cache path — all live in the seams *between* the two servers and the
- * browser. An in-process harness would have reproduced none of them.
- */
 export async function startPlatform(): Promise<Platform> {
   const dir = await mkdtemp(join(tmpdir(), "goofs-browser-"));
   const cacheRoot = join(dir, "goof-cache");
   const runtimePort = await freePort();
   const webPort = await freePort();
-  // `localhost`, not `127.0.0.1`. Next's dev server treats any host it does not recognise as
-  // a cross-origin request and 403s `/_next/*` — including the client runtime chunk, so the
-  // page serves, renders its server HTML, and then never hydrates. The overlay host mounts
-  // its view chunk from an effect, so the symptom is an empty overlay with a 403 on a file
-  // nobody was looking at.
+  // Use `localhost`, not `127.0.0.1`: Next's dev server 403s `/_next/*` from unrecognised hosts, so the page never hydrates.
   const runtimeUrl = `http://localhost:${runtimePort}`;
   const webUrl = `http://localhost:${webPort}`;
   const internalToken = "browser-harness-token";
 
   /**
-   * Every path here is absolute. The root `.env` states them relative to the repo root, and
-   * each process runs from its own package directory — the bug that had the two apps quietly
-   * opening two different databases. Set explicitly in the child environment, they also win
-   * over whatever the developer's own `.env` says, which is what keeps a real TTS key from
-   * turning a test run into metered spend.
+   * Paths absolute: each process runs in its own package dir, so relative paths open two databases.
+   * Child env overrides the developer's `.env`; a real TTS key can't cause metered spend.
    */
   const env: NodeJS.ProcessEnv = {
     ...process.env,
@@ -85,10 +68,8 @@ export async function startPlatform(): Promise<Platform> {
     NEXT_PUBLIC_RUNTIME_URL: runtimeUrl,
     NEXT_PUBLIC_RUNTIME_WS_URL: `ws://localhost:${runtimePort}`,
     SITE_URL: webUrl,
-    // Relative, and inside `apps/web` — Next resolves this against the app directory, not as
-    // an absolute path. Its own directory rather than `.next` because Next keeps a dev-server
-    // lock in there and refuses to start a second server against it, so without this the
-    // harness cannot run at all while `pnpm dev` is up.
+    // `NEXT_DIST_DIR` is relative to `apps/web`, not the repo root.
+    // It must differ from `.next`: Next keeps a dev-server lock there and refuses a second server.
     NEXT_DIST_DIR: ".next-harness",
   };
 
@@ -101,12 +82,7 @@ export async function startPlatform(): Promise<Platform> {
   );
   (db as unknown as { $client: { close(): void } }).$client.close();
 
-  /**
-   * `next-env.d.ts` is generated, tracked, and rewritten to name whichever `distDir` last ran
-   * — so a harness run leaves a checked-in file pointing at `.next-harness` and the next
-   * `pnpm typecheck` reads types out of a directory only the tests build. Captured here and
-   * written back on the way out, which keeps the isolation from leaking into the working tree.
-   */
+  /** `next-env.d.ts` is tracked and rewritten to name the last `distDir`, so a harness run leaves it pointing at `.next-harness`. */
   const nextEnvPath = join(REPO_ROOT, "apps", "web", "next-env.d.ts");
   const nextEnv = await readFile(nextEnvPath, "utf8").catch(() => null);
 
@@ -202,11 +178,7 @@ async function post<T>(
   return body as T;
 }
 
-/**
- * Child output is prefixed and forwarded rather than swallowed. A harness that hides the
- * servers' logs turns "the overlay never rendered" into a silent timeout, which is the same
- * class of unfalsifiable failure the tests below exist to rule out.
- */
+/** Child stdout/stderr are forwarded with a prefix; swallowing them turns a render failure into a silent timeout. */
 function spawnLogged(
   label: string,
   command: string,
@@ -257,11 +229,7 @@ async function waitForHttp(url: string, label: string, timeoutMs = 60_000): Prom
   throw new Error(`${label} never came up at ${url} (${lastError})`);
 }
 
-/**
- * Asks the OS for a port instead of hardcoding one. The alternative loses an hour to a
- * leftover listener answering for a *different* runtime — a boot log and an HTTP response
- * from two processes reads exactly like a config bug that does not exist.
- */
+/** `server.listen(0)` must bind every interface: a port free on IPv4 may be taken on IPv6. */
 function freePort(): Promise<number> {
   return new Promise((done, fail) => {
     const server = createServer();

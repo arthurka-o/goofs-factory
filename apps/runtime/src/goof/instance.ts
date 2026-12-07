@@ -22,13 +22,7 @@ import { TakeSession, pinnableLlm } from "./take-session";
 import { recordUsage, type UsageAttribution } from "./usage";
 import { tokenBudgetError } from "../limits";
 
-/**
- * State pushes are coalesced to roughly frame rate. A goof publishing per chat message means
- * hundreds of WS pushes per second into an OBS Browser Source that is re-rendering on the
- * same machine encoding the video — our bottleneck would surface as *the streamer's* dropped
- * frames, and they would blame their encoder. Nobody can perceive more than this anyway, and
- * generated code will never think about it, so it cannot be the goof's job.
- */
+/** State pushes are coalesced to ~frame rate; pushing per chat message instead would surface as the streamer's dropped frames. */
 const BROADCAST_INTERVAL_MS = 33;
 
 export interface InstanceRuntimeDeps {
@@ -38,12 +32,7 @@ export interface InstanceRuntimeDeps {
   version: GoofDefinitionVersionRow;
   compiled: CompiledBundle;
   chat: ChatSource;
-  /**
-   * The Twitch platform source behind `goof.twitch` — the per-instance router the manager
-   * owns, wired to the simulated source in `test`/`dry` and the real one in `live`, on the
-   * same axis as `chat`. Omitted for a context built without a manager (a bare test): every
-   * `goof.twitch` call then degrades to a logged no-op.
-   */
+  /** Optional: wired to the simulated Twitch source in `test`/`dry`, the real one in `live`; omitted without a manager, `goof.twitch` calls degrade to a logged no-op. */
   twitch?: TwitchSource;
   broadcast: (event: RuntimeEvent) => void;
   ttsRegistry: TtsRegistry;
@@ -56,13 +45,6 @@ export interface InstanceRuntimeDeps {
   estimateSpeechDurationMs?: (text: string) => number;
 }
 
-/**
- * One running goof instance. The unit is the *instance*, not the streamer: the first build
- * keyed everything by streamerId, which capped the product at one goof per streamer.
- *
- * Nothing in this file knows what any goof does. It starts one, feeds it a context, stores
- * whatever opaque blob it publishes, and stops it.
- */
 export class GoofInstanceRuntime {
   readonly instanceId: string;
 
@@ -85,12 +67,6 @@ export class GoofInstanceRuntime {
   private broadcastTimer: NodeJS.Timeout | null = null;
   private queuedState = false;
 
-  /**
-   * The take session: the mode a `logic.test.ts` case drives this instance in, and the only
-   * thing that knows about the armed clock, the pinned draws and llm answers, the collected
-   * lines and the pending work. The take *surface* stays on this class — the panel and
-   * `TakePlayer` call it — and every one of those methods forwards here.
-   */
   private readonly takeSession: TakeSession;
 
   /** A short ring of the goof's own log lines, so a case's `logs()` has something to read. */
@@ -104,21 +80,13 @@ export class GoofInstanceRuntime {
 
     const persisted = this.durable.loadSnapshot();
     this.stateVersion = persisted?.version ?? 0;
-    // A fresh instance gets the goof's declared initial state; a restarted one gets its own
-    // state back, which is what makes a mid-stream deploy recoverable rather than a repair.
-    //
-    // Cloned, because `initialState` is a module-level constant shared by every instance of
-    // this definition. Nothing mutates it in place today, but the moment generated code does,
-    // two streamers running the same library goof would be writing into one object.
+    // `initialState` is a module-level constant shared by every instance of a definition; clone it or instances will mutate each other's state.
     this.data = persisted ? persisted.data : structuredClone(deps.compiled.initialState);
     this.controls = persisted?.controls ?? deps.version.controlsManifest ?? [];
     this.pool = persisted?.pool ?? {};
     this.controlValues = deps.instance.controlValues ?? {};
     this.voiceBindings = deps.instance.voiceBindings;
 
-    // The take concern lives in its own module; this instance keeps the surface and
-    // delegates. The host is closures rather than the instance itself, so `take-session.ts`
-    // never has to know what a `GoofInstanceRuntime` is.
     this.takeSession = new TakeSession(
       {
         liveState: () => this.data,
@@ -141,9 +109,7 @@ export class GoofInstanceRuntime {
     const handle = createGoofContext<Record<string, unknown>>({
       chat: this.deps.chat,
       twitch: this.deps.twitch,
-      // Read off the compiled bundle rather than the version row: the row is where it is
-      // stored for the platform to query, but the code about to run is the authority on what
-      // it declared.
+      // Capabilities come from the compiled bundle, not the version row — the code about to run is the authority on what it declared.
       capabilities: this.deps.compiled.capabilities,
       initialState: (this.data ?? {}) as Record<string, unknown>,
       controlValues: this.controlValues,
@@ -157,10 +123,7 @@ export class GoofInstanceRuntime {
       estimateSpeechDurationMs: this.deps.estimateSpeechDurationMs,
       onVoiceRequested: (alias) => this.requestedVoices.add(alias),
 
-      // Closed-beta spend guard. Fires before every LLM call and every TTS synthesis from
-      // generated code; throws on the streamer's daily cap. Surfaced to the goof through the
-      // same `onLog` path that already turns LLM shape errors into recoverable failures —
-      // generated code is not expected to catch quota errors, but a long-running loop is.
+      // Spend guard: throws before every LLM call and TTS synthesis once the streamer's daily cap is hit; generated code is not expected to catch it.
       onPreCall: () => {
         const err = tokenBudgetError(this.deps.db, this.attribution().streamerId);
         if (err) {
@@ -169,9 +132,6 @@ export class GoofInstanceRuntime {
         }
       },
 
-      // Every durable callback is now the same three steps in the same order — mirror into
-      // memory, hand the change to the one writer, fan out if the change is visible. Where it
-      // persists and how urgently is declared in `persistence.ts`, not decided again here.
       onStateChange: (next) => {
         this.data = next;
         this.stateVersion += 1;
@@ -210,9 +170,6 @@ export class GoofInstanceRuntime {
         });
       },
 
-      // The goof deciding to play a clip. Same pure fan-out as speech and as a press on an
-      // audio control — the clip URL was resolved from the named control's value inside the
-      // context, so nothing here knows or persists it.
       onAudio: (clip) => {
         this.takeSession.collectClip(clip);
         this.deps.broadcast({
@@ -235,17 +192,8 @@ export class GoofInstanceRuntime {
         this.takeSession.trackPending(work);
       },
 
-      // Written straight through, and wrapped, for two different reasons.
-      //
-      // Straight through because a metered call is already rate-limited by the speech channel
-      // budget — there is no chat-frequency burst here to coalesce away, and a billing row is
-      // the one thing worth a synchronous write.
-      //
-      // Wrapped because of *where* this callback runs: inside `SpeechDirector.run`, before the
-      // line is delivered and inside the try that reports synthesis failures. An exception
-      // escaping here would drop the speech, and report the drop as "TTS failed" — a metering
-      // fault silencing the stream and then lying about the cause. Usage we could not record
-      // is worth a log line and nothing more.
+      // Metered calls are already rate-limited, so the usage row is written synchronously.
+      // Failures are logged only — an escaping error would read as "TTS failed" and drop the line.
       onMetered: (usage) => {
         try {
           recordUsage(this.deps.db, this.attribution(), usage);
@@ -260,16 +208,10 @@ export class GoofInstanceRuntime {
 
     this.handle = handle;
 
-    // A second subscription to the same filtered source the goof holds, so the panel's chat
-    // feed shows exactly what the goof sees — real or simulated, filtered identically. The
-    // goof's own subscription is separate and unaffected; this one only broadcasts.
     this.chatTap = this.deps.chat.onMessage((message) => {
       this.deps.broadcast({ type: "chat", goofInstanceId: this.instanceId, message });
     });
 
-    // One compiled definition, called once per instance with a different context. The goof
-    // gets its capabilities as an argument and holds no module state, so two instances of
-    // the same definition share the code and share nothing else.
     const result = await this.deps.compiled.start(handle.context);
     this.cleanup = typeof result === "function" ? result : null;
 
@@ -334,34 +276,14 @@ export class GoofInstanceRuntime {
     this.durable.flush();
   }
 
-  /**
-   * Returns false when the dispatch accomplished nothing, so a press on a stale control
-   * surfaces as a no-op rather than being silently swallowed.
-   *
-   * **The `polled` half of that answer is decided one layer down**, in `ControlRegistry
-   * .dispatch`, because that is the single path production and the test harness both take and
-   * `test.press` returns whatever this returns. A generated test asserting on `handled` for a
-   * pulled control would otherwise be told a working control is dead.
-   *
-   * An `audio` control is the exception that lives here rather than there: pressing it plays
-   * its assigned clip through the overlay's audio path whether or not the goof has a handler.
-   * That is the whole point of the kind — a soundboard is a goof with no logic — so the
-   * platform emits the playback event here, after letting any handler react too. It needs
-   * `deps.broadcast`, which the registry has no business holding. See {@link AudioControl}.
-   */
+  /** An `audio` control plays its assigned clip through the overlay even with no goof handler, so `handled: false` does not mean nothing happened. */
   dispatchControl(controlId: string, value: ControlValue): boolean {
     if (!this.handle) return false;
     const handled = this.handle.dispatchControl(controlId, value);
 
     const descriptor = this.controls.find((c) => c.id === controlId);
     if (descriptor?.kind === "audio" && typeof value === "string" && value !== "") {
-      // Assigning a clip and replaying it are the same dispatch: the panel sends the clip's
-      // URL to set it, and sends it again to fire it. Either way the overlay plays it.
-      //
-      // `id` is generated here rather than left off: nothing on this path ever awaits the
-      // clip, but the wire shape carries one id per dispatch regardless of source, and the
-      // overlay's `audioEnded` report for an id nobody registered is already the ordinary
-      // "unknown id" case `ClipDirector.audioEnded` tolerates — one shape, not two.
+      // The same dispatch both assigns a clip and fires it: the panel sends the clip URL to set it and again to play it.
       this.deps.broadcast({
         type: "audio",
         goofInstanceId: this.instanceId,
@@ -375,11 +297,6 @@ export class GoofInstanceRuntime {
     return handled;
   }
 
-  /**
-   * The overlay telling us a line stopped playing. Silently ignored when nothing is running:
-   * a Browser Source can outlive the instance it was watching, and an end signal arriving
-   * after a stop is ordinary rather than an error.
-   */
   speechEnded(speechId: string): void {
     this.handle?.speechEnded(speechId);
   }
@@ -389,11 +306,7 @@ export class GoofInstanceRuntime {
     this.handle?.audioEnded(clipId);
   }
 
-  /**
-   * Platform-level, so no generated code has to remember to provide it and every goof gets
-   * it for free. Since nothing about a goof's state auto-clears, this is the only way back
-   * to the declared initial state.
-   */
+  /** Goof state never auto-clears; `resetState()` is the only way back to the declared initial state. */
   async resetState(): Promise<void> {
     const wasRunning = this.running;
     await this.stop();
@@ -419,11 +332,7 @@ export class GoofInstanceRuntime {
     };
   }
 
-  /**
-   * Attribution for a metered call. Read off the rows rather than captured at construction
-   * so it cannot drift, and carrying all three ids because a usage row keeps no foreign keys
-   * — a bill has to survive the goof it was for being deleted.
-   */
+  /** A usage row keeps no foreign keys, so attribution carries all three ids — a bill must survive the goof it was for being deleted. */
   private attribution(): UsageAttribution {
     return {
       streamerId: this.deps.instance.streamerId,
@@ -451,16 +360,6 @@ export class GoofInstanceRuntime {
     this.durable.update({ voiceBindings: bindings });
   }
 
-  /* --- Take playback. Driven by TakePlayer. ------------------------------------------ */
-
-  /*
-   * The take concern — the armed clock and draws, the pinned llm queue, the collected lines
-   * and the pending work — lives in `take-session.ts`, and so does the documentation for each
-   * of these. What is here is the surface the panel and `TakePlayer` already call: the same
-   * names, the same signatures, the same behaviour, each one a straight forward.
-   */
-
-  /** See {@link TakeSession.takeCases}. */
   takeCases(): GoofTestCase<unknown, PlatformId>[] {
     return this.takeSession.takeCases();
   }
@@ -491,10 +390,6 @@ export class GoofInstanceRuntime {
   endTake(): void {
     const restored = this.takeSession.end();
     if (!restored) return;
-    // Same mirror-then-persist as a real change (`onControlValuesChange` above), plus — when
-    // the goof is still running — pushing it into the live registry too, so the very next
-    // `audio.play`/press resolves the restored value rather than whatever the take's own
-    // script last wrote there.
     this.controlValues = restored;
     this.durable.update({ controlValues: restored });
     this.handle?.replaceControlValues(restored);

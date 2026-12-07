@@ -10,14 +10,6 @@ import { listVersions, stateCompatibleWith } from "../src/goof/library";
 import { storeGoofBundle } from "../src/goof/seed";
 import { createTestPlatform, readBundle, type TestPlatform } from "./harness";
 
-/**
- * One rule for "does this switch keep the goof's live state?", and the two places that answer
- * it: the Versions panel (`listVersions`) and the promote route
- * (`GoofManager.stateCompatible`). They used to be two rules — the panel called a missing
- * `state.ts` compatible and the route called it incompatible — and the streamer was told
- * two different things about the same switch.
- */
-
 let dir: string;
 let platform: TestPlatform;
 let cacheRoot: string;
@@ -34,13 +26,7 @@ after(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
-/**
- * A definition whose **running** version has no `state.ts`.
- *
- * The compiler cannot write such a row — `checkBundleShape` requires `state.ts` — so the row
- * goes straight into the database. That is the point of the test: the rule has to hold for
- * the rows the normal path happens not to produce, not only for the ones it does.
- */
+/** `checkBundleShape` requires `state.ts`, so a row without it is inserted straight into the database. */
 async function seedStatelessRunner(tag: string) {
   const files = await readBundle("bingo");
   const defId = `def-stateless-${tag}`;

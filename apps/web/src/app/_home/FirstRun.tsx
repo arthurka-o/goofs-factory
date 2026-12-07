@@ -3,17 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
-/**
- * The first-run product intro. A short, skippable, gacha-style presentation shown to a
- * streamer the first time they land on the dashboard.
- *
- * Different scope from the panel's `guide/` layer: that one annotates the control panel,
- * this one introduces the product. Same visual idea (an overlay that hands control back
- * afterwards), different audience.
- *
- * Storage is localStorage on purpose — closed beta is single-device for now, and a fresh
- * browser is a cheap re-show. Move to a per-streamer flag when multi-device becomes real.
- */
+/** First-run state lives in localStorage, so a new browser or cleared site data re-shows the intro. */
 
 const STORAGE_KEY = "goofs.firstRunSeen";
 

@@ -1,12 +1,3 @@
-/**
- * The two numbers every meter in the panel is made of: a count, and how much of a cap it is.
- *
- * They were declared twice — once in the streamer's usage panel and once on the admin page —
- * and two copies of a rounding rule is two answers to the same question: a meter that read
- * 97% next to an admin screen that read 94% would be a difference neither page could explain.
- */
-
-/** A count as the panel shows it: grouped thousands, no decimals. */
 export function fmt(n: number): string {
   return n.toLocaleString();
 }

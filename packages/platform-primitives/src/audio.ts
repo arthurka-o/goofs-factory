@@ -13,26 +13,12 @@ export interface DispatchedClip {
 
 export interface ClipDirectorOptions {
   deliver: (clip: DispatchedClip) => void;
-  /**
-   * How long an awaiting caller waits for an end signal that never comes — a closed overlay,
-   * OBS not running, a reloaded page. Backstop only, and a single flat number rather than
-   * `SpeechDirector`'s estimate-plus-grace: a clip carries no character count to estimate a
-   * duration from, and there is no channel budget here to protect either, so there is nothing
-   * for a tighter number to buy. Generous on purpose — resolving early would let a goof start
-   * talking over a fanfare that is, in fact, still playing.
-   */
+  /** The timeout only releases the awaiting caller; it does not stop the clip, so an early resolve can start speech over a still-playing clip. */
   awaitTimeoutMs?: number;
 }
 
 const DEFAULT_AWAIT_TIMEOUT_MS = 30_000;
 
-/**
- * Owns `goof.audio.play`'s completion signal end to end, the same job `SpeechDirector` does
- * for `tts.speak`. Deliberately thinner: TTS budgets a fixed number of concurrent channels and
- * drops the newest-first backlog because chat volume outruns speech throughput, and none of
- * that applies to a goof deciding, on its own initiative, to fire a fanfare — there is no
- * incoming burst to shed. So this is just id issuance and an await-or-timeout, not a queue.
- */
 export class ClipDirector {
   private readonly deliver: ClipDirectorOptions["deliver"];
   private readonly awaitTimeoutMs: number;
@@ -69,26 +55,13 @@ export class ClipDirector {
     return done ?? Promise.resolve();
   }
 
-  /**
-   * The overlay reporting that a clip stopped — played out, stopped via `goof.audio.stop`, or
-   * superseded by a newer clip on the same control; the overlay's own channel teardown fires
-   * `onEnded` on all three paths alike, so nothing here has to tell them apart.
-   *
-   * Unknown ids are ignored rather than logged, same as `SpeechDirector.speechEnded`: a panel
-   * press dispatches with an id nothing is waiting on, and either kind can arrive after its
-   * timeout already fired, after a restart, or from a second Browser Source on the same
-   * instance.
-   */
+  /** Unknown clip ids are ignored, not logged: they can arrive after a timeout fired, after a restart, or from a second Browser Source. */
   audioEnded(clipId: string): void {
     this.awaiting.get(clipId)?.();
   }
 
   private arm(id: string, settle: () => void): void {
-    // Deliberately not `.unref()`'d, unlike `SpeechDirector.armAwait`'s: that one is a fallback
-    // layered on top of a *separate* channel-hold timer that is already ref'd and keeps the
-    // process alive regardless, so unreffing it costs nothing. Here this timer is the only
-    // thing tracking an outstanding await — unreffing it would let an idle process exit before
-    // it ever fires, silently abandoning the waiting caller rather than releasing it.
+    // Do not `.unref()` this timer: it alone tracks an outstanding await, so an idle process could exit before it fires, abandoning the waiting caller.
     const timer = setTimeout(() => {
       this.timers.delete(timer);
       this.awaiting.delete(id);

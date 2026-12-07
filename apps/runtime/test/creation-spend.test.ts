@@ -7,15 +7,6 @@ import { isNull } from "drizzle-orm";
 import { createDb, goofUsageEvents, type Db } from "@goofs/db";
 import { recordPreInstallUsage, usageTotals } from "../src/goof/usage";
 
-/**
- * The two seams the create surface added underneath itself: storing a bundle that never
- * touched disk, and metering spend that has no instance to belong to.
- *
- * Neither is reachable from the screens without a paid model call, which is exactly why they
- * are tested here instead — the parts that can be checked for free are the parts that were
- * about to be checked only by spending money and watching.
- */
-
 let dir: string;
 let db: Db;
 
@@ -58,11 +49,7 @@ describe("spend from before an instance exists", () => {
     assert.equal(row.outputTokens, 800);
   });
 
-  /**
-   * The reason the column went nullable rather than being given a placeholder instance: every
-   * existing reader means *runtime* spend, and a sentinel row would have silently joined the
-   * totals a streamer reads off the panel.
-   */
+  /** A placeholder instance row would be silently counted as runtime spend in the totals a streamer reads off the panel. */
   test("never lands in what an instance is shown to have spent", () => {
     const totals = usageTotals(db, "inst-generated");
     assert.equal(totals.llm.calls, 0);

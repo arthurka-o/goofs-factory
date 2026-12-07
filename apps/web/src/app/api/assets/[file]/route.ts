@@ -5,12 +5,9 @@ import { deleteAsset, normalizeAssetName, readAssetFile, renameAsset } from "@/l
 import { unauthorized } from "@/lib/guards";
 
 /**
- * Serving is unauthenticated on purpose: an overlay in OBS carries no session, and the URL
- * already contains an unguessable UUID. Renaming and deleting are not — they name a row and
- * mutate the library, so they need the owning session.
+ * Asset serving is unauthenticated; renaming and deleting require the owning session.
+ * The URL segment may be a bare id or `<id><ext>`; the row is keyed by id.
  */
-
-/** The segment may be a bare id or `<id><ext>`; the row is keyed by id. */
 function idFromSegment(file: string): string {
   return basename(file).replace(/\.[a-z0-9]+$/i, "");
 }

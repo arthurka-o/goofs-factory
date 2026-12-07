@@ -1,17 +1,4 @@
-/**
- * Design tokens.
- *
- * Tokens are **data, not code**. The raw values below are emitted as CSS custom properties
- * on the overlay host root, and everything a view references is a `var()` pointing at one of
- * them. That is what makes restyling every goof a streamer owns a value change on one row
- * rather than a regeneration of every bundle ever produced — and it is why the theme layer
- * has to be addressable from day one even though the streamer-facing theme editor is a much
- * later feature. Retrofitting it would mean reaching back through every goof ever generated.
- *
- * Generated views reference tokens; they never write raw pixel values, hex colors, or their
- * own keyframes. "The model picked 24px this time and 31px next time" is exactly how a
- * design system dies, so this is enforced at validation rather than left to habit.
- */
+/** Views reference tokens only through var(); raw pixel values, hex colors, and custom keyframes are rejected at validation. */
 
 export const defaultTheme = {
   // OBS composites the overlay over gameplay, so the stage itself is never painted.
@@ -66,11 +53,6 @@ export const defaultTheme = {
   "avatar-size": "220px",
   "board-cell-size": "132px",
 
-  /**
-   * The audio-reactive motion constants, as tokens rather than literals. `SpeakingAvatar`
-   * reads them from computed style, so retuning how a speaking avatar moves is a theme
-   * change and applies to every TTS-driven goof at once.
-   */
   "motion-speak-smoothing": "0.7",
   "motion-speak-scale": "0.35",
   "motion-speak-lift": "12px",
@@ -150,11 +132,6 @@ export const tokens = {
   },
 } as const;
 
-/**
- * Resolves a theme to the custom properties the host root carries. Overrides are per
- * instance, so two streamers running the same definition can look different without either
- * bundle being touched.
- */
 export function themeToCssVars(
   overrides: ThemeOverrides = {}
 ): Record<string, string> {

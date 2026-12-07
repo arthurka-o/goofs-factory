@@ -5,20 +5,8 @@ import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 
 /**
- * The shape a route refuses in, route by route.
- *
- * A refusal is a public contract: the panel reads `body.error` to say what went wrong, and the
- * overlay reads `body.ok`. Those bodies were written out by hand in thirteen routes, and a
- * route that drifted — a 401 that became a 404, an error string that changed — would change
- * what a streamer is told, with nothing to notice it.
- *
- * So this pins the two refusals the panel can meet. No session is a 401 that says so.
- * Someone else's instance is a 404 that confirms nothing — the same answer as an instance that
- * does not exist, because whether an id exists is not another streamer's business.
- *
- * The three routes with no test of their own (`control`, `platform`, `snapshot`) are here too.
- * Their code is unchanged; this is the safety net that says what they answer, so that the
- * shared helper can be folded into them later without anyone guessing.
+ * A 404 for another streamer's instance must be indistinguishable from a 404 for an id that does not exist:
+ * never reveal whether an id exists.
  */
 
 const dir = await mkdtemp(join(tmpdir(), "goofs-web-errors-"));

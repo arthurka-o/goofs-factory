@@ -1,12 +1,3 @@
-/**
- * Unit C. The half of every prompt that describes the platform, derived from the packages
- * themselves so a prompt can never promise a contract that no longer exists.
- *
- * Declarations rather than source: signatures and doc comments carry the contract, bodies are
- * noise the model pays for by the token. One compiler program per package emits them, and the
- * questions the other slots ask — capabilities, control kinds — are read back out of that
- * emitted text.
- */
 import { createRequire } from "node:module";
 import { dirname, relative } from "node:path";
 import ts from "typescript";
@@ -109,12 +100,7 @@ function memberNames(names: Map<string, Entry>, typeName: string): Set<string> {
   return members;
 }
 
-/**
- * The capabilities a goof may declare: the neutral ones the context still implements itself,
- * then one token per function the picked integrations offer. A token whose prefix belongs to a
- * registered integration is never listed from the hand-written set — the ABI is the authority
- * for those.
- */
+/** A capability token whose prefix belongs to a registered integration is omitted from the hand-written set; the ABI is the authority for it. */
 function capabilityTokens(picked: readonly IntegrationAbi[], names: Map<string, Entry>): string[] {
   const context = memberNames(names, "GoofContext");
   const prefixes = registered.map((abi) => `${abi.id}:`);
@@ -138,9 +124,8 @@ function describePlatforms(
 }
 
 /**
- * The integrations this deployment offers, registered once at boot. The harness reads the set
- * and never learns a name: which declaration files a platform contributes and which capability
- * tokens it offers both come from the ABI.
+ * Memoized slots stay valid only while the process lives; each platform costs a compiler program per package.
+ * Registering integrations drops the memoized slots.
  */
 let registered: readonly IntegrationAbi[] = [];
 

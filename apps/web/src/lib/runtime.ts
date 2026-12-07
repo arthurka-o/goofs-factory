@@ -15,13 +15,7 @@ import type {
 } from "@goofs/types";
 import { env } from "./env";
 
-/**
- * Server-side client for the runtime's internal API.
- *
- * The browser never talks to the runtime directly for anything privileged: control actions
- * go browser -> Next API route -> here, with the internal token attached server-side. That
- * keeps the token out of the client bundle and the overlay gate in one place.
- */
+/** The internal token stays server-side: privileged calls must reach the runtime through the Next API route, never directly from the browser. */
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${env.runtimeUrl}${path}`, {
     ...init,
@@ -77,11 +71,6 @@ export async function dispatchPlatformAction(
   });
 }
 
-/**
- * What the describe screen shows before anything is typed: which vendor is configured, and a
- * description known to work. One call because both come from the runtime and neither is worth
- * a round trip of its own.
- */
 export async function fetchCreateContext(): Promise<CreateContext> {
   const { provider, placeholder, platforms } = await call<CreateContext & { ok: true }>(
     "/goofs/new"
@@ -107,15 +96,7 @@ export async function startGeneration(
   return job;
 }
 
-/**
- * One poll of a run: the job, plus the events it has written so far. Both in one response
- * because both are the same run and the screen is waiting on both — a second call would be a
- * second round trip on a poll that already happens every couple of seconds.
- *
- * `streamerId` is not decoration: the runtime resolves the job *through* it, and answers 404 for
- * one that belongs to somebody else. It comes from the session, which is why this is a required
- * argument rather than something the call site can forget.
- */
+/** `streamerId` must come from the session; the runtime resolves the job through it and answers 404 for a job owned by another streamer. */
 export async function fetchRun(
   streamerId: string,
   jobId: string
@@ -125,14 +106,7 @@ export async function fetchRun(
   );
 }
 
-/**
- * Stops a running generation. A vendor call already in flight still finishes on the vendor side
- * and bills for its tokens, but nothing after it starts; the job settles as `cancelled` and the
- * next poll says so.
- *
- * 404 (gone, or not yours) and 409 (already finished) both come back as a non-200 status rather
- * than an exception, because the screen's answer to all three is the same: keep polling.
- */
+/** Cancelling does not abort a vendor call already in flight; it completes on the vendor side and still bills for its tokens. */
 export async function cancelRun(
   streamerId: string,
   jobId: string

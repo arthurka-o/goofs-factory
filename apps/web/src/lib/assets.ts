@@ -12,24 +12,11 @@ import type { AssetKind, AssetUsage, StoredAsset } from "./asset-types";
 
 export type { AssetKind, AssetUsage, StoredAsset } from "./asset-types";
 
-/**
- * The streamer's media library. One row per uploaded file, owned by a streamer, tagged with a
- * kind an `image` or `audio` control filters against.
- *
- * The file lives under `UPLOADS_DIR` named `<id><ext>`, so an overlay still needs no CORS for
- * it. What a control stores as its value is the URL `/api/assets/<id><ext>`, not the row id:
- * the runtime and the goof only ever see a URL string, and nothing has to resolve an id.
- *
- * The types it accepts live in `./asset-mime`.
- */
+/** A control stores the asset URL `/api/assets/<id><ext>`, not the row id. */
 
 const MAX_BYTES = 12 * 1024 * 1024;
 
-/**
- * Per-streamer ceiling, env-driven. The closed-beta default is 50 MB. A row with an owner is
- * what lets this be per-account: a single ceiling across every account would let one signed-in
- * streamer fill it for everyone.
- */
+/** Storage is capped per streamer account, not globally: `env.assetQuotaPerUserBytes`, closed-beta default 50 MB. */
 const MAX_TOTAL_BYTES_PER_STREAMER = env.assetQuotaPerUserBytes;
 
 /** The quota, exported for the library screen's meter. */
@@ -157,11 +144,7 @@ export async function storeUpload(streamerId: string, file: File): Promise<Uploa
   };
 }
 
-/**
- * Renames a row the given streamer owns. Returns the updated asset, or null if they do not own
- * it. The name is caller-normalized (`normalizeAssetName`); an empty one is rejected before
- * here. A rename does not reach slots already pointing at the URL — see the schema note.
- */
+/** Renaming an asset does not update slots or controls already pointing at its URL. */
 export function renameAsset(streamerId: string, id: string, name: string): StoredAsset | null {
   const row = db
     .select()

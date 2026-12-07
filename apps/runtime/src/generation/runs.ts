@@ -36,11 +36,7 @@ export interface ChatContext extends RunContext {
   definition: GoofDefinitionRow;
 }
 
-/**
- * A fresh goof. Without `submitted` the harness drafts sentences and the job stops there for the
- * streamer to read; with them it builds what they approved. The pause between the two lives in
- * the browser — a job holding a human stall would be lost by every restart, sentences and all.
- */
+/** The draft-and-approve pause lives in the browser; a job holding a pending stall would lose the sentences on every restart. */
 export async function runBuild(ctx: RunContext): Promise<void> {
   const { job, deps, signal } = ctx;
 
@@ -114,11 +110,7 @@ export async function runBuild(ctx: RunContext): Promise<void> {
   }
 }
 
-/**
- * One message against a goof that already exists. A turn that changed files is version N+1 of the
- * same definition, and the instance is *not* repinned — the streamer promotes from the Versions
- * panel, so a shared goof cannot change under a live stream.
- */
+/** A file-changing turn creates version N+1; it does not repin the instance, so a shared goof cannot change under a live stream. */
 export async function runChat(ctx: ChatContext): Promise<void> {
   const { job, deps, signal, basis, definition } = ctx;
 
@@ -234,11 +226,7 @@ function refusal(reason: string, overridable: boolean, missing?: string): Triage
   };
 }
 
-/**
- * A stuck run failed because two rounds came back with the identical problems, which points at an
- * assertion no bundle could satisfy rather than at anything the streamer wrote — so it names no
- * sentence, and says so instead of sending them off to reword one that survives the reword.
- */
+/** Stuck means the harness returned identical problems twice, so the failure is ours, not the streamer's wording. */
 function failed(
   job: TrackedJob,
   result: { problems: Problem[]; stuck: boolean; failingScenarios: string[] }

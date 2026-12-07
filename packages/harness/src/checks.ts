@@ -1,8 +1,6 @@
 /**
- * Everything that must be true of a bundle before it is worth running, in one pass — a validator
- * that stops at the first failing stage spends a whole repair round teaching the model one problem
- * at a time. The exception is the shape check, which does gate: typechecking a bundle with no
- * `state.ts` produces a page of unresolved-import noise about a file the model knows it did not write.
+ * Shape check gates and returns early; the other checks collect all problems.
+ * Typechecking a bundle with no `state.ts` floods output with unresolved-import errors.
  */
 import { BUNDLE_CAPABILITIES, BUNDLE_TEST, RESERVED_CAPABILITIES, checkBundleShape } from "@goofs/goof-sdk";
 import type { BundleFiles, Check, PlatformId, Problem, Scenario } from "./ports";
@@ -62,10 +60,8 @@ function checkScenarios(tests: string | undefined, scenarios: Scenario[], declar
 }
 
 /**
- * The two ways a `capabilities.ts` declaration can name a token that typechecks but is not actually
- * available: a reserved name with no namespace behind it yet, or a token belonging to a registered
- * integration this goof did not pick. Both are a repair round, not a compile error — the token is a
- * `GoofCapability` string.
+ * Capability tokens are strings, so an unavailable one typechecks instead of failing to compile.
+ * Unavailable: reserved names with no namespace, or another integration's token.
  */
 function checkCapabilities(declared: string[], platforms: readonly PlatformId[]): Problem[] {
   const problems: Problem[] = [];
@@ -98,10 +94,8 @@ function checkCapabilities(declared: string[], platforms: readonly PlatformId[])
 }
 
 /**
- * The bare string tokens in the `capabilities` array literal, comments stripped. Read out of the
- * literal rather than off the whole file: spotlight's manifest carries a paragraph about *why* it
- * does not declare `chat:send`, and a substring search flagged the explanation as the thing it
- * explains. No parse — this runs on every round, over a file that is only a list of strings.
+ * Tokens come only from the `capabilities` array literal.
+ * Elsewhere in the file, prose may name capabilities and yield false tokens.
  */
 function declaredCapabilities(files: BundleFiles): string[] {
   const literal = /capabilities[^=]*=\s*\[([^\]]*)\]/s.exec(files[BUNDLE_CAPABILITIES] ?? "");

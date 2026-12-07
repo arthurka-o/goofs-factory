@@ -1,10 +1,4 @@
-/**
- * The jobs in flight: one `RunJob` and one `AbortController` each, in memory.
- *
- * Every read takes the requesting streamer and reports a mismatch as absent rather than
- * forbidden — a 403 would confirm the id exists. One job at a time per streamer is the only thing
- * between a double-clicked button and two paid runs of the same description.
- */
+/** Only one job may run per streamer at a time; a second submit is rejected to avoid two paid runs of the same description. */
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { goofDefinitions, type GoofDefinitionRow } from "@goofs/db";

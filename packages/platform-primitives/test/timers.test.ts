@@ -119,9 +119,7 @@ describe("a fake timer", () => {
     const h = harness();
     h.timers.install();
     const order: string[] = [];
-    // A handle, so the third callback can cancel the second's. The shim hands back a number
-    // while the global's own type is Node's `Timeout` — they are the same value, only the
-    // declaration is not, and the test still goes through the swapped global on purpose.
+    // The shim's setTimeout returns a number while Node's type is `Timeout`; the cast bridges a declaration-only difference.
     const handleOf = globalThis.setTimeout as unknown as (
       callback: () => void,
       ms?: number
@@ -225,9 +223,7 @@ describe("a fake timer", () => {
     h.timers.install();
     h.timers.restore();
 
-    // The harness itself is the only thing that can catch this one wrong, so it uses the real
-    // setTimeout: if restore left the shim in place, this timer would need an advance() that
-    // never comes, and the test would time out rather than fail cleanly.
+    // This uses the real setTimeout, so a timeout here means restore left the shim in place.
     const ran = await new Promise<boolean>((resolve) => {
       globalThis.setTimeout(() => resolve(true), 1);
     });

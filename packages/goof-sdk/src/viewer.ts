@@ -8,13 +8,7 @@ export interface Viewer {
   displayName: string;
 }
 
-/**
- * A handle to an opt-in viewer pool. Viewers join by typing the pool's command in chat;
- * being TTS'd and shown on stream is high-visibility, so consent-by-opt-in is the default
- * rather than the raw `chatters` API.
- *
- * The handle is a live view: `entries()` reflects joins that happened after `create()`.
- */
+/** entries() reflects joins that happened after create(); the pool is a live view, not a snapshot. */
 export interface Pool {
   /** The chat command viewers type to opt in, e.g. `!play`. */
   readonly command: string;

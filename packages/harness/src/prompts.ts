@@ -64,14 +64,7 @@ export function renderPrompt(name: PromptName, slots: Partial<PromptSlots>): str
   });
 }
 
-/**
- * A numbered list, the way every prompt that shows sentences shows them.
- *
- * Numbered from zero, because that number is the `index` a triage answer names. `outward`
- * sentences are marked: the licence for `chat:send` is a sentence the streamer approved, so the
- * flag travels with the sentence rather than being left to the model's taste. `changed` marks
- * the ones a triage pass is asked to judge.
- */
+/** Numbers start at zero: the number is the `index` a triage answer names. */
 export function formatScenarios(scenarios: Scenario[], changed?: number[]): string {
   return scenarios
     .map((scenario, index) => {
@@ -96,12 +89,7 @@ export function formatExample(example: WorkedExample): string {
   return `Asked for: "${example.description}"\n\n${formatFiles(example.files)}`;
 }
 
-/**
- * The cold first message of a session: what the goof is for, what it must do, its files as they
- * are, and the message that starts this turn. The files are inlined rather than left for
- * `read_file` so a model can edit without reading first, and the sentences carry the `outward`
- * mark — the licence for `chat:send` travels with the sentence or it does not exist.
- */
+/** The licence for `chat:send` travels with the `outward` mark on a sentence; without the mark, it does not exist. */
 export function formatSessionStart(input: {
   description: string;
   scenarios: Scenario[];

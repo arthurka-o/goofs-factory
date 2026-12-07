@@ -1,11 +1,3 @@
-/**
- * Unit F. A fresh build: the gates, the tests, the bundle, and repair through a session.
- *
- * The order is the design. The description is judged before anything is drafted; the sentences the
- * streamer wrote are judged before any code is written for them; and `logic.test.ts` is written by
- * its own call and injected into the bundle, so no call that can change the code can change what
- * the code is held to.
- */
 import { BUNDLE_TEST } from "@goofs/goof-sdk";
 import type { z } from "zod";
 import type { BuildResult, Harness, HarnessDeps } from "./api";
@@ -65,9 +57,8 @@ export function createBuild(
     };
 
     /**
-     * A build with no goof: the files it got to, and the sentences the last run could not satisfy —
-     * unless it is stuck, where the cause is a test no bundle could satisfy and pointing the
-     * streamer at a sentence sends them chasing a defect that survives the reword.
+     * stuck means the cause is a test no bundle could satisfy, so failingScenarios is empty.
+     * Pointing the streamer at a sentence then sends them after a defect that survives the reword.
      */
     const failed = (files: BundleFiles, problems: Problem[], stuck = false): BuildResult => ({
       outcome: "failed",

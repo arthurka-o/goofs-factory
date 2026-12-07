@@ -10,13 +10,6 @@ import {
 } from "@goofs/db";
 import { db } from "./db";
 
-/**
- * Lifetime metered spend for one streamer, in the raw units vendors bill on.
- *
- * Deliberately not money and not "goof tokens": the conversion rates are undecided
- * ([Business Model]) and a made-up figure on a streamer's screen would be believed. The
- * dashboard shows these raw counts alongside the per-day window.
- */
 export interface StreamerUsage {
   tts: { calls: number; characters: number };
   llm: { calls: number; inputTokens: number; outputTokens: number };
@@ -60,17 +53,7 @@ export function streamerUsage(streamerId: string): StreamerUsage {
   return usage;
 }
 
-/**
- * One streamer's rolling 24h spend, summed across every metered call — pre-install and
- * runtime, LLM and TTS — so a single number against which `BETA_TOKENS_PER_USER_PER_DAY` is
- * the cap. The cap itself is enforced by the runtime's limiter, against the same shared sum
- * (`billedTokensSql` in `@goofs/db`): the number on this panel and the number that decides
- * whether the streamer is cut off have to be the same number.
- *
- * The 24h window is *rolling* rather than calendar UTC: a streamer who hits the cap at 23:50
- * is back in budget at 23:50 the next day, and the math is just `now - 1 day`. The index on
- * `(streamerId, createdAt)` covers this query without a table scan.
- */
+/** Must use the same sum the runtime limiter enforces against (`billedTokensSql` in `@goofs/db`); a differing total misreports the cap. */
 export interface DailyStreamerUsage {
   tokens: number;
   ttsCharacters: number;
@@ -99,13 +82,7 @@ export function dailyStreamerUsage(streamerId: string): DailyStreamerUsage {
   };
 }
 
-/**
- * Platform-wide rolling 24h tokens, the number against `BETA_TOKENS_TOTAL_PER_DAY`.
- *
- * The query is shared with the runtime's limiter (`platformTokensInRollingDay` in
- * `@goofs/db`) — same sum, same window — because it is the same number: the one the runtime
- * enforces the platform cap against and the one this page reports.
- */
+/** Must stay equal to the runtime limiter's sum (`platformTokensInRollingDay` in `@goofs/db`); a differing total misreports the platform cap. */
 export function dailyPlatformTokens(): number {
   return platformTokensInRollingDay(db);
 }
@@ -122,13 +99,7 @@ export function platformAssetsBytes(): number {
   return row?.bytes ?? 0;
 }
 
-/**
- * Hours until *this streamer's* rolling 24h window is clear of their own oldest call.
- *
- * Scoped to the streamer, like `dailyStreamerUsage` above: the panel promises "your oldest
- * call ages out", and a platform-wide window set the countdown by the heaviest user's row
- * instead — wrong for everyone else, and a table-wide scan on every dashboard render.
- */
+/** Countdown must use the streamer's own oldest call; a platform-wide window gives every streamer the heaviest user's reset time. */
 export function hoursUntilReset(streamerId: string): number {
   const row = db
     .select({ oldest: sql<string | null>`min(${goofUsageEvents.createdAt})` })
@@ -146,12 +117,6 @@ export function hoursUntilReset(streamerId: string): number {
   return Math.max(0, Math.round(remainingMs / (60 * 60 * 1000)));
 }
 
-/**
- * Per-streamer rows for the admin page: today's tokens + lifetime tokens + asset bytes +
- * last activity. Three grouped subqueries left-joined onto `streamers` — the planner picks
- * one index lookup per streamer row, which beats three separate queries when we want a
- * single shape.
- */
 export interface StreamerAdminRow {
   streamerId: string;
   login: string;
@@ -163,10 +128,7 @@ export interface StreamerAdminRow {
 }
 
 export function adminStreamerRows(): StreamerAdminRow[] {
-  // Every raw SQL field in a subquery needs an alias before the outer query can name it —
-  // drizzle refuses to reference an unaliased expression — and the alias has to be *unique*
-  // across the three joined subqueries, because the outer query refers to them unqualified.
-  // Without them this function threw before it ever reached the database.
+  // Drizzle rejects unaliased raw SQL fields, and each alias must be unique across the three joined subqueries.
   const dailyTokens = db
     .select({
       streamerId: goofUsageEvents.streamerId,
@@ -210,9 +172,6 @@ export function adminStreamerRows(): StreamerAdminRow[] {
     .leftJoin(dailyTokens, eq(dailyTokens.streamerId, streamers.id))
     .leftJoin(lifetimeTokens, eq(lifetimeTokens.streamerId, streamers.id))
     .leftJoin(assetBytes, eq(assetBytes.streamerId, streamers.id))
-    // Streamers with lifetime usage float to the top; everyone else, alphabetical. The admin
-    // is reading this for "who is using the beta", which is the upper slice; new sign-ins
-    // with no activity belong at the bottom, not invisible at the top.
     .orderBy(
       sql`coalesce(${lifetimeTokens.tokens}, 0) desc`,
       sql`${streamers.twitchLogin} asc`

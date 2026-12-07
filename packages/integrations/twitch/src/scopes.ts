@@ -1,17 +1,4 @@
-/**
- * The Twitch OAuth scopes this platform asks for at sign-in, and why each one.
- *
- * **The full read roadmap is requested at sign-up**, not per goof: re-auth
- * to add a scope later is real friction, and broad-scope-at-signup is the established pattern
- * (Streamlabs, StreamElements). A goof observes the stream; it does not run it — so there are
- * **no write scopes beyond chat**. No `channel:moderate`, no `channel:manage:*`.
- *
- * `apps/web/src/lib/twitch.ts` holds its own copy for the sign-in redirect — the web app and the
- * runtime deploy separately and a Next bundle should not pull in this package's Twitch client.
- * `apps/runtime/scripts/lib/twitch.ts` reads the scopes actually granted to the refreshed token
- * and diffs them against this list, so drift between the two copies is *detected* at the point it
- * would otherwise cost a stream rather than assumed away.
- */
+/** Scopes are duplicated in apps/web/src/lib/twitch.ts (sign-in); apps/runtime/scripts/lib/twitch.ts diffs granted scopes against this list to catch drift. */
 export const TWITCH_SCOPES = [
   /** Receive `channel.chat.message` over EventSub. Without it no message ever arrives. */
   "user:read:chat",

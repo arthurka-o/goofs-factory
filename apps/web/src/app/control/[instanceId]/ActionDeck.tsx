@@ -5,48 +5,18 @@ import type { ControlDescriptor, ControlValue } from "@goofs/goof-sdk";
 import type { StoredAsset } from "@/lib/asset-types";
 import { G } from "./guide/Guide";
 
-/**
- * Renders whatever a goof currently publishes.
- *
- * This component knows the *kinds* a control can be and nothing else. It has never heard of
- * rerolling a viewer or marking a square, and it must stay that way: the previous build's panel
- * was JSX with one goof's buttons hardcoded into it, which is the same mistake as the closed
- * action union, one layer up.
- *
- * What changed from the first version is only presentation. Actions are large targets with
- * hotkeys because a streamer operates this *while playing* — often through a Stream Deck — and
- * a row of small form buttons is the wrong shape for that. The declaration contract underneath
- * is untouched.
- */
-
-/** Kinds that fire something. These get deck tiles and hotkeys, in declaration order. */
+/** Render only the control kinds a goof declares; never hardcode a goof's actions (reroll, mark square) here. */
 function isAction(control: ControlDescriptor): boolean {
   return (
     control.kind === "button" || control.kind === "image" || control.kind === "audio"
   );
 }
 
-/**
- * A goof saying "keep these together" — the only placement signal in the contract.
- *
- * Placement used to be derived from kind alone: valued controls were assumed to be config and
- * went to the rail. That is wrong for controls that *operate* the goof, and bingo's square
- * editor is the case that proved it — a text field that renames a square is not a setting, and
- * it ended up a tab away from the board it edits. Only the goof knows which of its valued
- * controls are config, so the goof is what says. A named group is that statement, and it lands
- * on the desk next to whatever else it was declared with.
- */
+/** Group is the only placement signal: a valued control with no group is config and lands in the rail. */
 function isGrouped(control: ControlDescriptor): boolean {
   return typeof control.group === "string" && control.group !== "";
 }
 
-/**
- * The rail half, defined once. Everything else is the desk.
- *
- * Stated as one predicate and its negation on purpose: written as two hand-maintained lists, an
- * eighth control kind lands in both halves and renders twice — or in neither and silently
- * disappears. Here it can only ever land on one side.
- */
 function belongsInRail(control: ControlDescriptor): boolean {
   return !isGrouped(control) && !isAction(control) && control.kind !== "grid";
 }
@@ -59,12 +29,7 @@ export function settingControls(controls: ControlDescriptor[]): ControlDescripto
   return controls.filter(belongsInRail);
 }
 
-/**
- * Exported so the panel's hotkey handler and the rendered tiles derive their numbering from
- * one place — otherwise pressing `2` and clicking the second tile could drift apart. Numbering
- * follows declaration order across every group, so moving a control into a group does not
- * renumber the deck.
- */
+/** Number the deck in one place: hotkeys and tiles must share the same numbering, in declaration order across groups. */
 export function deckActions(controls: ControlDescriptor[]): ControlDescriptor[] {
   return controls.filter(isAction);
 }
@@ -270,14 +235,7 @@ function ActionTile({
   );
 }
 
-/**
- * An audio pad: press to play, plus an inline picker to assign the clip.
- *
- * Assigning and firing are the same dispatch — sending the clip URL as the control value both
- * stores it and plays it, and the platform plays it on every subsequent press. The picker
- * lists the streamer's audio library; uploading adds to it. No goof code is involved in any of
- * this; see `AudioControl` in the SDK.
- */
+/** Assigning and firing are the same dispatch: sending the clip URL stores it and plays it, and every later press plays again. */
 function AudioTile({
   control,
   hotkey,
@@ -354,19 +312,7 @@ function AudioTile({
   );
 }
 
-/**
- * An image slot: a heading, a preview of what is assigned, and the same picker an audio pad
- * has.
- *
- * **No fire button, unlike the audio pad.** An `image` control is a slot the streamer fills,
- * not something they trigger — the goof decides when to show it, and pressing the control
- * only changes which picture is in the slot. Giving it a big clicky face would promise an
- * action that is not one.
- *
- * The preview is the reason this is worth more than a file input. A slot that says "Replace
- * image" tells the streamer nothing about what is currently in it, and on a panel with two
- * image slots the only way to tell them apart is to open both dropdowns.
- */
+/** An `image` control is a slot, not a trigger: the goof decides when it appears, and pressing it only changes the picture. */
 function ImageTile({
   control,
   value,
@@ -465,11 +411,7 @@ function Board({
             type="button"
             disabled={disabled}
             className={cell.state === "marked" ? "cell marked" : "cell"}
-            /**
-             * `<gridId>:<cellId>` — an id nobody declared as a descriptor, carrying a payload.
-             * Parameterized controls are the most likely place a "generic" control system turns
-             * out not to be, so this path takes no special case.
-             */
+            /** Cell dispatch ids are `<gridId>:<cellId>`, not ids of declared control descriptors. */
             onClick={() => onDispatch(`${control.id}:${cell.id}`, cell.id)}
           >
             {cell.label ?? cell.id}
@@ -527,10 +469,7 @@ function Field({
     case "number":
       return (
         <CommittedField
-          // Keyed by the persisted value so a value the *goof* wrote lands in the field. A
-          // goof rewrites its own controls (bingo pushes the board back into the textarea
-          // after a shuffle), and an uncontrolled draft would otherwise sit there stale.
-          // Safe mid-typing: the value only moves on commit, never per keystroke.
+          // Key the field by the persisted value so a goof-written value replaces a stale draft; values change only on commit.
           key={String(value)}
           label={control.label}
           disabled={disabled}
@@ -561,11 +500,7 @@ function Field({
   }
 }
 
-/**
- * Text and number inputs commit on blur or Enter rather than per keystroke. Every dispatch is a
- * round trip that persists a value and can wake a goof handler; sending one per character would
- * be a lot of writes to say "the streamer is still typing".
- */
+/** Inputs commit on blur or Enter, not per keystroke: each dispatch persists a value and can wake a goof handler. */
 function CommittedField({
   label,
   initial,

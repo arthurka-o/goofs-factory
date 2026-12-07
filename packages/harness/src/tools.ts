@@ -22,29 +22,17 @@ export interface WorkspaceInput {
 
 export interface Workspace {
   readonly files: BundleFiles;
-  /**
-   * True once a tool has left some file's contents different from what it was handed. A
-   * `write_file` that writes the same bytes back is not a change, so this compares contents
-   * rather than counting calls.
-   */
+  /** True only if a file's contents differ from what was handed in; rewriting identical bytes is not a change. */
   readonly changed: boolean;
   readonly tools: Tool[];
 }
 
-/**
- * How many changed lines make `edit_file` hand the whole file back. Above it the model's copy
- * of the file has drifted far enough that its next `oldText` is a guess, and a guess costs a
- * step; below it the file is in the conversation already and the echo is pure cost.
- */
 const ECHO_FILE_ABOVE_LINES = 8;
 
 export function createWorkspace(input: WorkspaceInput): Workspace {
   const { files, scenarios, platforms, signal } = input;
   const original: BundleFiles = { ...files };
-  // The enum is the bundle's own files, plus `view.tsx` whether or not it exists yet — a streamer
-  // asking for an overlay is a legitimate turn. Leaving `logic.test.ts` out of it is the mechanism
-  // rather than an omission: a round told its test is failing has no way to name the file, so the
-  // cheapest fix available to it is not weakening the assertion.
+  // Excluding `logic.test.ts` from the enum is deliberate: a round told its test is failing otherwise has no way to name the file, so the cheapest fix is weakening the assertion.
   const filePath = z.enum(
     [...new Set([...Object.keys(files), BUNDLE_VIEW])].filter(
       (name) => input.testsEditable || name !== BUNDLE_TEST
@@ -139,10 +127,8 @@ function show(problems: Problem[], clean: string): string {
 }
 
 /**
- * Syntax errors in one file, as `file:line: message`. A parse rather than a typecheck: the
- * damage a replacement does is structural, and a typecheck of the whole bundle costs a
- * thousand times more per edit (measured: 0.22 ms against 277 ms). Five at most, because one
- * lost brace produces a cascade and the first error is the real one.
+ * Parse only, not typecheck: a whole-bundle typecheck costs ~1000x more per edit (0.22 ms vs 277 ms).
+ * At most 5 errors, since one lost brace cascades and the first error is the real one.
  */
 function parseErrors(name: string, contents: string): string[] {
   const source = ts.createSourceFile(

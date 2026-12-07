@@ -4,14 +4,7 @@ import { useCallback, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { AssetKind, AssetUsage, StoredAsset } from "@/lib/asset-types";
 
-/**
- * The streamer's media library — the real counterpart to the mocked goof "Library" section.
- *
- * Every image and sound they have uploaded, across all their goofs. The same rows an `image`
- * or `audio` control's picker draws from (`/api/assets`); this screen is where they are
- * browsed, renamed and deleted without going through a control. Initial data is server-
- * rendered; mutations hit the API then `router.refresh()` so the server component re-reads.
- */
+/** After a mutation, call `router.refresh()` so the server component re-reads. */
 
 type Filter = "all" | AssetKind;
 

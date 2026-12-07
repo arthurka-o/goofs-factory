@@ -1,19 +1,10 @@
 import type { z } from "zod";
 import type { generateText, LanguageModel } from "ai";
 
-/**
- * `providerOptions` as the SDK takes it: vendor namespace to that vendor's option bag. Reached
- * through `generateText` because `ai` does not re-export the type and `@ai-sdk/provider-utils` is
- * not a dependency of ours — and taken from the SDK rather than mirrored, so it cannot drift.
- */
+/** Derive `ProviderOptions` from `generateText`: `ai` does not re-export it and `@ai-sdk/provider-utils` is not a dependency. */
 export type ProviderOptions = NonNullable<Parameters<typeof generateText>[0]["providerOptions"]>;
 
-/**
- * How hard the model should think, named for the effect rather than for any vendor's parameter,
- * because this crosses into packages that may not speak a vendor's vocabulary. `"none"` is not a
- * micro-optimisation: measured on `deepseek-v4-pro`, which thinks by default, a triage verdict came
- * back 326 thinking tokens to 50 of answer — ~88% of the output bill.
- */
+/** Effort `none` is a cost lever, not a micro-optimisation: on `deepseek-v4-pro` a triage verdict spent 326 thinking tokens to 50 answer tokens, ~88% of the bill. */
 export type ReasoningEffort = "none" | "low" | "high";
 
 export interface GenerateTextOptions {
@@ -23,9 +14,8 @@ export interface GenerateTextOptions {
   /** Unset leaves the vendor's default, which may be to think. */
   reasoning?: ReasoningEffort;
   /**
-   * How much the answer may vary, on the vendor's own scale: lower is more repeatable, higher
-   * is looser. Unset leaves the vendor's default — a model that was not asked for a
-   * temperature is not a model that asked for the default one.
+   * Vendor's own scale: lower is more repeatable, higher is looser.
+   * Unset leaves the vendor's default, not one you chose.
    */
   temperature?: number;
 }
@@ -101,11 +91,7 @@ export interface LlmProvider {
 /** Thrown at resolve time, so a missing key is a startup-shaped failure, not a mid-stream one. */
 export class LlmNotConfiguredError extends Error {}
 
-/**
- * A vendor as the harness's model port sees it: the SDK model itself, plus the few things about a
- * vendor that were measured rather than assumed. Separate from `LlmProvider` — different consumers,
- * different lifetimes — and one vendor registration builds both.
- */
+/** One vendor registration builds both this and `LlmProvider`; do not register the same vendor twice. */
 export interface LlmVendor {
   readonly name: string;
   readonly model: string;

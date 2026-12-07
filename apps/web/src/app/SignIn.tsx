@@ -1,9 +1,4 @@
-/**
- * The whole of the logged-out experience: the name and the one way in.
- *
- * Twitch OAuth is the only sign-in, and the same grant authorizes chat — so there is nothing
- * to choose here and no form to fill.
- */
+/** Twitch OAuth is the only sign-in; the same grant authorizes chat. */
 export function SignIn() {
   return (
     <main className="signin">

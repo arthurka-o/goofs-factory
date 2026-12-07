@@ -1,21 +1,12 @@
 import { chromium, type Browser, type Page } from "playwright";
 
-/**
- * One sample of a speaker-bound element's inline transform, per animation frame.
- *
- * Read off `element.style.transform` rather than computed style on purpose: the component
- * writes the analyser's amplitude straight to the inline transform — deliberately, to keep a
- * per-frame React render out of an OBS Browser Source — and there is a CSS transition on the
- * same property, so computed style reports an interpolation of ours rather than ours.
- */
+/** Read `element.style.transform`, not computed style: a CSS transition on that property makes computed style report the interpolation, not ours. */
 export type Samples = Record<string, string[]>;
 
 export async function launchBrowser(): Promise<Browser> {
   return chromium.launch({
     args: [
-      // Without this the overlay is silent, `play()` rejects, and the host's catch reads the
-      // rejection as a refused autoplay and drops the line — which is indistinguishable from
-      // the goof never speaking. OBS grants the same thing through its Browser Source.
+      // Without this flag, `play()` rejects and the host's catch drops the line as refused autoplay, silently losing the goof's speech.
       "--autoplay-policy=no-user-gesture-required",
     ],
   });
@@ -25,19 +16,7 @@ export async function launchBrowser(): Promise<Browser> {
 export async function openOverlay(browser: Browser, url: string): Promise<Page> {
   const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
 
-  /**
-   * Every function handed to `page.evaluate` is serialized to source and evaluated in the
-   * page — but it is *this* file's source, which `tsx` has already run through esbuild with
-   * `keepNames` on. esbuild rewrites any function whose name would otherwise be lost into a
-   * call to its own `__name` helper, and that helper stays behind in Node. The page gets a
-   * body referencing a global that does not exist there, and dies with a `ReferenceError`
-   * naming nothing in this codebase.
-   *
-   * Supplied as `content` so it reaches the browser as the literal string written here rather
-   * than going through the same transform and needing the same helper. Installed once per
-   * page instead of hand-avoiding the construct in every sampler, which is the kind of rule
-   * that holds until somebody writes the obvious thing.
-   */
+  /** Functions passed to `page.evaluate` are serialized from esbuild output; its `__name` helper for anonymous functions is absent in the page and throws a ReferenceError. */
   await page.addInitScript({ content: "globalThis.__name = (fn) => fn;" });
   const problems: string[] = [];
   page.on("console", (message) => {
@@ -49,13 +28,7 @@ export async function openOverlay(browser: Browser, url: string): Promise<Page> 
   });
   Object.defineProperty(page, "problems", { value: problems });
 
-  /**
-   * Everything the page sends *up* the instance socket. There is exactly one such message —
-   * a line reporting that it stopped playing — and it is the only part of the product where
-   * the browser tells the runtime something rather than the other way around. Collected here
-   * rather than in the test because the socket is opened by the view chunk after mount, so a
-   * listener attached later races the connection.
-   */
+  /** Collect socket frames here, not in the test: the instance socket opens after mount, so a listener attached later races the connection. */
   const sent: string[] = [];
   page.on("websocket", (ws) => {
     // The instance socket only. Next's dev server holds an HMR socket open on the same page
@@ -89,13 +62,7 @@ export async function waitForSpeakers(page: Page, speakers: string[]): Promise<v
   }
 }
 
-/**
- * Samples every named speaker on the *same* animation frames.
- *
- * One sampler for all of them rather than one call each: the question these tests ask is
- * whether two speakers move differently, and series gathered over different spans of wall
- * clock could differ for that reason alone.
- */
+/** Sample all speakers in one call: series gathered over different spans of wall clock can differ for that reason alone. */
 export async function sampleSpeakers(
   page: Page,
   speakers: string[],

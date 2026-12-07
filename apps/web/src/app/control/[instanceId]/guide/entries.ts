@@ -1,20 +1,6 @@
 /**
- * The guide layer's content.
- *
- * Every entry annotates one thing in the control panel: what a streamer gets from it, what
- * the platform is actually doing underneath, and — the part that matters while the product is
- * half-built — whether that path has genuinely run or only compiled.
- *
- * This is data, deliberately. The panel is generic by contract, so the guide must not require
- * touching component code to explain a new surface, and nothing in here may name a *goof*:
- * annotations describe the platform, not spotlight or bingo.
- */
-
-/**
- * `verified` is reserved for paths that have actually executed and been observed. `written`
- * means it typechecks and has never run against the real thing, which is a different and much
- * weaker claim — conflating the two is how the first build passed every milestone while being
- * wrong.
+ * `verified` means the path has actually executed and been observed; `written` means it only typechecks.
+ * Never label an unrun path as `verified`.
  */
 export type GuideStatus = "verified" | "partial" | "written" | "redesign";
 

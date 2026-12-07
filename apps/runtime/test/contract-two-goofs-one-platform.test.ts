@@ -145,9 +145,7 @@ describe("M2 (a) — two structurally different goofs, one platform", () => {
     assert.equal(bingoEvents.filter((e) => e.type === "speech").length, 0);
     assert.deepEqual(runtime.snapshot().pool, {});
 
-    // ...and it said so up front. The three assertions above describe how this fixture
-    // happens to behave; this one is a property of the bundle, stored on the immutable
-    // version row and readable before the goof ever ran.
+    // The empty declaredCapabilities check is a bundle property, not fixture behavior: capabilities are read from the immutable version row before the goof runs.
     assert.deepEqual(declaredCapabilities(platform, BINGO), []);
 
     // No capability warnings, which is the structural form of the same claim: bingo did not
@@ -159,15 +157,8 @@ describe("M2 (a) — two structurally different goofs, one platform", () => {
   });
 
   /**
-   * Reads the two instances the tests above started, and the state they left behind.
-   *
-   * Deliberate, and the reason the whole block shares one platform: "both goofs are running
-   * at once" is only a claim worth making about goofs that were started independently and
-   * have been doing their own thing since. Rebuilding them here would assert two goofs can be
-   * started, which is what the two tests above already say one at a time.
-   *
-   * The cost is that this block is order-dependent and cannot be run a test at a time. Any
-   * new test placed between these must leave both instances running.
+   * Order-dependent: the two instances must come from the earlier setup tests, so this block cannot run alone.
+   * Any test placed between them must leave both instances running.
    */
   test("both goofs are running at once and neither is the platform's special case", async () => {
     const spotlight = platform.manager.get(seededGoof(platform, SPOTLIGHT).instanceId)!;

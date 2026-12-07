@@ -22,23 +22,6 @@ import { VersionsAndChanges } from "./VersionsAndChanges";
 import { G, GuideDock, GuideProvider, GuideToggle } from "./guide/Guide";
 import { expectsListener } from "./controlListeners";
 
-/**
- * The control desk.
- *
- * Laid out around one question: *what is on my stream right now*. The goof's own controls are
- * the widest thing on the page, because operating them is what a streamer does mid-broadcast
- * and a complex goof can declare a lot of them. The overlay preview sits in the rail as a
- * glance — small and muted by default; "Expand" widens the rail and grows the preview into it
- * in place, with the deck still operable beside it, rather than a modal that buries the
- * controls it exists to test. Everything configured once (the
- * OBS link, voices, goof settings) is in the rail; revision opens in its own drawer; the
- * diagnostics that used to greet you on load are a disclosure at the foot of the rail.
- *
- * The panel is still generic: it renders whatever the instance publishes and knows nothing
- * about any particular goof. Pointing this route at a different instance changes the whole desk
- * with no redeploy.
- */
-
 const DRAWER_LABEL = {
   revise: "Ask for a change",
   setup: "Setup",
@@ -61,9 +44,7 @@ export function ControlPanel({
     snapshot.instance.controlValues
   );
   const [running, setRunning] = useState(snapshot.running);
-  // Two axes, both per instance. `panelMode` is the primary Live/Test switch and decides which
-  // surface this panel shows; `chatMode` is which chat source the goof reads. `live` panel
-  // pins `chatMode` to `live`; `test` reveals the rehearsal tooling and the source sub-switch.
+  // Live panel mode pins chatMode to live; test mode reveals the rehearsal tooling and the chat source switch.
   const [panelMode, setPanelMode] = useState<PanelMode>(snapshot.panelMode);
   const [chatMode, setChatMode] = useState<ChatMode>(snapshot.chatMode);
   // Rehearsal: this goof's takes, whether filler is on, and the take in flight. Chat messages
@@ -74,18 +55,13 @@ export function ControlPanel({
   // The take the panel is showing — kept after it finishes so its result stays on screen until
   // dismissed. `rehearsal.playing` from the snapshot only says whether one is *running*.
   const [activeTake, setActiveTake] = useState<ActiveTake | null>(null);
-  // Switching to live chat opens a real EventSub subscription and blocks on Twitch confirming
-  // it — a few seconds the first time. A repeat toggle against an already-open connection is a
-  // runtime no-op and resolves in milliseconds; only the slow case earns a pending mark, so the
-  // flag is set on a short delay and never trips for the fast path.
+  // Switching to live chat waits on Twitch confirming a new EventSub subscription — seconds the first time, ms after.
+  // The pending flag is delayed so it only marks the slow path.
   const [switchingMode, setSwitchingMode] = useState(false);
   const [goofState, setGoofState] = useState<unknown>(snapshot.state.data);
   const [pool, setPool] = useState(snapshot.state.pool);
   const [logs, setLogs] = useState<LogLine[]>([]);
   const [error, setError] = useState<string | null>(null);
-  // The three drawers, one at a time. Revise is a slow deliberative task; Setup is set-once
-  // config; Developer is raw output. None of them is a monitoring surface, so they open on
-  // request and the desk stays about operating the goof that is on stream right now.
   const [drawer, setDrawer] = useState<null | "revise" | "setup" | "developer">(null);
   // "Expand" the preview: the rail column widens and the preview grows into it, in place, with
   // the deck still operable beside it — the layout for watching a control land while you test.
@@ -93,18 +69,11 @@ export function ControlPanel({
   // Fetched only when the goof actually has an audio control, to back its clip picker.
   const [audioAssets, setAudioAssets] = useState<StoredAsset[]>([]);
   const [imageAssets, setImageAssets] = useState<StoredAsset[]>([]);
-  // A desk detached from the runtime is worse than an obviously broken one: presses still
-  // reach the server, so the goof changes and the panel goes on showing the old board. The
-  // streamer has to be able to see that, mid-stream, without opening a console.
+  // A dead socket still lets presses reach the server: the goof changes while the panel shows a stale board, so keep the connection state visible.
   const [connected, setConnected] = useState(false);
-  // Mirrored as state as well as a ref: the ref exists to reject out-of-order pushes without
-  // re-rendering, but the version is also the one number that makes the broadcast throttle
-  // visible, so the developer tab renders it.
   const [version, setVersion] = useState(snapshot.state.version);
   const versionRef = useRef(snapshot.state.version);
-  // Metered spend. Not pushed over the socket — it rides the snapshot, so it refreshes on the
-  // resync that follows every press rather than only on page load. The status-bar tally reads
-  // this; the Setup drawer shows the breakdown.
+  // Usage is not socket-pushed; it rides the snapshot and refreshes on the resync after each press.
   const [usage, setUsage] = useState(snapshot.usage);
 
   const resync = useCallback(async () => {
@@ -214,15 +183,6 @@ export function ControlPanel({
       if (body.handled === false && expectsListener(controls, controlId)) {
         setError(`Nothing is listening for "${controlId}".`);
       }
-      /**
-       * Pull the result of the press rather than waiting to be told about it.
-       *
-       * A goof's answer to a control is usually a *re-declaration* — bingo rebuilds its board
-       * so the marks live in the descriptor list — and that only reaches the panel by push. So
-       * with a dead socket a press worked, the goof changed, and the board sat there unmoved,
-       * which reads exactly like a broken control. One GET per press is cheap next to a
-       * streamer mid-segment believing their panel is dead.
-       */
       void resync();
     },
     [instanceId, resync, controls]
@@ -265,11 +225,6 @@ export function ControlPanel({
     [platform]
   );
 
-  /**
-   * One fetch per kind, and the same shape for both. The library holds images as well as
-   * clips, and a control that can only be filled by re-uploading a file the streamer already
-   * has is a control that makes them go find the file again.
-   */
   const refreshAssets = useCallback(async (kind: AssetKind) => {
     try {
       const res = await fetch(`/api/assets?kind=${kind}`);
@@ -281,7 +236,6 @@ export function ControlPanel({
       /* the picker just stays empty; upload still works */
     }
   }, []);
-
 
   const upload = useCallback(
     async (file: File): Promise<string | null> => {
@@ -304,14 +258,7 @@ export function ControlPanel({
     [refreshAssets]
   );
 
-  /**
-   * Number keys fire the deck, in declaration order. A streamer is usually playing something
-   * while operating this, so the useful affordance is one that doesn't need the pointer.
-   *
-   * Image controls are skipped: they hold a picture rather than trigger anything, so there is
-   * no action to bind a key to. Audio controls fire — a soundboard on the number row is the
-   * point — but only once a clip is assigned.
-   */
+  /** Number keys 1-9 fire controls in declaration order. Image controls are skipped; audio controls fire only once a clip is assigned. */
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!running) return;
@@ -436,10 +383,6 @@ export function ControlPanel({
             <span className="muted">v{snapshot.instance.pinnedVersion}</span>
           </span>
 
-          {/* The highest-stakes switch on the page — getting it wrong means testing in front of
-              an audience — so it is the switch itself up here, not a badge reporting its state
-              from a tab away. Live is the default surface; Test reveals the rehearsal deck and
-              a second switch for reading fabricated chat or the real channel. */}
           <G id="chatmode" as="span" className="tally-chatswitch">
             <span className="seg seg-sm">
               <button
@@ -530,10 +473,6 @@ export function ControlPanel({
 
       {error ? <div className="error">{error}</div> : null}
 
-      {/* Test mode is a monitoring posture — the preview at size on the left, chat on the
-          right, the way a streamer already watches their own stream. The chat panel carries
-          the rehearsal tooling now, so the desk below it is just the controls. Live mode keeps
-          the operating layout: controls wide, preview a glance in the rail. */}
       {panelMode === "test" ? (
         <>
           <div className="stage">

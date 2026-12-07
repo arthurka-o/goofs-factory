@@ -105,15 +105,7 @@ export function GoofCard({
   );
 }
 
-/**
- * Delete control, shown on the card only while the section is in its "Customize" state. The
- * trigger is a corner badge; picking it opens a confirm panel over the card.
- *
- * The weight of that confirm scales with what is actually lost: a library goof only loses its
- * live state and re-installs in one click, so a plain confirm is enough; a custom goof is the
- * streamer's only copy — code, every version, the changelog — so deleting it asks them to type
- * the name. The impact is fetched when the panel opens, not per card.
- */
+/** Deleting a custom goof is irreversible: it is the only copy of its code, versions, and changelog, so the confirm requires typing the name. */
 function CardDelete({
   id,
   name,

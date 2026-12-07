@@ -2,11 +2,7 @@ import { Anchor, SpeakingAvatar, Stack, Stage, Subtitle, tokens } from "@goofs/o
 import type { GoofViewProps } from "@goofs/goof-sdk";
 import type { State } from "./state";
 
-/**
- * Both avatars mount unconditionally, even with nothing to say. An avatar that appeared only
- * while its speaker had a line would make "bravo did not move" unfalsifiable — the element
- * would simply not be there — and stillness is half of what this fixture proves.
- */
+/** Mount both avatars unconditionally, even when a speaker has no line; otherwise "bravo did not move" is unobservable. */
 export default function View({ state }: GoofViewProps<State>) {
   return (
     <Stage>

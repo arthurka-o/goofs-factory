@@ -1,21 +1,6 @@
 import type { GoofTestCase } from "@goofs/goof-sdk";
 import type { State } from "./state";
 
-/**
- * What the spotlight goof is *for*, asserted from outside: a viewer opts in and gets picked,
- * only they are voiced, a pick fires the fanfare, clearing puts it back — and rerolling an
- * empty pool does nothing.
- *
- * None of this is reachable by a static check. Every one of these assertions passes or fails
- * on behaviour that typechecks either way.
- *
- * These cases are also this goof's **takes**: replayed against the live
- * instance so the streamer watches each one on the overlay. `demonstrates` maps a case to the
- * situation it shows; `test.beat(...)` marks where a live replay pauses so a human can look.
- * **Order is deliberate** — the headline take (a viewer picked and spotlighted) is first,
- * because that is the one a streamer plays to decide whether to go live; the empty-pool check
- * is last, because nobody rehearses by watching nothing happen.
- */
 const tests: GoofTestCase<State>[] = [
   {
     name: "a viewer who typed the join command can be spotlighted",

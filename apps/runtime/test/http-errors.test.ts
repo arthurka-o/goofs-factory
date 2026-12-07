@@ -9,17 +9,8 @@ import { env } from "../src/env";
 import { createHttpServer } from "../src/http-server";
 
 /**
- * A route that throws answers 500 — it does not drop the connection.
- *
- * The routes that look an instance up and refuse it are written as a wrapper around the
- * handler, and that wrapper is asynchronous. A handler that throws inside it therefore rejects
- * rather than throwing, and whether that rejection reaches the error handler is a property of
- * the framework version, not of this code: Express 5 forwards a rejected handler to the error
- * middleware, and Express 4 would not have.
- *
- * That is exactly the kind of thing that changes quietly when the framework moves under the
- * code, and nothing here pinned it. This pins it: the answer is 500 with the error message in
- * it, whichever way the handler threw.
+ * A throwing handler answers 500 with the message; the connection is not dropped.
+ * Async wrappers reject rather than throw; only Express 5 forwards rejections to error middleware.
  */
 
 const headers = { authorization: `Bearer ${env.internalApiToken}` };

@@ -1,36 +1,3 @@
-/**
- * Connects to the real Twitch **platform** surface — Helix `GET /streams` and the EventSub
- * WebSocket behind `goof.twitch` — with the stored credentials, and reports what actually
- * happened.
- *
- * The sibling of `twitch-probe`, which covers chat. Same reason both exist: `TwitchPlatformSource`
- * degrades to *silence*, and a rejected EventSub subscription, an expired grant, and a channel
- * where nothing has happened all present identically to a goof. There is no way to *simulate* a
- * real raid or sub against production Twitch — `SimulatedTwitchSource` drives rehearsals and unit
- * tests and talks to nothing real — so the only honest check is to connect for real and confirm,
- * per subscription type, that Twitch **accepted** it. That acceptance is what separates "quiet
- * channel" from "broken integration".
- *
- * What it verifies:
- *   1. Auth — the stored user token refreshes and its grant covers the event scopes; a scope it
- *      does not carry fails the probe, here as in `twitch-probe`.
- *   2. Viewer count / stream phase — one real Helix `GET /streams`, the exact call
- *      `TwitchPlatformSource.pollViewers()` makes. This half is fully verifiable: it is a plain
- *      request/response.
- *   3. EventSub acceptance — opens a WS listener and subscribes to every type
- *      `TwitchPlatformSource.subscribeAll()` registers, then reports the `onSubscriptionCreate`
- *      outcome per type (`enabled` / a failure message / revoked). A rejected subscription
- *      (missing scope, bad condition) is the invisible failure. Note: `subscription.verified` is
- *      not the signal — see {@link Outcome}.
- *   4. Decode path — holds the socket open for `[seconds]` and prints any real event that fires.
- *      Usually nothing does, and that is not a failure: step 3 already proved the socket works.
- *
- * `--trigger` prints the real operator actions that make an event fire (go live, follow from
- * another account, cheer one bit, raid from a second channel) — there is no way to simulate one
- * over the production socket, so this is just a checklist.
- *
- *   pnpm --filter @goofs/runtime platform-probe -- [seconds] [--trigger]
- */
 import { EventSubWsListener } from "@twurple/eventsub-ws";
 import { dropSep, fail } from "./lib/cli";
 import { assertGrant, CONNECT_FLOW_HINT, preflight, readGrant, resolveSession } from "./lib/twitch";
@@ -49,12 +16,6 @@ const row = await preflight();
 const { session } = await resolveSession();
 const uid = session.broadcasterUserId;
 
-/**
- * The grant, read from the token the subscriptions below will actually use — see `readGrant`
- * for why the refreshed token is the one to ask about. The scopes are kept for the per-type
- * diagnosis further down: a subscription Twitch rejects is almost always a scope it never had.
- * The verdict at the end asks this same grant the same question `twitch-probe` asks it.
- */
 const grant = await readGrant(session);
 const grantedScopes = grant.scopes;
 
@@ -78,11 +39,8 @@ try {
 type Subscription = ReturnType<EventSubWsListener["onStreamOnline"]>;
 
 /**
- * `subscription.verified` is a **webhook-transport** flag — Twitch verifies a webhook with a
- * challenge callback and twurple flips it then. Over the WebSocket transport nothing ever calls
- * `_verify()`, so `verified` stays `false` on a subscription that is live and `enabled`. The
- * real signal is `onSubscriptionCreateSuccess` (with the `status` off the returned data) vs
- * `onSubscriptionCreateFailure`.
+ * `verified` is a webhook-challenge flag: it stays false on live WebSocket subscriptions.
+ * Acceptance signal is `onSubscriptionCreateSuccess` vs `onSubscriptionCreateFailure`.
  */
 type Outcome = { ok: true; status: string } | { ok: false; error: string };
 
@@ -94,11 +52,7 @@ interface Sub {
   register: (l: EventSubWsListener) => Subscription;
 }
 
-/**
- * Mirrors `TwitchPlatformSource.subscribeAll()` — kept in step with it by hand, since that
- * method's handlers are bound to its own `emit()`. If a type is added there, add it here.
- * Handlers just report the event; the normalization those payloads get is `subscribeAll`'s job.
- */
+/** Keep in step with `TwitchPlatformSource.subscribeAll()` by hand: add a type there and add it here. */
 const SUBS: Sub[] = [
   { label: "stream.online", scope: null, register: (l) => l.onStreamOnline(uid, () => seen("stream.online", "went live")) },
   { label: "stream.offline", scope: null, register: (l) => l.onStreamOffline(uid, () => seen("stream.offline", "went offline")) },
@@ -181,12 +135,6 @@ await new Promise((resolve) => setTimeout(resolve, listenSeconds * 1000));
 
 listener.stop();
 
-/* --- verdict --------------------------------------------------------------------------- */
-
-// The grant is the gate here as it is in `twitch-probe`: a scope this token does not carry means
-// the goof that needs it breaks during a stream, not during a probe. The per-type results above
-// are worth printing first — they say which subscriptions Twitch rejected — so the verdict on
-// the grant comes after them.
 assertGrant(grant);
 
 if (rejected > 0) {
