@@ -308,7 +308,6 @@ test("the composer is a hero: one named submit, the platform pick, and the seede
   const screen = render("../src/app/_home/MakeGoof.tsx", "MakeGoof", {
     context: {
       provider: { name: "test", model: "test", real: true },
-      placeholder: "A randomly chosen viewer who typed !play gets their picture on stream.",
       examples: [
         { name: "Viewer Spotlight", description: "A randomly chosen viewer gets their picture on stream." },
         { name: "Bingo Board", description: "A bingo board the streamer writes themselves." },
@@ -322,10 +321,18 @@ test("the composer is a hero: one named submit, the platform pick, and the seede
   assert.match(screen, /goof-hero__subtitle/);
   assert.match(screen, /Describe the overlay you want on stream/);
 
+  // The heading is a question, and not the sidebar CTA's own words.
+  assert.match(screen, /What would you like on your channel\?/);
+  assert.doesNotMatch(screen, /Make a goof/);
+
   // One submit, named for what it does, and off while the box is empty.
   assert.equal(screen.match(/goof-hero__submit/g)?.length, 1);
   assert.match(screen, /aria-label="Build it"/);
   assert.match(screen, /disabled/);
+
+  // The field's placeholder shows the shape of a description, and is not a seeded example.
+  assert.match(screen, /placeholder="What viewers type/);
+  assert.doesNotMatch(screen, /placeholder="A randomly chosen viewer/);
 
   // The platform pick is on the tray and comes preselected.
   assert.match(screen, /role="radiogroup"/);
