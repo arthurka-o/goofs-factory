@@ -338,4 +338,12 @@ test("the composer is a hero: one named submit, the platform pick, and the seede
   assert.match(screen, /Bingo Board/);
   assert.doesNotMatch(screen, /Try an example/);
   assert.doesNotMatch(screen, /newgoof/);
+
+  // The quick starts are pills in a labelled group, not loose text.
+  assert.match(screen, /class="goof-hero__starters"/);
+  assert.match(screen, /aria-label="Start from an example"/);
+  assert.equal(screen.match(/class="goof-hero__starter"/g)?.length, 2);
+
+  // The one submit control is the form's submit, so Enter on it posts.
+  assert.equal(screen.match(/type="submit"/g)?.length, 1);
 });
