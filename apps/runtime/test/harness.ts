@@ -17,21 +17,7 @@ const TEST_DIR = dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = resolve(TEST_DIR, "..", "..", "..");
 export const GOOFS_DIR = join(REPO_ROOT, "goofs");
 
-/**
- * A checked-in bundle, exactly as the loader would receive it.
- *
- * Every file in the directory, not only the ones a test happens to care about — the loader's
- * job is to compile whatever a bundle contains, and a reader that filtered by extension would
- * quietly stop handing it the cases it exists to handle.
- *
- * That is why this asks for {@link readAllBundleFiles} and not the filtered reader the
- * seeder uses: the difference between the two is exactly the point, so it is a named choice
- * here rather than a flag somebody can flip by accident.
- *
- * `@goofs/contract-goofs` is a devDependency of this app for the build graph rather than the
- * import graph: nothing here imports it, but turbo hashes a package's dependencies, and
- * without that edge a changed goof leaves these tests cached and green.
- */
+/** `@goofs/contract-goofs` must stay a devDependency of this app: turbo hashes a package's dependencies, and without that edge a changed goof leaves these tests cached and green. */
 export async function readBundle(slug: string): Promise<GoofBundleFiles> {
   return readAllBundleFiles(join(GOOFS_DIR, slug));
 }
@@ -45,11 +31,6 @@ export interface TestPlatform {
   db: Db;
   manager: GoofManager;
   simulated: SimulatedChatSource;
-  /**
-   * Stands in for the real platform source, so a test can exercise `live`-chat routing without
-   * credentials. A `SimulatedChatSource` wearing the Twitch identity — `inject` on it lands on
-   * instances the manager has routed to `live`.
-   */
   twitch: SimulatedChatSource;
   /**
    * The Twitch platform source (`goof.twitch`) behind every instance in `test`/`dry`. Drive it
@@ -67,18 +48,7 @@ export interface TestPlatform {
   shutdown(): Promise<void>;
 }
 
-/**
- * A whole platform, in-process, against a scratch database.
- *
- * The point of building this at M2 rather than M9: M2's "done when" conditions *are* the
- * regression suite for the thing that failed last time, so writing them as an automated
- * harness now means every later milestone is checked against them for free. Left as manual
- * checks, they get run once.
- *
- * Deliberately needs no credentials and spends nothing metered — TTS is faked at the seam,
- * chat is simulated, and bingo touches nothing external at all. That is what lets this run
- * in CI on every commit rather than twice and then never again.
- */
+/** Needs no credentials and spends nothing metered: TTS is faked at the seam, chat is simulated, and nothing external is touched, so it runs in CI on every commit. */
 export async function createTestPlatform(dir: string): Promise<TestPlatform> {
   const db = createDb(join(dir, "test.db"));
   const cacheRoot = join(dir, "goof-cache");
@@ -88,27 +58,12 @@ export async function createTestPlatform(dir: string): Promise<TestPlatform> {
   // Both wear the Twitch identity, exactly as production does: dry-mode stands in for the real
   // channel, so a goof reading `msg.source` cannot tell rehearsal from live.
   const simulated = new SimulatedChatSource({ source: TWITCH_SOURCE });
-  /**
-   * Stands in for the real Twitch chat source. The harness plugs it into the registry as the
-   * `chat` factory output, so when the manager asks for the chat source for any streamer id
-   * the registry hands back this same `SimulatedChatSource`. Tests call `inject` on it to
-   * drive `live`-routed goofs without credentials.
-   */
   const twitch = new SimulatedChatSource({ source: TWITCH_SOURCE });
 
-  // The Twitch platform sources, both simulated: a test exercises `goof.twitch` without
-  // credentials by driving `platform.simulatedTwitch` directly (viewer count, raids, subs),
-  // exactly as it drives `platform.simulated` for chat. `twitchPlatform` plays the same role
-  // for `live`-routed goofs and is exposed on `platform.twitchPlatform` so tests can drive it.
   const simulatedTwitch = new SimulatedTwitchSource({ source: TWITCH_SOURCE });
   const twitchPlatform = new SimulatedTwitchSource({ source: TWITCH_SOURCE });
 
-  /**
-   * One registry for every test, with simulated sources plugged in for both factories. Every
-   * streamer id resolves to the same `twitch` / `twitchPlatform` singletons, which is fine
-   * because nothing here distinguishes one streamer from another at the source level —
-   * `msg.source` is what a goof keys off, and that is the same on both.
-   */
+  /** Every streamer id resolves to the same `twitch`/`twitchPlatform` instances; goofs key off `msg.source`, which is identical on both. */
   const twitchSources = new TwitchSources({
     db,
     clientId: "",
@@ -119,11 +74,6 @@ export async function createTestPlatform(dir: string): Promise<TestPlatform> {
 
   const events: RuntimeEvent[] = [];
 
-  /**
-   * A fake TTS vendor. That this is a plain `TtsProvider` and needs nothing else — no
-   * filesystem, no URL minting, no queueing — is itself the check that provider concerns and
-   * platform concerns actually separated.
-   */
   const spoken: SpokenRequest[] = [];
   const fakeVendor = (name: string, defaultVoiceId: string): TtsProvider => ({
     name,
@@ -135,11 +85,7 @@ export async function createTestPlatform(dir: string): Promise<TestPlatform> {
     },
   });
 
-  /**
-   * Two fake vendors, not one. A registry with a single provider cannot tell "resolves the
-   * bound vendor" from "always uses the only vendor there is" — the same argument the two
-   * contract goofs exist for, one layer down.
-   */
+  /** Keep two fake vendors: with one provider a test cannot tell vendor resolution from always using the only vendor. */
   const providers = [fakeVendor("test", "test-default-voice"), fakeVendor("other", "other-default-voice")];
   const ttsRegistry: TtsRegistry = {
     default: providers[0],
@@ -156,9 +102,7 @@ export async function createTestPlatform(dir: string): Promise<TestPlatform> {
     broadcast: (event) => events.push(event),
     cacheRoot,
     ttsRegistry,
-    // The fixture rather than a stub: it needs no credentials, so the harness keeps its
-    // promise of running on a fresh checkout, and it is the same provider the runtime
-    // itself falls back to.
+    // Uses the fixture provider, not a stub: it needs no credentials, so the harness runs on a fresh checkout.
     llm,
 
     // Never touch disk, and never wait on a real channel-occupancy estimate.

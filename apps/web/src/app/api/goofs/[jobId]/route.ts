@@ -3,16 +3,7 @@ import { cancelRun, fetchRun } from "@/lib/runtime";
 import { sessionFromRequest } from "@/lib/auth";
 import { runtimeFailure, unauthorized } from "@/lib/guards";
 
-/**
- * Polled by the build screen and by the chat while a run is in flight.
- *
- * The streamer id is taken from the session and handed to the runtime, which resolves the job
- * through it — a request body could lie about ownership, and this route carries nothing a
- * browser could set. A 404 here is not only "no such job" or "not yours": jobs live in the
- * runtime's memory, so a restart — which `tsx watch` does on any runtime edit — looks
- * identical. The screen treats all three as "start again" rather than as an error, because
- * there is nothing to recover in any of those cases.
- */
+/** A 404 means no such job, not yours, or a runtime restart (jobs live in memory) — the screen treats all three as "start again". */
 export async function GET(req: Request, { params }: { params: Promise<{ jobId: string }> }) {
   const session = sessionFromRequest(req);
   if (!session) return unauthorized();
@@ -26,13 +17,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ jobId: s
   }
 }
 
-/**
- * Stop a running job. The streamer id is taken from the session — a request body could lie
- * about ownership, and the runtime's cancel re-checks.
- *
- * Status mapping mirrors the runtime: 200 (cancelled), 404 (gone / not yours), 409 (already
- * finished). The screen polls through all three and shows whatever the job settled as.
- */
+/** Ownership comes from the session, never the request body; the runtime's cancel re-checks it. */
 export async function DELETE(req: Request, { params }: { params: Promise<{ jobId: string }> }) {
   const session = sessionFromRequest(req);
   if (!session) return unauthorized();

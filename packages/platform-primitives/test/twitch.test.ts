@@ -179,9 +179,7 @@ test("the tokens the dispatcher charges are the ones the ABI offers", () => {
     else method();
   }
   assert.deepEqual([...new Set(h.used)].sort(), [...abiCapabilityTokens(TWITCH_ABI)].sort());
-  // Pinned literally as well: the dispatcher and `abiCapabilityTokens` read the same helper
-  // now, so an assertion that only compares the two would still pass if the rule itself were
-  // wrong.
+  // Comparing only the dispatcher and `abiCapabilityTokens` would still pass if the shared rule were wrong.
   assert.deepEqual([...new Set(h.used)].sort(), ["twitch:events", "twitch:viewers"]);
   dispose();
 });

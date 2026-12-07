@@ -1,14 +1,5 @@
 import type { AssetKind } from "./asset-types";
 
-/**
- * The mime types the asset library accepts, and the extension each one is stored under.
- *
- * There used to be two copies of each direction — what is accepted, and what a stored file is
- * served as — and they had already drifted. One table in each direction is the fix: a type
- * added here is accepted and served correctly at once, instead of needing a second edit nobody
- * would remember.
- */
-
 export interface AssetMime {
   kind: AssetKind;
   ext: string;

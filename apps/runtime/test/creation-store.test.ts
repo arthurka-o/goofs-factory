@@ -8,12 +8,6 @@ import { createDb, goofDefinitions, goofInstances, type Db } from "@goofs/db";
 import { storeGoofBundle } from "../src/goof/seed";
 import { readBundle } from "./harness";
 
-/**
- * A generated bundle's files come back from the pipeline, not from `goofs/`. Reusing bingo's
- * files is the point rather than a shortcut: the bytes are known-good, so anything that
- * fails here is the storage path rather than the bundle.
- */
-
 let dir: string;
 let db: Db;
 let cacheRoot: string;
@@ -78,9 +72,8 @@ describe("storing a bundle that arrived in memory", () => {
   });
 
   /**
-   * `kind` is derivable and therefore not worth asking anyone for. The check has to be a goof
-   * that declares `llm`, or "derived" and "defaulted to static" are the same observation —
-   * which is the same trap the two contract goofs exist to keep the platform out of.
+   * `kind` is derived from the bundle, so the bundle must declare `llm`.
+   * "Derived" and "defaulted to static" are indistinguishable.
    */
   test("kind comes from what the bundle declared, not from a guess", async () => {
     const files = await readBundle("bingo");

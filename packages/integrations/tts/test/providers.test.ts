@@ -22,14 +22,6 @@ const TTS_ENV = [
 
 const realFetch = globalThis.fetch;
 
-/**
- * Saved and restored rather than deleted, and cleared once before anything runs.
- *
- * Deleting alone would leave every test after the first reading an env this file emptied,
- * which happens to be what these tests want — but only by accident of the first test setting
- * what it reads. A test added at the top that reads ambient env would then pass or fail on
- * whether the developer running it has a real `ELEVENLABS_API_KEY` in their `.env`.
- */
 const saved = new Map<string, string | undefined>();
 for (const key of TTS_ENV) {
   saved.set(key, process.env[key]);
@@ -90,9 +82,7 @@ describe("provider selection", () => {
     const provider = resolveTtsProvider();
 
     assert.equal(provider.name, "silent");
-    // The distinction that matters: the operator asked for speech and did not get it. The
-    // panel must be able to say so rather than reporting TTS as working — which is why the
-    // name the operator asked for is still readable next to the provider that answered.
+    // The requested provider name stays readable even when another provider answers, so the panel can report that speech was requested but never heard.
     assert.equal(readTtsProviderName(), "elevenlabs", "the operator did ask for real speech");
     assert.equal(provider.audible, false, "but nothing will actually be heard");
   });
@@ -174,11 +164,7 @@ describe("provider request shapes", () => {
     assert.match(calls[0].url, /configured-default$/);
   });
 
-  /**
-   * The text being spoken is chat-derived and therefore attacker-controlled. Azure takes
-   * SSML, so unescaped interpolation would let a viewer inject markup into the request —
-   * the same reason chat text is escaped by construction in a view.
-   */
+  /** Chat text is attacker-controlled and Azure accepts SSML, so text must be escaped before interpolation. */
   test("Azure escapes chat-derived text into its SSML body", async () => {
     process.env.AZURE_SPEECH_KEY = "secret";
     process.env.AZURE_SPEECH_REGION = "westeurope";
@@ -216,11 +202,6 @@ describe("provider request shapes", () => {
   });
 });
 
-/**
- * The registry is what makes "shop cost and quality per vendor" a thing a streamer can
- * actually do rather than a property of the deployment. Every assertion here is about a
- * decision that used to be made once at boot for the whole platform.
- */
 describe("the provider registry", () => {
   test("offers every credentialed vendor whose keys are present", () => {
     process.env.ELEVENLABS_API_KEY = "el-key";
@@ -263,11 +244,7 @@ describe("the provider registry", () => {
     assert.ok(!names.includes("fixture"), "checked-in speech is not a vendor to bill against");
   });
 
-  /**
-   * A binding outlives the credentials it was made against. Revoking a key must cost a
-   * different-sounding voice, not a silent stream — the same choice already made for a voice
-   * alias nobody has bound.
-   */
+  /** Revoking a vendor's key makes its bindings fall back to another credentialed vendor's voice, not to silence. */
   test("a vendor this deployment cannot reach falls back to the default", () => {
     process.env.AZURE_SPEECH_KEY = "az-key";
     process.env.AZURE_SPEECH_REGION = "westeurope";

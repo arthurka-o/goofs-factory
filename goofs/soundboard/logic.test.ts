@@ -1,17 +1,7 @@
 import type { GoofTestCase } from "@goofs/goof-sdk";
 import type { State } from "./state";
 
-/**
- * There is almost nothing to assert here, and that is the point being recorded: a soundboard's
- * behaviour lives in the platform's handling of the `audio` control kind, not in this bundle.
- * What the bundle owes is the right slots and no surprises.
- *
- * The audio actually playing on a press is a runtime-level fact — the overlay event is emitted
- * by the instance, not by the goof — so it is asserted in
- * `apps/runtime/test/contract-audio.test.ts`, where a real instance and a real broadcast
- * exist, at the same level as spotlight's speech in
- * `apps/runtime/test/contract-two-goofs-one-platform.test.ts`.
- */
+/** The press overlay event is emitted by the runtime instance, not the goof, so audio playback is asserted in the platform contract tests. */
 const tests: GoofTestCase<State>[] = [
   {
     name: "the board is twelve audio pads and nothing else",

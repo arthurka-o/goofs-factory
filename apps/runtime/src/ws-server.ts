@@ -2,11 +2,7 @@ import { WebSocketServer, WebSocket } from "ws";
 import type { Server as HttpServer } from "node:http";
 import type { OverlayEvent, RuntimeEvent } from "@goofs/types";
 
-/**
- * Keyed by **goofInstanceId**, not streamerId. A streamer has many goofs, each with its own
- * OBS Browser Source and its own control panel view; keying by streamer capped the first
- * build at one goof per streamer.
- */
+/** Keyed by goofInstanceId, not streamerId: one streamer can have many goofs, each with its own overlay and panel view. */
 const GOOF_WS_PATH = /^\/goof\/([^/]+)$/;
 
 const subscribers = new Map<string, Set<WebSocket>>();
@@ -24,13 +20,8 @@ export function setOverlayEventHandler(
 }
 
 /**
- * Parses one inbound frame, and refuses everything it does not recognise.
- *
- * Written as a hand-rolled shape check rather than a cast, because this is the only place
- * browser-supplied data enters the runtime as a *message* rather than as a request body, and
- * the socket is reachable by anyone holding an overlay URL. It grants no authority either
- * way: the worst a forged `speechEnded` or `audioEnded` can do is let a goof's next scripted
- * step start early, which is a bit that looks wrong rather than a boundary that was crossed.
+ * Anyone holding an overlay URL can reach this socket, so treat inbound frames as untrusted.
+ * A forged speechEnded/audioEnded can only start the next scripted step early.
  */
 function parseOverlayEvent(raw: unknown): OverlayEvent | null {
   if (typeof raw !== "string" || raw.length > 512) return null;
@@ -87,13 +78,7 @@ function subscribe(goofInstanceId: string, ws: WebSocket): void {
   });
 }
 
-/**
- * The runtime is the only publisher of state; the panel connects read-only and the overlay
- * sends back exactly one kind of event (`OverlayEvent`), because playback-ended is a fact
- * only the browser holds. Both also fetch a REST snapshot on mount before subscribing,
- * because OBS reloads its Browser Source on restart and an overlay can never rely on
- * push-only sync.
- */
+/** OBS reloads its Browser Source on restart, so clients must fetch a REST snapshot on mount before subscribing. */
 export function broadcast(goofInstanceId: string, event: RuntimeEvent): void {
   const set = subscribers.get(goofInstanceId);
   if (!set) return;

@@ -4,19 +4,7 @@ import { join } from "node:path";
 import { describe, test } from "node:test";
 import { REPO_ROOT } from "./contract-harness";
 
-/**
- * The rule this codebase exists to hold. It is checked mechanically because it was
- * violated silently last time: `packages/types` shipped an `OverlayState` whose fields
- * were one goof's, and every test still passed.
- *
- * This is a heuristic and it knows it — the real guard is the two goofs above running on
- * unmodified shared code. But a word list catches the specific way it went wrong before,
- * and costs nothing.
- *
- * Concepts belonging to exactly one goof. Deliberately excludes generic vocabulary the
- * platform legitimately owns — `cell`, `grid`, and `board` are control primitives that any
- * board-shaped goof uses, not bingo's private property.
- */
+/** List only concepts owned by exactly one goof; generic platform vocabulary (cell, grid, board) is deliberately excluded. */
 const GOOF_CONCEPTS = [
   "spotlight",
   "bingo",
@@ -33,12 +21,7 @@ const GOOF_CONCEPTS = [
   "def-curtain",
 ];
 
-/**
- * The same rule, one axis over. A TTS vendor's vocabulary in the goof contract is the same
- * category of mistake as one goof's vocabulary in the platform types: it typechecks, works
- * fine, and quietly makes the thing unswappable. `packages/tts` is where vendor names are
- * allowed to exist, and nowhere else.
- */
+/** Vendor names may appear only in `packages/tts`; elsewhere they typecheck but make the module unswappable. */
 const VENDOR_NAMES = ["elevenlabs", "xi-api-key", "azure", "ocp-apim", "eleven_flash"];
 
 const SHARED_PACKAGES = [
@@ -65,11 +48,7 @@ async function sourceFiles(root: string): Promise<string[]> {
   return out;
 }
 
-/**
- * The rule is about code, not prose. Explaining *why* the boundary exists — including by
- * naming the goofs that stress it — is exactly what these comments are for, so they are
- * stripped before the scan rather than being forced into euphemism.
- */
+/** Only code is scanned: comments are stripped first, so explanatory comments may name goofs. */
 function stripComments(source: string): string {
   return source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
 }

@@ -21,10 +21,8 @@ export interface HarnessDeps {
 }
 
 /**
- * `stuck` means the last two rounds came back with the identical problems: the cause is a test
- * no bundle could satisfy, not a sentence the streamer wrote. A stuck result therefore carries
- * no `failingScenarios` — telling someone to reword a sentence sends them chasing a defect that
- * survives the reword unchanged.
+ * A `stuck` result means the last two rounds returned identical problems: a test no bundle could satisfy, not a wording issue.
+ * `stuck` carries no `failingScenarios`.
  */
 export type BuildResult =
   /** Triage said no, or said yes to a narrower description. `report.overridable` is the way past. */

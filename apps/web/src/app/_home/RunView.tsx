@@ -3,16 +3,7 @@
 import type { ReactNode } from "react";
 import type { Problem, RunEvent, RunJob, RunJobStatus, RunStatus, StageName } from "@goofs/types";
 
-/**
- * The run, as the streamer sees it: the events in the order the runtime wrote them, then
- * whatever the job settled as.
- *
- * Nothing here infers what happened — a tool call is the row its call event describes and the row
- * its result event describes. Hook-free on purpose: a screen that is a pure function of the run
- * can be read without a renderer, and the tests read it that way.
- */
-
-/** A streamer reads this many problems. The job and the model see the whole list. */
+/** MAX_PROBLEMS caps what the streamer reads at 6; the job and the model see the whole list. */
 const MAX_PROBLEMS = 6;
 
 const STAGE_LABEL: Record<StageName | "patch", string> = {
@@ -192,13 +183,6 @@ function Problems({ title, problems }: { title: string; problems: Problem[] }) {
   );
 }
 
-/**
- * A description that did not get past triage, and what the streamer can do about it. The three
- * outcomes read differently on purpose: *we cannot build this* names a missing capability and
- * keeps the streamer's last word, because a wrong no is the expensive mistake this gate can make;
- * *we will not build this* has no override, because an override the streamer controls is not a
- * policy; and a partial yes is a proposal, not a decision.
- */
 function TriageCard({ report, onEdit, onNarrow, onOverride }: {
   report: NonNullable<RunJob["triage"]>;
   onEdit?: () => void;
@@ -246,12 +230,7 @@ function DoneCard({ job }: { job: RunJob }) {
   );
 }
 
-/**
- * A run that gave up. `job.problems` is written so a model can locate what to fix and a streamer
- * cannot act on "logic.test.ts:0: …", so the sentences their own tests could not satisfy are the
- * headline and the problems are the detail underneath. No failing sentence means a stuck run:
- * the same problems came back every round, and rewording would chase a defect that survives it.
- */
+/** No failing sentence means a stuck run: the same problems came back every round, and rewording would chase a defect that survives it. */
 function FailedCard({ job, onEdit, onRework }: { job: RunJob; onEdit?: () => void; onRework?: () => void }) {
   const failing = job.failingScenarios ?? [];
   return (

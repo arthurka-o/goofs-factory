@@ -4,14 +4,7 @@ import { startGeneration } from "@/lib/runtime";
 import { sessionFromRequest } from "@/lib/auth";
 import { runtimeFailure, unauthorized } from "@/lib/guards";
 
-/**
- * Starts a generation. The browser never reaches the runtime directly, so this is where the
- * internal token gets attached — same shape as every other privileged route here.
- *
- * It answers as soon as the job exists rather than when the goof does. The runtime's 409s
- * come through unchanged and both mean "not now" rather than "broken": no vendor is
- * configured, or this streamer already has a generation running.
- */
+/** A runtime 409 means not now, not broken: no vendor is configured, or this streamer already has a generation running. */
 export async function POST(req: NextRequest) {
   const session = sessionFromRequest(req);
   if (!session) return unauthorized();
@@ -32,9 +25,7 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    // The scenarios go through as they arrived: the runtime is the one that has to decide
-    // what a sentence is, since it is the one handing them to a model. Two coercions would be
-    // two answers to that question, and the one here would be the one nobody tested.
+    // The runtime interprets each scenario sentence before it reaches the model, so this route must not coerce them.
     const job = await startGeneration(
       session.streamerId,
       description,

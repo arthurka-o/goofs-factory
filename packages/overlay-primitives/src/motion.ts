@@ -1,11 +1,7 @@
 import type { CSSProperties } from "react";
 import { tokens } from "./tokens";
 
-/**
- * Named transitions, so a viewer being spotlighted, a bingo square being marked, and a
- * curtain dropping all share one timing feel. Views trigger these by name; they do not
- * hand-roll animation or define their own keyframes.
- */
+/** Views trigger transitions by name; they must not hand-roll animation or define their own keyframes. */
 export type MotionName = "enter" | "exit" | "emphasis" | "settle";
 
 const MOTION: Record<MotionName, CSSProperties> = {

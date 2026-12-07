@@ -5,14 +5,7 @@ import { env } from "@/lib/env";
 import { fmt, pct } from "@/lib/format";
 import { Sparkline } from "./Sparkline";
 
-/**
- * The admin's view of the closed beta — one screen with everything Arthur needs to know the
- * platform is healthy: who is using it, how much, and whether anything is about to hit a cap.
- *
- * Gates behind `requireAdmin`, which redirects anyone whose Twitch login doesn't match
- * `ADMIN_TWITCH_LOGIN`. The page is a server component; numbers come from the same queries
- * the rate limit reads from, so what the admin sees is what the limiter enforces.
- */
+/** Access requires a Twitch login matching ADMIN_TWITCH_LOGIN; non-matching logins are redirected. */
 export const dynamic = "force-dynamic";
 
 function formatBytes(n: number): string {

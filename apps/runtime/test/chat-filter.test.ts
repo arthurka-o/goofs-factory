@@ -38,11 +38,6 @@ class FakeChatSource implements ChatSource {
   }
 }
 
-/**
- * The seam, not the policy. These assert that filtering has exactly one place to happen and
- * that a policy plugged into it is actually obeyed — so the day a real policy lands, the only
- * open question is the policy itself.
- */
 describe("chat filtering sits between the source and the goof", () => {
   test("the filter that ships today passes everything through", () => {
     const source = new FakeChatSource();

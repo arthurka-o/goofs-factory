@@ -30,11 +30,8 @@ export function formatProblems(problems: Problem[], limit = MAX_PROBLEMS_SHOWN):
 }
 
 /**
- * Which approved sentences the last run could not satisfy, matched back from the test failures
- * by name. The test runner reports a failed case as `` `${caseName}: ${error}` `` on the test
- * file with line 0, and the case name is the sentence verbatim — that binding is the whole point
- * of drafting sentences the streamer approves. A type error or a lint ban is not a failing
- * sentence.
+ * Only a failed test case counts: the runner reports it as `${caseName}: ${error}` on the test file at line 0.
+ * A type error or a lint ban is not a failing sentence.
  */
 export function failingScenarioNames(problems: Problem[], scenarios: Scenario[]): string[] {
   const texts = new Set(scenarios.map((scenario) => scenario.text));
@@ -49,19 +46,7 @@ export function failingScenarioNames(problems: Problem[], scenarios: Scenario[])
   return [...failing];
 }
 
-/**
- * Sentences whose case was rewritten even though nobody asked for it.
- *
- * A chat turn may edit `logic.test.ts`, and "every approved sentence still has a case" is not a
- * guard on its own: a model satisfies it with an empty case body. What a turn may do is add a
- * case for a sentence the streamer just sent and drop the case for one they removed. A case
- * whose sentence did not change has to come back byte-identical (whitespace aside), so a turn
- * that cannot make the request without touching an approved assertion fails and says which
- * sentence is in the way — rather than shipping a goof that passes a test it rewrote.
- *
- * A case is the object literal carrying a `name` string, which is how `logic.test.ts` is written
- * against `GoofTestCase`. Parsed rather than matched by text, because the body is code.
- */
+/** A turn may add a case only for a sentence the streamer just sent and drop one only for a sentence they removed; any other case must return byte-identical, whitespace aside. */
 export function rewrittenCases(previous: string, next: string, unchanged: Scenario[]): string[] {
   const before = caseBodies(previous);
   const after = caseBodies(next);

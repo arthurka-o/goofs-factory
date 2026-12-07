@@ -35,36 +35,17 @@ export interface HttpServerDeps {
   runs: RunJobs;
 }
 
-/**
- * Internal API. The browser never talks to this directly for anything privileged — control
- * actions go browser -> Next.js API route -> here, with the internal token attached
- * server-side, which keeps the overlay token gate in one place.
- */
+/** Privileged control actions reach this server only via the Next.js API route, which attaches the internal token server-side. */
 export function createHttpServer(deps: HttpServerDeps) {
   const app = express();
-  // inflate: false refuses a request body that arrives compressed. body-parser 2.x
-  // (Express 5) inflates gzip, deflate and br by default, and the br path goes
-  // through the Brotli decoder Node bundles — which had an out-of-bounds write
-  // until 22.23.4 (CVE-2026-111497). This parser sits above the internal-token
-  // gate, so an inflated body would be decoded before anything is authenticated:
-  // a crafted br body would be enough to run code in this process.
-  //
-  // Nothing here needs a compressed body: the only client is the Next app in
-  // this repo (apps/web/src/lib/runtime.ts), which posts plain JSON. Browsers
-  // do not compress request bodies either. So refusing them costs nothing and
-  // closes the path.
+  // inflate: false refuses compressed request bodies; this parser runs above the internal-token gate, so a crafted body would be decoded before authentication.
   app.use(express.json({ limit: "1mb", inflate: false }));
 
   app.get("/health", (_req, res) => {
     res.json({ ok: true });
   });
 
-  // TTS audio is fetched by the overlay's <audio> element, so it cannot require a header.
-  // Nothing sensitive is here: the filenames are random UUIDs.
-  //
-  // CORS matters more than it looks: the overlay page is served by the Next app on a
-  // different origin, and without an explicit grant the AnalyserNode reads a tainted stream
-  // as pure silence — audible speech, motionless avatar, no error anywhere.
+  // The <audio> element cannot send a header; the CORS grant is required because the overlay runs on another origin and its AnalyserNode reads a tainted stream as silence.
   app.get("/tts/:file", (req, res) => {
     res.setHeader("Access-Control-Allow-Origin", "*");
     const dir = env.ttsAudioDir;
@@ -83,16 +64,6 @@ export function createHttpServer(deps: HttpServerDeps) {
     res.json({ ok: true, instances: rows });
   });
 
-  /**
-   * Everything the describe screen needs before a streamer types anything, in one call.
-   *
-   * The provider is on it because spending is about to be confirmed and the confirmation has
-   * to name what it is confirming — "this calls deepseek-v4-pro" is the fact that makes the
-   * second click meaningful rather than ceremony. The placeholder is on it because the
-   * description that produced the worked example lives in the runtime's `CONTRACT_GOOFS`, and
-   * the alternative is a second copy in the web app that can silently stop being the one the
-   * model is taught from.
-   */
   app.get("/goofs/new", (_req, res) => {
     const provider = resolveLlmProvider();
     res.json({
@@ -105,14 +76,7 @@ export function createHttpServer(deps: HttpServerDeps) {
     });
   });
 
-  /**
-   * Starts a build and answers immediately with the job to poll: a whole build outlasts every
-   * proxy in the path, so the work cannot happen inside the request.
-   *
-   * `override` is the streamer resubmitting past a triage refusal. Whether that is allowed at all
-   * was decided when the refusal was written — see `TriageReport.overridable`. `scenarios` present
-   * means this is the second call: they have read what would be built and approved it.
-   */
+  /** override is honoured only when the triage refusal was marked overridable (TriageReport.overridable); scenarios present means the streamer already approved the build. */
   app.post(
     "/goofs",
     (req, res) => {
@@ -157,13 +121,7 @@ export function createHttpServer(deps: HttpServerDeps) {
     }
   );
 
-  /**
-   * The poll: the job, plus every event its run has written so far.
-   *
-   * **Ownership is checked here**, and the check is a `streamerId` on the query string because
-   * `RunJobs.get` takes the requesting streamer and reports a mismatch as absent. 404 covers both
-   * "no such job" and "not yours" — a 403 would confirm the id exists.
-   */
+  /** 404 covers both 'no such job' and 'not yours': RunJobs.get reports a streamer mismatch as absent, so a 403 would confirm the id exists. */
   app.get(
     "/goofs/jobs/:id",
     (req, res) => {
@@ -184,11 +142,7 @@ export function createHttpServer(deps: HttpServerDeps) {
     }
   );
 
-  /**
-   * Stop a running job. 404 covers both "no such job" and "not yours". 409 means it had already
-   * finished — the run is no longer listening, but the streamer still sees their result via the
-   * normal poll.
-   */
+  /** 404 means 'no such job' or 'not yours'; 409 means the run already finished — it no longer listens but the streamer still sees the result via the normal poll. */
   app.delete(
     "/goofs/jobs/:id",
     (req, res) => {
@@ -258,11 +212,7 @@ export function createHttpServer(deps: HttpServerDeps) {
     }
   );
 
-  // --- Library, versions, forking, and step 13 ----------------------------------------------
-  //
-  // Ownership is the web layer's job: `/api/instances/*` there runs `instanceGuardFromRequest`
-  // before proxying, and the install/fork routes are handed the signed-in `streamerId`. This
-  // internal API only checks that the ids resolve.
+  // Ownership is enforced by the web layer (instanceGuardFromRequest, signed-in streamerId); this API only checks that ids resolve.
 
   app.get("/library", (req, res) => {
     const streamerId = String((req.query as { streamerId?: unknown }).streamerId ?? "").trim();
@@ -436,11 +386,7 @@ export function createHttpServer(deps: HttpServerDeps) {
       case "injectChatMessage":
         deps.simulated.inject(action.userLogin, action.text);
         break;
-      /**
-       * A take replays one of this goof's own `logic.test.ts` cases against its live instance
-       * so the streamer can watch it on the overlay. Progress streams over the socket as
-       * `take` events; this returns once it has started.
-       */
+      /** A take replays one of the goof's own logic.test.ts cases on its live instance; progress streams over the socket as `take` events and this call returns once it has started. */
       case "playTake":
         await deps.manager.playTake(instanceId, action.index, action.mode);
         break;
@@ -478,11 +424,7 @@ export function createHttpServer(deps: HttpServerDeps) {
     }
     res.type("application/javascript");
     res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
-    // `dotfiles: "allow"` is load-bearing, not tidying: the compiled cache lives in
-    // `.goof-cache`, and sendFile's default of "ignore" 404s on any path with a dotted
-    // component. That 404 is why the overlay's view chunk never loaded and the overlay has
-    // never rendered. Nothing here is user-supplied — the hash is looked up in the compiled
-    // map and the file's existence is checked above — so there is no traversal to open up.
+    // dotfiles: 'allow' is required: the compiled cache lives in .goof-cache, and sendFile's default of 'ignore' 404s on any dotted path component.
     res.sendFile(path, { dotfiles: "allow" });
   });
 
@@ -491,15 +433,7 @@ export function createHttpServer(deps: HttpServerDeps) {
   return app;
 }
 
-/**
- * The scenarios as they arrive over the wire — untrusted, and reaching a prompt.
- *
- * Coerced rather than rejected: a sentence is text, and the only structural facts that matter
- * are that it is a non-empty string and that the two booleans are booleans. `outward` from a
- * browser is a hint that the second pass re-derives for anything the streamer touched, so a
- * client lying about it buys nothing; `edited` only ever costs an extra small call.
- */
-/** The step-0 pick, validated. Anything unrecognised falls back to Twitch — the v1 default. */
+/** Scenario input is untrusted and reaches a prompt: keep only a non-empty string and two booleans; `outward` is re-derived in the second pass, so a client lie buys nothing. */
 function toPlatforms(raw: unknown): PlatformId[] {
   const known: PlatformId[] = ["twitch"];
   if (!Array.isArray(raw)) return ["twitch"];
@@ -533,11 +467,7 @@ function requireInternalToken(req: Request, res: Response, next: NextFunction): 
   next();
 }
 
-/**
- * Every failure leaves as `{ ok: false, error }`. The first build leaked a raw HTML 500 with
- * a full stack trace when a route threw, which is both a bad debugging experience and the
- * wrong thing to hand a browser.
- */
+/** Failures must answer as { ok: false, error } JSON: never let a raw HTML 500 with a stack trace reach the browser. */
 function errorHandler(
   err: unknown,
   _req: Request,

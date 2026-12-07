@@ -6,23 +6,8 @@ import { after, before, describe, test } from "node:test";
 import { createTestPlatform, seededGoof, type TestPlatform } from "./harness";
 
 /**
- * `polled` is the declaration that a valued control is read on demand rather than subscribed
- * to, and this file is the runtime half of it: `dispatchControl` must answer `true` for one,
- * because the dispatch accomplished something even though no handler ran.
- *
- * Found by Arthur using it, twice. The fullscreen-picture goof's `fadeSeconds` is read inside
- * the `show` handler — the next show uses the streamer's latest setting, so reacting at change
- * time would fire the wrong thing — and the panel raised a red *"Nothing is listening"*. The
- * value had persisted correctly the whole time; only the answer was wrong.
- *
- * Why the runtime and not just the panel: `test.press` returns this boolean to generated tests
- * (`platform-primitives/src/testing.ts`), so a test asserting `test.assert(handled, ...)` on a
- * polled control would be told a working control is dead. Fixing only the web panel leaves the
- * codegen pipeline feeding on a lie.
- *
- * There is no contract goof that declares `polled` yet — the four seeded ones either subscribe
- * (`curtain`, `bingo`) or are exempt by kind (`image`/`audio`). This is asserted against the
- * soundboard because its pads are `audio`, the case where the two routes deliberately overlap.
+ * A polled control has no handler, but `dispatchControl` must return true; `test.press` passes it to generated tests.
+ * Soundboard `audio` pads are where audio and polled rules overlap.
  */
 
 let dir: string;
@@ -39,12 +24,6 @@ after(async () => {
 });
 
 describe("a polled control reports its dispatch as handled", () => {
-  /**
-   * The soundboard declares twelve `audio` pads and its `logic.ts` has no handler for any of
-   * them, so it is the one seeded goof whose controls are genuinely unlistened. Its pads pass
-   * `dispatchControl` for the *audio* reason rather than the `polled` one, which is what makes
-   * it the useful place to pin both routes apart.
-   */
   test("an audio pad is handled for the audio reason, with no polled flag", async () => {
     const { instanceId } = seededGoof(platform, "def-soundboard");
     await platform.manager.startInstance(instanceId);
@@ -76,10 +55,8 @@ describe("a polled control reports its dispatch as handled", () => {
   });
 
   test("the runtime reports both routes, and does not shadow either", async () => {
-    // The same boolean reached through the runtime rather than the registry directly — the
-    // path the panel's POST lands on. `platform-primitives` owns the polled rule; this pins
-    // that the runtime's own `audio` carve-out in front of it has not come to shadow it, and
-    // that the subscription route is untouched.
+    // `platform-primitives` owns the polled rule; the runtime's `audio` carve-out sits in front of it and must not shadow it.
+    // The polled rule must not shadow the subscription route either.
     const { instanceId } = seededGoof(platform, "def-soundboard");
     await platform.manager.startInstance(instanceId);
     const runtime = platform.manager.get(instanceId)!;
@@ -98,9 +75,7 @@ describe("a polled control reports its dispatch as handled", () => {
   });
 
   test("a subscribed control still reports handled, and that route is untouched", async () => {
-    // `curtain` subscribes to both its valued controls (`logic.ts` calls
-    // `controls.on(THRESHOLD_CONTROL, evaluate)`), so this pins the other half: the flag is
-    // additive, and a working subscription was never the problem.
+    // The polled flag is additive: a subscribed control stays handled through its subscription.
     const { instanceId } = seededGoof(platform, "def-curtain");
     await platform.manager.startInstance(instanceId);
     const runtime = platform.manager.get(instanceId)!;

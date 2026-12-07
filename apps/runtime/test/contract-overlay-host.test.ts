@@ -21,12 +21,7 @@ after(async () => {
 });
 
 describe("M3 — the overlay host contract", () => {
-  /**
-   * The host mounts whatever a bundle compiled to and knows nothing else about it. A chunk
-   * that doesn't export `mount` is a chunk the host cannot render, so this is the seam worth
-   * pinning: it is synthesized by the loader, not written by the goof, and nothing else in
-   * the system would notice if it broke.
-   */
+  /** A chunk is renderable only if it exports `mount`; the loader synthesizes that export. */
   test("each goof compiles to a mountable view chunk, distinct per goof", async () => {
     const chunks = new Map<string, string>();
 
@@ -49,11 +44,7 @@ describe("M3 — the overlay host contract", () => {
     );
   });
 
-  /**
-   * `view.tsx` is optional, and the soundboard is the goof that exercises that. The host must
-   * report no view rather than 404 on a chunk the loader never emitted — the overlay page
-   * reads `hasView` and mounts nothing.
-   */
+  /** No `view.tsx` means no chunk is emitted; the host reports `hasView: false` rather than 404ing. */
   test("a goof with no view.tsx produces no chunk and says so on the snapshot", async () => {
     const goof = seededGoof(platform, SOUNDBOARD);
     await platform.manager.load(goof.instanceId);
@@ -76,11 +67,6 @@ describe("M3 — the overlay host contract", () => {
     );
   });
 
-  /**
-   * Condition (c) of M3, at the level where it is actually decided: a theme is a value
-   * change. If tokens ever stop being data, restyling would mean regenerating every goof
-   * ever produced, which is the retrofit the token layer exists to prevent.
-   */
   test("a theme override changes one token and touches nothing else", async () => {
     const base = themeToCssVars();
     const themed = themeToCssVars({ "color-accent": "#00e5a0" });

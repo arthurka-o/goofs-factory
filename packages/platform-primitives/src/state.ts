@@ -1,8 +1,4 @@
-/**
- * A goof's working copy of its own state. The platform holds it, versions it, persists it,
- * and broadcasts it — and never reads inside it. `TState` is the goof's own type; from this
- * file's point of view it is an opaque record.
- */
+/** TState is the goof's own type and is opaque to the platform, which never inspects its contents. */
 export class GoofStateHandle<TState> {
   private current: TState;
 
@@ -18,13 +14,8 @@ export class GoofStateHandle<TState> {
   }
 
   /**
-   * Shallow **top-level** merge: every key in `patch` replaces the existing value outright.
-   *
-   * This is deliberately not a deep merge, and the difference is the whole reason bingo is
-   * a contract test. A goof publishing `{ marked: [...] }` means "the marked list is now
-   * this" — a deep merge would try to index-merge the two arrays and quietly produce a
-   * board that is neither the old one nor the new one. Flat-scalar goofs like the spotlight
-   * could never surface that bug, which is exactly why one goof was not enough.
+   * Shallow top-level merge: every key in `patch` replaces the existing value outright.
+   * Arrays are replaced wholesale, never index-merged with the previous value.
    */
   async publish(patch: Partial<TState>): Promise<void> {
     this.current = { ...this.current, ...patch };

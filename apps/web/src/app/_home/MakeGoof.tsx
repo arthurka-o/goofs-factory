@@ -5,13 +5,6 @@ import type { CreateContext, RunEvent, RunJob, ScenarioProblem, SubmittedScenari
 import { RunView } from "./RunView";
 import { ScenarioDraft } from "./ScenarioDraft";
 
-/**
- * The whole creation flow, on the page a streamer lands on: one field, then the run.
- *
- * Step 1 asks for a description and nothing else. No capability picker, no list of primitives —
- * assembling a bit out of those is the modelling the streamer came here to avoid.
- */
-
 const POLL_MS = 2000;
 
 export function MakeGoof({ context }: { context: CreateContext | null }) {
@@ -24,9 +17,8 @@ export function MakeGoof({ context }: { context: CreateContext | null }) {
   const fieldRef = useRef<HTMLTextAreaElement>(null);
 
   /**
-   * `override` is only ever true on a resubmit past a triage refusal, and the text is passed in
-   * rather than read from state: that resubmit sends the description the refusal was about, not
-   * whatever is in the box by then.
+   * `override` is only ever true on a resubmit past a triage refusal. That resubmit must send the
+   * description the refusal was about, not whatever is in the box by then.
    */
   const submit = useCallback(
     async (text: string, override = false, scenarios: SubmittedScenario[] = []) => {

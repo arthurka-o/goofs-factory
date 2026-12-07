@@ -13,12 +13,6 @@ import {
   pruneGenerationHistory,
 } from "../src/generation/generation-retention";
 
-/**
- * The log holds streamer-authored text indefinitely for our benefit; the retention window is
- * what keeps that honest. Redaction strips the words and keeps the envelope, so refusal rate
- * stays a question about all of history.
- */
-
 let dir: string;
 let db: Db;
 
@@ -34,12 +28,7 @@ after(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
-/**
- * One event's payload, narrowed to its kind.
- *
- * The payload column is JSON, so the row is where the shape comes from — and a field the
- * redaction set to `undefined` is simply not there when it is read back.
- */
+/** A field redaction set to `undefined` is absent when the payload is read back. */
 function payloadOf<K extends RunEvent["kind"]>(
   rows: { payload: RunEvent | null }[],
   kind: K
@@ -157,10 +146,7 @@ describe("the generation log's retention window", () => {
     assert.equal(stage.stage, "triage", "which stage it was stays");
     assert.equal(stage.status, "refused", "and how it ended");
     assert.equal(stage.usage?.inputTokens, 12, "and what it cost");
-    // The old triage payload carried the missing capability, and it used to survive
-    // redaction because it was the request-log signal. There is no `missing` on a `RunEvent`
-    // any more — a refusal is a turn result, and the job's triage report is where the
-    // capability is parked now — so the claim that survives here is the envelope above.
+    // `RunEvent` has no `missing` field; a refusal is recorded as a turn result.
 
     const stageRow = events.find((e) => e.kind === "stage")!;
     assert.equal(stageRow.status, "refused", "the envelope column says so too");

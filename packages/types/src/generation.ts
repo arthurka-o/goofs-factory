@@ -1,53 +1,15 @@
-/**
- * The wire vocabulary of a generation run: what the runtime writes, what the web renders.
- *
- * Deliberately new names (`RunJob`, `RunEvent`, `Problem`, `Usage`, `ChatTurn`) rather than the
- * `Generation*` set in `index.ts`. This file lands beside the old one so the runtime and the web
- * can be rewritten against it in parallel, and the old vocabulary is deleted in the same commit
- * that deletes the code that used it.
- *
- * The sentence types live here rather than in `index.ts` because a run is the thing that
- * produces and consumes them, and because `index.ts` is being deleted around them.
- */
 import type { PlatformId } from "@goofs/goof-sdk";
 
-/* --------------------------------------------------------------------------------------- */
-/* Sentences and verdicts                                                                     */
-/* --------------------------------------------------------------------------------------- */
-
-/**
- * One sentence of what the goof will do, in the streamer's language, before any code exists.
- *
- * The unit of the scenario-review step: a model that misread the description writes tests
- * encoding the misreading, code that passes them, and reports success — green suite, wrong
- * goof. Five sentences in front of a person catches that in seconds, and catches it *before*
- * code exists to freeze it.
- *
- * `text` is what the streamer reads and edits, and it becomes the name of the test case that
- * asserts it, so a failure reports as "Rerolling before anyone has joined does nothing" rather
- * than as an assertion diff.
- */
 export interface Scenario {
   text: string;
   /**
-   * Whether this sentence describes the goof acting **under the streamer's identity** —
-   * posting in their channel, where viewers cannot tell it from something they typed.
-   *
-   * A flag rather than a matter of the model's taste, because the one near miss this flow has
-   * had was exactly this: spotlight announced every pick in the channel, nobody noticed until
-   * its streamer asked why it was talking for them, and the missing scenario was the only one
-   * where the goof acted outward. With this, a bundle that declares `chat:send` against a
-   * scenario set with nothing outward in it is a validation problem rather than a surprise on
-   * a live channel.
+   * `outward` marks a sentence where the goof acts as the streamer, posting in their channel.
+   * A bundle declaring `chat:send` with no outward scenario is a validation error.
    */
   outward: boolean;
 }
 
-/**
- * A sentence the streamer wrote that triage will not accept, and why — carried per sentence
- * rather than for the set, because a verdict lands **inline on the offending sentence**: that
- * one parks, the rest proceed. Losing one scenario should not lose the goof.
- */
+/** Verdicts are per sentence: one rejected sentence parks and the rest proceed. */
 export interface ScenarioProblem {
   /** Index into the submitted list. */
   index: number;
@@ -58,10 +20,8 @@ export interface ScenarioProblem {
 }
 
 /**
- * Three outcomes and not two, because *we cannot* and *we will not* have to read differently:
- * one is a missing capability that might arrive, the other is a decision. Blurring them turns
- * a refusal into a perceived roadmap item. `partial` is the third, and the one triage is meant
- * to prefer — one impossible clause on an otherwise ordinary goof.
+ * `cannot_build` = missing capability, `will_not_build` = a decision, `partial` = one impossible clause.
+ * Prefer `partial` for one impossible clause; a refusal must not read as a roadmap item.
  */
 export type TriageOutcome = "cannot_build" | "will_not_build" | "partial";
 
@@ -74,37 +34,16 @@ export interface TriageReport {
   /** `partial`: the clause set aside, and the description that would be built instead. */
   dropped?: string;
   buildable?: string;
-  /**
-   * Whether "build it anyway" is offered. True for a missing capability — triage is a filter
-   * and a wrong no is the expensive mistake, so the streamer keeps the last word. False for a
-   * policy refusal, where an override the streamer controls is not a policy.
-   */
+  /** Only sentences the streamer wrote or changed are re-judged; a rejected sentence resubmitted untouched is marked unedited and therefore built. */
   overridable: boolean;
 }
 
-/**
- * A scenario on its way back from the review screen.
- *
- * `edited` is what scopes the second triage pass: only sentences the streamer wrote or changed
- * are re-judged, because an untouched draft came from a description that has already been
- * through the gate. It is also, deliberately, the way past a wrong no: a sentence triage set
- * aside comes back flagged, and resubmitting it untouched marks it unedited, which is not
- * re-judged and is therefore built.
- */
+/** `file` is bundle-relative (`""` for the whole bundle); `line` is 1-based, 0 for a file-level problem. */
 export interface SubmittedScenario extends Scenario {
   edited: boolean;
 }
 
-/* --------------------------------------------------------------------------------------- */
-/* Problems, usage, events                                                                     */
-/* --------------------------------------------------------------------------------------- */
-
-/**
- * Something wrong with a bundle. `file` is bundle-relative (`""` for the bundle as a whole) and
- * `line` is 1-based (0 for a problem about a file rather than a line in it) — the same shape the
- * repair loop has always fed back, because a problem the model cannot locate is a problem it
- * rewrites the file to avoid.
- */
+/* Optional token fields are subsets of the totals, never additions. */
 export interface Problem {
   file: string;
   line: number;
@@ -156,11 +95,7 @@ export type RunEvent =
   | { kind: "message"; role: "streamer" | "model"; text: string }
   | { kind: "problems"; source: "checks" | "tests"; problems: Problem[] }
   | { kind: "retry"; stage: StageName | "patch"; reason: string; usage?: Usage }
-  /**
-   * A call that was billed and produced nothing usable. `text` is the model's raw answer,
-   * verbatim and possibly empty — an empty text is itself the signal (the output cap emptied the
-   * response mid-stream) and it is the only evidence of *why* a prompt is failing.
-   */
+  /** `text` is the model's raw answer, verbatim and possibly empty; an empty `text` is itself the signal. */
   | {
       kind: "error";
       stage: StageName | "patch";
@@ -176,18 +111,11 @@ export interface ChatTurn {
   at: number;
 }
 
-/* --------------------------------------------------------------------------------------- */
-/* The job                                                                                    */
-/* --------------------------------------------------------------------------------------- */
-
 export type RunJobStatus = "running" | "scenarios" | "blocked" | "done" | "failed" | "cancelled";
 
 /**
- * How a run ended, written once when it finishes and never changed. Open vocabulary at the
- * column — a new terminal state is a new string here rather than a migration.
- *
- * `drafted` is terminal because the pause for the streamer to approve sentences lives in the
- * browser: a job holding a human stall would be lost by every restart, sentences and all.
+ * Written once at completion and never changed; new terminal states are new strings, not migrations.
+ * `drafted` is terminal: the streamer approval pause lives in the browser.
  */
 export type RunOutcome =
   | "built"
@@ -207,13 +135,7 @@ export type RunOutcome =
   /** The streamer pressed Stop. Nothing went wrong. */
   | "cancelled";
 
-/**
- * A generation in flight, as the screens see it.
- *
- * `kind: "build"` is a fresh goof (which may stop at `scenarios` for the streamer to approve, or
- * at `blocked` on a triage verdict). `kind: "chat"` is one message against an existing instance.
- * What it is doing *right now* is not here: it is the last event of the run.
- */
+/** What the run is doing right now is not in `status`; it is the run's last event. */
 export interface RunJob {
   id: string;
   kind: "build" | "chat";
@@ -246,12 +168,7 @@ export interface RunJob {
   problems?: Problem[];
   /** The last two rounds came back with the identical problems: a test no bundle could satisfy. */
   stuck?: boolean;
-  /**
-   * Approved sentences whose own test case failed, so a give-up screen can point at the
-   * sentence. Empty on a stuck run: the cause there is a test no bundle could satisfy, and
-   * telling the streamer to reword their sentence sends them chasing a defect that survives
-   * the reword unchanged.
-   */
+  /** Empty on a stuck run: the cause is a test no bundle could satisfy, so rewording the sentence will not help. */
   failingScenarios?: string[];
   /** What the model admitted it did not build. */
   caveats?: string[];

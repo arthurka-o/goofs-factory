@@ -2,13 +2,6 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { AssertionFailed, settle } from "../src/testing";
 
-/**
- * The settle loop, on its own.
- *
- * It is the one piece of the harness the runtime's take path shares, so its contract is the
- * contract both paths rest on: wait until the work has stopped, and say whether it did.
- */
-
 test("waits for the work that is in flight", async () => {
   const pending: Promise<unknown>[] = [];
   let ran = 0;

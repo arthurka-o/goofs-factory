@@ -6,13 +6,6 @@ import { REHEARSAL_SOURCE, SimulatedChatSource } from "../src/chat/simulated";
 import { ChatSourceRouter } from "../src/chat/router";
 import { TWITCH_SOURCE } from "../src/chat/twitch";
 
-/**
- * A message carries where it came from, so a goof can partition chatters by origin — which is
- * what makes "one platform's chat versus another's" a goof rather than an impossibility.
- *
- * What a goof may do with that is compare and display it. These tests are written the way a
- * generated goof should be: grouping by an id it never spells out.
- */
 describe("chat messages carry the source that delivered them", () => {
   test("a simulated source stamps the identity it was given", () => {
     const source = new SimulatedChatSource({ source: TWITCH_SOURCE });
@@ -25,11 +18,7 @@ describe("chat messages carry the source that delivered them", () => {
     assert.deepEqual(seen[0]?.source, TWITCH_SOURCE);
   });
 
-  /**
-   * Dry-mode may not be detectable. The runtime hands the simulator the identity of whatever it
-   * stands in for, so a goof reading `msg.source` in rehearsal sees what it will see live; the
-   * rehearsal identity is only the fallback for standing in for nothing.
-   */
+  /** The simulator reports the identity it was given, even in dry mode where the source isn't detectable; the rehearsal identity is only the fallback for standing in for nothing. */
   test("the fallback identity applies only when none was given", () => {
     const source = new SimulatedChatSource();
     assert.deepEqual(source.identity(), REHEARSAL_SOURCE);
@@ -75,12 +64,7 @@ describe("chat messages carry the source that delivered them", () => {
   });
 });
 
-/**
- * The origin id is the *content* of the origin bit: a goof groups chatters by it, so the two
- * Twitch surfaces have to report the same one. Two declarations of the identity would be two
- * ids for one channel, and a goof comparing them would split a stream that is not split —
- * visible only on air, where it costs the bit the goof was built for.
- */
+/** The origin id is the content of the origin bit, so both Twitch surfaces must report the same id or a goof grouping chatters by it splits one channel. */
 describe("the Twitch connection has one identity across both surfaces", () => {
   test("the platform source reports the identity the chat source stamps on messages", () => {
     // The platform source's identity needs no session — only `connect()` does — so this is the

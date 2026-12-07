@@ -17,9 +17,8 @@ afterEach(() => {
 const clearEnv = () => LLM_ENV.forEach((key) => delete process.env[key]);
 
 /**
- * A fresh checkout has to keep working: no credentials at all, and a vendor whose key is absent,
- * both degrade to the fixture rather than throwing at startup. `real` is how a caller finds out,
- * which is why the panel reads that rather than the env var.
+ * Setting LLM_PROVIDER alone does not make a vendor real: without its key it still degrades to the fixture.
+ * Check `real`, not the env var.
  */
 test("no credentials, and a vendor with no key, degrade to the fixture in both faces", () => {
   clearEnv();
@@ -62,11 +61,7 @@ test("a vendor resolves as real under its own default model, and says how it ans
   assert.ok(vendor.schemaFooter !== undefined);
 });
 
-/**
- * The role exists so a caller can ask for the cheap *job* without naming a vendor's model. What is
- * worth pinning is the fallthrough: an unset override must leave a deployment that never opted in
- * exactly where it was.
- */
+/** A role names a job, not a model; an unset role override must fall back to the default model, leaving the global override untouched. */
 test("a role picks another model of the same vendor, and only when one is set", () => {
   clearEnv();
   process.env.DEEPSEEK_API_KEY = "test-key";
@@ -119,11 +114,7 @@ test("the fixture refuses loudly when a schema cannot be satisfied at all", asyn
   );
 });
 
-/**
- * Where the schema is stated, on the vendors that have to be told it in words. This is a caching
- * decision wearing a formatting decision's clothes: a prefix cache keys on leading bytes, so a
- * schema inserted earlier pushes each call's own bytes in front of the ones two calls share.
- */
+/** A prefix cache keys on leading bytes, so the schema goes last: inserting it earlier pushes each call's own bytes ahead of the shared ones. */
 test("the schema a prompt-injected vendor is told to answer in goes at the very end", () => {
   const schema = z.object({
     tests: z.string().describe("The contents of logic.test.ts."),
@@ -140,18 +131,7 @@ test("the schema a prompt-injected vendor is told to answer in goes at the very 
   assert.equal(parsed.properties.count.type, "integer");
 });
 
-/* --------------------------------------------------------------------------------------- */
-/* What reaches the vendor                                                                  */
-/* --------------------------------------------------------------------------------------- */
-
-/**
- * The bodies a set of calls sent, with the network stubbed out.
- *
- * There is no vendor key here, and there must not be: a test that reached a model would spend
- * money and answer differently every run. What is asserted is the *request* — the last thing
- * this package decides before the model is asked — so the stub answers nothing a model could,
- * and the call failing afterwards is the point rather than a problem.
- */
+/* No vendor key may be set here: a test that reached a real model would spend money and answer differently every run. */
 async function bodiesSent(...calls: (() => Promise<unknown>)[]): Promise<Record<string, unknown>[]> {
   const sent: Record<string, unknown>[] = [];
   const original = globalThis.fetch;
@@ -173,11 +153,7 @@ async function bodiesSent(...calls: (() => Promise<unknown>)[]): Promise<Record<
   return sent;
 }
 
-/**
- * The last hop before the model, and the one that was dropping it: `temperature` was declared in
- * the SDK, offered to every goof, and never sent. All four vendors reach the model through the
- * same `ai` call shape, so one of them is the whole of it.
- */
+/** All four vendors send the request through the same `ai` call shape, so one provider's captured body covers every vendor. */
 test("the temperature a caller asks for is the temperature the vendor is asked for", async () => {
   clearEnv();
   process.env.DEEPSEEK_API_KEY = "test-key";

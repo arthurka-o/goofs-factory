@@ -1,22 +1,3 @@
-/**
- * Twitch's ABI, and the integration that answers it.
- *
- * The ABI is the table of functions `goof.twitch` exposes — which ones exist, how each is
- * reached, and which capability each is charged to. It is what the platform dispatches on, so
- * the platform never branches on the word "twitch". The implementation below is the other half:
- * it answers that table by name, reading the source.
- *
- * **The declarations are not part of the ABI.** `declarations` names the files that describe
- * this namespace to a model — the `twitch.d.ts` the compiler emits from `twitch.ts` —
- * and those live in `@goofs/goof-sdk`, because a bundle typechecks against them and the
- * generation prompt shows them verbatim. A declaration is TypeScript with its doc comments;
- * this table is the machine-readable half. Keeping them apart means neither has to be parsed
- * out of the other.
- *
- * What they do share is the list of function names, and that list is derived from
- * `TwitchContext` below rather than written twice, so the two halves cannot disagree about
- * which functions exist.
- */
 import type { LogLevel, TwitchContext, TwitchEvent, TwitchSource, Unsubscribe } from "@goofs/goof-sdk";
 import type { AbiFunction, Integration, IntegrationAbi } from "@goofs/goof-sdk/abi";
 
@@ -32,15 +13,7 @@ type DeclaredPaths<T> = {
       : never;
 }[keyof T & string];
 
-/**
- * Every function name `TwitchContext` promises, as the dotted path it has inside `goof.twitch`.
- *
- * The declarations are what a bundle typechecks against and what the generation prompt shows
- * verbatim, so this is the list the table has to answer exactly: a name the table drops is a
- * method a bundle can call and the runtime will not have, and a name the table adds is a method
- * the runtime offers that no prompt described. Derived here rather than written twice, so the
- * two halves cannot disagree about which functions exist.
- */
+/** FUNCTIONS must list exactly the names in TwitchContext: a missing name is a method bundles can call but the runtime will not have. */
 type TwitchFunctionName = DeclaredPaths<TwitchContext>;
 
 /**
@@ -61,13 +34,7 @@ const FUNCTIONS = {
   "events.onCheer": { kind: "subscribe", capability: "twitch:events" },
 } satisfies Record<TwitchFunctionName, AbiFunction>;
 
-/**
- * What `goof.twitch` offers, as data.
- *
- * The two `viewers.*` functions are charged to `twitch:viewers` by the default rule — the
- * namespace segment is the token — and everything else to `twitch:events`, because the stream
- * lifecycle and the channel events are one reach even though they are three namespaces.
- */
+/** Capability defaults to the namespace segment (`viewers.*` → `twitch:viewers`); `stream.*` and `events.*` are one reach, charged to `twitch:events`. */
 export const TWITCH_ABI: IntegrationAbi = {
   id: "twitch",
   label: "Twitch",
@@ -79,12 +46,8 @@ export const TWITCH_ABI: IntegrationAbi = {
 };
 
 /**
- * What the Twitch integration needs to answer: the source to read, and where a log line goes.
- *
- * **No source means the streamer has not finished connecting Twitch**, and every function is
- * then a no-op that logs once per integration — `viewers.current` answers `null`, `stream.status`
- * answers `"unknown"`, and no handler ever fires. A goof does not have to guard for this: it
- * degrades to doing nothing visible, and the streamer sees why in the panel log.
+ * No `source` means Twitch is not connected: every function is a no-op that logs once.
+ * `viewers.current` answers `null`, `stream.status` answers `"unknown"`, no handler fires.
  */
 export interface TwitchIntegrationDeps {
   /** Absent means the streamer has not finished connecting Twitch. */
@@ -116,13 +79,6 @@ const EVENT_BY_TYPE: Record<TwitchEvent["type"], EventSubscriptionName> = {
 /** The subscriptions the event feed fills, by name. */
 const EVENT_SUBSCRIPTIONS: ReadonlySet<string> = new Set(Object.values(EVENT_BY_TYPE));
 
-/**
- * Builds the Twitch integration: the ABI, and an implementation that answers its function names.
- *
- * One `source.onEvent` subscription feeds every event-backed handler, and the viewer count has
- * its own subscription to the source's polled count. Nothing here decides what a goof does with
- * what it receives — the payloads are the normalized events themselves.
- */
 export function createTwitchIntegration(deps: TwitchIntegrationDeps): Integration {
   const subscriptions: Unsubscribe[] = [];
   let warnedNoSource = false;

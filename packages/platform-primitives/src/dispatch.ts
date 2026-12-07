@@ -1,20 +1,6 @@
 import type { Unsubscribe } from "@goofs/goof-sdk";
 import { abiCapabilityToken, type AbiFunction, type Integration } from "@goofs/goof-sdk/abi";
 
-/**
- * The one way the platform reaches an integration.
- *
- * An integration publishes an ABI — a table of the functions it exposes, keyed by
- * the dotted path each one has inside the namespace a goof sees — and answers by name. This
- * reads that table once and builds the object a goof is handed, so the platform above it
- * holds no per-integration code: a new integration is a new package with a new ABI, not a
- * new branch here.
- *
- * What it refuses to know: what any integration *is*. No id is special, no function name is
- * recognised, and the only things it reads are the ABI and the four methods of the
- * `Integration` it is handed. The capability a call is charged to comes out of the ABI, so
- * the integration declares what its own functions cost.
- */
 export interface IntegrationHooks {
   /** Charges a capability token to the bundle's declaration, warning once when undeclared. */
   useCapability: (token: string) => void;
@@ -34,13 +20,7 @@ export interface IntegrationNamespace {
   dispose(): void;
 }
 
-/**
- * One node of the tree the ABI's dotted names describe.
- *
- * A node is a **leaf** when a function is installed at it and a **branch** when other
- * names sit below it. A node that is both is a broken table, and building the tree is
- * where that is caught.
- */
+/** A node that is both a leaf and a branch is a malformed ABI; building the tree rejects it. */
 interface AbiNode {
   /** The dotted path of the function installed here, when this node is a leaf. */
   leaf?: string;
@@ -50,13 +30,7 @@ interface AbiNode {
   children: Map<string, AbiNode>;
 }
 
-/**
- * Builds the namespace an integration's ABI describes.
- *
- * The ABI is walked once, here, at construction: every function becomes a method on the
- * namespace, and a malformed table is a failure of this call rather than of the first goof
- * that happens to reach the broken function.
- */
+/** The ABI is walked once at construction; a malformed table throws here, not on first use. */
 export function createIntegrationNamespace(
   integration: Integration,
   hooks: IntegrationHooks

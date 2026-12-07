@@ -17,20 +17,7 @@ import { SimulatedTwitchSource } from "@goofs/twitch";
 import { createGoofContext } from "./context";
 import { TestTimers } from "./timers";
 
-/**
- * Runs a bundle's `logic.test.ts` against the goof it belongs to.
- *
- * The goof under test runs on the **real** `createGoofContext` — the same object construction
- * the runtime performs, with the same registries and the same capability warnings. Only the
- * far ends are stand-ins: chat is a list this file appends to, TTS records instead of
- * synthesizing, and the model answers from the fixture. A harness that reimplemented the
- * context would be testing itself.
- *
- * Nothing here reaches a vendor, so a generated test costs nothing to run and can run in the
- * repair loop as often as the cap allows.
- */
-
-/** The clock every test starts at: 2030-01-01T00:00:00Z, chosen only for being unmistakable. */
+/** Nothing here reaches a vendor, so a generated test costs nothing to run and can run in the repair loop as often as the cap allows. */
 export const TEST_EPOCH = 1_893_456_000_000;
 
 export interface GoofTestResult {
@@ -41,11 +28,7 @@ export interface GoofTestResult {
 }
 
 export interface RunGoofTestsOptions<TState> {
-  /**
-   * The compiled bundle's `logic.ts` default export. Typed at the widest platform because the
-   * harness always builds a full context (including a simulated `goof.twitch`); a bundle that
-   * picked a narrower platform is a subtype and assigns fine.
-   */
+  /** The harness always builds a full context, including a simulated `goof.twitch`; a bundle typed to a narrower platform still assigns here. */
   start: GoofStart<TState, PlatformId>;
   /** Its `state.ts` initial state. Each case starts from a fresh copy. */
   initialState: TState;
@@ -57,31 +40,20 @@ export interface RunGoofTestsOptions<TState> {
   capabilities?: readonly GoofCapability[];
   /**
    * Called as each case begins, before the goof's `start` runs for it.
-   *
-   * For callers that can be killed mid-run. A case that never returns produces no result, so
-   * the only record that it was the one running is the announcement made before it started.
+   * A case that never returns produces no result, so `onCaseStart` is the only record it ran.
    */
   onCaseStart?: (name: string) => void;
 }
 
 /**
- * A failed assertion.
- *
- * One class for both paths: the CI harness turns it into a case result, and the runtime's
- * take path recognises it to know the failure has already been reported to the panel. Two
- * classes would mean a take could report a failure CI never saw, or the other way round.
+ * The CI harness turns it into a case result; the runtime's take path recognises it as already reported.
+ * One class, so a take cannot report a failure CI never saw.
  */
 export class AssertionFailed extends Error {}
 
 /**
- * Deep structural equality, written here rather than imported.
- *
- * `node:assert` would do it, but this package is imported by the runtime and by browser view
- * code alike and reaches for no Node built-in anywhere else. The cases a goof's test actually
- * compares are JSON-shaped — state is, by contract — so this handles exactly that.
- *
- * The runtime's take path asserts against the same values CI does, through this same
- * function: one copy, so a take cannot pass here and fail there.
+ * Compares JSON-shaped values by contract; `Map` and `Date` are not compared by value.
+ * This package imports no Node built-ins: browser view code imports it too.
  */
 export function deepEqual(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true;
@@ -111,32 +83,8 @@ export function show(value: unknown): string {
 const SETTLE_ROUNDS = 50;
 
 /**
- * Waits until the work has stopped, rather than for a fixed number of turns.
- *
- * A handler can start more work — publish, which resolves, which lets a `speak` continue —
- * so draining once is not enough. The cap is a guard against a goof that schedules itself
- * forever.
- *
- * **The two callers want opposite things from the cap**, which is why reaching it is the
- * caller's decision and not this function's:
- *
- * - **CI** (`runGoofTests`): reaching the cap **fails the case**. A goof that never stops
- *   working cannot be asserted on, and passing quietly would send the repair loop looking
- *   for a defect that is not there.
- * - **A live take** (`GoofInstanceRuntime.settleTake`): reaching the cap **gives up quietly**
- *   and the take carries on. Nobody is waiting on a rehearsal for a verdict, and the take is
- *   not what failed — the goof is.
- *
- * That difference is the seam where a take and CI could drift, so it now lives in one place
- * with both policies named, rather than in two copies of the loop.
- *
- * `pending` is read afresh on every round: the runtime's queue is disarmed when the take
- * ends, and a queue that has gone away means there is nothing left to wait for.
- *
- * `check` runs after every round and may return the message the work failed with — CI uses it
- * to fail a case whose pinned answer the goof could never have received.
- *
- * Returns whether the work stopped. `false` means the cap was reached.
+ * Reaching the cap is the caller's decision: CI fails the case, a live take gives up quietly.
+ * `check` runs after every round; `settle` returns `false` when the cap is reached.
  */
 export async function settle(
   pending: () => Promise<unknown>[] | null,
@@ -183,16 +131,8 @@ const ttsRegistry: TtsRegistry = {
 };
 
 /**
- * A provider that answers from what the test pinned, and falls back to the fixture.
- *
- * The fallback matters for a call the test did not pin: a goof that calls a model in a path
- * the test did not think about must still get an answer, or the test fails for a reason that
- * has nothing to do with what it was asserting. It must also never, under any circumstance,
- * reach a real vendor — a repair loop running generated tests would be spending on every round.
- *
- * A pin the goof could never have received is not an unpinned call, so it is reported through
- * `onMismatch` and fails the case. Answering it from the fixture instead tells the repair loop
- * a test passed against an answer the goof never saw.
+ * Never reaches a vendor: unpinned calls fall back to the fixture, so a generated test costs nothing.
+ * A pin the goof could never have received fails the case through `onMismatch`.
  */
 function stubLlm(
   queue: (string | object)[],
@@ -279,11 +219,7 @@ async function runOne<TState>(
    *  awaiting loop the same way the real overlay's channel teardown does. */
   const lastClipId = new Map<string, string>();
   const llmQueue: (string | object)[] = [];
-  /**
-   * The first pin the goof could never have received. Raised by `settle` rather than thrown
-   * from the provider, because the context contains a goof's handler: a throw from inside one
-   * lands in the log and the case passes.
-   */
+  /** A throw from inside the provider lands in the log and the case passes, so mismatches are raised by `settle` instead. */
   let badPin: string | undefined;
   const chatHandlers = new Set<(msg: ChatMessage) => void>();
 
@@ -303,15 +239,12 @@ async function runOne<TState>(
       chatHandlers.add(handler);
       return () => chatHandlers.delete(handler);
     },
-    // A goof talking back is observable through `logs()` only if it logs. Sending is a real
-    // capability with no test-visible effect, which is correct: the point of asserting on a
-    // goof is what the platform can see, and chat egress leaves the platform.
+    // Chat sends have no test-visible effect; the only record of what the goof said is `logs()`.
     sendMessage: async () => {},
   };
 
-  // Installed before the goof's `start` runs, not just around the test case: a timer set during
-  // startup is one the test is going to be asserting on. See `timers.ts` for what is and is not
-  // faked, and for the one shape of goof that this makes hang rather than wait.
+  // Timers are installed before the goof's `start` runs, so a timer set during startup is asserted on.
+  // `timers.ts` documents the one goof shape this makes hang rather than wait.
   const timers = new TestTimers({ now: () => clock });
   timers.install();
 
@@ -335,16 +268,7 @@ async function runOne<TState>(
     },
     now: () => clock,
     storeAudio: async () => "test://audio",
-    // No `estimateSpeechDurationMs`: the director's own estimate is the one production uses,
-    // and under the fake clock it is what keeps a channel occupied for as long as the line
-    // would have played — the only way a case can see the drop policy at all.
-
-    // Nothing here is a real overlay, so nothing will ever call `handle.speechEnded` /
-    // `handle.audioEnded` on its own — a test using `{ await: true }` would otherwise sit out
-    // the full production grace timer in real wall-clock time for every single case. Instead,
-    // report each dispatch ended right after the director finishes arming it: a `queueMicrotask`
-    // rather than a same-tick call, because both directors call `deliver` *before* they record
-    // the id to await, and resolving before that registration would settle nothing.
+    // Ends are reported on a `queueMicrotask`: both directors record the awaited id after `deliver`, so a same-tick resolve settles nothing.
     onPending: (work) => pending.push(work),
     onStateChange: (next) => {
       state = next;
@@ -363,10 +287,8 @@ async function runOne<TState>(
         ...(clip.loop ? { loop: true } : {}),
       });
       lastClipId.set(clip.controlId, clip.id);
-      // A looping clip never ends on its own — real playback only stops it via
-      // `goof.audio.stop` or a newer clip on the same control — so simulating an immediate
-      // end here would let an awaiting loop resolve a test can never actually reach in
-      // production. Non-looping clips have nothing else to wait on, so they resolve now.
+      // A looping clip never ends on its own: only `goof.audio.stop` or a newer clip stops it.
+      // An awaiting loop never resolves in production, so no end is simulated for it.
       if (!clip.loop) queueMicrotask(() => handle.audioEnded(clip.id));
     },
     onAudioStop: (controlId) => {
@@ -378,13 +300,8 @@ async function runOne<TState>(
   });
 
   /**
-   * Waits until the goof has stopped working, rather than for a fixed number of turns.
-   *
-   * The loop itself is {@link settle}, shared with the runtime's take path; what CI adds
-   * are the two verdicts the loop leaves to its caller — a pin the goof could never have
-   * received fails the case, and a goof that never stops working fails it too, because a
-   * goof that cannot be asserted on would send the repair loop looking for a defect that is
-   * not there.
+   * A pin the goof could never have received fails the case.
+   * A goof that never stops working also fails the case.
    */
   async function settleCase(): Promise<void> {
     const stopped = await settle(
@@ -398,9 +315,7 @@ async function runOne<TState>(
     }
   }
 
-  // Built at the widest handle — base plus the Twitch steps — because the harness always
-  // provides a simulated `goof.twitch`. A case for a goof that did not pick Twitch just never
-  // calls them; `GoofTestCase.run`'s parameter type is what gates them per goof.
+  // The handle is typed widest, with Twitch steps; per-goof gating of those steps is done by `GoofTestCase.run`'s parameter type.
   const test: GoofTest<TState> & TwitchTestSteps = {
     state: () => state,
     controls: () => handle.currentControls(),
@@ -473,10 +388,7 @@ async function runOne<TState>(
 
     async advance(ms: number) {
       clock += ms;
-      // Moving the clock is only half of it. A goof that holds a card for five seconds holds it
-      // with a `setTimeout`, and the promise it is holding is what the test is waiting on — so
-      // the timers that fall inside the window fire here, settled between batches, before the
-      // case gets to look.
+      // Timers that fall inside the advanced window are fired and settled between batches, before the case observes state.
       await timers.fireDue(settleCase);
       await settleCase();
     },
@@ -516,10 +428,7 @@ async function runOne<TState>(
       error: err instanceof Error ? err.message : String(err),
     };
   } finally {
-    // Order matters: the shim is the only thing standing between a timer the goof left behind
-    // and a case that has not asked for that much time, and `dispose` is what stops the goof
-    // doing anything at all. Swapping the globals back first means a `clearTimeout` inside
-    // dispose reaches the real one.
+    // Restore the timer shim before `dispose`: a `clearTimeout` inside dispose must reach the real one.
     timers.restore();
     handle.dispose();
   }

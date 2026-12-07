@@ -11,17 +11,7 @@ import { SimulatedTwitchSource } from "@goofs/twitch";
 import { TakePlayer, type TakeRuntime } from "../src/goof/take-player";
 import { createTestPlatform, seededGoof, waitFor, type TestPlatform } from "./harness";
 
-/**
- * Rehearsal, reworked: a **take** is one of a goof's own `logic.test.ts`
- * cases replayed against its live instance so the streamer can watch it on the overlay. The
- * self-driving cast, the burst and the LLM chatter are gone.
- *
- * These drive the spotlight goof from an empty pool to a spotlighted viewer without a single
- * hand-written message, check bingo is untouched while it happens (the two-goof rule), and
- * exercise the pacing, stepping and abort paths.
- *
- * No credentials and no metered spend: the harness runs takes with the beat set to zero.
- */
+/** No credentials and no metered spend: the harness runs takes with the beat set to zero. */
 
 const SPOTLIGHT = "def-spotlight";
 const BINGO = "def-bingo";
@@ -51,11 +41,6 @@ describe("playing a take", () => {
     await rm(dir, { recursive: true, force: true });
   });
 
-  /**
-   * M5's actual "done when", hands-off: an empty pool → a join → a selection, every message
-   * fabricated by the platform. It is the spotlight goof's own first test case — the headline
-   * take — run live.
-   */
   test("drives the goof from empty to a spotlighted viewer, no typing", async () => {
     const { instanceId } = seededGoof(platform, SPOTLIGHT);
     const before = platform.events.length;
@@ -111,11 +96,6 @@ describe("playing a take", () => {
     assert.deepEqual(logins, ["pixel_pat"], "only the take's own join remains");
   });
 
-  /**
-   * The snapshot reports a `beats` count per take, so the panel can lead with the watchable
-   * situations (two or more beats) and fold the lean edge-case checks away. The spotlight
-   * example is ordered headline-first, empty-pool check last.
-   */
   test("reports a beat count per take, headline first", async () => {
     const { instanceId } = seededGoof(platform, SPOTLIGHT);
     const { rehearsal } = await platform.manager.snapshot(instanceId);
@@ -208,11 +188,7 @@ describe("filler and the chat feed", () => {
     await rm(dir, { recursive: true, force: true });
   });
 
-  /**
-   * Every message the goof sees — injected, filler, or (live) real — is pushed to the panel as
-   * a `chat` event wearing the identity of whatever is being stood in for, so the feed is the
-   * real thing and a goof still cannot tell it is being rehearsed.
-   */
+  /** Chat events carry the stand-in's identity for injected, filler, and live messages alike, so a goof cannot tell it is being rehearsed. */
   test("injected messages reach the panel as chat events with the stand-in identity", async () => {
     const { instanceId } = seededGoof(platform, SPOTLIGHT);
     await platform.manager.startInstance(instanceId);
@@ -259,11 +235,7 @@ describe("filler and the chat feed", () => {
  * abort do not need a goof written to produce them.
  */
 describe("TakePlayer", () => {
-  /**
-   * A stand-in for a running instance, shaped by `TakeRuntime` — the narrow interface the
-   * player actually takes. No cast: the fake has to keep satisfying the same contract the
-   * live instance does, so a member the player starts using cannot be forgotten here.
-   */
+  /** Any new `TakeRuntime` member must be added here too, or the fake stops matching the live contract. */
   function fakeRuntime(cases: GoofTestCase<unknown, PlatformId>[]): TakeRuntime {
     const noop = () => {};
     return {
@@ -272,10 +244,7 @@ describe("TakePlayer", () => {
       resetState: async () => {},
       beginTake: noop,
       endTake: noop,
-      // Yields to the event loop, same as the real one always does at least once — a fake that
-      // resolved as a pure microtask starved a `setTimeout` in the "stop() cuts a running take
-      // short" test: a no-beat case pacing itself in a tight loop never gave the timer queue a
-      // turn, so the test's own delay before calling `stop()` never fired.
+      // settleTake must yield to the event loop; a pure-microtask resolve starves the setTimeout the "stop() cuts a running take short" test relies on.
       settleTake: () => new Promise<void>((resolve) => setImmediate(resolve)),
       currentState: () => ({}),
       currentControls: () => [],

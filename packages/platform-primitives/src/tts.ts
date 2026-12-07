@@ -13,49 +13,18 @@ export interface Speech {
   speaker: string;
   audioUrl: string;
   text: string;
-  /**
-   * Correlates this line with the `speechEnded` the overlay sends back. Generated per
-   * dispatch rather than per `speak()` call, so a line that is superseded before it is ever
-   * synthesized never had an id to report.
-   */
   id: string;
 }
 
-/**
- * Maps a goof's voice **alias** to the vendor and voice bound to that role.
- *
- * Returning undefined means "no binding" — the default provider's default voice is used
- * rather than the call failing, because a goof naming a voice nobody has bound yet is a
- * configuration gap, not an error worth silencing a stream over.
- *
- * It resolves a *vendor* as well as a voice because that is the unit of the judgement: which
- * provider is worth paying for differs per role, not per deployment.
- */
+/** Returning undefined means no binding: the default provider's default voice is used, not a failure. */
 export type VoiceResolver = (alias: string | undefined) => VoiceBinding | undefined;
 
-/**
- * The repo root, from this file's own location — `packages/platform-primitives/src` is three
- * levels below it — and not from `process.cwd()`.
- *
- * The processes that load this package run from their own app directory, and the directory
- * the platform keeps its TTS audio in must not depend on how a process was started: the same
- * platform, launched two ways, would keep two caches and measure neither.
- */
+/** Derived from this module's location, not process.cwd(): the audio dir must not depend on how the process was started. */
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 
 /**
- * The one derivation of the TTS audio directory.
- *
- * `TTS_AUDIO_DIR` may be relative — the root `.env` ships `./data/tts` — and a relative path
- * reaches `res.sendFile` as a 500 ("path must be absolute") rather than as a wrong-but-working
- * directory, so the failure lands on the streamer as audio that never arrives. A relative value
- * is therefore anchored to the repo root, which is where the `.env` that sets it lives and the
- * only base a relative path in it can mean.
- *
- * Unset means the repo root's `data/tts`. That is the directory the web app measures for the
- * platform storage total, so a second derivation of it would leave the cap counting bytes that
- * are not there while the runtime writes into a directory nobody looks at. An empty value is a
- * misconfiguration, not an instruction to write into the repo root.
+ * A relative TTS_AUDIO_DIR 500s in res.sendFile, so it anchors to the repo root.
+ * Unset or empty means the repo root's data/tts, the dir the web app measures for the cap.
  */
 export function ttsAudioDir(): string {
   return resolve(REPO_ROOT, process.env.TTS_AUDIO_DIR || "data/tts");
@@ -65,11 +34,6 @@ function publicBaseUrl(): string {
   return process.env.RUNTIME_PUBLIC_URL ?? "http://localhost:4001";
 }
 
-/**
- * Storage is the platform's, not a provider's. Every provider hands back bytes and a content
- * type; writing them somewhere the overlay can fetch is one implementation shared by all of
- * them, and it means adding a provider never means reimplementing file handling.
- */
 export async function storeSpeechAudio(result: SynthesisResult): Promise<string> {
   const dir = ttsAudioDir();
   mkdirSync(dir, { recursive: true });
@@ -81,15 +45,7 @@ export async function storeSpeechAudio(result: SynthesisResult): Promise<string>
 export interface SpeechUsage {
   characters: number;
   provider: string;
-  /**
-   * The provider-specific voice actually used — **always concrete, never undefined.**
-   *
-   * An unbound alias resolves to no voice and the provider falls back to its own default,
-   * which is right for synthesis and wrong for a usage record: the vendor still billed a
-   * specific voice, and vendors do not price their voice tiers alike. Recording "the default"
-   * would leave the row unpriceable, and resolving it later cannot work either, since the
-   * default is configuration that moves.
-   */
+  /** Always concrete, never undefined: an unbound alias leaves the provider billing its own default voice. */
   voiceId: string;
   /** The alias the goof asked for, if any. */
   alias: string | undefined;
@@ -110,21 +66,9 @@ export interface SpeechDirectorOptions {
   deliver: (speech: Speech) => void;
   /** Injectable so tests never touch the filesystem. */
   storeAudio?: (result: SynthesisResult) => Promise<string>;
-  /**
-   * How long a channel stays occupied after delivery, estimated from length.
-   *
-   * Still an estimate even though the overlay now reports playback-ended, and deliberately
-   * so: the channel budget is a *liveness* mechanism, and holding a channel on a signal that
-   * may never arrive — no Browser Source open, OBS not running, the page reloading — would
-   * let a stream go permanently quiet. The real signal is used where a stall is safe (an
-   * awaiting caller, which also has this estimate as its fallback) and not where it isn't.
-   */
+  /** Deliberately an estimate: holding a channel on a playback-ended signal that may never arrive could silence the stream permanently. */
   estimateDurationMs?: (text: string) => number;
-  /**
-   * How long past the estimate an awaiting caller waits for a playback-ended that never
-   * comes. Generous, because it is a backstop and not a schedule — being late by a few
-   * seconds is survivable, resolving early cuts the previous speaker off mid-word.
-   */
+  /** Grace past the estimate for a playback-ended that never comes; resolving early cuts the previous speaker off mid-word. */
   awaitGraceMs?: number;
   /** Metering hook, attributed per instance. Carries the provider, since rates differ. */
   onMetered?: (usage: SpeechUsage) => void;
@@ -145,17 +89,7 @@ const CHARS_PER_SECOND = 14;
 /** How long past the estimate an awaiting caller waits for an end signal that never comes. */
 const DEFAULT_AWAIT_GRACE_MS = 5_000;
 
-/**
- * Owns speech end to end, so no generated goof ever handles an audio URL — or knows which
- * TTS vendor is configured.
- *
- * The policy, and why: throughput is far below chat volume — five channels is on the order
- * of 60-100 spoken messages per minute against bursts of hundreds of messages per second. So
- * most eligible messages will never be voiced, and the only question is *which* ones get
- * dropped. Answer: newest-first, one in flight per speaker, backlog discarded. A queue that
- * grows without bound is worse than one that drops, because TTS arriving 90 seconds late is
- * actively confusing on stream.
- */
+/** Drop policy: newest-first, one in flight per speaker, backlog discarded — audio arriving late is worse than none. */
 export class SpeechDirector {
   private readonly channels: number;
   private readonly storeAudio: (result: SynthesisResult) => Promise<string>;
@@ -195,9 +129,7 @@ export class SpeechDirector {
     const speaker = opts?.as ?? "default";
     if (opts?.voice) this.options.onVoiceRequested?.(opts.voice);
 
-    // An awaiting caller gets one promise that outlives every path this request can take:
-    // queued, superseded, dispatched and played out, or failed. Settling on all of them is
-    // the difference between a completion signal and a way to hang a goof forever.
+    // The promise must settle on every path — queued, superseded, dispatched, failed — or it hangs the goof forever.
     let settle: (() => void) | undefined;
     const done = opts?.await
       ? new Promise<void>((resolve) => {
@@ -221,15 +153,7 @@ export class SpeechDirector {
     await dispatched;
   }
 
-  /**
-   * The overlay reporting that a line stopped playing. Nothing else can know it — the runtime
-   * hands out audio and hears nothing back — which is why this travels back up the instance
-   * socket rather than being inferred here.
-   *
-   * Unknown ids are ignored rather than logged: an id can legitimately arrive after its
-   * fallback timer already fired, after a restart, or from a second Browser Source pointed at
-   * the same instance.
-   */
+  /** Unknown ids are ignored, not logged: an id can arrive after its fallback timer fired, after a restart, or from a second Browser Source. */
   speechEnded(speechId: string): void {
     this.awaiting.get(speechId)?.();
   }
@@ -248,16 +172,10 @@ export class SpeechDirector {
       // Both the vendor and the voice are resolved here rather than at queue time, so
       // rebinding either takes effect for anything still waiting.
       const binding = this.options.resolveVoice(alias);
-      // An unreachable vendor resolves to the default rather than throwing: a binding outlives
-      // the credentials it was made against, and a revoked key must cost a different-sounding
-      // voice, not a silent stream.
+      // An unreachable vendor resolves to the default rather than throwing: a revoked key must cost a different-sounding voice, not a silent stream.
       const provider = this.options.registry.get(binding?.provider);
       const voiceId = binding?.voiceId || undefined;
 
-      // Closed-beta spend guard. Throws on the streamer's daily token limit so a long-running
-      // goof stops cleanly. Caught by the surrounding `try` and routed through `onError`,
-      // matching how synthesis failures already surface — a quota hit is a vendor-shaped
-      // failure from the goof's perspective.
       this.options.onPreCall?.();
       const result = await provider.synthesize({ text, voiceId });
       const audioUrl = await this.storeAudio(result);
@@ -267,9 +185,7 @@ export class SpeechDirector {
         // The vendor that actually served this line, which two speakers in one goof may well
         // disagree about — the whole reason this is read per call.
         provider: provider.name,
-        // Not `voiceId` — that is undefined whenever the alias is unbound, and the provider
-        // then bills for its own default. Metering has to name the voice the vendor actually
-        // charged for, not the one the platform managed to resolve.
+        // Meter the voice the vendor billed for (provider.defaultVoiceId when the alias is unbound), not the unresolved voiceId.
         voiceId: voiceId ?? provider.defaultVoiceId,
         alias,
       });
@@ -282,13 +198,6 @@ export class SpeechDirector {
         if (settle) this.armAwait(id, text, settle);
       }
 
-      // The channel stays occupied for the estimated playback duration, but the ordinary
-      // caller does not wait for it: speak() resolves on dispatch unless it asked otherwise.
-      // Awaiting the hold here for everyone would block the goof's handler for the length of
-      // the line — and would serialise every request, so the drop policy below could never
-      // engage. That is also why an awaiting caller waits on `armAwait` and not on this: the
-      // channel frees on the estimate, and only the caller that asked to be sequenced pays
-      // for accuracy.
       holding = true;
       void this.holdChannel(this.estimateDurationMs(text)).then(() => this.release(speaker));
     } catch (err) {
@@ -301,12 +210,7 @@ export class SpeechDirector {
     }
   }
 
-  /**
-   * Waits for the overlay's end signal, with the length estimate plus a grace period as the
-   * backstop. The backstop is the load-bearing half: a goof must keep going with no Browser
-   * Source open, with OBS closed, and across an overlay reload, and in all three cases the
-   * signal simply never arrives.
-   */
+  /** The estimate-plus-grace timeout is the load-bearing half: the overlay's end signal never arrives with no Browser Source open, OBS closed, or after an overlay reload. */
   private armAwait(id: string, text: string, settle: () => void): void {
     const fallback = this.estimateDurationMs(text) + this.awaitGraceMs;
     const timer = setTimeout(() => {
@@ -368,9 +272,7 @@ export class SpeechDirector {
     for (const timer of this.timers) clearTimeout(timer);
     this.timers.clear();
 
-    // Everyone still waiting is released before the maps go. A goof being torn down may be
-    // parked on `await speak(..., { await: true })` inside its own turn loop, and an
-    // unresolved promise there would keep the instance's cleanup from ever running.
+    // Settle pending and awaiting callers on dispose, or an unresolved promise keeps the instance's cleanup from running.
     for (const item of this.pending.values()) item.settle?.();
     this.pending.clear();
     for (const release of this.awaiting.values()) release();

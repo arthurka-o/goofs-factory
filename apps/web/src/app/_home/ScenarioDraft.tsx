@@ -4,16 +4,8 @@ import { useEffect, useRef, useState } from "react";
 import type { Scenario, ScenarioProblem, SubmittedScenario } from "@goofs/types";
 
 /**
- * The review step: the sentences the model drafted, for the streamer to read and change.
- *
- * It exists because it is the one screen a person reads instead of a machine, and the failure it
- * catches is the only one nothing downstream can. A model that misread the description writes
- * tests encoding the misreading, code that passes them, and reports success: a green suite and
- * the wrong goof. Five sentences catch it in seconds, before code exists to freeze it.
- *
- * Read by default, edited on click: five textboxes read as a form to fill in, and the common case
- * is reading five sentences and pressing one button. A parked sentence keeps its place, so one
- * sentence triage refused does not lose the other four.
+ * Sentences are read by default and edited on click; always-visible textboxes read as a form to fill in.
+ * Editing one sentence leaves the other four in place.
  */
 
 interface DraftRow extends Scenario {

@@ -4,16 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, beforeEach, describe, test } from "node:test";
 
-/**
- * The auth pieces that do not need a request context: the cookie-token lookup, the per-instance
- * ownership gate, and the three-way streamer upsert that runs at the end of sign-in.
- *
- * `createSession` / `getSession` themselves lean on `next/headers` `cookies()` and are covered by
- * the manual end-to-end pass, not here.
- *
- * Same `process.env`-before-import discipline as `routes.test.ts` — `@/lib/db` opens the
- * database at module scope.
- */
+/** Set `process.env` before importing `@/lib/db` — it opens the database at module scope. */
 
 const dir = await mkdtemp(join(tmpdir(), "goofs-auth-"));
 process.env.DATABASE_PATH = join(dir, "test.db");

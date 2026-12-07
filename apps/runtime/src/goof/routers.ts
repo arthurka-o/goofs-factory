@@ -12,23 +12,7 @@ export interface RouterMaps {
   twitchRouters: Map<string, TwitchSourceRouter>;
 }
 
-/**
- * Dispose one instance's chat and Twitch routers and drop them from their maps.
- *
- * Two callers, two reasons, one teardown:
- *
- * - **`forget`** — the instance is on its way out with its row. The order around this call
- *   is load-bearing: the runtime is stopped and evicted *first*, so nothing writes a
- *   `goof_state_snapshots` row back after the cascade that deletes the row.
- * - **`repin`** — the instance is rebuilt against a new version, and `load()` gives it a
- *   fresh router, so the old one's subscription has to be dropped here or two routers would
- *   answer for one instance.
- *
- * Both routers go, because both hold a subscription on a source that is **shared** with
- * every other instance: the chat source is one cast, the Twitch platform source one
- * connection. A router that is merely forgotten keeps fanning out to a source nobody is
- * listening to any more.
- */
+/** The forget path must stop and evict the runtime first, or it writes a goof_state_snapshots row back after the row is deleted. */
 export function disposeInstanceRouters(instanceId: string, maps: RouterMaps): void {
   maps.routers.get(instanceId)?.dispose();
   maps.routers.delete(instanceId);

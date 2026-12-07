@@ -2,13 +2,8 @@ import { z } from "zod";
 import type { GenerateObjectOptions, LlmProvider, LlmUsage } from "./types";
 
 /**
- * Scripted model output for any prompt, with no credentials and no metered spend — the counterpart
- * of `@goofs/tts`'s fixture, and what makes a rehearsal runnable on a fresh checkout.
- *
- * Deterministic per prompt, so a rehearsal can be repeated: "it broke when chat said something
- * weird" is only actionable if the weird thing comes back. It is emphatically not a simulator: it
- * does not read the prompt, and its strings come from a fixed bank. Use it to prove the wiring runs;
- * use a real vendor to judge anything about quality.
+ * The fixture never reads the prompt; replies come from a fixed string bank.
+ * Judge output quality only against a real vendor.
  */
 export function createFixtureProvider(): LlmProvider {
   return {
@@ -22,9 +17,7 @@ export function createFixtureProvider(): LlmProvider {
     },
 
     async generateObject<T>(opts: GenerateObjectOptions<T>) {
-      // Driven off `z.toJSONSchema` rather than zod's internals: `_def` shapes are private and have
-      // already moved once between zod majors. Unrepresentable pieces become `{}` instead of
-      // throwing — a fixture that refuses to run is worse than one the caller then rejects.
+      // Schema pieces zod cannot express as JSON Schema become `{}` rather than throwing, so the caller must reject the result.
       const shape = z.toJSONSchema(opts.schema as z.ZodType, { unrepresentable: "any" }) as JsonSchema;
       const parsed = opts.schema.safeParse(fill(shape, seedOf(opts.prompt)));
       // Parsed rather than returned raw, so a shape it cannot satisfy fails here, loudly, rather
@@ -148,11 +141,7 @@ function pick<T>(items: readonly T[], seed: number): T {
   return items[seed % items.length];
 }
 
-/**
- * Estimated, and labelled as such by `provider: "fixture"` on every row. Zeroes would be the literal
- * answer but would leave the metering path unexercised except against a paid vendor — the one place
- * a bug in it is expensive.
- */
+/** Token counts are estimates (characters ÷ 4), not real vendor usage. */
 function estimateUsage(system: string | undefined, prompt: string, output: string): LlmUsage {
   const tokens = (text: string) => Math.ceil(text.length / 4);
   return {

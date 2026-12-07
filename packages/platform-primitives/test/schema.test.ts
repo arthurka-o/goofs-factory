@@ -61,11 +61,7 @@ describe("a goof's shape descriptor becomes a schema", () => {
     );
   });
 
-  /**
-   * The case that makes a pipe mandatory. A single-alternative enum is indistinguishable from
-   * a misspelled scalar, and guessing "enum" would build a schema that only ever accepts the
-   * literal text `"strng"` — a goof that fails on every call, for a reason nothing reports.
-   */
+  /** A type with no `|` is ambiguous — a misspelled scalar or a one-value enum — so it throws rather than guessing. */
   test("a misspelled type is refused rather than read as a one-value enum", () => {
     assert.throws(() => objectToZod({ oops: "strng" } as unknown as ObjectSpec), SchemaSpecError);
     assert.throws(() => objectToZod({ oops: "a|" } as unknown as ObjectSpec), SchemaSpecError);
@@ -91,17 +87,7 @@ describe("a goof's shape descriptor becomes a schema", () => {
   });
 });
 
-/**
- * Type-level assertions, in a function nothing calls.
- *
- * `pnpm typecheck` covers this directory, so a broken inference fails the build. It is never
- * invoked because the value is a cast rather than a real object — the assertions are about
- * what the compiler believes, and running them would only dereference `undefined`.
- *
- * These carry as much weight as the parsing tests above. A descriptor that inferred `unknown`
- * would move the hand-written validation rather than remove it, and would leave M6's
- * `tsc --noEmit` unable to relate what the model was asked for to what the logic does with it.
- */
+/** `inferenceHolds` is never called at runtime: it is a compile-time assertion checked by `pnpm typecheck`, and invoking it would dereference `undefined`. */
 type Turn = InferObject<{
   readonly line: "string";
   readonly hpDelta: "number";
@@ -139,11 +125,6 @@ function inferenceHolds(turn: Turn): void {
 void inferenceHolds;
 
 describe("the inferred type describes what actually comes back", () => {
-  /**
-   * The two halves meeting: a value parsed by the schema built from a descriptor is assignable
-   * to the type inferred from that same descriptor. If the converter and the inference ever
-   * disagree about a case, this is where it shows.
-   */
   test("a parsed value satisfies the inferred type", () => {
     const spec = {
       line: "string",

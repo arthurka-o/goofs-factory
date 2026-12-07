@@ -2,14 +2,6 @@ import type { GoofTestCase } from "@goofs/goof-sdk";
 import { CELLS_TEXT_ID, CELL_PREFIX, SIZE_ID } from "./controls";
 import type { State } from "./state";
 
-/**
- * The board is the goof, so these assert on the board: that a square can be marked and
- * unmarked, that a row wins, that writing the squares does not disturb the marks, and that
- * shuffling keeps the same squares.
- *
- * The generation run that produced a bingo whose board could not be written on passed every
- * static check there is. The first test here is the one that would have caught it.
- */
 const row = (n: number) => `square ${n}`;
 const cellsText = (count: number) =>
   Array.from({ length: count }, (_, i) => row(i)).join("\n");

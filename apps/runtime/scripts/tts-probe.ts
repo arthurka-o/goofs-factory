@@ -1,16 +1,7 @@
 /**
- * Synthesizes one line through the *configured* provider and writes the bytes to a file.
- *
- * Two jobs, and the second is why it lives in the repo rather than in a scratch directory.
- * It is the cheapest possible check that a set of credentials actually works — a provider
- * that resolves is not a provider that authenticates, and `resolveTtsProvider` deliberately
- * degrades to silence rather than throwing, so nothing else in the system will tell you.
- * And it produces the fixture the overlay's analyser needs: real speech audio, checked in
- * once, so `SpeakingAvatar`'s motion is testable without spending on a synthesis per run.
- *
- *   pnpm --filter @goofs/runtime tts-probe -- <out-dir> [text]
+ * Run: pnpm --filter @goofs/runtime tts-probe -- <out-dir> [text]
+ * `resolveTtsProvider` degrades to silence instead of throwing, so this probe is the only credential check.
  */
-// Imported for its side effect: it is what anchors `.env` to the repo root.
 import "../src/env";
 import { writeFileSync } from "node:fs";
 import { extensionForContentType, readTtsProviderName, resolveTtsProvider } from "@goofs/tts";

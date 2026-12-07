@@ -9,12 +9,8 @@ import { env } from "./env";
 import type { TwitchTokens, TwitchUser } from "./twitch";
 
 /**
- * Sessions, the whole of the auth layer.
- *
- * Twitch OAuth is the only way in (see `api/auth/twitch/*`), so there is no password state and
- * nothing to verify here — a session is just "this browser is acting as this streamer, until
- * `expiresAt`". The id is an opaque random token; the row is the source of truth, so logout and
- * expiry are a `DELETE`, not a signature that keeps validating after we stopped trusting it.
+ * Twitch OAuth is the only sign-in path; there is no password state to verify.
+ * The session id is an opaque random token and the row is the source of truth: logout and expiry delete it.
  */
 
 const COOKIE = "gf_session";
@@ -36,12 +32,6 @@ export const getSession = cache(
   async (): Promise<Session | null> => sessionFromToken((await cookies()).get(COOKIE)?.value)
 );
 
-/**
- * The session a token names, or null. The one place the row is read and the expiry checked.
- *
- * A lapsed row is deleted on read rather than swept on a timer — the next visit after expiry is
- * exactly when we have the id in hand and a write is cheap.
- */
 function sessionFromToken(token: string | null | undefined): Session | null {
   if (!token) return null;
 
@@ -62,18 +52,6 @@ function sessionFromToken(token: string | null | undefined): Session | null {
   return { streamerId: row.streamer.id, streamer: row.streamer };
 }
 
-/**
- * Turns a completed Twitch OAuth into the streamer this browser signs in as, and stores the
- * refreshed chat tokens on that row.
- *
- * Three cases, in order:
- *  1. We already know this Twitch user → update their tokens and profile.
- *  2. Nobody has this Twitch user yet, but the pre-seeded `STREAMER_ID` row is still unclaimed
- *     and this login is the configured dogfood login → claim that row. This is what keeps the
- *     seeded contract goofs, `twitch-probe` and live chat working for whoever runs the box,
- *     with no extra setup.
- *  3. Otherwise → a brand-new streamer.
- */
 export function resolveStreamerForTwitch(user: TwitchUser, tokens: TwitchTokens): string {
   const profile = {
     twitchUserId: user.id,
@@ -143,11 +121,7 @@ export async function destroySession(): Promise<void> {
   jar.delete(COOKIE);
 }
 
-/**
- * Route-handler variant: same lookup — `sessionFromToken` — but reads the token off a `Request`
- * rather than the ambient `cookies()` store. Returns null instead of redirecting — a JSON route
- * answers 401, it does not bounce the browser.
- */
+/** `instanceGuardFromRequest` returns the session or a `{ status, error }` object to return as-is; JSON routes answer 401, they do not redirect. */
 export function sessionFromRequest(req: Request): Session | null {
   return sessionFromToken(readCookie(req.headers.get("cookie"), COOKIE));
 }

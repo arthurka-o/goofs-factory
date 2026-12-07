@@ -14,20 +14,6 @@ import {
   type TestPlatform,
 } from "./harness";
 
-/**
- * M4's metering hooks.
- *
- * The property under test is not "a number went up" — it is that every metered call lands
- * attributed to *one instance*, carrying the vendor that served it. Both halves are what make
- * a row priceable: rates differ per vendor, and instances are the unit a streamer is billed
- * as, so a count that pooled two streamers running one library goof would bill the wrong
- * person for the right amount.
- *
- * Written against both contract goofs for the usual reason. Bingo reaches for nothing at all,
- * so it is the only available evidence that the platform meters what happened rather than
- * what ran.
- */
-
 const SPOTLIGHT = "def-spotlight";
 const BINGO = "def-bingo";
 
@@ -188,11 +174,7 @@ describe("spend survives a runtime restart", () => {
     await rm(dir, { recursive: true, force: true });
   });
 
-  /**
-   * The reason totals are read from the table rather than tallied on the runtime object. An
-   * in-memory counter passes every test above and silently resets to zero on every deploy —
-   * which is the one failure mode a billing number may not have.
-   */
+  /** In-memory usage counters silently reset to zero on deploy, so totals must be read back from the database table. */
   test("totals are read back after the process goes away and comes back", async () => {
     const first = await createTestPlatform(dir);
     const { instanceId } = seededGoof(first, SPOTLIGHT);

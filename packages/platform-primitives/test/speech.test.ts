@@ -47,17 +47,8 @@ async function tick(): Promise<void> {
 }
 
 /**
- * The sequencing contract, which the pre-M6 dry-run found missing: a goof walking a cast
- * through a script needs the next line to start when the last one ends, and only the overlay
- * knows when that is.
- *
- * Split from `tts.test.ts`, which covers the same director's queue and drop policy. The two
- * read the same object through different questions — "who is holding a channel" there, "who
- * is still waiting on a promise" here — and the fixtures they need barely overlap.
- *
- * Every test here is about a *completion* signal rather than a success one. A script walker
- * that hangs is worse than one that speaks over itself, so the promise has to settle on the
- * unhappy paths too — which is most of what is asserted below.
+ * A cast walks a script line by line: the next line starts only when the previous one ends.
+ * Only the overlay knows when a line ends, so nothing else can signal completion.
  */
 describe("speech completion is reported by the overlay, not estimated", () => {
   test("an awaiting caller waits for the end signal, and a plain caller does not", async () => {
@@ -101,9 +92,7 @@ describe("speech completion is reported by the overlay, not estimated", () => {
   });
 
   test("a superseded line releases whoever was waiting on it", async () => {
-    // One channel, so the second line is queued and the third displaces it. Newest-first means
-    // the displaced line is never going to be spoken — leaving its caller parked forever would
-    // strand a cast on a line nobody will ever hear.
+    // A queued line displaced by a newer one is never spoken, but its awaiting caller must still be settled, not left pending forever.
     const { speech } = director({ channels: 1 });
 
     const first = speech.speak("occupies the channel", { as: "a" });

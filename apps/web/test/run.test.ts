@@ -9,14 +9,8 @@ import type { ChatTurn, RunEvent, RunJob, RunStatus, Scenario, StageName, Submit
 import * as React from "react";
 
 /**
- * The build and chat flows, driven the way the browser drives them, against a fake runtime: the
- * fetches go through the real route handlers and the real runtime client, and what the streamer is
- * told is asserted against the screens.
- *
- * Two ways of reading a screen, because this suite runs under `--conditions=react-server`, where
- * React has no client hooks and no server renderer: `text()` walks a hook-free component's tree in
- * this process, and `render()` spawns an ordinary Node process for the stateful ones. `process.env`
- * is written before the first import because `@/lib/env` reads it at module scope.
+ * `@/lib/env` reads env at module scope, so set `process.env` before importing.
+ * Under `--conditions=react-server`, `text()` walks the tree in-process; `render()` spawns Node.
  */
 
 const dir = await mkdtemp(join(tmpdir(), "goofs-web-run-"));

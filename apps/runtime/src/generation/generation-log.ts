@@ -8,26 +8,10 @@ import {
 import type { ChatTurn, RunEvent, RunOutcome } from "@goofs/types";
 import { recordPreInstallUsage } from "../goof/usage";
 
-/* --------------------------------------------------------------------------------------- */
-/* The run log                                                                                */
-/* --------------------------------------------------------------------------------------- */
-
-/**
- * A run's history, in the two tables that already hold it.
- *
- * One row per `RunEvent` in `generation_events`, and one `goof_usage_events` row per event that
- * carries usage — a gate that spends unrecorded money is the same bug as a round that does. The
- * whole event is the row's `payload`, so `GET /goofs/jobs/:id` hands the web back the list it was
- * given.
- *
- * The envelope columns a query reads are `kind`, `seq` and `createdAt`: what happened, in what
- * order, and when. `status` is written too, because the column is `NOT NULL` with no default —
- * it is a value the insert has to supply, not a signal anything reads. What a call cost is not
- * duplicated onto the event row either: it lives in `goof_usage_events`, the table that is
- * read, and in the event's own payload.
+/*
+ * Events with usage must also insert a `goof_usage_events` row, or the spend is unrecorded.
+ * `status` is `NOT NULL` with no default: supply it; nothing reads it as a signal.
  */
-
-/** What a chat run started from: the instance it was typed into, and the version that instance ran. */
 export interface ChatBasis {
   instanceId: string;
   definitionId: string;

@@ -1,18 +1,7 @@
 import { readdir, stat, unlink } from "node:fs/promises";
 import { join } from "node:path";
 
-/**
- * TTS audio cache is not a replay path — synthesized lines live on disk because the overlay
- * fetches them, and once the line is past, the file has no consumer. With no replay, oldest-
- * first eviction is the right policy: it costs nothing to lose a file the platform will never
- * ask for again, and there is no LRU to maintain.
- *
- * The runtime prunes at boot. We boot rarely (`tsx watch` restarts, deploys, crashes), so a
- * streamer who runs a long stream might push the directory past `capBytes` before the next
- * sweep — the platform-total storage check in `assets.ts` catches the *assets* side, and this
- * one keeps the *cache* side inside its slice of the cap. Both together cannot exceed
- * `BETA_STORAGE_TOTAL_BYTES`.
- */
+/** Pruning runs only at boot, so the cache directory can exceed `capBytes` between restarts. */
 
 export interface PruneResult {
   bytesBefore: number;

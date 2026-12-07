@@ -3,16 +3,6 @@ export type EditResult =
   | { ok: true; text: string; linesChanged: number }
   | { ok: false; reason: string };
 
-/**
- * Replaces `oldText` with `newText` in `source`, and refuses rather than guessing when the
- * match is not unique. `reason` is read by the model, so it says what to do next.
- *
- * Three tiers of exact match, adapted from opencode's edit tool (the idea, not the code), and
- * no fuzzy tier beyond indentation: our `oldText` comes from the model that just read or wrote
- * the file, and a silently mangled bundle still typechecks, so the next round has to work out
- * why the behaviour changed. Fails rather than guessing for the same reason — a model handed a
- * wrong edit spends the round debugging; a model told to widen its text widens it.
- */
 export function replaceUnique(source: string, oldText: string, newText: string): EditResult {
   if (oldText === newText) {
     return {
@@ -27,10 +17,7 @@ export function replaceUnique(source: string, oldText: string, newText: string):
     };
   }
 
-  // Whether a candidate was ever found but matched more than once. The two failures need
-  // different remedies and the model only has the message to go on: "not found" sends it back
-  // to read_file, "not unique" sends it to widen the text, and reporting the first when the
-  // truth is the second costs a round on a loop that was never going to resolve.
+  // Report ambiguous matches separately from no match: "not found" sends the model back to read the file, "not unique" sends it to widen the text.
   let sawAmbiguous = false;
 
   for (const find of [exact, trimmedBoundary, lineTrimmed]) {
@@ -52,32 +39,21 @@ export function replaceUnique(source: string, oldText: string, newText: string):
   return { ok: false, reason: `${lead} You asked to replace:\n${preview(oldText)}` };
 }
 
-/* ------------------------------------------------------------------ *
- * Match tiers. Each yields candidate substrings *of `source`*, so the *
- * caller can splice without knowing how the match was found.          *
- * ------------------------------------------------------------------ */
-
-/** 1. Literal. The common case, and the only one that cannot be wrong. */
+/*
+ * Each tier yields candidate substrings of `source`, so the caller can splice without knowing how the match was found.
+ * Literal matching is the only tier that cannot be wrong.
+ */
 function* exact(source: string, oldText: string): Generator<string> {
   if (source.includes(oldText)) yield oldText;
 }
 
-/**
- * 2. Literal, ignoring the old text's own leading and trailing whitespace. A model
- * reproducing a block that starts a line often carries the newline before it with it, and that
- * is a difference in the request, not in the file.
- */
+/** This tier ignores only the old text's outer whitespace; per-line indentation differences belong to tier 3. */
 function* trimmedBoundary(source: string, oldText: string): Generator<string> {
   const trimmed = oldText.trim();
   if (trimmed !== oldText && source.includes(trimmed)) yield trimmed;
 }
 
-/**
- * 3. Line for line, ignoring each line's own indentation — the one difference a round hits
- * constantly. The last line may be a *prefix* of the line it matches, because a model quoting
- * a region routinely stops mid-line; the candidate stops where the needle stops, so replacing
- * it leaves the tail of that line alone rather than deleting what the model never mentioned.
- */
+/** The last line may match only a prefix of a source line; the rest of that line is left untouched. */
 function* lineTrimmed(source: string, oldText: string): Generator<string> {
   const haystack = source.split("\n");
   const needle = oldText.split("\n").map((line) => line.trim());
