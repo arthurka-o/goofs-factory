@@ -2116,6 +2116,10 @@ summary {
   background: var(--raised);
   border-color: var(--accent);
 }
+/* The submit failure and the missing-vendor notice sit clear of the row above them. */
+.goof-hero > .error {
+  margin-top: 16px;
+}
 @media (max-width: 860px) {
   .goof-hero {
     padding: 3rem 0 2.5rem;
