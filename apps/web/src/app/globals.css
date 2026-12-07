@@ -1989,6 +1989,7 @@ summary {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
+/* Grows with its text where the browser supports it; fixed rows and a scrollbar where it does not. */
 .goof-hero__field {
   min-height: 63px;
   padding: 0;
@@ -1999,7 +2000,10 @@ summary {
   font-size: 14px;
   font-weight: 600;
   line-height: 1.5;
-  resize: vertical;
+  max-height: 40vh;
+  overflow-y: auto;
+  resize: none;
+  field-sizing: content;
 }
 .goof-hero__field:focus,
 .goof-hero__field:focus-visible {
@@ -2035,6 +2039,12 @@ summary {
 }
 .goof-hero__submit:active:not(:disabled) {
   transform: translateY(1px);
+}
+/* The global disabled opacity turns a light disc into a pale blob; mute it to the border ramp. */
+.goof-hero__submit:disabled {
+  background: var(--border);
+  color: var(--muted);
+  opacity: 1;
 }
 .goof-hero__submit svg {
   width: 16px;
