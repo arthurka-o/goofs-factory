@@ -317,6 +317,8 @@ export interface CreateContext {
   provider: { name: string; model: string; real: boolean };
   /** A description known to produce a working goof, shown as the placeholder. */
   placeholder: string;
+  /** Seeded descriptions known to produce a working goof, offered as quick starts. */
+  examples: { name: string; description: string }[];
   /**
    * The platforms a goof can target — the step-0 pick. v1 is a 1-of-N with Twitch the only
    * option; `default` is what a streamer who does not touch the control gets.
