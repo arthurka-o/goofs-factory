@@ -14,6 +14,12 @@ import { ScenarioDraft } from "./ScenarioDraft";
 
 const POLL_MS = 2000;
 
+/** The shape of a description that works, without being one of the seeded examples the pills carry. */
+const PLACEHOLDER = "What viewers type, what appears on stream, what it sounds like";
+
+/** A question, so the page's heading is not the sidebar CTA's own words. */
+const HEADLINE = "What would you like on your channel?";
+
 export function MakeGoof({ context }: { context: CreateContext | null }) {
   const [description, setDescription] = useState("");
   const [platforms, setPlatforms] = useState<PlatformId[]>(context?.platforms.default ?? []);
@@ -94,7 +100,7 @@ export function MakeGoof({ context }: { context: CreateContext | null }) {
   if (!context) {
     return (
       <div className="goof-hero">
-        <h1 className="goof-hero__title">Make a goof</h1>
+        <h1 className="goof-hero__title">{HEADLINE}</h1>
         <p className="error">
           Cannot reach the runtime — start it with <code>pnpm dev</code>.
         </p>
@@ -138,7 +144,7 @@ export function MakeGoof({ context }: { context: CreateContext | null }) {
 
   return (
     <div className="goof-hero">
-      <h1 className="goof-hero__title">Make a goof</h1>
+      <h1 className="goof-hero__title">{HEADLINE}</h1>
       <p className="goof-hero__subtitle">
         Describe the overlay you want on stream. We build it, test it, and hand you a panel.
       </p>
@@ -156,7 +162,7 @@ export function MakeGoof({ context }: { context: CreateContext | null }) {
             className="goof-hero__field"
             rows={3}
             value={description}
-            placeholder={context.placeholder}
+            placeholder={PLACEHOLDER}
             onChange={(event) => setDescription(event.target.value)}
           />
           <div className="goof-hero__foot">
