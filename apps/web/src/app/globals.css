@@ -233,7 +233,7 @@ p {
   padding: 0.7rem 0.9rem;
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: var(--r-lg);
+  border-radius: var(--r-md);
 }
 
 .tally-state {
@@ -241,13 +241,13 @@ p {
   align-items: center;
   gap: 0.45rem;
   padding: 0.35rem 0.75rem;
-  border-radius: var(--r-md);
+  border-radius: var(--r-sm);
   background: var(--raised);
   color: var(--faint);
   font-family: var(--mono);
-  font-size: 0.72rem;
-  font-weight: 700;
-  letter-spacing: 0.1em;
+  font-size: 0.64rem;
+  font-weight: 600;
+  letter-spacing: 0.12em;
   text-transform: uppercase;
 }
 .tally-state .tally-dot {
@@ -291,7 +291,7 @@ p {
 /* Metered spend, the glance version — raw quantities, never money. The breakdown is in Setup. */
 .tally-spend {
   padding: 0.2rem 0.55rem;
-  border-radius: var(--r-sm);
+  border-radius: var(--r-xs);
   border: 1px solid var(--border);
   background: var(--raised);
   color: var(--muted);
@@ -303,7 +303,7 @@ p {
 
 .tally-chat {
   padding: 0.2rem 0.6rem;
-  border-radius: var(--r-sm);
+  border-radius: var(--r-xs);
   border: 1px solid color-mix(in srgb, var(--warn) 35%, var(--border));
   background: color-mix(in srgb, var(--warn) 12%, transparent);
   color: var(--warn);
@@ -324,7 +324,7 @@ p {
   gap: 0.5rem;
 }
 .seg-sm {
-  border-radius: var(--r-sm);
+  border-radius: var(--r-xs);
 }
 .seg-sm button {
   padding: 0.28rem 0.6rem;
@@ -424,7 +424,7 @@ p {
 .card {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: var(--r-lg);
+  border-radius: var(--r-md);
 }
 .card-head {
   display: flex;
@@ -446,7 +446,7 @@ p {
 .preview {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: var(--r-lg);
+  border-radius: var(--r-md);
   overflow: hidden;
 }
 .preview-bar {
@@ -458,7 +458,7 @@ p {
 }
 .preview-title {
   font-size: 0.9rem;
-  font-weight: 600;
+  font-weight: 650;
   letter-spacing: -0.01em;
 }
 .preview-sub {
@@ -483,8 +483,8 @@ p {
   overflow: hidden;
   background-color: var(--sunk);
   background-image:
-    linear-gradient(var(--border-soft) 1px, transparent 1px),
-    linear-gradient(90deg, var(--border-soft) 1px, transparent 1px);
+    linear-gradient(var(--grid-line) 1px, transparent 1px),
+    linear-gradient(90deg, var(--grid-line) 1px, transparent 1px);
   background-size: 40px 40px;
   display: grid;
   place-items: center;
@@ -580,9 +580,9 @@ p {
 .tc {
   display: flex;
   flex-direction: column;
-  background: #18181b;
+  background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: var(--r-lg);
+  border-radius: var(--r-md);
   overflow: hidden;
   height: 32rem;
 }
@@ -597,13 +597,14 @@ p {
   justify-content: space-between;
   gap: 0.5rem;
   padding: 0.5rem 0.75rem;
-  border-bottom: 1px solid #2a2a2d;
-  color: #efeff1;
+  border-bottom: 1px solid var(--border-soft);
+  color: var(--text);
 }
 .tc-head > span:first-child {
-  font-size: 0.72rem;
-  font-weight: 700;
-  letter-spacing: 0.06em;
+  font-family: var(--mono);
+  font-size: 0.64rem;
+  font-weight: 600;
+  letter-spacing: 0.12em;
   text-transform: uppercase;
 }
 /* The viewer pool, folded into the chat header — it is a fact about who is in this chat. */
@@ -614,14 +615,14 @@ p {
 }
 .tc-pool-chip {
   padding: 0.1rem 0.45rem;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.08);
-  color: #dedee3;
+  border-radius: var(--r-pill);
+  background: var(--raised);
+  color: var(--text);
   font-size: 0.7rem;
   font-variant-numeric: tabular-nums;
 }
 .tc-pool-chip code {
-  color: #efeff1;
+  color: var(--text);
   font-size: 0.7rem;
 }
 .tc-feed {
@@ -632,31 +633,31 @@ p {
 }
 .tc-line {
   padding: 0.2rem 0.9rem;
-  color: #dedee3;
+  color: var(--text);
   font-size: 0.86rem;
   line-height: 1.4;
   word-wrap: break-word;
 }
 .tc-line:hover {
-  background: rgba(255, 255, 255, 0.04);
+  background: var(--raised);
 }
 .tc-name {
   font-weight: 700;
 }
 .tc-colon {
-  color: #adadb8;
+  color: var(--muted);
 }
 .tc-empty {
   margin: 0;
   padding: 0.6rem 0.9rem;
-  color: #8a8a94;
+  color: var(--faint);
   font-size: 0.8rem;
 }
 
 /* The rehearsal surface: this goof's takes, and a filler toggle. Simulated chat only —
    replaced by .tc-note on the real channel. */
 .tc-takes {
-  border-top: 1px solid #2a2a2d;
+  border-top: 1px solid var(--border-soft);
   padding: 0.55rem 0.75rem;
   display: flex;
   flex-direction: column;
@@ -666,7 +667,7 @@ p {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  color: #adadb8;
+  color: var(--muted);
   font-size: 0.72rem;
   font-weight: 700;
   letter-spacing: 0.04em;
@@ -687,40 +688,40 @@ p {
   text-align: left;
   padding: 0.35rem 0.5rem;
   border-radius: var(--r-sm);
-  border: 1px solid #2f2f33;
-  background: #232327;
-  color: #dedee3;
+  border: 1px solid var(--border);
+  background: var(--raised);
+  color: var(--text);
   font: inherit;
   font-size: 0.8rem;
   line-height: 1.35;
   cursor: pointer;
 }
 .tc-take:hover {
-  border-color: #9147ff;
-  background: #26262c;
+  border-color: var(--accent);
+  background: var(--surface);
 }
 .tc-take-play {
-  color: #9147ff;
+  color: var(--accent);
   font-size: 0.7rem;
 }
 .tc-take-demo {
   margin-left: 0.4rem;
   padding: 0.05rem 0.3rem;
-  border-radius: var(--r-sm);
-  background: #2f2f33;
-  color: #9a9aa2;
+  border-radius: var(--r-xs);
+  background: var(--border);
+  color: var(--faint);
   font-size: 0.65rem;
   white-space: nowrap;
 }
 .tc-take-checks > summary {
   cursor: pointer;
-  color: #8a8a94;
+  color: var(--faint);
   font-size: 0.72rem;
   padding: 0.2rem 0;
   list-style-position: inside;
 }
 .tc-take-checks > summary:hover {
-  color: #adadb8;
+  color: var(--muted);
 }
 .tc-take-checks[open] > summary {
   margin-bottom: 0.2rem;
@@ -736,17 +737,17 @@ p {
   display: inline-flex;
   align-items: center;
   gap: 0.35rem;
-  color: #dedee3;
+  color: var(--text);
   font-size: 0.78rem;
 }
 .tc-take-note {
-  color: #8a8a94;
+  color: var(--faint);
   font-size: 0.7rem;
 }
 
 /* A take in flight. */
 .tc-playing {
-  border-top: 1px solid #2a2a2d;
+  border-top: 1px solid var(--border-soft);
   padding: 0.6rem 0.75rem;
   display: flex;
   flex-direction: column;
@@ -759,7 +760,7 @@ p {
   gap: 0.5rem;
 }
 .tc-playing-head strong {
-  color: #efeff1;
+  color: var(--text);
   font-size: 0.82rem;
   font-weight: 600;
 }
@@ -773,7 +774,7 @@ p {
 }
 .tc-playing-step {
   margin: 0;
-  color: #adadb8;
+  color: var(--muted);
   font-size: 0.78rem;
 }
 .tc-asserts {
@@ -786,7 +787,7 @@ p {
   font-size: 0.76rem;
 }
 .tc-asserts li {
-  color: #b7b7bf;
+  color: var(--muted);
   line-height: 1.35;
 }
 .tc-asserts li.fail {
@@ -803,8 +804,8 @@ p {
 .tc-note {
   margin: 0;
   padding: 0.75rem;
-  border-top: 1px solid #2a2a2d;
-  color: #adadb8;
+  border-top: 1px solid var(--border-soft);
+  color: var(--muted);
   font-size: 0.78rem;
   line-height: 1.45;
 }
@@ -812,16 +813,16 @@ p {
   display: flex;
   gap: 0.5rem;
   padding: 0.75rem;
-  border-top: 1px solid #2a2a2d;
+  border-top: 1px solid var(--border-soft);
 }
 .tc-compose input {
   flex: 1;
   min-width: 0;
   padding: 0.5rem 0.7rem;
   border-radius: var(--r-sm);
-  border: 1px solid #3a3a3d;
-  background: #26262a;
-  color: #efeff1;
+  border: 1px solid var(--border);
+  background: var(--sunk);
+  color: var(--text);
   font: inherit;
   font-size: 0.85rem;
 }
@@ -830,20 +831,20 @@ p {
 }
 .tc-compose input:focus {
   outline: none;
-  border-color: #9147ff;
+  border-color: var(--accent);
 }
 .tc-send {
   padding: 0.5rem 0.95rem;
   border-radius: var(--r-sm);
   border: 0;
-  background: #9147ff;
-  color: #fff;
-  font-weight: 600;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 650;
   font-size: 0.85rem;
   cursor: pointer;
 }
 .tc-send:hover {
-  background: #772ce8;
+  filter: brightness(1.05);
 }
 
 /* Revise drawer — a slow, deliberative task, off the live column entirely. */
@@ -853,7 +854,7 @@ p {
   z-index: 70;
   display: flex;
   justify-content: flex-end;
-  background: rgba(6, 4, 12, 0.55);
+  background: rgba(13, 11, 8, 0.6);
 }
 .drawer {
   width: min(36rem, 100%);
@@ -862,7 +863,7 @@ p {
   flex-direction: column;
   background: var(--surface);
   border-left: 1px solid var(--border);
-  box-shadow: -20px 0 60px -30px #000;
+  box-shadow: var(--shadow);
 }
 .drawer-head {
   display: flex;
@@ -909,7 +910,7 @@ p {
 .deck {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(10.5rem, 1fr));
-  gap: 0.55rem;
+  gap: 0.6rem;
 }
 
 .tile {
@@ -920,21 +921,21 @@ p {
   gap: 0.15rem;
   width: 100%;
   padding: 0.85rem 0.9rem 0.9rem;
-  background: var(--raised);
+  background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: var(--r-md);
+  border-radius: var(--r-sm);
   color: var(--text);
   font: inherit;
   text-align: left;
   cursor: pointer;
-  transition: background 120ms ease, border-color 120ms ease, transform 80ms ease;
+  transition: border-color 140ms ease, transform 140ms ease;
 }
 .tile:hover:not(:disabled):not(.tile-off) {
-  background: var(--accent-soft);
-  border-color: var(--accent);
+  border-color: var(--accent-line);
+  transform: translateY(-1px);
 }
 .tile:active:not(:disabled) {
-  transform: translateY(1px);
+  transform: translateY(0) scale(0.99);
 }
 .tile:disabled,
 .tile-off {
@@ -946,12 +947,12 @@ p {
   top: 0.45rem;
   right: 0.5rem;
   padding: 0.05rem 0.3rem;
-  border-radius: 4px;
+  border-radius: var(--r-xs);
   border: 1px solid var(--border);
   background: var(--surface);
   color: var(--faint);
   font-family: var(--mono);
-  font-size: 0.62rem;
+  font-size: 0.6rem;
   font-weight: 700;
 }
 .tile-label {
@@ -961,7 +962,7 @@ p {
   padding-right: 1.6rem;
 }
 .tile-sub {
-  font-size: 0.75rem;
+  font-size: 0.72rem;
   color: var(--faint);
 }
 .tile-danger {
@@ -988,7 +989,7 @@ p {
   justify-content: space-between;
 }
 .tile-image:hover:not(.tile-off) {
-  background: var(--raised);
+  background: var(--surface);
   border-color: var(--border);
 }
 
@@ -1006,7 +1007,7 @@ p {
   max-width: 100%;
   max-height: 3.5rem;
   object-fit: contain;
-  border-radius: 4px;
+  border-radius: var(--r-xs);
   background: var(--sunk);
 }
 
@@ -1023,7 +1024,7 @@ p {
   padding: 0.25rem 0.3rem;
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 4px;
+  border-radius: var(--r-xs);
   color: var(--text);
   font-size: 0.72rem;
 }
@@ -1034,7 +1035,7 @@ p {
   align-items: center;
   padding: 0.25rem 0.5rem;
   border: 1px solid var(--border);
-  border-radius: 4px;
+  border-radius: var(--r-xs);
   background: var(--surface);
   color: var(--faint);
   font-size: 0.72rem;
@@ -1057,7 +1058,7 @@ p {
   gap: 0.5rem;
 }
 .tile-audio:hover:not(.tile-off) {
-  background: var(--raised);
+  background: var(--surface);
   border-color: var(--border);
 }
 .tile-audio-fire {
@@ -1092,11 +1093,12 @@ p {
 }
 .deck-group {
   margin: 0 0 0.7rem;
-  font-size: 0.72rem;
-  font-weight: 700;
-  letter-spacing: 0.08em;
+  font-family: var(--mono);
+  font-size: 0.64rem;
+  font-weight: 600;
+  letter-spacing: 0.12em;
   text-transform: uppercase;
-  color: var(--muted);
+  color: var(--faint);
 }
 
 /* Shrink-wrapped so the guide pin lands against the board rather than out at the card edge,
@@ -1147,6 +1149,8 @@ p {
 }
 .spend dd {
   margin: 0;
+  font-family: var(--mono);
+  font-size: 0.8rem;
   font-variant-numeric: tabular-nums;
 }
 
@@ -1156,7 +1160,7 @@ p {
   padding: 2px;
   background: var(--sunk);
   border: 1px solid var(--border);
-  border-radius: var(--r-md);
+  border-radius: var(--r-sm);
 }
 .seg button {
   flex: 1;
@@ -1173,8 +1177,8 @@ p {
   color: var(--text);
 }
 .seg button.seg-on {
-  background: var(--raised);
-  color: var(--text);
+  background: var(--accent);
+  color: var(--accent-ink);
 }
 
 /* role · vendor · voice id · remove. The vendor column is sized to its content rather than
