@@ -577,6 +577,13 @@ p {
   display: grid;
   place-items: center;
 }
+/* An audio-only goof never draws: the stage shrinks to a strip holding the mute toggle and one
+   line, instead of a 16:9 hole with a Reload button that reloads nothing. */
+.preview-stage-audio {
+  aspect-ratio: auto;
+  min-height: 9rem;
+  padding: 2.5rem 1.25rem 1.25rem;
+}
 .preview-reload {
   position: absolute;
   top: 0.4rem;
