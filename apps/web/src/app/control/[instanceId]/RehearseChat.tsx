@@ -1,14 +1,12 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import type { ChatMessage } from "@goofs/goof-sdk";
-import type { ChatMode, InstanceSnapshot } from "@goofs/types";
-import type { TakeEvent } from "./ControlPanel";
+import type { ChatMode, InstanceSnapshot, RuntimeEvent } from "@goofs/types";
+import { ChatFeed, ChatHead } from "./ChatFeed";
 
-/**
- * Test-mode rehearsal controls — takes, filler, inject — never reach the live channel.
- * The compose box sends only as a named fake viewer.
- */
+/** The take-progress events for the run currently on screen. */
+export type TakeEvent = Extract<RuntimeEvent, { type: "take" }>;
 
 export interface ActiveTake {
   index: number;
@@ -16,7 +14,11 @@ export interface ActiveTake {
   mode: "auto" | "step";
 }
 
-export function TwitchChat({
+/**
+ * Test-mode rehearsal controls — takes, filler, inject — never reach the live channel.
+ * The compose box sends only as a named fake viewer.
+ */
+export function RehearseChat({
   chatMode,
   running,
   rehearsal,
@@ -43,74 +45,18 @@ export function TwitchChat({
   onTakeStep: () => void;
   onSetFiller: (on: boolean) => void;
 }) {
-  const feedRef = useRef<HTMLDivElement>(null);
-  const poolCommands = Object.keys(pool);
-  /** Whether the reader is at the bottom of the feed, so new messages do not yank them down. */
-  const [pinned, setPinned] = useState(true);
-
-  useEffect(() => {
-    const feed = feedRef.current;
-    if (!feed) return;
-    const onScroll = () => {
-      setPinned(feed.scrollHeight - feed.scrollTop - feed.clientHeight < 24);
-    };
-    feed.addEventListener("scroll", onScroll, { passive: true });
-    return () => feed.removeEventListener("scroll", onScroll);
-  }, []);
-
-  useEffect(() => {
-    const feed = feedRef.current;
-    if (!feed || !pinned) return;
-    feed.scrollTop = feed.scrollHeight;
-  }, [messages, pinned]);
-
-  const jumpToLatest = () => {
-    const feed = feedRef.current;
-    if (feed) feed.scrollTop = feed.scrollHeight;
-    setPinned(true);
-  };
-
   return (
     <div className="tc">
-      <div className="tc-head">
-        <span>Stream Chat</span>
-        {poolCommands.length > 0 ? (
-          <span className="tc-pool">
-            {Object.entries(pool).map(([command, viewers]) => (
-              <span className="tc-pool-chip" key={command}>
-                <code>{command}</code> {viewers.length}
-              </span>
-            ))}
-          </span>
-        ) : null}
-      </div>
+      <ChatHead pool={pool} />
 
-      <div className="tc-feed-wrap">
-        <div className="tc-feed" ref={feedRef}>
-          {messages.length === 0 ? (
-            <p className="tc-empty">
-              {chatMode === "dry"
-                ? "Quiet. Play a take, turn on background chatter, or type below."
-                : "Waiting for your channel."}
-            </p>
-          ) : (
-            messages.map((m) => (
-              <div className="tc-line" key={m.id}>
-                <span className="tc-name" style={{ color: nameColor(m.userLogin) }}>
-                  {m.displayName}
-                </span>
-                <span className="tc-colon">:</span> <span className="tc-text">{m.text}</span>
-              </div>
-            ))
-          )}
-        </div>
-
-        {pinned ? null : (
-          <button type="button" className="tc-latest" onClick={jumpToLatest}>
-            Jump to latest
-          </button>
-        )}
-      </div>
+      <ChatFeed
+        messages={messages}
+        empty={
+          chatMode === "dry"
+            ? "Quiet. Play a take, turn on background chatter, or type below."
+            : "Waiting for your channel."
+        }
+      />
 
       {chatMode === "dry" ? (
         <>
@@ -139,8 +85,6 @@ export function TwitchChat({
     </div>
   );
 }
-
-/* --------------------------------------------------------------------------------------- */
 
 function TakeDeck({
   rehearsal,
@@ -226,12 +170,14 @@ function TakeDeck({
         <span className="seg seg-sm">
           <button
             className={mode === "auto" ? "seg-on" : ""}
+            aria-pressed={mode === "auto"}
             onClick={() => setMode("auto")}
           >
             Auto
           </button>
           <button
             className={mode === "step" ? "seg-on" : ""}
+            aria-pressed={mode === "step"}
             onClick={() => setMode("step")}
           >
             Step
@@ -337,28 +283,4 @@ function Compose({ onInject }: { onInject: (userLogin: string, text: string) => 
       </button>
     </form>
   );
-}
-
-/* --------------------------------------------------------------------------------------- */
-
-/** Name colours, each at least 5.4:1 on `--surface`. Twitch's own palette fails on this background. */
-const NAME_COLORS = [
-  "#ff6b6b",
-  "#ff9f6b",
-  "#ffd166",
-  "#b6e36b",
-  "#7ee081",
-  "#5fe3c0",
-  "#5fd6e8",
-  "#74c0fc",
-  "#9775fa",
-  "#e08bff",
-  "#f783ac",
-  "#ffa8b3",
-];
-
-function nameColor(login: string): string {
-  let hash = 0;
-  for (let i = 0; i < login.length; i++) hash = (hash * 31 + login.charCodeAt(i)) | 0;
-  return NAME_COLORS[Math.abs(hash) % NAME_COLORS.length];
 }

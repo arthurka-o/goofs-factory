@@ -10,22 +10,22 @@ import type {
   RuntimeEvent,
 } from "@goofs/types";
 import type { ChatMessage } from "@goofs/goof-sdk";
-
-/** The take-progress events for the run currently on screen. */
-export type TakeEvent = Extract<RuntimeEvent, { type: "take" }>;
 import type { AssetKind, StoredAsset } from "@/lib/asset-types";
 import { ConfirmDialog } from "@/app/_components/ConfirmDialog";
 import { Drawer } from "@/app/_components/Drawer";
-import { ActionDeck, deckActions, deskControls } from "./ActionDeck";
-import { OverlayPreview } from "./OverlayPreview";
-import { DevPane, SetupPane, SpendTally, type LogLine } from "./Panes";
-import { TwitchChat, type ActiveTake } from "./TwitchChat";
+import { deckActions } from "./ActionDeck";
+import { ControlHeader } from "./ControlHeader";
+import { DevPane, type LogLine } from "./DevPane";
+import { LiveStep } from "./LiveStep";
+import { ReadyStep } from "./ReadyStep";
+import { RehearseStep } from "./RehearseStep";
+import { defaultStep, parseStep, StepNav, type Step } from "./StepNav";
 import { VersionsAndChanges } from "./VersionsAndChanges";
+import type { ActiveTake, TakeEvent } from "./RehearseChat";
 import { expectsListener } from "./controlListeners";
 
 const DRAWER_LABEL = {
   revise: "Ask for a change",
-  setup: "Setup",
   developer: "Developer",
 } as const;
 
@@ -33,19 +33,24 @@ export function ControlPanel({
   snapshot,
   overlayUrl,
   wsUrl,
+  initialStep,
 }: {
   snapshot: InstanceSnapshot;
   overlayUrl: string;
   wsUrl: string;
+  /** Raw `?step=` from the URL: a refresh lands on the step it left. */
+  initialStep?: string;
 }) {
   const instanceId = snapshot.instance.id;
 
+  // The snapshot as the runtime last reported it. The prop is the server's first paint; resyncs
+  // replace this, so a saved voice binding or a spend count shows up without a page reload.
+  const [liveSnapshot, setLiveSnapshot] = useState(snapshot);
   const [controls, setControls] = useState<ControlDescriptor[]>(snapshot.state.controls);
   const [values, setValues] = useState<Record<string, ControlValue>>(
     snapshot.instance.controlValues
   );
   const [running, setRunning] = useState(snapshot.running);
-  // Live panel mode pins chatMode to live; test mode reveals the rehearsal tooling and the chat source switch.
   const [panelMode, setPanelMode] = useState<PanelMode>(snapshot.panelMode);
   const [chatMode, setChatMode] = useState<ChatMode>(snapshot.chatMode);
   // Rehearsal: this goof's takes, whether filler is on, and the take in flight. Chat messages
@@ -56,30 +61,36 @@ export function ControlPanel({
   // The take the panel is showing — kept after it finishes so its result stays on screen until
   // dismissed. `rehearsal.playing` from the snapshot only says whether one is *running*.
   const [activeTake, setActiveTake] = useState<ActiveTake | null>(null);
-  // Switching to live chat waits on Twitch confirming a new EventSub subscription — seconds the first time, ms after.
-  // The pending flag is delayed so it only marks the slow path.
+  // Switching chat source can wait on Twitch confirming a subscription; the flag is delayed to
+  // mark only the slow path.
   const [switchingMode, setSwitchingMode] = useState(false);
   const [goofState, setGoofState] = useState<unknown>(snapshot.state.data);
   const [pool, setPool] = useState(snapshot.state.pool);
   const [logs, setLogs] = useState<LogLine[]>([]);
   const [error, setError] = useState<string | null>(null);
-  // The banner has its own life: it stays until it is dismissed or ages out, so pressing a
-  // control again does not wipe the reason the last one failed.
+  // The banner has its own life: it stays until dismissed or aged out, so a new press does not
+  // wipe the reason the last one failed.
   useEffect(() => {
     if (!error) return;
     const timer = setTimeout(() => setError(null), 8000);
     return () => clearTimeout(timer);
   }, [error]);
-  const [drawer, setDrawer] = useState<null | "revise" | "setup" | "developer">(null);
+  const [drawer, setDrawer] = useState<null | "revise" | "developer">(null);
+  const [confirmReset, setConfirmReset] = useState(false);
+  // Moving a running live goof into rehearsal really does cut it off from the channel, so that
+  // direction asks first. The other direction is the point of going live and does not.
+  const [pendingStep, setPendingStep] = useState<Step | null>(null);
   // The take waiting on a confirmation: playing one clears the goof's state, so it asks first.
-  const [pendingTake, setPendingTake] = useState<{ index: number; mode: "auto" | "step"; name: string } | null>(null);
-  // "Expand" the preview: the rail column widens and the preview grows into it, in place, with
-  // the deck still operable beside it — the layout for watching a control land while you test.
-  const [previewWide, setPreviewWide] = useState(false);
-  // Fetched only when the goof actually has an audio control, to back its clip picker.
+  const [pendingTake, setPendingTake] = useState<{
+    index: number;
+    mode: "auto" | "step";
+    name: string;
+  } | null>(null);
+  // Fetched only when the goof actually has a control that needs it, to back its picker.
   const [audioAssets, setAudioAssets] = useState<StoredAsset[]>([]);
   const [imageAssets, setImageAssets] = useState<StoredAsset[]>([]);
-  // A dead socket still lets presses reach the server: the goof changes while the panel shows a stale board, so keep the connection state visible.
+  // A dead socket still lets presses reach the server: the goof changes while the panel shows a
+  // stale board, so keep the connection state visible.
   const [connected, setConnected] = useState(false);
   const [version, setVersion] = useState(snapshot.state.version);
   const versionRef = useRef(snapshot.state.version);
@@ -87,6 +98,10 @@ export function ControlPanel({
   const [usage, setUsage] = useState(snapshot.usage);
   // A version switch can move to a bundle with or without a view, so this tracks the snapshot.
   const [hasView, setHasView] = useState(snapshot.hasView);
+
+  const [step, setStep] = useState<Step>(
+    () => parseStep(initialStep) ?? defaultStep(snapshot.running, snapshot.panelMode)
+  );
 
   const resync = useCallback(async () => {
     const res = await fetch(`/api/instances/${instanceId}/snapshot`, { cache: "no-store" });
@@ -96,6 +111,7 @@ export function ControlPanel({
   }, [instanceId]);
 
   function applySnapshot(next: InstanceSnapshot) {
+    setLiveSnapshot(next);
     setControls(next.state.controls);
     setValues(next.instance.controlValues);
     setRunning(next.running);
@@ -132,7 +148,7 @@ export function ControlPanel({
 
         switch (message.type) {
           case "controls":
-            // A goof may re-declare at any time — the panel is a view of the current
+            // A goof may re-declare at any time: the panel is a view of the current
             // declaration, not of a list fixed when the page loaded.
             setControls(message.controls);
             break;
@@ -174,7 +190,7 @@ export function ControlPanel({
       disposed = true;
       socket?.close();
     };
-  }, [instanceId, wsUrl, resync]);
+  }, [instanceId, wsUrl, resync, snapshot.instance.overlayToken]);
 
   const dispatchControl = useCallback(
     async (controlId: string, value: ControlValue) => {
@@ -233,7 +249,7 @@ export function ControlPanel({
   const switchMode = useCallback(
     async (action: PlatformAction) => {
       // Held back ~250ms: a fast toggle resolves first and the spinner never appears, so an
-      // already-established connection switches instantly, as it did before.
+      // already-established connection switches instantly.
       const slow = setTimeout(() => setSwitchingMode(true), 250);
       try {
         await platform(action);
@@ -283,9 +299,9 @@ export function ControlPanel({
     const onKey = (e: KeyboardEvent) => {
       if (!running) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
-      // A held key would fire the control again and again; a drawer owns the keyboard.
+      // A held key would fire the control again and again; an open dialog owns the keyboard.
       if (e.repeat) return;
-      if (drawer) return;
+      if (drawer || document.querySelector("dialog[open]")) return;
       const target = e.target as HTMLElement | null;
       if (target && /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) return;
       if (!/^[1-9]$/.test(e.key)) return;
@@ -321,26 +337,84 @@ export function ControlPanel({
     if (hasImageControl) void refreshAssets("image");
   }, [hasImageControl, refreshAssets]);
 
-  useEffect(() => {
-    if (!drawer) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setDrawer(null);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [drawer]);
+  const goToStep = useCallback((next: Step) => {
+    setStep(next);
+    window.scrollTo({ top: 0 });
+  }, []);
 
-
-  const liveSnapshot: InstanceSnapshot = {
-    ...snapshot,
-    running,
-    panelMode,
-    chatMode,
-    usage,
-    rehearsal,
-    instance: { ...snapshot.instance, controlValues: values },
-    state: { ...snapshot.state, data: goofState, controls, pool, version },
+  const applyStep = (next: Step) => {
+    goToStep(next);
+    if (next === "rehearse" && panelMode !== "test") {
+      void switchMode({ type: "setPanelMode", mode: "test" });
+    }
+    if (next === "live" && panelMode !== "live") {
+      void switchMode({ type: "setPanelMode", mode: "live" });
+    }
   };
+
+  const selectStep = (next: Step) => {
+    if (next === "rehearse" && running && panelMode === "live") {
+      setPendingStep(next);
+      return;
+    }
+    applyStep(next);
+  };
+
+  const start = () => void platform({ type: "start" });
+  const stop = () => void platform({ type: "stop" });
+
+  // Going live ends any take in flight: a take resets state, and it must not do that under a
+  // live show.
+  const goLive = () => {
+    if (rehearsal.playing) void platform({ type: "stopTake" });
+    if (activeTake) {
+      setActiveTake(null);
+      setTakeEvents([]);
+    }
+    selectStep("live");
+    if (!running) start();
+  };
+
+  const startRehearsal = () => {
+    if (running) {
+      goLive();
+      return;
+    }
+    start();
+  };
+
+  // The step is the URL's, so a refresh lands where the streamer left off.
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (url.searchParams.get("step") === step) return;
+    url.searchParams.set("step", step);
+    window.history.replaceState(null, "", url);
+  }, [step]);
+
+  // A goof that starts while the streamer is still on Ready is no longer setting up: move on.
+  // A take starting it in Rehearse deliberately does not jump to Live.
+  const wasRunning = useRef(running);
+  useEffect(() => {
+    if (!wasRunning.current && running && step === "ready") {
+      goToStep(panelMode === "live" ? "live" : "rehearse");
+    }
+    wasRunning.current = running;
+  }, [running, step, panelMode, goToStep]);
+
+  // A deep link to Rehearse/Live has to agree with the panel mode the runtime is in. Once only:
+  // a failed switch must not retry forever.
+  const aligned = useRef(false);
+  useEffect(() => {
+    if (aligned.current) return;
+    aligned.current = true;
+    if (step === "rehearse" && panelMode !== "test") {
+      if (running && panelMode === "live") setPendingStep("rehearse");
+      else void switchMode({ type: "setPanelMode", mode: "test" });
+    }
+    if (step === "live" && panelMode !== "live") {
+      void switchMode({ type: "setPanelMode", mode: "live" });
+    }
+  }, [step, panelMode, running, switchMode]);
 
   // A take resets the instance and replays from scratch, so the feed and the last run's ticks
   // are cleared as it starts.
@@ -362,133 +436,18 @@ export function ControlPanel({
     setTakeEvents([]);
   };
 
-  // The widest thing on the page in both modes, and identical in both — only its neighbour
-  // changes (a preview glance in Live, nothing in Test where the preview is up in the stage).
-  const controlsCard = (
-    <div className="desk-main">
-      <section className="card">
-        <div className="card-head">
-          <h2>Controls</h2>
-          <span className="muted">published by the goof</span>
-        </div>
-        <div className="card-body">
-          <ActionDeck
-            controls={deskControls(controls)}
-            values={values}
-            disabled={!running}
-            onDispatch={(id, v) => void dispatchControl(id, v)}
-            onUpload={upload}
-            audioAssets={audioAssets}
-            imageAssets={imageAssets}
-          />
-          <div className="hint-row">
-            <p className="muted hint">
-              {running
-                ? "Press 1–9 to fire an action without looking away."
-                : "Start the goof to use its controls."}
-            </p>
-          </div>
-        </div>
-      </section>
-    </div>
-  );
-
   return (
     <div className="studio">
-      <header className="tally">
-        <span className="tally-status">
-          <span className={running ? "tally-state on" : "tally-state"}>
-            <span className="tally-dot" />
-            {running ? "Running" : "Stopped"}
-          </span>
-
-          <h1 className="tally-name">
-            <strong>{snapshot.definition.name}</strong>
-            <span className="muted">v{snapshot.instance.pinnedVersion}</span>
-          </h1>
-
-          <span className="tally-chatswitch">
-            <span className="seg seg-sm">
-              <button
-                className={panelMode === "live" ? "seg-on" : ""}
-                aria-pressed={panelMode === "live"}
-                disabled={switchingMode}
-                onClick={() => void switchMode({ type: "setPanelMode", mode: "live" })}
-              >
-                Live
-              </button>
-              <button
-                className={panelMode === "test" ? "seg-on" : ""}
-                aria-pressed={panelMode === "test"}
-                disabled={switchingMode}
-                onClick={() => void switchMode({ type: "setPanelMode", mode: "test" })}
-              >
-                Test
-              </button>
-            </span>
-
-            {panelMode === "test" ? (
-              <span className="seg seg-sm">
-                <button
-                  className={chatMode === "dry" ? "seg-on" : ""}
-                  aria-pressed={chatMode === "dry"}
-                  disabled={switchingMode}
-                  onClick={() => void switchMode({ type: "setChatMode", mode: "dry" })}
-                >
-                  Simulated chat
-                </button>
-                <button
-                  className={chatMode === "live" ? "seg-on seg-live" : ""}
-                  aria-pressed={chatMode === "live"}
-                  disabled={switchingMode}
-                  onClick={() => void switchMode({ type: "setChatMode", mode: "live" })}
-                >
-                  Live chat
-                </button>
-              </span>
-            ) : null}
-
-            {switchingMode ? (
-              <span
-                className="seg-spin"
-                role="status"
-                aria-label="Switching chat source"
-              />
-            ) : null}
-
-            {chatMode === "live" ? (
-              <span className="tally-chat unproven">
-                {panelMode === "live" ? "live · unproven" : "real chat · unproven"}
-              </span>
-            ) : null}
-          </span>
-
-          <SpendTally usage={usage} />
-
-          {connected ? null : (
-            <span className="tally-chat unproven">reconnecting · panel may be stale</span>
-          )}
-        </span>
-
-        <span className="tally-actions">
-          <button className="btn-quiet" onClick={() => setDrawer("revise")}>
-            Ask
-          </button>
-          <button className="btn-quiet" onClick={() => setDrawer("setup")}>
-            Setup
-          </button>
-          <button className="btn-quiet" onClick={() => setDrawer("developer")}>
-            Developer
-          </button>
-          {running ? (
-            <button onClick={() => void platform({ type: "stop" })}>Stop</button>
-          ) : (
-            <button className="primary" onClick={() => void platform({ type: "start" })}>
-              Start goof
-            </button>
-          )}
-        </span>
-      </header>
+      <ControlHeader
+        name={snapshot.definition.name}
+        version={snapshot.instance.pinnedVersion}
+        running={running}
+        usage={usage}
+        connected={connected}
+        onAsk={() => setDrawer("revise")}
+        onDeveloper={() => setDrawer("developer")}
+        onReset={() => setConfirmReset(true)}
+      />
 
       {error ? (
         <div className="error error-banner" role="alert">
@@ -504,53 +463,70 @@ export function ControlPanel({
         </div>
       ) : null}
 
-      {panelMode === "test" ? (
-        <>
-          <div className="stage">
-            <div className="stage-preview">
-              <OverlayPreview
-                instanceId={instanceId}
-                overlayToken={snapshot.instance.overlayToken}
-                running={running}
-                wide
-                fixed
-                unmuted
-                hasView={hasView}
-              />
-            </div>
-            <TwitchChat
-              chatMode={chatMode}
-              running={running}
-              rehearsal={rehearsal}
-              pool={pool}
-              messages={messages}
-              activeTake={activeTake}
-              takeEvents={takeEvents}
-              onInject={(userLogin, text) =>
-                void platform({ type: "injectChatMessage", userLogin, text })
-              }
-              onPlayTake={playTake}
-              onCloseTake={closeTake}
-              onTakeStep={() => void platform({ type: "takeStep" })}
-              onSetFiller={(on) => void platform({ type: "setFiller", on })}
-            />
-          </div>
-          <div className="desk desk-solo">{controlsCard}</div>
-        </>
+      <StepNav step={step} running={running} onSelect={selectStep} />
+
+      {step === "ready" ? (
+        <ReadyStep
+          snapshot={liveSnapshot}
+          overlayUrl={overlayUrl}
+          controls={controls}
+          values={values}
+          running={running}
+          connected={connected}
+          chatMode={chatMode}
+          hasView={hasView}
+          onRehearse={() => selectStep("rehearse")}
+          onDispatch={(id, value) => void dispatchControl(id, value)}
+          onUpload={upload}
+          onSaveVoices={(bindings) => void platform({ type: "setVoiceBindings", bindings })}
+        />
+      ) : step === "rehearse" ? (
+        <RehearseStep
+          instanceId={instanceId}
+          overlayToken={snapshot.instance.overlayToken}
+          running={running}
+          hasView={hasView}
+          chatMode={chatMode}
+          switchingMode={switchingMode}
+          rehearsal={rehearsal}
+          pool={pool}
+          messages={messages}
+          activeTake={activeTake}
+          takeEvents={takeEvents}
+          controls={controls}
+          values={values}
+          audioAssets={audioAssets}
+          imageAssets={imageAssets}
+          onSwitchChatMode={(mode) => void switchMode({ type: "setChatMode", mode })}
+          onInject={(userLogin, text) =>
+            void platform({ type: "injectChatMessage", userLogin, text })
+          }
+          onPlayTake={playTake}
+          onCloseTake={closeTake}
+          onTakeStep={() => void platform({ type: "takeStep" })}
+          onSetFiller={(on) => void platform({ type: "setFiller", on })}
+          onDispatch={(id, value) => void dispatchControl(id, value)}
+          onUpload={upload}
+          onGoLive={goLive}
+          onStart={startRehearsal}
+        />
       ) : (
-        <div className={previewWide ? "desk desk-preview-wide" : "desk"}>
-          {controlsCard}
-          <div className="rail-col">
-            <OverlayPreview
-              instanceId={instanceId}
-              overlayToken={snapshot.instance.overlayToken}
-              running={running}
-              wide={previewWide}
-              onToggleWide={() => setPreviewWide((w) => !w)}
-              hasView={hasView}
-            />
-          </div>
-        </div>
+        <LiveStep
+          instanceId={instanceId}
+          overlayToken={snapshot.instance.overlayToken}
+          running={running}
+          hasView={hasView}
+          controls={controls}
+          values={values}
+          audioAssets={audioAssets}
+          imageAssets={imageAssets}
+          messages={messages}
+          pool={pool}
+          onDispatch={(id, value) => void dispatchControl(id, value)}
+          onUpload={upload}
+          onStart={start}
+          onStop={stop}
+        />
       )}
 
       <Drawer
@@ -560,19 +536,8 @@ export function ControlPanel({
       >
         {drawer === "revise" ? (
           <VersionsAndChanges instanceId={instanceId} onChanged={() => void resync()} />
-        ) : drawer === "setup" ? (
-          <SetupPane
-            snapshot={liveSnapshot}
-            overlayUrl={overlayUrl}
-            controls={controls}
-            values={values}
-            running={running}
-            onPlatform={(action) => void platform(action)}
-            onDispatch={(id, v) => void dispatchControl(id, v)}
-            onUpload={upload}
-          />
         ) : drawer === "developer" ? (
-          <DevPane snapshot={liveSnapshot} goofState={goofState} logs={logs} />
+          <DevPane version={version} goofState={goofState} logs={logs} />
         ) : null}
       </Drawer>
 
@@ -590,6 +555,40 @@ export function ControlPanel({
           A take starts {snapshot.definition.name} over from scratch, so anything it has
           accumulated since the last run is cleared.
         </p>
+      </ConfirmDialog>
+
+      <ConfirmDialog
+        open={pendingStep !== null}
+        title="Switch to rehearsal?"
+        confirmLabel="Switch to rehearsal"
+        onCancel={() => setPendingStep(null)}
+        onConfirm={() => {
+          const next = pendingStep;
+          setPendingStep(null);
+          if (next) applyStep(next);
+        }}
+      >
+        <p>
+          The goof is running live. Rehearsal switches it to the simulated chat cast, so it stops
+          reading your real channel until you go live again. The goof keeps running.
+        </p>
+      </ConfirmDialog>
+
+      <ConfirmDialog
+        open={confirmReset}
+        title={`Reset ${snapshot.definition.name}'s state?`}
+        confirmLabel="Reset state"
+        onCancel={() => setConfirmReset(false)}
+        onConfirm={() => {
+          setConfirmReset(false);
+          void platform({ type: "resetState" });
+        }}
+      >
+        <p>
+          Everything {snapshot.definition.name} has accumulated is cleared. Its settings,
+          voices and version are kept.
+        </p>
+        <p>This is the way back when it gets stuck mid-show, so it works while it is running.</p>
       </ConfirmDialog>
     </div>
   );
