@@ -1,6 +1,6 @@
 /**
- * MOCK. None of this is wired — there is no per-streamer settings store beyond the Twitch
- * identity on the `streamers` row. It stands in for what the account will eventually hold.
+ * What the factory knows about an account. There is no settings store yet, so this reads the
+ * Twitch identity and says so, rather than showing controls that do nothing.
  */
 export function SettingsView({
   displayName,
@@ -12,41 +12,32 @@ export function SettingsView({
   return (
     <section className="settings">
       <div className="settings-head">
-        <h2>Settings</h2>
-        <span className="tag-mock">not wired up</span>
+        <h1>Settings</h1>
       </div>
 
       <div className="settings-group">
         <h3>Account</h3>
-        <label className="settings-row">
-          <span>Display name</span>
-          <input defaultValue={displayName} disabled />
-        </label>
-        <label className="settings-row">
-          <span>Twitch channel</span>
-          <input defaultValue={login ? `twitch.tv/${login}` : "—"} disabled />
-        </label>
+        <dl className="settings-read">
+          <div>
+            <dt>Display name</dt>
+            <dd>{displayName}</dd>
+          </div>
+          <div>
+            <dt>Twitch channel</dt>
+            <dd>{login ? `twitch.tv/${login}` : "Not linked"}</dd>
+          </div>
+        </dl>
+        <p className="muted settings-note">
+          These come from your Twitch account. Signing out and in again is how you change them.
+        </p>
       </div>
 
       <div className="settings-group">
-        <h3>Defaults for new goofs</h3>
-        <label className="settings-row">
-          <span>Default voice vendor</span>
-          <select disabled>
-            <option>Azure</option>
-          </select>
-        </label>
-        <label className="settings-row">
-          <span>Start goofs in rehearsal mode</span>
-          <input type="checkbox" defaultChecked disabled />
-        </label>
-      </div>
-
-      <div className="settings-group">
-        <h3>Danger zone</h3>
-        <button type="button" className="danger" disabled>
-          Delete account and all goofs
-        </button>
+        <h3>Everything else</h3>
+        <p className="muted settings-note">
+          Default voice vendor, starting mode for new goofs, and deleting an account all need a
+          place to live, so they are not here yet.
+        </p>
       </div>
     </section>
   );

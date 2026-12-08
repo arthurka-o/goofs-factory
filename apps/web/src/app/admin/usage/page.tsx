@@ -1,18 +1,13 @@
+import Link from "next/link";
 import { requireAdmin } from "@/lib/admin";
 import { adminStreamerRows, dailyPlatformTokens, platformDailyHistory } from "@/lib/usage";
 import { platformStorage } from "@/lib/storage";
 import { env } from "@/lib/env";
-import { fmt, pct } from "@/lib/format";
+import { fmt, formatBytes, pct } from "@/lib/format";
 import { Sparkline } from "./Sparkline";
 
 /** Access requires a Twitch login matching ADMIN_TWITCH_LOGIN; non-matching logins are redirected. */
 export const dynamic = "force-dynamic";
-
-function formatBytes(n: number): string {
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(0)} KB`;
-  if (n < 1024 * 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} MB`;
-  return `${(n / 1024 / 1024 / 1024).toFixed(2)} GB`;
-}
 
 export default async function AdminUsagePage() {
   await requireAdmin();
@@ -29,7 +24,12 @@ export default async function AdminUsagePage() {
     <div className="admin">
       <header className="admin-head">
         <h1>Beta usage</h1>
-        <p className="muted">One streamer — you. Rolling 24h windows.</p>
+        <p className="muted">
+          {rows.length} streamer{rows.length === 1 ? "" : "s"} · rolling 24h windows.
+        </p>
+        <Link href="/?s=usage" className="control-back">
+          <span aria-hidden>←</span> Back to your usage
+        </Link>
       </header>
 
       <section className="admin-cards">
@@ -79,7 +79,8 @@ export default async function AdminUsagePage() {
 
       <section className="admin-section">
         <h2>Per streamer</h2>
-        <table className="admin-table">
+        <div className="admin-table-scroll">
+          <table className="admin-table">
           <thead>
             <tr>
               <th>Streamer</th>
@@ -123,7 +124,8 @@ export default async function AdminUsagePage() {
               })
             )}
           </tbody>
-        </table>
+          </table>
+        </div>
       </section>
     </div>
   );

@@ -46,11 +46,30 @@ export function TwitchChat({
 }) {
   const feedRef = useRef<HTMLDivElement>(null);
   const poolCommands = Object.keys(pool);
+  /** Whether the reader is at the bottom of the feed, so new messages do not yank them down. */
+  const [pinned, setPinned] = useState(true);
 
   useEffect(() => {
     const feed = feedRef.current;
+    if (!feed) return;
+    const onScroll = () => {
+      setPinned(feed.scrollHeight - feed.scrollTop - feed.clientHeight < 24);
+    };
+    feed.addEventListener("scroll", onScroll, { passive: true });
+    return () => feed.removeEventListener("scroll", onScroll);
+  }, []);
+
+  useEffect(() => {
+    const feed = feedRef.current;
+    if (!feed || !pinned) return;
+    feed.scrollTop = feed.scrollHeight;
+  }, [messages, pinned]);
+
+  const jumpToLatest = () => {
+    const feed = feedRef.current;
     if (feed) feed.scrollTop = feed.scrollHeight;
-  }, [messages]);
+    setPinned(true);
+  };
 
   return (
     <div className="tc">
@@ -67,22 +86,30 @@ export function TwitchChat({
         ) : null}
       </div>
 
-      <div className="tc-feed" ref={feedRef}>
-        {messages.length === 0 ? (
-          <p className="tc-empty">
-            {chatMode === "dry"
-              ? "Quiet. Play a take, turn on background chatter, or type below."
-              : "Waiting for your channel."}
-          </p>
-        ) : (
-          messages.map((m) => (
-            <div className="tc-line" key={m.id}>
-              <span className="tc-name" style={{ color: nameColor(m.userLogin) }}>
-                {m.displayName}
-              </span>
-              <span className="tc-colon">:</span> <span className="tc-text">{m.text}</span>
-            </div>
-          ))
+      <div className="tc-feed-wrap">
+        <div className="tc-feed" ref={feedRef}>
+          {messages.length === 0 ? (
+            <p className="tc-empty">
+              {chatMode === "dry"
+                ? "Quiet. Play a take, turn on background chatter, or type below."
+                : "Waiting for your channel."}
+            </p>
+          ) : (
+            messages.map((m) => (
+              <div className="tc-line" key={m.id}>
+                <span className="tc-name" style={{ color: nameColor(m.userLogin) }}>
+                  {m.displayName}
+                </span>
+                <span className="tc-colon">:</span> <span className="tc-text">{m.text}</span>
+              </div>
+            ))
+          )}
+        </div>
+
+        {pinned ? null : (
+          <button type="button" className="tc-latest" onClick={jumpToLatest}>
+            Jump to latest
+          </button>
         )}
       </div>
 
@@ -315,23 +342,20 @@ function Compose({ onInject }: { onInject: (userLogin: string, text: string) => 
 
 /* --------------------------------------------------------------------------------------- */
 
-/** Twitch's default name palette — bright enough to read on a near-black column. */
+/** Name colours, each at least 5.4:1 on `--surface`. Twitch's own palette fails on this background. */
 const NAME_COLORS = [
-  "#ff0000",
-  "#0000ff",
-  "#008000",
-  "#b22222",
-  "#ff7f50",
-  "#9acd32",
-  "#ff4500",
-  "#2e8b57",
-  "#daa520",
-  "#d2691e",
-  "#5f9ea0",
-  "#1e90ff",
-  "#ff69b4",
-  "#8a2be2",
-  "#00ff7f",
+  "#ff6b6b",
+  "#ff9f6b",
+  "#ffd166",
+  "#b6e36b",
+  "#7ee081",
+  "#5fe3c0",
+  "#5fd6e8",
+  "#74c0fc",
+  "#9775fa",
+  "#e08bff",
+  "#f783ac",
+  "#ffa8b3",
 ];
 
 function nameColor(login: string): string {

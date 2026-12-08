@@ -14,6 +14,8 @@ import type { ChatMessage } from "@goofs/goof-sdk";
 /** The take-progress events for the run currently on screen. */
 export type TakeEvent = Extract<RuntimeEvent, { type: "take" }>;
 import type { AssetKind, StoredAsset } from "@/lib/asset-types";
+import { ConfirmDialog } from "@/app/_components/ConfirmDialog";
+import { Drawer } from "@/app/_components/Drawer";
 import { ActionDeck, deckActions, deskControls } from "./ActionDeck";
 import { OverlayPreview } from "./OverlayPreview";
 import { DevPane, SetupPane, SpendTally, type LogLine } from "./Panes";
@@ -62,7 +64,16 @@ export function ControlPanel({
   const [pool, setPool] = useState(snapshot.state.pool);
   const [logs, setLogs] = useState<LogLine[]>([]);
   const [error, setError] = useState<string | null>(null);
+  // The banner has its own life: it stays until it is dismissed or ages out, so pressing a
+  // control again does not wipe the reason the last one failed.
+  useEffect(() => {
+    if (!error) return;
+    const timer = setTimeout(() => setError(null), 8000);
+    return () => clearTimeout(timer);
+  }, [error]);
   const [drawer, setDrawer] = useState<null | "revise" | "setup" | "developer">(null);
+  // The take waiting on a confirmation: playing one clears the goof's state, so it asks first.
+  const [pendingTake, setPendingTake] = useState<{ index: number; mode: "auto" | "step"; name: string } | null>(null);
   // "Expand" the preview: the rail column widens and the preview grows into it, in place, with
   // the deck still operable beside it — the layout for watching a control land while you test.
   const [previewWide, setPreviewWide] = useState(false);
@@ -103,7 +114,8 @@ export function ControlPanel({
 
     const connect = () => {
       if (disposed) return;
-      socket = new WebSocket(`${wsUrl}/goof/${instanceId}`);
+      // The token is in the path: the runtime refuses a socket that cannot show it.
+      socket = new WebSocket(`${wsUrl}/goof/${instanceId}/${snapshot.instance.overlayToken}`);
 
       socket.addEventListener("open", () => {
         setConnected(true);
@@ -164,24 +176,27 @@ export function ControlPanel({
 
   const dispatchControl = useCallback(
     async (controlId: string, value: ControlValue) => {
-      setError(null);
       // Optimistic, so typing into a valued control doesn't wait on a round trip to show.
       setValues((prev) => ({ ...prev, [controlId]: value }));
 
-      const res = await fetch(`/api/instances/${instanceId}/control`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ controlId, value }),
-      });
-      const body = (await res.json()) as { ok: boolean; error?: string; handled?: boolean };
+      try {
+        const res = await fetch(`/api/instances/${instanceId}/control`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ controlId, value }),
+        });
+        const body = (await res.json()) as { ok: boolean; error?: string; handled?: boolean };
 
-      if (!body.ok) {
-        setError(body.error ?? "Control dispatch failed");
-        void resync();
-        return;
-      }
-      if (body.handled === false && expectsListener(controls, controlId)) {
-        setError(`Nothing is listening for "${controlId}".`);
+        if (!body.ok) {
+          setError(body.error ?? "Control dispatch failed");
+          void resync();
+          return;
+        }
+        if (body.handled === false && expectsListener(controls, controlId)) {
+          setError(`Nothing is listening for "${controlId}".`);
+        }
+      } catch {
+        setError("Could not reach the runtime.");
       }
       void resync();
     },
@@ -190,22 +205,25 @@ export function ControlPanel({
 
   const platform = useCallback(
     async (action: PlatformAction) => {
-      setError(null);
-      const res = await fetch(`/api/instances/${instanceId}/platform`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(action),
-      });
-      const body = (await res.json()) as {
-        ok: boolean;
-        error?: string;
-        snapshot?: InstanceSnapshot;
-      };
-      if (!body.ok) {
-        setError(body.error ?? "Platform action failed");
-        return;
+      try {
+        const res = await fetch(`/api/instances/${instanceId}/platform`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(action),
+        });
+        const body = (await res.json()) as {
+          ok: boolean;
+          error?: string;
+          snapshot?: InstanceSnapshot;
+        };
+        if (!body.ok) {
+          setError(body.error ?? "Platform action failed");
+          return;
+        }
+        if (body.snapshot) applySnapshot(body.snapshot);
+      } catch {
+        setError("Could not reach the runtime.");
       }
-      if (body.snapshot) applySnapshot(body.snapshot);
     },
     [instanceId]
   );
@@ -263,6 +281,9 @@ export function ControlPanel({
     const onKey = (e: KeyboardEvent) => {
       if (!running) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
+      // A held key would fire the control again and again; a drawer owns the keyboard.
+      if (e.repeat) return;
+      if (drawer) return;
       const target = e.target as HTMLElement | null;
       if (target && /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) return;
       if (!/^[1-9]$/.test(e.key)) return;
@@ -283,7 +304,7 @@ export function ControlPanel({
 
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [controls, running, dispatchControl, values]);
+  }, [controls, running, dispatchControl, values, drawer]);
 
   /**
    * Each library is fetched only when this goof actually has a control that needs it. A
@@ -307,6 +328,7 @@ export function ControlPanel({
     return () => window.removeEventListener("keydown", onKey);
   }, [drawer]);
 
+
   const liveSnapshot: InstanceSnapshot = {
     ...snapshot,
     running,
@@ -322,10 +344,14 @@ export function ControlPanel({
   // are cleared as it starts.
   const playTake = (index: number, mode: "auto" | "step") => {
     const take = rehearsal.takes.find((t) => t.index === index);
+    setPendingTake({ index, mode, name: take?.name ?? `Take ${index}` });
+  };
+
+  const startTake = (pending: { index: number; mode: "auto" | "step"; name: string }) => {
     setTakeEvents([]);
     setMessages([]);
-    setActiveTake({ index, name: take?.name ?? `Take ${index}`, mode });
-    void platform({ type: "playTake", index, mode });
+    setActiveTake({ index: pending.index, name: pending.name, mode: pending.mode });
+    void platform({ type: "playTake", index: pending.index, mode: pending.mode });
   };
 
   const closeTake = () => {
@@ -378,15 +404,16 @@ export function ControlPanel({
             {running ? "Running" : "Stopped"}
           </span>
 
-          <span className="tally-name">
+          <h1 className="tally-name">
             <strong>{snapshot.definition.name}</strong>
             <span className="muted">v{snapshot.instance.pinnedVersion}</span>
-          </span>
+          </h1>
 
           <G id="chatmode" as="span" className="tally-chatswitch">
             <span className="seg seg-sm">
               <button
                 className={panelMode === "live" ? "seg-on" : ""}
+                aria-pressed={panelMode === "live"}
                 disabled={switchingMode}
                 onClick={() => void switchMode({ type: "setPanelMode", mode: "live" })}
               >
@@ -394,6 +421,7 @@ export function ControlPanel({
               </button>
               <button
                 className={panelMode === "test" ? "seg-on" : ""}
+                aria-pressed={panelMode === "test"}
                 disabled={switchingMode}
                 onClick={() => void switchMode({ type: "setPanelMode", mode: "test" })}
               >
@@ -405,6 +433,7 @@ export function ControlPanel({
               <span className="seg seg-sm">
                 <button
                   className={chatMode === "dry" ? "seg-on" : ""}
+                  aria-pressed={chatMode === "dry"}
                   disabled={switchingMode}
                   onClick={() => void switchMode({ type: "setChatMode", mode: "dry" })}
                 >
@@ -412,6 +441,7 @@ export function ControlPanel({
                 </button>
                 <button
                   className={chatMode === "live" ? "seg-on seg-live" : ""}
+                  aria-pressed={chatMode === "live"}
                   disabled={switchingMode}
                   onClick={() => void switchMode({ type: "setChatMode", mode: "live" })}
                 >
@@ -471,7 +501,19 @@ export function ControlPanel({
         </span>
       </header>
 
-      {error ? <div className="error">{error}</div> : null}
+      {error ? (
+        <div className="error error-banner" role="alert">
+          <span>{error}</span>
+          <button
+            type="button"
+            className="error-banner-dismiss"
+            aria-label="Dismiss"
+            onClick={() => setError(null)}
+          >
+            ×
+          </button>
+        </div>
+      ) : null}
 
       {panelMode === "test" ? (
         <>
@@ -522,53 +564,44 @@ export function ControlPanel({
         </div>
       )}
 
-      {drawer ? (
-        <div
-          className="drawer-scrim"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setDrawer(null);
-          }}
-        >
-          <aside
-            className="drawer"
-            role="dialog"
-            aria-modal
-            aria-label={DRAWER_LABEL[drawer]}
-          >
-            <header className="drawer-head">
-              <h2>{DRAWER_LABEL[drawer]}</h2>
-              <button
-                className="drawer-close"
-                onClick={() => setDrawer(null)}
-                aria-label="Close"
-              >
-                ×
-              </button>
-            </header>
-            <div className="drawer-body">
-              {drawer === "revise" ? (
-                <VersionsAndChanges
-                  instanceId={instanceId}
-                  onChanged={() => void resync()}
-                />
-              ) : drawer === "setup" ? (
-                <SetupPane
-                  snapshot={liveSnapshot}
-                  overlayUrl={overlayUrl}
-                  controls={controls}
-                  values={values}
-                  running={running}
-                  onPlatform={(action) => void platform(action)}
-                  onDispatch={(id, v) => void dispatchControl(id, v)}
-                  onUpload={upload}
-                />
-              ) : (
-                <DevPane snapshot={liveSnapshot} goofState={goofState} logs={logs} />
-              )}
-            </div>
-          </aside>
-        </div>
-      ) : null}
+      <Drawer
+        open={drawer !== null}
+        title={drawer ? DRAWER_LABEL[drawer] : ""}
+        onClose={() => setDrawer(null)}
+      >
+        {drawer === "revise" ? (
+          <VersionsAndChanges instanceId={instanceId} onChanged={() => void resync()} />
+        ) : drawer === "setup" ? (
+          <SetupPane
+            snapshot={liveSnapshot}
+            overlayUrl={overlayUrl}
+            controls={controls}
+            values={values}
+            running={running}
+            onPlatform={(action) => void platform(action)}
+            onDispatch={(id, v) => void dispatchControl(id, v)}
+            onUpload={upload}
+          />
+        ) : drawer === "developer" ? (
+          <DevPane snapshot={liveSnapshot} goofState={goofState} logs={logs} />
+        ) : null}
+      </Drawer>
+
+      <ConfirmDialog
+        open={pendingTake !== null}
+        title={`Play “${pendingTake?.name ?? "this take"}”?`}
+        confirmLabel="Play it"
+        onCancel={() => setPendingTake(null)}
+        onConfirm={() => {
+          if (pendingTake) startTake(pendingTake);
+          setPendingTake(null);
+        }}
+      >
+        <p>
+          A take starts {snapshot.definition.name} over from scratch, so anything it has
+          accumulated since the last run is cleared.
+        </p>
+      </ConfirmDialog>
 
       <GuideDock />
     </GuideProvider>

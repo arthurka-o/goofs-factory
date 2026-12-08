@@ -23,6 +23,10 @@ export function NameTag({
         fontSize: tokens.font.md,
         fontWeight: tokens.font.bold,
         boxShadow: tokens.shadow.md,
+        // A twitch name can be longer than the screen is wide: it ellipsises, it does not push.
+        maxWidth: "22ch",
+        overflow: "hidden",
+        textOverflow: "ellipsis",
         whiteSpace: "nowrap",
         ...motion("emphasis"),
       }}
@@ -143,14 +147,17 @@ export function Subtitle({ text }: { text?: string | null }) {
   return (
     <div
       style={{
-        maxWidth: "60ch",
+        maxWidth: "min(60ch, 80vw)",
         padding: `${tokens.space[3]} ${tokens.space[4]}`,
         borderRadius: tokens.radius.md,
         background: tokens.color.surface,
         border: `${tokens.border.width} solid ${tokens.color.border}`,
         color: tokens.color.text,
         fontSize: tokens.font.sm,
+        lineHeight: 1.35,
         textAlign: "center",
+        // A long word in a caption must break, not widen the box past the canvas edge.
+        overflowWrap: "anywhere",
         boxShadow: tokens.shadow.md,
         ...motion("enter"),
       }}
@@ -230,13 +237,26 @@ export function Cell({ label, marked = false, highlighted = false }: CellProps) 
         background: marked ? tokens.color.accent : tokens.color.surface,
         color: marked ? tokens.color.accentContrast : tokens.color.text,
         fontSize: tokens.font.xs,
+        lineHeight: 1.2,
         fontWeight: marked ? tokens.font.bold : tokens.font.normal,
         boxShadow: highlighted ? tokens.shadow.glow : tokens.shadow.md,
         overflow: "hidden",
         ...motion("emphasis"),
       }}
     >
-      {label}
+      {/* Three lines, then ellipsis: a cell is a square, and a square that grows is a board
+          that runs off the canvas. */}
+      <span
+        style={{
+          display: "-webkit-box",
+          WebkitLineClamp: 3,
+          WebkitBoxOrient: "vertical",
+          overflow: "hidden",
+          overflowWrap: "anywhere",
+        }}
+      >
+        {label}
+      </span>
     </div>
   );
 }
@@ -259,13 +279,18 @@ export function Board({
     <div
       style={{
         display: "grid",
-        gridTemplateColumns: `repeat(${cols}, auto)`,
+        // The cells decide the size; the columns only decide how many fit across.
+        gridTemplateColumns: `repeat(${cols}, max-content)`,
         gap,
         padding: tokens.space[3],
         borderRadius: tokens.radius.lg,
         background: tokens.color.surface,
         border: `${tokens.border.width} solid ${tokens.color.border}`,
         boxShadow: tokens.shadow.lg,
+        // A wide board is scaled down to the canvas rather than cropped by it.
+        maxWidth: "min(100%, 92vw)",
+        maxHeight: "92vh",
+        overflow: "hidden",
       }}
     >
       {children}
@@ -317,11 +342,14 @@ export function StatBar({
           overflow: "hidden",
         }}
       >
+        {/* Scaled, not resized: a width transition makes OBS re-layout every frame. */}
         <div
           style={{
-            width: `${pct * 100}%`,
+            width: "100%",
             height: "100%",
             background: color,
+            transform: `scaleX(${pct})`,
+            transformOrigin: "left center",
             ...motion("settle"),
           }}
         />
@@ -330,12 +358,17 @@ export function StatBar({
   );
 }
 
-/** @example <Veil open={viewers >= cap}>Only {cap} viewers can watch this stream</Veil> */
+/**
+ * A curtain over the stage: it lifts when the gate opens and drops when it closes.
+ *
+ * @example <Veil admitted={viewers >= cap}>Only {cap} viewers can watch this stream</Veil>
+ */
 export function Veil({
-  open,
+  admitted,
   children,
 }: {
-  open: boolean;
+  /** True when the viewers are let in — the curtain is up. */
+  admitted: boolean;
   children?: ReactNode;
 }) {
   return (
@@ -347,12 +380,13 @@ export function Veil({
         alignItems: "center",
         justifyContent: "center",
         background: tokens.color.surfaceRaised,
-        opacity: open ? 0 : 1,
-        pointerEvents: open ? "none" : "auto",
-        ...motion("settle"),
+        opacity: admitted ? 0 : 1,
+        pointerEvents: admitted ? "none" : "auto",
+        // The children stay mounted through the fade, so the curtain does not empty out.
+        transition: `opacity ${tokens.duration.base} ${tokens.ease.standard}`,
       }}
     >
-      {open ? null : children}
+      {children}
     </div>
   );
 }

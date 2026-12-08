@@ -56,9 +56,11 @@ export function ScenarioDraft({ rows: incoming, problems, onApprove }: ScenarioD
       text.length === 0
         ? current.filter((row) => row.key !== key)
         : current.map((row) =>
-            // `edited` is what scopes the second triage pass, so a sentence nobody changed must not
-            // go back through the gate: that is a call spent to relearn its own verdict.
-            row.key === key && row.text !== text ? { ...row, text, edited: true } : row
+            // `edited` scopes the second triage pass, so an untouched sentence must not go back
+            // through the gate. A verdict goes with the words it was about: the server rechecks.
+            row.key === key && row.text !== text
+              ? { ...row, text, edited: true, problem: undefined }
+              : row
           )
     );
   };
@@ -104,6 +106,7 @@ export function ScenarioDraft({ rows: incoming, problems, onApprove }: ScenarioD
                     rows={2}
                     value={draft}
                     placeholder="What should this one do?"
+                    aria-label="This sentence"
                     onChange={(event) => setDraft(event.target.value)}
                     onBlur={commit}
                     onKeyDown={(event) => {
@@ -157,12 +160,14 @@ export function ScenarioDraft({ rows: incoming, problems, onApprove }: ScenarioD
       {onApprove ? (
         <div className="gt-draft-actions">
           <button type="button" className="primary" disabled={approved.length === 0} onClick={() => onApprove(approved)}>
-            Build it
+            {parked > 0 ? "Build it anyway" : "Build it"}
           </button>
           {/* Adding beats re-describing: the common miss is a sentence the model dropped. */}
           <button type="button" onClick={addRow}>Add a sentence</button>
           <span className="gt-draft-hint muted">
-            {parked > 0 ? "Fix or clear the flagged sentence to build the rest." : "Click any sentence to change it."}
+            {parked > 0
+              ? "The flagged sentence is built as you wrote it, and we check it again."
+              : "Click any sentence to change it."}
           </span>
         </div>
       ) : null}

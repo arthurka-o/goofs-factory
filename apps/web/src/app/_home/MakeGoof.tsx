@@ -28,6 +28,7 @@ export function MakeGoof({ context }: { context: CreateContext | null }) {
   /** A failed run, back at the sentences so a failing one can be reworded or taken out. */
   const [reworking, setReworking] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [pending, setPending] = useState(false);
   const fieldRef = useRef<HTMLTextAreaElement>(null);
 
   /**
@@ -37,19 +38,26 @@ export function MakeGoof({ context }: { context: CreateContext | null }) {
   const submit = useCallback(
     async (text: string, override = false, scenarios: SubmittedScenario[] = []) => {
       setError(null);
-      const res = await fetch("/api/goofs", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ description: text, override, scenarios, platforms }),
-      });
-      const body = (await res.json()) as { ok: boolean; job?: RunJob; error?: string };
-      if (!res.ok || !body.job) {
-        setError(body.error ?? "Could not start generating.");
-        return;
+      setPending(true);
+      try {
+        const res = await fetch("/api/goofs", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ description: text, override, scenarios, platforms }),
+        });
+        const body = (await res.json()) as { ok: boolean; job?: RunJob; error?: string };
+        if (!res.ok || !body.job) {
+          setError(body.error ?? "Could not start generating.");
+          return;
+        }
+        setJob(body.job);
+        setEvents([]);
+        setReworking(false);
+      } catch {
+        setError("Could not reach the factory. It may have restarted — try again.");
+      } finally {
+        setPending(false);
       }
-      setJob(body.job);
-      setEvents([]);
-      setReworking(false);
     },
     [platforms]
   );
@@ -101,9 +109,12 @@ export function MakeGoof({ context }: { context: CreateContext | null }) {
     return (
       <div className="goof-hero">
         <h1 className="goof-hero__title">{HEADLINE}</h1>
-        <p className="error">
-          Cannot reach the runtime — start it with <code>pnpm dev</code>.
+        <p className="error" role="alert">
+          The factory is not reachable right now, so nothing can be built.
         </p>
+        <button type="button" className="btn-quiet" onClick={() => window.location.reload()}>
+          Try again
+        </button>
       </div>
     );
   }
@@ -111,6 +122,7 @@ export function MakeGoof({ context }: { context: CreateContext | null }) {
   if (job && (job.status === "scenarios" || reworking)) {
     return (
       <>
+        {error ? <p className="error" role="alert">{error}</p> : null}
         <ScenarioDraft
           // Remounted per job, so the second pass coming back with a sentence to fix reloads the
           // list rather than editing the one the streamer already submitted.
@@ -119,26 +131,28 @@ export function MakeGoof({ context }: { context: CreateContext | null }) {
           problems={reworking ? failingProblems(job) : (job.scenarioProblems ?? [])}
           onApprove={(approved) => void submit(job.description, job.overridden === true, approved)}
         />
-        {reworking ? (
-          <button type="button" className="btn-quiet" onClick={() => reopen(job.description)}>
-            Change the description instead
-          </button>
-        ) : null}
+        <button type="button" className="btn-quiet" onClick={() => reopen(job.description)}>
+          Change the description instead
+        </button>
       </>
     );
   }
 
   if (job) {
     return (
-      <RunView
-        job={job}
-        events={events}
-        onStop={stop}
-        onEdit={() => reopen(job.description)}
-        onOverride={() => void submit(job.description, true)}
-        onNarrow={reopen}
-        onRework={() => setReworking(true)}
-      />
+      <>
+        {error ? <p className="error" role="alert">{error}</p> : null}
+        <RunView
+          job={job}
+          events={events}
+          onStop={stop}
+          onEdit={() => reopen(job.description)}
+          onOverride={() => void submit(job.description, true)}
+          onNarrow={reopen}
+          onRework={() => setReworking(true)}
+          onMakeAnother={() => reopen("")}
+        />
+      </>
     );
   }
 
@@ -163,14 +177,15 @@ export function MakeGoof({ context }: { context: CreateContext | null }) {
             rows={3}
             value={description}
             placeholder={PLACEHOLDER}
+            aria-label="Describe the goof you want"
             onChange={(event) => setDescription(event.target.value)}
           />
           <div className="goof-hero__foot">
             <button
               type="submit"
               className="goof-hero__submit"
-              aria-label="Build it"
-              disabled={description.trim().length === 0}
+              aria-label={pending ? "Building it" : "Build it"}
+              disabled={description.trim().length === 0 || pending || !context.provider.real}
             >
               <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
                 <path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" />
@@ -218,12 +233,11 @@ export function MakeGoof({ context }: { context: CreateContext | null }) {
         ))}
       </div>
 
-      {error ? <p className="error">{error}</p> : null}
+      {error ? <p className="error" role="alert">{error}</p> : null}
 
       {context.provider.real ? null : (
         <p className="error">
-          No AI vendor is configured, so nothing can be generated yet. Set <code>LLM_PROVIDER</code> and
-          its key, then check it with <code>llm-probe</code>.
+          No AI vendor is configured, so nothing can be generated yet.
         </p>
       )}
     </div>

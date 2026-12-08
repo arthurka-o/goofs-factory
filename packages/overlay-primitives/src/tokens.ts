@@ -7,9 +7,12 @@ export const defaultTheme = {
   "color-surface-raised": "rgba(32, 26, 54, 0.94)",
   "color-border": "rgba(255, 255, 255, 0.14)",
   "color-text": "#f6f3ff",
-  "color-text-muted": "rgba(246, 243, 255, 0.60)",
+  "color-text-muted": "rgba(246, 243, 255, 0.72)",
   "color-accent": "#a855f7",
   "color-accent-contrast": "#140a24",
+  /** Accent and danger as text, where the saturated fills would be too loud to read. */
+  "color-accent-text": "#cda6ff",
+  "color-danger-text": "#ff9aa4",
   "color-danger": "#f43f5e",
   "color-success": "#34d399",
   "color-highlight": "#fbbf24",
@@ -26,13 +29,14 @@ export const defaultTheme = {
   "radius-lg": "24px",
   "radius-full": "9999px",
 
-  "font-family": "'Inter', 'Segoe UI', system-ui, sans-serif",
-  "font-size-xs": "14px",
-  "font-size-sm": "18px",
-  "font-size-md": "24px",
-  "font-size-lg": "32px",
-  "font-size-xl": "44px",
-  "font-size-2xl": "64px",
+  "font-family": "'Space Grotesk', ui-sans-serif, system-ui, sans-serif",
+  // Broadcast sizes: this type is read from a sofa, not from a desk.
+  "font-size-xs": "22px",
+  "font-size-sm": "28px",
+  "font-size-md": "36px",
+  "font-size-lg": "48px",
+  "font-size-xl": "64px",
+  "font-size-2xl": "96px",
   "font-weight-normal": "500",
   "font-weight-bold": "800",
 
@@ -49,9 +53,9 @@ export const defaultTheme = {
   "ease-exit": "cubic-bezier(0.4, 0, 1, 1)",
 
   /** Distance every anchor keeps from the canvas edge — the streamer's safe area. */
-  "stage-safe-area": "48px",
-  "avatar-size": "220px",
-  "board-cell-size": "132px",
+  "stage-safe-area": "clamp(24px, 4vh, 64px)",
+  "avatar-size": "clamp(120px, 22vh, 260px)",
+  "board-cell-size": "clamp(56px, 11vh, 140px)",
 
   "motion-speak-smoothing": "0.7",
   "motion-speak-scale": "0.35",
@@ -80,7 +84,9 @@ export const tokens = {
     textMuted: v("color-text-muted"),
     accent: v("color-accent"),
     accentContrast: v("color-accent-contrast"),
+    accentText: v("color-accent-text"),
     danger: v("color-danger"),
+    dangerText: v("color-danger-text"),
     success: v("color-success"),
     highlight: v("color-highlight"),
   },
