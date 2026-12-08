@@ -975,13 +975,17 @@ p {
   height: 100%;
   max-height: 100%;
   padding: 0;
-  display: flex;
-  flex-direction: column;
   background: var(--surface);
   color: var(--text);
   border: 0;
   border-left: 1px solid var(--border);
   box-shadow: var(--shadow);
+}
+/* A closed dialog is display:none by the UA's rule; flex on .drawer itself would beat that and
+   leave an empty panel over the page. Lay it out only while it is open. */
+.drawer[open] {
+  display: flex;
+  flex-direction: column;
 }
 .drawer::backdrop {
   background: rgba(13, 11, 8, 0.6);
