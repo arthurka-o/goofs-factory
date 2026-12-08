@@ -18,7 +18,7 @@ export function YourGoofs({ goofs, siteUrl }: { goofs: GoofRow[]; siteUrl: strin
   return (
     <section className="dash-goofs">
       <div className="section-head section-head-start">
-        <h2>Your goofs</h2>
+        <h1>Your goofs</h1>
         {goofs.length > 0 && (
           <button
             type="button"

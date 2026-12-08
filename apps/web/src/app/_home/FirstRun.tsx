@@ -7,6 +7,9 @@ import { useRouter } from "next/navigation";
 
 const STORAGE_KEY = "goofs.firstRunSeen";
 
+/** The account menu asks for the intro to be shown again. */
+export const FIRST_RUN_REPLAY = "goofs:firstrun-replay";
+
 type Slide = {
   headline: string;
   body: string;
@@ -36,6 +39,7 @@ export function FirstRun() {
   const [open, setOpen] = useState(false);
   const [index, setIndex] = useState(0);
   const nextRef = useRef<HTMLButtonElement>(null);
+  const cardRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     try {
@@ -43,6 +47,15 @@ export function FirstRun() {
     } catch {
       /* localStorage blocked — fail silent, do not show */
     }
+  }, []);
+
+  useEffect(() => {
+    const onReplay = () => {
+      setIndex(0);
+      setOpen(true);
+    };
+    window.addEventListener(FIRST_RUN_REPLAY, onReplay);
+    return () => window.removeEventListener(FIRST_RUN_REPLAY, onReplay);
   }, []);
 
   const markSeen = useCallback(() => {
@@ -82,6 +95,20 @@ export function FirstRun() {
       if (e.key === "Escape") dismiss();
       else if (e.key === "ArrowRight") goNext();
       else if (e.key === "ArrowLeft") goPrev();
+      else if (e.key === "Tab") {
+        // The intro is the only thing on screen, so Tab stays inside the card.
+        const focusable = cardRef.current?.querySelectorAll<HTMLElement>("button, [href]");
+        if (!focusable || focusable.length === 0) return;
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
     };
     window.addEventListener("keydown", onKey);
     nextRef.current?.focus();
@@ -94,24 +121,18 @@ export function FirstRun() {
   const isLast = index === SLIDES.length - 1;
 
   return (
-    <div
-      className="firstrun-scrim"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="firstrun-headline"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) dismiss();
-      }}
-    >
-      <div className="firstrun-card">
-        <div className="firstrun-image" aria-hidden>
-          <span className="firstrun-image-placeholder">picture TBD</span>
-        </div>
+    <div className="firstrun-scrim" role="dialog" aria-modal="true" aria-labelledby="firstrun-headline">
+      <div className="firstrun-card" ref={cardRef}>
+        <p className="firstrun-step">
+          Step {index + 1} of {SLIDES.length}
+        </p>
 
         <h2 id="firstrun-headline" className="firstrun-headline">
           {slide.headline}
         </h2>
-        <p className="firstrun-body">{slide.body}</p>
+        <p className="firstrun-body" aria-live="polite">
+          {slide.body}
+        </p>
 
         <div className="firstrun-foot">
           <div className="firstrun-dots" aria-hidden>
@@ -124,12 +145,12 @@ export function FirstRun() {
             <button type="button" className="btn-quiet" onClick={dismiss}>
               Skip
             </button>
-            <button
-              ref={nextRef}
-              type="button"
-              className="primary"
-              onClick={goNext}
-            >
+            {index > 0 ? (
+              <button type="button" className="btn-quiet" onClick={goPrev}>
+                Back
+              </button>
+            ) : null}
+            <button ref={nextRef} type="button" className="primary" onClick={goNext}>
               {isLast ? "Show me the library" : "Next"}
             </button>
           </div>

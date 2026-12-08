@@ -4,7 +4,7 @@ import {
   type DailyStreamerUsage,
 } from "@/lib/usage";
 import { env } from "@/lib/env";
-import { fmt, pct } from "@/lib/format";
+import { fmt, formatBytes, pct } from "@/lib/format";
 
 /**
  * Numbers are raw vendor-billed spend (LLM tokens, TTS characters), not Goof tokens.
@@ -32,14 +32,13 @@ export function UsagePanel({
   return (
     <section className="usage">
       <div className="usage-head">
-        <h2>Plan &amp; usage</h2>
-        <span className="tag-mock">closed beta</span>
+        <h1>Plan &amp; usage</h1>
       </div>
 
       <div className="usage-plan">
         <div className="usage-plan-row">
           <span>
-            <strong>Free plan</strong> · {goofCount} goof{goofCount === 1 ? "" : "s"} installed
+            <strong>{goofCount} goof{goofCount === 1 ? "" : "s"}</strong> installed
           </span>
         </div>
 
@@ -57,8 +56,11 @@ export function UsagePanel({
               <span style={{ width: `${tokenPct}%` }} />
             </div>
             <p className="muted">
-              Resets as your oldest call in the last 24h ages out
-              {resetHours < 24 ? ` (in ~${resetHours}h)` : ""}
+              {daily.calls === 0
+                ? "Nothing has been metered yet, so nothing is counting down."
+                : `Resets as your oldest call in the last 24h ages out${
+                    resetHours < 24 ? ` (in ~${resetHours}h)` : ""
+                  }`}
             </p>
           </div>
 
@@ -68,7 +70,7 @@ export function UsagePanel({
                 <strong>Asset storage</strong>
               </span>
               <span className="muted">
-                {fmt(assetBytes / 1024 / 1024)} MB / {fmt(assetCap / 1024 / 1024)} MB
+                {formatBytes(assetBytes)} / {formatBytes(assetCap)}
               </span>
             </div>
             <div className="meter" aria-hidden>

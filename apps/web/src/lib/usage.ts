@@ -114,7 +114,8 @@ export function hoursUntilReset(streamerId: string): number {
   if (!row?.oldest) return 24;
   const ageMs = Date.now() - Date.parse(row.oldest);
   const remainingMs = 24 * 60 * 60 * 1000 - ageMs;
-  return Math.max(0, Math.round(remainingMs / (60 * 60 * 1000)));
+  // Between one and twenty-four hours: "in 0h" reads as "now", and a day is the whole window.
+  return Math.min(24, Math.max(1, Math.ceil(remainingMs / (60 * 60 * 1000))));
 }
 
 export interface StreamerAdminRow {

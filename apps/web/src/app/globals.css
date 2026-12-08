@@ -20,7 +20,7 @@
 
   --text: #f5efe4;
   --muted: #b8ac98;
-  --faint: #8c8170;
+  --faint: #a29682;
 
   /* Burnt orange, the one accent. Its ink is near-black: white on it is 2.9:1 and fails AA. */
   --accent: #f88123;
@@ -43,11 +43,39 @@
   --r-lg: 10px;
   --r-pill: 999px;
 
-  --shadow: 0 22px 60px -28px rgba(0, 0, 0, 0.85);
+  /* One type scale. Anything above the micro-label floor picks a step from here. */
+  --text-xs: 0.69rem;
+  --text-sm: 0.8rem;
+  --text-base: 0.92rem;
+  --text-md: 1.05rem;
+  --text-lg: 1.3rem;
+  --text-xl: 1.7rem;
+  --text-display: clamp(2.1rem, 4.6vw, 3.3rem);
+
+  --shadow: 0 22px 60px -28px rgba(8, 5, 1, 0.85);
+  --shadow-xs: 0 1px 4px rgba(8, 5, 1, 0.45);
+  --topbar-h: 3.1rem;
   --grid-line: rgba(245, 239, 228, 0.07);
 
-  --sans: "Helvetica Neue", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  --sans: "Space Grotesk", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+
+/* Two variable faces, self-hosted: the panel and the overlay share them, and the app keeps
+   working with no network. */
+@font-face {
+  font-family: "Space Grotesk";
+  src: url("/fonts/space-grotesk-latin.woff2") format("woff2");
+  font-weight: 300 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("/fonts/jetbrains-mono-latin.woff2") format("woff2");
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
 }
 
 * {
@@ -106,6 +134,28 @@ p {
 /* ===================================================================
    SHELL
    =================================================================== */
+/* A hidden section is still laid out by any `display` rule of its own, so the attribute wins. */
+[hidden] {
+  display: none !important;
+}
+.skip-link {
+  position: absolute;
+  top: 0.5rem;
+  left: 0.5rem;
+  z-index: 100;
+  padding: 0.5rem 0.75rem;
+  border-radius: var(--r-sm);
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 0.85rem;
+  font-weight: 650;
+  text-decoration: none;
+  transform: translateY(-150%);
+  transition: transform 120ms ease;
+}
+.skip-link:focus-visible {
+  transform: none;
+}
 .studio {
   max-width: 92rem;
   margin: 0 auto;
@@ -160,33 +210,21 @@ p {
     opacity: 1;
   }
 }
-/* A clearly unfinished slot — dashed border + label. The slide carries no image of its own,
-   so the placeholder is the only thing this slot renders; the art lands with the slide, and
-   the `<img>` goes back beside the label when it does. */
-.firstrun-image {
-  position: relative;
-  aspect-ratio: 16 / 9;
-  border-radius: var(--r-md);
-  border: 1.5px dashed var(--border);
-  background: var(--raised);
-  display: grid;
-  place-items: center;
-  overflow: hidden;
-}
-.firstrun-image-placeholder {
-  font-family: var(--mono);
-  font-weight: 600;
-  font-size: 0.64rem;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: var(--faint);
-}
 .firstrun-headline {
   margin: 0;
   font-size: 1.25rem;
   font-weight: 650;
   letter-spacing: -0.03em;
   line-height: 1.3;
+}
+.firstrun-step {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 0.69rem;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--faint);
 }
 .firstrun-body {
   margin: 0;
@@ -221,6 +259,13 @@ p {
   align-items: center;
   gap: 0.5rem;
 }
+@media (max-height: 560px) {
+  /* A short window would clip the card; the body scrolls instead. */
+  .firstrun-scrim {
+    place-items: start center;
+    overflow-y: auto;
+  }
+}
 
 /* ===================================================================
    TALLY BAR
@@ -245,7 +290,7 @@ p {
   background: var(--raised);
   color: var(--faint);
   font-family: var(--mono);
-  font-size: 0.64rem;
+  font-size: 0.69rem;
   font-weight: 600;
   letter-spacing: 0.12em;
   text-transform: uppercase;
@@ -277,6 +322,9 @@ p {
   display: flex;
   flex-direction: column;
   line-height: 1.3;
+  margin: 0;
+  font-size: inherit;
+  font-weight: inherit;
 }
 .tally-name strong {
   font-size: 0.95rem;
@@ -369,6 +417,14 @@ p {
   align-items: center;
   gap: 0.5rem;
 }
+@media (max-width: 640px) {
+  /* Start/Stop live at the right edge; below 640px the row wraps under the status instead. */
+  .tally-actions {
+    flex-wrap: wrap;
+    width: 100%;
+    margin-left: 0;
+  }
+}
 .hint-row {
   margin-top: 0.85rem;
 }
@@ -417,7 +473,7 @@ p {
 @media (min-width: 1080px) {
   .rail-col {
     position: sticky;
-    top: 1.25rem;
+    top: calc(var(--topbar-h) + 1rem);
   }
 }
 
@@ -438,6 +494,38 @@ p {
 }
 .hint {
   margin-top: 0.85rem;
+}
+
+/* ===================================================================
+   CHAT TURNS
+   =================================================================== */
+.chat {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+.chat-turns {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.chat-turn {
+  margin: 0;
+  padding: 0.6rem 0.75rem;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border-soft);
+  background: var(--raised);
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+.chat-turn-streamer {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+}
+/* A message keeps its own line breaks: the streamer asked for a layout, not a paragraph. */
+.chat-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 /* ===================================================================
@@ -517,12 +605,15 @@ p {
   top: 0.5rem;
   left: 0.5rem;
   z-index: 2;
-  padding: 0.15rem 0.45rem;
-  border-radius: 4px;
-  background: rgba(0, 0, 0, 0.45);
-  color: rgba(255, 255, 255, 0.4);
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 0.2rem 0.5rem;
+  border-radius: var(--r-sm);
+  background: rgba(0, 0, 0, 0.65);
+  color: #fff;
   font-family: var(--mono);
-  font-size: 0.62rem;
+  font-size: 0.69rem;
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
@@ -602,7 +693,7 @@ p {
 }
 .tc-head > span:first-child {
   font-family: var(--mono);
-  font-size: 0.64rem;
+  font-size: 0.69rem;
   font-weight: 600;
   letter-spacing: 0.12em;
   text-transform: uppercase;
@@ -625,11 +716,28 @@ p {
   color: var(--text);
   font-size: 0.7rem;
 }
+.tc-feed-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
 .tc-feed {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
   padding: 0.5rem 0;
+}
+.tc-latest {
+  position: absolute;
+  right: 0.75rem;
+  bottom: 0.5rem;
+  padding: 0.25rem 0.6rem;
+  font-size: 0.72rem;
+  background: var(--raised);
+  border-color: var(--accent-line);
+  box-shadow: var(--shadow-xs);
 }
 .tc-line {
   padding: 0.2rem 0.9rem;
@@ -785,6 +893,9 @@ p {
   flex-direction: column;
   gap: 0.15rem;
   font-size: 0.76rem;
+  /* A take can assert a hundred things: the list scrolls instead of pushing the panel down. */
+  max-height: 9rem;
+  overflow-y: auto;
 }
 .tc-asserts li {
   color: var(--muted);
@@ -830,7 +941,6 @@ p {
   flex: 0 0 7rem;
 }
 .tc-compose input:focus {
-  outline: none;
   border-color: var(--accent);
 }
 .tc-send {
@@ -847,23 +957,27 @@ p {
   filter: brightness(1.05);
 }
 
-/* Revise drawer — a slow, deliberative task, off the live column entirely. */
-.drawer-scrim {
-  position: fixed;
-  inset: 0;
-  z-index: 70;
-  display: flex;
-  justify-content: flex-end;
-  background: rgba(13, 11, 8, 0.6);
-}
+/* Revise drawer — a slow, deliberative task, off the live column entirely. A native modal
+   dialog: the focus trap, Escape and the inert desk behind it come from the platform. */
 .drawer {
+  position: fixed;
+  inset: 0 0 0 auto;
+  margin: 0;
   width: min(36rem, 100%);
+  max-width: 100%;
   height: 100%;
+  max-height: 100%;
+  padding: 0;
   display: flex;
   flex-direction: column;
   background: var(--surface);
+  color: var(--text);
+  border: 0;
   border-left: 1px solid var(--border);
   box-shadow: var(--shadow);
+}
+.drawer::backdrop {
+  background: rgba(13, 11, 8, 0.6);
 }
 .drawer-head {
   display: flex;
@@ -952,7 +1066,7 @@ p {
   background: var(--surface);
   color: var(--faint);
   font-family: var(--mono);
-  font-size: 0.6rem;
+  font-size: 0.69rem;
   font-weight: 700;
 }
 .tile-label {
@@ -1094,7 +1208,7 @@ p {
 .deck-group {
   margin: 0 0 0.7rem;
   font-family: var(--mono);
-  font-size: 0.64rem;
+  font-size: 0.69rem;
   font-weight: 600;
   letter-spacing: 0.12em;
   text-transform: uppercase;
@@ -1199,6 +1313,50 @@ p {
 }
 
 /* ===================================================================
+   DIALOG
+   =================================================================== */
+.dialog {
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  color: var(--text);
+  max-width: min(28rem, calc(100vw - 2rem));
+  box-shadow: var(--shadow);
+}
+.dialog::backdrop {
+  background: rgba(13, 11, 8, 0.72);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
+.dialog-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+  padding: 1.1rem 1.2rem 1rem;
+}
+.dialog-title {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+.dialog-body {
+  color: var(--muted);
+  font-size: 0.9rem;
+  line-height: 1.55;
+}
+.dialog-body p {
+  margin: 0 0 0.5rem;
+}
+.dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  margin-top: 0.2rem;
+}
+
+/* ===================================================================
    FORM PRIMITIVES
    =================================================================== */
 button {
@@ -1229,9 +1387,42 @@ button.primary {
   color: var(--accent-ink);
   font-weight: 650;
 }
+/* A link that carries the primary action (e.g. "Open in panel") looks like the button it
+   replaces, since `button.primary` alone left it reading as ordinary body text. */
+a.primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  padding: 0.45rem 0.8rem;
+  border-radius: var(--r-sm);
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 0.8rem;
+  font-weight: 650;
+  text-decoration: none;
+  transition: filter 140ms ease, transform 140ms ease;
+}
+a.primary:hover {
+  filter: brightness(1.05);
+}
+a.primary:active {
+  transform: translateY(1px);
+}
 button.danger {
   color: var(--danger);
   border-color: color-mix(in srgb, var(--danger) 40%, var(--border));
+}
+/* The button that carries out a destructive action is filled: it is the one thing in the
+   dialog that must not be mistaken for the way out. */
+button.danger-solid {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: #1b0705;
+  font-weight: 650;
+}
+button.danger-solid:hover:not(:disabled) {
+  filter: brightness(1.08);
 }
 button.danger:hover:not(:disabled) {
   border-color: var(--danger);
@@ -1271,9 +1462,14 @@ textarea:disabled {
 input:focus,
 select:focus,
 textarea:focus {
-  outline: none;
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-soft);
+}
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 input[type="checkbox"] {
   width: auto;
@@ -1296,6 +1492,17 @@ textarea {
   gap: 0.35rem;
 }
 .field > span {
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+/* A board of cells is one control, so it is a fieldset: the legend is its name. */
+fieldset.field {
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+fieldset.field > legend {
+  padding: 0;
   font-size: 0.8rem;
   color: var(--muted);
 }
@@ -1346,6 +1553,25 @@ textarea {
   border: 1px solid color-mix(in srgb, var(--danger) 45%, var(--border));
   color: var(--text);
   font-size: 0.88rem;
+}
+/* A banner that sits under the header: it carries a message and a way to close it. */
+.error-banner {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+.error-banner-dismiss {
+  flex: none;
+  padding: 0 0.4rem;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 1rem;
+  line-height: 1;
+}
+.error-banner-dismiss:hover:not(:disabled) {
+  color: var(--text);
 }
 
 /* The review list at step 5. Each sentence is a field rather than a line of prose, because
@@ -1508,7 +1734,7 @@ summary {
   .g-dock {
     top: auto;
     width: 100%;
-    height: 78vh;
+    height: 78dvh;
     border-left: 0;
     border-top: 2px solid var(--guide);
     transform: translateY(101%);
@@ -1527,7 +1753,7 @@ summary {
 }
 .g-dock-eyebrow {
   font-family: var(--mono);
-  font-size: 0.65rem;
+  font-size: 0.69rem;
   font-weight: 700;
   letter-spacing: 0.14em;
   text-transform: uppercase;
@@ -1701,6 +1927,84 @@ summary {
   color: var(--muted);
   font-size: 0.8rem;
 }
+.signin-error {
+  margin: 0;
+  padding: 0.6rem 0.8rem;
+  border-radius: var(--r-sm);
+  border: 1px solid color-mix(in srgb, var(--danger) 40%, var(--border));
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+  color: var(--text);
+  font-size: 0.9rem;
+}
+
+/* --- error & empty pages --- */
+.errorpage {
+  max-width: 34rem;
+  margin: 0 auto;
+  padding: 4rem 1.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+.errorpage h1 {
+  font-size: var(--text-xl);
+  font-weight: 650;
+  letter-spacing: -0.03em;
+}
+.errorpage p {
+  margin: 0;
+}
+.errorpage-digest {
+  font-family: var(--mono);
+  font-size: var(--text-xs);
+}
+.errorpage-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin-top: 0.4rem;
+}
+a.btn-quiet {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.45rem 0.8rem;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border);
+  color: var(--text);
+  font-size: 0.8rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+/* --- the overlay's own pages --- */
+/* The overlay layout paints the canvas transparent, so these pages bring their own ground. */
+.overlay-waiting,
+.overlay-notfound {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  padding: 2rem;
+  background: #0e0b1a;
+  color: #f6f3ff;
+  font-family: var(--sans);
+  text-align: center;
+}
+.overlay-notfound h1 {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: 650;
+}
+.overlay-notfound p {
+  margin: 0;
+}
+.overlay-notfound-link {
+  margin-top: 0.6rem;
+  color: #cda6ff;
+}
 
 .account-avatar {
   border-radius: 50%;
@@ -1726,6 +2030,7 @@ summary {
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
+  min-height: var(--topbar-h);
   padding: 0.7rem 1.25rem;
   background: var(--surface);
   border-bottom: 1px solid var(--border);
@@ -1832,13 +2137,13 @@ summary {
 }
 .sidebar {
   position: sticky;
-  top: 3.1rem;
+  top: var(--topbar-h);
   display: flex;
   flex-direction: column;
   gap: 0.15rem;
   padding: 1rem 0.6rem;
   border-right: 1px solid var(--border);
-  min-height: calc(100dvh - 3.1rem);
+  min-height: calc(100dvh - var(--topbar-h));
 }
 .make-cta {
   display: flex;
@@ -1867,7 +2172,7 @@ summary {
   transform: translateY(0) scale(0.99);
 }
 .make-cta.on {
-  box-shadow: inset 0 0 0 1px var(--accent-ink);
+  box-shadow: inset 0 0 0 1px var(--accent-ink), 0 0 0 2px var(--accent-line);
 }
 .make-cta-plus {
   font-size: 17px;
@@ -1924,10 +2229,20 @@ summary {
   border-radius: var(--r-md);
   padding: 1.25rem;
 }
+.content h1 {
+  margin: 0;
+  font-size: var(--text-xl);
+  font-weight: 650;
+  letter-spacing: -0.03em;
+}
 .content h2 {
   margin: 0;
-  font-size: 1.05rem;
+  font-size: var(--text-md);
   font-weight: 650;
+}
+h1,
+h2 {
+  text-wrap: balance;
 }
 .section-head,
 .usage-head,
@@ -1981,6 +2296,10 @@ summary {
     border-right: 0;
     border-bottom: 1px solid var(--border);
     padding: 0.5rem 0.75rem;
+    /* The nav scrolls sideways on a phone: it snaps, and it fades at the edges. */
+    scroll-snap-type: x proximity;
+    scrollbar-width: none;
+    mask-image: linear-gradient(to right, transparent, #000 1.25rem, #000 calc(100% - 1.25rem), transparent);
   }
   .make-cta {
     width: auto;
@@ -1988,12 +2307,36 @@ summary {
     white-space: nowrap;
     flex: none;
     padding: 0.5rem 0.9rem;
+    scroll-snap-align: center;
   }
   .navitem {
     white-space: nowrap;
+    scroll-snap-align: center;
   }
   .content {
     padding: 1.25rem 1.1rem 4rem;
+  }
+}
+
+@media (max-width: 640px) {
+  /* iOS zooms a focused field when its text is under 16px, and the page never comes back. */
+  input,
+  select,
+  textarea {
+    font-size: 16px;
+  }
+}
+
+@media (pointer: coarse) {
+  /* A finger, not a cursor: the small chrome buttons grow to a size a thumb can hit. */
+  .navitem,
+  .make-cta,
+  .btn-quiet,
+  .assetcard-del,
+  .drawer-close,
+  .g-dock-close,
+  .accountmenu-trigger {
+    min-height: 44px;
   }
 }
 
@@ -2010,7 +2353,7 @@ summary {
 }
 .goof-hero__title {
   margin: 0;
-  font-size: clamp(1.6rem, 3.4vw, 2.6rem);
+  font-size: var(--text-display);
   font-weight: 650;
   letter-spacing: -0.04em;
   line-height: 1.05;
@@ -2019,7 +2362,7 @@ summary {
 }
 .goof-hero__subtitle {
   margin: 10px 0 0;
-  font-size: 0.94rem;
+  font-size: var(--text-base);
   font-weight: 500;
   color: var(--muted);
   text-align: center;
@@ -2249,6 +2592,7 @@ summary {
   flex-direction: column;
   gap: 0.5rem;
   padding: 0.8rem;
+  flex: 1;
 }
 .goofcard-title {
   display: flex;
@@ -2290,7 +2634,9 @@ summary {
   align-items: center;
   gap: 0.4rem;
   flex-wrap: wrap;
-  margin-top: 0.15rem;
+  /* The card's actions sit on its baseline, not right under the title. */
+  margin-top: auto;
+  padding-top: 0.15rem;
 }
 .goofcard-actions .primary,
 .goofcard-actions .btn-quiet {
@@ -2333,50 +2679,7 @@ summary {
   filter: brightness(1.1);
 }
 
-/* Confirm panel, over the whole card. */
-.goofcard-overlay {
-  position: absolute;
-  inset: 0;
-  z-index: 6;
-  overflow: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-  padding: 0.9rem;
-  background: var(--raised);
-  border-radius: var(--r-md);
-  font-size: 13px;
-  line-height: 1.45;
-}
-.goofcard-overlay p {
-  margin: 0;
-}
-.goofcard-overlay .field {
-  gap: 0.3rem;
-}
-.goofcard-overlay .field input {
-  font-size: 13px;
-}
-.goofcard-overlay .goofcard-actions {
-  margin-top: auto;
-}
-.goofcard-overlay .goofcard-actions .btn-quiet,
-.goofcard-overlay .goofcard-actions .danger {
-  font-size: 12px;
-  padding: 0.3rem 0.6rem;
-}
-
-/* --- plan & usage (partly mock) --- */
-.tag-mock {
-  font: 600 0.62rem/1 var(--mono);
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  padding: 0.25rem 0.45rem;
-  border-radius: var(--r-xs);
-  color: var(--warn);
-  border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent);
-  background: color-mix(in srgb, var(--warn) 8%, transparent);
-}
+/* --- plan & usage --- */
 .usage-plan {
   display: flex;
   flex-direction: column;
@@ -2408,7 +2711,7 @@ summary {
 }
 .usage-real dt {
   font-family: var(--mono);
-  font-size: 0.62rem;
+  font-size: 0.69rem;
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.1em;
@@ -2418,6 +2721,7 @@ summary {
   margin: 0.15rem 0 0;
   font-size: 0.86rem;
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
 .usage-meters {
@@ -2440,6 +2744,7 @@ summary {
   justify-content: space-between;
   gap: 0.5rem;
   font-size: 13px;
+  font-variant-numeric: tabular-nums;
 }
 .usage-meter p.muted {
   margin: 0;
@@ -2478,7 +2783,7 @@ summary {
 .admin-card h2 {
   margin: 0 0 0.5rem;
   font-family: var(--mono);
-  font-size: 0.62rem;
+  font-size: 0.69rem;
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.1em;
@@ -2506,7 +2811,7 @@ summary {
 .admin-section h2 {
   margin: 0 0 0.6rem;
   font-family: var(--mono);
-  font-size: 0.62rem;
+  font-size: 0.69rem;
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.1em;
@@ -2517,6 +2822,10 @@ summary {
   border-collapse: collapse;
   font-size: 13px;
 }
+/* A table of numbers scrolls sideways on a narrow screen instead of pushing the page wide. */
+.admin-table-scroll {
+  overflow-x: auto;
+}
 .admin-table th,
 .admin-table td {
   padding: 0.75rem 0.75rem 0.75rem 0;
@@ -2526,7 +2835,7 @@ summary {
 .admin-table th {
   border-bottom: 1px solid var(--border);
   font-family: var(--mono);
-  font-size: 0.62rem;
+  font-size: 0.69rem;
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.09em;
@@ -2792,7 +3101,7 @@ summary {
   color: var(--danger);
 }
 
-/* --- settings (mock) --- */
+/* --- settings --- */
 .settings-group {
   padding: 1rem 0;
   border-top: 1px solid var(--border-soft);
@@ -2804,30 +3113,38 @@ summary {
 .settings-group h3 {
   margin: 0 0 0.7rem;
   font-family: var(--mono);
-  font-size: 0.62rem;
+  font-size: 0.69rem;
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.1em;
   color: var(--faint);
 }
-.settings-row {
+.settings-read {
+  margin: 0;
   display: flex;
-  align-items: center;
+  flex-direction: column;
+}
+.settings-read > div {
+  display: flex;
+  align-items: baseline;
   justify-content: space-between;
   gap: 1rem;
   padding: 0.4rem 0;
   font-size: 14px;
 }
-.settings-row input[type="text"],
-.settings-row input:not([type]),
-.settings-row select {
-  min-width: 16rem;
-  padding: 0.4rem 0.55rem;
-  background: var(--sunk);
+.settings-read dt {
   color: var(--muted);
-  border: 1px solid var(--border);
-  border-radius: var(--r-sm);
-  font: inherit;
+}
+.settings-read dd {
+  margin: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  text-align: right;
+}
+.settings-note {
+  margin: 0.6rem 0 0;
+  font-size: 13px;
+  max-width: 52ch;
 }
 
 /* ----------------------------------------------------------------------
@@ -2966,6 +3283,23 @@ summary {
   border-radius: var(--r-sm);
   font-size: 0.88rem;
 }
+@media (max-width: 640px) {
+  /* Five columns do not fit a phone: the kind and the name stack, the rest follows. */
+  .gt-step {
+    grid-template-columns: 1.2rem 1fr auto;
+    row-gap: 0.15rem;
+  }
+  .gt-step-kind {
+    grid-column: 2;
+  }
+  .gt-step-what {
+    grid-column: 2 / -1;
+  }
+  .gt-step-time {
+    grid-column: 3;
+    grid-row: 1;
+  }
+}
 
 .gt-step:hover {
   background: var(--sunk);
@@ -2992,6 +3326,9 @@ summary {
   color: var(--text);
   font-family: var(--mono);
   font-size: 0.86rem;
+  /* A long path or name breaks inside its column instead of widening the row. */
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .gt-step-time {
@@ -3044,6 +3381,15 @@ summary {
   padding-bottom: 0.5rem;
   margin-bottom: 0.35rem;
   border-bottom: 1px solid var(--border-soft);
+}
+@media (max-width: 640px) {
+  /* The count moves under the label: three columns do not fit a phone. */
+  .gt-draft-head {
+    grid-template-columns: 1.4rem 1fr;
+  }
+  .gt-draft-detail {
+    grid-column: 2;
+  }
 }
 
 .gt-draft-glyph {

@@ -9,8 +9,12 @@ export async function GET(req: NextRequest) {
   const state = url.searchParams.get("state");
   const cookieState = req.cookies.get("gf_oauth_state")?.value;
 
+  // Twitch sends the user back with `error` when they decline, and with nothing at all when
+  // they close the window mid-flow.
+  if (url.searchParams.get("error")) return redirectTo("/?authError=declined");
+
   if (!code || !state || !cookieState || state !== cookieState) {
-    return NextResponse.json({ error: "invalid oauth state" }, { status: 400 });
+    return redirectTo("/?authError=stale");
   }
 
   try {
@@ -19,13 +23,22 @@ export async function GET(req: NextRequest) {
     const streamerId = resolveStreamerForTwitch(user, tokens);
     await createSession(streamerId, req.headers.get("user-agent"));
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : String(err) },
-      { status: 502 }
-    );
+    console.error("[auth] twitch sign-in failed:", err);
+    return redirectTo("/?authError=failed");
   }
 
-  const res = NextResponse.redirect(`${env.siteUrl}/`);
+  const returnTo = req.cookies.get("gf_return_to")?.value;
+  const target = returnTo && /^\/(?!\/)/.test(returnTo) ? returnTo : "/?s=make";
+  const res = NextResponse.redirect(new URL(target, env.siteUrl));
   res.cookies.delete("gf_oauth_state");
+  res.cookies.delete("gf_return_to");
+  return res;
+}
+
+/** A failure is a page the streamer can read, not a JSON body they have to guess at. */
+function redirectTo(path: string) {
+  const res = NextResponse.redirect(new URL(path, env.siteUrl));
+  res.cookies.delete("gf_oauth_state");
+  res.cookies.delete("gf_return_to");
   return res;
 }

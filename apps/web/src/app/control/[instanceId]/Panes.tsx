@@ -9,6 +9,7 @@ import type {
   TtsProviderInfo,
   VoiceBinding,
 } from "@goofs/types";
+import { ConfirmDialog } from "@/app/_components/ConfirmDialog";
 import { ActionDeck, settingControls } from "./ActionDeck";
 import { G } from "./guide/Guide";
 
@@ -40,12 +41,13 @@ export function SetupPane({
   // What the goof did not claim for the desk: valued controls it left ungrouped. Anything
   // it grouped is an operating surface and belongs beside the board, not in here.
   const settings = settingControls(controls);
+  const [confirmReset, setConfirmReset] = useState(false);
 
   return (
     <>
       <G id="obs" as="section" className="rail-sec">
         <h3>OBS Browser Source</h3>
-        <input readOnly value={overlayUrl} onFocus={(e) => e.currentTarget.select()} />
+        <input readOnly value={overlayUrl} aria-label="OBS browser source URL" onFocus={(e) => e.currentTarget.select()} />
         <p className="muted">
           Add as a Browser Source. Tick &ldquo;Control audio via OBS&rdquo; so speech plays
           without a click.
@@ -98,13 +100,30 @@ export function SetupPane({
 
       <G id="reset" as="section" className="rail-sec">
         <h3>Danger zone</h3>
-        <button className="danger wide" onClick={() => onPlatform({ type: "resetState" })}>
+        <button className="danger wide" onClick={() => setConfirmReset(true)}>
           Reset goof state
         </button>
         <p className="muted">
           Clears everything this goof has accumulated. Your settings are kept.
         </p>
       </G>
+
+      <ConfirmDialog
+        open={confirmReset}
+        title={`Reset ${snapshot.definition.name}'s state?`}
+        confirmLabel="Reset state"
+        onCancel={() => setConfirmReset(false)}
+        onConfirm={() => {
+          setConfirmReset(false);
+          onPlatform({ type: "resetState" });
+        }}
+      >
+        <p>
+          Everything {snapshot.definition.name} has accumulated so far is cleared. Its settings,
+          voices and version are kept.
+        </p>
+        <p>This is the way back when it gets stuck mid-show, so it works while it is running.</p>
+      </ConfirmDialog>
     </>
   );
 }
@@ -236,10 +255,20 @@ function VoiceBindings({
 }) {
   type Row = [string, VoiceBinding];
   const [rows, setRows] = useState<Row[]>(Object.entries(bindings));
+  const [error, setError] = useState<string | null>(null);
+  const [removing, setRemoving] = useState<{ index: number; alias: string } | null>(null);
 
   const unbound = requested.filter((alias) => !rows.some(([name]) => name === alias));
 
   const commit = (next: Row[]) => {
+    // Two roles with one name would silently collapse into one, so the clash is refused.
+    const names = next.map(([alias]) => alias.trim()).filter((alias) => alias !== "");
+    const clash = names.find((alias, index) => names.indexOf(alias) !== index);
+    if (clash) {
+      setError(`Two roles are called “${clash}”. Give each one its own name.`);
+      return;
+    }
+    setError(null);
     setRows(next);
     onSave(Object.fromEntries(next.filter(([alias]) => alias.trim() !== "")));
   };
@@ -264,6 +293,7 @@ function VoiceBindings({
           <input
             value={alias}
             placeholder="role, e.g. narrator"
+            aria-label={`Role name for ${alias || "this binding"}`}
             onChange={(e) => edit(index, { alias: e.target.value })}
             onBlur={() => commit(rows)}
           />
@@ -296,13 +326,14 @@ function VoiceBindings({
             placeholder={
               providers.find((p) => p.name === binding.provider)?.defaultVoiceId ?? "voice id"
             }
+            aria-label={`Voice id for ${alias || "this role"}`}
             onChange={(e) => edit(index, { voiceId: e.target.value })}
             onBlur={() => commit(rows)}
           />
           <button
             className="danger"
             aria-label={`Remove ${alias || "binding"}`}
-            onClick={() => commit(rows.filter((_, i) => i !== index))}
+            onClick={() => setRemoving({ index, alias })}
           >
             ×
           </button>
@@ -318,6 +349,8 @@ function VoiceBindings({
         ))}
       </div>
 
+      {error ? <p className="form-error" role="alert">{error}</p> : null}
+
       {rows.length === 0 && unbound.length === 0 ? (
         <p className="muted">
           No roles requested yet. They appear here once the goof actually asks to speak.
@@ -327,6 +360,22 @@ function VoiceBindings({
           Leave a voice id empty to use that vendor&rsquo;s default voice.
         </p>
       )}
+
+      <ConfirmDialog
+        open={removing !== null}
+        title="Remove this voice binding?"
+        confirmLabel="Remove"
+        onCancel={() => setRemoving(null)}
+        onConfirm={() => {
+          if (removing) commit(rows.filter((_, i) => i !== removing.index));
+          setRemoving(null);
+        }}
+      >
+        <p>
+          {removing?.alias ? `“${removing.alias}”` : "This role"} stops speaking in the voice you
+          picked for it. The goof asks for the role again and you can bind it to something else.
+        </p>
+      </ConfirmDialog>
     </>
   );
 }

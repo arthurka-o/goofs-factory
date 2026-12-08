@@ -6,6 +6,7 @@ import { env } from "@/lib/env";
 import { fetchSnapshot } from "@/lib/runtime";
 import { overlayInstance } from "@/lib/overlay-token";
 import { OverlayClient } from "./OverlayClient";
+import { OverlayWaiting } from "./OverlayWaiting";
 
 /** The token is not the security boundary; it only stops someone who guesses an instance id from opening a streamer's private overlay. */
 export default async function OverlayPage({
@@ -28,7 +29,8 @@ export default async function OverlayPage({
   if (!instance) notFound();
 
   const snapshot = await fetchSnapshot(instanceId).catch(() => null);
-  if (!snapshot) notFound();
+  // The runtime being down is not a missing overlay: the source stays open and waits for it.
+  if (!snapshot) return <OverlayWaiting instanceId={instanceId} token={token} />;
 
   /** Theme reaches the view as CSS custom properties on the host root via the cascade, not as a prop, so restyling needs no re-render. */
   const themeVars = themeToCssVars(
