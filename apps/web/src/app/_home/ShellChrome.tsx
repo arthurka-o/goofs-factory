@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { FIRST_RUN_REPLAY } from "./FirstRun";
 
 export type SectionId = "make" | "goofs" | "usage" | "assets" | "library" | "settings";
 
@@ -21,6 +22,7 @@ const NAV: NavItem[] = [
   { id: "usage", label: "Usage" },
   { id: "assets", label: "Assets" },
   { id: "library", label: "Library" },
+  { id: "settings", label: "Settings" },
 ];
 
 export function ShellChrome({
@@ -41,23 +43,31 @@ export function ShellChrome({
   const nav = NAV.map((item) =>
     item.id === "goofs" ? { ...item, badge: goofCount } : item
   );
+  const navRef = useRef<HTMLElement>(null);
+
+  // On a narrow screen the nav scrolls sideways, so the section you are in has to be brought
+  // back into view after a switch.
+  useEffect(() => {
+    const current = navRef.current?.querySelector('[aria-current="page"]');
+    current?.scrollIntoView({ block: "nearest", inline: "center" });
+  }, [active]);
 
   return (
     <div className="shell">
+      <a className="skip-link" href="#main">
+        Skip to content
+      </a>
       <header className="topbar">
         <div className="topbar-brand">Goofs Factory</div>
 
         <div className="topbar-right">
           {/* Goof tokens are a credit unit that aggregates across vendors, not raw LLM tokens. */}
-          <AccountMenu
-            account={account}
-            onSettings={() => onSelect("settings")}
-          />
+          <AccountMenu account={account} />
         </div>
       </header>
 
       <div className="shell-body">
-        <nav className="sidebar" aria-label="Sections">
+        <nav className="sidebar" aria-label="Sections" ref={navRef}>
           <button
             type="button"
             className={active === "make" ? "make-cta on" : "make-cta"}
@@ -86,19 +96,15 @@ export function ShellChrome({
           ))}
         </nav>
 
-        <main className="content">{children}</main>
+        <main className="content" id="main" tabIndex={-1}>
+          {children}
+        </main>
       </div>
     </div>
   );
 }
 
-function AccountMenu({
-  account,
-  onSettings,
-}: {
-  account: Account;
-  onSettings: () => void;
-}) {
+function AccountMenu({ account }: { account: Account }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
@@ -122,7 +128,7 @@ function AccountMenu({
         type="button"
         className="accountmenu-trigger"
         aria-expanded={open}
-        aria-haspopup="menu"
+        aria-controls="accountmenu-pop"
         onClick={() => setOpen((v) => !v)}
       >
         {account.avatar ? (
@@ -139,7 +145,7 @@ function AccountMenu({
       </button>
 
       {open ? (
-        <div className="accountmenu-pop" role="menu">
+        <div className="accountmenu-pop" id="accountmenu-pop">
           <div className="accountmenu-head">
             <strong>{account.name}</strong>
             {account.login ? (
@@ -148,17 +154,16 @@ function AccountMenu({
           </div>
           <button
             type="button"
-            role="menuitem"
             className="accountmenu-row"
             onClick={() => {
               setOpen(false);
-              onSettings();
+              window.dispatchEvent(new Event(FIRST_RUN_REPLAY));
             }}
           >
-            Settings <span className="tag-mock">soon</span>
+            Replay the intro
           </button>
           <form action="/api/auth/logout" method="post" className="accountmenu-row-form">
-            <button type="submit" role="menuitem" className="accountmenu-row">
+            <button type="submit" className="accountmenu-row">
               Sign out
             </button>
           </form>

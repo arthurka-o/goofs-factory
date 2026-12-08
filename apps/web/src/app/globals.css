@@ -9,37 +9,68 @@
  */
 
 :root {
-  /* ground -> raised, in one direction, so elevation reads consistently */
-  --bg: #0d0a14;
-  --sunk: #0a0810;
-  --surface: #161122;
-  --raised: #1e1730;
-  --border: #2c2442;
-  --border-soft: #221c34;
+  color-scheme: dark;
+  /* One warm ramp, ground to raised, so elevation reads in one direction. */
+  --bg: #12100c;
+  --sunk: #0d0b08;
+  --surface: #17140f;
+  --raised: #201b13;
+  --border: #352d22;
+  --border-soft: #29231a;
 
-  --text: #f2effa;
-  --muted: #a196c2;
-  --faint: #6f6690;
+  --text: #f5efe4;
+  --muted: #b8ac98;
+  --faint: #a29682;
 
-  --accent: #a855f7;
-  --accent-soft: rgba(168, 85, 247, 0.14);
-  --accent-ink: #150a24;
+  /* Burnt orange, the one accent. Its ink is near-black: white on it is 2.9:1 and fails AA. */
+  --accent: #f88123;
+  --accent-ink: #1b0d02;
+  --accent-soft: rgba(248, 129, 35, 0.16);
+  --accent-line: rgba(248, 129, 35, 0.42);
 
-  --danger: #f43f5e;
-  --success: #34d399;
-  --warn: #fbbf24;
+  --danger: #ff8b7e;
+  --success: #7fd8a6;
+  --warn: #f0c15a;
 
-  /* The guide layer is annotation, never product — its own hue, used nowhere else. */
-  --guide: #22d3ee;
-  --guide-soft: rgba(34, 211, 238, 0.13);
-  --guide-ink: #052b32;
+  --r-xs: 3px;
+  --r-sm: 4px;
+  --r-md: 6px;
+  --r-lg: 10px;
+  --r-pill: 999px;
 
-  --r-sm: 6px;
-  --r-md: 9px;
-  --r-lg: 13px;
+  /* One type scale. Anything above the micro-label floor picks a step from here. */
+  --text-xs: 0.69rem;
+  --text-sm: 0.8rem;
+  --text-base: 0.92rem;
+  --text-md: 1.05rem;
+  --text-lg: 1.3rem;
+  --text-xl: 1.7rem;
+  --text-display: clamp(2.1rem, 4.6vw, 3.3rem);
 
-  --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  --shadow: 0 22px 60px -28px rgba(8, 5, 1, 0.85);
+  --shadow-xs: 0 1px 4px rgba(8, 5, 1, 0.45);
+  --topbar-h: 3.1rem;
+  --grid-line: rgba(245, 239, 228, 0.07);
+
+  --sans: "Space Grotesk", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+
+/* Two variable faces, self-hosted: the panel and the overlay share them, and the app keeps
+   working with no network. */
+@font-face {
+  font-family: "Space Grotesk";
+  src: url("/fonts/space-grotesk-latin.woff2") format("woff2");
+  font-weight: 300 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("/fonts/jetbrains-mono-latin.woff2") format("woff2");
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
 }
 
 * {
@@ -50,8 +81,9 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--text);
-  font: 400 15px/1.55 var(--sans);
+  font: 400 15px/1.5 var(--sans);
   -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
 }
 
 code,
@@ -63,27 +95,28 @@ pre {
 :focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
-  border-radius: var(--r-sm);
+  border-radius: var(--r-xs);
 }
 
 h1 {
   margin: 0;
   font-size: 1.5rem;
-  letter-spacing: -0.02em;
+  font-weight: 650;
+  letter-spacing: -0.035em;
+  line-height: 1.05;
 }
 h2 {
   margin: 0;
   font-size: 0.95rem;
-  font-weight: 620;
+  font-weight: 650;
   letter-spacing: -0.01em;
 }
 h3 {
-  margin: 0 0 0.6rem;
-  font-size: 0.7rem;
-  font-weight: 700;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: var(--faint);
+  margin: 0 0 0.55rem;
+  font-size: 0.8rem;
+  font-weight: 650;
+  letter-spacing: 0;
+  color: var(--muted);
 }
 p {
   margin: 0.25rem 0;
@@ -96,6 +129,28 @@ p {
 /* ===================================================================
    SHELL
    =================================================================== */
+/* A hidden section is still laid out by any `display` rule of its own, so the attribute wins. */
+[hidden] {
+  display: none !important;
+}
+.skip-link {
+  position: absolute;
+  top: 0.5rem;
+  left: 0.5rem;
+  z-index: 100;
+  padding: 0.5rem 0.75rem;
+  border-radius: var(--r-sm);
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 0.85rem;
+  font-weight: 650;
+  text-decoration: none;
+  transform: translateY(-150%);
+  transition: transform 120ms ease;
+}
+.skip-link:focus-visible {
+  transform: none;
+}
 .studio {
   max-width: 92rem;
   margin: 0 auto;
@@ -115,7 +170,7 @@ p {
   display: grid;
   place-items: center;
   padding: 1.5rem;
-  background: rgba(6, 4, 12, 0.7);
+  background: rgba(13, 11, 8, 0.72);
   backdrop-filter: blur(6px);
   -webkit-backdrop-filter: blur(6px);
   animation: firstrun-scrim-in 180ms ease-out;
@@ -132,12 +187,12 @@ p {
   width: min(28rem, 100%);
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: var(--r-lg);
+  border-radius: var(--r-md);
   padding: 1.25rem 1.25rem 1rem;
   display: flex;
   flex-direction: column;
   gap: 0.85rem;
-  box-shadow: 0 24px 80px -20px rgba(0, 0, 0, 0.7);
+  box-shadow: var(--shadow);
   animation: firstrun-card-in 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 @keyframes firstrun-card-in {
@@ -150,32 +205,21 @@ p {
     opacity: 1;
   }
 }
-/* A clearly unfinished slot — dashed border + label. The slide carries no image of its own,
-   so the placeholder is the only thing this slot renders; the art lands with the slide, and
-   the `<img>` goes back beside the label when it does. */
-.firstrun-image {
-  position: relative;
-  aspect-ratio: 16 / 9;
-  border-radius: var(--r-md);
-  border: 1.5px dashed var(--border);
-  background: var(--raised);
-  display: grid;
-  place-items: center;
-  overflow: hidden;
-}
-.firstrun-image-placeholder {
-  font-family: var(--mono);
-  font-size: 0.72rem;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: var(--faint);
-}
 .firstrun-headline {
   margin: 0;
-  font-size: 1.15rem;
-  font-weight: 640;
-  letter-spacing: -0.01em;
+  font-size: 1.25rem;
+  font-weight: 650;
+  letter-spacing: -0.03em;
   line-height: 1.3;
+}
+.firstrun-step {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 0.69rem;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--faint);
 }
 .firstrun-body {
   margin: 0;
@@ -210,49 +254,91 @@ p {
   align-items: center;
   gap: 0.5rem;
 }
-
-/* ===================================================================
-   TALLY BAR
-   =================================================================== */
-.tally {
-  display: flex;
-  align-items: center;
-  gap: 0.85rem;
-  flex-wrap: wrap;
-  padding: 0.7rem 0.9rem;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--r-lg);
+@media (max-height: 560px) {
+  /* A short window would clip the card; the body scrolls instead. */
+  .firstrun-scrim {
+    place-items: start center;
+    overflow-y: auto;
+  }
 }
 
-.tally-state {
+/* ===================================================================
+   CONTROL HEADER
+   =================================================================== */
+.control-head {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem 1rem;
+  flex-wrap: wrap;
+  padding: 0.65rem 0.9rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+}
+.control-id {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  min-width: 0;
+}
+.control-name {
+  display: flex;
+  align-items: baseline;
+  gap: 0.45rem;
+  margin: 0;
+  min-width: 0;
+  font-size: 0.95rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.control-name strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.control-name .muted {
+  flex: none;
+  font-family: var(--mono);
+  font-size: 0.68rem;
+}
+.control-head-side {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+/* The run lamp: the one thing that has to be readable from across the room. */
+.run-state {
+  flex: none;
   display: inline-flex;
   align-items: center;
   gap: 0.45rem;
-  padding: 0.35rem 0.75rem;
-  border-radius: var(--r-md);
+  padding: 0.32rem 0.7rem;
+  border-radius: var(--r-sm);
   background: var(--raised);
   color: var(--faint);
   font-family: var(--mono);
-  font-size: 0.72rem;
-  font-weight: 700;
-  letter-spacing: 0.1em;
+  font-size: 0.69rem;
+  font-weight: 600;
+  letter-spacing: 0.12em;
   text-transform: uppercase;
 }
-.tally-state .tally-dot {
+.run-dot {
   width: 7px;
   height: 7px;
   border-radius: 50%;
   background: currentColor;
 }
-.tally-state.on {
+.run-state.on {
   background: color-mix(in srgb, var(--success) 15%, transparent);
   color: var(--success);
 }
-.tally-state.on .tally-dot {
-  animation: tally-pulse 2s ease-in-out infinite;
+.run-state.on .run-dot {
+  animation: run-pulse 2s ease-in-out infinite;
 }
-@keyframes tally-pulse {
+@keyframes run-pulse {
   0%,
   100% {
     opacity: 1;
@@ -262,25 +348,10 @@ p {
   }
 }
 
-.tally-name {
-  display: flex;
-  flex-direction: column;
-  line-height: 1.3;
-}
-.tally-name strong {
-  font-size: 0.95rem;
-  font-weight: 620;
-  letter-spacing: -0.01em;
-}
-.tally-name .muted {
-  font-family: var(--mono);
-  font-size: 0.68rem;
-}
-
-/* Metered spend, the glance version — raw quantities, never money. The breakdown is in Setup. */
-.tally-spend {
+/* Metered spend, the glance version — raw quantities, never money. The breakdown is in Ready. */
+.spend-chip {
   padding: 0.2rem 0.55rem;
-  border-radius: 999px;
+  border-radius: var(--r-xs);
   border: 1px solid var(--border);
   background: var(--raised);
   color: var(--muted);
@@ -289,131 +360,430 @@ p {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-
-.tally-chat {
+.conn-chip {
   padding: 0.2rem 0.6rem;
-  border-radius: 999px;
-  border: 1px solid color-mix(in srgb, var(--warn) 35%, var(--border));
-  background: color-mix(in srgb, var(--warn) 12%, transparent);
-  color: var(--warn);
+  border-radius: var(--r-xs);
+  border: 1px solid color-mix(in srgb, var(--danger) 40%, var(--border));
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  color: var(--danger);
   font-size: 0.7rem;
   font-weight: 600;
   letter-spacing: 0.03em;
 }
-.tally-chat.unproven {
-  border-color: color-mix(in srgb, var(--danger) 40%, var(--border));
-  background: color-mix(in srgb, var(--danger) 12%, transparent);
-  color: var(--danger);
-}
 
-/* The dry/live switch, promoted into the status bar. */
-.tally-chatswitch {
-  display: inline-flex;
+/* ===================================================================
+   STEPPER
+   =================================================================== */
+.stepper ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  overflow: hidden;
+}
+.stepper li + li {
+  border-left: 1px solid var(--border);
+}
+.stepper .step {
+  width: 100%;
+  display: flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: 0.55rem;
+  padding: 0.6rem 0.8rem;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.84rem;
+  font-weight: 600;
+  text-align: left;
+  transition: background 140ms ease, color 140ms ease;
 }
-.seg-sm {
-  border-radius: var(--r-sm);
+.stepper .step:hover {
+  color: var(--text);
+  background: var(--raised);
 }
-.seg-sm button {
-  padding: 0.28rem 0.6rem;
-  font-size: 0.78rem;
+.stepper .step.on {
+  color: var(--text);
+  background: var(--accent-soft);
+  box-shadow: inset 0 -2px 0 var(--accent);
 }
-.seg-sm button.seg-live.seg-on {
-  background: color-mix(in srgb, var(--danger) 22%, transparent);
-  color: var(--danger);
-}
-.seg-sm button:disabled {
-  opacity: 0.55;
-  cursor: progress;
-}
-
-/* Shown while a mode switch is in flight — the first switch to live chat waits on Twitch
-   confirming a real subscription. */
-.seg-spin {
-  display: inline-block;
-  width: 12px;
-  height: 12px;
+.step-num {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 1.4rem;
+  height: 1.4rem;
   border-radius: 50%;
-  border: 2px solid color-mix(in srgb, var(--text) 20%, transparent);
-  border-top-color: var(--text);
-  animation: seg-spin 0.7s linear infinite;
+  border: 1px solid var(--border);
+  color: var(--faint);
+  font-family: var(--mono);
+  font-size: 0.68rem;
+  font-variant-numeric: tabular-nums;
 }
-@keyframes seg-spin {
-  to {
-    transform: rotate(360deg);
-  }
+.step.on .step-num {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 700;
 }
-
-/* Carries the guide pin for the status group, so the pin can't land on Start/Stop's. */
-.tally-status {
-  display: inline-flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 0.85rem;
+.step-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.tally-actions {
+.step-live {
   margin-left: auto;
   display: inline-flex;
-  align-items: center;
-  gap: 0.5rem;
 }
-.hint-row {
-  margin-top: 0.85rem;
+.step-live-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--success);
+  animation: run-pulse 2s ease-in-out infinite;
 }
 
 /* ===================================================================
-   DESK
+   COMMAND TRIGGER
    =================================================================== */
-.desk {
+.cmd-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.3rem 0.65rem;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+.cmd-trigger:hover:not(:disabled) {
+  color: var(--text);
+  border-color: var(--accent-line);
+}
+
+/* ===================================================================
+   STEP SHELL
+   =================================================================== */
+.step-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  min-width: 0;
+}
+.step-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
+  flex-wrap: wrap;
+}
+.step-head h2 {
+  font-size: 1.15rem;
+  letter-spacing: -0.02em;
+}
+.step-head p {
+  margin: 0.3rem 0 0;
+}
+.chat-source {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+/* The one way forward, held at the bottom of the viewport however long the step gets. */
+.step-foot {
+  position: sticky;
+  bottom: 0.5rem;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 0.6rem 0.9rem;
+  flex-wrap: wrap;
+  padding: 0.6rem 0.75rem;
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  box-shadow: var(--shadow-xs);
+}
+.step-foot p {
+  margin: 0;
+}
+.step-cta {
+  padding: 0.55rem 1.05rem;
+  font-size: 0.88rem;
+}
+
+/* ===================================================================
+   READY
+   =================================================================== */
+.ready-grid {
   display: grid;
   grid-template-columns: 1fr;
   gap: 1rem;
+}
+@media (min-width: 1080px) {
+  .ready-grid {
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+  }
+}
+.ready-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  min-width: 0;
+  padding: 1rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+}
+.ready-card h3 {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin: 0;
+  color: var(--text);
+  font-size: 0.9rem;
+}
+.ready-card .muted {
+  margin: 0;
+}
+.ready-num {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 1.15rem;
+  height: 1.15rem;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: var(--raised);
+  color: var(--faint);
+  font-family: var(--mono);
+  font-size: 0.65rem;
+}
+.obs-url {
+  display: flex;
+  gap: 0.4rem;
+}
+.obs-url input {
+  font-family: var(--mono);
+  font-size: 0.72rem;
+}
+.obs-url button {
+  flex: none;
+}
+.check-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+.check {
+  display: flex;
+  gap: 0.5rem;
+  align-items: flex-start;
+  font-size: 0.84rem;
+  line-height: 1.4;
+}
+.check-dot {
+  flex: none;
+  width: 0.5rem;
+  height: 0.5rem;
+  margin-top: 0.4rem;
+  border-radius: 50%;
+  background: var(--faint);
+}
+.check-ok .check-dot {
+  background: var(--success);
+}
+.check-warn .check-dot {
+  background: var(--warn);
+}
+.check-info .check-dot {
+  background: var(--faint);
+}
+.ready-details {
+  padding-top: 0.55rem;
+  border-top: 1px solid var(--border-soft);
+}
+.ready-details > summary {
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+.ready-details > summary:hover {
+  color: var(--text);
+}
+.voice-editor,
+.details-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-top: 0.6rem;
+}
+.voice-summary {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  font-size: 0.82rem;
+}
+.voice-summary li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+.voice-summary .muted {
+  font-size: 0.75rem;
+}
+.warn-line {
+  margin: 0;
+  color: var(--warn);
+  font-size: 0.8rem;
+}
+
+/* ===================================================================
+   REHEARSE
+   =================================================================== */
+.rehearse-stage {
+  display: grid;
+  grid-template-columns: 1fr;
+  grid-template-areas:
+    "preview"
+    "deck"
+    "chat";
+  gap: 1rem;
   align-items: start;
 }
-/* Controls take the width; the rail is a fixed narrow column. A complex goof can declare a lot
-   of controls, and they are what the panel is for — the preview and the once-configured things
-   do not need to grow with the window. */
 @media (min-width: 1080px) {
-  .desk {
+  .rehearse-stage {
     grid-template-columns: minmax(0, 1fr) 22rem;
-  }
-  /* "Expand": the rail column takes a real share of the width and the preview grows into it,
-     while the deck stays put on the left and operable — the point is to watch a control land
-     without leaving the panel. */
-  .desk-preview-wide {
-    grid-template-columns: minmax(0, 1fr) minmax(28rem, 46%);
+    grid-template-areas:
+      "preview chat"
+      "deck chat";
   }
 }
-/* Test mode: the preview and chat are up in the stage, so the desk is just the controls,
-   full width. */
-.desk-solo {
-  grid-template-columns: 1fr;
-}
-.desk-main {
-  display: flex;
-  flex-direction: column;
-  gap: 1rem;
+.rehearse-preview {
+  grid-area: preview;
   min-width: 0;
 }
-/* Preview + rail, stacked. Sticky as a unit so both follow a long scroll through the deck. */
-.rail-col {
-  display: flex;
-  flex-direction: column;
-  gap: 1rem;
+.rehearse-deck {
+  grid-area: deck;
   min-width: 0;
+}
+.rehearse-chat {
+  grid-area: chat;
+  min-width: 0;
+}
+
+/* ===================================================================
+   LIVE
+   =================================================================== */
+/* The deck is the surface; the overlay lives in OBS, so preview is a pop-out and chat is a
+   column the streamer can switch off. */
+.live-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.5rem 0.75rem;
+  flex-wrap: wrap;
+}
+.live-preview-btn {
+  font-size: 0.78rem;
+}
+.live-chat-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.22rem 0.65rem 0.22rem 0.3rem;
+  background: var(--surface);
+  border-radius: var(--r-pill);
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+.live-chat-toggle:hover:not(:disabled) {
+  color: var(--text);
+}
+.live-chat-toggle[aria-pressed="true"] {
+  color: var(--text);
+  border-color: var(--accent-line);
+}
+.live-chat-track {
+  position: relative;
+  width: 1.9rem;
+  height: 1.05rem;
+  border: 1px solid var(--border);
+  border-radius: var(--r-pill);
+  background: var(--raised);
+  transition: background 140ms ease, border-color 140ms ease;
+}
+.live-chat-thumb {
+  position: absolute;
+  top: 50%;
+  left: 2px;
+  width: 0.75rem;
+  height: 0.75rem;
+  border-radius: 50%;
+  background: var(--faint);
+  transform: translateY(-50%);
+  transition: transform 140ms ease, background 140ms ease;
+}
+.live-chat-toggle[aria-pressed="true"] .live-chat-track {
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+}
+.live-chat-toggle[aria-pressed="true"] .live-chat-thumb {
+  background: var(--accent);
+  transform: translate(0.83rem, -50%);
+}
+.live-stage {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+  align-items: stretch;
+}
+.live-deck,
+.live-chat {
+  min-width: 0;
+}
+.live-chat[hidden] {
+  display: none;
 }
 @media (min-width: 1080px) {
-  .rail-col {
-    position: sticky;
-    top: 1.25rem;
+  .live-stage {
+    grid-template-columns: minmax(0, 1fr) 340px;
+  }
+  .live-stage-solo {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .live-chat {
+    min-height: 22rem;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .live-chat-track,
+  .live-chat-thumb {
+    transition: none;
   }
 }
 
+/* ===================================================================
+   CARD
+   =================================================================== */
 .card {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: var(--r-lg);
+  border-radius: var(--r-md);
 }
 .card-head {
   display: flex;
@@ -430,12 +800,44 @@ p {
 }
 
 /* ===================================================================
+   CHAT TURNS
+   =================================================================== */
+.chat {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+.chat-turns {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.chat-turn {
+  margin: 0;
+  padding: 0.6rem 0.75rem;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border-soft);
+  background: var(--raised);
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+.chat-turn-streamer {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+}
+/* A message keeps its own line breaks: the streamer asked for a layout, not a paragraph. */
+.chat-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* ===================================================================
    OVERLAY PREVIEW
    =================================================================== */
 .preview {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: var(--r-lg);
+  border-radius: var(--r-md);
   overflow: hidden;
 }
 .preview-bar {
@@ -447,18 +849,11 @@ p {
 }
 .preview-title {
   font-size: 0.9rem;
-  font-weight: 620;
+  font-weight: 650;
   letter-spacing: -0.01em;
 }
 .preview-sub {
   font-size: 0.72rem;
-}
-/* The mini bar has no room for a caption in a 22rem rail — it comes back once expanded. */
-.preview .preview-sub {
-  display: none;
-}
-.preview-wide .preview-sub {
-  display: inline;
 }
 .preview-bar-actions {
   margin-left: auto;
@@ -470,11 +865,20 @@ p {
   position: relative;
   aspect-ratio: 16 / 9;
   overflow: hidden;
-  background:
-    linear-gradient(135deg, #241a3a 0%, #120f1c 60%),
-    var(--sunk);
+  background-color: var(--sunk);
+  background-image:
+    linear-gradient(var(--grid-line) 1px, transparent 1px),
+    linear-gradient(90deg, var(--grid-line) 1px, transparent 1px);
+  background-size: 40px 40px;
   display: grid;
   place-items: center;
+}
+/* An audio-only goof never draws: the stage shrinks to a strip holding the mute toggle and one
+   line, instead of a 16:9 hole with a Reload button that reloads nothing. */
+.preview-stage-audio {
+  aspect-ratio: auto;
+  min-height: 9rem;
+  padding: 2.5rem 1.25rem 1.25rem;
 }
 .preview-reload {
   position: absolute;
@@ -504,12 +908,15 @@ p {
   top: 0.5rem;
   left: 0.5rem;
   z-index: 2;
-  padding: 0.15rem 0.45rem;
-  border-radius: 4px;
-  background: rgba(0, 0, 0, 0.45);
-  color: rgba(255, 255, 255, 0.4);
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 0.2rem 0.5rem;
+  border-radius: var(--r-sm);
+  background: rgba(0, 0, 0, 0.65);
+  color: #fff;
   font-family: var(--mono);
-  font-size: 0.62rem;
+  font-size: 0.69rem;
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
@@ -542,34 +949,15 @@ p {
   font-size: 0.8rem;
 }
 
-/* ===================================================================
-   TEST-MODE STAGE — preview at size, chat beside it
-   =================================================================== */
-.stage {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 1rem;
-  margin-bottom: 1rem;
-}
-@media (min-width: 1080px) {
-  .stage {
-    grid-template-columns: minmax(0, 1fr) 22rem;
-  }
-}
-/* Keep the preview its own natural (16:9) height; the chat column stretches to match it, so
-   the pair reads as one screen. */
-.stage-preview {
-  min-width: 0;
-  align-self: start;
-}
+/* The chat panel: the feed, plus whatever the step hangs off it. */
 /* The feed scrolls inside the column. On a narrow window the two stack and it takes a fixed
    slice instead of matching anything. */
 .tc {
   display: flex;
   flex-direction: column;
-  background: #18181b;
+  background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: var(--r-lg);
+  border-radius: var(--r-md);
   overflow: hidden;
   height: 32rem;
 }
@@ -584,13 +972,14 @@ p {
   justify-content: space-between;
   gap: 0.5rem;
   padding: 0.5rem 0.75rem;
-  border-bottom: 1px solid #2a2a2d;
-  color: #efeff1;
+  border-bottom: 1px solid var(--border-soft);
+  color: var(--text);
 }
 .tc-head > span:first-child {
-  font-size: 0.72rem;
-  font-weight: 700;
-  letter-spacing: 0.06em;
+  font-family: var(--mono);
+  font-size: 0.69rem;
+  font-weight: 600;
+  letter-spacing: 0.12em;
   text-transform: uppercase;
 }
 /* The viewer pool, folded into the chat header — it is a fact about who is in this chat. */
@@ -601,15 +990,40 @@ p {
 }
 .tc-pool-chip {
   padding: 0.1rem 0.45rem;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.08);
-  color: #dedee3;
+  border-radius: var(--r-pill);
+  background: var(--raised);
+  color: var(--text);
   font-size: 0.7rem;
   font-variant-numeric: tabular-nums;
 }
 .tc-pool-chip code {
-  color: #efeff1;
+  color: var(--text);
   font-size: 0.7rem;
+}
+.tc-head-side {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.tc-badge {
+  padding: 0.1rem 0.45rem;
+  border-radius: var(--r-pill);
+  background: color-mix(in srgb, var(--danger) 18%, transparent);
+  color: var(--danger);
+  font-family: var(--mono);
+  font-size: 0.62rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.tc-feed-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
 }
 .tc-feed {
   flex: 1;
@@ -617,33 +1031,43 @@ p {
   overflow-y: auto;
   padding: 0.5rem 0;
 }
+.tc-latest {
+  position: absolute;
+  right: 0.75rem;
+  bottom: 0.5rem;
+  padding: 0.25rem 0.6rem;
+  font-size: 0.72rem;
+  background: var(--raised);
+  border-color: var(--accent-line);
+  box-shadow: var(--shadow-xs);
+}
 .tc-line {
   padding: 0.2rem 0.9rem;
-  color: #dedee3;
+  color: var(--text);
   font-size: 0.86rem;
   line-height: 1.4;
   word-wrap: break-word;
 }
 .tc-line:hover {
-  background: rgba(255, 255, 255, 0.04);
+  background: var(--raised);
 }
 .tc-name {
   font-weight: 700;
 }
 .tc-colon {
-  color: #adadb8;
+  color: var(--muted);
 }
 .tc-empty {
   margin: 0;
   padding: 0.6rem 0.9rem;
-  color: #8a8a94;
+  color: var(--faint);
   font-size: 0.8rem;
 }
 
 /* The rehearsal surface: this goof's takes, and a filler toggle. Simulated chat only —
    replaced by .tc-note on the real channel. */
 .tc-takes {
-  border-top: 1px solid #2a2a2d;
+  border-top: 1px solid var(--border-soft);
   padding: 0.55rem 0.75rem;
   display: flex;
   flex-direction: column;
@@ -653,7 +1077,7 @@ p {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  color: #adadb8;
+  color: var(--muted);
   font-size: 0.72rem;
   font-weight: 700;
   letter-spacing: 0.04em;
@@ -674,40 +1098,40 @@ p {
   text-align: left;
   padding: 0.35rem 0.5rem;
   border-radius: var(--r-sm);
-  border: 1px solid #2f2f33;
-  background: #232327;
-  color: #dedee3;
+  border: 1px solid var(--border);
+  background: var(--raised);
+  color: var(--text);
   font: inherit;
   font-size: 0.8rem;
   line-height: 1.35;
   cursor: pointer;
 }
 .tc-take:hover {
-  border-color: #9147ff;
-  background: #26262c;
+  border-color: var(--accent);
+  background: var(--surface);
 }
 .tc-take-play {
-  color: #9147ff;
+  color: var(--accent);
   font-size: 0.7rem;
 }
 .tc-take-demo {
   margin-left: 0.4rem;
   padding: 0.05rem 0.3rem;
-  border-radius: var(--r-sm);
-  background: #2f2f33;
-  color: #9a9aa2;
+  border-radius: var(--r-xs);
+  background: var(--border);
+  color: var(--faint);
   font-size: 0.65rem;
   white-space: nowrap;
 }
 .tc-take-checks > summary {
   cursor: pointer;
-  color: #8a8a94;
+  color: var(--faint);
   font-size: 0.72rem;
   padding: 0.2rem 0;
   list-style-position: inside;
 }
 .tc-take-checks > summary:hover {
-  color: #adadb8;
+  color: var(--muted);
 }
 .tc-take-checks[open] > summary {
   margin-bottom: 0.2rem;
@@ -723,17 +1147,17 @@ p {
   display: inline-flex;
   align-items: center;
   gap: 0.35rem;
-  color: #dedee3;
+  color: var(--text);
   font-size: 0.78rem;
 }
 .tc-take-note {
-  color: #8a8a94;
+  color: var(--faint);
   font-size: 0.7rem;
 }
 
 /* A take in flight. */
 .tc-playing {
-  border-top: 1px solid #2a2a2d;
+  border-top: 1px solid var(--border-soft);
   padding: 0.6rem 0.75rem;
   display: flex;
   flex-direction: column;
@@ -746,9 +1170,9 @@ p {
   gap: 0.5rem;
 }
 .tc-playing-head strong {
-  color: #efeff1;
+  color: var(--text);
   font-size: 0.82rem;
-  font-weight: 620;
+  font-weight: 600;
 }
 .tc-playing-actions {
   display: inline-flex;
@@ -760,7 +1184,7 @@ p {
 }
 .tc-playing-step {
   margin: 0;
-  color: #adadb8;
+  color: var(--muted);
   font-size: 0.78rem;
 }
 .tc-asserts {
@@ -771,9 +1195,12 @@ p {
   flex-direction: column;
   gap: 0.15rem;
   font-size: 0.76rem;
+  /* A take can assert a hundred things: the list scrolls instead of pushing the panel down. */
+  max-height: 9rem;
+  overflow-y: auto;
 }
 .tc-asserts li {
-  color: #b7b7bf;
+  color: var(--muted);
   line-height: 1.35;
 }
 .tc-asserts li.fail {
@@ -790,8 +1217,8 @@ p {
 .tc-note {
   margin: 0;
   padding: 0.75rem;
-  border-top: 1px solid #2a2a2d;
-  color: #adadb8;
+  border-top: 1px solid var(--border-soft);
+  color: var(--muted);
   font-size: 0.78rem;
   line-height: 1.45;
 }
@@ -799,16 +1226,16 @@ p {
   display: flex;
   gap: 0.5rem;
   padding: 0.75rem;
-  border-top: 1px solid #2a2a2d;
+  border-top: 1px solid var(--border-soft);
 }
 .tc-compose input {
   flex: 1;
   min-width: 0;
   padding: 0.5rem 0.7rem;
   border-radius: var(--r-sm);
-  border: 1px solid #3a3a3d;
-  background: #26262a;
-  color: #efeff1;
+  border: 1px solid var(--border);
+  background: var(--sunk);
+  color: var(--text);
   font: inherit;
   font-size: 0.85rem;
 }
@@ -816,40 +1243,47 @@ p {
   flex: 0 0 7rem;
 }
 .tc-compose input:focus {
-  outline: none;
-  border-color: #9147ff;
+  border-color: var(--accent);
 }
 .tc-send {
   padding: 0.5rem 0.95rem;
   border-radius: var(--r-sm);
   border: 0;
-  background: #9147ff;
-  color: #fff;
-  font-weight: 600;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 650;
   font-size: 0.85rem;
   cursor: pointer;
 }
 .tc-send:hover {
-  background: #772ce8;
+  filter: brightness(1.05);
 }
 
-/* Revise drawer — a slow, deliberative task, off the live column entirely. */
-.drawer-scrim {
-  position: fixed;
-  inset: 0;
-  z-index: 70;
-  display: flex;
-  justify-content: flex-end;
-  background: rgba(6, 4, 12, 0.55);
-}
+/* Revise drawer — a slow, deliberative task, off the live column entirely. A native modal
+   dialog: the focus trap, Escape and the inert desk behind it come from the platform. */
 .drawer {
+  position: fixed;
+  inset: 0 0 0 auto;
+  margin: 0;
   width: min(36rem, 100%);
+  max-width: 100%;
   height: 100%;
+  max-height: 100%;
+  padding: 0;
+  background: var(--surface);
+  color: var(--text);
+  border: 0;
+  border-left: 1px solid var(--border);
+  box-shadow: var(--shadow);
+}
+/* A closed dialog is display:none by the UA's rule; flex on .drawer itself would beat that and
+   leave an empty panel over the page. Lay it out only while it is open. */
+.drawer[open] {
   display: flex;
   flex-direction: column;
-  background: var(--surface);
-  border-left: 1px solid var(--border);
-  box-shadow: -20px 0 60px -30px #000;
+}
+.drawer::backdrop {
+  background: rgba(13, 11, 8, 0.6);
 }
 .drawer-head {
   display: flex;
@@ -896,7 +1330,7 @@ p {
 .deck {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(10.5rem, 1fr));
-  gap: 0.55rem;
+  gap: 0.6rem;
 }
 
 .tile {
@@ -907,21 +1341,21 @@ p {
   gap: 0.15rem;
   width: 100%;
   padding: 0.85rem 0.9rem 0.9rem;
-  background: var(--raised);
+  background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: var(--r-md);
+  border-radius: var(--r-sm);
   color: var(--text);
   font: inherit;
   text-align: left;
   cursor: pointer;
-  transition: background 120ms ease, border-color 120ms ease, transform 80ms ease;
+  transition: border-color 140ms ease, transform 140ms ease;
 }
 .tile:hover:not(:disabled):not(.tile-off) {
-  background: var(--accent-soft);
-  border-color: var(--accent);
+  border-color: var(--accent-line);
+  transform: translateY(-1px);
 }
 .tile:active:not(:disabled) {
-  transform: translateY(1px);
+  transform: translateY(0) scale(0.99);
 }
 .tile:disabled,
 .tile-off {
@@ -933,12 +1367,12 @@ p {
   top: 0.45rem;
   right: 0.5rem;
   padding: 0.05rem 0.3rem;
-  border-radius: 4px;
+  border-radius: var(--r-xs);
   border: 1px solid var(--border);
   background: var(--surface);
   color: var(--faint);
   font-family: var(--mono);
-  font-size: 0.62rem;
+  font-size: 0.69rem;
   font-weight: 700;
 }
 .tile-label {
@@ -948,7 +1382,7 @@ p {
   padding-right: 1.6rem;
 }
 .tile-sub {
-  font-size: 0.75rem;
+  font-size: 0.72rem;
   color: var(--faint);
 }
 .tile-danger {
@@ -975,7 +1409,7 @@ p {
   justify-content: space-between;
 }
 .tile-image:hover:not(.tile-off) {
-  background: var(--raised);
+  background: var(--surface);
   border-color: var(--border);
 }
 
@@ -993,7 +1427,7 @@ p {
   max-width: 100%;
   max-height: 3.5rem;
   object-fit: contain;
-  border-radius: 4px;
+  border-radius: var(--r-xs);
   background: var(--sunk);
 }
 
@@ -1010,7 +1444,7 @@ p {
   padding: 0.25rem 0.3rem;
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 4px;
+  border-radius: var(--r-xs);
   color: var(--text);
   font-size: 0.72rem;
 }
@@ -1021,7 +1455,7 @@ p {
   align-items: center;
   padding: 0.25rem 0.5rem;
   border: 1px solid var(--border);
-  border-radius: 4px;
+  border-radius: var(--r-xs);
   background: var(--surface);
   color: var(--faint);
   font-size: 0.72rem;
@@ -1044,7 +1478,7 @@ p {
   gap: 0.5rem;
 }
 .tile-audio:hover:not(.tile-off) {
-  background: var(--raised);
+  background: var(--surface);
   border-color: var(--border);
 }
 .tile-audio-fire {
@@ -1079,15 +1513,14 @@ p {
 }
 .deck-group {
   margin: 0 0 0.7rem;
-  font-size: 0.72rem;
-  font-weight: 700;
-  letter-spacing: 0.08em;
+  font-family: var(--mono);
+  font-size: 0.69rem;
+  font-weight: 600;
+  letter-spacing: 0.12em;
   text-transform: uppercase;
-  color: var(--muted);
+  color: var(--faint);
 }
 
-/* Shrink-wrapped so the guide pin lands against the board rather than out at the card edge,
-   which read as annotating the empty space beside it. */
 .board-wrap {
   margin-top: 0.85rem;
   width: fit-content;
@@ -1106,15 +1539,15 @@ p {
 }
 
 /* ===================================================================
-   DRAWER SECTIONS — Setup and Developer content
+   DRAWER SECTIONS
    =================================================================== */
-/* Each h3-titled block inside a drawer. A rule from the rail days; the name stuck. */
-.rail-sec {
+/* Each h3-titled block inside a drawer, ruled apart from the next. */
+.panel-sec {
   padding-bottom: 1rem;
   margin-bottom: 1rem;
   border-bottom: 1px solid var(--border-soft);
 }
-.rail-sec:last-child {
+.panel-sec:last-child {
   padding-bottom: 0;
   margin-bottom: 0;
   border-bottom: 0;
@@ -1134,6 +1567,8 @@ p {
 }
 .spend dd {
   margin: 0;
+  font-family: var(--mono);
+  font-size: 0.8rem;
   font-variant-numeric: tabular-nums;
 }
 
@@ -1143,7 +1578,7 @@ p {
   padding: 2px;
   background: var(--sunk);
   border: 1px solid var(--border);
-  border-radius: var(--r-md);
+  border-radius: var(--r-sm);
 }
 .seg button {
   flex: 1;
@@ -1160,8 +1595,8 @@ p {
   color: var(--text);
 }
 .seg button.seg-on {
-  background: var(--raised);
-  color: var(--text);
+  background: var(--accent);
+  color: var(--accent-ink);
 }
 
 /* role · vendor · voice id · remove. The vendor column is sized to its content rather than
@@ -1182,22 +1617,69 @@ p {
 }
 
 /* ===================================================================
+   DIALOG
+   =================================================================== */
+.dialog {
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  color: var(--text);
+  max-width: min(28rem, calc(100vw - 2rem));
+  box-shadow: var(--shadow);
+}
+.dialog::backdrop {
+  background: rgba(13, 11, 8, 0.72);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
+.dialog-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+  padding: 1.1rem 1.2rem 1rem;
+}
+.dialog-title {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+.dialog-body {
+  color: var(--muted);
+  font-size: 0.9rem;
+  line-height: 1.55;
+}
+.dialog-body p {
+  margin: 0 0 0.5rem;
+}
+.dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  margin-top: 0.2rem;
+}
+
+/* ===================================================================
    FORM PRIMITIVES
    =================================================================== */
 button {
-  background: var(--raised);
+  background: transparent;
   color: var(--text);
   border: 1px solid var(--border);
-  border-radius: var(--r-md);
+  border-radius: var(--r-sm);
   padding: 0.45rem 0.8rem;
   font: inherit;
-  font-size: 0.88rem;
-  font-weight: 550;
+  font-size: 0.8rem;
+  font-weight: 600;
   cursor: pointer;
-  transition: background 120ms ease, border-color 120ms ease;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease, transform 140ms ease;
 }
 button:hover:not(:disabled) {
-  border-color: var(--accent);
+  border-color: var(--accent-line);
+}
+button:active:not(:disabled) {
+  transform: translateY(1px);
 }
 button:disabled {
   opacity: 0.4;
@@ -1209,9 +1691,42 @@ button.primary {
   color: var(--accent-ink);
   font-weight: 650;
 }
+/* A link that carries the primary action (e.g. "Open in panel") looks like the button it
+   replaces, since `button.primary` alone left it reading as ordinary body text. */
+a.primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  padding: 0.45rem 0.8rem;
+  border-radius: var(--r-sm);
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 0.8rem;
+  font-weight: 650;
+  text-decoration: none;
+  transition: filter 140ms ease, transform 140ms ease;
+}
+a.primary:hover {
+  filter: brightness(1.05);
+}
+a.primary:active {
+  transform: translateY(1px);
+}
 button.danger {
   color: var(--danger);
   border-color: color-mix(in srgb, var(--danger) 40%, var(--border));
+}
+/* The button that carries out a destructive action is filled: it is the one thing in the
+   dialog that must not be mistaken for the way out. */
+button.danger-solid {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: #1b0705;
+  font-weight: 650;
+}
+button.danger-solid:hover:not(:disabled) {
+  filter: brightness(1.08);
 }
 button.danger:hover:not(:disabled) {
   border-color: var(--danger);
@@ -1236,10 +1751,10 @@ textarea {
   background: var(--sunk);
   color: var(--text);
   border: 1px solid var(--border);
-  border-radius: var(--r-md);
+  border-radius: var(--r-sm);
   padding: 0.45rem 0.6rem;
   font: inherit;
-  font-size: 0.88rem;
+  font-size: 0.84rem;
   width: 100%;
   min-width: 0;
 }
@@ -1247,6 +1762,18 @@ input:disabled,
 select:disabled,
 textarea:disabled {
   opacity: 0.45;
+}
+input:focus,
+select:focus,
+textarea:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 input[type="checkbox"] {
   width: auto;
@@ -1269,6 +1796,17 @@ textarea {
   gap: 0.35rem;
 }
 .field > span {
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+/* A board of cells is one control, so it is a fieldset: the legend is its name. */
+fieldset.field {
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+fieldset.field > legend {
+  padding: 0;
   font-size: 0.8rem;
   color: var(--muted);
 }
@@ -1304,7 +1842,7 @@ textarea {
 .badge {
   align-self: center;
   padding: 0.2rem 0.6rem;
-  border-radius: 999px;
+  border-radius: var(--r-sm);
   border: 1px solid var(--border);
   font-size: 0.75rem;
   text-transform: uppercase;
@@ -1319,6 +1857,25 @@ textarea {
   border: 1px solid color-mix(in srgb, var(--danger) 45%, var(--border));
   color: var(--text);
   font-size: 0.88rem;
+}
+/* A banner that sits under the header: it carries a message and a way to close it. */
+.error-banner {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+.error-banner-dismiss {
+  flex: none;
+  padding: 0 0.4rem;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 1rem;
+  line-height: 1;
+}
+.error-banner-dismiss:hover:not(:disabled) {
+  color: var(--text);
 }
 
 /* The review list at step 5. Each sentence is a field rather than a line of prose, because
@@ -1390,252 +1947,169 @@ summary {
 }
 
 /* ===================================================================
-   GUIDE LAYER — annotation, deliberately not styled like the product
-   =================================================================== */
-.g-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4rem;
-  padding: 0.4rem 0.7rem;
-  border-radius: var(--r-md);
-  border: 1px solid color-mix(in srgb, var(--guide) 40%, transparent);
-  background: var(--guide-soft);
-  color: var(--guide);
-  font-size: 0.82rem;
-  font-weight: 620;
-}
-.g-toggle:hover:not(:disabled) {
-  border-color: var(--guide);
-  background: color-mix(in srgb, var(--guide) 20%, transparent);
-}
-.g-toggle[aria-pressed="true"] {
-  background: var(--guide);
-  border-color: var(--guide);
-  color: var(--guide-ink);
-}
-.g-toggle-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: currentColor;
-}
-
-.g-anchor {
-  position: relative;
-}
-.guiding .g-anchor {
-  outline: 1px dashed color-mix(in srgb, var(--guide) 45%, transparent);
-  outline-offset: 3px;
-  border-radius: var(--r-sm);
-}
-
-.g-pin {
-  position: absolute;
-  top: -0.55rem;
-  right: -0.55rem;
-  z-index: 20;
-  width: 1.15rem;
-  height: 1.15rem;
-  padding: 0;
-  border-radius: 50%;
-  border: 1.5px solid var(--bg);
-  background: var(--guide);
-  color: var(--guide-ink);
-  font-family: var(--mono);
-  font-size: 0.65rem;
-  font-weight: 800;
-  line-height: 1;
-  display: grid;
-  place-items: center;
-  cursor: pointer;
-  transition: transform 120ms ease;
-}
-.g-pin:hover {
-  transform: scale(1.25);
-  border-color: var(--bg);
-}
-.g-pin-active {
-  background: var(--text);
-  color: var(--bg);
-}
-
-.g-dock {
-  position: fixed;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 60;
-  width: min(25rem, 100%);
-  background: var(--surface);
-  border-left: 2px solid var(--guide);
-  display: flex;
-  flex-direction: column;
-  transform: translateX(101%);
-  transition: transform 220ms cubic-bezier(0.4, 0, 0.2, 1);
-  box-shadow: -20px 0 60px -30px #000;
-}
-.g-dock-open {
-  transform: none;
-}
-@media (max-width: 640px) {
-  .g-dock {
-    top: auto;
-    width: 100%;
-    height: 78vh;
-    border-left: 0;
-    border-top: 2px solid var(--guide);
-    transform: translateY(101%);
-  }
-  .g-dock-open {
-    transform: none;
-  }
-}
-
-.g-dock-head {
-  display: flex;
-  align-items: center;
-  padding: 0.75rem 1rem;
-  background: var(--guide-soft);
-  border-bottom: 1px solid var(--border);
-}
-.g-dock-eyebrow {
-  font-family: var(--mono);
-  font-size: 0.65rem;
-  font-weight: 700;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: var(--guide);
-}
-.g-dock-close {
-  margin-left: auto;
-  width: 1.6rem;
-  height: 1.6rem;
-  padding: 0;
-  line-height: 1;
-  font-size: 1rem;
-  color: var(--muted);
-}
-.g-dock-body {
-  overflow-y: auto;
-  padding: 1.1rem 1rem 2.5rem;
-}
-.g-dock-body h2 {
-  margin: 0.55rem 0 0;
-  font-size: 1.15rem;
-  font-weight: 640;
-  letter-spacing: -0.02em;
-  line-height: 1.3;
-}
-.g-sec {
-  margin-top: 1.25rem;
-}
-.g-sec p {
-  margin: 0;
-  font-size: 0.88rem;
-  line-height: 1.62;
-  color: var(--muted);
-}
-.g-where {
-  display: block;
-  padding: 0.45rem 0.6rem;
-  border-radius: var(--r-sm);
-  background: var(--accent-soft);
-  border: 1px solid color-mix(in srgb, var(--accent) 26%, transparent);
-  color: var(--accent);
-  font-size: 0.72rem;
-  word-break: break-all;
-}
-.g-code {
-  padding: 0.7rem 0.75rem;
-  font-size: 0.72rem;
-  line-height: 1.6;
-  white-space: pre;
-}
-
-.g-status {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  padding: 0.15rem 0.55rem;
-  border-radius: 999px;
-  border: 1px solid;
-  font-size: 0.7rem;
-  font-weight: 650;
-  letter-spacing: 0.02em;
-}
-.g-status::before {
-  content: "";
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: currentColor;
-}
-.g-status-verified {
-  color: var(--success);
-  border-color: color-mix(in srgb, var(--success) 40%, transparent);
-  background: color-mix(in srgb, var(--success) 12%, transparent);
-}
-.g-status-partial,
-.g-status-written {
-  color: var(--warn);
-  border-color: color-mix(in srgb, var(--warn) 40%, transparent);
-  background: color-mix(in srgb, var(--warn) 12%, transparent);
-}
-.g-status-redesign {
-  color: var(--guide);
-  border-color: color-mix(in srgb, var(--guide) 40%, transparent);
-  background: var(--guide-soft);
-}
-
-/* ===================================================================
    SIGN-IN  ·  the whole logged-out surface
    =================================================================== */
 .signin {
-  min-height: 100vh;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 2rem 1.5rem;
-  /* A faint glow behind the title so the empty page is not all flat dark. */
-  background: radial-gradient(circle at 50% 35%, rgba(168, 85, 247, 0.1), transparent 55%);
-}
-.signin-card {
+  position: relative;
+  min-height: 100dvh;
   display: flex;
   flex-direction: column;
-  align-items: center;
-  gap: 2.25rem;
-  text-align: center;
+  padding: clamp(1.25rem, 4vw, 3rem);
+  background: var(--bg);
+  overflow: hidden;
 }
-.signin-card h1 {
-  margin: 0;
-  font-size: 32px;
-  font-weight: 600;
+.signin-top {
+  position: relative;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem;
+  padding-bottom: 1rem;
+  border-bottom: 1px solid var(--border-soft);
+}
+.signin-mark {
+  font-weight: 650;
   letter-spacing: -0.02em;
-  color: var(--text);
+}
+.signin-status {
+  font: 600 0.66rem/1 var(--mono);
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  color: var(--faint);
+}
+.signin-panel {
+  position: relative;
+  margin-top: auto;
+  max-width: 42rem;
+  padding: clamp(2rem, 9vh, 7rem) 0 clamp(1rem, 6vh, 4rem);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1.25rem;
+}
+.signin-panel h1 {
+  margin: 0;
+  max-width: 20ch;
+  font-size: clamp(2rem, 4.6vw, 3.6rem);
+  font-weight: 650;
+  line-height: 0.98;
+  letter-spacing: -0.045em;
+  text-wrap: balance;
+}
+.signin-sub {
+  margin: 0;
+  max-width: 46ch;
+  color: var(--muted);
+  font-size: clamp(0.95rem, 1.4vw, 1.08rem);
+  line-height: 1.55;
 }
 .signin-btn {
   display: inline-flex;
   align-items: center;
-  gap: 0.6rem;
-  padding: 0.8rem 1.4rem;
-  border-radius: var(--r-md);
+  gap: 0.55rem;
+  padding: 0.85rem 1rem;
+  border-radius: var(--r-sm);
   background: var(--accent);
   color: var(--accent-ink);
-  font-weight: 600;
-  font-size: 15px;
+  font-weight: 650;
+  font-size: 0.92rem;
   text-decoration: none;
-  box-shadow: 0 4px 14px rgba(168, 85, 247, 0.25);
-  transition: transform 0.1s ease, box-shadow 0.15s ease, filter 0.15s ease;
+  transition: filter 0.14s ease, transform 0.08s ease;
 }
 .signin-btn:hover {
-  filter: brightness(1.06);
-  transform: translateY(-1px);
-  box-shadow: 0 8px 22px rgba(168, 85, 247, 0.35);
+  filter: brightness(1.05);
+}
+.signin-btn:active {
+  transform: translateY(0) scale(0.99);
 }
 .signin-btn svg {
   width: 18px;
   height: 18px;
   fill: currentColor;
+  flex: none;
+}
+.signin-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+.signin-error {
+  margin: 0;
+  padding: 0.6rem 0.8rem;
+  border-radius: var(--r-sm);
+  border: 1px solid color-mix(in srgb, var(--danger) 40%, var(--border));
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+  color: var(--text);
+  font-size: 0.9rem;
+}
+
+/* --- error & empty pages --- */
+.errorpage {
+  max-width: 34rem;
+  margin: 0 auto;
+  padding: 4rem 1.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+.errorpage h1 {
+  font-size: var(--text-xl);
+  font-weight: 650;
+  letter-spacing: -0.03em;
+}
+.errorpage p {
+  margin: 0;
+}
+.errorpage-digest {
+  font-family: var(--mono);
+  font-size: var(--text-xs);
+}
+.errorpage-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin-top: 0.4rem;
+}
+a.btn-quiet {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.45rem 0.8rem;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border);
+  color: var(--text);
+  font-size: 0.8rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+/* --- the overlay's own pages --- */
+/* The overlay layout paints the canvas transparent, so these pages bring their own ground. */
+.overlay-waiting,
+.overlay-notfound {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  padding: 2rem;
+  background: #0e0b1a;
+  color: #f6f3ff;
+  font-family: var(--sans);
+  text-align: center;
+}
+.overlay-notfound h1 {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: 650;
+}
+.overlay-notfound p {
+  margin: 0;
+}
+.overlay-notfound-link {
+  margin-top: 0.6rem;
+  color: #cda6ff;
 }
 
 .account-avatar {
@@ -1650,7 +2124,7 @@ summary {
 .shell {
   display: flex;
   flex-direction: column;
-  min-height: 100vh;
+  min-height: 100dvh;
 }
 
 /* --- top bar --- */
@@ -1662,13 +2136,14 @@ summary {
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
+  min-height: var(--topbar-h);
   padding: 0.7rem 1.25rem;
   background: var(--surface);
   border-bottom: 1px solid var(--border);
 }
 .topbar-brand {
   font-weight: 650;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.02em;
 }
 .topbar-right {
   display: flex;
@@ -1687,7 +2162,7 @@ summary {
   padding: 0.3rem 0.5rem 0.3rem 0.35rem;
   background: transparent;
   border: 1px solid var(--border);
-  border-radius: 999px;
+  border-radius: var(--r-sm);
   color: var(--text);
   cursor: pointer;
 }
@@ -1696,7 +2171,7 @@ summary {
 }
 .accountmenu-name {
   font-size: 13px;
-  font-weight: 550;
+  font-weight: 500;
   max-width: 12rem;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1721,7 +2196,7 @@ summary {
   border: 1px solid var(--border);
   border-radius: var(--r-md);
   padding: 0.35rem;
-  box-shadow: 0 12px 32px -12px rgba(0, 0, 0, 0.6);
+  box-shadow: var(--shadow);
   display: flex;
   flex-direction: column;
   gap: 0.1rem;
@@ -1768,13 +2243,13 @@ summary {
 }
 .sidebar {
   position: sticky;
-  top: 3.1rem;
+  top: var(--topbar-h);
   display: flex;
   flex-direction: column;
   gap: 0.15rem;
   padding: 1rem 0.6rem;
   border-right: 1px solid var(--border);
-  min-height: calc(100vh - 3.1rem);
+  min-height: calc(100dvh - var(--topbar-h));
 }
 .make-cta {
   display: flex;
@@ -1783,34 +2258,27 @@ summary {
   gap: 0.45rem;
   width: 100%;
   margin-bottom: 0.7rem;
-  padding: 0.75rem 1rem;
-  border: 0;
-  border-radius: 999px;
+  padding: 0.65rem 1rem;
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
   background: var(--accent);
   color: var(--accent-ink);
   font: inherit;
   font-weight: 650;
-  font-size: 14px;
+  font-size: 0.85rem;
   letter-spacing: -0.01em;
   text-align: center;
   cursor: pointer;
-  box-shadow: 0 6px 18px -8px rgba(168, 85, 247, 0.55);
-  transition:
-    filter 0.12s ease,
-    transform 0.08s ease,
-    box-shadow 0.12s ease;
+  transition: filter 0.12s ease, transform 0.08s ease;
 }
 .make-cta:hover {
-  filter: brightness(1.09);
-  box-shadow: 0 8px 22px -8px rgba(168, 85, 247, 0.7);
+  filter: brightness(1.05);
 }
 .make-cta:active {
-  transform: translateY(1px);
+  transform: translateY(0) scale(0.99);
 }
 .make-cta.on {
-  box-shadow:
-    0 0 0 3px var(--accent-soft),
-    0 6px 18px -8px rgba(168, 85, 247, 0.55);
+  box-shadow: inset 0 0 0 1px var(--accent-ink), 0 0 0 2px var(--accent-line);
 }
 .make-cta-plus {
   font-size: 17px;
@@ -1830,7 +2298,7 @@ summary {
   border-radius: var(--r-sm);
   color: var(--muted);
   font: inherit;
-  font-size: 14px;
+  font-size: 0.88rem;
   text-align: left;
   cursor: pointer;
 }
@@ -1841,22 +2309,22 @@ summary {
 .navitem.on {
   background: var(--accent-soft);
   color: var(--text);
-  font-weight: 550;
+  font-weight: 600;
 }
 .navitem-badge {
-  font: 11px/1 var(--mono);
+  font: 600 0.62rem/1 var(--mono);
   padding: 0.15rem 0.4rem;
-  border-radius: 999px;
-  background: var(--sunk);
-  color: var(--muted);
+  border-radius: var(--r-pill);
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 .navitem.on .navitem-badge {
-  background: rgba(168, 85, 247, 0.2);
+  background: var(--accent-soft);
   color: var(--text);
 }
 
 .content {
-  padding: 1.75rem 2rem 5rem;
+  padding: clamp(1.4rem, 3.5vw, 3rem) clamp(1.1rem, 3.5vw, 3.5rem) 5rem;
   display: flex;
   flex-direction: column;
   gap: 1.25rem;
@@ -1864,12 +2332,23 @@ summary {
 .content > section {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: var(--r-lg);
+  border-radius: var(--r-md);
   padding: 1.25rem;
+}
+.content h1 {
+  margin: 0;
+  font-size: var(--text-xl);
+  font-weight: 650;
+  letter-spacing: -0.03em;
 }
 .content h2 {
   margin: 0;
-  font-size: 1.05rem;
+  font-size: var(--text-md);
+  font-weight: 650;
+}
+h1,
+h2 {
+  text-wrap: balance;
 }
 .section-head,
 .usage-head,
@@ -1899,8 +2378,8 @@ summary {
   font-size: 1rem;
   line-height: 1;
 }
-/* The panel brings its own outer container (`.studio`, from the guide layer). Inside the
-   shell's `.content` its centring and padding are redundant — strip them and let it fill. */
+/* The panel brings its own outer container (`.studio`). Inside the shell's `.content` its
+   centring and padding are redundant — strip them and let it fill. */
 .content > .studio {
   max-width: none;
   margin: 0;
@@ -1923,6 +2402,10 @@ summary {
     border-right: 0;
     border-bottom: 1px solid var(--border);
     padding: 0.5rem 0.75rem;
+    /* The nav scrolls sideways on a phone: it snaps, and it fades at the edges. */
+    scroll-snap-type: x proximity;
+    scrollbar-width: none;
+    mask-image: linear-gradient(to right, transparent, #000 1.25rem, #000 calc(100% - 1.25rem), transparent);
   }
   .make-cta {
     width: auto;
@@ -1930,46 +2413,241 @@ summary {
     white-space: nowrap;
     flex: none;
     padding: 0.5rem 0.9rem;
+    scroll-snap-align: center;
   }
   .navitem {
     white-space: nowrap;
+    scroll-snap-align: center;
   }
   .content {
     padding: 1.25rem 1.1rem 4rem;
   }
 }
 
-/* --- make a goof --- */
-.newgoof {
+@media (max-width: 640px) {
+  /* iOS zooms a focused field when its text is under 16px, and the page never comes back. */
+  input,
+  select,
+  textarea {
+    font-size: 16px;
+  }
+}
+
+@media (pointer: coarse) {
+  /* A finger, not a cursor: the small chrome buttons grow to a size a thumb can hit. */
+  .navitem,
+  .make-cta,
+  .btn-quiet,
+  .assetcard-del,
+  .drawer-close,
+  .accountmenu-trigger {
+    min-height: 44px;
+  }
+}
+
+/* ===================================================================
+   MAKE A GOOF  ·  the composer hero
+   =================================================================== */
+.goof-hero {
+  width: 100%;
+  max-width: 745px;
+  margin: 0 auto;
+  padding: 7.25rem 0 4rem;
   display: flex;
   flex-direction: column;
-  gap: 1.25rem;
-  max-width: 38rem;
 }
-.newgoof h2 {
+.goof-hero__title {
   margin: 0;
-  font-size: 22px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-}
-.newgoof-field {
-  width: 100%;
-  resize: vertical;
-  min-height: 7rem;
-  padding: 0.95rem 1rem;
-  background: var(--sunk);
+  font-size: var(--text-display);
+  font-weight: 650;
+  letter-spacing: -0.04em;
+  line-height: 1.05;
   color: var(--text);
+  text-align: center;
+}
+.goof-hero__subtitle {
+  margin: 10px 0 0;
+  font-size: var(--text-base);
+  font-weight: 500;
+  color: var(--muted);
+  text-align: center;
+}
+.goof-hero__tray {
+  margin-top: 32px;
+  padding: 4px 4px 8px;
+  background: var(--sunk);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+}
+.goof-hero__card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 15px;
+  background: var(--raised);
   border: 1px solid var(--border);
   border-radius: var(--r-md);
-  font: inherit;
-  font-size: 15px;
-  line-height: 1.5;
+  overflow: hidden;
   transition: border-color 120ms ease, box-shadow 120ms ease;
 }
-.newgoof-field:focus {
-  outline: none;
+.goof-hero__card::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 3px;
+  background: var(--accent);
+}
+/* The card carries the field's focus ring, so the field itself draws none. */
+.goof-hero__card:focus-within {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-soft);
+}
+/* Grows with its text where the browser supports it; fixed rows and a scrollbar where it does not. */
+.goof-hero__field {
+  min-height: 63px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  color: var(--text);
+  font-size: 0.94rem;
+  font-weight: 400;
+  line-height: 1.5;
+  max-height: 40vh;
+  overflow-y: auto;
+  resize: none;
+  field-sizing: content;
+}
+.goof-hero__field:focus,
+.goof-hero__field:focus-visible {
+  outline: none;
+}
+.goof-hero__field::placeholder {
+  color: var(--faint);
+  font-weight: 400;
+}
+.goof-hero__foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  height: 44px;
+  padding-top: 8px;
+}
+.goof-hero__submit {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--accent-ink);
+  cursor: pointer;
+  transition: opacity 120ms ease, transform 80ms ease;
+}
+.goof-hero__submit:hover:not(:disabled) {
+  opacity: 0.88;
+}
+.goof-hero__submit:active:not(:disabled) {
+  transform: translateY(1px);
+}
+/* The global disabled opacity turns a light disc into a pale blob; mute it to the border ramp. */
+.goof-hero__submit:disabled {
+  background: var(--border);
+  color: var(--muted);
+  opacity: 1;
+}
+.goof-hero__submit svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.goof-hero__platforms {
+  display: flex;
+  align-items: center;
+  gap: 6px 4px;
+  height: 34px;
+  padding-left: 16px;
+}
+.goof-hero__platforms-label {
+  margin-right: 6px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.goof-hero__platform {
+  position: relative;
+  display: inline-flex;
+}
+/* In the layout and focusable; the pill beside it is what the streamer sees. */
+.goof-hero__platform input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+}
+.goof-hero__platform span {
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-pill);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.goof-hero__platform input:checked + span {
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+  color: var(--text);
+}
+.goof-hero__platform input:focus-visible + span {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.goof-hero__starters {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 20px;
+  margin-top: 20px;
+}
+.goof-hero__starter {
+  height: 38px;
+  padding: 4px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-pill);
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 140ms ease, color 140ms ease;
+}
+.goof-hero__starter:hover:not(:disabled) {
+  border-color: var(--accent-line);
+  color: var(--text);
+}
+/* The submit failure and the missing-vendor notice sit clear of the row above them. */
+.goof-hero > .error {
+  margin-top: 16px;
+}
+@media (max-width: 860px) {
+  .goof-hero {
+    padding: 3rem 0 2.5rem;
+  }
 }
 
 .dash-empty {
@@ -1984,7 +2662,7 @@ summary {
   position: relative;
   display: flex;
   flex-direction: column;
-  background: var(--raised);
+  background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--r-md);
   overflow: hidden;
@@ -2019,6 +2697,7 @@ summary {
   flex-direction: column;
   gap: 0.5rem;
   padding: 0.8rem;
+  flex: 1;
 }
 .goofcard-title {
   display: flex;
@@ -2042,7 +2721,6 @@ summary {
 }
 .dot.on {
   background: var(--success);
-  box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.18);
 }
 .goofcard-desc {
   margin: 0;
@@ -2061,7 +2739,9 @@ summary {
   align-items: center;
   gap: 0.4rem;
   flex-wrap: wrap;
-  margin-top: 0.15rem;
+  /* The card's actions sit on its baseline, not right under the title. */
+  margin-top: auto;
+  padding-top: 0.15rem;
 }
 .goofcard-actions .primary,
 .goofcard-actions .btn-quiet {
@@ -2094,9 +2774,9 @@ summary {
   justify-content: center;
   font-size: 0.7rem;
   line-height: 1;
-  color: #fff;
+  color: var(--accent-ink);
   background: var(--danger);
-  border: 1px solid rgba(255, 255, 255, 0.25);
+  border: 1px solid rgba(27, 13, 2, 0.35);
   border-radius: 50%;
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
 }
@@ -2104,50 +2784,7 @@ summary {
   filter: brightness(1.1);
 }
 
-/* Confirm panel, over the whole card. */
-.goofcard-overlay {
-  position: absolute;
-  inset: 0;
-  z-index: 6;
-  overflow: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-  padding: 0.9rem;
-  background: var(--raised);
-  border-radius: var(--r-md);
-  font-size: 13px;
-  line-height: 1.45;
-}
-.goofcard-overlay p {
-  margin: 0;
-}
-.goofcard-overlay .field {
-  gap: 0.3rem;
-}
-.goofcard-overlay .field input {
-  font-size: 13px;
-}
-.goofcard-overlay .goofcard-actions {
-  margin-top: auto;
-}
-.goofcard-overlay .goofcard-actions .btn-quiet,
-.goofcard-overlay .goofcard-actions .danger {
-  font-size: 12px;
-  padding: 0.3rem 0.6rem;
-}
-
-/* --- plan & usage (partly mock) --- */
-.tag-mock {
-  font: 10px/1 var(--mono);
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  padding: 0.25rem 0.45rem;
-  border-radius: var(--r-sm);
-  color: var(--warn);
-  border: 1px solid rgba(251, 191, 36, 0.35);
-  background: rgba(251, 191, 36, 0.08);
-}
+/* --- plan & usage --- */
 .usage-plan {
   display: flex;
   flex-direction: column;
@@ -2161,16 +2798,15 @@ summary {
   gap: 0.75rem;
 }
 .meter {
-  height: 8px;
-  border-radius: 999px;
-  background: var(--sunk);
+  height: 6px;
+  border-radius: var(--r-pill);
+  background: var(--border-soft);
   overflow: hidden;
 }
 .meter > span {
   display: block;
   height: 100%;
   background: var(--accent);
-  opacity: 0.55;
 }
 .usage-real {
   display: grid;
@@ -2179,14 +2815,18 @@ summary {
   margin: 0;
 }
 .usage-real dt {
-  font-size: 11px;
+  font-family: var(--mono);
+  font-size: 0.69rem;
+  font-weight: 600;
   text-transform: uppercase;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.1em;
   color: var(--faint);
 }
 .usage-real dd {
   margin: 0.15rem 0 0;
-  font-size: 13px;
+  font-size: 0.86rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
 .usage-meters {
@@ -2201,7 +2841,7 @@ summary {
   gap: 0.35rem;
   padding: 0.75rem 0.9rem;
   background: var(--raised);
-  border: 1px solid var(--border-soft);
+  border: 1px solid var(--border);
   border-radius: var(--r-md);
 }
 .usage-meter-row {
@@ -2209,6 +2849,7 @@ summary {
   justify-content: space-between;
   gap: 0.5rem;
   font-size: 13px;
+  font-variant-numeric: tabular-nums;
 }
 .usage-meter p.muted {
   margin: 0;
@@ -2226,30 +2867,40 @@ summary {
 }
 .admin-head h1 {
   margin: 0 0 0.25rem;
-  font-size: 22px;
+  font-size: clamp(1.8rem, 4vw, 2.8rem);
+  font-weight: 650;
+  letter-spacing: -0.045em;
+  line-height: 1;
 }
 .admin-cards {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
-  gap: 1rem;
+  gap: 1px;
+  background: var(--border);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  overflow: hidden;
 }
 .admin-card {
-  padding: 1rem 1.1rem;
-  background: var(--raised);
-  border: 1px solid var(--border-soft);
-  border-radius: var(--r-md);
+  padding: clamp(1rem, 2.4vw, 1.6rem);
+  background: var(--surface);
 }
 .admin-card h2 {
   margin: 0 0 0.5rem;
-  font-size: 12px;
+  font-family: var(--mono);
+  font-size: 0.69rem;
+  font-weight: 600;
   text-transform: uppercase;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.1em;
   color: var(--faint);
 }
 .admin-card-big {
   margin: 0;
-  font-size: 22px;
-  font-weight: 600;
+  font-family: var(--mono);
+  font-size: clamp(1.7rem, 4vw, 2.8rem);
+  font-weight: 400;
+  letter-spacing: -0.05em;
+  line-height: 1;
 }
 .admin-card-big .muted {
   font-size: 14px;
@@ -2257,16 +2908,18 @@ summary {
   margin-left: 0.25rem;
 }
 .admin-card.warn {
-  border-color: var(--warn, #c97b1c);
+  box-shadow: inset 0 0 0 1px var(--warn);
 }
 .admin-card .meter {
   margin: 0.6rem 0;
 }
 .admin-section h2 {
   margin: 0 0 0.6rem;
-  font-size: 14px;
+  font-family: var(--mono);
+  font-size: 0.69rem;
+  font-weight: 600;
   text-transform: uppercase;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.1em;
   color: var(--faint);
 }
 .admin-table {
@@ -2274,11 +2927,25 @@ summary {
   border-collapse: collapse;
   font-size: 13px;
 }
+/* A table of numbers scrolls sideways on a narrow screen instead of pushing the page wide. */
+.admin-table-scroll {
+  overflow-x: auto;
+}
 .admin-table th,
 .admin-table td {
-  padding: 0.5rem 0.6rem;
+  padding: 0.75rem 0.75rem 0.75rem 0;
   text-align: left;
   border-bottom: 1px solid var(--border-soft);
+}
+.admin-table th {
+  border-bottom: 1px solid var(--border);
+  font-family: var(--mono);
+  font-size: 0.69rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.09em;
+  color: var(--faint);
+  white-space: nowrap;
 }
 .admin-table th.num,
 .admin-table td.num {
@@ -2286,23 +2953,22 @@ summary {
   font-variant-numeric: tabular-nums;
 }
 .admin-table td.warn {
-  color: var(--warn, #c97b1c);
+  color: var(--warn);
 }
 .admin-sparkline {
   width: 100%;
   height: auto;
-  background: var(--raised);
-  border: 1px solid var(--border-soft);
+  background: var(--surface);
+  border: 1px solid var(--border);
   border-radius: var(--r-md);
 }
 .admin-sparkline-line {
   fill: none;
   stroke: var(--accent);
-  stroke-width: 1.5;
+  stroke-width: 2;
 }
 .admin-sparkline-area {
-  fill: var(--accent);
-  opacity: 0.12;
+  fill: var(--accent-soft);
 }
 .admin-sparkline-dot {
   fill: var(--accent);
@@ -2326,8 +2992,8 @@ summary {
   flex-direction: column;
   gap: 0.4rem;
   padding: 0.85rem;
-  background: var(--raised);
-  border: 1px solid var(--border-soft);
+  background: var(--surface);
+  border: 1px solid var(--border);
   border-radius: var(--r-md);
 }
 .librarycard > .muted {
@@ -2348,9 +3014,9 @@ summary {
   flex-wrap: wrap;
 }
 .need {
-  font: 10px/1 var(--mono);
+  font: 600 0.62rem/1 var(--mono);
   padding: 0.22rem 0.4rem;
-  border-radius: var(--r-sm);
+  border-radius: var(--r-xs);
   background: var(--sunk);
   color: var(--muted);
 }
@@ -2363,7 +3029,7 @@ summary {
 .form-error {
   margin: 0.4rem 0;
   font-size: 12px;
-  color: var(--danger, #d9534f);
+  color: var(--danger);
 }
 .version-list {
   list-style: none;
@@ -2375,12 +3041,12 @@ summary {
 }
 .version {
   padding: 0.55rem 0.7rem;
-  background: var(--raised);
-  border: 1px solid var(--border-soft);
+  background: var(--surface);
+  border: 1px solid var(--border);
   border-radius: var(--r-md);
 }
 .version.pinned {
-  border-color: var(--accent, #5b8def);
+  border-color: var(--accent);
 }
 .version-head {
   display: flex;
@@ -2438,7 +3104,7 @@ summary {
   font-size: 12px;
   background: transparent;
   color: var(--muted);
-  border-radius: 999px;
+  border-radius: var(--r-sm);
 }
 .assetlib-filter.on {
   background: var(--accent-soft);
@@ -2456,8 +3122,8 @@ summary {
 .assetcard {
   display: flex;
   flex-direction: column;
-  background: var(--raised);
-  border: 1px solid var(--border-soft);
+  background: var(--surface);
+  border: 1px solid var(--border);
   border-radius: var(--r-md);
   overflow: hidden;
 }
@@ -2496,7 +3162,7 @@ summary {
   background: transparent;
   color: var(--text);
   font-size: 13px;
-  font-weight: 550;
+  font-weight: 500;
   text-align: left;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2520,11 +3186,11 @@ summary {
   font-size: 11px;
 }
 .assetcard-kind {
-  font: 10px/1 var(--mono);
+  font: 600 0.62rem/1 var(--mono);
   text-transform: uppercase;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.08em;
   padding: 0.2rem 0.4rem;
-  border-radius: var(--r-sm);
+  border-radius: var(--r-xs);
   background: var(--sunk);
   color: var(--muted);
 }
@@ -2540,7 +3206,7 @@ summary {
   color: var(--danger);
 }
 
-/* --- settings (mock) --- */
+/* --- settings --- */
 .settings-group {
   padding: 1rem 0;
   border-top: 1px solid var(--border-soft);
@@ -2551,29 +3217,39 @@ summary {
 }
 .settings-group h3 {
   margin: 0 0 0.7rem;
-  font-size: 13px;
+  font-family: var(--mono);
+  font-size: 0.69rem;
+  font-weight: 600;
   text-transform: uppercase;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.1em;
   color: var(--faint);
 }
-.settings-row {
+.settings-read {
+  margin: 0;
   display: flex;
-  align-items: center;
+  flex-direction: column;
+}
+.settings-read > div {
+  display: flex;
+  align-items: baseline;
   justify-content: space-between;
   gap: 1rem;
   padding: 0.4rem 0;
   font-size: 14px;
 }
-.settings-row input[type="text"],
-.settings-row input:not([type]),
-.settings-row select {
-  min-width: 16rem;
-  padding: 0.4rem 0.55rem;
-  background: var(--sunk);
+.settings-read dt {
   color: var(--muted);
-  border: 1px solid var(--border);
-  border-radius: var(--r-sm);
-  font: inherit;
+}
+.settings-read dd {
+  margin: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  text-align: right;
+}
+.settings-note {
+  margin: 0.6rem 0 0;
+  font-size: 13px;
+  max-width: 52ch;
 }
 
 /* ----------------------------------------------------------------------
@@ -2585,9 +3261,9 @@ summary {
  * -------------------------------------------------------------------- */
 
 .gt {
-  background: var(--card);
+  background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: var(--r);
+  border-radius: var(--r-md);
   padding: 1rem 1.25rem 1.25rem;
 }
 
@@ -2660,7 +3336,7 @@ summary {
 }
 
 .gt-row-active {
-  color: var(--fg);
+  color: var(--text);
 }
 
 .gt-row-active .gt-glyph {
@@ -2712,13 +3388,30 @@ summary {
   border-radius: var(--r-sm);
   font-size: 0.88rem;
 }
+@media (max-width: 640px) {
+  /* Five columns do not fit a phone: the kind and the name stack, the rest follows. */
+  .gt-step {
+    grid-template-columns: 1.2rem 1fr auto;
+    row-gap: 0.15rem;
+  }
+  .gt-step-kind {
+    grid-column: 2;
+  }
+  .gt-step-what {
+    grid-column: 2 / -1;
+  }
+  .gt-step-time {
+    grid-column: 3;
+    grid-row: 1;
+  }
+}
 
 .gt-step:hover {
   background: var(--sunk);
 }
 
 .gt-step-failed {
-  color: var(--danger, #c0392b);
+  color: var(--danger);
 }
 
 .gt-step-glyph {
@@ -2731,13 +3424,16 @@ summary {
   color: var(--muted);
   font-size: 0.82rem;
   /* Normal case, not mono — "read method" reads better in a sans face than "read method" in mono. */
-  font-family: var(--sans, system-ui);
+  font-family: var(--sans);
 }
 
 .gt-step-what {
-  color: var(--fg);
+  color: var(--text);
   font-family: var(--mono);
   font-size: 0.86rem;
+  /* A long path or name breaks inside its column instead of widening the row. */
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .gt-step-time {
@@ -2748,7 +3444,7 @@ summary {
 
 /* Round-level problems (what came back from validation/tests). */
 .gt-problems {
-  background: color-mix(in srgb, var(--danger, #c0392b) 5%, transparent);
+  background: color-mix(in srgb, var(--danger) 5%, transparent);
   border-radius: var(--r-sm);
   padding: 0.5rem 0.75rem;
 }
@@ -2756,7 +3452,7 @@ summary {
 .gt-problems-head {
   font-weight: 600;
   font-size: 0.85rem;
-  color: var(--danger, #c0392b);
+  color: var(--danger);
   margin-bottom: 0.25rem;
 }
 
@@ -2764,7 +3460,7 @@ summary {
   margin: 0;
   padding-left: 1.2rem;
   font-size: 0.85rem;
-  color: var(--fg);
+  color: var(--text);
   line-height: 1.4;
 }
 
@@ -2790,6 +3486,15 @@ summary {
   padding-bottom: 0.5rem;
   margin-bottom: 0.35rem;
   border-bottom: 1px solid var(--border-soft);
+}
+@media (max-width: 640px) {
+  /* The count moves under the label: three columns do not fit a phone. */
+  .gt-draft-head {
+    grid-template-columns: 1.4rem 1fr;
+  }
+  .gt-draft-detail {
+    grid-column: 2;
+  }
 }
 
 .gt-draft-glyph {
@@ -2832,7 +3537,7 @@ summary {
   flex-wrap: nowrap;
   gap: 0.5rem;
   padding: 0.3rem 0.35rem;
-  border-radius: var(--r-sm, 6px);
+  border-radius: var(--r-sm);
 }
 
 .gt-draft-row:hover {
@@ -2889,7 +3594,7 @@ summary {
   margin: 0;
   width: 100%;
   font: inherit;
-  color: var(--fg);
+  color: var(--text);
   text-align: left;
   line-height: 1.45;
   cursor: text;
@@ -2902,7 +3607,7 @@ summary {
 
 .gt-draft-text:disabled {
   cursor: default;
-  color: var(--fg);
+  color: var(--text);
 }
 
 .gt-draft-input {
@@ -2923,7 +3628,7 @@ summary {
   text-transform: uppercase;
   letter-spacing: 0.04em;
   padding: 0.1rem 0.4rem;
-  border-radius: 999px;
+  border-radius: var(--r-pill);
   white-space: nowrap;
 }
 
@@ -2966,7 +3671,7 @@ summary {
   grid-template-columns: 2.5rem 1fr;
   gap: 1rem;
   padding: 1rem 1.25rem;
-  border-radius: var(--r);
+  border-radius: var(--r-md);
   background: var(--sunk);
   border: 1px solid var(--border);
   margin-top: 0.5rem;
@@ -2986,7 +3691,7 @@ summary {
 
 .gt-pause-body p {
   margin: 0;
-  color: var(--fg);
+  color: var(--text);
   font-size: 0.92rem;
   line-height: 1.5;
 }
@@ -3000,9 +3705,234 @@ summary {
 }
 
 .gt-pause-failed {
-  background: color-mix(in srgb, var(--danger, #c0392b) 6%, var(--sunk));
+  background: color-mix(in srgb, var(--danger) 6%, var(--sunk));
 }
 
 .gt-pause-done {
   background: color-mix(in srgb, var(--accent) 6%, var(--sunk));
+}
+
+/* ===================================================================
+   COMMAND PALETTE
+   =================================================================== */
+/* The shortcut chips share one look: the header trigger, the search box and the footer. */
+.cmd-trigger kbd,
+.palette-key,
+.palette-foot kbd {
+  padding: 0.05rem 0.32rem;
+  border: 1px solid var(--border);
+  border-radius: var(--r-xs);
+  background: var(--raised);
+  color: var(--faint);
+  font-family: var(--mono);
+  font-size: 0.66rem;
+  line-height: 1.5;
+}
+
+/* A native modal dialog: the focus trap, Escape and the inert page behind it are the platform's. */
+.palette {
+  width: min(42rem, calc(100vw - 2rem));
+  max-width: 100%;
+  max-height: min(36rem, calc(100dvh - 3rem));
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+.palette::backdrop {
+  background: rgba(13, 11, 8, 0.72);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
+body:has(.palette[open]) {
+  overflow: hidden;
+}
+.palette[open] {
+  animation: palette-in 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+@keyframes palette-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .palette[open] {
+    animation: none;
+  }
+}
+.palette-box {
+  display: flex;
+  flex-direction: column;
+  max-height: inherit;
+}
+.palette-search {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.85rem 1rem;
+  border-bottom: 1px solid var(--border-soft);
+}
+.palette-mark {
+  flex: none;
+  display: inline-flex;
+  color: var(--faint);
+}
+.palette-search input {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 1rem;
+  font-weight: 500;
+}
+.palette-search input:focus,
+.palette-search input:focus-visible {
+  outline: none;
+  border-color: transparent;
+  box-shadow: none;
+}
+.palette-search:focus-within {
+  border-bottom-color: var(--accent);
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+.palette-search input::placeholder {
+  color: var(--faint);
+}
+.palette-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0.35rem;
+}
+.palette-group {
+  padding-bottom: 0.3rem;
+}
+.palette-group-name {
+  padding: 0.5rem 0.65rem 0.25rem;
+  font-family: var(--mono);
+  font-size: 0.63rem;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+.palette-item {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  width: 100%;
+  padding: 0.5rem 0.65rem;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.88rem;
+  text-align: left;
+  cursor: pointer;
+}
+.palette-item.on {
+  background: var(--accent-soft);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.palette-item:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.palette-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+}
+.palette-hint {
+  flex: none;
+  font-family: var(--mono);
+  font-size: 0.68rem;
+  color: var(--faint);
+}
+.palette-why {
+  flex: none;
+  font-size: 0.68rem;
+  color: var(--muted);
+}
+.palette-empty {
+  margin: 0;
+  padding: 1.2rem 0.8rem;
+  color: var(--faint);
+  font-size: 0.85rem;
+}
+.palette-foot {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  flex-wrap: wrap;
+  padding: 0.5rem 0.9rem;
+  border-top: 1px solid var(--border-soft);
+  color: var(--faint);
+  font-size: 0.68rem;
+}
+.palette-foot span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+.palette-count {
+  margin-left: auto;
+  font-family: var(--mono);
+}
+.palette-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 1.25rem;
+}
+.palette-confirm-title {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+.palette-confirm-body {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.88rem;
+  line-height: 1.5;
+}
+.palette-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  margin-top: 0.25rem;
+}
+@media (max-width: 560px) {
+  .palette {
+    width: calc(100vw - 1rem);
+    max-height: calc(100dvh - 1rem);
+  }
+}
+
+/* A short confirmation that the last command did something visible only in passing. */
+.notice-banner {
+  margin: 0;
+  padding: 0.5rem 0.9rem;
+  border: 1px solid var(--accent-line);
+  border-radius: var(--r-md);
+  background: var(--accent-soft);
+  color: var(--text);
+  font-size: 0.85rem;
 }

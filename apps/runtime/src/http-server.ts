@@ -11,7 +11,7 @@ import type {
   SubmittedScenario,
 } from "@goofs/types";
 import { env } from "./env";
-import { placeholderDescription } from "./goof/example";
+import { CONTRACT_GOOFS } from "./goof/seed";
 import type { RunJobs } from "./generation/jobs";
 import { GenerationUnavailableError } from "./goof/errors";
 import {
@@ -69,7 +69,7 @@ export function createHttpServer(deps: HttpServerDeps) {
     res.json({
       ok: true,
       provider: { name: provider.name, model: provider.model, real: provider.real },
-      placeholder: placeholderDescription(),
+      examples: CONTRACT_GOOFS.map(({ name, description }) => ({ name, description })),
       // v1 is a 1-of-N pick with Twitch the only option. The list is here
       // rather than hardcoded in the web app so adding `youtube` is a runtime change.
       platforms: { options: [{ id: "twitch", label: "Twitch" }], default: ["twitch"] },

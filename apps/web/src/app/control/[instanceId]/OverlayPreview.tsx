@@ -11,24 +11,17 @@ export function OverlayPreview({
   instanceId,
   overlayToken,
   running,
-  wide,
-  onToggleWide,
-  fixed = false,
   unmuted = false,
+  hasView,
 }: {
   instanceId: string;
   overlayToken: string;
   running: boolean;
-  /** Controlled by the panel — it drives the desk grid, not just this card. */
-  wide: boolean;
-  onToggleWide?: () => void;
-  fixed?: boolean;
-  /** Come up with audio on — test mode is "watching my own stream", and that has sound. */
+  /** Come up with audio on — rehearsal is "watching my own stream", and that has sound. */
   unmuted?: boolean;
+  /** False for a goof with no `view.tsx`: the frame is still mounted for its audio, but it draws nothing. */
+  hasView: boolean;
 }) {
-  const [collapsed, setCollapsed] = useState(false);
-  const showStage = fixed || !collapsed;
-
   const base = `/overlay/${instanceId}/${overlayToken}`;
 
   const openWindow = useCallback(() => {
@@ -36,7 +29,7 @@ export function OverlayPreview({
   }, [base, instanceId]);
 
   return (
-    <div className={wide ? "preview preview-wide" : "preview"}>
+    <div className="preview">
       <div className="preview-bar">
         <span className="preview-title">Preview</span>
         <span className="preview-sub muted">what your audience sees</span>
@@ -44,29 +37,14 @@ export function OverlayPreview({
           <button className="btn-quiet" onClick={openWindow} disabled={!running}>
             Window
           </button>
-          {fixed ? null : (
-            <>
-              <button
-                className="btn-quiet"
-                onClick={onToggleWide}
-                disabled={!running}
-              >
-                {wide ? "Shrink" : "Expand"}
-              </button>
-              <button
-                className="btn-quiet"
-                onClick={() => setCollapsed((c) => !c)}
-                aria-expanded={!collapsed}
-              >
-                {collapsed ? "Show" : "Hide"}
-              </button>
-            </>
-          )}
         </div>
       </div>
-      {showStage ? (
-        <PreviewStage src={`${base}?preview=1`} running={running} unmuted={unmuted} />
-      ) : null}
+      <PreviewStage
+        src={`${base}?preview=1`}
+        running={running}
+        unmuted={unmuted}
+        hasView={hasView}
+      />
     </div>
   );
 }
@@ -75,10 +53,12 @@ function PreviewStage({
   src,
   running,
   unmuted = false,
+  hasView,
 }: {
   src: string;
   running: boolean;
   unmuted?: boolean;
+  hasView: boolean;
 }) {
   // Bumped to force a remount. OBS reloads its source by hand often enough that having the
   // same escape hatch here is worth one piece of state.
@@ -131,7 +111,7 @@ function PreviewStage({
   };
 
   return (
-    <div className="preview-stage" ref={stageRef}>
+    <div className={hasView ? "preview-stage" : "preview-stage preview-stage-audio"} ref={stageRef}>
       {running ? (
         <button
           type="button"
@@ -143,7 +123,7 @@ function PreviewStage({
       ) : (
         <span className="preview-flag">transparent in OBS</span>
       )}
-      {running ? (
+      {running && hasView ? (
         <button
           className="preview-reload btn-quiet"
           onClick={() => {
@@ -153,6 +133,15 @@ function PreviewStage({
         >
           Reload
         </button>
+      ) : null}
+      {running && !hasView ? (
+        <p className="preview-idle">
+          This goof draws no overlay.
+          <span>
+            It is audio only: sound still plays on your stream, and the mute toggle above lets
+            you hear it here.
+          </span>
+        </p>
       ) : null}
       {running ? (
         <iframe

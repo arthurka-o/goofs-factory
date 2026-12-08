@@ -46,6 +46,8 @@ export function OverlayClient({
   const containerRef = useRef<HTMLDivElement>(null);
   const audioRef = useRef<OverlayAudio | null>(null);
   const [blocked, setBlocked] = useState(false);
+  /** The view chunk could not be loaded: the bundle is gone or the runtime is restarting. */
+  const [failed, setFailed] = useState(false);
 
   /** Keep goof state in refs, not React state — the view chunk owns its own root, so state here reconciles twice per push. */
   const stateRef = useRef<unknown>(initialState);
@@ -97,7 +99,8 @@ export function OverlayClient({
 
     const connect = () => {
       if (disposed) return;
-      socket = new WebSocket(`${wsUrl}/goof/${instanceId}`);
+      // The token is in the path: the runtime refuses a socket that cannot show it.
+      socket = new WebSocket(`${wsUrl}/goof/${instanceId}/${token}`);
 
       socket.addEventListener("open", () => void resync());
       socket.addEventListener("close", () => {
@@ -149,21 +152,25 @@ export function OverlayClient({
 
     if (hasView) {
       void (async () => {
-        const chunk = (await import(
-          /* webpackIgnore: true */ /* turbopackIgnore: true */ `/overlay/${instanceId}/${token}/view/${bundleHash}`
-        )) as ViewChunk;
-        if (disposed) return;
+        try {
+          const chunk = (await import(
+            /* webpackIgnore: true */ /* turbopackIgnore: true */ `/overlay/${instanceId}/${token}/view/${bundleHash}`
+          )) as ViewChunk;
+          if (disposed) return;
 
-        // The audio bridge is handed to the chunk here — capability passing at the view layer.
-        handle = chunk.mount(container, { audio });
-        draw();
-        connect();
+          // The audio bridge is handed to the chunk here — capability passing at the view layer.
+          handle = chunk.mount(container, { audio });
+          draw();
+        } catch {
+          // A bundle that cannot be fetched leaves OBS showing nothing, with no clue why.
+          if (disposed) return;
+          setFailed(true);
+        }
       })();
-    } else {
-      // No view chunk was ever emitted (a soundboard). Nothing to mount; the socket is still
-      // the point, since a press on an audio control arrives over it.
-      connect();
     }
+    // The socket is the point whether or not the view mounted: a soundboard has no view, and a
+    // failed chunk still has to deliver audio and state.
+    connect();
 
     const unblock = () => {
       void audio.resume().then(() => setBlocked(audio.isBlocked()));
@@ -217,6 +224,23 @@ export function OverlayClient({
   return (
     <>
       <div ref={containerRef} style={{ position: "fixed", inset: 0 }} />
+      {failed ? (
+        <div
+          style={{
+            position: "fixed",
+            bottom: 8,
+            left: 8,
+            right: 8,
+            padding: "6px 10px",
+            borderRadius: 6,
+            background: "rgba(0,0,0,0.7)",
+            color: "#fff",
+            font: "500 13px system-ui, sans-serif",
+          }}
+        >
+          This overlay could not load. Reload the source in OBS.
+        </div>
+      ) : null}
       {!preview && blocked ? (
         <div
           style={{

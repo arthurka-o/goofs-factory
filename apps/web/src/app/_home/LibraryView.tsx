@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { LibraryGoofSummary } from "@goofs/types";
 
@@ -10,28 +10,32 @@ import type { LibraryGoofSummary } from "@goofs/types";
  */
 export function LibraryView() {
   const router = useRouter();
-  const [goofs, setGoofs] = useState<LibraryGoofSummary[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [library, setLibrary] = useState<
+    { status: "loading" } | { status: "ready"; goofs: LibraryGoofSummary[] } | { status: "error"; message: string }
+  >({ status: "loading" });
   const [adding, setAdding] = useState<string | null>(null);
 
-  useEffect(() => {
-    let live = true;
-    fetch("/api/library")
-      .then((res) => res.json())
-      .then((body: { ok: boolean; goofs?: LibraryGoofSummary[]; error?: string }) => {
-        if (!live) return;
-        if (body.ok && body.goofs) setGoofs(body.goofs);
-        else setError(body.error ?? "Could not load the library.");
-      })
-      .catch(() => live && setError("Could not reach the server."));
-    return () => {
-      live = false;
-    };
+  const load = useCallback(async () => {
+    setLibrary({ status: "loading" });
+    try {
+      const res = await fetch("/api/library");
+      const body = (await res.json()) as { ok: boolean; goofs?: LibraryGoofSummary[]; error?: string };
+      if (!res.ok || !body.ok || !body.goofs) throw new Error(body.error ?? "Could not load the library.");
+      setLibrary({ status: "ready", goofs: body.goofs });
+    } catch (err) {
+      setLibrary({
+        status: "error",
+        message: err instanceof Error ? err.message : "Could not reach the server.",
+      });
+    }
   }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
 
   async function add(definitionId: string) {
     setAdding(definitionId);
-    setError(null);
     try {
       const res = await fetch(`/api/library/${encodeURIComponent(definitionId)}/install`, {
         method: "POST",
@@ -40,7 +44,10 @@ export function LibraryView() {
       if (!body.ok || !body.instanceId) throw new Error(body.error ?? "Could not add that goof.");
       router.push(`/control/${encodeURIComponent(body.instanceId)}`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setLibrary({
+        status: "error",
+        message: err instanceof Error ? err.message : String(err),
+      });
       setAdding(null);
     }
   }
@@ -48,19 +55,30 @@ export function LibraryView() {
   return (
     <section className="library">
       <div className="library-head">
-        <h2>Goof library</h2>
+        <h1>Goof library</h1>
       </div>
       <p className="muted">Tested, ready-made goofs. Add one, then tweak it in your own words.</p>
 
-      {error && <p className="form-error">{error}</p>}
+      {library.status === "error" ? (
+        <div className="library-error">
+          <p className="form-error" role="alert">
+            {library.message}
+          </p>
+          <button type="button" className="btn-quiet" onClick={() => void load()}>
+            Try again
+          </button>
+        </div>
+      ) : null}
 
-      {goofs === null ? (
-        <p className="muted">Loading…</p>
-      ) : goofs.length === 0 ? (
+      {library.status === "loading" ? (
+        <p className="muted" role="status">
+          Loading the library…
+        </p>
+      ) : library.status === "ready" && library.goofs.length === 0 ? (
         <p className="muted">Nothing in the library yet.</p>
-      ) : (
+      ) : library.status === "ready" ? (
         <ul className="library-grid">
-          {goofs.map((goof) => (
+          {library.goofs.map((goof) => (
             <li key={goof.definitionId} className="librarycard">
               <strong>{goof.name}</strong>
               <p className="muted">{goof.description}</p>
@@ -91,7 +109,7 @@ export function LibraryView() {
                     type="button"
                     className="btn-quiet"
                     disabled={adding !== null}
-                    onClick={() => add(goof.definitionId)}
+                    onClick={() => void add(goof.definitionId)}
                   >
                     {adding === goof.definitionId ? "Adding…" : "Add to my goofs"}
                   </button>
@@ -100,7 +118,7 @@ export function LibraryView() {
             </li>
           ))}
         </ul>
-      )}
+      ) : null}
     </section>
   );
 }

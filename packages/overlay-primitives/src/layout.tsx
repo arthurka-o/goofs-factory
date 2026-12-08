@@ -1,4 +1,5 @@
 import type { CSSProperties, ReactNode } from "react";
+import { KEYFRAMES } from "./motion";
 import { tokens } from "./tokens";
 
 /** Position views with anchors and safe areas, never absolute pixel coordinates. */
@@ -43,6 +44,8 @@ export function Stage({ children }: { children?: ReactNode }) {
         fontWeight: tokens.font.normal,
       }}
     >
+      {/* The named motions need their keyframes; the stage carries them so a view never does. */}
+      <style>{KEYFRAMES}</style>
       {children}
     </div>
   );
@@ -114,9 +117,12 @@ export function Stack({
 export function Panel({
   children,
   padding = tokens.space[4],
+  blur = false,
 }: {
   children?: ReactNode;
   padding?: string;
+  /** A backdrop blur is one blur per frame in OBS, so it is asked for, not assumed. */
+  blur?: boolean;
 }) {
   return (
     <div
@@ -126,7 +132,7 @@ export function Panel({
         borderRadius: tokens.radius.lg,
         boxShadow: tokens.shadow.lg,
         padding,
-        backdropFilter: "blur(8px)",
+        ...(blur ? { backdropFilter: "blur(8px)" } : {}),
       }}
     >
       {children}

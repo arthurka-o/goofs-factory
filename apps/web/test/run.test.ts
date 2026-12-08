@@ -303,3 +303,54 @@ test("a chat turn that writes a version says so, with its changelog", async () =
   const answered = text(RunView({ job: { ...turn, result: { definitionId: "def-1" } }, events: [] }));
   assert.match(answered, /Answered — nothing changed/);
 });
+
+test("the composer is a hero: one named submit, the platform pick, and the seeded starting points", () => {
+  const screen = render("../src/app/_home/MakeGoof.tsx", "MakeGoof", {
+    context: {
+      provider: { name: "test", model: "test", real: true },
+      examples: [
+        { name: "Viewer Spotlight", description: "A randomly chosen viewer gets their picture on stream." },
+        { name: "Bingo Board", description: "A bingo board the streamer writes themselves." },
+      ],
+      platforms: { options: [{ id: "twitch", label: "Twitch" }], default: ["twitch"] },
+    },
+  });
+
+  assert.match(screen, /class="goof-hero"/);
+  assert.match(screen, /goof-hero__title/);
+  assert.match(screen, /goof-hero__subtitle/);
+  assert.match(screen, /Describe the overlay you want on stream/);
+
+  // The heading is a question, and not the sidebar CTA's own words.
+  assert.match(screen, /What would you like on your channel\?/);
+  assert.doesNotMatch(screen, /Make a goof/);
+
+  // One submit, named for what it does, and off while the box is empty.
+  assert.equal(screen.match(/goof-hero__submit/g)?.length, 1);
+  assert.match(screen, /aria-label="Build it"/);
+  assert.match(screen, /disabled/);
+
+  // The field's placeholder shows the shape of a description, and is not a seeded example.
+  assert.match(screen, /placeholder="What viewers type/);
+  assert.doesNotMatch(screen, /placeholder="A randomly chosen viewer/);
+
+  // The platform pick is on the tray and comes preselected.
+  assert.match(screen, /role="radiogroup"/);
+  assert.match(screen, /name="platform"/);
+  assert.match(screen, /checked/);
+  assert.match(screen, /Twitch/);
+
+  // The quick starts are the seeded examples, and there is one example affordance, not two.
+  assert.match(screen, /Viewer Spotlight/);
+  assert.match(screen, /Bingo Board/);
+  assert.doesNotMatch(screen, /Try an example/);
+  assert.doesNotMatch(screen, /newgoof/);
+
+  // The quick starts are pills in a labelled group, not loose text.
+  assert.match(screen, /class="goof-hero__starters"/);
+  assert.match(screen, /aria-label="Start from an example"/);
+  assert.equal(screen.match(/class="goof-hero__starter"/g)?.length, 2);
+
+  // The one submit control is the form's submit, so Enter on it posts.
+  assert.equal(screen.match(/type="submit"/g)?.length, 1);
+});

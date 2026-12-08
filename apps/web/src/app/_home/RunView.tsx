@@ -37,9 +37,20 @@ export interface RunViewProps {
   onNarrow?: (text: string) => void;
   /** "Reword and try again": back to the sentences, with the failing ones marked. */
   onRework?: () => void;
+  /** Start over with an empty box. */
+  onMakeAnother?: () => void;
 }
 
-export function RunView({ job, events, onStop, onEdit, onOverride, onNarrow, onRework }: RunViewProps) {
+export function RunView({
+  job,
+  events,
+  onStop,
+  onEdit,
+  onOverride,
+  onNarrow,
+  onRework,
+  onMakeAnother,
+}: RunViewProps) {
   return (
     <section className="gt">
       <header className="gt-head">
@@ -60,7 +71,7 @@ export function RunView({ job, events, onStop, onEdit, onOverride, onNarrow, onR
         {job.status === "blocked" && job.triage ? (
           <TriageCard report={job.triage} onEdit={onEdit} onOverride={onOverride} onNarrow={onNarrow} />
         ) : null}
-        {job.status === "done" ? <DoneCard job={job} /> : null}
+        {job.status === "done" ? <DoneCard job={job} onMakeAnother={onMakeAnother} /> : null}
         {job.status === "failed" ? <FailedCard job={job} onEdit={onEdit} onRework={onRework} /> : null}
         {job.status === "cancelled" ? (
           <Card glyph="⏸">
@@ -208,7 +219,7 @@ function TriageCard({ report, onEdit, onNarrow, onOverride }: {
   );
 }
 
-function DoneCard({ job }: { job: RunJob }) {
+function DoneCard({ job, onMakeAnother }: { job: RunJob; onMakeAnother?: () => void }) {
   const result = job.result;
   if (job.kind === "chat") {
     return (
@@ -225,7 +236,18 @@ function DoneCard({ job }: { job: RunJob }) {
       {result?.summary ? <p>{result.summary}</p> : null}
       {job.caveats?.length ? <><p className="muted">What it does not do:</p><Lines lines={job.caveats} /></> : null}
       <p>Installed on your overlay.</p>
-      {result?.instanceId ? <a className="primary" href={`/control/${result.instanceId}`}>Open in panel</a> : null}
+      <div className="row">
+        {result?.instanceId ? (
+          <a className="primary" href={`/control/${result.instanceId}`}>
+            Open in panel
+          </a>
+        ) : null}
+        {onMakeAnother ? (
+          <button type="button" className="btn-quiet" onClick={onMakeAnother}>
+            Make another
+          </button>
+        ) : null}
+      </div>
     </Card>
   );
 }
@@ -261,10 +283,10 @@ function FailedCard({ job, onEdit, onRework }: { job: RunJob; onEdit?: () => voi
 
 function Card({ glyph, tone, children }: { glyph: string; tone?: "done" | "failed"; children: ReactNode }) {
   return (
-    <aside className={`gt-pause${tone ? ` gt-pause-${tone}` : ""}`}>
+    <section className={`gt-pause${tone ? ` gt-pause-${tone}` : ""}`}>
       <div className="gt-pause-icon" aria-hidden>{glyph}</div>
       <div className="gt-pause-body">{children}</div>
-    </aside>
+    </section>
   );
 }
 

@@ -19,20 +19,16 @@ import { SettingsView } from "./_home/SettingsView";
 /** Goof-token balance, library, and settings are mocked; goofs, raw usage, and Twitch identity are real. */
 export const dynamic = "force-dynamic";
 
-const SECTIONS: SectionId[] = ["make", "goofs", "usage", "assets", "library", "settings"];
-
 export default async function Home({
   searchParams,
 }: {
-  searchParams: Promise<{ s?: string }>;
+  searchParams: Promise<{ authError?: string }>;
 }) {
   const session = await getSession();
-  if (!session) return <SignIn />;
-
-  const { s } = await searchParams;
-  const initialSection: SectionId = SECTIONS.includes(s as SectionId)
-    ? (s as SectionId)
-    : "make";
+  if (!session) {
+    const { authError } = await searchParams;
+    return <SignIn error={authError} />;
+  }
 
   const { streamer } = session;
   const name = streamer.twitchDisplayName ?? streamer.twitchLogin ?? "signed in";
@@ -85,7 +81,6 @@ export default async function Home({
       account={{ name, login: streamer.twitchLogin, avatar: streamer.twitchProfileImageUrl }}
       goofCount={goofs.length}
       sections={sections}
-      initialSection={initialSection}
     />
   );
 }
