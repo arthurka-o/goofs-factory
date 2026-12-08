@@ -727,21 +727,89 @@ p {
 /* ===================================================================
    LIVE
    =================================================================== */
-.live-preview {
-  min-width: 0;
+/* The deck is the surface; the overlay lives in OBS, so preview is a pop-out and chat is a
+   column the streamer can switch off. */
+.live-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 0.75rem;
+  flex-wrap: wrap;
+}
+.live-chat-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.22rem 0.65rem 0.22rem 0.3rem;
+  background: var(--surface);
+  border-radius: var(--r-pill);
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+.live-chat-toggle:hover:not(:disabled) {
+  color: var(--text);
+}
+.live-chat-toggle[aria-pressed="true"] {
+  color: var(--text);
+  border-color: var(--accent-line);
+}
+.live-chat-track {
+  position: relative;
+  width: 1.9rem;
+  height: 1.05rem;
+  border: 1px solid var(--border);
+  border-radius: var(--r-pill);
+  background: var(--sunk);
+  transition: background 140ms ease, border-color 140ms ease;
+}
+.live-chat-thumb {
+  position: absolute;
+  top: 50%;
+  left: 2px;
+  width: 0.75rem;
+  height: 0.75rem;
+  border-radius: 50%;
+  background: var(--faint);
+  transform: translateY(-50%);
+  transition: transform 140ms ease, background 140ms ease;
+}
+.live-chat-toggle[aria-pressed="true"] .live-chat-track {
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+}
+.live-chat-toggle[aria-pressed="true"] .live-chat-thumb {
+  background: var(--accent);
+  transform: translate(0.83rem, -50%);
 }
 .live-stage {
   display: grid;
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1rem;
-  align-items: start;
+  align-items: stretch;
+}
+.live-deck,
+.live-chat {
+  min-width: 0;
+}
+.live-chat[hidden] {
+  display: none;
 }
 @media (min-width: 1080px) {
   .live-stage {
-    grid-template-columns: minmax(0, 1fr) 22rem;
+    grid-template-columns: minmax(0, 1fr) 340px;
+  }
+  .live-stage-solo {
+    grid-template-columns: minmax(0, 1fr);
   }
   .live-chat {
     min-height: 22rem;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .live-chat-track,
+  .live-chat-thumb {
+    transition: none;
   }
 }
 
