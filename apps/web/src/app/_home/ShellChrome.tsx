@@ -58,7 +58,10 @@ export function ShellChrome({
         Skip to content
       </a>
       <header className="topbar">
-        <div className="topbar-brand">Goofs Factory</div>
+        <div className="topbar-brand">
+          <img className="brand-mark" src="/goof-mark.svg" alt="" />
+          <span>Goofs Factory</span>
+        </div>
 
         <div className="topbar-right">
           {/* Goof tokens are a credit unit that aggregates across vendors, not raw LLM tokens. */}
