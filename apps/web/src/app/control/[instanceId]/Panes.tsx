@@ -11,7 +11,6 @@ import type {
 } from "@goofs/types";
 import { ConfirmDialog } from "@/app/_components/ConfirmDialog";
 import { ActionDeck, settingControls } from "./ActionDeck";
-import { G } from "./guide/Guide";
 
 export interface LogLine {
   level: string;
@@ -45,18 +44,18 @@ export function SetupPane({
 
   return (
     <>
-      <G id="obs" as="section" className="rail-sec">
+      <section className="rail-sec">
         <h3>OBS Browser Source</h3>
         <input readOnly value={overlayUrl} aria-label="OBS browser source URL" onFocus={(e) => e.currentTarget.select()} />
         <p className="muted">
           Add as a Browser Source. Tick &ldquo;Control audio via OBS&rdquo; so speech plays
           without a click.
         </p>
-      </G>
+      </section>
 
       {/* Split from Voices on purpose: "can this platform speak at all" and "which role gets
           which voice" fail independently, and the first one currently does. */}
-      <G id="speech" as="section" className="rail-sec">
+      <section className="rail-sec">
         <h3>Speech</h3>
         <p className="muted">
           {snapshot.tts.configured
@@ -66,9 +65,9 @@ export function SetupPane({
                no vendor of its own uses ${snapshot.tts.defaultProvider}.`
             : `No speech credentials configured — lines run silently (${snapshot.tts.defaultProvider}).`}
         </p>
-      </G>
+      </section>
 
-      <G id="voices" as="section" className="rail-sec">
+      <section className="rail-sec">
         <h3>Voices</h3>
         <VoiceBindings
           bindings={snapshot.instance.voiceBindings}
@@ -77,13 +76,13 @@ export function SetupPane({
           defaultProvider={snapshot.tts.defaultProvider}
           onSave={(bindings) => onPlatform({ type: "setVoiceBindings", bindings })}
         />
-      </G>
+      </section>
 
       {/* These are raw metered quantities, not money: token rates are undefined, so no cost figure is shown. */}
-      <G id="spend" as="section" className="rail-sec">
+      <section className="rail-sec">
         <h3>Spend</h3>
         <Spend usage={snapshot.usage} />
-      </G>
+      </section>
 
       {settings.length > 0 ? (
         <section className="rail-sec">
@@ -98,7 +97,7 @@ export function SetupPane({
         </section>
       ) : null}
 
-      <G id="reset" as="section" className="rail-sec">
+      <section className="rail-sec">
         <h3>Danger zone</h3>
         <button className="danger wide" onClick={() => setConfirmReset(true)}>
           Reset goof state
@@ -106,7 +105,7 @@ export function SetupPane({
         <p className="muted">
           Clears everything this goof has accumulated. Your settings are kept.
         </p>
-      </G>
+      </section>
 
       <ConfirmDialog
         open={confirmReset}
@@ -141,15 +140,15 @@ export function DevPane({
     <>
       {/* The version is the throttle made visible: hold a control down and it climbs in steps,
           not per event. */}
-      <G id="events" as="section" className="rail-sec">
+      <section className="rail-sec">
         <h3>Live updates</h3>
         <p className="muted">
           State version <strong>{snapshot.state.version}</strong> · pushed over the socket,
           coalesced to about frame rate.
         </p>
-      </G>
+      </section>
 
-      <G id="log" as="section" className="rail-sec">
+      <section className="rail-sec">
         <h3>Log</h3>
         {logs.length === 0 ? (
           <p className="muted">Nothing logged yet.</p>
@@ -162,12 +161,12 @@ export function DevPane({
             ))}
           </ul>
         )}
-      </G>
+      </section>
 
-      <G id="state" as="section" className="rail-sec">
+      <section className="rail-sec">
         <h3>Goof state · opaque to the platform</h3>
         <pre>{JSON.stringify(goofState, null, 2)}</pre>
-      </G>
+      </section>
     </>
   );
 }

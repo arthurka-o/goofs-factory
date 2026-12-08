@@ -32,11 +32,6 @@
   --success: #7fd8a6;
   --warn: #f0c15a;
 
-  /* The guide layer is annotation, never product - its own hue, used nowhere else. */
-  --guide: #6fd3c7;
-  --guide-soft: rgba(111, 211, 199, 0.14);
-  --guide-ink: #052b32;
-
   --r-xs: 3px;
   --r-sm: 4px;
   --r-md: 6px;
@@ -404,7 +399,6 @@ p {
   }
 }
 
-/* Carries the guide pin for the status group, so the pin can't land on Start/Stop's. */
 .tally-status {
   display: inline-flex;
   align-items: center;
@@ -1226,8 +1220,6 @@ p {
   color: var(--faint);
 }
 
-/* Shrink-wrapped so the guide pin lands against the board rather than out at the card edge,
-   which read as annotating the empty space beside it. */
 .board-wrap {
   margin-top: 0.85rem;
   width: fit-content;
@@ -1651,204 +1643,6 @@ summary {
 }
 .logs .warn {
   color: var(--warn);
-}
-
-/* ===================================================================
-   GUIDE LAYER — annotation, deliberately not styled like the product
-   =================================================================== */
-.g-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4rem;
-  padding: 0.4rem 0.7rem;
-  border-radius: var(--r-md);
-  border: 1px solid color-mix(in srgb, var(--guide) 40%, transparent);
-  background: var(--guide-soft);
-  color: var(--guide);
-  font-size: 0.82rem;
-  font-weight: 600;
-}
-.g-toggle:hover:not(:disabled) {
-  border-color: var(--guide);
-  background: color-mix(in srgb, var(--guide) 20%, transparent);
-}
-.g-toggle[aria-pressed="true"] {
-  background: var(--guide);
-  border-color: var(--guide);
-  color: var(--guide-ink);
-}
-.g-toggle-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: currentColor;
-}
-
-.g-anchor {
-  position: relative;
-}
-.guiding .g-anchor {
-  outline: 1px dashed color-mix(in srgb, var(--guide) 45%, transparent);
-  outline-offset: 3px;
-  border-radius: var(--r-sm);
-}
-
-.g-pin {
-  position: absolute;
-  top: -0.55rem;
-  right: -0.55rem;
-  z-index: 20;
-  width: 1.15rem;
-  height: 1.15rem;
-  padding: 0;
-  border-radius: 50%;
-  border: 1.5px solid var(--bg);
-  background: var(--guide);
-  color: var(--guide-ink);
-  font-family: var(--mono);
-  font-size: 0.65rem;
-  font-weight: 800;
-  line-height: 1;
-  display: grid;
-  place-items: center;
-  cursor: pointer;
-  transition: transform 120ms ease;
-}
-.g-pin:hover {
-  transform: scale(1.25);
-  border-color: var(--bg);
-}
-.g-pin-active {
-  background: var(--text);
-  color: var(--bg);
-}
-
-.g-dock {
-  position: fixed;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 60;
-  width: min(25rem, 100%);
-  background: var(--surface);
-  border-left: 2px solid var(--guide);
-  display: flex;
-  flex-direction: column;
-  transform: translateX(101%);
-  transition: transform 220ms cubic-bezier(0.4, 0, 0.2, 1);
-  box-shadow: var(--shadow);
-}
-.g-dock-open {
-  transform: none;
-}
-@media (max-width: 640px) {
-  .g-dock {
-    top: auto;
-    width: 100%;
-    height: 78dvh;
-    border-left: 0;
-    border-top: 2px solid var(--guide);
-    transform: translateY(101%);
-  }
-  .g-dock-open {
-    transform: none;
-  }
-}
-
-.g-dock-head {
-  display: flex;
-  align-items: center;
-  padding: 0.75rem 1rem;
-  background: var(--guide-soft);
-  border-bottom: 1px solid var(--border);
-}
-.g-dock-eyebrow {
-  font-family: var(--mono);
-  font-size: 0.69rem;
-  font-weight: 700;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: var(--guide);
-}
-.g-dock-close {
-  margin-left: auto;
-  width: 1.6rem;
-  height: 1.6rem;
-  padding: 0;
-  line-height: 1;
-  font-size: 1rem;
-  color: var(--muted);
-}
-.g-dock-body {
-  overflow-y: auto;
-  padding: 1.1rem 1rem 2.5rem;
-}
-.g-dock-body h2 {
-  margin: 0.55rem 0 0;
-  font-size: 1.15rem;
-  font-weight: 600;
-  letter-spacing: -0.02em;
-  line-height: 1.3;
-}
-.g-sec {
-  margin-top: 1.25rem;
-}
-.g-sec p {
-  margin: 0;
-  font-size: 0.88rem;
-  line-height: 1.62;
-  color: var(--muted);
-}
-.g-where {
-  display: block;
-  padding: 0.45rem 0.6rem;
-  border-radius: var(--r-sm);
-  background: var(--accent-soft);
-  border: 1px solid color-mix(in srgb, var(--accent) 26%, transparent);
-  color: var(--accent);
-  font-size: 0.72rem;
-  word-break: break-all;
-}
-.g-code {
-  padding: 0.7rem 0.75rem;
-  font-size: 0.72rem;
-  line-height: 1.6;
-  white-space: pre;
-}
-
-.g-status {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  padding: 0.15rem 0.55rem;
-  border-radius: var(--r-sm);
-  border: 1px solid;
-  font-size: 0.7rem;
-  font-weight: 700;
-  letter-spacing: 0.02em;
-}
-.g-status::before {
-  content: "";
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: currentColor;
-}
-.g-status-verified {
-  color: var(--success);
-  border-color: color-mix(in srgb, var(--success) 40%, transparent);
-  background: color-mix(in srgb, var(--success) 12%, transparent);
-}
-.g-status-partial,
-.g-status-written {
-  color: var(--warn);
-  border-color: color-mix(in srgb, var(--warn) 40%, transparent);
-  background: color-mix(in srgb, var(--warn) 12%, transparent);
-}
-.g-status-redesign {
-  color: var(--guide);
-  border-color: color-mix(in srgb, var(--guide) 40%, transparent);
-  background: var(--guide-soft);
 }
 
 /* ===================================================================
@@ -2283,8 +2077,8 @@ h2 {
   font-size: 1rem;
   line-height: 1;
 }
-/* The panel brings its own outer container (`.studio`, from the guide layer). Inside the
-   shell's `.content` its centring and padding are redundant — strip them and let it fill. */
+/* The panel brings its own outer container (`.studio`). Inside the shell's `.content` its
+   centring and padding are redundant — strip them and let it fill. */
 .content > .studio {
   max-width: none;
   margin: 0;
@@ -2345,7 +2139,6 @@ h2 {
   .btn-quiet,
   .assetcard-del,
   .drawer-close,
-  .g-dock-close,
   .accountmenu-trigger {
     min-height: 44px;
   }

@@ -3,7 +3,6 @@
 import { useState } from "react";
 import type { ControlDescriptor, ControlValue } from "@goofs/goof-sdk";
 import type { StoredAsset } from "@/lib/asset-types";
-import { G } from "./guide/Guide";
 
 /** Render only the control kinds a goof declares; never hardcode a goof's actions (reroll, mark square) here. */
 function isAction(control: ControlDescriptor): boolean {
@@ -134,7 +133,7 @@ function Block({
   return (
     <>
       {actions.length > 0 ? (
-        <G id="deck" className="deck">
+        <div className="deck">
           {actions.map((control) => (
             <ActionTile
               key={control.id}
@@ -148,17 +147,17 @@ function Block({
               imageAssets={imageAssets}
             />
           ))}
-        </G>
+        </div>
       ) : null}
 
       {boards.map((control) => (
-        <G id="board" key={control.id} className="board-wrap">
+        <div className="board-wrap" key={control.id}>
           <Board control={control} disabled={disabled} onDispatch={onDispatch} />
-        </G>
+        </div>
       ))}
 
       {fields.length > 0 ? (
-        <G id="fields" className="deck-fields">
+        <div className="deck-fields">
           {fields.map((control) => (
             <Field
               key={control.id}
@@ -168,7 +167,7 @@ function Block({
               onDispatch={onDispatch}
             />
           ))}
-        </G>
+        </div>
       ) : null}
     </>
   );
