@@ -11,27 +11,17 @@ export function OverlayPreview({
   instanceId,
   overlayToken,
   running,
-  wide,
-  onToggleWide,
-  fixed = false,
   unmuted = false,
   hasView,
 }: {
   instanceId: string;
   overlayToken: string;
   running: boolean;
-  /** Controlled by the panel — it drives the desk grid, not just this card. */
-  wide: boolean;
-  onToggleWide?: () => void;
-  fixed?: boolean;
-  /** Come up with audio on — test mode is "watching my own stream", and that has sound. */
+  /** Come up with audio on — rehearsal is "watching my own stream", and that has sound. */
   unmuted?: boolean;
   /** False for a goof with no `view.tsx`: the frame is still mounted for its audio, but it draws nothing. */
   hasView: boolean;
 }) {
-  const [collapsed, setCollapsed] = useState(false);
-  const showStage = fixed || !collapsed;
-
   const base = `/overlay/${instanceId}/${overlayToken}`;
 
   const openWindow = useCallback(() => {
@@ -39,7 +29,7 @@ export function OverlayPreview({
   }, [base, instanceId]);
 
   return (
-    <div className={wide ? "preview preview-wide" : "preview"}>
+    <div className="preview">
       <div className="preview-bar">
         <span className="preview-title">Preview</span>
         <span className="preview-sub muted">what your audience sees</span>
@@ -47,34 +37,14 @@ export function OverlayPreview({
           <button className="btn-quiet" onClick={openWindow} disabled={!running}>
             Window
           </button>
-          {fixed ? null : (
-            <>
-              <button
-                className="btn-quiet"
-                onClick={onToggleWide}
-                disabled={!running}
-              >
-                {wide ? "Shrink" : "Expand"}
-              </button>
-              <button
-                className="btn-quiet"
-                onClick={() => setCollapsed((c) => !c)}
-                aria-expanded={!collapsed}
-              >
-                {collapsed ? "Show" : "Hide"}
-              </button>
-            </>
-          )}
         </div>
       </div>
-      {showStage ? (
-        <PreviewStage
-          src={`${base}?preview=1`}
-          running={running}
-          unmuted={unmuted}
-          hasView={hasView}
-        />
-      ) : null}
+      <PreviewStage
+        src={`${base}?preview=1`}
+        running={running}
+        unmuted={unmuted}
+        hasView={hasView}
+      />
     </div>
   );
 }

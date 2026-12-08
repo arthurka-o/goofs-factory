@@ -13,10 +13,13 @@ import { RuntimeWaiting } from "./RuntimeWaiting";
 
 export default async function ControlPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ instanceId: string }>;
+  searchParams: Promise<{ step?: string }>;
 }) {
   const { instanceId } = await params;
+  const { step } = await searchParams;
   const { session, instance } = await requireInstanceOwnership(instanceId);
 
   const { streamer } = session;
@@ -79,6 +82,7 @@ export default async function ControlPage({
       snapshot={result.snapshot}
       overlayUrl={`${env.siteUrl}/overlay/${instance.id}/${instance.overlayToken}`}
       wsUrl={env.runtimeWsUrl}
+      initialStep={step}
     />
   );
 }
