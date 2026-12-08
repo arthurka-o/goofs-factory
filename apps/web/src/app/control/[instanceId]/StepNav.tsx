@@ -23,10 +23,12 @@ export function defaultStep(running: boolean, panelMode: PanelMode): Step {
 export function StepNav({
   step,
   running,
+  panelMode,
   onSelect,
 }: {
   step: Step;
   running: boolean;
+  panelMode: PanelMode;
   onSelect: (step: Step) => void;
 }) {
   return (
@@ -44,7 +46,9 @@ export function StepNav({
                 {index + 1}
               </span>
               <span className="step-label">{s.label}</span>
-              {s.id === "live" && running ? (
+              {running &&
+              ((s.id === "live" && panelMode === "live") ||
+                (s.id === "rehearse" && panelMode !== "live")) ? (
                 <span className="step-live" role="img" aria-label="Goof is running">
                   <span className="step-live-dot" />
                 </span>

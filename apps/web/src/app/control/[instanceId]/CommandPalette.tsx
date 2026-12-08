@@ -22,11 +22,16 @@ export function CommandPalette({
   const cancelRef = useRef<HTMLButtonElement>(null);
   const listId = useId();
   const idPrefix = useId();
+  const confirmTitleId = useId();
+  const confirmBodyId = useId();
   const optionId = (id: string) => `${idPrefix}-${id}`;
 
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
-  const [pending, setPending] = useState<PaletteCommand | null>(null);
+  // The confirm holds the command's id, not the object: a resync may rebuild the list while the
+  // question is up, and the answer must run the command as it is now.
+  const [pendingId, setPendingId] = useState<string | null>(null);
+  const pending = pendingId ? (commands.find((command) => command.id === pendingId) ?? null) : null;
 
   useEffect(() => {
     const dialog = ref.current;
@@ -34,7 +39,7 @@ export function CommandPalette({
     if (open && !dialog.open) {
       setQuery("");
       setActive(0);
-      setPending(null);
+      setPendingId(null);
       dialog.showModal();
       inputRef.current?.focus();
     }
@@ -54,6 +59,16 @@ export function CommandPalette({
   const index = flat.length === 0 ? 0 : Math.min(active, flat.length - 1);
   const current = flat[index];
 
+  // A disabled entry is a status, not a destination: keep the highlight on something runnable.
+  useEffect(() => {
+    setActive((previous) => {
+      if (flat.length === 0) return 0;
+      if (!flat[previous]?.disabled) return previous;
+      const first = flat.findIndex((command) => !command.disabled);
+      return first === -1 ? 0 : first;
+    });
+  }, [flat]);
+
   const currentId = current?.id;
   useEffect(() => {
     if (!currentId) return;
@@ -63,28 +78,39 @@ export function CommandPalette({
   const choose = (command: PaletteCommand) => {
     if (command.disabled) return;
     if (command.confirm) {
-      setPending(command);
+      setPendingId(command.id);
       return;
     }
     onRun(command);
   };
 
+  const move = (from: number, delta: number) => {
+    if (flat.length === 0) return;
+    for (let distance = 1; distance <= flat.length; distance++) {
+      const next = (from + delta * distance + flat.length * distance) % flat.length;
+      if (!flat[next]?.disabled) {
+        setActive(next);
+        return;
+      }
+    }
+  };
+
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === "ArrowDown") {
       event.preventDefault();
-      if (flat.length > 0) setActive((index + 1) % flat.length);
+      move(index, 1);
     } else if (event.key === "ArrowUp") {
       event.preventDefault();
-      if (flat.length > 0) setActive((index - 1 + flat.length) % flat.length);
+      move(index, -1);
     } else if (event.key === "Enter") {
       event.preventDefault();
       if (current) choose(current);
     } else if (event.key === "Home") {
       event.preventDefault();
-      setActive(0);
+      move(-1, 1);
     } else if (event.key === "End") {
       event.preventDefault();
-      setActive(Math.max(flat.length - 1, 0));
+      move(flat.length, -1);
     }
   };
 
@@ -92,10 +118,13 @@ export function CommandPalette({
     <dialog
       ref={ref}
       className="palette"
-      aria-label="Commands"
+      aria-label={pending ? undefined : "Commands"}
+      aria-labelledby={pending ? confirmTitleId : undefined}
+      aria-describedby={pending?.confirm?.body ? confirmBodyId : undefined}
+      role={pending ? "alertdialog" : undefined}
       onCancel={(event) => {
         event.preventDefault();
-        if (pending) setPending(null);
+        if (pending) setPendingId(null);
         else onClose();
       }}
       onClose={onClose}
@@ -106,20 +135,24 @@ export function CommandPalette({
       <div className="palette-box">
         {pending ? (
           <div className="palette-confirm">
-            <h2 className="palette-confirm-title">{pending.confirm?.title}</h2>
+            <h2 className="palette-confirm-title" id={confirmTitleId}>
+              {pending.confirm?.title}
+            </h2>
             {pending.confirm?.body ? (
-              <p className="palette-confirm-body">{pending.confirm.body}</p>
+              <p className="palette-confirm-body" id={confirmBodyId}>
+                {pending.confirm.body}
+              </p>
             ) : null}
             <div className="palette-confirm-actions">
-              <button ref={cancelRef} type="button" onClick={() => setPending(null)}>
+              <button ref={cancelRef} type="button" onClick={() => setPendingId(null)}>
                 Cancel
               </button>
               <button
                 type="button"
-                className="primary"
+                className={pending.confirm?.tone === "danger" ? "danger-solid" : "primary"}
                 onClick={() => {
                   const command = pending;
-                  setPending(null);
+                  setPendingId(null);
                   if (command) onRun(command);
                 }}
               >
@@ -165,45 +198,50 @@ export function CommandPalette({
               <kbd className="palette-key">esc</kbd>
             </div>
 
-            <div className="palette-list" id={listId} role="listbox" aria-label="Commands">
-              {groups.length === 0 ? (
-                <p className="palette-empty">Nothing matches “{query}”.</p>
-              ) : null}
-              {groups.map((group) => (
-                <div
-                  className="palette-group"
-                  key={group.name}
-                  role="group"
-                  aria-label={group.name}
-                >
-                  <div className="palette-group-name" aria-hidden>
-                    {group.name}
+            <div className="palette-list">
+              <div id={listId} role="listbox" aria-label="Commands">
+                {groups.map((group) => (
+                  <div
+                    className="palette-group"
+                    key={group.name}
+                    role="group"
+                    aria-label={group.name}
+                  >
+                    <div className="palette-group-name" aria-hidden>
+                      {group.name}
+                    </div>
+                    {group.items.map((item) => {
+                      const itemIndex = flat.indexOf(item);
+                      const selected = itemIndex === index;
+                      return (
+                        <button
+                          key={item.id}
+                          id={optionId(item.id)}
+                          type="button"
+                          role="option"
+                          tabIndex={-1}
+                          aria-selected={selected}
+                          className={selected ? "palette-item on" : "palette-item"}
+                          disabled={item.disabled}
+                          onMouseMove={() => setActive(itemIndex)}
+                          onClick={() => choose(item)}
+                        >
+                          <span className="palette-label">{item.label}</span>
+                          {item.hint ? <span className="palette-hint">{item.hint}</span> : null}
+                          {item.disabled && item.disabledReason ? (
+                            <span className="palette-why">{item.disabledReason}</span>
+                          ) : null}
+                        </button>
+                      );
+                    })}
                   </div>
-                  {group.items.map((item) => {
-                    const itemIndex = flat.indexOf(item);
-                    const selected = itemIndex === index;
-                    return (
-                      <button
-                        key={item.id}
-                        id={optionId(item.id)}
-                        type="button"
-                        role="option"
-                        aria-selected={selected}
-                        className={selected ? "palette-item on" : "palette-item"}
-                        disabled={item.disabled}
-                        onMouseMove={() => setActive(itemIndex)}
-                        onClick={() => choose(item)}
-                      >
-                        <span className="palette-label">{item.label}</span>
-                        {item.hint ? <span className="palette-hint">{item.hint}</span> : null}
-                        {item.disabled && item.disabledReason ? (
-                          <span className="palette-why">{item.disabledReason}</span>
-                        ) : null}
-                      </button>
-                    );
-                  })}
-                </div>
-              ))}
+                ))}
+              </div>
+              {groups.length === 0 ? (
+                <p className="palette-empty" role="status">
+                  Nothing matches “{query}”.
+                </p>
+              ) : null}
             </div>
 
             <div className="palette-foot">

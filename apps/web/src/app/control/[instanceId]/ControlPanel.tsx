@@ -87,9 +87,10 @@ export function ControlPanel({
     return () => clearTimeout(timer);
   }, [notice]);
   const [drawer, setDrawer] = useState<null | "revise" | "developer">(null);
+  const [revealVersions, setRevealVersions] = useState(false);
   // Moving a running live goof into rehearsal really does cut it off from the channel, so that
   // direction asks first. The other direction is the point of going live and does not.
-  const [pendingStep, setPendingStep] = useState<Step | null>(null);
+  const [pendingStep, setPendingStep] = useState<{ step: Step; target?: string } | null>(null);
   // The take waiting on a confirmation: playing one clears the goof's state, so it asks first.
   const [pendingTake, setPendingTake] = useState<{
     index: number;
@@ -111,6 +112,10 @@ export function ControlPanel({
   // The command palette: every action in one fuzzy search, and the ids of what ran last.
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [recentIds, setRecentIds] = useState<string[]>([]);
+  const recentsLoaded = useRef(false);
+  // Live's chat column: a stored choice wins; with none, chat follows the goof.
+  const [liveChatChoice, setLiveChatChoice] = useState<boolean | null>(null);
+  const liveChatOpen = liveChatChoice ?? running;
   // A section a command sent the streamer to, scrolled into view once its step has rendered.
   const [revealTarget, setRevealTarget] = useState<string | null>(null);
   // The shortcut label is the platform's: ⌘ on a Mac, Ctrl everywhere else. Resolved after mount.
@@ -127,23 +132,47 @@ export function ControlPanel({
   useEffect(() => {
     try {
       const raw = localStorage.getItem(RECENT_KEY);
-      if (raw) setRecentIds(JSON.parse(raw) as string[]);
+      const parsed: unknown = raw ? JSON.parse(raw) : null;
+      if (Array.isArray(parsed)) {
+        setRecentIds(parsed.filter((entry): entry is string => typeof entry === "string"));
+      }
     } catch {
       /* no recents: the palette still has every command */
     }
+    recentsLoaded.current = true;
   }, []);
 
+  useEffect(() => {
+    if (!recentsLoaded.current) return;
+    try {
+      localStorage.setItem(RECENT_KEY, JSON.stringify(recentIds));
+    } catch {
+      /* the list is a convenience, not state */
+    }
+  }, [recentIds]);
+
   const remember = useCallback((id: string) => {
-    setRecentIds((previous) => {
-      const next = [id, ...previous.filter((entry) => entry !== id)].slice(0, RECENTS_MAX);
-      try {
-        localStorage.setItem(RECENT_KEY, JSON.stringify(next));
-      } catch {
-        /* the list is a convenience, not state */
-      }
-      return next;
-    });
+    setRecentIds((previous) => [id, ...previous.filter((entry) => entry !== id)].slice(0, RECENTS_MAX));
   }, []);
+
+  useEffect(() => {
+    try {
+      const stored = localStorage.getItem(`goofs:live-chat:${instanceId}`);
+      if (stored === "on" || stored === "off") setLiveChatChoice(stored === "on");
+    } catch {
+      /* no stored choice: chat follows the goof */
+    }
+  }, [instanceId]);
+
+  const toggleLiveChat = useCallback(() => {
+    const next = !liveChatOpen;
+    setLiveChatChoice(next);
+    try {
+      localStorage.setItem(`goofs:live-chat:${instanceId}`, next ? "on" : "off");
+    } catch {
+      /* the toggle still works for this visit */
+    }
+  }, [instanceId, liveChatOpen]);
 
   const resync = useCallback(async () => {
     const res = await fetch(`/api/instances/${instanceId}/snapshot`, { cache: "no-store" });
@@ -369,14 +398,16 @@ export function ControlPanel({
   // Cmd/Ctrl+K toggles the palette from any step; the dialog itself owns Escape and focus.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "k") {
-        e.preventDefault();
-        setPaletteOpen((open) => !open);
-      }
+      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.key.toLowerCase() !== "k") return;
+      e.preventDefault();
+      if (e.repeat) return;
+      // Another modal owns the keyboard: closing it is its own Escape, not a palette on top.
+      if (!paletteOpen && document.querySelector("dialog[open]")) return;
+      setPaletteOpen((open) => !open);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [paletteOpen]);
 
   // The palette closes before its command runs, so the step it asked for is already committed
   // when this scrolls it into view.
@@ -416,9 +447,9 @@ export function ControlPanel({
     }
   };
 
-  const selectStep = (next: Step) => {
+  const selectStep = (next: Step, target?: string) => {
     if (next === "rehearse" && running && panelMode === "live") {
-      setPendingStep(next);
+      setPendingStep({ step: next, target });
       return;
     }
     applyStep(next);
@@ -472,7 +503,7 @@ export function ControlPanel({
     if (aligned.current) return;
     aligned.current = true;
     if (step === "rehearse" && panelMode !== "test") {
-      if (running && panelMode === "live") setPendingStep("rehearse");
+      if (running && panelMode === "live") setPendingStep({ step: "rehearse" });
       else void switchMode({ type: "setPanelMode", mode: "test" });
     }
     if (step === "live" && panelMode !== "live") {
@@ -521,8 +552,8 @@ export function ControlPanel({
   }, [instanceId, snapshot.instance.overlayToken]);
 
   const goTo = (next: Step, target?: string) => {
-    selectStep(next);
-    if (target) setRevealTarget(target);
+    setDrawer(null);
+    selectStep(next, target);
   };
 
   // Every action on the page, in the order the palette lists it when the search is empty.
@@ -546,9 +577,40 @@ export function ControlPanel({
       title: `Reset ${snapshot.definition.name}'s state?`,
       body: "Everything it has accumulated is cleared. Its settings, voices and version are kept, and it works while the goof is running.",
       label: "Reset state",
+      tone: "danger",
     },
     run: () => void platform({ type: "resetState" }),
   });
+
+  // The goof's own deck, searchable: a button runs, a picked audio or image action uses its pick.
+  for (const control of deckActions(controls)) {
+    if (control.kind === "button") {
+      add({
+        id: `control.${control.id}`,
+        label: control.label,
+        group: "Controls",
+        keywords: `goof control ${control.group ?? ""}`,
+        run: () => void dispatchControl(control.id, null),
+      });
+      continue;
+    }
+    if (control.kind !== "audio" && control.kind !== "image") continue;
+    const value = values[control.id];
+    const picked = typeof value === "string" ? value : "";
+    add({
+      id: `control.${control.id}`,
+      label: control.label,
+      group: "Controls",
+      hint: picked ? undefined : `no ${control.kind}`,
+      keywords: `goof control ${control.group ?? ""}`,
+      disabled: picked === "",
+      disabledReason:
+        picked === ""
+          ? `Pick ${control.kind === "audio" ? "a clip" : "an image"} on the deck first`
+          : undefined,
+      run: () => void dispatchControl(control.id, picked),
+    });
+  }
 
   add({
     id: "step.ready",
@@ -598,16 +660,6 @@ export function ControlPanel({
       run: () => void switchMode({ type: "setChatMode", mode: "live" }),
     });
 
-    if (rehearsal.takes.length === 0) {
-      add({
-        id: "take.none",
-        label: "No takes to play",
-        group: "Takes",
-        disabled: true,
-        disabledReason: "This goof ships no test cases",
-        run: () => {},
-      });
-    }
     if (chatMode === "dry") {
       for (const take of rehearsal.takes) {
         add({
@@ -655,14 +707,32 @@ export function ControlPanel({
     }
   }
 
-  add({
-    id: "takes.open",
-    label: panelMode === "test" ? "Open chat & takes" : "Open chat",
-    group: "Takes",
-    keywords: "feed messages inject compose rehearse",
-    run: () => goTo("rehearse", ".rehearse-chat"),
-  });
+  if (panelMode === "live") {
+    add({
+      id: "live.chat",
+      label: liveChatOpen ? "Hide chat" : "Show chat",
+      group: "Live",
+      hint: liveChatOpen ? "on" : "off",
+      keywords: "chat feed twitch column",
+      run: toggleLiveChat,
+    });
+  } else {
+    add({
+      id: "takes.open",
+      label: "Open chat & takes",
+      group: "Takes",
+      keywords: "feed messages inject compose rehearse",
+      run: () => goTo("rehearse", ".rehearse-chat"),
+    });
+  }
 
+  add({
+    id: "setup.overlay",
+    label: "Setup: Overlay in OBS",
+    group: "Setup",
+    keywords: "browser source url obs",
+    run: () => goTo("ready", "#ready-card-overlay"),
+  });
   add({
     id: "setup.copy",
     label: "Copy OBS browser-source URL",
@@ -697,14 +767,20 @@ export function ControlPanel({
     label: "Ask for a change",
     group: "Ask & versions",
     keywords: "revise improve chat edit",
-    run: () => setDrawer("revise"),
+    run: () => {
+      setRevealVersions(false);
+      setDrawer("revise");
+    },
   });
   add({
     id: "versions.open",
     label: "Open versions",
     group: "Ask & versions",
     keywords: "history rollback changelog",
-    run: () => setDrawer("revise"),
+    run: () => {
+      setRevealVersions(true);
+      setDrawer("revise");
+    },
   });
 
   add({
@@ -736,7 +812,7 @@ export function ControlPanel({
     <div className="studio">
       <ControlHeader
         name={snapshot.definition.name}
-        version={snapshot.instance.pinnedVersion}
+        version={liveSnapshot.instance.pinnedVersion}
         running={running}
         usage={usage}
         connected={connected}
@@ -764,7 +840,7 @@ export function ControlPanel({
         </p>
       ) : null}
 
-      <StepNav step={step} running={running} onSelect={selectStep} />
+      <StepNav step={step} running={running} panelMode={panelMode} onSelect={selectStep} />
 
       {step === "ready" ? (
         <ReadyStep
@@ -816,13 +892,14 @@ export function ControlPanel({
           instanceId={instanceId}
           overlayToken={snapshot.instance.overlayToken}
           running={running}
-          hasView={hasView}
           controls={controls}
           values={values}
           audioAssets={audioAssets}
           imageAssets={imageAssets}
           messages={messages}
           pool={pool}
+          chatOpen={liveChatOpen}
+          onToggleChat={toggleLiveChat}
           onDispatch={(id, value) => void dispatchControl(id, value)}
           onUpload={upload}
           onStart={start}
@@ -845,10 +922,17 @@ export function ControlPanel({
       <Drawer
         open={drawer !== null}
         title={drawer ? DRAWER_LABEL[drawer] : ""}
-        onClose={() => setDrawer(null)}
+        onClose={() => {
+          setDrawer(null);
+          setRevealVersions(false);
+        }}
       >
         {drawer === "revise" ? (
-          <VersionsAndChanges instanceId={instanceId} onChanged={() => void resync()} />
+          <VersionsAndChanges
+            instanceId={instanceId}
+            reveal={revealVersions ? "versions" : null}
+            onChanged={() => void resync()}
+          />
         ) : drawer === "developer" ? (
           <DevPane version={version} goofState={goofState} logs={logs} />
         ) : null}
@@ -863,6 +947,7 @@ export function ControlPanel({
           if (pendingTake) startTake(pendingTake);
           setPendingTake(null);
         }}
+        tone="primary"
       >
         <p>
           A take starts {snapshot.definition.name} over from scratch, so anything it has
@@ -878,8 +963,11 @@ export function ControlPanel({
         onConfirm={() => {
           const next = pendingStep;
           setPendingStep(null);
-          if (next) applyStep(next);
+          if (!next) return;
+          applyStep(next.step);
+          if (next.target) setRevealTarget(next.target);
         }}
+        tone="primary"
       >
         <p>
           The goof is running live. Rehearsal switches it to the simulated chat cast, so it stops
