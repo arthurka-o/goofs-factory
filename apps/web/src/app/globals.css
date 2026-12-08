@@ -22,13 +22,14 @@
   --muted: #b8ac98;
   --faint: #a29682;
 
-  /* Burnt orange, the one accent. Its ink is near-black: white on it is 2.9:1 and fails AA. */
-  --accent: #f88123;
-  --accent-ink: #1b0d02;
-  --accent-soft: rgba(248, 129, 35, 0.16);
-  --accent-line: rgba(248, 129, 35, 0.42);
+  /* Mascot green, the one accent. Its ink is near-black: white on it is 1.8:1 and fails AA. */
+  --accent: #8fd274;
+  --accent-ink: #0d1408;
+  --accent-soft: rgba(143, 210, 116, 0.16);
+  --accent-line: rgba(143, 210, 116, 0.42);
 
   --danger: #ff8b7e;
+  --danger-ink: #1b0705;
   --success: #7fd8a6;
   --warn: #f0c15a;
 
@@ -124,6 +125,17 @@ p {
 .muted {
   color: var(--muted);
   font-size: 0.85rem;
+}
+
+/* ===================================================================
+   BRAND MARK
+   =================================================================== */
+/* The mascot, seated next to the wordmark. Same art as the favicon. */
+.brand-mark {
+  display: block;
+  flex: none;
+  width: 1.6rem;
+  height: 1.6rem;
 }
 
 /* ===================================================================
@@ -1722,7 +1734,7 @@ button.danger {
 button.danger-solid {
   background: var(--danger);
   border-color: var(--danger);
-  color: #1b0705;
+  color: var(--danger-ink);
   font-weight: 650;
 }
 button.danger-solid:hover:not(:disabled) {
@@ -2774,9 +2786,9 @@ h2 {
   justify-content: center;
   font-size: 0.7rem;
   line-height: 1;
-  color: var(--accent-ink);
+  color: var(--danger-ink);
   background: var(--danger);
-  border: 1px solid rgba(27, 13, 2, 0.35);
+  border: 1px solid rgba(27, 7, 5, 0.35);
   border-radius: 50%;
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
 }

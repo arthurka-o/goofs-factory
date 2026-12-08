@@ -14,7 +14,10 @@ export function SignIn({ error }: { error?: string }) {
   return (
     <main className="signin">
       <header className="signin-top">
-        <span className="signin-mark">Goofs Factory</span>
+        <span className="signin-mark">
+          <img className="brand-mark" src="/goof-mark.svg" alt="" />
+          <span>Goofs Factory</span>
+        </span>
         <span className="signin-status">Stream tools</span>
       </header>
 
