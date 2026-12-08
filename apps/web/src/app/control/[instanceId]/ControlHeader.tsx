@@ -1,28 +1,25 @@
 "use client";
 
 import type { InstanceUsage } from "@goofs/types";
-import { MoreMenu } from "./MoreMenu";
 import { SpendTally } from "./Spend";
 
-/** Identity and health only: what this goof is, whether it runs, and where the overflow lives. */
+/** Identity and health only: what this goof is, whether it runs, and the way into every command. */
 export function ControlHeader({
   name,
   version,
   running,
   usage,
   connected,
-  onAsk,
-  onDeveloper,
-  onReset,
+  modLabel,
+  onCommands,
 }: {
   name: string;
   version: number;
   running: boolean;
   usage: InstanceUsage;
   connected: boolean;
-  onAsk: () => void;
-  onDeveloper: () => void;
-  onReset: () => void;
+  modLabel: string;
+  onCommands: () => void;
 }) {
   return (
     <header className="control-head">
@@ -44,7 +41,15 @@ export function ControlHeader({
             Reconnecting…
           </span>
         )}
-        <MoreMenu onAsk={onAsk} onDeveloper={onDeveloper} onReset={onReset} />
+        <button
+          type="button"
+          className="cmd-trigger"
+          aria-haspopup="dialog"
+          onClick={onCommands}
+        >
+          <span>Commands</span>
+          <kbd>{modLabel} K</kbd>
+        </button>
       </div>
     </header>
   );

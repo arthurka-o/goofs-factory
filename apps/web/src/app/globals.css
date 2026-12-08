@@ -450,58 +450,19 @@ p {
 }
 
 /* ===================================================================
-   MORE MENU
+   COMMAND TRIGGER
    =================================================================== */
-.more {
-  position: relative;
-}
-.more-trigger {
+.cmd-trigger {
   display: inline-flex;
   align-items: center;
-  gap: 0.3rem;
+  gap: 0.45rem;
   padding: 0.3rem 0.65rem;
   font-size: 0.78rem;
   color: var(--muted);
 }
-.more-trigger[aria-expanded="true"] {
+.cmd-trigger:hover:not(:disabled) {
   color: var(--text);
   border-color: var(--accent-line);
-}
-.more-menu {
-  position: absolute;
-  right: 0;
-  top: calc(100% + 0.35rem);
-  z-index: 40;
-  min-width: 13rem;
-  padding: 0.3rem;
-  display: flex;
-  flex-direction: column;
-  background: var(--raised);
-  border: 1px solid var(--border);
-  border-radius: var(--r-md);
-  box-shadow: var(--shadow);
-}
-.more-item {
-  width: 100%;
-  text-align: left;
-  padding: 0.5rem 0.6rem;
-  border: 0;
-  border-radius: var(--r-sm);
-  background: transparent;
-  font-size: 0.82rem;
-  font-weight: 500;
-}
-.more-item:hover:not(:disabled),
-.more-item:focus-visible {
-  background: var(--accent-soft);
-}
-.more-item-danger {
-  color: var(--danger);
-}
-.more-sep {
-  height: 1px;
-  margin: 0.25rem 0;
-  background: var(--border);
 }
 
 /* ===================================================================
@@ -3678,4 +3639,222 @@ h2 {
 
 .gt-pause-done {
   background: color-mix(in srgb, var(--accent) 6%, var(--sunk));
+}
+
+/* ===================================================================
+   COMMAND PALETTE
+   =================================================================== */
+/* The shortcut chips share one look: the header trigger, the search box and the footer. */
+.cmd-trigger kbd,
+.palette-key,
+.palette-foot kbd {
+  padding: 0.05rem 0.32rem;
+  border: 1px solid var(--border);
+  border-radius: var(--r-xs);
+  background: var(--raised);
+  color: var(--faint);
+  font-family: var(--mono);
+  font-size: 0.66rem;
+  line-height: 1.5;
+}
+
+/* A native modal dialog: the focus trap, Escape and the inert page behind it are the platform's. */
+.palette {
+  width: min(42rem, calc(100vw - 2rem));
+  max-width: 100%;
+  max-height: min(36rem, calc(100dvh - 3rem));
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+.palette::backdrop {
+  background: rgba(13, 11, 8, 0.72);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
+.palette[open] {
+  animation: palette-in 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+@keyframes palette-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .palette[open] {
+    animation: none;
+  }
+}
+.palette-box {
+  display: flex;
+  flex-direction: column;
+  max-height: inherit;
+}
+.palette-search {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.85rem 1rem;
+  border-bottom: 1px solid var(--border-soft);
+}
+.palette-mark {
+  flex: none;
+  display: inline-flex;
+  color: var(--faint);
+}
+.palette-search input {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 1rem;
+  font-weight: 500;
+}
+.palette-search input:focus,
+.palette-search input:focus-visible {
+  outline: none;
+  border-color: transparent;
+  box-shadow: none;
+}
+.palette-search input::placeholder {
+  color: var(--faint);
+}
+.palette-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0.35rem;
+}
+.palette-group {
+  padding-bottom: 0.3rem;
+}
+.palette-group-name {
+  padding: 0.5rem 0.65rem 0.25rem;
+  font-family: var(--mono);
+  font-size: 0.63rem;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+.palette-item {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  width: 100%;
+  padding: 0.5rem 0.65rem;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.88rem;
+  text-align: left;
+  cursor: pointer;
+}
+.palette-item.on {
+  background: var(--accent-soft);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.palette-item:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.palette-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+}
+.palette-hint {
+  flex: none;
+  font-family: var(--mono);
+  font-size: 0.68rem;
+  color: var(--faint);
+}
+.palette-why {
+  flex: none;
+  font-size: 0.68rem;
+  color: var(--danger);
+}
+.palette-empty {
+  margin: 0;
+  padding: 1.2rem 0.8rem;
+  color: var(--faint);
+  font-size: 0.85rem;
+}
+.palette-foot {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  flex-wrap: wrap;
+  padding: 0.5rem 0.9rem;
+  border-top: 1px solid var(--border-soft);
+  color: var(--faint);
+  font-size: 0.68rem;
+}
+.palette-foot span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+.palette-count {
+  margin-left: auto;
+  font-family: var(--mono);
+}
+.palette-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 1.25rem;
+}
+.palette-confirm-title {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+.palette-confirm-body {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.88rem;
+  line-height: 1.5;
+}
+.palette-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  margin-top: 0.25rem;
+}
+@media (max-width: 560px) {
+  .palette {
+    width: calc(100vw - 1rem);
+    max-height: calc(100dvh - 1rem);
+  }
+}
+
+/* A short confirmation that the last command did something visible only in passing. */
+.notice-banner {
+  margin: 0;
+  padding: 0.5rem 0.9rem;
+  border: 1px solid var(--accent-line);
+  border-radius: var(--r-md);
+  background: var(--accent-soft);
+  color: var(--text);
+  font-size: 0.85rem;
 }

@@ -14,6 +14,7 @@ import type { AssetKind, StoredAsset } from "@/lib/asset-types";
 import { ConfirmDialog } from "@/app/_components/ConfirmDialog";
 import { Drawer } from "@/app/_components/Drawer";
 import { deckActions } from "./ActionDeck";
+import { CommandPalette } from "./CommandPalette";
 import { ControlHeader } from "./ControlHeader";
 import { DevPane, type LogLine } from "./DevPane";
 import { LiveStep } from "./LiveStep";
@@ -22,12 +23,16 @@ import { RehearseStep } from "./RehearseStep";
 import { defaultStep, parseStep, StepNav, type Step } from "./StepNav";
 import { VersionsAndChanges } from "./VersionsAndChanges";
 import type { ActiveTake, TakeEvent } from "./RehearseChat";
+import type { PaletteCommand } from "./paletteSearch";
 import { expectsListener } from "./controlListeners";
 
 const DRAWER_LABEL = {
   revise: "Ask for a change",
   developer: "Developer",
 } as const;
+
+const RECENT_KEY = "goofs:palette:recent";
+const RECENTS_MAX = 6;
 
 export function ControlPanel({
   snapshot,
@@ -68,6 +73,7 @@ export function ControlPanel({
   const [pool, setPool] = useState(snapshot.state.pool);
   const [logs, setLogs] = useState<LogLine[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   // The banner has its own life: it stays until dismissed or aged out, so a new press does not
   // wipe the reason the last one failed.
   useEffect(() => {
@@ -75,8 +81,12 @@ export function ControlPanel({
     const timer = setTimeout(() => setError(null), 8000);
     return () => clearTimeout(timer);
   }, [error]);
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(null), 4000);
+    return () => clearTimeout(timer);
+  }, [notice]);
   const [drawer, setDrawer] = useState<null | "revise" | "developer">(null);
-  const [confirmReset, setConfirmReset] = useState(false);
   // Moving a running live goof into rehearsal really does cut it off from the channel, so that
   // direction asks first. The other direction is the point of going live and does not.
   const [pendingStep, setPendingStep] = useState<Step | null>(null);
@@ -98,10 +108,42 @@ export function ControlPanel({
   const [usage, setUsage] = useState(snapshot.usage);
   // A version switch can move to a bundle with or without a view, so this tracks the snapshot.
   const [hasView, setHasView] = useState(snapshot.hasView);
+  // The command palette: every action in one fuzzy search, and the ids of what ran last.
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [recentIds, setRecentIds] = useState<string[]>([]);
+  // A section a command sent the streamer to, scrolled into view once its step has rendered.
+  const [revealTarget, setRevealTarget] = useState<string | null>(null);
+  // The shortcut label is the platform's: ⌘ on a Mac, Ctrl everywhere else. Resolved after mount.
+  const [modLabel, setModLabel] = useState("Ctrl");
 
   const [step, setStep] = useState<Step>(
     () => parseStep(initialStep) ?? defaultStep(snapshot.running, snapshot.panelMode)
   );
+
+  useEffect(() => {
+    setModLabel(/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl");
+  }, []);
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(RECENT_KEY);
+      if (raw) setRecentIds(JSON.parse(raw) as string[]);
+    } catch {
+      /* no recents: the palette still has every command */
+    }
+  }, []);
+
+  const remember = useCallback((id: string) => {
+    setRecentIds((previous) => {
+      const next = [id, ...previous.filter((entry) => entry !== id)].slice(0, RECENTS_MAX);
+      try {
+        localStorage.setItem(RECENT_KEY, JSON.stringify(next));
+      } catch {
+        /* the list is a convenience, not state */
+      }
+      return next;
+    });
+  }, []);
 
   const resync = useCallback(async () => {
     const res = await fetch(`/api/instances/${instanceId}/snapshot`, { cache: "no-store" });
@@ -324,6 +366,28 @@ export function ControlPanel({
     return () => window.removeEventListener("keydown", onKey);
   }, [controls, running, dispatchControl, values, drawer]);
 
+  // Cmd/Ctrl+K toggles the palette from any step; the dialog itself owns Escape and focus.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setPaletteOpen((open) => !open);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  // The palette closes before its command runs, so the step it asked for is already committed
+  // when this scrolls it into view.
+  useEffect(() => {
+    if (!revealTarget) return;
+    const el = document.querySelector<HTMLElement>(revealTarget);
+    if (el instanceof HTMLDetailsElement) el.open = true;
+    el?.scrollIntoView({ block: "start" });
+    setRevealTarget(null);
+  }, [revealTarget]);
+
   /**
    * Each library is fetched only when this goof actually has a control that needs it. A
    * soundboard has no business paying for an image list, and most goofs have neither.
@@ -436,6 +500,238 @@ export function ControlPanel({
     setTakeEvents([]);
   };
 
+  const copyOverlayUrl = useCallback(
+    async (what: string) => {
+      try {
+        await navigator.clipboard.writeText(overlayUrl);
+        setNotice(`${what} copied.`);
+      } catch {
+        setError("Could not copy the URL.");
+      }
+    },
+    [overlayUrl]
+  );
+
+  const openOverlay = useCallback(() => {
+    window.open(
+      `/overlay/${instanceId}/${snapshot.instance.overlayToken}`,
+      `goof-preview-${instanceId}`,
+      "width=1280,height=760"
+    );
+  }, [instanceId, snapshot.instance.overlayToken]);
+
+  const goTo = (next: Step, target?: string) => {
+    selectStep(next);
+    if (target) setRevealTarget(target);
+  };
+
+  // Every action on the page, in the order the palette lists it when the search is empty.
+  const commands: PaletteCommand[] = [];
+  const add = (command: PaletteCommand) => commands.push(command);
+
+  add({
+    id: "goof.toggle",
+    label: running ? "Stop the goof" : "Start the goof",
+    group: "Goof",
+    hint: running ? "running" : "stopped",
+    keywords: "begin end play pause",
+    run: () => void platform({ type: running ? "stop" : "start" }),
+  });
+  add({
+    id: "goof.reset",
+    label: "Reset goof state…",
+    group: "Goof",
+    keywords: "clear wipe danger",
+    confirm: {
+      title: `Reset ${snapshot.definition.name}'s state?`,
+      body: "Everything it has accumulated is cleared. Its settings, voices and version are kept, and it works while the goof is running.",
+      label: "Reset state",
+    },
+    run: () => void platform({ type: "resetState" }),
+  });
+
+  add({
+    id: "step.ready",
+    label: "Go to Ready",
+    group: "Steps",
+    keywords: "setup prepare check",
+    disabled: step === "ready",
+    disabledReason: step === "ready" ? "You are here" : undefined,
+    run: () => goTo("ready"),
+  });
+  add({
+    id: "step.rehearse",
+    label: "Go to Rehearse",
+    group: "Steps",
+    keywords: "test try stage",
+    disabled: step === "rehearse",
+    disabledReason: step === "rehearse" ? "You are here" : undefined,
+    run: () => goTo("rehearse"),
+  });
+  add({
+    id: "step.live",
+    label: "Go to Live",
+    group: "Steps",
+    keywords: "stream air channel",
+    disabled: step === "live",
+    disabledReason: step === "live" ? "You are here" : undefined,
+    run: () => goTo("live"),
+  });
+
+  if (panelMode === "test") {
+    add({
+      id: "chat.dry",
+      label: "Use simulated chat",
+      group: "Chat source",
+      keywords: "dry fake test",
+      disabled: chatMode === "dry" || switchingMode,
+      disabledReason: chatMode === "dry" ? "Already simulated" : switchingMode ? "Switching…" : undefined,
+      run: () => void switchMode({ type: "setChatMode", mode: "dry" }),
+    });
+    add({
+      id: "chat.live",
+      label: "Use live chat",
+      group: "Chat source",
+      keywords: "real twitch channel",
+      disabled: chatMode === "live" || switchingMode,
+      disabledReason: chatMode === "live" ? "Already live" : switchingMode ? "Switching…" : undefined,
+      run: () => void switchMode({ type: "setChatMode", mode: "live" }),
+    });
+
+    if (rehearsal.takes.length === 0) {
+      add({
+        id: "take.none",
+        label: "No takes to play",
+        group: "Takes",
+        disabled: true,
+        disabledReason: "This goof ships no test cases",
+        run: () => {},
+      });
+    }
+    if (chatMode === "dry") {
+      for (const take of rehearsal.takes) {
+        add({
+          id: `take.${take.index}`,
+          label: `▶ ${take.name}`,
+          group: "Takes",
+          hint: take.demonstrates ? `scenario ${take.demonstrates}` : undefined,
+          keywords: "rehearse test run",
+          confirm: {
+            title: `Play “${take.name}”?`,
+            body: `A take starts ${snapshot.definition.name} over from scratch, so anything it has accumulated since the last run is cleared.`,
+            label: "Play it",
+          },
+          run: () => {
+            goTo("rehearse");
+            startTake({ index: take.index, mode: "auto", name: take.name });
+          },
+        });
+      }
+      add({
+        id: "take.filler",
+        label: rehearsal.filler ? "Turn off background chatter" : "Turn on background chatter",
+        group: "Takes",
+        hint: rehearsal.filler ? "on" : "off",
+        keywords: "filler ambient messages",
+        run: () => void platform({ type: "setFiller", on: !rehearsal.filler }),
+      });
+    }
+    if (rehearsal.playing) {
+      add({
+        id: "take.stop",
+        label: "Stop the running take",
+        group: "Takes",
+        hint: rehearsal.playing.name,
+        run: () => closeTake(),
+      });
+      if (rehearsal.playing.mode === "step") {
+        add({
+          id: "take.next",
+          label: "Next take step",
+          group: "Takes",
+          run: () => void platform({ type: "takeStep" }),
+        });
+      }
+    }
+  }
+
+  add({
+    id: "takes.open",
+    label: panelMode === "test" ? "Open chat & takes" : "Open chat",
+    group: "Takes",
+    keywords: "feed messages inject compose rehearse",
+    run: () => goTo("rehearse", ".rehearse-chat"),
+  });
+
+  add({
+    id: "setup.copy",
+    label: "Copy OBS browser-source URL",
+    group: "Setup",
+    keywords: "overlay url clipboard",
+    run: () => void copyOverlayUrl("OBS browser-source URL"),
+  });
+  add({
+    id: "setup.voices",
+    label: "Setup: Voices",
+    group: "Setup",
+    keywords: "tts bindings roles",
+    run: () => goTo("ready", "#ready-card-voices"),
+  });
+  add({
+    id: "setup.spend",
+    label: "Setup: Spend",
+    group: "Setup",
+    keywords: "usage tokens characters cost",
+    run: () => goTo("ready", "#ready-spend"),
+  });
+  add({
+    id: "setup.settings",
+    label: "Setup: Goof settings",
+    group: "Setup",
+    keywords: "configure fields",
+    run: () => goTo("ready", "#ready-card-settings"),
+  });
+
+  add({
+    id: "ask.open",
+    label: "Ask for a change",
+    group: "Ask & versions",
+    keywords: "revise improve chat edit",
+    run: () => setDrawer("revise"),
+  });
+  add({
+    id: "versions.open",
+    label: "Open versions",
+    group: "Ask & versions",
+    keywords: "history rollback changelog",
+    run: () => setDrawer("revise"),
+  });
+
+  add({
+    id: "dev.open",
+    label: "Open developer tools",
+    group: "Developer",
+    keywords: "logs state console inspect",
+    run: () => setDrawer("developer"),
+  });
+
+  add({
+    id: "preview.window",
+    label: "Open the overlay in a window",
+    group: "Preview",
+    keywords: "popup obs",
+    disabled: !running,
+    disabledReason: "Start the goof first",
+    run: () => openOverlay(),
+  });
+  add({
+    id: "preview.copy",
+    label: "Copy the overlay URL",
+    group: "Preview",
+    keywords: "clipboard obs browser source",
+    run: () => void copyOverlayUrl("Overlay URL"),
+  });
+
   return (
     <div className="studio">
       <ControlHeader
@@ -444,9 +740,8 @@ export function ControlPanel({
         running={running}
         usage={usage}
         connected={connected}
-        onAsk={() => setDrawer("revise")}
-        onDeveloper={() => setDrawer("developer")}
-        onReset={() => setConfirmReset(true)}
+        modLabel={modLabel}
+        onCommands={() => setPaletteOpen(true)}
       />
 
       {error ? (
@@ -461,6 +756,12 @@ export function ControlPanel({
             ×
           </button>
         </div>
+      ) : null}
+
+      {notice ? (
+        <p className="notice-banner" role="status">
+          {notice}
+        </p>
       ) : null}
 
       <StepNav step={step} running={running} onSelect={selectStep} />
@@ -529,6 +830,18 @@ export function ControlPanel({
         />
       )}
 
+      <CommandPalette
+        open={paletteOpen}
+        commands={commands}
+        recentIds={recentIds}
+        onRun={(command) => {
+          remember(command.id);
+          setPaletteOpen(false);
+          command.run();
+        }}
+        onClose={() => setPaletteOpen(false)}
+      />
+
       <Drawer
         open={drawer !== null}
         title={drawer ? DRAWER_LABEL[drawer] : ""}
@@ -572,23 +885,6 @@ export function ControlPanel({
           The goof is running live. Rehearsal switches it to the simulated chat cast, so it stops
           reading your real channel until you go live again. The goof keeps running.
         </p>
-      </ConfirmDialog>
-
-      <ConfirmDialog
-        open={confirmReset}
-        title={`Reset ${snapshot.definition.name}'s state?`}
-        confirmLabel="Reset state"
-        onCancel={() => setConfirmReset(false)}
-        onConfirm={() => {
-          setConfirmReset(false);
-          void platform({ type: "resetState" });
-        }}
-      >
-        <p>
-          Everything {snapshot.definition.name} has accumulated is cleared. Its settings,
-          voices and version are kept.
-        </p>
-        <p>This is the way back when it gets stuck mid-show, so it works while it is running.</p>
       </ConfirmDialog>
     </div>
   );

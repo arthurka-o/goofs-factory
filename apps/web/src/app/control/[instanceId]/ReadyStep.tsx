@@ -85,7 +85,7 @@ export function ReadyStep({
       </div>
 
       <div className="ready-grid">
-        <section className="ready-card" aria-labelledby="ready-overlay">
+        <section className="ready-card" id="ready-card-overlay" aria-labelledby="ready-overlay">
           <h3 id="ready-overlay">
             <span className="ready-num" aria-hidden>1</span> Overlay in OBS
           </h3>
@@ -107,7 +107,7 @@ export function ReadyStep({
           </p>
         </section>
 
-        <section className="ready-card" aria-labelledby="ready-voices">
+        <section className="ready-card" id="ready-card-voices" aria-labelledby="ready-voices">
           <h3 id="ready-voices">
             <span className="ready-num" aria-hidden>2</span> Voices
           </h3>
@@ -126,7 +126,7 @@ export function ReadyStep({
           </details>
         </section>
 
-        <section className="ready-card" aria-labelledby="ready-settings">
+        <section className="ready-card" id="ready-card-settings" aria-labelledby="ready-settings">
           <h3 id="ready-settings">
             <span className="ready-num" aria-hidden>3</span> Goof settings
           </h3>
@@ -146,7 +146,7 @@ export function ReadyStep({
           )}
         </section>
 
-        <section className="ready-card" aria-labelledby="ready-checks">
+        <section className="ready-card" id="ready-card-checks" aria-labelledby="ready-checks">
           <h3 id="ready-checks">Worth knowing</h3>
           <ul className="check-list">
             {checks.map((check) => (
@@ -156,7 +156,7 @@ export function ReadyStep({
               </li>
             ))}
           </ul>
-          <details className="ready-details">
+          <details className="ready-details" id="ready-spend">
             <summary>Spend so far</summary>
             <div className="details-body">
               <Spend usage={snapshot.usage} />
