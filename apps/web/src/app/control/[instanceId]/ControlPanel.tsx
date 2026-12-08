@@ -86,6 +86,8 @@ export function ControlPanel({
   const versionRef = useRef(snapshot.state.version);
   // Usage is not socket-pushed; it rides the snapshot and refreshes on the resync after each press.
   const [usage, setUsage] = useState(snapshot.usage);
+  // A version switch can move to a bundle with or without a view, so this tracks the snapshot.
+  const [hasView, setHasView] = useState(snapshot.hasView);
 
   const resync = useCallback(async () => {
     const res = await fetch(`/api/instances/${instanceId}/snapshot`, { cache: "no-store" });
@@ -105,6 +107,7 @@ export function ControlPanel({
     setVersion(next.state.version);
     setUsage(next.usage);
     setRehearsal(next.rehearsal);
+    setHasView(next.hasView);
     versionRef.current = next.state.version;
   }
 
@@ -526,6 +529,7 @@ export function ControlPanel({
                 wide
                 fixed
                 unmuted
+                hasView={hasView}
               />
             </G>
             <TwitchChat
@@ -558,6 +562,7 @@ export function ControlPanel({
                 running={running}
                 wide={previewWide}
                 onToggleWide={() => setPreviewWide((w) => !w)}
+                hasView={hasView}
               />
             </G>
           </div>

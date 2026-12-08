@@ -15,6 +15,7 @@ export function OverlayPreview({
   onToggleWide,
   fixed = false,
   unmuted = false,
+  hasView,
 }: {
   instanceId: string;
   overlayToken: string;
@@ -25,6 +26,8 @@ export function OverlayPreview({
   fixed?: boolean;
   /** Come up with audio on — test mode is "watching my own stream", and that has sound. */
   unmuted?: boolean;
+  /** False for a goof with no `view.tsx`: the frame is still mounted for its audio, but it draws nothing. */
+  hasView: boolean;
 }) {
   const [collapsed, setCollapsed] = useState(false);
   const showStage = fixed || !collapsed;
@@ -65,7 +68,12 @@ export function OverlayPreview({
         </div>
       </div>
       {showStage ? (
-        <PreviewStage src={`${base}?preview=1`} running={running} unmuted={unmuted} />
+        <PreviewStage
+          src={`${base}?preview=1`}
+          running={running}
+          unmuted={unmuted}
+          hasView={hasView}
+        />
       ) : null}
     </div>
   );
@@ -75,10 +83,12 @@ function PreviewStage({
   src,
   running,
   unmuted = false,
+  hasView,
 }: {
   src: string;
   running: boolean;
   unmuted?: boolean;
+  hasView: boolean;
 }) {
   // Bumped to force a remount. OBS reloads its source by hand often enough that having the
   // same escape hatch here is worth one piece of state.
@@ -131,7 +141,7 @@ function PreviewStage({
   };
 
   return (
-    <div className="preview-stage" ref={stageRef}>
+    <div className={hasView ? "preview-stage" : "preview-stage preview-stage-audio"} ref={stageRef}>
       {running ? (
         <button
           type="button"
@@ -143,7 +153,7 @@ function PreviewStage({
       ) : (
         <span className="preview-flag">transparent in OBS</span>
       )}
-      {running ? (
+      {running && hasView ? (
         <button
           className="preview-reload btn-quiet"
           onClick={() => {
@@ -153,6 +163,15 @@ function PreviewStage({
         >
           Reload
         </button>
+      ) : null}
+      {running && !hasView ? (
+        <p className="preview-idle">
+          This goof draws no overlay.
+          <span>
+            It is audio only: sound still plays on your stream, and the mute toggle above lets
+            you hear it here.
+          </span>
+        </p>
       ) : null}
       {running ? (
         <iframe
