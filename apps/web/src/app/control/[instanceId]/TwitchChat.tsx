@@ -4,7 +4,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { ChatMessage } from "@goofs/goof-sdk";
 import type { ChatMode, InstanceSnapshot } from "@goofs/types";
 import type { TakeEvent } from "./ControlPanel";
-import { G } from "./guide/Guide";
 
 /**
  * Test-mode rehearsal controls — takes, filler, inject — never reach the live channel.
@@ -76,13 +75,13 @@ export function TwitchChat({
       <div className="tc-head">
         <span>Stream Chat</span>
         {poolCommands.length > 0 ? (
-          <G id="pool" as="span" className="tc-pool">
+          <span className="tc-pool">
             {Object.entries(pool).map(([command, viewers]) => (
               <span className="tc-pool-chip" key={command}>
                 <code>{command}</code> {viewers.length}
               </span>
             ))}
-          </G>
+          </span>
         ) : null}
       </div>
 
@@ -115,7 +114,7 @@ export function TwitchChat({
 
       {chatMode === "dry" ? (
         <>
-          <G id="take" as="div" className="tc-takes">
+          <div className="tc-takes">
             <TakeDeck
               rehearsal={rehearsal}
               activeTake={activeTake}
@@ -126,10 +125,10 @@ export function TwitchChat({
               onTakeStep={onTakeStep}
               onSetFiller={onSetFiller}
             />
-          </G>
-          <G id="inject" as="div">
+          </div>
+          <div>
             <Compose onInject={onInject} />
-          </G>
+          </div>
         </>
       ) : (
         <p className="tc-note">

@@ -21,7 +21,6 @@ import { OverlayPreview } from "./OverlayPreview";
 import { DevPane, SetupPane, SpendTally, type LogLine } from "./Panes";
 import { TwitchChat, type ActiveTake } from "./TwitchChat";
 import { VersionsAndChanges } from "./VersionsAndChanges";
-import { G, GuideDock, GuideProvider, GuideToggle } from "./guide/Guide";
 import { expectsListener } from "./controlListeners";
 
 const DRAWER_LABEL = {
@@ -367,7 +366,7 @@ export function ControlPanel({
   // changes (a preview glance in Live, nothing in Test where the preview is up in the stage).
   const controlsCard = (
     <div className="desk-main">
-      <G id="controls" as="section" className="card">
+      <section className="card">
         <div className="card-head">
           <h2>Controls</h2>
           <span className="muted">published by the goof</span>
@@ -382,26 +381,22 @@ export function ControlPanel({
             audioAssets={audioAssets}
             imageAssets={imageAssets}
           />
-          {/* `dispatch` explains what a press does, so it anchors to the line about pressing —
-              not to the container the deck's own pin already sits in. */}
-          <G id="dispatch" as="div" className="hint-row">
+          <div className="hint-row">
             <p className="muted hint">
               {running
                 ? "Press 1–9 to fire an action without looking away."
                 : "Start the goof to use its controls."}
             </p>
-          </G>
+          </div>
         </div>
-      </G>
+      </section>
     </div>
   );
 
   return (
-    <GuideProvider>
-      {/* The tally pin hangs off the status group rather than the whole header: a pin anchors to
-          its wrapper's corner, so wrapping the header put it on top of the Start/Stop pin. */}
+    <div className="studio">
       <header className="tally">
-        <G id="tally" as="span" className="tally-status">
+        <span className="tally-status">
           <span className={running ? "tally-state on" : "tally-state"}>
             <span className="tally-dot" />
             {running ? "Running" : "Stopped"}
@@ -412,7 +407,7 @@ export function ControlPanel({
             <span className="muted">v{snapshot.instance.pinnedVersion}</span>
           </h1>
 
-          <G id="chatmode" as="span" className="tally-chatswitch">
+          <span className="tally-chatswitch">
             <span className="seg seg-sm">
               <button
                 className={panelMode === "live" ? "seg-on" : ""}
@@ -466,41 +461,32 @@ export function ControlPanel({
                 {panelMode === "live" ? "live · unproven" : "real chat · unproven"}
               </span>
             ) : null}
-          </G>
+          </span>
 
-          <G id="spend" as="span">
-            <SpendTally usage={usage} />
-          </G>
+          <SpendTally usage={usage} />
 
           {connected ? null : (
             <span className="tally-chat unproven">reconnecting · panel may be stale</span>
           )}
-        </G>
+        </span>
 
         <span className="tally-actions">
           <button className="btn-quiet" onClick={() => setDrawer("revise")}>
             Ask
           </button>
-          <G id="setuptab" as="span">
-            <button className="btn-quiet" onClick={() => setDrawer("setup")}>
-              Setup
+          <button className="btn-quiet" onClick={() => setDrawer("setup")}>
+            Setup
+          </button>
+          <button className="btn-quiet" onClick={() => setDrawer("developer")}>
+            Developer
+          </button>
+          {running ? (
+            <button onClick={() => void platform({ type: "stop" })}>Stop</button>
+          ) : (
+            <button className="primary" onClick={() => void platform({ type: "start" })}>
+              Start goof
             </button>
-          </G>
-          <G id="devtab" as="span">
-            <button className="btn-quiet" onClick={() => setDrawer("developer")}>
-              Developer
-            </button>
-          </G>
-<GuideToggle />
-          <G id="startstop" as="span">
-            {running ? (
-              <button onClick={() => void platform({ type: "stop" })}>Stop</button>
-            ) : (
-              <button className="primary" onClick={() => void platform({ type: "start" })}>
-                Start goof
-              </button>
-            )}
-          </G>
+          )}
         </span>
       </header>
 
@@ -521,7 +507,7 @@ export function ControlPanel({
       {panelMode === "test" ? (
         <>
           <div className="stage">
-            <G id="preview" className="stage-preview">
+            <div className="stage-preview">
               <OverlayPreview
                 instanceId={instanceId}
                 overlayToken={snapshot.instance.overlayToken}
@@ -531,7 +517,7 @@ export function ControlPanel({
                 unmuted
                 hasView={hasView}
               />
-            </G>
+            </div>
             <TwitchChat
               chatMode={chatMode}
               running={running}
@@ -555,16 +541,14 @@ export function ControlPanel({
         <div className={previewWide ? "desk desk-preview-wide" : "desk"}>
           {controlsCard}
           <div className="rail-col">
-            <G id="preview">
-              <OverlayPreview
-                instanceId={instanceId}
-                overlayToken={snapshot.instance.overlayToken}
-                running={running}
-                wide={previewWide}
-                onToggleWide={() => setPreviewWide((w) => !w)}
-                hasView={hasView}
-              />
-            </G>
+            <OverlayPreview
+              instanceId={instanceId}
+              overlayToken={snapshot.instance.overlayToken}
+              running={running}
+              wide={previewWide}
+              onToggleWide={() => setPreviewWide((w) => !w)}
+              hasView={hasView}
+            />
           </div>
         </div>
       )}
@@ -607,8 +591,6 @@ export function ControlPanel({
           accumulated since the last run is cleared.
         </p>
       </ConfirmDialog>
-
-      <GuideDock />
-    </GuideProvider>
+    </div>
   );
 }
