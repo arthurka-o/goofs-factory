@@ -2010,17 +2010,16 @@ summary {
 }
 .goof-hero__title {
   margin: 0;
-  font-family: Georgia, "Songti SC", STSong, SimSun, serif;
-  font-size: 29px;
-  font-weight: 600;
-  letter-spacing: -0.58px;
-  line-height: 1.25;
+  font-size: clamp(1.6rem, 3.4vw, 2.6rem);
+  font-weight: 650;
+  letter-spacing: -0.04em;
+  line-height: 1.05;
   color: var(--text);
   text-align: center;
 }
 .goof-hero__subtitle {
   margin: 10px 0 0;
-  font-size: 14px;
+  font-size: 0.94rem;
   font-weight: 500;
   color: var(--muted);
   text-align: center;
@@ -2029,18 +2028,27 @@ summary {
   margin-top: 32px;
   padding: 4px 4px 8px;
   background: var(--sunk);
-  border: 1px solid var(--border-soft);
-  border-radius: 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
 }
 .goof-hero__card {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 8px;
   padding: 15px;
   background: var(--raised);
   border: 1px solid var(--border);
-  border-radius: 16px;
+  border-radius: var(--r-md);
+  overflow: hidden;
   transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+.goof-hero__card::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 3px;
+  background: var(--accent);
 }
 /* The card carries the field's focus ring, so the field itself draws none. */
 .goof-hero__card:focus-within {
@@ -2055,8 +2063,8 @@ summary {
   border: 0;
   border-radius: 0;
   color: var(--text);
-  font-size: 14px;
-  font-weight: 600;
+  font-size: 0.94rem;
+  font-weight: 400;
   line-height: 1.5;
   max-height: 40vh;
   overflow-y: auto;
@@ -2087,8 +2095,8 @@ summary {
   padding: 0;
   border: 0;
   border-radius: 50%;
-  background: var(--text);
-  color: var(--sunk);
+  background: var(--accent);
+  color: var(--accent-ink);
   cursor: pointer;
   transition: opacity 120ms ease, transform 80ms ease;
 }
@@ -2145,7 +2153,7 @@ summary {
   height: 26px;
   padding: 0 10px;
   border: 1px solid var(--border);
-  border-radius: 999px;
+  border-radius: var(--r-pill);
   background: var(--surface);
   color: var(--muted);
   font-size: 13px;
@@ -2154,7 +2162,7 @@ summary {
 }
 .goof-hero__platform input:checked + span {
   background: var(--accent-soft);
-  border-color: var(--accent);
+  border-color: var(--accent-line);
   color: var(--text);
 }
 .goof-hero__platform input:focus-visible + span {
@@ -2172,17 +2180,17 @@ summary {
   height: 38px;
   padding: 4px 12px;
   border: 1px solid var(--border);
-  border-radius: 999px;
-  background: var(--surface);
-  color: var(--text);
-  font-size: 13px;
+  border-radius: var(--r-pill);
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.78rem;
   font-weight: 500;
   cursor: pointer;
-  transition: background 120ms ease, border-color 120ms ease;
+  transition: border-color 140ms ease, color 140ms ease;
 }
 .goof-hero__starter:hover:not(:disabled) {
-  background: var(--raised);
-  border-color: var(--accent);
+  border-color: var(--accent-line);
+  color: var(--text);
 }
 /* The submit failure and the missing-vendor notice sit clear of the row above them. */
 .goof-hero > .error {
@@ -2206,7 +2214,7 @@ summary {
   position: relative;
   display: flex;
   flex-direction: column;
-  background: var(--raised);
+  background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--r-md);
   overflow: hidden;
@@ -2315,9 +2323,9 @@ summary {
   justify-content: center;
   font-size: 0.7rem;
   line-height: 1;
-  color: #fff;
+  color: var(--accent-ink);
   background: var(--danger);
-  border: 1px solid rgba(255, 255, 255, 0.25);
+  border: 1px solid rgba(27, 13, 2, 0.35);
   border-radius: 50%;
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
 }
@@ -2360,14 +2368,14 @@ summary {
 
 /* --- plan & usage (partly mock) --- */
 .tag-mock {
-  font: 10px/1 var(--mono);
+  font: 600 0.62rem/1 var(--mono);
   text-transform: uppercase;
   letter-spacing: 0.08em;
   padding: 0.25rem 0.45rem;
-  border-radius: var(--r-sm);
+  border-radius: var(--r-xs);
   color: var(--warn);
-  border: 1px solid rgba(251, 191, 36, 0.35);
-  background: rgba(251, 191, 36, 0.08);
+  border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent);
+  background: color-mix(in srgb, var(--warn) 8%, transparent);
 }
 .usage-plan {
   display: flex;
@@ -2382,16 +2390,15 @@ summary {
   gap: 0.75rem;
 }
 .meter {
-  height: 8px;
-  border-radius: 999px;
-  background: var(--sunk);
+  height: 6px;
+  border-radius: var(--r-pill);
+  background: var(--border-soft);
   overflow: hidden;
 }
 .meter > span {
   display: block;
   height: 100%;
   background: var(--accent);
-  opacity: 0.55;
 }
 .usage-real {
   display: grid;
@@ -2400,14 +2407,17 @@ summary {
   margin: 0;
 }
 .usage-real dt {
-  font-size: 11px;
+  font-family: var(--mono);
+  font-size: 0.62rem;
+  font-weight: 600;
   text-transform: uppercase;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.1em;
   color: var(--faint);
 }
 .usage-real dd {
   margin: 0.15rem 0 0;
-  font-size: 13px;
+  font-size: 0.86rem;
+  font-weight: 600;
 }
 
 .usage-meters {
@@ -2422,7 +2432,7 @@ summary {
   gap: 0.35rem;
   padding: 0.75rem 0.9rem;
   background: var(--raised);
-  border: 1px solid var(--border-soft);
+  border: 1px solid var(--border);
   border-radius: var(--r-md);
 }
 .usage-meter-row {
@@ -2447,30 +2457,40 @@ summary {
 }
 .admin-head h1 {
   margin: 0 0 0.25rem;
-  font-size: 22px;
+  font-size: clamp(1.8rem, 4vw, 2.8rem);
+  font-weight: 650;
+  letter-spacing: -0.045em;
+  line-height: 1;
 }
 .admin-cards {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
-  gap: 1rem;
+  gap: 1px;
+  background: var(--border);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  overflow: hidden;
 }
 .admin-card {
-  padding: 1rem 1.1rem;
-  background: var(--raised);
-  border: 1px solid var(--border-soft);
-  border-radius: var(--r-md);
+  padding: clamp(1rem, 2.4vw, 1.6rem);
+  background: var(--surface);
 }
 .admin-card h2 {
   margin: 0 0 0.5rem;
-  font-size: 12px;
+  font-family: var(--mono);
+  font-size: 0.62rem;
+  font-weight: 600;
   text-transform: uppercase;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.1em;
   color: var(--faint);
 }
 .admin-card-big {
   margin: 0;
-  font-size: 22px;
-  font-weight: 600;
+  font-family: var(--mono);
+  font-size: clamp(1.7rem, 4vw, 2.8rem);
+  font-weight: 400;
+  letter-spacing: -0.05em;
+  line-height: 1;
 }
 .admin-card-big .muted {
   font-size: 14px;
@@ -2478,16 +2498,18 @@ summary {
   margin-left: 0.25rem;
 }
 .admin-card.warn {
-  border-color: var(--warn);
+  box-shadow: inset 0 0 0 1px var(--warn);
 }
 .admin-card .meter {
   margin: 0.6rem 0;
 }
 .admin-section h2 {
   margin: 0 0 0.6rem;
-  font-size: 14px;
+  font-family: var(--mono);
+  font-size: 0.62rem;
+  font-weight: 600;
   text-transform: uppercase;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.1em;
   color: var(--faint);
 }
 .admin-table {
@@ -2497,9 +2519,19 @@ summary {
 }
 .admin-table th,
 .admin-table td {
-  padding: 0.5rem 0.6rem;
+  padding: 0.75rem 0.75rem 0.75rem 0;
   text-align: left;
   border-bottom: 1px solid var(--border-soft);
+}
+.admin-table th {
+  border-bottom: 1px solid var(--border);
+  font-family: var(--mono);
+  font-size: 0.62rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.09em;
+  color: var(--faint);
+  white-space: nowrap;
 }
 .admin-table th.num,
 .admin-table td.num {
@@ -2512,18 +2544,17 @@ summary {
 .admin-sparkline {
   width: 100%;
   height: auto;
-  background: var(--raised);
-  border: 1px solid var(--border-soft);
+  background: var(--surface);
+  border: 1px solid var(--border);
   border-radius: var(--r-md);
 }
 .admin-sparkline-line {
   fill: none;
   stroke: var(--accent);
-  stroke-width: 1.5;
+  stroke-width: 2;
 }
 .admin-sparkline-area {
-  fill: var(--accent);
-  opacity: 0.12;
+  fill: var(--accent-soft);
 }
 .admin-sparkline-dot {
   fill: var(--accent);
@@ -2547,8 +2578,8 @@ summary {
   flex-direction: column;
   gap: 0.4rem;
   padding: 0.85rem;
-  background: var(--raised);
-  border: 1px solid var(--border-soft);
+  background: var(--surface);
+  border: 1px solid var(--border);
   border-radius: var(--r-md);
 }
 .librarycard > .muted {
@@ -2569,9 +2600,9 @@ summary {
   flex-wrap: wrap;
 }
 .need {
-  font: 10px/1 var(--mono);
+  font: 600 0.62rem/1 var(--mono);
   padding: 0.22rem 0.4rem;
-  border-radius: var(--r-sm);
+  border-radius: var(--r-xs);
   background: var(--sunk);
   color: var(--muted);
 }
@@ -2596,8 +2627,8 @@ summary {
 }
 .version {
   padding: 0.55rem 0.7rem;
-  background: var(--raised);
-  border: 1px solid var(--border-soft);
+  background: var(--surface);
+  border: 1px solid var(--border);
   border-radius: var(--r-md);
 }
 .version.pinned {
@@ -2659,7 +2690,7 @@ summary {
   font-size: 12px;
   background: transparent;
   color: var(--muted);
-  border-radius: var(--r-md);
+  border-radius: var(--r-sm);
 }
 .assetlib-filter.on {
   background: var(--accent-soft);
@@ -2677,8 +2708,8 @@ summary {
 .assetcard {
   display: flex;
   flex-direction: column;
-  background: var(--raised);
-  border: 1px solid var(--border-soft);
+  background: var(--surface);
+  border: 1px solid var(--border);
   border-radius: var(--r-md);
   overflow: hidden;
 }
@@ -2741,11 +2772,11 @@ summary {
   font-size: 11px;
 }
 .assetcard-kind {
-  font: 10px/1 var(--mono);
+  font: 600 0.62rem/1 var(--mono);
   text-transform: uppercase;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.08em;
   padding: 0.2rem 0.4rem;
-  border-radius: var(--r-sm);
+  border-radius: var(--r-xs);
   background: var(--sunk);
   color: var(--muted);
 }
@@ -2772,9 +2803,11 @@ summary {
 }
 .settings-group h3 {
   margin: 0 0 0.7rem;
-  font-size: 13px;
+  font-family: var(--mono);
+  font-size: 0.62rem;
+  font-weight: 600;
   text-transform: uppercase;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.1em;
   color: var(--faint);
 }
 .settings-row {
@@ -2808,7 +2841,7 @@ summary {
 .gt {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: var(--r-lg);
+  border-radius: var(--r-md);
   padding: 1rem 1.25rem 1.25rem;
 }
 
@@ -3144,7 +3177,7 @@ summary {
   text-transform: uppercase;
   letter-spacing: 0.04em;
   padding: 0.1rem 0.4rem;
-  border-radius: 999px;
+  border-radius: var(--r-pill);
   white-space: nowrap;
 }
 
@@ -3187,7 +3220,7 @@ summary {
   grid-template-columns: 2.5rem 1fr;
   gap: 1rem;
   padding: 1rem 1.25rem;
-  border-radius: var(--r-lg);
+  border-radius: var(--r-md);
   background: var(--sunk);
   border: 1px solid var(--border);
   margin-top: 0.5rem;
