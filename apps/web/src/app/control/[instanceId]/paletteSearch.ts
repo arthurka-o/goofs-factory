@@ -11,7 +11,7 @@ export interface PaletteCommand {
   keywords?: string;
   disabled?: boolean;
   disabledReason?: string;
-  confirm?: { title: string; body?: string; label: string };
+  confirm?: { title: string; body?: string; label: string; tone?: "primary" | "danger" };
   run: () => void;
 }
 

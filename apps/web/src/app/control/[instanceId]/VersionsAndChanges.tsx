@@ -1,17 +1,27 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { VersionSummary } from "@goofs/types";
 import type { VersionsView } from "@/lib/runtime";
 import { ConfirmDialog } from "@/app/_components/ConfirmDialog";
 import { Chat } from "./Chat";
 
-export function VersionsAndChanges({ instanceId, onChanged }: { instanceId: string; onChanged: () => void }) {
+export function VersionsAndChanges({
+  instanceId,
+  onChanged,
+  reveal,
+}: {
+  instanceId: string;
+  onChanged: () => void;
+  /** The palette asked for the version list rather than the revise chat. */
+  reveal?: "versions" | null;
+}) {
   const [view, setView] = useState<VersionsView | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   // The version waiting to be confirmed: switching restarts the goof, so it asks first.
   const [pending, setPending] = useState<VersionSummary | null>(null);
+  const versionList = useRef<HTMLOListElement>(null);
 
   const load = useCallback(async () => {
     try {
@@ -27,6 +37,11 @@ export function VersionsAndChanges({ instanceId, onChanged }: { instanceId: stri
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    if (reveal !== "versions" || !view) return;
+    versionList.current?.scrollIntoView({ block: "start" });
+  }, [reveal, view]);
 
   async function switchTo(v: VersionSummary) {
     setError(null);
@@ -81,7 +96,7 @@ export function VersionsAndChanges({ instanceId, onChanged }: { instanceId: stri
           }}
         />
 
-        <ol className="version-list">
+        <ol className="version-list" ref={versionList}>
           {view.versions.map((v) => (
             <li key={v.version} className={v.pinned ? "version pinned" : "version"}>
               <div className="version-head">

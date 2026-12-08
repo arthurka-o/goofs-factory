@@ -48,7 +48,7 @@ export function ControlHeader({
           onClick={onCommands}
         >
           <span>Commands</span>
-          <kbd>{modLabel} K</kbd>
+          <kbd aria-hidden>{modLabel} K</kbd>
         </button>
       </div>
     </header>

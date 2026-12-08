@@ -12,6 +12,7 @@ export function ConfirmDialog({
   children,
   confirmLabel,
   confirmDisabled = false,
+  tone = "danger",
   onConfirm,
   onCancel,
 }: {
@@ -21,6 +22,8 @@ export function ConfirmDialog({
   confirmLabel: string;
   /** The action stays out of reach until whatever the body asks for is done. */
   confirmDisabled?: boolean;
+  /** Destructive by default; a question that only changes the view passes "primary". */
+  tone?: "primary" | "danger";
   onConfirm: () => void;
   onCancel: () => void;
 }) {
@@ -56,7 +59,12 @@ export function ConfirmDialog({
           <button type="button" className="btn-quiet" onClick={onCancel}>
             Cancel
           </button>
-          <button type="button" className="danger-solid" disabled={confirmDisabled} onClick={onConfirm}>
+          <button
+            type="button"
+            className={tone === "primary" ? "primary" : "danger-solid"}
+            disabled={confirmDisabled}
+            onClick={onConfirm}
+          >
             {confirmLabel}
           </button>
         </div>

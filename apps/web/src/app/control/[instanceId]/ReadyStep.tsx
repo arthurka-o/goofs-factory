@@ -65,7 +65,7 @@ export function ReadyStep({
           text: "The panel is reconnecting. Changes made now may not reach the goof.",
         },
     chatMode === "live"
-      ? { tone: "warn", text: "Real Twitch chat is selected but has not been proven on this goof." }
+      ? { tone: "warn", text: "Real Twitch chat is selected. Switch the source in Rehearse." }
       : { tone: "ok", text: "Chat is simulated: nothing you send here reaches your channel." },
     snapshot.tts.configured
       ? { tone: "ok", text: "Speech is configured." }
@@ -146,7 +146,7 @@ export function ReadyStep({
           )}
         </section>
 
-        <section className="ready-card" id="ready-card-checks" aria-labelledby="ready-checks">
+        <section className="ready-card" aria-labelledby="ready-checks">
           <h3 id="ready-checks">Worth knowing</h3>
           <ul className="check-list">
             {checks.map((check) => (
@@ -169,7 +169,11 @@ export function ReadyStep({
         <button type="button" className="primary step-cta" onClick={onRehearse}>
           Rehearse <span aria-hidden>→</span>
         </button>
-        <p className="muted">Opens the test stage with simulated chat.</p>
+        <p className="muted">
+          {chatMode === "live"
+            ? "Opens the test stage with your real chat."
+            : "Opens the test stage with simulated chat."}
+        </p>
       </div>
     </section>
   );

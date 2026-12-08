@@ -32,7 +32,16 @@ export function ChatHead({
   );
 }
 
-export function ChatFeed({ messages, empty }: { messages: ChatMessage[]; empty: string }) {
+export function ChatFeed({
+  messages,
+  empty,
+  active = true,
+}: {
+  messages: ChatMessage[];
+  empty: string;
+  /** A feed that was hidden while its column was off has no box to measure; re-pin when it returns. */
+  active?: boolean;
+}) {
   const feedRef = useRef<HTMLDivElement>(null);
   /** Whether the reader is at the bottom of the feed, so new messages do not yank them down. */
   const [pinned, setPinned] = useState(true);
@@ -49,9 +58,10 @@ export function ChatFeed({ messages, empty }: { messages: ChatMessage[]; empty: 
 
   useEffect(() => {
     const feed = feedRef.current;
-    if (!feed || !pinned) return;
+    if (!feed || !active) return;
     feed.scrollTop = feed.scrollHeight;
-  }, [messages, pinned]);
+    setPinned(true);
+  }, [active, messages, pinned]);
 
   const jumpToLatest = () => {
     const feed = feedRef.current;
@@ -61,7 +71,13 @@ export function ChatFeed({ messages, empty }: { messages: ChatMessage[]; empty: 
 
   return (
     <div className="tc-feed-wrap">
-      <div className="tc-feed" ref={feedRef}>
+      <div
+        className="tc-feed"
+        ref={feedRef}
+        role="log"
+        aria-live="polite"
+        aria-relevant="additions"
+      >
         {messages.length === 0 ? (
           <p className="tc-empty">{empty}</p>
         ) : (
