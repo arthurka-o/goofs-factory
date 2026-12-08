@@ -3,9 +3,9 @@
  * tokens, resolved per instance on the host root — deliberately not from this file, since a
  * streamer's theme must be able to change without touching the app's own CSS.
  *
- * Single-theme on purpose: this sits next to OBS on a dark desktop, and a panel that can go
- * light would be the only bright rectangle on a streamer's second monitor. Every colour is
- * therefore painted explicitly rather than inherited from the user agent.
+ * Two themes, dark by default: this sits next to OBS on a dark desktop, and a panel that
+ * goes light unasked would be the only bright rectangle on a streamer's second monitor. Every
+ * colour is painted explicitly rather than inherited from the user agent, in both themes.
  */
 
 :root {
@@ -53,8 +53,52 @@
   --topbar-h: 3.1rem;
   --grid-line: rgba(245, 239, 228, 0.07);
 
+  /* The stage that frames the OBS overlay preview. Always dark: it shows what a transparent
+     overlay looks like over a stream, not what the panel looks like. */
+  --stage: #0d0b08;
+  --stage-text: rgba(245, 239, 228, 0.78);
+  --stage-text-dim: rgba(245, 239, 228, 0.55);
+
+  /* The veil behind a modal. */
+  --scrim: rgba(13, 11, 8, 0.72);
+  --scrim-dim: rgba(13, 11, 8, 0.6);
+
   --sans: "Space Grotesk", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+
+/* The light theme: the same warm family, inverted. The accent is a darker green — the mascot
+   green is 1.6:1 as text on a light ground — and its ink is near-white, 6:1 against it. */
+:root[data-theme="light"] {
+  color-scheme: light;
+
+  /* One warm ramp, ground to raised, so elevation reads in one direction. */
+  --bg: #f3eddf;
+  --sunk: #e9e2d0;
+  --surface: #faf7ec;
+  --raised: #fffdf7;
+  --border: #d5cbb2;
+  --border-soft: #e2dac6;
+
+  --text: #221d14;
+  --muted: #5d5444;
+  --faint: #746852;
+
+  --accent: #357023;
+  --accent-ink: #ffffff;
+  --accent-soft: rgba(53, 112, 35, 0.16);
+  --accent-line: rgba(53, 112, 35, 0.42);
+
+  --danger: #a52a1e;
+  --danger-ink: #ffffff;
+  --success: #0c6a4e;
+  --warn: #785000;
+
+  --shadow: 0 22px 60px -28px rgba(43, 33, 18, 0.28);
+  --shadow-xs: 0 1px 4px rgba(43, 33, 18, 0.16);
+
+  --scrim: rgba(43, 33, 18, 0.42);
+  --scrim-dim: rgba(43, 33, 18, 0.34);
 }
 
 /* Two variable faces, self-hosted: the panel and the overlay share them, and the app keeps
@@ -182,7 +226,7 @@ p {
   display: grid;
   place-items: center;
   padding: 1.5rem;
-  background: rgba(13, 11, 8, 0.72);
+  background: var(--scrim);
   backdrop-filter: blur(6px);
   -webkit-backdrop-filter: blur(6px);
   animation: firstrun-scrim-in 180ms ease-out;
@@ -877,7 +921,7 @@ p {
   position: relative;
   aspect-ratio: 16 / 9;
   overflow: hidden;
-  background-color: var(--sunk);
+  background-color: var(--stage);
   background-image:
     linear-gradient(var(--grid-line) 1px, transparent 1px),
     linear-gradient(90deg, var(--grid-line) 1px, transparent 1px);
@@ -951,13 +995,13 @@ p {
   max-width: 26rem;
   padding: 0 1.5rem;
   text-align: center;
-  color: var(--muted);
+  color: var(--stage-text);
   font-size: 0.9rem;
 }
 .preview-idle span {
   display: block;
   margin-top: 0.35rem;
-  color: var(--faint);
+  color: var(--stage-text-dim);
   font-size: 0.8rem;
 }
 
@@ -1130,7 +1174,7 @@ p {
   margin-left: 0.4rem;
   padding: 0.05rem 0.3rem;
   border-radius: var(--r-xs);
-  background: var(--border);
+  background: var(--raised);
   color: var(--faint);
   font-size: 0.65rem;
   white-space: nowrap;
@@ -1295,7 +1339,7 @@ p {
   flex-direction: column;
 }
 .drawer::backdrop {
-  background: rgba(13, 11, 8, 0.6);
+  background: var(--scrim-dim);
 }
 .drawer-head {
   display: flex;
@@ -1641,7 +1685,7 @@ p {
   box-shadow: var(--shadow);
 }
 .dialog::backdrop {
-  background: rgba(13, 11, 8, 0.72);
+  background: var(--scrim);
   backdrop-filter: blur(4px);
   -webkit-backdrop-filter: blur(4px);
 }
@@ -1980,6 +2024,9 @@ summary {
   border-bottom: 1px solid var(--border-soft);
 }
 .signin-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
   font-weight: 650;
   letter-spacing: -0.02em;
 }
@@ -2116,6 +2163,11 @@ a.btn-quiet {
   font-size: var(--text-lg);
   font-weight: 650;
 }
+/* These pages bring their own dark ground, so the muted text on them is not the panel's muted. */
+.overlay-waiting .muted,
+.overlay-notfound .muted {
+  color: rgba(246, 243, 255, 0.66);
+}
 .overlay-notfound p {
   margin: 0;
 }
@@ -2154,6 +2206,9 @@ a.btn-quiet {
   border-bottom: 1px solid var(--border);
 }
 .topbar-brand {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
   font-weight: 650;
   letter-spacing: -0.02em;
 }
@@ -2790,7 +2845,7 @@ h2 {
   background: var(--danger);
   border: 1px solid rgba(27, 7, 5, 0.35);
   border-radius: 50%;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
+  box-shadow: var(--shadow-xs);
 }
 .goofcard-del-badge:hover:not(:disabled) {
   filter: brightness(1.1);
@@ -3262,6 +3317,20 @@ h2 {
   margin: 0.6rem 0 0;
   font-size: 13px;
   max-width: 52ch;
+}
+.settings-field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+.settings-field > span {
+  font-size: 14px;
+  color: var(--muted);
+}
+.settings-field .seg {
+  flex: none;
 }
 
 /* ----------------------------------------------------------------------
@@ -3755,7 +3824,7 @@ h2 {
   overflow: hidden;
 }
 .palette::backdrop {
-  background: rgba(13, 11, 8, 0.72);
+  background: var(--scrim);
   backdrop-filter: blur(4px);
   -webkit-backdrop-filter: blur(4px);
 }

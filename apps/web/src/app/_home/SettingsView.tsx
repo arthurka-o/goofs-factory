@@ -1,6 +1,7 @@
+import { ThemePicker } from "./ThemePicker";
+
 /**
- * What the factory knows about an account. There is no settings store yet, so this reads the
- * Twitch identity and says so, rather than showing controls that do nothing.
+ * What the factory knows about an account, and the one setting the factory stores: the theme.
  */
 export function SettingsView({
   displayName,
@@ -29,6 +30,17 @@ export function SettingsView({
         </dl>
         <p className="muted settings-note">
           These come from your Twitch account. Signing out and in again is how you change them.
+        </p>
+      </div>
+
+      <div className="settings-group">
+        <h3>Appearance</h3>
+        <div className="settings-field">
+          <span>Theme</span>
+          <ThemePicker />
+        </div>
+        <p className="muted settings-note">
+          System follows the light or dark setting your device reports.
         </p>
       </div>
 
