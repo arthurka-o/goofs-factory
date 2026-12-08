@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { ChatMessage } from "@goofs/goof-sdk";
 import type { InstanceSnapshot } from "@goofs/types";
+import { currentTheme, THEME_CHANGE, type Theme } from "@/lib/theme";
 
 export function ChatHead({
   pool,
@@ -45,6 +46,15 @@ export function ChatFeed({
   const feedRef = useRef<HTMLDivElement>(null);
   /** Whether the reader is at the bottom of the feed, so new messages do not yank them down. */
   const [pinned, setPinned] = useState(true);
+  /** Name colours have a bright set for the dark surface and a darker one for the light surface. */
+  const [theme, setTheme] = useState<Theme>("dark");
+
+  useEffect(() => {
+    setTheme(currentTheme());
+    const onChange = () => setTheme(currentTheme());
+    window.addEventListener(THEME_CHANGE, onChange);
+    return () => window.removeEventListener(THEME_CHANGE, onChange);
+  }, []);
 
   useEffect(() => {
     const feed = feedRef.current;
@@ -83,7 +93,7 @@ export function ChatFeed({
         ) : (
           messages.map((m) => (
             <div className="tc-line" key={m.id}>
-              <span className="tc-name" style={{ color: nameColor(m.userLogin) }}>
+              <span className="tc-name" style={{ color: nameColor(m.userLogin, theme) }}>
                 {m.displayName}
               </span>
               <span className="tc-colon">:</span> <span className="tc-text">{m.text}</span>
@@ -117,8 +127,25 @@ const NAME_COLORS = [
   "#ffa8b3",
 ];
 
-function nameColor(login: string): string {
+/** The same twelve hues, darkened for the light surface, where the bright ones would not hold up. */
+const NAME_COLORS_LIGHT = [
+  "#da2323",
+  "#b6531e",
+  "#8e6a17",
+  "#567b17",
+  "#1f8122",
+  "#167f63",
+  "#177b8b",
+  "#1e74b8",
+  "#7955e3",
+  "#ae2edd",
+  "#d52362",
+  "#d9233a",
+];
+
+function nameColor(login: string, theme: Theme): string {
   let hash = 0;
   for (let i = 0; i < login.length; i++) hash = (hash * 31 + login.charCodeAt(i)) | 0;
-  return NAME_COLORS[Math.abs(hash) % NAME_COLORS.length];
+  const palette = theme === "light" ? NAME_COLORS_LIGHT : NAME_COLORS;
+  return palette[Math.abs(hash) % palette.length];
 }
