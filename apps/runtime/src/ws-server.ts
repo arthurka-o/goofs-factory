@@ -3,7 +3,7 @@ import type { Server as HttpServer } from "node:http";
 import type { OverlayEvent, RuntimeEvent } from "@goofs/types";
 
 /** Keyed by goofInstanceId, not streamerId: one streamer can have many goofs, each with its own overlay and panel view. */
-const GOOF_WS_PATH = /^\/goof\/([^/]+)$/;
+const GOOF_WS_PATH = /^\/goof\/([^/]+)\/([^/]+)$/;
 
 const subscribers = new Map<string, Set<WebSocket>>();
 
@@ -20,8 +20,19 @@ export function setOverlayEventHandler(
 }
 
 /**
- * Anyone holding an overlay URL can reach this socket, so treat inbound frames as untrusted.
- * A forged speechEnded/audioEnded can only start the next scripted step early.
+ * Set once at boot: the overlay token that proves the socket may read this instance's state.
+ * A socket that cannot show the token cannot subscribe, and cannot report audio either.
+ */
+let verifyOverlayToken: ((goofInstanceId: string, token: string) => boolean) | null = null;
+export function setOverlayTokenVerifier(
+  verifier: (goofInstanceId: string, token: string) => boolean
+): void {
+  verifyOverlayToken = verifier;
+}
+
+/**
+ * The socket proved it holds the overlay URL's token, so a forged speechEnded/audioEnded can
+ * only start the next scripted step early.
  */
 function parseOverlayEvent(raw: unknown): OverlayEvent | null {
   if (typeof raw !== "string" || raw.length > 512) return null;
@@ -54,7 +65,12 @@ export function attachWsServer(httpServer: HttpServer): void {
       socket.destroy();
       return;
     }
-    const goofInstanceId = match[1];
+    const [, goofInstanceId, token] = match;
+    // The token is the same one the overlay URL carries: without it, the socket is refused.
+    if (!verifyOverlayToken?.(goofInstanceId, token)) {
+      socket.destroy();
+      return;
+    }
     wss.handleUpgrade(req, socket, head, (ws) => {
       subscribe(goofInstanceId, ws);
     });

@@ -29,13 +29,3 @@ export async function loadWorkedExample(
 
   return { description: seeded.description, files };
 }
-
-/**
- * Placeholder must be the same description known to produce the example bundle.
- * Bingo cannot be used as the example or placeholder.
- */
-export function placeholderDescription(slug: string = DEFAULT_EXAMPLE_SLUG): string {
-  const seeded = CONTRACT_GOOFS.find((goof) => goof.slug === slug);
-  if (!seeded) throw new NoSuchExampleError(`No description on record for ${slug}`);
-  return seeded.description;
-}

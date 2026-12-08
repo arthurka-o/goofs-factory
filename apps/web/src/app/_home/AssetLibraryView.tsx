@@ -3,6 +3,8 @@
 import { useCallback, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { AssetKind, AssetUsage, StoredAsset } from "@/lib/asset-types";
+import { formatBytes, pct } from "@/lib/format";
+import { ConfirmDialog } from "@/app/_components/ConfirmDialog";
 
 /** After a mutation, call `router.refresh()` so the server component re-reads. */
 
@@ -13,12 +15,6 @@ const FILTER_LIST: { id: Filter; label: string }[] = [
   { id: "image", label: "Images" },
   { id: "audio", label: "Sounds" },
 ];
-
-function formatBytes(n: number): string {
-  if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(0)} KB`;
-  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
-}
 
 export function AssetLibraryView({
   assets,
@@ -32,10 +28,11 @@ export function AssetLibraryView({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
+  const [deleting, setDeleting] = useState<StoredAsset | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
   const shown = assets.filter((a) => filter === "all" || a.kind === filter);
-  const pct = Math.min(100, Math.round((usage.bytes / usage.quota) * 100));
+  const used = pct(usage.bytes, usage.quota);
 
   const uploadFiles = useCallback(
     async (files: FileList | File[]) => {
@@ -47,10 +44,14 @@ export function AssetLibraryView({
       for (const file of list) {
         const form = new FormData();
         form.set("file", file);
-        const res = await fetch("/api/assets", { method: "POST", body: form });
-        if (!res.ok) {
-          const body = (await res.json().catch(() => ({}))) as { error?: string };
-          failures.push(`${file.name}: ${body.error ?? "upload failed"}`);
+        try {
+          const res = await fetch("/api/assets", { method: "POST", body: form });
+          if (!res.ok) {
+            const body = (await res.json().catch(() => ({}))) as { error?: string };
+            failures.push(`${file.name}: ${body.error ?? "upload failed"}`);
+          }
+        } catch {
+          failures.push(`${file.name}: the upload did not reach the server`);
         }
       }
       setBusy(false);
@@ -82,15 +83,21 @@ export function AssetLibraryView({
 
   const remove = useCallback(
     async (asset: StoredAsset) => {
-      if (!confirm(`Delete "${asset.name}"? Any goof still using it will lose it.`)) return;
-      const res = await fetch(`/api/assets/${asset.id}`, { method: "DELETE" });
-      if (!res.ok) {
-        const body = (await res.json().catch(() => ({}))) as { error?: string };
-        setError(body.error ?? "Delete failed");
-        return;
-      }
+      setBusy(true);
       setError(null);
-      router.refresh();
+      try {
+        const res = await fetch(`/api/assets/${asset.id}`, { method: "DELETE" });
+        if (!res.ok) {
+          const body = (await res.json().catch(() => ({}))) as { error?: string };
+          setError(body.error ?? "Delete failed");
+          return;
+        }
+        router.refresh();
+      } catch {
+        setError("Could not reach the server.");
+      } finally {
+        setBusy(false);
+      }
     },
     [router]
   );
@@ -98,7 +105,7 @@ export function AssetLibraryView({
   return (
     <section className="assetlib">
       <div className="section-head">
-        <h2>Assets</h2>
+        <h1>Assets</h1>
         <button
           type="button"
           className="primary"
@@ -124,7 +131,7 @@ export function AssetLibraryView({
 
       <div className="assetlib-quota">
         <div className="meter" aria-hidden>
-          <span style={{ width: `${pct}%` }} />
+          <span style={{ width: `${used}%` }} />
         </div>
         <p className="muted">
           {formatBytes(usage.bytes)} of {formatBytes(usage.quota)} used · {usage.count} file
@@ -154,7 +161,7 @@ export function AssetLibraryView({
         Drop images or sounds here, or click to choose
       </div>
 
-      {error ? <p className="error">{error}</p> : null}
+      {error ? <p className="error" role="alert">{error}</p> : null}
 
       <div className="assetlib-filters">
         {FILTER_LIST.map((f) => (
@@ -162,6 +169,7 @@ export function AssetLibraryView({
             key={f.id}
             type="button"
             className={filter === f.id ? "assetlib-filter on" : "assetlib-filter"}
+            aria-pressed={filter === f.id}
             onClick={() => setFilter(f.id)}
           >
             {f.label}
@@ -182,11 +190,24 @@ export function AssetLibraryView({
               key={asset.id}
               asset={asset}
               onRename={(name) => rename(asset, name)}
-              onDelete={() => remove(asset)}
+              onDelete={() => setDeleting(asset)}
             />
           ))}
         </ul>
       )}
+
+      <ConfirmDialog
+        open={deleting !== null}
+        title={`Delete “${deleting?.name ?? ""}”?`}
+        confirmLabel="Delete"
+        onCancel={() => setDeleting(null)}
+        onConfirm={() => {
+          if (deleting) void remove(deleting);
+          setDeleting(null);
+        }}
+      >
+        <p>Any goof still using it loses it, and goes quiet until you upload it again.</p>
+      </ConfirmDialog>
     </section>
   );
 }
@@ -211,7 +232,7 @@ function AssetCard({
           // nothing to optimize: a plain `<img>` is the honest one.
           <img src={asset.url} alt="" loading="lazy" />
         ) : (
-          <audio controls preload="none" src={asset.url} />
+          <audio controls preload="none" src={asset.url} aria-label={`Sound: ${asset.name}`} />
         )}
       </div>
 
@@ -229,6 +250,7 @@ function AssetCard({
               autoFocus
               value={draft}
               maxLength={60}
+              aria-label="New name"
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === "Escape") {

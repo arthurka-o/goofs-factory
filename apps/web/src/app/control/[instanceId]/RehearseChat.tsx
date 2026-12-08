@@ -1,15 +1,12 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import type { ChatMessage } from "@goofs/goof-sdk";
-import type { ChatMode, InstanceSnapshot } from "@goofs/types";
-import type { TakeEvent } from "./ControlPanel";
-import { G } from "./guide/Guide";
+import type { ChatMode, InstanceSnapshot, RuntimeEvent } from "@goofs/types";
+import { ChatFeed, ChatHead } from "./ChatFeed";
 
-/**
- * Test-mode rehearsal controls — takes, filler, inject — never reach the live channel.
- * The compose box sends only as a named fake viewer.
- */
+/** The take-progress events for the run currently on screen. */
+export type TakeEvent = Extract<RuntimeEvent, { type: "take" }>;
 
 export interface ActiveTake {
   index: number;
@@ -17,7 +14,11 @@ export interface ActiveTake {
   mode: "auto" | "step";
 }
 
-export function TwitchChat({
+/**
+ * Test-mode rehearsal controls — takes, filler, inject — never reach the live channel.
+ * The compose box sends only as a named fake viewer.
+ */
+export function RehearseChat({
   chatMode,
   running,
   rehearsal,
@@ -44,51 +45,22 @@ export function TwitchChat({
   onTakeStep: () => void;
   onSetFiller: (on: boolean) => void;
 }) {
-  const feedRef = useRef<HTMLDivElement>(null);
-  const poolCommands = Object.keys(pool);
-
-  useEffect(() => {
-    const feed = feedRef.current;
-    if (feed) feed.scrollTop = feed.scrollHeight;
-  }, [messages]);
-
   return (
     <div className="tc">
-      <div className="tc-head">
-        <span>Stream Chat</span>
-        {poolCommands.length > 0 ? (
-          <G id="pool" as="span" className="tc-pool">
-            {Object.entries(pool).map(([command, viewers]) => (
-              <span className="tc-pool-chip" key={command}>
-                <code>{command}</code> {viewers.length}
-              </span>
-            ))}
-          </G>
-        ) : null}
-      </div>
+      <ChatHead pool={pool} />
 
-      <div className="tc-feed" ref={feedRef}>
-        {messages.length === 0 ? (
-          <p className="tc-empty">
-            {chatMode === "dry"
-              ? "Quiet. Play a take, turn on background chatter, or type below."
-              : "Waiting for your channel."}
-          </p>
-        ) : (
-          messages.map((m) => (
-            <div className="tc-line" key={m.id}>
-              <span className="tc-name" style={{ color: nameColor(m.userLogin) }}>
-                {m.displayName}
-              </span>
-              <span className="tc-colon">:</span> <span className="tc-text">{m.text}</span>
-            </div>
-          ))
-        )}
-      </div>
+      <ChatFeed
+        messages={messages}
+        empty={
+          chatMode === "dry"
+            ? "Quiet. Play a take, turn on background chatter, or type below."
+            : "Waiting for your channel."
+        }
+      />
 
       {chatMode === "dry" ? (
         <>
-          <G id="take" as="div" className="tc-takes">
+          <div className="tc-takes">
             <TakeDeck
               rehearsal={rehearsal}
               activeTake={activeTake}
@@ -99,10 +71,10 @@ export function TwitchChat({
               onTakeStep={onTakeStep}
               onSetFiller={onSetFiller}
             />
-          </G>
-          <G id="inject" as="div">
+          </div>
+          <div>
             <Compose onInject={onInject} />
-          </G>
+          </div>
         </>
       ) : (
         <p className="tc-note">
@@ -113,8 +85,6 @@ export function TwitchChat({
     </div>
   );
 }
-
-/* --------------------------------------------------------------------------------------- */
 
 function TakeDeck({
   rehearsal,
@@ -200,12 +170,14 @@ function TakeDeck({
         <span className="seg seg-sm">
           <button
             className={mode === "auto" ? "seg-on" : ""}
+            aria-pressed={mode === "auto"}
             onClick={() => setMode("auto")}
           >
             Auto
           </button>
           <button
             className={mode === "step" ? "seg-on" : ""}
+            aria-pressed={mode === "step"}
             onClick={() => setMode("step")}
           >
             Step
@@ -311,31 +283,4 @@ function Compose({ onInject }: { onInject: (userLogin: string, text: string) => 
       </button>
     </form>
   );
-}
-
-/* --------------------------------------------------------------------------------------- */
-
-/** Twitch's default name palette — bright enough to read on a near-black column. */
-const NAME_COLORS = [
-  "#ff0000",
-  "#0000ff",
-  "#008000",
-  "#b22222",
-  "#ff7f50",
-  "#9acd32",
-  "#ff4500",
-  "#2e8b57",
-  "#daa520",
-  "#d2691e",
-  "#5f9ea0",
-  "#1e90ff",
-  "#ff69b4",
-  "#8a2be2",
-  "#00ff7f",
-];
-
-function nameColor(login: string): string {
-  let hash = 0;
-  for (let i = 0; i < login.length; i++) hash = (hash * 31 + login.charCodeAt(i)) | 0;
-  return NAME_COLORS[Math.abs(hash) % NAME_COLORS.length];
 }

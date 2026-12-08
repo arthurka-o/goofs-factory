@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { DeleteImpact } from "@goofs/types";
+import { ConfirmDialog } from "@/app/_components/ConfirmDialog";
 
 /** OBS's canvas. The thumbnail is a scaled miniature of exactly this. */
 const CANVAS_W = 1280;
@@ -42,27 +43,38 @@ export function GoofCard({
     setError(null);
     const next = !running;
     setRunning(next); // optimistic
-    const res = await fetch(`/api/instances/${id}/platform`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ type: next ? "start" : "stop" }),
-    });
-    setBusy(false);
-    if (!res.ok) {
+    try {
+      const res = await fetch(`/api/instances/${id}/platform`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ type: next ? "start" : "stop" }),
+      });
+      if (!res.ok) {
+        setRunning(!next);
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        setError(body.error ?? "Could not reach the runtime.");
+        return;
+      }
+      // The thumbnail chunk only exists once the runtime has compiled on start, so give the
+      // server component a beat to catch up rather than racing it.
+      router.refresh();
+    } catch {
       setRunning(!next);
-      const body = (await res.json().catch(() => ({}))) as { error?: string };
-      setError(body.error ?? "Could not reach the runtime.");
-      return;
+      setError("Could not reach the runtime.");
+    } finally {
+      setBusy(false);
     }
-    // The thumbnail chunk only exists once the runtime has compiled on start, so give the
-    // server component a beat to catch up rather than racing it.
-    router.refresh();
   };
 
   const copy = async () => {
-    await navigator.clipboard.writeText(overlayUrl).catch(() => {});
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
+    try {
+      await navigator.clipboard.writeText(overlayUrl);
+      setError(null);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      setError("Could not copy. The URL is in the panel, under OBS Browser Source.");
+    }
   };
 
   return (
@@ -70,7 +82,7 @@ export function GoofCard({
       {customizing && (
         <CardDelete id={id} name={name} running={running} onDeleted={() => router.refresh()} />
       )}
-      <Thumbnail running={running} src={overlayUrl} />
+      <Thumbnail name={name} running={running} src={overlayUrl} />
 
       <div className="goofcard-body">
         <div className="goofcard-title">
@@ -92,9 +104,6 @@ export function GoofCard({
           >
             {busy ? "…" : running ? "Stop" : "Start"}
           </button>
-          <Link href={panelHref} className="btn-quiet">
-            Open panel
-          </Link>
           <button type="button" className="btn-quiet" onClick={copy}>
             {copied ? "Copied" : "Copy OBS URL"}
           </button>
@@ -117,14 +126,14 @@ function CardDelete({
   running: boolean;
   onDeleted: () => void;
 }) {
-  const [deleting, setDeleting] = useState(false);
+  const [open, setOpen] = useState(false);
   const [impact, setImpact] = useState<DeleteImpact | null>(null);
   const [typed, setTyped] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const openDelete = async () => {
-    setDeleting(true);
+    setOpen(true);
     setError(null);
     setImpact(null);
     setTyped("");
@@ -167,79 +176,62 @@ function CardDelete({
         &#10005;
       </button>
 
-      {deleting && (
-        <div className="goofcard-overlay" role="alertdialog" aria-label={`Delete ${name}`}>
-          {error && <p className="error">{error}</p>}
-          {!impact && !error && <p className="muted">Checking…</p>}
+      <ConfirmDialog
+        open={open}
+        title={impact?.kind === "library" ? `Remove ${name}?` : `Delete ${name}?`}
+        confirmLabel={busy ? "Deleting…" : custom ? "Delete forever" : "Remove"}
+        confirmDisabled={busy || !impact || !nameConfirmed}
+        onCancel={() => setOpen(false)}
+        onConfirm={() => void confirmDelete()}
+      >
+        {error ? <p className="error" role="alert">{error}</p> : null}
+        {!impact && !error ? <p className="muted">Checking…</p> : null}
 
-          {impact && (
-            <>
-              <p>
-                {impact.kind === "library" ? (
-                  <>
-                    Remove <strong>{name}</strong>? Its saved state — board, pool, counters — is
-                    cleared, along with your settings and its OBS URL. You can add it back from the
-                    library at any time.
-                  </>
-                ) : (
-                  <>
-                    Delete <strong>{name}</strong> for good? This is your only copy.
-                    {impact.versionCount > 1
-                      ? ` Its code, all ${impact.versionCount} versions, the changelog,`
-                      : " Its code, the changelog,"}
-                    {impact.forkedFromLibrary ? " your changes to the library goof," : ""} and its
-                    saved state are permanently deleted. Regenerating from the same description
-                    would not bring back the same goof.
-                  </>
-                )}
-              </p>
-              {running && <p className="muted">It&apos;s running now — deleting stops it.</p>}
-
-              {custom && (
-                <label className="field">
-                  <span>
-                    Type <code>{name}</code> to confirm
-                  </span>
-                  <input
-                    type="text"
-                    value={typed}
-                    onChange={(e) => setTyped(e.target.value)}
-                    autoFocus
-                    disabled={busy}
-                  />
-                </label>
+        {impact ? (
+          <>
+            <p>
+              {impact.kind === "library" ? (
+                <>
+                  Its saved state — board, pool, counters — is cleared, along with your settings
+                  and its OBS URL. You can add it back from the library at any time.
+                </>
+              ) : (
+                <>
+                  This is your only copy.
+                  {impact.versionCount > 1
+                    ? ` Its code, all ${impact.versionCount} versions, the changelog,`
+                    : " Its code, the changelog,"}
+                  {impact.forkedFromLibrary ? " your changes to the library goof," : ""} and its
+                  saved state are permanently deleted. Regenerating from the same description
+                  would not bring back the same goof.
+                </>
               )}
-            </>
-          )}
+            </p>
+            {running ? <p className="muted">It&apos;s running now — deleting stops it.</p> : null}
 
-          <div className="goofcard-actions">
-            <button
-              type="button"
-              className="btn-quiet"
-              disabled={busy}
-              onClick={() => setDeleting(false)}
-            >
-              Cancel
-            </button>
-            {impact && (
-              <button
-                type="button"
-                className="danger"
-                disabled={busy || !nameConfirmed}
-                onClick={() => void confirmDelete()}
-              >
-                {busy ? "Deleting…" : impact.kind === "library" ? "Remove" : "Delete forever"}
-              </button>
-            )}
-          </div>
-        </div>
-      )}
+            {custom ? (
+              <label className="field">
+                <span>
+                  Type <code>{name}</code> to confirm
+                </span>
+                <input
+                  type="text"
+                  value={typed}
+                  onChange={(e) => setTyped(e.target.value)}
+                  autoFocus
+                  disabled={busy}
+                />
+              </label>
+            ) : null}
+          </>
+        ) : null}
+      </ConfirmDialog>
     </>
   );
 }
 
 /** The real overlay in an iframe — same token-gated route OBS loads — scaled to the card. */
-function Thumbnail({ running, src }: { running: boolean; src: string }) {
+function Thumbnail({ name, running, src }: { name: string; running: boolean; src: string }) {
   const stageRef = useRef<HTMLDivElement>(null);
   const [scale, setScale] = useState(0);
 
@@ -259,7 +251,7 @@ function Thumbnail({ running, src }: { running: boolean; src: string }) {
         <iframe
           className="goofcard-frame"
           src={src}
-          title=""
+          title={`${name} on stream`}
           width={CANVAS_W}
           height={CANVAS_H}
           style={{ transform: `scale(${scale})` }}

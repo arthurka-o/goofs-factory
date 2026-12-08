@@ -1,4 +1,6 @@
 import { createServer } from "node:http";
+import { eq } from "drizzle-orm";
+import { goofInstances } from "@goofs/db";
 import { createHarness, createModel, registerIntegrations } from "@goofs/harness";
 import { resolveLlmProvider, resolveLlmVendor } from "@goofs/llm";
 import { resolveTtsRegistry } from "@goofs/tts";
@@ -16,7 +18,7 @@ import { pruneGenerationHistory } from "./generation/generation-retention";
 import { seedContractGoofs } from "./goof/seed";
 import { runBundleTests } from "./generation/test-runner";
 import { createHttpServer } from "./http-server";
-import { attachWsServer, broadcast, setOverlayEventHandler } from "./ws-server";
+import { attachWsServer, broadcast, setOverlayEventHandler, setOverlayTokenVerifier } from "./ws-server";
 import { pruneTtsCache } from "./tts-prune";
 
 async function main(): Promise<void> {
@@ -107,6 +109,17 @@ async function main(): Promise<void> {
 
   const server = createServer(app);
   attachWsServer(server);
+
+  // The socket proves it holds the overlay token, the same one the overlay URL carries. Without
+  // it the socket is refused, so guessing an instance id is not enough to read its state.
+  setOverlayTokenVerifier((goofInstanceId, token) => {
+    const row = db
+      .select({ overlayToken: goofInstances.overlayToken })
+      .from(goofInstances)
+      .where(eq(goofInstances.id, goofInstanceId))
+      .get();
+    return row?.overlayToken === token;
+  });
 
   // The one thing the browser tells the runtime: a line or a clip stopped playing. Routed to
   // the instance the socket belongs to, so an overlay can only ever report on its own audio.

@@ -29,9 +29,17 @@ export function Chat({ instanceId, canRevise, onChanged }: {
   changed.current = onChanged;
 
   const load = useCallback(async () => {
-    const res = await fetch(`/api/instances/${instanceId}/chat`);
-    const body = (await res.json()) as { ok: boolean; messages?: ChatTurn[] };
-    if (body.ok && body.messages) setMessages(body.messages);
+    try {
+      const res = await fetch(`/api/instances/${instanceId}/chat`);
+      const body = (await res.json()) as { ok: boolean; messages?: ChatTurn[]; error?: string };
+      if (!res.ok || !body.ok || !body.messages) {
+        setError(body.error ?? "Could not load the conversation.");
+        return;
+      }
+      setMessages(body.messages);
+    } catch {
+      setError("Could not reach the server.");
+    }
   }, [instanceId]);
 
   useEffect(() => {
@@ -107,11 +115,17 @@ export function Chat({ instanceId, canRevise, onChanged }: {
   return (
     <section className="chat">
       {messages.length === 0 ? <p className="muted">Ask for a change, or ask how something works.</p> : null}
-      {messages.map((message, index) => (
-        <p key={index} className={message.role === "streamer" ? "hint" : "muted"}>
-          <strong>{message.role === "streamer" ? "You" : "Goof"}:</strong> {message.text}
-        </p>
-      ))}
+      <div className="chat-turns" role="log" aria-live="polite" aria-label="Conversation">
+        {messages.map((message, index) => (
+          <p
+            key={index}
+            className={message.role === "streamer" ? "chat-turn chat-turn-streamer" : "chat-turn"}
+          >
+            <strong>{message.role === "streamer" ? "You" : "Goof"}:</strong>{" "}
+            <span className="chat-text">{message.text}</span>
+          </p>
+        ))}
+      </div>
 
       <label className="field">
         <span>Say something</span>

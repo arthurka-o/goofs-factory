@@ -3,7 +3,6 @@
 import { useState } from "react";
 import type { ControlDescriptor, ControlValue } from "@goofs/goof-sdk";
 import type { StoredAsset } from "@/lib/asset-types";
-import { G } from "./guide/Guide";
 
 /** Render only the control kinds a goof declares; never hardcode a goof's actions (reroll, mark square) here. */
 function isAction(control: ControlDescriptor): boolean {
@@ -134,7 +133,7 @@ function Block({
   return (
     <>
       {actions.length > 0 ? (
-        <G id="deck" className="deck">
+        <div className="deck">
           {actions.map((control) => (
             <ActionTile
               key={control.id}
@@ -148,17 +147,17 @@ function Block({
               imageAssets={imageAssets}
             />
           ))}
-        </G>
+        </div>
       ) : null}
 
       {boards.map((control) => (
-        <G id="board" key={control.id} className="board-wrap">
+        <div className="board-wrap" key={control.id}>
           <Board control={control} disabled={disabled} onDispatch={onDispatch} />
-        </G>
+        </div>
       ))}
 
       {fields.length > 0 ? (
-        <G id="fields" className="deck-fields">
+        <div className="deck-fields">
           {fields.map((control) => (
             <Field
               key={control.id}
@@ -168,7 +167,7 @@ function Block({
               onDispatch={onDispatch}
             />
           ))}
-        </G>
+        </div>
       ) : null}
     </>
   );
@@ -229,7 +228,7 @@ function ActionTile({
       disabled={disabled}
       onClick={() => onDispatch(control.id, null)}
     >
-      {hotkey >= 1 && hotkey <= 9 ? <span className="tile-key">{hotkey}</span> : null}
+      {hotkey >= 1 && hotkey <= 9 ? <span className="tile-key" aria-hidden>{hotkey}</span> : null}
       <span className="tile-label">{control.label}</span>
     </button>
   );
@@ -265,7 +264,7 @@ function AudioTile({
         disabled={disabled || !assigned}
         onClick={() => onDispatch(control.id, value)}
       >
-        {hotkey >= 1 && hotkey <= 9 ? <span className="tile-key">{hotkey}</span> : null}
+        {hotkey >= 1 && hotkey <= 9 ? <span className="tile-key" aria-hidden>{hotkey}</span> : null}
         <span className="tile-label">{control.label}</span>
         <span className="tile-sub">
           {assigned ? `▶ ${currentName ?? "Play"}` : "No clip yet"}
@@ -276,6 +275,7 @@ function AudioTile({
         <select
           value={assigned && assets.some((a) => a.url === value) ? value : ""}
           disabled={disabled || busy}
+          aria-label={`Sound for ${control.label}`}
           onChange={(e) => {
             if (e.target.value) onDispatch(control.id, e.target.value);
           }}
@@ -353,6 +353,7 @@ function ImageTile({
         <select
           value={known ? value : ""}
           disabled={disabled || busy}
+          aria-label={`Picture for ${control.label}`}
           onChange={(e) => {
             if (e.target.value) onDispatch(control.id, e.target.value);
           }}
@@ -399,8 +400,8 @@ function Board({
   onDispatch: (controlId: string, value: ControlValue) => void;
 }) {
   return (
-    <div className="field">
-      <span>{control.label}</span>
+    <fieldset className="field">
+      <legend>{control.label}</legend>
       <div
         className="grid"
         style={{ gridTemplateColumns: `repeat(${control.cols}, minmax(0, 1fr))` }}
@@ -418,7 +419,7 @@ function Board({
           </button>
         ))}
       </div>
-    </div>
+    </fieldset>
   );
 }
 

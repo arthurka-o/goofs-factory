@@ -1,31 +1,34 @@
 "use client";
 
-import { useCallback, useState, type ReactNode } from "react";
-import { useRouter } from "next/navigation";
+import { useCallback, type ReactNode } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { ShellChrome, type Account, type SectionId } from "./ShellChrome";
 import { FirstRun } from "./FirstRun";
 
 export type { SectionId } from "./ShellChrome";
 
-/** `initialSection` only seeds the first render; changing it later does not switch the active section. */
+const SECTIONS: SectionId[] = ["make", "goofs", "usage", "assets", "library", "settings"];
+
 export function DashboardShell({
   account,
   goofCount,
   sections,
-  initialSection = "make",
 }: {
   account: Account;
   goofCount: number;
   sections: Record<SectionId, ReactNode>;
-  initialSection?: SectionId;
 }) {
-  const [active, setActive] = useState<SectionId>(initialSection);
   const router = useRouter();
+  const params = useSearchParams();
+  // The URL is the section: a link to `/?s=library` opens the library, and the back button works.
+  const requested = params.get("s");
+  const active: SectionId = SECTIONS.includes(requested as SectionId)
+    ? (requested as SectionId)
+    : "make";
 
   const handleSelect = useCallback(
     (id: SectionId) => {
-      setActive(id);
-      router.replace(`/?s=${id}`, { scroll: false });
+      router.push(`/?s=${id}`, { scroll: false });
     },
     [router]
   );
@@ -33,7 +36,12 @@ export function DashboardShell({
   return (
     <>
       <ShellChrome account={account} goofCount={goofCount} active={active} onSelect={handleSelect}>
-        {sections[active]}
+        {/* The builder stays mounted behind the other sections: a generation that dies when you
+            look at another tab cannot be picked up again. */}
+        <div hidden={active !== "make"} inert={active !== "make"}>
+          {sections.make}
+        </div>
+        {active === "make" ? null : sections[active]}
       </ShellChrome>
       <FirstRun />
     </>
