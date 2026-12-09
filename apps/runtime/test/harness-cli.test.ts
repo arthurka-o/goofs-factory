@@ -40,6 +40,9 @@ before(async () => {
     changelog: async () => {
       throw new Error("not used");
     },
+    icon: async () => {
+      throw new Error("not used");
+    },
   };
   const model: Model = {
     name: "fake",

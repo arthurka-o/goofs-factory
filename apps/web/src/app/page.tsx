@@ -41,6 +41,8 @@ export default async function Home({
       overlayToken: goofInstances.overlayToken,
       name: goofDefinitions.name,
       description: goofDefinitions.description,
+      iconSvg: goofDefinitions.iconSvg,
+      iconAlt: goofDefinitions.iconAlt,
     })
     .from(goofInstances)
     .innerJoin(goofDefinitions, eq(goofInstances.goofDefinitionId, goofDefinitions.id))

@@ -10,6 +10,8 @@ export interface GoofRow {
   running: boolean;
   version: number;
   overlayToken: string;
+  iconSvg: string | null;
+  iconAlt: string | null;
 }
 
 export function YourGoofs({ goofs, siteUrl }: { goofs: GoofRow[]; siteUrl: string }) {
@@ -45,6 +47,8 @@ export function YourGoofs({ goofs, siteUrl }: { goofs: GoofRow[]; siteUrl: strin
               description={goof.description}
               running={goof.running}
               version={goof.version}
+              iconSvg={goof.iconSvg}
+              iconAlt={goof.iconAlt}
               overlayUrl={`${siteUrl}/overlay/${goof.id}/${goof.overlayToken}`}
               panelHref={`/control/${goof.id}`}
               customizing={customizing}

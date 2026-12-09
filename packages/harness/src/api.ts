@@ -13,6 +13,8 @@ import type {
   Usage,
 } from "@goofs/types";
 import type { BundleFiles, Emit, Model, RunTests, WorkedExample } from "./ports";
+import type { IconPalette } from "./palette";
+import type { IconPlan, IconStock } from "./stock";
 
 export interface HarnessDeps {
   model: Model;
@@ -120,6 +122,33 @@ export interface ChangelogInput {
   emit: Emit;
 }
 
+export interface IconInput {
+  name: string;
+  /** The streamer's own words, as the goof was asked for. */
+  description: string;
+  /** The approved sentences: the most specific thing known about what the goof does. */
+  scenarios: Scenario[];
+  /** The brand colours, read from the app's stylesheet so the icon cannot drift from it. */
+  palette: IconPalette;
+  stock: IconStock;
+  signal: AbortSignal;
+  emit: Emit;
+}
+
+export interface IconResult {
+  /** The picture in three to six words. */
+  idea: string;
+  /** The objects the stage named, most important first. Kept so a choice can be explained. */
+  keywords: string[];
+  /** One complete `<svg viewBox="0 0 512 512">` element in the brand palette. */
+  svg: string;
+  /** One sentence for a screen reader. */
+  alt: string;
+  /** The glyphs and placement, so a caller can see which objects the mark is made of. */
+  plan: IconPlan;
+  usage: Usage;
+}
+
 export interface Harness {
   /** A fresh build. With no scenarios it stops after drafting them; with scenarios it builds. */
   build(input: BuildInput): Promise<BuildResult>;
@@ -127,4 +156,6 @@ export interface Harness {
   open(input: SessionInput): Session;
   /** The plain-language note for a version a chat turn wrote. */
   changelog(input: ChangelogInput): Promise<{ lines: string[]; usage: Usage }>;
+  /** The goof's icon: one flat mark in the family, drawn from what the goof is and does. */
+  icon(input: IconInput): Promise<IconResult>;
 }

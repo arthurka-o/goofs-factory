@@ -1,14 +1,10 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { DeleteImpact } from "@goofs/types";
 import { ConfirmDialog } from "@/app/_components/ConfirmDialog";
-
-/** OBS's canvas. The thumbnail is a scaled miniature of exactly this. */
-const CANVAS_W = 1280;
-const CANVAS_H = 720;
 
 interface Props {
   id: string;
@@ -16,6 +12,9 @@ interface Props {
   description: string;
   running: boolean;
   version: number;
+  /** The goof's mark; null until one has been drawn. */
+  iconSvg: string | null;
+  iconAlt: string | null;
   overlayUrl: string;
   panelHref: string;
   /** Section-wide "Customize" state: surfaces the delete control on the card. */
@@ -28,6 +27,8 @@ export function GoofCard({
   description,
   running: initialRunning,
   version,
+  iconSvg,
+  iconAlt,
   overlayUrl,
   panelHref,
   customizing = false,
@@ -55,8 +56,7 @@ export function GoofCard({
         setError(body.error ?? "Could not reach the runtime.");
         return;
       }
-      // The thumbnail chunk only exists once the runtime has compiled on start, so give the
-      // server component a beat to catch up rather than racing it.
+      // Running and version come from the server component, so refresh it after the toggle.
       router.refresh();
     } catch {
       setRunning(!next);
@@ -82,7 +82,7 @@ export function GoofCard({
       {customizing && (
         <CardDelete id={id} name={name} running={running} onDeleted={() => router.refresh()} />
       )}
-      <Thumbnail name={name} running={running} src={overlayUrl} />
+      <Mark name={name} svg={iconSvg} alt={iconAlt} />
 
       <div className="goofcard-body">
         <div className="goofcard-title">
@@ -230,36 +230,20 @@ function CardDelete({
   );
 }
 
-/** The real overlay in an iframe — same token-gated route OBS loads — scaled to the card. */
-function Thumbnail({ name, running, src }: { name: string; running: boolean; src: string }) {
-  const stageRef = useRef<HTMLDivElement>(null);
-  const [scale, setScale] = useState(0);
-
-  useEffect(() => {
-    const stage = stageRef.current;
-    if (!stage) return;
-    const measure = () => setScale(stage.clientWidth / CANVAS_W);
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(stage);
-    return () => observer.disconnect();
-  }, []);
-
+function Mark({ name, svg, alt }: { name: string; svg: string | null; alt: string | null }) {
   return (
-    <div className="goofcard-stage" ref={stageRef}>
-      {running && scale > 0 ? (
-        <iframe
-          className="goofcard-frame"
-          src={src}
-          title={`${name} on stream`}
-          width={CANVAS_W}
-          height={CANVAS_H}
-          style={{ transform: `scale(${scale})` }}
-          sandbox="allow-scripts allow-same-origin"
-          tabIndex={-1}
+    <div className="goofcard-mark">
+      {svg ? (
+        // A data URI, not dangerouslySetInnerHTML: the SVG is data, and the card renders no markup.
+        <img
+          className="goofcard-icon"
+          src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`}
+          alt={alt ?? `${name} icon`}
         />
       ) : (
-        <span className="goofcard-idle">{running ? "loading…" : "stopped"}</span>
+        <span className="goofcard-initial" aria-hidden="true">
+          {name.trim().charAt(0).toUpperCase()}
+        </span>
       )}
     </div>
   );

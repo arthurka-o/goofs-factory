@@ -12,12 +12,15 @@ import { formatProblems } from "./problems";
 export type PromptName =
   | "system-code"
   | "system-gate"
+  | "system-icon"
   | "triage"
   | "scenarios"
   | "triage-scenarios"
   | "tests"
   | "tests-fix"
   | "bundle"
+  | "icon-keywords"
+  | "icon-set-repair"
   | "patch"
   | "repair"
   | "changelog"
@@ -25,6 +28,8 @@ export type PromptName =
 
 /** Every slot a prompt file may reference. Computed, never prose. */
 export interface PromptSlots {
+  /** The goof's short name, when a stage has one to draw from. */
+  name: string;
   surface: string;
   testing_surface: string;
   capabilities: string;
@@ -38,6 +43,8 @@ export interface PromptSlots {
   problems: string;
   /** Approved sentences with no case named after them, as a list. */
   missing: string;
+  /** The symbols a played set is made of, as a comma-separated list. */
+  symbols: string;
   feedback: string;
   /** What the model said it did, for the changelog. */
   reply: string;

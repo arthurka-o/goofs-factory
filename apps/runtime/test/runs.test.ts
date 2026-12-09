@@ -39,6 +39,7 @@ const script: {
   build?: (input: BuildInput) => Promise<BuildResult>;
   turn?: TurnResult;
   opened?: SessionInput;
+  iconThrows?: boolean;
 } = {};
 
 const stub: Harness = {
@@ -56,6 +57,18 @@ const stub: Harness = {
     files: () => input.files,
   }),
   changelog: async () => ({ lines: ["The squares are pink now."], usage: USAGE }),
+  icon: async (input) => {
+    if (script.iconThrows === true) throw new Error("the stock is down");
+    input.emit({ kind: "stage", stage: "icon", status: "ok", usage: USAGE });
+    return {
+      idea: "a mark",
+      keywords: ["mark"],
+      svg: "<svg/>",
+      alt: "an icon",
+      plan: { parts: [] },
+      usage: USAGE,
+    };
+  },
 };
 
 async function post(path: string, body: unknown): Promise<RunJob> {
@@ -109,7 +122,16 @@ before(async () => {
   // The routes under test resolve a job and nothing else.
   const app = createHttpServer({
     db, manager: {} as never, simulated: {} as never,
-    runs: new RunJobs({ db, cacheRoot: join(dir, "goof-cache"), harness: stub }),
+    runs: new RunJobs({
+      db,
+      cacheRoot: join(dir, "goof-cache"),
+      harness: stub,
+      // The stub harness draws the mark itself, so the stock and palette are never reached.
+      icon: {
+        stock: { search: () => [], glyph: async () => ({ paths: [], box: 24 }) },
+        palette: { green: "#8fd274", accent: "#f88123", ink: "#0d1408" },
+      },
+    }),
   });
   server = createServer(app);
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -125,6 +147,39 @@ after(async () => {
 });
 
 describe("a build", () => {
+  test("stores the mark the icon stage drew on the definition", async () => {
+    const { definitionId } = (await builtJob()).result!;
+    const row = db
+      .select({ iconSvg: goofDefinitions.iconSvg, iconAlt: goofDefinitions.iconAlt })
+      .from(goofDefinitions)
+      .where(eq(goofDefinitions.id, definitionId))
+      .all()[0];
+    assert.equal(row.iconSvg, "<svg/>");
+    assert.equal(row.iconAlt, "an icon");
+  });
+
+  test("a failed icon draw leaves no mark and still finishes the build", async () => {
+    script.build = async () => built();
+    script.iconThrows = true;
+    try {
+      const job = await post("/goofs", {
+        streamerId: STREAMER,
+        description: DESCRIPTION,
+        scenarios: APPROVED,
+      });
+      const { job: done } = await settled(job.id);
+      assert.equal(done.status, "done");
+      const row = db
+        .select({ iconSvg: goofDefinitions.iconSvg })
+        .from(goofDefinitions)
+        .where(eq(goofDefinitions.id, done.result!.definitionId))
+        .all()[0];
+      assert.equal(row.iconSvg, null);
+    } finally {
+      script.iconThrows = false;
+    }
+  });
+
   test("with no sentences stops for the streamer to approve them", async () => {
     script.build = async () => ({ outcome: "scenarios", scenarios: SENTENCES });
 
@@ -155,7 +210,7 @@ describe("a build", () => {
       override: true,
       scenarios: APPROVED,
     });
-    const { job: done } = await settled(again.id);
+    const { job: done, events } = await settled(again.id);
     const { definitionId, instanceId } = done.result!;
 
     assert.equal(input?.override, true, "the harness is told the gate is skipped");
@@ -167,8 +222,15 @@ describe("a build", () => {
     assert.deepEqual(done.caveats, ["It does not shout when a square is marked."]);
     assert.deepEqual(versionsOf(definitionId).map((version) => version.version), [1]);
     assert.equal(instanceOf(instanceId!).pinnedVersion, 1);
+    assert.ok(
+      events.some((event) => event.kind === "stage" && event.stage === "icon" && event.status === "ok"),
+      "the icon stage is in the run log"
+    );
     const spend = db.select().from(goofUsageEvents).where(eq(goofUsageEvents.runId, again.id)).all();
-    assert.deepEqual(spend.map((row) => [row.kind, row.inputTokens, row.outputTokens]), [["llm", 10, 20]]);
+    assert.deepEqual(spend.map((row) => [row.kind, row.inputTokens, row.outputTokens]), [
+      ["llm", 10, 20],
+      ["llm", 10, 20],
+    ]);
     const stranger = await fetch(`${base}/goofs/jobs/${again.id}?streamerId=someone-else`, { headers });
     assert.equal(stranger.status, 404, "another streamer holding the id learns nothing");
   });

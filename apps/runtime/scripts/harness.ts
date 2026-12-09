@@ -223,6 +223,7 @@ async function chat(args: Args, flags: Flags, cli: Cli, signal: AbortSignal, emi
 function slotsFor(cli: Cli, item: Case, tests: string): PromptSlots {
   return {
     ...deriveSurface(cli.platforms),
+    name: item.name ?? "this goof",
     example: formatExample(cli.example),
     description: item.description,
     scenarios: formatScenarios(item.scenarios ?? []),
@@ -230,6 +231,7 @@ function slotsFor(cli: Cli, item: Case, tests: string): PromptSlots {
     files: "",
     problems: "",
     missing: "",
+    symbols: "",
     feedback: "",
     reply: "",
   };
