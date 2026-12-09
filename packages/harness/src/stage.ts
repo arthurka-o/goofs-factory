@@ -1,4 +1,4 @@
-/** Unit F. The one-shot stage runner: one call, one answer, one correction, events. */
+/** Unit F. The stage runner: one call, one answer, its corrections, events. */
 import type { z } from "zod";
 import type { StageName, Usage } from "@goofs/types";
 import { AnswerUnusableError } from "./model";
@@ -19,16 +19,18 @@ export interface StageSpec<S extends z.ZodTypeAny> {
   schema: S;
   caps: Caps;
   /**
-   * Inspects the answer and returns a correction to ask once more with, or `""` for none. The
-   * tests stage uses it for "a sentence has no case" and "the file does not compile".
+   * Inspects the answer and returns a correction to ask again with, or `""` for none. The tests
+   * stage uses it for "a sentence has no case" and "the file does not compile".
    */
   after?: (object: z.infer<S>) => string | Promise<string>;
+  /** How many corrections one stage may spend. Drawn answers miss a lot; a code stage cannot afford many. */
+  corrections?: number;
 }
 
 export interface StageResult<S extends z.ZodTypeAny> {
   object: z.infer<S>;
   usage: Usage;
-  /** 1, or 2 when the `after` hook asked again. */
+  /** How many calls the stage made: one, plus each correction it asked for. */
   attempts: number;
 }
 
@@ -46,15 +48,21 @@ export async function runStage<S extends z.ZodTypeAny>(
   try {
     let answer = await ask(spec.prompt);
     let attempts = 1;
-    const correction = (await spec.after?.(answer.object)) ?? "";
-    if (correction !== "") {
+    const limit = spec.corrections ?? 1;
+    // Every answer is inspected, the first and each correction: an unchecked retry is how a worse
+    // answer replaces a rejected one.
+    let correction = (await spec.after?.(answer.object)) ?? "";
+
+    while (correction !== "" && attempts <= limit) {
       emit({ kind: "retry", stage: spec.name, reason: correction });
       // Appended, never inserted: a vendor's prefix cache keys on the prompt's leading bytes, and
       // most of what this call reads is served from it.
       const again = await ask(`${spec.prompt}\n\n${correction}`);
       answer = { object: again.object, usage: addUsage(answer.usage, [again.usage]) };
-      attempts = 2;
+      attempts += 1;
+      correction = (await spec.after?.(answer.object)) ?? "";
     }
+
     emit({ kind: "stage", stage: spec.name, status: "ok", usage: answer.usage });
     return { ...answer, attempts };
   } catch (err) {

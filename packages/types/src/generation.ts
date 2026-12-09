@@ -68,6 +68,7 @@ export type StageName =
   | "triage-scenarios"
   | "tests"
   | "bundle"
+  | "icon"
   | "changelog";
 
 /** What a stage or a turn was doing when it stopped. `cancelled` is the streamer pressing Stop. */

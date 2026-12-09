@@ -22,9 +22,16 @@
   --muted: #b8ac98;
   --faint: #a29682;
 
+  /* The brand palette, one source of truth: the icon renderer reads these tokens, so changing a
+     colour here changes every new goof icon. */
+  --brand-green: #8fd274;
+  --brand-green-deep: #357023;
+  --brand-accent: #f88123;
+  --brand-ink: #0d1408;
+
   /* Mascot green, the one accent. Its ink is near-black: white on it is 1.8:1 and fails AA. */
-  --accent: #8fd274;
-  --accent-ink: #0d1408;
+  --accent: var(--brand-green);
+  --accent-ink: var(--brand-ink);
   --accent-soft: rgba(143, 210, 116, 0.16);
   --accent-line: rgba(143, 210, 116, 0.42);
 
@@ -84,7 +91,7 @@
   --muted: #5d5444;
   --faint: #746852;
 
-  --accent: #357023;
+  --accent: var(--brand-green-deep);
   --accent-ink: #ffffff;
   --accent-soft: rgba(53, 112, 35, 0.16);
   --accent-line: rgba(53, 112, 35, 0.42);
@@ -2734,30 +2741,23 @@ h2 {
   border-radius: var(--r-md);
   overflow: hidden;
 }
-.goofcard-stage {
-  position: relative;
+.goofcard-mark {
   width: 100%;
   aspect-ratio: 16 / 9;
-  background:
-    repeating-conic-gradient(var(--sunk) 0% 25%, transparent 0% 50%) 50% / 16px 16px;
-  overflow: hidden;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  background: var(--sunk);
+  display: grid;
+  place-items: center;
 }
-.goofcard-frame {
-  position: absolute;
-  top: 0;
-  left: 0;
-  transform-origin: top left;
-  border: 0;
-  pointer-events: none;
+.goofcard-icon {
+  width: 38%;
+  max-width: 104px;
+  aspect-ratio: 1;
+  display: block;
 }
-.goofcard-idle {
-  font-size: 12px;
+.goofcard-initial {
+  font: 600 clamp(1.6rem, 5vw, 2.4rem) / 1 var(--sans);
   color: var(--faint);
-  text-transform: lowercase;
-  letter-spacing: 0.03em;
+  text-transform: uppercase;
 }
 .goofcard-body {
   display: flex;

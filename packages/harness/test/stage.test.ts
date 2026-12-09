@@ -50,7 +50,7 @@ test("a stage is one call: started, then ok with what the call cost", async () =
   assert.deepEqual(trace(events), ["scenarios:started", "scenarios:ok"]);
 });
 
-test("a correction is asked once, appended to the prompt, and both answers are billed", async () => {
+test("a correction is asked once, appended to the prompt, and its answer is inspected too", async () => {
   let inspections = 0;
   const { model, asked } = scripted([{ name: "first" }, { name: "second" }]);
   const { events, result } = run(model, {
@@ -62,7 +62,7 @@ test("a correction is asked once, appended to the prompt, and both answers are b
   const { object, usage: billed, attempts } = await result;
 
   assert.deepEqual(object, { name: "second" });
-  assert.deepEqual([attempts, inspections, billed.outputTokens], [2, 1, 3], "one correction, never two");
+  assert.deepEqual([attempts, inspections, billed.outputTokens], [2, 2, 3], "the retry is judged like the first answer");
   assert.equal(asked[1].prompt, `${asked[0].prompt}\n\nname it again`);
   assert.deepEqual(trace(events), ["scenarios:started", "retry", "scenarios:ok"]);
 });
