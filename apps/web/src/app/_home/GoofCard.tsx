@@ -230,7 +230,6 @@ function CardDelete({
   );
 }
 
-/** The goof's mark, drawn by the icon stage; its initial stands in until the mark exists. */
 function Mark({ name, svg, alt }: { name: string; svg: string | null; alt: string | null }) {
   return (
     <div className="goofcard-mark">

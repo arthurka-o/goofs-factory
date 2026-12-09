@@ -94,7 +94,6 @@ async function main(): Promise<void> {
     );
   }
 
-  // Definitions that never went through a build (seeded, forked) get their mark here, once.
   void backfillIcons(iconDeps).catch((err: unknown) => {
     console.warn(`[icon] backfill stopped: ${err instanceof Error ? err.message : String(err)}`);
   });

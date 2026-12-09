@@ -1,7 +1,5 @@
-/**
- * The icon stock: what the agent may search, and how a chosen set is drawn. Search and drawing are
- * here so the prompt, the guard and the renderer agree about what an icon in the stock is.
- */
+/** The icon stock: what the agent may search, and how a chosen set is drawn. Search and drawing
+ * live here so the prompt, the guard and the renderer agree about what an icon is. */
 import type { IconPalette } from "./palette";
 import { multiply, parseTransform, pathBoxes, union, type Box } from "./geometry";
 
@@ -142,7 +140,6 @@ export interface IconPlan {
   parts: {
     /** A glyph id copied from a search result: `pack/style/name`. */
     icon: string;
-    /** Which place in the picture it fills. */
     slot: IconSlot;
     rotate: number;
     colour: "green" | "accent";
@@ -204,7 +201,6 @@ function localBox(part: IconPart): Box {
 /** The least empty space the fit leaves at the canvas edge: the outline must not touch it. */
 const MARGIN = 4;
 
-/** Draws the parts in the places they name: one in the middle, two badges on the corners. */
 export function composeIcon(parts: IconPart[], palette: IconPalette): string {
   const drawn = parts.map((part) => {
     const slot = SLOTS[part.slot];

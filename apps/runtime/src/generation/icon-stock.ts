@@ -25,7 +25,6 @@ function boxOf(source: string): number {
   return match === null ? 256 : Number(match[1]);
 }
 
-/** One attribute's value in a tag's attribute text, if it sets it. */
 function attrOf(attrs: string, name: string): string | undefined {
   const match = new RegExp(`\\b${name}\\s*=\\s*"([^"]*)"`).exec(attrs);
   return match?.[1];
