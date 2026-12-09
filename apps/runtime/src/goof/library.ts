@@ -276,6 +276,14 @@ export async function forkDefinition(
     forkedFrom: { definitionId: params.definitionId, version: params.fromVersion },
   });
 
+  // A fork is a byte copy of the same goof, so its mark is copied too rather than drawn again.
+  if (sourceDef.iconSvg !== null) {
+    db.update(goofDefinitions)
+      .set({ iconSvg: sourceDef.iconSvg, iconAlt: sourceDef.iconAlt })
+      .where(eq(goofDefinitions.id, stored.definitionId))
+      .run();
+  }
+
   return { definitionId: stored.definitionId, version: stored.version };
 }
 

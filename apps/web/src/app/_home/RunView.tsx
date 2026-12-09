@@ -12,6 +12,7 @@ const STAGE_LABEL: Record<StageName | "patch", string> = {
   "triage-scenarios": "Checked the sentences you changed",
   tests: "Wrote its tests",
   bundle: "Wrote the bundle",
+  icon: "Drew its icon",
   changelog: "Wrote the version note",
   patch: "Fixing it",
 };

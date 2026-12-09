@@ -1,7 +1,8 @@
 import { createServer } from "node:http";
+import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import { goofInstances } from "@goofs/db";
-import { createHarness, createModel, registerIntegrations } from "@goofs/harness";
+import { createHarness, createModel, readBrandPalette, registerIntegrations } from "@goofs/harness";
 import { resolveLlmProvider, resolveLlmVendor } from "@goofs/llm";
 import { resolveTtsRegistry } from "@goofs/tts";
 import { env } from "./env";
@@ -15,6 +16,8 @@ import { TwitchSources } from "./platform/twitch";
 import { loadWorkedExample } from "./goof/example";
 import { RunJobs } from "./generation/jobs";
 import { pruneGenerationHistory } from "./generation/generation-retention";
+import { createIconStock } from "./generation/icon-stock";
+import { backfillIcons, type IconDeps } from "./generation/goof-icon";
 import { seedContractGoofs } from "./goof/seed";
 import { runBundleTests } from "./generation/test-runner";
 import { createHttpServer } from "./http-server";
@@ -73,11 +76,28 @@ async function main(): Promise<void> {
     streamerId: env.streamerId,
     cacheRoot: env.goofCacheDir,
   });
+
+  // One catalogue for every mark: seeded goofs, forked goofs and the ones generation draws. The
+  // palette is read from the app's stylesheet, so a brand colour is written once.
+  const iconDeps: IconDeps = {
+    db,
+    harness,
+    stock: createIconStock({
+      cataloguePath: join(env.iconDir, "catalogue.json"),
+      cacheDir: join(env.iconDir, "parts"),
+    }),
+    palette: readBrandPalette(env.brandCssPath),
+  };
   for (const goof of seeded) {
     console.log(
       `[runtime] seeded ${goof.definitionId} v${goof.version} as instance ${goof.instanceId}`
     );
   }
+
+  // Definitions that never went through a build (seeded, forked) get their mark here, once.
+  void backfillIcons(iconDeps).catch((err: unknown) => {
+    console.warn(`[icon] backfill stopped: ${err instanceof Error ? err.message : String(err)}`);
+  });
 
   // Past the retention window a run's text is stripped and its counts kept; off by default (GENERATION_RETENTION_DAYS=0).
   // Pruning runs at boot only.
@@ -104,7 +124,7 @@ async function main(): Promise<void> {
     db,
     manager,
     simulated,
-    runs: new RunJobs({ db, cacheRoot: env.goofCacheDir, harness }),
+    runs: new RunJobs({ db, cacheRoot: env.goofCacheDir, harness, icon: iconDeps }),
   });
 
   const server = createServer(app);

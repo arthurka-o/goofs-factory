@@ -101,6 +101,11 @@ describe("the library", () => {
   });
 
   test("forkDefinition makes a private byte copy with forkedFrom set", async () => {
+    platform.db
+      .update(goofDefinitions)
+      .set({ iconSvg: "<svg/>", iconAlt: "a mark" })
+      .where(eq(goofDefinitions.id, "def-bingo"))
+      .run();
     const fork = await forkDefinition(
       { db: platform.db, streamerId: "forker", cacheRoot: join(dir, "goof-cache") },
       { definitionId: "def-bingo", fromVersion: 1, streamerId: "forker" }
@@ -116,6 +121,8 @@ describe("the library", () => {
     assert.equal(def.visibility, "private");
     assert.equal(def.authorStreamerId, "forker");
     assert.deepEqual(def.forkedFrom, { definitionId: "def-bingo", version: 1 });
+    assert.equal(def.iconSvg, "<svg/>", "the fork carries the source's mark");
+    assert.equal(def.iconAlt, "a mark");
 
     const [srcVersion] = platform.db
       .select()

@@ -7,6 +7,7 @@ export const CAPS = {
   scenarios: { output: 8_000, reasoning: "low" },
   tests: { output: 24_000, reasoning: "high" },
   bundle: { output: 32_000, reasoning: "high" },
+  icon: { output: 1_000, reasoning: "none" },
   patch: { output: 12_000, steps: 20, totalOutput: 48_000, reasoning: "high" },
   changelog: { output: 1_000, reasoning: "none" },
 } as const satisfies Record<string, Caps>;

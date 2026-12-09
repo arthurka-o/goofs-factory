@@ -97,6 +97,10 @@ export const goofDefinitions = sqliteTable("goof_definitions", {
     .default(sql`'["twitch"]'`),
   /** Living copy of approved scenarios; each version's frozen copy is `goof_definition_versions.spec`. Null when nobody approved any scenarios. */
   scenarios: text("scenarios", { mode: "json" }).$type<Scenario[]>(),
+  /** The goof's mark: one composed `<svg>` in the family. Null until an icon has been drawn for it. */
+  iconSvg: text("icon_svg"),
+  /** One sentence for a screen reader, written with the icon so the card never invents its own. */
+  iconAlt: text("icon_alt"),
   /** Per-definition-forever fork origin, distinct from the per-run prunable `generation_runs.basis`. Null for a goof generated from a description. */
   forkedFrom: text("forked_from", { mode: "json" }).$type<{
     definitionId: string;
