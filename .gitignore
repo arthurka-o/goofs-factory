@@ -11,6 +11,8 @@ node_modules
 **/.next-harness
 **/.turbo
 data/
+# Glyph SVGs fetched from the icon packs: a cache, rebuilt on demand.
+goofs/icons/parts/
 apps/runtime/generated/
 apps/runtime/.codegen-tmp/
 .env

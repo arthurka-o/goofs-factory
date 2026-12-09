@@ -235,6 +235,40 @@ export const changelogSchema = z.object({
   lines: z.array(z.string()).describe("One to three plain sentences: what the goof does differently now."),
 });
 
+/** What a played set's symbols look like when their own names cannot be drawn. */
+export const iconShapesSchema = z.object({
+  shapes: z.array(
+    z.object({
+      symbol: z.string().describe("The goof's own word for the symbol, one word."),
+      shown: z.string().describe("One lowercase noun naming the physical thing a viewer sees a player show."),
+    })
+  ),
+});
+
+/** The icon stage's answer: the objects the goof is about, most important first. */
+export const iconKeywordsSchema = z.object({
+  subject: z
+    .string()
+    .default("")
+    .describe("One lowercase word: the physical object that stands for the whole goof in a picture."),
+  played: z
+    .boolean()
+    .default(false)
+    .describe("True if the goof is decided by a small set of interchangeable symbols, each beating one and losing to one."),
+  members: z
+    .array(
+      z.object({
+        member: z.string().describe("The goof's own name for this symbol, one word."),
+        shown: z.string().describe("One lowercase word for the visible object or hand shape a viewer sees standing for it."),
+      })
+    )
+    .default([])
+    .describe("The symbols in order, or empty."),
+  keywords: z
+    .array(z.string())
+    .describe("Up to 20 lowercase object names, most important first: chess knight, robot, padlock."),
+});
+
 export function stripFence(source: string): string {
   const fenced = /^\s*```(?:[a-zA-Z]*)\n([\s\S]*?)\n?```\s*$/.exec(source);
   return (fenced ? fenced[1] : source).trim();

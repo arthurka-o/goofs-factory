@@ -18,6 +18,7 @@ const dir = (name: string): string => fileURLToPath(new URL(`../${name}/`, impor
 const names = readdirSync(dir("prompts")).map((file) => file.replace(/\.md$/, "") as PromptName);
 
 const slots: PromptSlots = {
+  name: "Spotlight",
   surface: "// surface",
   testing_surface: "interface GoofTest {}",
   capabilities: "chat:read\nchat:send",
@@ -30,6 +31,7 @@ const slots: PromptSlots = {
   files: "```ts\n// state.ts\nexport const initialState = {};\n```",
   problems: "- logic.ts:3: boom",
   missing: "- A viewer is picked.",
+  symbols: "rock, paper, scissors",
   feedback: "make it louder",
   reply: "Added a louder button.",
 };

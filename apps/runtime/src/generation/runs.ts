@@ -5,19 +5,22 @@
 import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { goofDefinitionVersions, type Db, type GoofDefinitionRow } from "@goofs/db";
-import type { Harness, SessionInput } from "@goofs/harness";
+import type { Harness, IconPalette, IconStock, SessionInput } from "@goofs/harness";
 import type { Problem, RunOutcome, SubmittedScenario, TriageReport } from "@goofs/types";
 import type { ChatBasis, LoggedRun, RunLog } from "./generation-log";
 import type { TrackedJob } from "./jobs";
 import { definitionScenarios } from "../goof/library";
 import { BundleCompileError } from "../goof/loader";
 import { storeGoofBundle, storeGoofVersion } from "../goof/seed";
+import { drawGoofIcon } from "./goof-icon";
 
 export interface RunDeps {
   db: Db;
   /** Where compiled bundles are cached — the loader's, and so the manager's. */
   cacheRoot: string;
   harness: Harness;
+  /** The stock and palette an icon is drawn from; the same ones every other mark uses. */
+  icon: { stock: IconStock; palette: IconPalette };
 }
 
 export interface RunContext {
@@ -92,6 +95,20 @@ export async function runBuild(ctx: RunContext): Promise<void> {
           scenarios: result.scenarios,
           ...(job.overridden ? { overridden: true } : {}),
         },
+      }
+    );
+
+    // A goof's mark is part of the goof: drawn from the sentences it was built on, and stored
+    // beside them. A failed draw is logged and the build still succeeds.
+    await drawGoofIcon(
+      { db: deps.db, harness: deps.harness, ...deps.icon },
+      {
+        definitionId: stored.definitionId,
+        name: result.name,
+        description: job.description,
+        scenarios: result.scenarios,
+        signal,
+        emit: (event) => ctx.log.event(ctx.run, event),
       }
     );
 
@@ -201,6 +218,19 @@ export async function runChat(ctx: ChatContext): Promise<void> {
         },
         parentVersion: basis.fromVersion,
         ...(changelog.length > 0 ? { changelog } : {}),
+      }
+    );
+
+    // The goof's meaning moved with the new version, so the mark moves with it.
+    await drawGoofIcon(
+      { db: deps.db, harness: deps.harness, ...deps.icon },
+      {
+        definitionId: basis.definitionId,
+        name: definition.name,
+        description: definition.description,
+        scenarios: turn.scenarios,
+        signal,
+        emit: (event) => ctx.log.event(ctx.run, event),
       }
     );
 

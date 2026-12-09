@@ -38,6 +38,10 @@ export const env = {
 
   /** Hand-written contract goofs, seeded as ordinary definitions at boot. */
   goofsDir: process.env.GOOFS_DIR ?? resolve(REPO_ROOT, "goofs"),
+  /** The glyph index and its cache. A product asset, so overriding GOOFS_DIR does not move it. */
+  iconDir: process.env.ICON_DIR ?? resolve(REPO_ROOT, "goofs", "icons"),
+  /** The app's stylesheet. The icon palette is read from it, so a brand colour is written once. */
+  brandCssPath: process.env.BRAND_CSS_PATH ?? resolve(REPO_ROOT, "apps/web/src/app/globals.css"),
   /** Compiled bundles. Content-addressed and disposable — everything re-derives from source. */
   goofCacheDir: process.env.GOOF_CACHE_DIR ?? resolve(RUNTIME_PKG_DIR, ".goof-cache"),
 
