@@ -1,7 +1,5 @@
-/**
- * The icon palette, read from the app's own CSS: `--brand-*` in `globals.css` is the one place a
- * brand colour is written, and every mark is drawn from it.
- */
+/** The icon palette, read from the app's own CSS: `--brand-*` in `globals.css` is the one place a
+ * brand colour is written, and every mark is drawn from it. */
 import { readFileSync } from "node:fs";
 
 /** What an icon may draw with, by role. */
@@ -14,7 +12,6 @@ export interface IconPalette {
   ink: string;
 }
 
-/** The CSS custom property behind each role. */
 const TOKENS: [keyof IconPalette, string][] = [
   ["green", "brand-green"],
   ["accent", "brand-accent"],
@@ -29,7 +26,6 @@ function hex(value: string): string | null {
   return `#${digits.length === 3 ? [...digits].map((d) => d + d).join("") : digits}`;
 }
 
-/** Reads the palette out of the app's stylesheet, naming every token it could not find. */
 export function parseBrandPalette(css: string): IconPalette {
   const palette = {} as IconPalette;
   const missing: string[] = [];
@@ -49,7 +45,6 @@ export function parseBrandPalette(css: string): IconPalette {
   return palette;
 }
 
-/** The palette as the stylesheet on disk has it. */
 export function readBrandPalette(cssPath: string): IconPalette {
   return parseBrandPalette(readFileSync(cssPath, "utf8"));
 }

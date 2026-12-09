@@ -59,10 +59,8 @@ export interface BackfillResult {
   failed: number;
 }
 
-/**
- * Seeded, library and forked definitions have no build run to hang an icon on; one boot pass draws
- * them. `all` redraws what exists too, which is how a change to the icon stage reaches old goofs.
- */
+/** Seeded, library and forked definitions have no build run to hang an icon on; one boot pass draws
+ * them. `all` redraws existing marks, which is how a stage change reaches old goofs. */
 export async function backfillIcons(
   deps: IconDeps,
   options: { all?: boolean } = {}

@@ -1,4 +1,3 @@
-/** The icon stage: the goof's objects in, a composed mark out. */
 import type { Harness, HarnessDeps, IconInput, IconResult } from "./api";
 import { CAPS } from "./caps";
 import { addUsage } from "./ports";
@@ -85,10 +84,8 @@ function exactGlyph(stock: IconStock, word: string): string {
   return hit?.name ?? "";
 }
 
-/**
- * A played set's glyphs in the goof's own order. The name's subject becomes the main when it is one
- * of the set, so a goof called after one symbol keeps that symbol in the centre.
- */
+/** A played set's glyphs in the goof's own order: the name's symbol takes the centre when it is one
+ * of the set, so a goof called after one symbol keeps it. */
 async function pickSetGlyphs(
   stock: IconStock,
   members: { member: string; shown: string }[],

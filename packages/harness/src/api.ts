@@ -123,7 +123,6 @@ export interface ChangelogInput {
 }
 
 export interface IconInput {
-  /** The goof's short name, for the prompt. */
   name: string;
   /** The streamer's own words, as the goof was asked for. */
   description: string;
@@ -131,7 +130,6 @@ export interface IconInput {
   scenarios: Scenario[];
   /** The brand colours, read from the app's stylesheet so the icon cannot drift from it. */
   palette: IconPalette;
-  /** Everything the agent may draw with, and how to reach it. */
   stock: IconStock;
   signal: AbortSignal;
   emit: Emit;
