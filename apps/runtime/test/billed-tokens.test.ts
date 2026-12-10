@@ -8,11 +8,12 @@ import {
   billedTokensSql,
   createDb,
   goofUsageEvents,
+  platformTokensInRollingDay,
   rollingDayCutoff,
   streamers,
   type Db,
 } from "@goofs/db";
-import { dailyPlatformTokens, dailyTokensForStreamer } from "../src/limits";
+import { dailyTokensForStreamer } from "../src/limits";
 
 const HOUR = 60 * 60 * 1000;
 
@@ -148,19 +149,19 @@ describe("the shared billed-token sum", () => {
 
 describe("the limiter reads the shared sum, not a copy of it", () => {
   test("the per-streamer cap is the shared sum over that streamer's rows", () => {
-    assert.equal(dailyTokensForStreamer(db, SPENDER).tokens, sharedSumFor(SPENDER));
-    assert.equal(dailyTokensForStreamer(db, OTHER).tokens, sharedSumFor(OTHER));
+    assert.equal(dailyTokensForStreamer(db, SPENDER), sharedSumFor(SPENDER));
+    assert.equal(dailyTokensForStreamer(db, OTHER), sharedSumFor(OTHER));
   });
 
   /** Characters are TTS's unit, not a token. They have no place in a token cap. */
   test("characters are not counted as tokens", () => {
-    assert.equal(dailyTokensForStreamer(db, SPENDER).tokens, 370);
+    assert.equal(dailyTokensForStreamer(db, SPENDER), 370);
   });
 
   /** The platform cap is the same sum with no streamer filter. */
   test("the platform cap is the shared sum over everybody in the window", () => {
     assert.equal(
-      dailyPlatformTokens(db).tokens,
+      platformTokensInRollingDay(db),
       windowedSumFor(SPENDER) + windowedSumFor(OTHER) + windowedSumFor(WINDOW)
     );
   });
@@ -181,7 +182,7 @@ describe("the rolling 24h window", () => {
       assert.equal(staleAt.slice(0, 10), cutoffDate, "and it sits on the cutoff's own date");
 
       assert.equal(
-        dailyTokensForStreamer(db, WINDOW).tokens,
+        dailyTokensForStreamer(db, WINDOW),
         10,
         "only the call from an hour ago is inside the window"
       );
@@ -197,7 +198,7 @@ describe("the rolling 24h window", () => {
     { skip: cutoffIsMidnight ? "the cutoff instant is exactly midnight" : false },
     () => {
       assert.equal(
-        dailyPlatformTokens(db).tokens,
+        platformTokensInRollingDay(db),
         370 + 1000 + 10,
         "the stale call is worth 5000 tokens and is not one of them"
       );

@@ -57,10 +57,6 @@ export class SimulatedTwitchSource implements TwitchSource {
     for (const handler of this.viewerHandlers) handler(count);
   }
 
-  setStreamStatus(status: StreamPhase): void {
-    this.status = status;
-  }
-
   streamOnline(): void {
     this.status = "online";
     this.emit({ type: "stream.online" });

@@ -1,5 +1,5 @@
 import { eq } from "drizzle-orm";
-import { streamers } from "@goofs/db";
+import { streamers, type StreamerRow } from "@goofs/db";
 import { TwitchAuthSession, type TwitchSession } from "@goofs/twitch/real";
 import { TWITCH_SCOPES } from "@goofs/twitch/scopes";
 // Imported for its side effect as much as for its values: it is what anchors `.env` to the repo
@@ -7,9 +7,6 @@ import { TWITCH_SCOPES } from "@goofs/twitch/scopes";
 import { env } from "../../src/env";
 import { db } from "../../src/db";
 import { fail } from "./cli";
-
-/** The streamer row both probes read: whose channel they are about to touch. */
-export type StreamerRow = typeof streamers.$inferSelect;
 
 /** What Twitch says the token carries, and what of the roadmap it does not. */
 export interface Grant {

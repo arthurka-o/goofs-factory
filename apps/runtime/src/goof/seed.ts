@@ -5,6 +5,7 @@ import {
   goofDefinitionVersions,
   goofDefinitions,
   goofInstances,
+  instanceById,
   streamers,
   type Db,
 } from "@goofs/db";
@@ -228,12 +229,7 @@ export async function storeGoofBundle(
   const stored = await storeGoofVersion(options, files, identity);
 
   const instanceId = identity.instanceId;
-  const [existing] = db
-    .select()
-    .from(goofInstances)
-    .where(eq(goofInstances.id, instanceId))
-    .limit(1)
-    .all();
+  const existing = instanceById(db, instanceId);
 
   if (!existing) {
     db.insert(goofInstances)
@@ -316,24 +312,3 @@ export async function seedContractGoofs(options: SeedOptions): Promise<SeededGoo
   return seeded;
 }
 
-/** Seeded ('test', 'dry'): the harness drives goofs from `platform.simulated`, which only a `dry` instance hears. */
-export function createInstance(
-  db: Db,
-  params: { id: string; streamerId: string; definitionId: string; version: number }
-): string {
-  db.insert(streamers).values({ id: params.streamerId }).onConflictDoNothing().run();
-  db.insert(goofInstances)
-    .values({
-      id: params.id,
-      streamerId: params.streamerId,
-      goofDefinitionId: params.definitionId,
-      pinnedVersion: params.version,
-      running: false,
-      panelMode: "test",
-      chatMode: "dry",
-      overlayToken: randomUUID(),
-    })
-    .onConflictDoNothing()
-    .run();
-  return params.id;
-}

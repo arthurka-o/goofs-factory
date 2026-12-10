@@ -12,7 +12,8 @@ import { SimulatedTwitchSource } from "@goofs/twitch";
 import { createFixtureProvider } from "@goofs/llm";
 import type { SynthesisRequest, TtsRegistry } from "@goofs/tts";
 import { GoofManager } from "../src/goof/manager";
-import { createInstance, seedContractGoofs } from "../src/goof/seed";
+import { seedContractGoofs } from "../src/goof/seed";
+import { createInstance } from "./harness";
 import { TwitchSources } from "../src/platform/twitch";
 import { GOOFS_DIR } from "./harness";
 
