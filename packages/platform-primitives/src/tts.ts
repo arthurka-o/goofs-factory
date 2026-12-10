@@ -1,13 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import {
   extensionForContentType,
   type SynthesisResult,
   type TtsRegistry,
 } from "@goofs/tts";
 import type { VoiceBinding } from "@goofs/types";
+import { ttsAudioDir } from "./paths";
 
 export interface Speech {
   speaker: string;
@@ -18,17 +18,6 @@ export interface Speech {
 
 /** Returning undefined means no binding: the default provider's default voice is used, not a failure. */
 export type VoiceResolver = (alias: string | undefined) => VoiceBinding | undefined;
-
-/** Derived from this module's location, not process.cwd(): the audio dir must not depend on how the process was started. */
-const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
-
-/**
- * A relative TTS_AUDIO_DIR 500s in res.sendFile, so it anchors to the repo root.
- * Unset or empty means the repo root's data/tts, the dir the web app measures for the cap.
- */
-export function ttsAudioDir(): string {
-  return resolve(REPO_ROOT, process.env.TTS_AUDIO_DIR || "data/tts");
-}
 
 function publicBaseUrl(): string {
   return process.env.RUNTIME_PUBLIC_URL ?? "http://localhost:4001";

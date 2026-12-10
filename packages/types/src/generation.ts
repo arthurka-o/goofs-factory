@@ -1,4 +1,4 @@
-import type { PlatformId } from "@goofs/goof-sdk";
+import type { PickedId } from "@goofs/goof-sdk";
 
 export interface Scenario {
   text: string;
@@ -20,8 +20,8 @@ export interface ScenarioProblem {
 }
 
 /**
- * `cannot_build` = missing capability, `will_not_build` = a decision, `partial` = one impossible clause.
- * Prefer `partial` for one impossible clause; a refusal must not read as a roadmap item.
+ * `cannot_build` = the request needs something the platform cannot reach, `will_not_build` = a decision,
+ * `partial` = one impossible clause, preferred; a refusal must not read as a roadmap item.
  */
 export type TriageOutcome = "cannot_build" | "will_not_build" | "partial";
 
@@ -147,7 +147,7 @@ export interface RunJob {
   finishedAt?: number;
   /** The streamer's own words, kept so a failed screen can offer them back for editing. */
   description: string;
-  platforms: PlatformId[];
+  picked: PickedId[];
   /** Set on a job that stopped for the streamer to approve, and on the build started from them. */
   scenarios?: Scenario[];
   /** Sentences the second triage pass would not accept. */
