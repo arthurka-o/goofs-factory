@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { after, beforeEach, describe, test } from "node:test";
-import { createInstance } from "../src/goof/seed";
+import { createInstance } from "./harness";
 import { createTestPlatform, seededGoof, waitFor, type TestPlatform } from "./harness";
 
 /**

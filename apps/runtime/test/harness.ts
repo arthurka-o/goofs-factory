@@ -1,6 +1,7 @@
+import { randomUUID } from "node:crypto";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createDb, type Db } from "@goofs/db";
+import { createDb, goofInstances, streamers, type Db } from "@goofs/db";
 import type { GoofBundleFiles } from "@goofs/goof-sdk";
 import type { SynthesisRequest, TtsProvider, TtsRegistry } from "@goofs/tts";
 import type { RuntimeEvent } from "@goofs/types";
@@ -18,6 +19,28 @@ import { TwitchSources } from "../src/platform/twitch";
 const TEST_DIR = dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = resolve(TEST_DIR, "..", "..", "..");
 export const GOOFS_DIR = join(REPO_ROOT, "goofs");
+
+/** Seeded ('test', 'dry'): the harness drives goofs from `platform.simulated`, which only a `dry` instance hears. */
+export function createInstance(
+  db: Db,
+  params: { id: string; streamerId: string; definitionId: string; version: number }
+): string {
+  db.insert(streamers).values({ id: params.streamerId }).onConflictDoNothing().run();
+  db.insert(goofInstances)
+    .values({
+      id: params.id,
+      streamerId: params.streamerId,
+      goofDefinitionId: params.definitionId,
+      pinnedVersion: params.version,
+      running: false,
+      panelMode: "test",
+      chatMode: "dry",
+      overlayToken: randomUUID(),
+    })
+    .onConflictDoNothing()
+    .run();
+  return params.id;
+}
 
 /** `@goofs/contract-goofs` must stay a devDependency of this app: turbo hashes a package's dependencies, and without that edge a changed goof leaves these tests cached and green. */
 export async function readBundle(slug: string): Promise<GoofBundleFiles> {

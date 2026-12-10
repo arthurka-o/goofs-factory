@@ -36,7 +36,6 @@ export interface GoofContextDeps<TState> {
   ttsRegistry: TtsRegistry;
   /** Read at use time, not captured at setup: a panel rebinding must apply to the next line spoken. */
   voiceBindings: () => Record<string, VoiceBinding>;
-  ttsChannels?: number;
 
   onStateChange: (next: TState) => void | Promise<void>;
   onControlsChange: (list: ControlDescriptor[]) => void;
@@ -60,7 +59,7 @@ export interface GoofContextDeps<TState> {
    * Fires before every metered call; it may throw (closed-beta spend guard), and the call never reaches the vendor.
    * Unset means every call goes through.
    */
-  onPreCall?: (kind: "llm" | "tts") => void;
+  onPreCall?: () => void;
   /** Voice aliases this goof has actually asked for, so the panel can offer bindings. */
   onVoiceRequested?: (alias: string) => void;
 
@@ -130,14 +129,13 @@ export function createGoofContext<TState>(
     alias === undefined ? undefined : deps.voiceBindings()[alias];
 
   const speech = new SpeechDirector({
-    channels: deps.ttsChannels,
     registry: deps.ttsRegistry,
     resolveVoice,
     deliver: deps.onSpeech,
     storeAudio: deps.storeAudio,
     estimateDurationMs: deps.estimateSpeechDurationMs,
     onVoiceRequested: deps.onVoiceRequested,
-    onPreCall: () => deps.onPreCall?.("tts"),
+    onPreCall: () => deps.onPreCall?.(),
     onMetered: (usage) =>
       deps.onMetered?.({
         kind: "tts",
@@ -152,7 +150,6 @@ export function createGoofContext<TState>(
 
   const clips = new ClipDirector({
     deliver: deps.onAudio,
-    awaitTimeoutMs: deps.awaitClipTimeoutMs,
   });
 
   const twitch = deps.twitch({ onLog: deps.onLog, guard });
@@ -171,7 +168,7 @@ export function createGoofContext<TState>(
       try {
         // Pre-call spend guard — closed-beta limit. Throws on the streamer's daily cap so a
         // long-running goof stops cleanly rather than running up the bill.
-        deps.onPreCall?.("llm");
+        deps.onPreCall?.();
         const result = await deps.llm.generateObject({
           prompt: withShape,
           system: opts?.system,
@@ -311,7 +308,7 @@ export function createGoofContext<TState>(
 
     llm: {
       async complete(prompt, opts) {
-        deps.onPreCall?.("llm");
+        deps.onPreCall?.();
         const result = await deps.llm.generateText({
           prompt,
           system: opts?.system,

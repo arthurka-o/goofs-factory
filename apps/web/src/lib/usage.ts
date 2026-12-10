@@ -7,50 +7,13 @@ import {
   platformTokensInRollingDay,
   rollingDayCutoff,
   streamers,
+  usageTotalsBy,
 } from "@goofs/db";
+import type { InstanceUsage } from "@goofs/types";
 import { db } from "./db";
 
-export interface StreamerUsage {
-  tts: { calls: number; characters: number };
-  llm: { calls: number; inputTokens: number; outputTokens: number };
-  providers: string[];
-}
-
-export function streamerUsage(streamerId: string): StreamerUsage {
-  const rows = db
-    .select({
-      kind: goofUsageEvents.kind,
-      provider: goofUsageEvents.provider,
-      calls: sql<number>`count(*)`,
-      characters: sql<number>`coalesce(sum(${goofUsageEvents.characters}), 0)`,
-      inputTokens: sql<number>`coalesce(sum(${goofUsageEvents.inputTokens}), 0)`,
-      outputTokens: sql<number>`coalesce(sum(${goofUsageEvents.outputTokens}), 0)`,
-    })
-    .from(goofUsageEvents)
-    .where(eq(goofUsageEvents.streamerId, streamerId))
-    .groupBy(goofUsageEvents.kind, goofUsageEvents.provider)
-    .all();
-
-  const usage: StreamerUsage = {
-    tts: { calls: 0, characters: 0 },
-    llm: { calls: 0, inputTokens: 0, outputTokens: 0 },
-    providers: [],
-  };
-  const providers = new Set<string>();
-
-  for (const row of rows) {
-    providers.add(row.provider);
-    if (row.kind === "tts") {
-      usage.tts.calls += row.calls;
-      usage.tts.characters += row.characters;
-    } else {
-      usage.llm.calls += row.calls;
-      usage.llm.inputTokens += row.inputTokens;
-      usage.llm.outputTokens += row.outputTokens;
-    }
-  }
-  usage.providers = [...providers].sort();
-  return usage;
+export function streamerUsage(streamerId: string): InstanceUsage {
+  return usageTotalsBy(db, eq(goofUsageEvents.streamerId, streamerId));
 }
 
 /** Must use the same sum the runtime limiter enforces against (`billedTokensSql` in `@goofs/db`); a differing total misreports the cap. */

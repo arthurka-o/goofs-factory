@@ -1,7 +1,6 @@
 import "server-only";
 import { notFound, redirect } from "next/navigation";
-import { eq } from "drizzle-orm";
-import { goofInstances, type GoofInstanceRow } from "@goofs/db";
+import { instanceById, type GoofInstanceRow } from "@goofs/db";
 import { db } from "./db";
 import { getSession, type Session } from "./auth";
 
@@ -20,11 +19,7 @@ export async function requireInstanceOwnership(
   instanceId: string
 ): Promise<{ session: Session; instance: GoofInstanceRow }> {
   const session = await requireSession();
-  const instance = db
-    .select()
-    .from(goofInstances)
-    .where(eq(goofInstances.id, instanceId))
-    .get();
+  const instance = instanceById(db, instanceId);
   if (!instance || instance.streamerId !== session.streamerId) notFound();
   return { session, instance };
 }

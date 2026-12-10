@@ -298,12 +298,7 @@ export const generationEvents = sqliteTable(
 );
 
 export type StreamerRow = typeof streamers.$inferSelect;
-export type SessionRow = typeof sessions.$inferSelect;
 export type AssetRow = typeof assets.$inferSelect;
 export type GoofDefinitionRow = typeof goofDefinitions.$inferSelect;
 export type GoofDefinitionVersionRow = typeof goofDefinitionVersions.$inferSelect;
 export type GoofInstanceRow = typeof goofInstances.$inferSelect;
-export type GoofStateSnapshotRow = typeof goofStateSnapshots.$inferSelect;
-export type GoofUsageEventRow = typeof goofUsageEvents.$inferSelect;
-export type GenerationRunRow = typeof generationRuns.$inferSelect;
-export type GenerationEventRow = typeof generationEvents.$inferSelect;

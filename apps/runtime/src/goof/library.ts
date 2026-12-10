@@ -1,9 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { and, desc, eq } from "drizzle-orm";
 import {
+  definitionById,
   goofDefinitionVersions,
   goofDefinitions,
   goofInstances,
+  instanceById,
   streamers,
   type Db,
 } from "@goofs/db";
@@ -168,20 +170,10 @@ export function installFromLibrary(
 
 /** What deleting an instance will destroy — the panel warns from this. See {@link DeleteImpact}. */
 export function deleteImpact(db: Db, instanceId: string): DeleteImpact | null {
-  const instance = db
-    .select()
-    .from(goofInstances)
-    .where(eq(goofInstances.id, instanceId))
-    .limit(1)
-    .all()[0];
+  const instance = instanceById(db, instanceId);
   if (!instance) return null;
 
-  const [def] = db
-    .select()
-    .from(goofDefinitions)
-    .where(eq(goofDefinitions.id, instance.goofDefinitionId))
-    .limit(1)
-    .all();
+  const def = definitionById(db, instance.goofDefinitionId);
 
   const versionCount = db
     .select({ version: goofDefinitionVersions.version })
@@ -207,20 +199,10 @@ export interface DeleteResult {
 
 /** The caller must evict the running runtime first (`GoofManager.forget`); a private definition left with no instances is deleted, library definitions always stay. */
 export function deleteInstance(db: Db, instanceId: string): DeleteResult {
-  const instance = db
-    .select()
-    .from(goofInstances)
-    .where(eq(goofInstances.id, instanceId))
-    .limit(1)
-    .all()[0];
+  const instance = instanceById(db, instanceId);
   if (!instance) throw new Error(`No goof instance ${instanceId}`);
 
-  const [def] = db
-    .select()
-    .from(goofDefinitions)
-    .where(eq(goofDefinitions.id, instance.goofDefinitionId))
-    .limit(1)
-    .all();
+  const def = definitionById(db, instance.goofDefinitionId);
 
   db.delete(goofInstances).where(eq(goofInstances.id, instanceId)).run();
 

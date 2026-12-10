@@ -2,7 +2,7 @@ import express, { type NextFunction, type Request, type Response } from "express
 import { existsSync } from "node:fs";
 import { basename, join } from "node:path";
 import { eq } from "drizzle-orm";
-import { goofDefinitions, goofInstances, type Db } from "@goofs/db";
+import { goofDefinitions, goofInstances, instanceById, type Db } from "@goofs/db";
 import { resolveLlmProvider } from "@goofs/llm";
 import { registeredDrivers } from "@goofs/harness";
 import type {
@@ -170,7 +170,7 @@ export function createHttpServer(deps: HttpServerDeps) {
   app.post(
     "/instances/:id/chat",
     (req, res) => {
-      const instance = instanceRow(deps.db, req.params.id);
+      const instance = instanceById(deps.db, req.params.id);
       if (!instance) {
         res.status(404).json({ ok: false, error: "No such goof" });
         return;
@@ -207,7 +207,7 @@ export function createHttpServer(deps: HttpServerDeps) {
   app.get(
     "/instances/:id/chat",
     (req, res) => {
-      const instance = instanceRow(deps.db, req.params.id);
+      const instance = instanceById(deps.db, req.params.id);
       if (!instance) {
         res.status(404).json({ ok: false, error: "No such goof" });
         return;
@@ -238,7 +238,7 @@ export function createHttpServer(deps: HttpServerDeps) {
 
   /** A goof's version history, from the instance viewing it (so `pinned` and state-compat resolve). */
   app.get("/instances/:id/versions", (req, res) => {
-    const instance = instanceRow(deps.db, req.params.id);
+    const instance = instanceById(deps.db, req.params.id);
     if (!instance) {
       res.status(404).json({ ok: false, error: "No such goof" });
       return;
@@ -272,7 +272,7 @@ export function createHttpServer(deps: HttpServerDeps) {
 
   /** Delete a streamer's installation. A private definition with no instance left goes too. */
   app.delete("/instances/:id", async (req, res) => {
-    const instance = instanceRow(deps.db, req.params.id);
+    const instance = instanceById(deps.db, req.params.id);
     if (!instance) {
       res.status(404).json({ ok: false, error: "No such goof" });
       return;
@@ -284,7 +284,7 @@ export function createHttpServer(deps: HttpServerDeps) {
 
   /** Promote / rollback: repin this instance to another version of its definition. */
   app.post("/instances/:id/version", async (req, res) => {
-    const instance = instanceRow(deps.db, req.params.id);
+    const instance = instanceById(deps.db, req.params.id);
     if (!instance) {
       res.status(404).json({ ok: false, error: "No such goof" });
       return;
@@ -313,7 +313,7 @@ export function createHttpServer(deps: HttpServerDeps) {
 
   /** "Customize": fork the library goof this instance runs into a private definition, and repin to it. */
   app.post("/instances/:id/fork", async (req, res) => {
-    const instance = instanceRow(deps.db, req.params.id);
+    const instance = instanceById(deps.db, req.params.id);
     if (!instance) {
       res.status(404).json({ ok: false, error: "No such goof" });
       return;
@@ -470,11 +470,6 @@ function toSubmittedScenarios(raw: unknown): SubmittedScenario[] {
     if (sentence.length === 0) return [];
     return [{ text: sentence, outward: outward === true, edited: edited === true }];
   });
-}
-
-function instanceRow(db: Db, id: string) {
-  const [row] = db.select().from(goofInstances).where(eq(goofInstances.id, id)).limit(1).all();
-  return row;
 }
 
 function requireInternalToken(req: Request, res: Response, next: NextFunction): void {

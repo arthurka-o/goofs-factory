@@ -1,7 +1,6 @@
 /** Only one job may run per streamer at a time; a second submit is rejected to avoid two paid runs of the same description. */
 import { randomUUID } from "node:crypto";
-import { eq } from "drizzle-orm";
-import { goofDefinitions, type GoofDefinitionRow } from "@goofs/db";
+import { definitionById, type GoofDefinitionRow } from "@goofs/db";
 import type { PickedId } from "@goofs/goof-sdk";
 import type { ChatTurn, RunEvent, RunJob, SubmittedScenario } from "@goofs/types";
 import { assertWithinTokenBudget } from "../limits";
@@ -168,12 +167,7 @@ export class RunJobs {
   }
 
   private definition(definitionId: string): GoofDefinitionRow {
-    const [row] = this.deps.db
-      .select()
-      .from(goofDefinitions)
-      .where(eq(goofDefinitions.id, definitionId))
-      .limit(1)
-      .all();
+    const row = definitionById(this.deps.db, definitionId);
     if (!row) throw new GenerationUnavailableError(`No goof definition ${definitionId}.`);
     return row;
   }
