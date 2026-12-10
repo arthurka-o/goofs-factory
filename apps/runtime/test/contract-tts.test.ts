@@ -31,7 +31,7 @@ describe("TTS is provider-agnostic end to end", () => {
         () => Object.values(runtime.snapshot().pool).some((p) => p.length > 0),
         "viewer joined"
       );
-      runtime.dispatchControl("reroll", null);
+      runtime.routeControl("reroll", null);
       await waitFor(
         () => (runtime.snapshot().data as SpotlightState).selected !== null,
         "viewer selected"
@@ -50,7 +50,7 @@ describe("TTS is provider-agnostic end to end", () => {
       () => Object.values(runtime.snapshot().pool).some((p) => p.length > 0),
       "viewer joined the pool"
     );
-    runtime.dispatchControl("reroll", null);
+    runtime.routeControl("reroll", null);
     await waitFor(
       () => (runtime.snapshot().data as SpotlightState).selected !== null,
       "viewer selected"

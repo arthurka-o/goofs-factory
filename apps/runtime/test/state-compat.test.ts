@@ -38,6 +38,7 @@ async function seedStatelessRunner(tag: string) {
     description: "bingo",
     origin: "generated",
     visibility: "private",
+    picked: [],
   });
 
   // v2: the same bundle with `state.ts` dropped.

@@ -50,7 +50,7 @@ export async function runBuild(ctx: RunContext): Promise<void> {
 
     const result = await deps.harness.build({
       description: job.description,
-      platforms: job.platforms,
+      picked: job.picked,
       signal,
       emit: (event) => ctx.log.event(ctx.run, event),
       ...(ctx.submitted ? { scenarios: ctx.submitted } : {}),
@@ -88,13 +88,8 @@ export async function runBuild(ctx: RunContext): Promise<void> {
         description: job.description,
         origin: "generated",
         visibility: "private",
-        platforms: job.platforms,
-        spec: {
-          description: job.description,
-          platforms: job.platforms,
-          scenarios: result.scenarios,
-          ...(job.overridden ? { overridden: true } : {}),
-        },
+        picked: job.picked,
+        scenarios: result.scenarios,
       }
     );
 
@@ -152,7 +147,7 @@ export async function runChat(ctx: ChatContext): Promise<void> {
     const input: SessionInput = {
       files: version.files,
       description: definition.description,
-      platforms: definition.platforms,
+      picked: definition.picked,
       scenarios: previous,
       history: ctx.log.chat(basis.instanceId),
       testsEditable: true,
@@ -205,17 +200,12 @@ export async function runChat(ctx: ChatContext): Promise<void> {
         definitionId: basis.definitionId,
         name: definition.name,
         description: definition.description,
-        kind: definition.kind,
         origin: definition.origin,
         visibility: definition.visibility,
-        platforms: definition.platforms,
-        // Carries the sentences the turn returned, which `storeGoofVersion` also writes to the
+        picked: definition.picked,
+        // The sentences the turn returned, which `storeGoofVersion` also writes to the
         // definition's living copy — what the next turn starts from.
-        spec: {
-          description: definition.description,
-          platforms: definition.platforms,
-          scenarios: turn.scenarios,
-        },
+        scenarios: turn.scenarios,
         parentVersion: basis.fromVersion,
         ...(changelog.length > 0 ? { changelog } : {}),
       }

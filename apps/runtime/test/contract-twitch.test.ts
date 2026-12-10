@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { createTestPlatform, seededGoof, waitFor, type TestPlatform } from "./harness";
-import { CURTAIN, declaredCapabilities, type CurtainState } from "./contract-harness";
+import { CURTAIN, pickedDrivers, type CurtainState } from "./contract-harness";
 
 let dir: string;
 let platform: TestPlatform;
@@ -19,7 +19,7 @@ after(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
-describe("the twitch:viewers capability reaches a live fact about the stream", () => {
+describe("the twitch driver reaches a live fact about the stream", () => {
   test("the curtain goof reacts to the viewer count crossing its threshold", async () => {
     const { instanceId } = seededGoof(platform, CURTAIN);
     await platform.manager.startInstance(instanceId);
@@ -52,15 +52,8 @@ describe("the twitch:viewers capability reaches a live fact about the stream", (
       "the curtain lifted when the room emptied"
     );
 
-    // It declared exactly the one capability, stored on the immutable version row and readable
-    // before it ran — and it reached for nothing it left undeclared.
-    assert.deepEqual(declaredCapabilities(platform, CURTAIN), ["twitch:viewers"]);
-    assert.deepEqual(
-      platform
-        .eventsFor(instanceId)
-        .filter((e) => e.type === "log" && e.message.includes("without declaring")),
-      []
-    );
+    // It picked the twitch driver, and the pick is on the definition the platform reads.
+    assert.deepEqual(pickedDrivers(platform, CURTAIN), ["twitch"]);
 
     // Nothing external beyond the count: no speech, no chat, no pool.
     const events = platform.eventsFor(instanceId);

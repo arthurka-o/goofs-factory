@@ -2,7 +2,7 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { goofDefinitions, type GoofDefinitionRow } from "@goofs/db";
-import type { PlatformId } from "@goofs/goof-sdk";
+import type { PickedId } from "@goofs/goof-sdk";
 import type { ChatTurn, RunEvent, RunJob, SubmittedScenario } from "@goofs/types";
 import { assertWithinTokenBudget } from "../limits";
 import { GenerationUnavailableError } from "../goof/errors";
@@ -35,7 +35,7 @@ export class RunJobs {
   start(params: {
     streamerId: string;
     description: string;
-    platforms: PlatformId[];
+    picked: PickedId[];
     override?: boolean;
     scenarios?: SubmittedScenario[];
   }): RunJob {
@@ -48,7 +48,7 @@ export class RunJobs {
       streamerId: params.streamerId,
       startedAt: Date.now(),
       description: params.description,
-      platforms: params.platforms,
+      picked: params.picked,
       ...(params.override === true ? { overridden: true } : {}),
     };
     const signal = this.track(job);
@@ -102,7 +102,7 @@ export class RunJobs {
       streamerId: params.streamerId,
       startedAt: Date.now(),
       description: params.text,
-      platforms: definition.platforms,
+      picked: definition.picked,
       ...(params.override === true ? { overridden: true } : {}),
     };
     const signal = this.track(job);

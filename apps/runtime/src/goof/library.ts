@@ -7,7 +7,7 @@ import {
   streamers,
   type Db,
 } from "@goofs/db";
-import { BUNDLE_STATE, type GoofCapability } from "@goofs/goof-sdk";
+import { BUNDLE_STATE } from "@goofs/goof-sdk";
 import type { DeleteImpact, LibraryGoofSummary, Scenario, VersionSummary } from "@goofs/types";
 import { storeGoofVersion, type StoreOptions } from "./seed";
 
@@ -76,7 +76,6 @@ export function listLibrary(db: Db, streamerId?: string): LibraryGoofSummary[] {
         name: def.name,
         description: def.description,
         latestVersion: version,
-        capabilities: (row?.capabilities ?? []) as GoofCapability[],
         changelog: row?.changelog ?? null,
         installedInstanceId: installed.get(def.id) ?? null,
       };
@@ -268,11 +267,10 @@ export async function forkDefinition(
     definitionId: newDefinitionId,
     name: sourceDef.name,
     description: sourceDef.description,
-    kind: sourceDef.kind,
     origin: "generated",
     visibility: "private",
-    platforms: sourceDef.platforms,
-    ...(source.spec ? { spec: source.spec } : {}),
+    picked: sourceDef.picked,
+    scenarios: definitionScenarios(db, params.definitionId),
     forkedFrom: { definitionId: params.definitionId, version: params.fromVersion },
   });
 

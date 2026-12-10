@@ -17,7 +17,7 @@ export const DUET = {
   definitionId: "def-duet",
   name: "Duet",
   description: "Two speakers voiced at once, so the overlay's per-speaker audio graph has a caller.",
-  kind: "static" as const,
+  picked: [],
 };
 
 export interface Instance {
@@ -65,7 +65,6 @@ export async function startPlatform(): Promise<Platform> {
     TOKEN_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString("base64"),
     RUNTIME_HTTP_PORT: String(runtimePort),
     RUNTIME_PUBLIC_URL: runtimeUrl,
-    NEXT_PUBLIC_RUNTIME_URL: runtimeUrl,
     NEXT_PUBLIC_RUNTIME_WS_URL: `ws://localhost:${runtimePort}`,
     SITE_URL: webUrl,
     // `NEXT_DIST_DIR` is relative to `apps/web`, not the repo root.

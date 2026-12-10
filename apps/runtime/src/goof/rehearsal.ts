@@ -1,4 +1,4 @@
-import type { GoofTestCase, PlatformId } from "@goofs/goof-sdk";
+import type { GoofTestCase, PickedId } from "@goofs/goof-sdk";
 import type { ChatMode, InstanceSnapshot } from "@goofs/types";
 import { countBeats } from "./beats";
 
@@ -6,7 +6,7 @@ import { countBeats } from "./beats";
 export interface RehearsalInstance {
   readonly instanceId: string;
   /** This goof's `logic.test.ts` cases, in bundle order — the takes the panel can play. */
-  takeCases(): GoofTestCase<unknown, PlatformId>[];
+  takeCases(): GoofTestCase<unknown, PickedId>[];
 }
 
 export interface RehearsalSource {

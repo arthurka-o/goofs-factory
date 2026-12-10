@@ -2,13 +2,9 @@ import assert from "node:assert/strict";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, test } from "node:test";
-import { ttsAudioDir } from "@goofs/platform-primitives/src/tts";
+import { ttsAudioDir } from "@goofs/platform-primitives/src/paths";
 import { env } from "../src/env";
 
-/**
- * `apps/web` cannot import `@goofs/platform-primitives` and keeps its own copy of this rule.
- * Change both copies or one of the two tests fails.
- */
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 
 const original = process.env.TTS_AUDIO_DIR;

@@ -16,7 +16,7 @@ import { ChatSourceRouter } from "../chat/router";
 import { FilteredChatSource, resolveChatFilter } from "../chat/filter";
 import type { SimulatedChatSource } from "../chat/simulated";
 import type { TwitchSources } from "../platform/twitch";
-import { asDescriptors, pruneControlValues } from "./control-values";
+import { pruneControlValues } from "./control-values";
 import { compileBundle, type CompiledBundle } from "./loader";
 import { GoofInstanceRuntime } from "./instance";
 import { stateCompatibleWith, versionRow } from "./library";
@@ -95,11 +95,7 @@ export class GoofManager {
       );
     }
 
-    let compiled = this.compiled.get(version.bundleHash);
-    if (!compiled) {
-      compiled = await compileBundle(version.files, { cacheRoot: this.deps.cacheRoot });
-      this.compiled.set(version.bundleHash, compiled);
-    }
+    const compiled = await this.compile(version);
 
     const chatMode = (instance.chatMode as ChatMode) ?? "live";
     const router = new ChatSourceRouter(
@@ -119,7 +115,6 @@ export class GoofManager {
       db: this.deps.db,
       instance,
       definition,
-      version,
       compiled,
       chat: new FilteredChatSource(router, resolveChatFilter(instanceId)),
       twitch: twitchRouter,
@@ -134,6 +129,15 @@ export class GoofManager {
 
     this.runtimes.set(instanceId, runtime);
     return runtime;
+  }
+
+  /** The compiled bundle for a version, compiled once per bundle hash and shared by every instance running that code. */
+  private async compile(version: GoofDefinitionVersionRow): Promise<CompiledBundle> {
+    const cached = this.compiled.get(version.bundleHash);
+    if (cached) return cached;
+    const compiled = await compileBundle(version.files, { cacheRoot: this.deps.cacheRoot });
+    this.compiled.set(version.bundleHash, compiled);
+    return compiled;
   }
 
   /** Read fresh every call: `load` hands back its cached runtime, so modes set later would not show in a snapshot. */
@@ -332,7 +336,7 @@ export class GoofManager {
     disposeInstanceRouters(instanceId, this.routerMaps);
   }
 
-  /** Repin must tear down and evict the loaded runtime: `initialState` and `controlsManifest` are captured at construction. */
+  /** Repin must tear down and evict the loaded runtime: `initialState` and the control declaration are captured at construction. */
   async repin(
     instanceId: string,
     target: { definitionId?: string; version: number; resetState: boolean }
@@ -363,11 +367,10 @@ export class GoofManager {
       throw new Error(`No version ${target.version} of definition ${newDefinitionId}`);
     }
 
-    const { values, dropped } = pruneControlValues(
-      instance.controlValues,
-      asDescriptors(oldVersion?.controlsManifest),
-      asDescriptors(newVersion.controlsManifest)
-    );
+    // The declarations come from the compiled code, not from the version row: the code about to run is the authority on what it declares.
+    const previous = oldVersion ? (await this.compile(oldVersion)).controls : [];
+    const next = (await this.compile(newVersion)).controls;
+    const { values, dropped } = pruneControlValues(instance.controlValues, previous, next);
     if (dropped.length > 0) {
       console.log(`[repin] ${instanceId}: dropping values for removed controls: ${dropped.join(", ")}`);
     }

@@ -1,4 +1,4 @@
-import type { GoofTestCase, PlatformId } from "@goofs/goof-sdk";
+import type { GoofTestCase, PickedId } from "@goofs/goof-sdk";
 
 const BEAT_MARKER = String.raw`\.beat\s*\(`;
 
@@ -15,11 +15,11 @@ const BEAT_MARKER_GLOBAL = new RegExp(BEAT_MARKER, "g");
 const BEAT_MARKER_TEST = new RegExp(BEAT_MARKER);
 
 /** How many `test.beat(...)` markers a case has. */
-export function countBeats(run: GoofTestCase<unknown, PlatformId>["run"]): number {
+export function countBeats(run: GoofTestCase<unknown, PickedId>["run"]): number {
   return [...run.toString().matchAll(BEAT_MARKER_GLOBAL)].length;
 }
 
 /** Whether a case has any `test.beat(...)` marker — the pacing-granularity question. */
-export function usesBeatPacing(run: GoofTestCase<unknown, PlatformId>["run"]): boolean {
+export function usesBeatPacing(run: GoofTestCase<unknown, PickedId>["run"]): boolean {
   return BEAT_MARKER_TEST.test(run.toString());
 }

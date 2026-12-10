@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
-import type { GoofTestCase, PlatformId } from "@goofs/goof-sdk";
+import type { GoofTestCase, PickedId } from "@goofs/goof-sdk";
 import { countBeats, usesBeatPacing } from "../src/goof/beats";
 import { readAllBundleFiles, readBundleFiles } from "../src/goof/bundle-files";
 
@@ -16,8 +16,8 @@ interface BeatTest {
  * A test case's `run`, as the scan sees it — which is the function's own text, so the text
  * is what the test controls.
  */
-function asRun(run: (test: BeatTest) => void): GoofTestCase<unknown, PlatformId>["run"] {
-  return run as unknown as GoofTestCase<unknown, PlatformId>["run"];
+function asRun(run: (test: BeatTest) => void): GoofTestCase<unknown, PickedId>["run"] {
+  return run as unknown as GoofTestCase<unknown, PickedId>["run"];
 }
 
 describe("the beat scan", () => {
