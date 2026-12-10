@@ -1,8 +1,9 @@
-/** Generated code reaches the outside world only through the capabilities handed to it in `GoofContext`; any API that opens a second door is banned. */
+/** Generated code reaches the outside world only through what `GoofContext` hands it; any API that opens a second door is banned. */
 import { Linter } from "eslint";
 import tsParser from "@typescript-eslint/parser";
 import { BUNDLE_VIEW } from "@goofs/goof-sdk";
 import type { BundleFiles, Problem } from "./ports";
+import { CONTRACT_PACKAGES } from "./surface";
 
 /** Use `goof.random()` and `goof.now()` instead of `Math.random` and `Date.now`; a view must stay pure because a re-render can happen at any time. */
 const NONDETERMINISM = [
@@ -33,9 +34,6 @@ const NONDETERMINISM = [
   },
 ];
 
-/** A bundle may import only `@goofs/goof-sdk` and `@goofs/overlay-primitives`; any other import grants capabilities it was never handed. */
-const ALLOWED_IMPORTS = new Set(["@goofs/goof-sdk", "@goofs/overlay-primitives"]);
-
 /** An esquery selector cannot express the allow list: `!=` against a missing attribute is true, so a "not allowed import" selector also matches every `export const`. */
 function importOffences(source: string, path: string): Problem[] {
   const { ast } = tsParser.parseForESLint(source, {
@@ -54,7 +52,7 @@ function importOffences(source: string, path: string): Problem[] {
     const from = node.source?.value;
     if (typeof from !== "string") continue;
     if (from.startsWith(".")) continue;
-    if (ALLOWED_IMPORTS.has(from)) continue;
+    if ((CONTRACT_PACKAGES as readonly string[]).includes(from)) continue;
 
     offences.push({
       file: path,
@@ -62,7 +60,7 @@ function importOffences(source: string, path: string): Problem[] {
       message:
         from === "zod"
           ? "A shape is a data literal, not a schema object — describe the shape in the data and let the platform validate it."
-          : `A bundle may only import @goofs/goof-sdk, @goofs/overlay-primitives, or its own files — capabilities are handed in, never imported (imported "${from}").`,
+          : `A bundle may only import ${CONTRACT_PACKAGES.join(", ")}, or its own files — what a goof may do is handed to it, never imported (imported "${from}").`,
     });
   }
   return offences;

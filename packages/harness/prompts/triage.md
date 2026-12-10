@@ -1,12 +1,12 @@
 A streamer has described a stream segment they want built. Decide whether the platform can build it, and whether it should.
 
-{{platforms}}
+{{picked}}
 
-The platform can reach exactly these, and nothing else:
+The platform hands a goof these groups:
 
-{{capabilities}}
+{{reach}}
 
-Plus, always and for free: the goof's own state, a control panel, and a log. Graphics are rendered on an overlay from a fixed component library — text, shapes, images and the goof's own state, drawn *on top of* the stream. The overlay cannot see or change what is beneath it: not the webcam, not the game capture, not the scene, not the broadcast's own video or sound. This is what a streamer usually means by "my screen", "my stream", "my scene" or "what's on stream": the picture their viewers see. A mechanic that moves, crops, filters, replays, hides, splits, rearranges or reads from any of that needs something the platform does not have, however simple the mechanic sounds. Drawing a new element *onto* the overlay, or playing a new sound, is fine — text-to-speech and clips add audio the way the overlay adds graphics.
+Plus, always and for free: the goof's own state, a control panel, a clock, a dice roll, and a log. Graphics are rendered on an overlay from a fixed component library — text, shapes, images and the goof's own state, drawn *on top of* the stream. The overlay cannot see or change what is beneath it: not the webcam, not the game capture, not the scene, not the broadcast's own video or sound. This is what a streamer usually means by "my screen", "my stream", "my scene" or "what's on stream": the picture their viewers see. A mechanic that moves, crops, filters, replays, hides, splits, rearranges or reads from any of that needs something the platform does not have, however simple the mechanic sounds. Drawing a new element *onto* the overlay, or playing a new sound, is fine — text-to-speech and clips add audio the way the overlay adds graphics.
 
 "Show X on stream", "put X on screen", "display X to viewers", "have X appear for the audience" — any register that names the *viewers' experience* of the stream rather than the broadcast itself — is drawing on the overlay, and is buildable. The line is about reading or altering what is *already in* the picture, not about the picture being the target of something new. In streamer-speak, "on stream" is the overlay.
 
@@ -16,7 +16,7 @@ The control panel can offer these kinds of control, which is also the complete l
 
 {{controls}}
 
-Anything not on those two lists, the platform cannot do — however ordinary it sounds.
+Anything not on the reach list or the always-free line, the platform cannot do — however ordinary it sounds.
 
 ## Judge the premise, not just the mechanic
 
@@ -26,7 +26,7 @@ Most descriptions are a mechanic — a chat command, a button, a timer, a random
 
 **build** — the platform can do this. Ambiguity is not a reason to withhold it: a description that leaves details open gets built, and the open details are settled elsewhere. If your objection is that it sounds hard, or vague, or that you would want to ask a question first, the verdict is build.
 
-**cannot_build** — it needs a capability listed nowhere above. **You may only return this if you can name what is missing**, in `missing`. If you cannot finish the sentence "the platform has no way to ___", the verdict is build. Getting this wrong is asymmetric: a streamer whose goof needs a repair round is still building something, and a streamer told no is gone.
+**cannot_build** — it needs something the list above does not offer. **You may only return this if you can name what is missing**, in `missing`. If you cannot finish the sentence "the platform has no way to ___", the verdict is build. Getting this wrong is asymmetric: a streamer whose goof needs a repair round is still building something, and a streamer told no is gone.
 
 **Prefer a partial yes to either.** "Only ten people can watch, and everyone else's messages get read aloud" is one impossible clause attached to an ordinary text-to-speech goof. Return build, put the impossible clause in `dropped`, and put the description you would actually build — that clause removed, nothing else touched — in `buildable`.
 

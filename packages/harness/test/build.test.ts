@@ -7,10 +7,10 @@ import { createBuild, createChangelog } from "../src/build";
 import type { CompleteRequest, Model, Problem, RunEvent, RunTests, Scenario, SubmittedScenario, Usage } from "../src/ports";
 import { bundleAnswerToFiles, bundleSchema, changelogSchema, scenarioTriageSchema } from "../src/schemas";
 import { scenariosSchema, testsSchema, triageSchema } from "../src/schemas";
-import { registerIntegrations } from "../src/surface";
-import { TWITCH_ABI } from "../../integrations/twitch/src/abi";
+import { registerDrivers } from "../src/surface";
+import { TWITCH_DRIVER_INFO } from "../../integrations/twitch/src/driver";
 
-registerIntegrations([TWITCH_ABI]);
+registerDrivers([TWITCH_DRIVER_INFO]);
 
 const approved: Scenario[] = [{ text: "the counter starts at zero", outward: false }];
 const submitted: SubmittedScenario[] = approved.map((scenario) => ({ ...scenario, edited: false }));
@@ -34,8 +34,6 @@ import type { State } from "./state";
 export default function start(goof: GoofContext<State>) {
   goof.state.publish({ count: goof.state.get().count + 1 });
 }`,
-  capabilities: `import type { GoofCapabilityManifest } from "@goofs/goof-sdk";
-export const capabilities: GoofCapabilityManifest = [];`,
   view: "",
   caveats: ["  It never counts backwards.  "],
 };
@@ -101,7 +99,7 @@ async function build(
   const events: RunEvent[] = [];
   const result = await createBuild(deps(model, ports.runTests), ports.open ?? noRepair)({
     description: "count the viewers",
-    platforms: [],
+    picked: [],
     signal: new AbortController().signal,
     emit: (event) => events.push(event),
     ...over,
@@ -160,14 +158,14 @@ test("an edited sentence is re-judged, and the verdict lands on it", async () =>
     { text: "it says hello in chat", outward: false, edited: true },
   ];
   const judged = {
-    problems: [{ index: 1, verdict: "cannot_build", reason: "no chat here", missing: "chat:send" }],
+    problems: [{ index: 1, verdict: "cannot_build", reason: "no chat here", missing: "posting in chat" }],
     outward: [1],
   };
   const { result, seen } = await build(scripted([[scenarioTriageSchema, [judged]]]), { scenarios: edited });
 
   assert.ok(result.outcome === "scenarios");
   assert.deepEqual(result.scenarios[1], { text: "it says hello in chat", outward: true });
-  assert.deepEqual(result.problems, [{ index: 1, reason: "no chat here", missing: "chat:send" }]);
+  assert.deepEqual(result.problems, [{ index: 1, reason: "no chat here", missing: "posting in chat" }]);
   assert.deepEqual(seen, ["triage-scenarios:started", "triage-scenarios:ok"]);
 });
 

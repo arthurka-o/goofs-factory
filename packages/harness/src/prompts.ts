@@ -32,9 +32,9 @@ export interface PromptSlots {
   name: string;
   surface: string;
   testing_surface: string;
-  capabilities: string;
+  reach: string;
   controls: string;
-  platforms: string;
+  picked: string;
   example: string;
   description: string;
   scenarios: string;
@@ -96,7 +96,7 @@ export function formatExample(example: WorkedExample): string {
   return `Asked for: "${example.description}"\n\n${formatFiles(example.files)}`;
 }
 
-/** The licence for `chat:send` travels with the `outward` mark on a sentence; without the mark, it does not exist. */
+/** The licence to act in public travels with the `outward` mark on a sentence; without the mark, it does not exist. */
 export function formatSessionStart(input: {
   description: string;
   scenarios: Scenario[];
