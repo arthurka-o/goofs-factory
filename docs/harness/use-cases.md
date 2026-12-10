@@ -406,16 +406,21 @@ needs summarising.
 A revision does not mutate the goof. It submits a new version, and instances stay pinned
 to the one they are running.
 
-### The wrinkle: revisions cannot filter the capability list
+### The wrinkle: a revision cannot widen the picked set
 
-The build filters the capability list to exactly what the design document says the goof
-needs. A revision cannot — *"add YouTube chat"* names an integration the existing design
-document does not mention.
+The build filters what the model is told down to the drivers the goof picked. A revision
+cannot — *"add YouTube chat"* names a driver the existing definition does not pick, and
+the picked set is fixed for the life of the definition.
 
-So the full list goes back into the revision's prompt, and the problem the filtering
-solved — too many integrations to carry — returns to exactly one phase. That is where a
-capability tool would earn its place: the model pulls the integration it needs instead of
-carrying the catalogue. Only worth building once the integration count actually hurts.
+So the revision's prompt carries the same reach and the same surface as the build: the
+neutral core plus the drivers the goof picked. Widening that is not the model's to do.
+The alternative — a revision prompt carrying every driver's declarations — is the
+catalogue the filtering removed, back again in exactly one phase.
+
+That is where a tool to pull one driver on demand would earn its place: the model asks
+for the driver it needs instead of carrying the catalogue. Only worth building once the
+driver count actually hurts. The same question is open in `knowledge-base.md`, under
+"Reach — what exists and how to call it".
 
 ### Open
 
@@ -424,6 +429,6 @@ carrying the catalogue. Only worth building once the integration count actually 
 - Does a revision that changes the requirements change the tests too? The tests are frozen
   so the implementation cannot grade itself — but a changed *goal* is not the implementation
   grading itself.
-- The revision may need capabilities the build did not: a new integration, a new overlay
-  component, a new control kind. How much of the knowledge base does the revision prompt
-  carry?
+- The revision may need reach the build did not: a driver the goof did not pick, a new
+  overlay component, a new control kind. How much of the knowledge base does the
+  revision prompt carry?
