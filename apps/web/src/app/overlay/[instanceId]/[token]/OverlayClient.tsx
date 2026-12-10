@@ -158,7 +158,7 @@ export function OverlayClient({
           )) as ViewChunk;
           if (disposed) return;
 
-          // The audio bridge is handed to the chunk here — capability passing at the view layer.
+          // The audio bridge is handed to the chunk here — the view layer passes it on.
           handle = chunk.mount(container, { audio });
           draw();
         } catch {

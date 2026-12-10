@@ -123,7 +123,9 @@ before(() => {
       expiresAt: new Date(Date.now() + 60_000).toISOString(),
     })
     .run();
-  db.insert(goofDefinitions).values({ id: "def-1", name: "Under test" }).run();
+  db.insert(goofDefinitions)
+    .values({ id: "def-1", name: "Under test", picked: ["twitch"] })
+    .run();
   db.insert(goofInstances)
     .values({
       id: INSTANCE,
