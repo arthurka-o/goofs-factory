@@ -1,6 +1,6 @@
+import type { InstanceUsage } from "@goofs/types";
 import {
   hoursUntilReset,
-  type StreamerUsage,
   type DailyStreamerUsage,
 } from "@/lib/usage";
 import { env } from "@/lib/env";
@@ -18,7 +18,7 @@ export function UsagePanel({
   goofCount,
 }: {
   streamerId: string;
-  usage: StreamerUsage;
+  usage: InstanceUsage;
   daily: DailyStreamerUsage;
   assetBytes: number;
   goofCount: number;

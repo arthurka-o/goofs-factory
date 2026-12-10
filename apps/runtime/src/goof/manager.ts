@@ -1,7 +1,8 @@
 import { eq } from "drizzle-orm";
 import {
-  goofDefinitions,
+  definitionById,
   goofInstances,
+  instanceById,
   type Db,
   type GoofDefinitionRow,
   type GoofDefinitionVersionRow,
@@ -9,7 +10,7 @@ import {
 } from "@goofs/db";
 import { SDK_VERSION, type ChatSource, type TwitchSource } from "@goofs/goof-sdk";
 import type { LlmProvider } from "@goofs/llm";
-import type { SynthesisResult, TtsRegistry } from "@goofs/tts";
+import type { TtsRegistry } from "@goofs/tts";
 import { TwitchSourceRouter, type SimulatedTwitchSource } from "@goofs/twitch";
 import type { ChatMode, InstanceSnapshot, PanelMode, RuntimeEvent } from "@goofs/types";
 import { ChatSourceRouter } from "../chat/router";
@@ -18,7 +19,7 @@ import type { SimulatedChatSource } from "../chat/simulated";
 import type { TwitchSources } from "../platform/twitch";
 import { pruneControlValues } from "./control-values";
 import { compileBundle, type CompiledBundle } from "./loader";
-import { GoofInstanceRuntime } from "./instance";
+import { GoofInstanceRuntime, type InstanceRuntimeDeps } from "./instance";
 import { stateCompatibleWith, versionRow } from "./library";
 import { rehearsalState, requireDryChat, type RehearsalSource } from "./rehearsal";
 import { disposeAllRouters, disposeInstanceRouters, type RouterMaps } from "./routers";
@@ -44,10 +45,10 @@ export interface GoofManagerDeps {
   llm: LlmProvider;
 
   /** Test seams. Production leaves these unset. */
-  coalesceMs?: number;
-  broadcastIntervalMs?: number;
-  storeAudio?: (result: SynthesisResult) => Promise<string>;
-  estimateSpeechDurationMs?: (text: string) => number;
+  coalesceMs?: InstanceRuntimeDeps["coalesceMs"];
+  broadcastIntervalMs?: InstanceRuntimeDeps["broadcastIntervalMs"];
+  storeAudio?: InstanceRuntimeDeps["storeAudio"];
+  estimateSpeechDurationMs?: InstanceRuntimeDeps["estimateSpeechDurationMs"];
   /** Take-playback pacing, so a suite can exercise the real path without the wait. */
   takeBeatMs?: number;
 }
@@ -146,20 +147,10 @@ export class GoofManager {
     definition: GoofDefinitionRow;
     version: GoofDefinitionVersionRow;
   } {
-    const [instance] = this.deps.db
-      .select()
-      .from(goofInstances)
-      .where(eq(goofInstances.id, instanceId))
-      .limit(1)
-      .all();
+    const instance = instanceById(this.deps.db, instanceId);
     if (!instance) throw new Error(`No goof instance ${instanceId}`);
 
-    const [definition] = this.deps.db
-      .select()
-      .from(goofDefinitions)
-      .where(eq(goofDefinitions.id, instance.goofDefinitionId))
-      .limit(1)
-      .all();
+    const definition = definitionById(this.deps.db, instance.goofDefinitionId);
     if (!definition) throw new Error(`No goof definition ${instance.goofDefinitionId}`);
 
     const version = versionRow(

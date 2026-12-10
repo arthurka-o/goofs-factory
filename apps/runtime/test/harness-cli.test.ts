@@ -56,7 +56,7 @@ before(async () => {
   };
   cli = {
     model, harness, example: { description: "an example", files },
-    runTests: async () => [], picked: ["twitch"], say: (line) => lines.push(line),
+    picked: ["twitch"], say: (line) => lines.push(line),
   };
 });
 

@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { routeControl, RuntimeApiError } from "@/lib/runtime";
-import { instanceGuardFromRequest } from "@/lib/auth";
+import { routeControl } from "@/lib/runtime";
+import { instanceGate, runtimeFailure } from "@/lib/guards";
 
 /** controlId is never validated against a list of known controls; any string such as `board:7` is accepted. */
 export async function POST(
@@ -9,10 +9,8 @@ export async function POST(
 ) {
   const { id } = await params;
 
-  const guard = instanceGuardFromRequest(req, id);
-  if ("status" in guard) {
-    return NextResponse.json({ ok: false, error: guard.error }, { status: guard.status });
-  }
+  const gate = instanceGate(req, id);
+  if (gate) return gate;
 
   const body = (await req.json()) as { controlId?: string; value?: unknown };
 
@@ -28,10 +26,6 @@ export async function POST(
     );
     return NextResponse.json({ ok: true, ...result });
   } catch (err) {
-    const status = err instanceof RuntimeApiError ? err.status : 500;
-    return NextResponse.json(
-      { ok: false, error: err instanceof Error ? err.message : String(err) },
-      { status }
-    );
+    return runtimeFailure(err);
   }
 }

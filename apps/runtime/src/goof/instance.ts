@@ -61,8 +61,6 @@ export class GoofInstanceRuntime {
   /** Aliases the goof has actually asked to speak as — observed, not declared, so it can't drift. */
   private requestedVoices = new Set<string>();
   private running = false;
-  /** Whether the last teardown actually did anything, so stop() only persists a real stop. */
-  private wasTornDown = false;
 
   private broadcastTimer: NodeJS.Timeout | null = null;
   private queuedState = false;
@@ -84,7 +82,7 @@ export class GoofInstanceRuntime {
     this.data = persisted ? persisted.data : structuredClone(deps.compiled.initialState);
     this.controls = persisted?.controls ?? deps.compiled.controls;
     this.pool = persisted?.pool ?? {};
-    this.controlValues = deps.instance.controlValues ?? {};
+    this.controlValues = deps.instance.controlValues;
     this.voiceBindings = deps.instance.voiceBindings;
 
     this.takeSession = new TakeSession(
@@ -228,8 +226,7 @@ export class GoofInstanceRuntime {
    * will not resume it.
    */
   async stop(): Promise<void> {
-    await this.teardown();
-    if (!this.wasTornDown) return;
+    if (!(await this.teardown())) return;
     this.persistRunning(false);
     this.deps.broadcast({
       type: "lifecycle",
@@ -246,11 +243,10 @@ export class GoofInstanceRuntime {
     await this.teardown();
   }
 
-  private async teardown(): Promise<void> {
-    this.wasTornDown = false;
-    if (!this.running) return;
+  /** Whether the teardown actually did anything, so stop() only persists a real stop. */
+  private async teardown(): Promise<boolean> {
+    if (!this.running) return false;
     this.running = false;
-    this.wasTornDown = true;
 
     try {
       this.cleanup?.();
@@ -272,6 +268,7 @@ export class GoofInstanceRuntime {
     this.queuedState = false;
 
     this.durable.flush();
+    return true;
   }
 
   /** An `audio` control plays its assigned clip through the overlay even with no goof handler, so `handled: false` does not mean nothing happened. */

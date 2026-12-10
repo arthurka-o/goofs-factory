@@ -57,7 +57,6 @@ export interface Cli {
   model: Model;
   harness: Harness;
   example: WorkedExample;
-  runTests: RunTests;
   picked: PickedId[];
   say(line: string): void;
 }
@@ -279,7 +278,6 @@ async function main(): Promise<void> {
       model,
       harness: createHarness({ model, runTests, example }),
       example,
-      runTests,
       picked: registeredDrivers().map((info) => info.id),
       say: (line) => console.log(line),
     })

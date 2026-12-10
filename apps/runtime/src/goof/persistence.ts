@@ -27,10 +27,7 @@ export interface DurablePatch {
 /** At most one coalesced disk write per instance per this interval, plus a flush on shutdown. */
 const COALESCE_MS = 250;
 
-type Target = "snapshot" | "instance";
-
 interface FieldSpec {
-  target: Target;
   /**
    * Instance fields are read by the web app in another process, so they write through immediately; coalescing them risks stale reads.
    * Snapshot fields change at goof frequency and stay coalesced.
@@ -39,15 +36,15 @@ interface FieldSpec {
 }
 
 const FIELDS: Record<keyof DurablePatch, FieldSpec> = {
-  version: { target: "snapshot" },
-  data: { target: "snapshot" },
-  controls: { target: "snapshot" },
-  pool: { target: "snapshot" },
-  controlValues: { target: "instance", immediate: true },
-  voiceBindings: { target: "instance", immediate: true },
+  version: {},
+  data: {},
+  controls: {},
+  pool: {},
+  controlValues: { immediate: true },
+  voiceBindings: { immediate: true },
   // Lifecycle, and correctness-relevant on the way down: boot resumes whatever `running` says,
   // so a stop that never reached disk comes back up running.
-  running: { target: "instance", immediate: true },
+  running: { immediate: true },
 };
 
 type SnapshotPatch = Pick<DurablePatch, "version" | "data" | "controls" | "pool">;
@@ -59,7 +56,6 @@ type InstancePatch = Pick<DurablePatch, "controlValues" | "voiceBindings" | "run
  */
 export class InstancePersistence {
   private pendingSnapshot: SnapshotPatch | null = null;
-  private pendingInstance: InstancePatch | null = null;
   private timer: NodeJS.Timeout | null = null;
   private disposed = false;
 
@@ -101,15 +97,13 @@ export class InstancePersistence {
       const value = patch[key];
       if (spec.immediate) {
         (immediate ??= {})[key as keyof InstancePatch] = value as never;
-      } else if (spec.target === "snapshot") {
-        (this.pendingSnapshot ??= {})[key as keyof SnapshotPatch] = value as never;
       } else {
-        (this.pendingInstance ??= {})[key as keyof InstancePatch] = value as never;
+        (this.pendingSnapshot ??= {})[key as keyof SnapshotPatch] = value as never;
       }
     }
 
     if (immediate) this.writeInstance(immediate);
-    if (this.pendingSnapshot || this.pendingInstance) this.schedule();
+    if (this.pendingSnapshot) this.schedule();
   }
 
   /** Forces any pending write to disk. Called on stop and on process shutdown. */
@@ -147,12 +141,9 @@ export class InstancePersistence {
 
   private writeNow(): void {
     const snapshot = this.pendingSnapshot;
-    const instance = this.pendingInstance;
     this.pendingSnapshot = null;
-    this.pendingInstance = null;
 
     if (snapshot) this.writeSnapshot(snapshot);
-    if (instance) this.writeInstance(instance);
   }
 
   private writeInstance(patch: InstancePatch): void {

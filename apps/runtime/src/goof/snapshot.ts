@@ -5,7 +5,6 @@ import type {
   ChatMode,
   GoofStateSnapshot,
   InstanceSnapshot,
-  PanelMode,
   VoiceBinding,
 } from "@goofs/types";
 
@@ -66,8 +65,8 @@ export function instanceSnapshot(input: SnapshotInput): InstanceSnapshot {
     running: runtime.isRunning(),
     // Both per instance now. The router is the live truth once loaded; the row is what it
     // was built from and they only differ for the row's own blink during a mode change.
-    panelMode: (instance.panelMode as PanelMode) ?? "live",
-    chatMode: input.routerChatMode ?? (instance.chatMode as ChatMode) ?? "live",
+    panelMode: instance.panelMode,
+    chatMode: input.routerChatMode ?? instance.chatMode,
     bundleHash: version.bundleHash,
     hasView: input.hasView,
     // Every vendor a voice may be bound to, so the panel can offer the choice, plus the

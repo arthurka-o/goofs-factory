@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
-import { fetchSnapshot, RuntimeApiError } from "@/lib/runtime";
-import { instanceGuardFromRequest } from "@/lib/auth";
+import { fetchSnapshot } from "@/lib/runtime";
+import { instanceGate, runtimeFailure } from "@/lib/guards";
 
 /** The server component's snapshot can be stale before the WebSocket opens; this route re-fetches to cover that gap. */
 export async function GET(
@@ -9,18 +9,12 @@ export async function GET(
 ) {
   const { id } = await params;
 
-  const guard = instanceGuardFromRequest(req, id);
-  if ("status" in guard) {
-    return NextResponse.json({ ok: false, error: guard.error }, { status: guard.status });
-  }
+  const gate = instanceGate(req, id);
+  if (gate) return gate;
 
   try {
     return NextResponse.json({ ok: true, snapshot: await fetchSnapshot(id) });
   } catch (err) {
-    const status = err instanceof RuntimeApiError ? err.status : 500;
-    return NextResponse.json(
-      { ok: false, error: err instanceof Error ? err.message : String(err) },
-      { status }
-    );
+    return runtimeFailure(err);
   }
 }

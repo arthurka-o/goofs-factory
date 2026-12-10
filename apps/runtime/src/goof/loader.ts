@@ -93,15 +93,13 @@ function hashBundle(files: GoofBundleFiles): string {
 }
 
 /** The fingerprint must change whenever the entry sources or SDK version change: `bundleHash` covers only the goof's files, so platform changes would reuse stale artifacts. */
-function compilerFingerprint(): string {
-  return createHash("sha256")
-    .update(ENTRY_SOURCE)
-    .update(TEST_ENTRY_SOURCE)
-    .update(VIEW_ENTRY_SOURCE)
-    .update(SDK_VERSION)
-    .digest("hex")
-    .slice(0, 12);
-}
+const COMPILER_FINGERPRINT = createHash("sha256")
+  .update(ENTRY_SOURCE)
+  .update(TEST_ENTRY_SOURCE)
+  .update(VIEW_ENTRY_SOURCE)
+  .update(SDK_VERSION)
+  .digest("hex")
+  .slice(0, 12);
 
 /** Compilation is a precondition of storage: a version row is written only after a successful compile, so any stored version is compilable by construction. */
 export async function compileBundle(
@@ -129,7 +127,7 @@ export async function compileBundle(
 
   const bundleHash = hashBundle(files);
   // The compiler fingerprint is a separate path segment, not folded into `bundleHash`: the hash is the dedup key, version identity, and chunk URL.
-  const outDir = join(options.cacheRoot, compilerFingerprint(), bundleHash);
+  const outDir = join(options.cacheRoot, COMPILER_FINGERPRINT, bundleHash);
   const logicOut = join(outDir, "logic.mjs");
   const viewOut = join(outDir, "view.mjs");
   const hasView = typeof files[BUNDLE_VIEW] === "string";
