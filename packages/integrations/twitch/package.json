@@ -7,7 +7,7 @@
   "types": "./src/index.ts",
   "exports": {
     ".": "./src/index.ts",
-    "./abi": "./src/abi.ts",
+    "./driver": "./src/driver.ts",
     "./real": "./src/real.ts",
     "./scopes": "./src/scopes.ts"
   },

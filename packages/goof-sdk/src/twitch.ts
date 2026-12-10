@@ -1,7 +1,7 @@
 import type { Unsubscribe } from "./chat";
 import type { ChatSourceIdentity } from "./chat";
 
-export type PlatformId = "twitch";
+export type PickedId = "twitch";
 
 export interface RaidEvent {
   /** The raiding broadcaster's login. */
@@ -96,7 +96,7 @@ export interface TwitchContext {
   events: TwitchEvents;
 }
 
-/* These steps are mixed into `GoofTest` only when `TPlatform` includes `"twitch"`; each is async and settles before it resolves. */
+/* These steps are mixed into `GoofTest` only when `TPicked` includes `"twitch"`; each is async and settles before it resolves. */
 export interface TwitchTestSteps {
   /** The count moves the instant you set it, rather than on the ~45s poll; pass `null` to model the stream going offline. */
   setViewers(count: number | null): Promise<void>;
@@ -131,7 +131,7 @@ export interface TwitchTestSteps {
   streamOffline(): Promise<void>;
 }
 
-export type TwitchTestStepsFor<TPlatform extends PlatformId> = "twitch" extends TPlatform
+export type TwitchTestStepsFor<TPicked extends PickedId> = "twitch" extends TPicked
   ? TwitchTestSteps
   : unknown;
 

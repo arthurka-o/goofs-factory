@@ -5,6 +5,5 @@ export * from "./viewer";
 export * from "./controls";
 export * from "./schema";
 export * from "./context";
-export * from "./capabilities";
 export * from "./bundle";
 export * from "./testing";

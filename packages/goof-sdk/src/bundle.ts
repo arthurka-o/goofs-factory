@@ -1,7 +1,5 @@
-import type { ControlDescriptor } from "./controls";
-
 /** Bump SDK_VERSION whenever the GoofContext shape or the bundle contract changes; instances running older generated code are flagged for regeneration on load. */
-export const SDK_VERSION = "7";
+export const SDK_VERSION = "8";
 
 /** A bundle is a set of files, always read and written as one unit. `path -> contents`. */
 export type GoofBundleFiles = Record<string, string>;
@@ -10,16 +8,14 @@ export const BUNDLE_ENTRY = "logic.ts";
 export const BUNDLE_VIEW = "view.tsx";
 export const BUNDLE_STATE = "state.ts";
 export const BUNDLE_CONTROLS = "controls.ts";
-export const BUNDLE_CAPABILITIES = "capabilities.ts";
 /** logic.test.ts is never loaded into a running instance; the generation pipeline runs its GoofTestCases against the goof before storing it. */
 export const BUNDLE_TEST = "logic.test.ts";
 
-/** `view.tsx` is optional. `capabilities.ts` is required: a bundle that omits it is indistinguishable from one that declares nothing. */
+/** `view.tsx` is optional. */
 export const REQUIRED_BUNDLE_FILES = [
   BUNDLE_STATE,
   BUNDLE_CONTROLS,
   BUNDLE_ENTRY,
-  BUNDLE_CAPABILITIES,
 ] as const;
 
 /** A runaway model output shouldn't be able to fill the database. */
@@ -82,9 +78,3 @@ export interface GoofViewProps<TState = unknown> {
   state: TState;
   controls: Record<string, string | number | boolean | null>;
 }
-
-/**
- * A bundle's `controls.ts` default/initial declaration. Stored on the version as the
- * `controlsManifest` so the panel can render a goof's controls *before* it has started.
- */
-export type GoofControlsManifest = ControlDescriptor[];
