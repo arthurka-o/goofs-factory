@@ -4,7 +4,8 @@ export interface Scenario {
   text: string;
   /**
    * `outward` marks a sentence where the goof acts as the streamer, posting in their channel.
-   * A bundle declaring `chat:send` with no outward scenario is a validation error.
+   * A bundle that calls a function which acts in public with no outward scenario is a
+   * validation error.
    */
   outward: boolean;
 }
