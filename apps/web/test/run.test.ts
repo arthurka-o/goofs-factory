@@ -47,7 +47,7 @@ const job = (over: Partial<RunJob>): RunJob => ({
   status: "running",
   startedAt: 0,
   description: DESCRIPTION,
-  platforms: ["twitch"],
+  picked: ["twitch"],
   ...over,
 });
 
@@ -125,7 +125,9 @@ before(() => {
   db.insert(sessions)
     .values({ id: "run-session", streamerId: "streamer-1", expiresAt: new Date(Date.now() + 60_000).toISOString() })
     .run();
-  db.insert(goofDefinitions).values({ id: "def-1", name: "Under test" }).run();
+  db.insert(goofDefinitions)
+    .values({ id: "def-1", name: "Under test", picked: ["twitch"] })
+    .run();
   db.insert(goofInstances)
     .values({ id: INSTANCE, streamerId: "streamer-1", goofDefinitionId: "def-1", pinnedVersion: 1, overlayToken: "overlay-token" })
     .run();
@@ -147,8 +149,9 @@ test("a job that stops at scenarios is approved, and the approval is what gets b
     { ok: true, job: job({ id: "job-2" }) },
   ]);
 
-  const started = await start({ description: DESCRIPTION, platforms: ["twitch"] });
+  const started = await start({ description: DESCRIPTION, picked: ["twitch"] });
   assert.deepEqual(asked[0]?.body?.scenarios, [], "the first call carries no sentences, which asks for a draft");
+  assert.deepEqual(asked[0]?.body?.picked, ["twitch"], "the pick rides the request as picked");
 
   const review = await poll(started.job!.id);
   assert.match(text(RunView({ job: review.job!, events: review.events! })), /Check this before we build it/);
@@ -163,7 +166,7 @@ test("a job that stops at scenarios is approved, and the approval is what gets b
   assert.match(second!, /is-parked/);
   assert.match(second!, /We cannot post as you\. — chat:send/);
 
-  await start({ description: DESCRIPTION, platforms: ["twitch"], scenarios: APPROVED });
+  await start({ description: DESCRIPTION, picked: ["twitch"], scenarios: APPROVED });
   assert.deepEqual(asked[2]?.body?.scenarios, APPROVED);
 });
 
@@ -178,14 +181,14 @@ test("a blocked job can be overridden only when triage says so", async () => {
     { ok: true, job: job({ id: "job-2" }) },
   ]);
 
-  const started = await start({ description: DESCRIPTION, platforms: ["twitch"] });
+  const started = await start({ description: DESCRIPTION, picked: ["twitch"] });
   const blocked = await poll(started.job!.id);
   const screen = text(RunView({ job: blocked.job!, events: blocked.events!, onOverride: () => {} }));
   assert.match(screen, /We can't build this yet/);
   assert.match(screen, /speech recognition/);
   assert.match(screen, /Build it anyway/);
 
-  await start({ description: DESCRIPTION, platforms: ["twitch"], override: true });
+  await start({ description: DESCRIPTION, picked: ["twitch"], override: true });
   assert.equal(asked[2]?.body?.override, true);
 
   // An override the streamer controls is not a policy, so a refusal on policy has none.
@@ -304,7 +307,7 @@ test("a chat turn that writes a version says so, with its changelog", async () =
   assert.match(answered, /Answered — nothing changed/);
 });
 
-test("the composer is a hero: one named submit, the platform pick, and the seeded starting points", () => {
+test("the composer is a hero: one named submit, the integrations list, and the seeded starting points", () => {
   const screen = render("../src/app/_home/MakeGoof.tsx", "MakeGoof", {
     context: {
       provider: { name: "test", model: "test", real: true },
@@ -312,7 +315,6 @@ test("the composer is a hero: one named submit, the platform pick, and the seede
         { name: "Viewer Spotlight", description: "A randomly chosen viewer gets their picture on stream." },
         { name: "Bingo Board", description: "A bingo board the streamer writes themselves." },
       ],
-      platforms: { options: [{ id: "twitch", label: "Twitch" }], default: ["twitch"] },
     },
   });
 
@@ -334,11 +336,16 @@ test("the composer is a hero: one named submit, the platform pick, and the seede
   assert.match(screen, /placeholder="What viewers type/);
   assert.doesNotMatch(screen, /placeholder="A randomly chosen viewer/);
 
-  // The platform pick is on the tray and comes preselected.
+  // The integrations are on the tray: the always-on groups, and the drivers a goof can pick.
+  assert.match(screen, /Available integrations/);
   assert.match(screen, /role="radiogroup"/);
-  assert.match(screen, /name="platform"/);
+  assert.match(screen, /name="picked"/);
   assert.match(screen, /checked/);
   assert.match(screen, /Twitch/);
+  assert.match(screen, /Text to speech/);
+  assert.match(screen, /Viewer pool/);
+  assert.match(screen, /Included/);
+  assert.doesNotMatch(screen, /Platform/);
 
   // The quick starts are the seeded examples, and there is one example affordance, not two.
   assert.match(screen, /Viewer Spotlight/);

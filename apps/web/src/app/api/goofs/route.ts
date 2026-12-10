@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import type { PlatformId, SubmittedScenario } from "@goofs/types";
+import type { PickedId, SubmittedScenario } from "@goofs/types";
 import { startGeneration } from "@/lib/runtime";
 import { sessionFromRequest } from "@/lib/auth";
 import { runtimeFailure, unauthorized } from "@/lib/guards";
@@ -13,7 +13,7 @@ export async function POST(req: NextRequest) {
     description?: unknown;
     override?: unknown;
     scenarios?: unknown;
-    platforms?: unknown;
+    picked?: unknown;
   };
   const description = typeof body.description === "string" ? body.description.trim() : "";
 
@@ -31,7 +31,7 @@ export async function POST(req: NextRequest) {
       description,
       body.override === true,
       Array.isArray(body.scenarios) ? (body.scenarios as SubmittedScenario[]) : [],
-      Array.isArray(body.platforms) ? (body.platforms as PlatformId[]) : undefined
+      Array.isArray(body.picked) ? (body.picked as PickedId[]) : undefined
     );
     return NextResponse.json({ ok: true, job });
   } catch (err) {

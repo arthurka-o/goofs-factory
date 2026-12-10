@@ -154,7 +154,7 @@ function PreviewStage({
           height={CANVAS_H}
           style={{ transform: `scale(${scale})` }}
           // Same-origin and trusted, but it never needs to navigate the panel or open
-          // anything, so the capability set stays at what it actually uses.
+          // anything, so it is allowed only what the preview uses.
           sandbox="allow-scripts allow-same-origin"
         />
       ) : (

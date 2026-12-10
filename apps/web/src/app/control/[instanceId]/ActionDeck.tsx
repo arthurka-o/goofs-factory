@@ -60,7 +60,7 @@ export function ActionDeck({
   controls,
   values,
   disabled,
-  onDispatch,
+  onRoute,
   onUpload,
   audioAssets = [],
   imageAssets = [],
@@ -68,7 +68,7 @@ export function ActionDeck({
   controls: ControlDescriptor[];
   values: Record<string, ControlValue>;
   disabled: boolean;
-  onDispatch: (controlId: string, value: ControlValue) => void;
+  onRoute: (controlId: string, value: ControlValue) => void;
   onUpload: (file: File) => Promise<string | null>;
   /** The streamer's audio library, for the picker on an `audio` control. */
   audioAssets?: StoredAsset[];
@@ -95,7 +95,7 @@ export function ActionDeck({
             hotkeys={hotkeys}
             values={values}
             disabled={disabled}
-            onDispatch={onDispatch}
+            onRoute={onRoute}
             onUpload={onUpload}
             audioAssets={audioAssets}
             imageAssets={imageAssets}
@@ -112,7 +112,7 @@ function Block({
   hotkeys,
   values,
   disabled,
-  onDispatch,
+  onRoute,
   onUpload,
   audioAssets,
   imageAssets,
@@ -121,7 +121,7 @@ function Block({
   hotkeys: Map<string, number>;
   values: Record<string, ControlValue>;
   disabled: boolean;
-  onDispatch: (controlId: string, value: ControlValue) => void;
+  onRoute: (controlId: string, value: ControlValue) => void;
   onUpload: (file: File) => Promise<string | null>;
   audioAssets: StoredAsset[];
   imageAssets: StoredAsset[];
@@ -141,7 +141,7 @@ function Block({
               hotkey={hotkeys.get(control.id) ?? 0}
               value={values[control.id]}
               disabled={disabled}
-              onDispatch={onDispatch}
+              onRoute={onRoute}
               onUpload={onUpload}
               audioAssets={audioAssets}
               imageAssets={imageAssets}
@@ -152,7 +152,7 @@ function Block({
 
       {boards.map((control) => (
         <div className="board-wrap" key={control.id}>
-          <Board control={control} disabled={disabled} onDispatch={onDispatch} />
+          <Board control={control} disabled={disabled} onRoute={onRoute} />
         </div>
       ))}
 
@@ -164,7 +164,7 @@ function Block({
               control={control}
               value={values[control.id]}
               disabled={disabled}
-              onDispatch={onDispatch}
+              onRoute={onRoute}
             />
           ))}
         </div>
@@ -178,7 +178,7 @@ function ActionTile({
   hotkey,
   value,
   disabled,
-  onDispatch,
+  onRoute,
   onUpload,
   audioAssets,
   imageAssets,
@@ -187,7 +187,7 @@ function ActionTile({
   hotkey: number;
   value: ControlValue | undefined;
   disabled: boolean;
-  onDispatch: (controlId: string, value: ControlValue) => void;
+  onRoute: (controlId: string, value: ControlValue) => void;
   onUpload: (file: File) => Promise<string | null>;
   audioAssets: StoredAsset[];
   imageAssets: StoredAsset[];
@@ -200,7 +200,7 @@ function ActionTile({
         value={typeof value === "string" ? value : ""}
         disabled={disabled}
         assets={audioAssets}
-        onDispatch={onDispatch}
+        onRoute={onRoute}
         onUpload={onUpload}
       />
     );
@@ -213,7 +213,7 @@ function ActionTile({
         value={typeof value === "string" ? value : ""}
         disabled={disabled}
         assets={imageAssets}
-        onDispatch={onDispatch}
+        onRoute={onRoute}
         onUpload={onUpload}
       />
     );
@@ -226,7 +226,7 @@ function ActionTile({
       type="button"
       className={danger ? "tile tile-danger" : "tile"}
       disabled={disabled}
-      onClick={() => onDispatch(control.id, null)}
+      onClick={() => onRoute(control.id, null)}
     >
       {hotkey >= 1 && hotkey <= 9 ? <span className="tile-key" aria-hidden>{hotkey}</span> : null}
       <span className="tile-label">{control.label}</span>
@@ -241,7 +241,7 @@ function AudioTile({
   value,
   disabled,
   assets,
-  onDispatch,
+  onRoute,
   onUpload,
 }: {
   control: ControlDescriptor;
@@ -249,7 +249,7 @@ function AudioTile({
   value: string;
   disabled: boolean;
   assets: StoredAsset[];
-  onDispatch: (controlId: string, value: ControlValue) => void;
+  onRoute: (controlId: string, value: ControlValue) => void;
   onUpload: (file: File) => Promise<string | null>;
 }) {
   const [busy, setBusy] = useState(false);
@@ -262,7 +262,7 @@ function AudioTile({
         type="button"
         className="tile-audio-fire"
         disabled={disabled || !assigned}
-        onClick={() => onDispatch(control.id, value)}
+        onClick={() => onRoute(control.id, value)}
       >
         {hotkey >= 1 && hotkey <= 9 ? <span className="tile-key" aria-hidden>{hotkey}</span> : null}
         <span className="tile-label">{control.label}</span>
@@ -277,7 +277,7 @@ function AudioTile({
           disabled={disabled || busy}
           aria-label={`Sound for ${control.label}`}
           onChange={(e) => {
-            if (e.target.value) onDispatch(control.id, e.target.value);
+            if (e.target.value) onRoute(control.id, e.target.value);
           }}
         >
           <option value="">{assets.length ? "Choose a sound…" : "No sounds uploaded"}</option>
@@ -299,7 +299,7 @@ function AudioTile({
               setBusy(true);
               try {
                 const url = await onUpload(file);
-                if (url) onDispatch(control.id, url);
+                if (url) onRoute(control.id, url);
               } finally {
                 setBusy(false);
                 e.target.value = "";
@@ -318,14 +318,14 @@ function ImageTile({
   value,
   disabled,
   assets,
-  onDispatch,
+  onRoute,
   onUpload,
 }: {
   control: ControlDescriptor;
   value: string;
   disabled: boolean;
   assets: StoredAsset[];
-  onDispatch: (controlId: string, value: ControlValue) => void;
+  onRoute: (controlId: string, value: ControlValue) => void;
   onUpload: (file: File) => Promise<string | null>;
 }) {
   const [busy, setBusy] = useState(false);
@@ -355,7 +355,7 @@ function ImageTile({
           disabled={disabled || busy}
           aria-label={`Picture for ${control.label}`}
           onChange={(e) => {
-            if (e.target.value) onDispatch(control.id, e.target.value);
+            if (e.target.value) onRoute(control.id, e.target.value);
           }}
         >
           <option value="">{assets.length ? "Choose a picture…" : "No pictures uploaded"}</option>
@@ -377,7 +377,7 @@ function ImageTile({
               setBusy(true);
               try {
                 const url = await onUpload(file);
-                if (url) onDispatch(control.id, url);
+                if (url) onRoute(control.id, url);
               } finally {
                 setBusy(false);
                 e.target.value = "";
@@ -393,11 +393,11 @@ function ImageTile({
 function Board({
   control,
   disabled,
-  onDispatch,
+  onRoute,
 }: {
   control: ControlDescriptor & { kind: "grid" };
   disabled: boolean;
-  onDispatch: (controlId: string, value: ControlValue) => void;
+  onRoute: (controlId: string, value: ControlValue) => void;
 }) {
   return (
     <fieldset className="field">
@@ -413,7 +413,7 @@ function Board({
             disabled={disabled}
             className={cell.state === "marked" ? "cell marked" : "cell"}
             /** Cell dispatch ids are `<gridId>:<cellId>`, not ids of declared control descriptors. */
-            onClick={() => onDispatch(`${control.id}:${cell.id}`, cell.id)}
+            onClick={() => onRoute(`${control.id}:${cell.id}`, cell.id)}
           >
             {cell.label ?? cell.id}
           </button>
@@ -427,12 +427,12 @@ function Field({
   control,
   value,
   disabled,
-  onDispatch,
+  onRoute,
 }: {
   control: ControlDescriptor;
   value: ControlValue | undefined;
   disabled: boolean;
-  onDispatch: (controlId: string, value: ControlValue) => void;
+  onRoute: (controlId: string, value: ControlValue) => void;
 }) {
   switch (control.kind) {
     case "toggle":
@@ -442,7 +442,7 @@ function Field({
             type="checkbox"
             disabled={disabled}
             checked={value === true}
-            onChange={(e) => onDispatch(control.id, e.target.checked)}
+            onChange={(e) => onRoute(control.id, e.target.checked)}
           />
           <span>{control.label}</span>
         </label>
@@ -455,7 +455,7 @@ function Field({
           <select
             disabled={disabled}
             value={typeof value === "string" ? value : ""}
-            onChange={(e) => onDispatch(control.id, e.target.value)}
+            onChange={(e) => onRoute(control.id, e.target.value)}
           >
             <option value="">—</option>
             {control.options.map((option) => (
@@ -479,7 +479,7 @@ function Field({
           min={control.min}
           max={control.max}
           step={control.step}
-          onCommit={(next) => onDispatch(control.id, next === "" ? null : Number(next))}
+          onCommit={(next) => onRoute(control.id, next === "" ? null : Number(next))}
         />
       );
 
@@ -492,7 +492,7 @@ function Field({
           initial={typeof value === "string" ? value : ""}
           placeholder={control.placeholder}
           multiline={control.multiline}
-          onCommit={(next) => onDispatch(control.id, next)}
+          onCommit={(next) => onRoute(control.id, next)}
         />
       );
 

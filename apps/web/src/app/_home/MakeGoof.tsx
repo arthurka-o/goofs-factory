@@ -3,12 +3,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   CreateContext,
-  PlatformId,
+  PickedId,
   RunEvent,
   RunJob,
   ScenarioProblem,
   SubmittedScenario,
 } from "@goofs/types";
+import { ALWAYS_ON, DEFAULT_PICKED, PICKABLE } from "@/lib/integrations";
 import { RunView } from "./RunView";
 import { ScenarioDraft } from "./ScenarioDraft";
 
@@ -22,7 +23,7 @@ const HEADLINE = "What would you like on your channel?";
 
 export function MakeGoof({ context }: { context: CreateContext | null }) {
   const [description, setDescription] = useState("");
-  const [platforms, setPlatforms] = useState<PlatformId[]>(context?.platforms.default ?? []);
+  const [picked, setPicked] = useState<PickedId[]>([...DEFAULT_PICKED]);
   const [job, setJob] = useState<RunJob | null>(null);
   const [events, setEvents] = useState<RunEvent[]>([]);
   /** A failed run, back at the sentences so a failing one can be reworded or taken out. */
@@ -43,7 +44,7 @@ export function MakeGoof({ context }: { context: CreateContext | null }) {
         const res = await fetch("/api/goofs", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ description: text, override, scenarios, platforms }),
+          body: JSON.stringify({ description: text, override, scenarios, picked }),
         });
         const body = (await res.json()) as { ok: boolean; job?: RunJob; error?: string };
         if (!res.ok || !body.job) {
@@ -59,7 +60,7 @@ export function MakeGoof({ context }: { context: CreateContext | null }) {
         setPending(false);
       }
     },
-    [platforms]
+    [picked]
   );
 
   const jobId = job?.id;
@@ -194,27 +195,50 @@ export function MakeGoof({ context }: { context: CreateContext | null }) {
           </div>
         </div>
 
-        <div
-          className="goof-hero__platforms"
-          role="radiogroup"
-          aria-labelledby="goof-platform-label"
-        >
-          <span className="goof-hero__platforms-label" id="goof-platform-label">
-            Platform
-          </span>
-          {context.platforms.options.map((option) => (
-            <label className="goof-hero__platform" key={option.id}>
-              <input
-                type="radio"
-                name="platform"
-                value={option.id}
-                checked={platforms.includes(option.id)}
-                onChange={() => setPlatforms([option.id])}
-              />
-              <span>{option.label}</span>
-            </label>
-          ))}
-        </div>
+        <section className="goof-hero__integrations" aria-labelledby="goof-integrations-label">
+          <h2 className="goof-hero__integrations-label" id="goof-integrations-label">
+            Available integrations
+          </h2>
+          <ul className="goof-hero__integration-list">
+            {ALWAYS_ON.map((reachable) => (
+              <li key={reachable.name}>
+                <span className="goof-hero__integration">
+                  <IntegrationMark icon={reachable.icon} />
+                  <span className="goof-hero__integration-text">
+                    <span className="goof-hero__integration-name">{reachable.name}</span>
+                    <span className="goof-hero__integration-blurb">{reachable.blurb}</span>
+                  </span>
+                  <span className="goof-hero__integration-state">Included</span>
+                </span>
+              </li>
+            ))}
+          </ul>
+          <ul
+            className="goof-hero__integration-list"
+            role="radiogroup"
+            aria-labelledby="goof-integrations-label"
+          >
+            {PICKABLE.map((reachable) => (
+              <li key={reachable.id}>
+                <label className="goof-hero__integration is-pick">
+                  <input
+                    type="radio"
+                    name="picked"
+                    value={reachable.id}
+                    checked={picked.includes(reachable.id)}
+                    onChange={() => setPicked([reachable.id])}
+                  />
+                  <IntegrationMark icon={reachable.icon} />
+                  <span className="goof-hero__integration-text">
+                    <span className="goof-hero__integration-name">{reachable.name}</span>
+                    <span className="goof-hero__integration-blurb">{reachable.blurb}</span>
+                  </span>
+                  <span className="goof-hero__integration-radio" aria-hidden="true" />
+                </label>
+              </li>
+            ))}
+          </ul>
+        </section>
       </form>
 
       <div className="goof-hero__starters" role="group" aria-label="Start from an example">
@@ -241,6 +265,17 @@ export function MakeGoof({ context }: { context: CreateContext | null }) {
         </p>
       )}
     </div>
+  );
+}
+
+/** The mark: one 24x24 path, in the page's own ink. */
+function IntegrationMark({ icon }: { icon: string }) {
+  return (
+    <span className="goof-hero__integration-icon" aria-hidden="true">
+      <svg viewBox="0 0 24 24" focusable="false">
+        <path d={icon} />
+      </svg>
+    </span>
   );
 }
 

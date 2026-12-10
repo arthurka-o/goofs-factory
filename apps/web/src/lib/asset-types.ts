@@ -1,6 +1,8 @@
-/** Client-safe asset types. `@/lib/assets` is `server-only`; the panel needs only these. */
+import type { AssetKind } from "@goofs/types";
 
-export type AssetKind = "image" | "audio";
+export type { AssetKind };
+
+/** Client-safe asset types. `@/lib/assets` is `server-only`; the panel needs only these. */
 
 export interface StoredAsset {
   id: string;

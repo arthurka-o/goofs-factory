@@ -20,7 +20,7 @@ export function LiveStep({
   pool,
   chatOpen,
   onToggleChat,
-  onDispatch,
+  onRoute,
   onUpload,
   onStart,
   onStop,
@@ -36,7 +36,7 @@ export function LiveStep({
   pool: InstanceSnapshot["state"]["pool"];
   chatOpen: boolean;
   onToggleChat: () => void;
-  onDispatch: (controlId: string, value: ControlValue) => void;
+  onRoute: (controlId: string, value: ControlValue) => void;
   onUpload: (file: File) => Promise<string | null>;
   onStart: () => void;
   onStop: () => void;
@@ -99,7 +99,7 @@ export function LiveStep({
             controls={controls}
             values={values}
             running={running}
-            onDispatch={onDispatch}
+            onRoute={onRoute}
             onUpload={onUpload}
             audioAssets={audioAssets}
             imageAssets={imageAssets}

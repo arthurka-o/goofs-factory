@@ -83,17 +83,6 @@ export function LibraryView() {
               <strong>{goof.name}</strong>
               <p className="muted">{goof.description}</p>
               <div className="librarycard-foot">
-                <span className="needs">
-                  {goof.capabilities.length === 0 ? (
-                    <span className="need">self-contained</span>
-                  ) : (
-                    goof.capabilities.map((cap) => (
-                      <span key={cap} className="need">
-                        {cap}
-                      </span>
-                    ))
-                  )}
-                </span>
                 {goof.installedInstanceId ? (
                   <button
                     type="button"

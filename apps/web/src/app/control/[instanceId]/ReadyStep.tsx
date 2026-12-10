@@ -25,7 +25,7 @@ export function ReadyStep({
   chatMode,
   hasView,
   onRehearse,
-  onDispatch,
+  onRoute,
   onUpload,
   onSaveVoices,
 }: {
@@ -38,7 +38,7 @@ export function ReadyStep({
   chatMode: ChatMode;
   hasView: boolean;
   onRehearse: () => void;
-  onDispatch: (controlId: string, value: ControlValue) => void;
+  onRoute: (controlId: string, value: ControlValue) => void;
   onUpload: (file: File) => Promise<string | null>;
   onSaveVoices: (bindings: Record<string, VoiceBinding>) => void;
 }) {
@@ -135,7 +135,7 @@ export function ReadyStep({
               controls={settings}
               values={values}
               disabled={!running}
-              onDispatch={onDispatch}
+              onRoute={onRoute}
               onUpload={onUpload}
             />
           ) : (
