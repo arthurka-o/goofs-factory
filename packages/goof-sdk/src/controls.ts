@@ -66,7 +66,10 @@ export interface ImageControl extends ValuedControlBase {
   defaultValue?: string;
 }
 
-/** A goof that plays a clip itself (`goof.audio.play` naming an audio control) declares the `audio` capability; a pure soundboard declares nothing. */
+/**
+ * A goof that plays a clip itself (`goof.audio.play` naming an audio control) needs the streamer to
+ * have assigned that control a clip; a pure soundboard does not.
+ */
 export interface AudioControl extends ValuedControlBase {
   kind: "audio";
   defaultValue?: string;
