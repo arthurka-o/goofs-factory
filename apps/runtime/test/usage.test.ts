@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { eq } from "drizzle-orm";
 import { goofUsageEvents } from "@goofs/db";
-import { createInstance } from "../src/goof/seed";
+import { createInstance } from "./harness";
 import { usageTotals } from "../src/goof/usage";
 import {
   createTestPlatform,

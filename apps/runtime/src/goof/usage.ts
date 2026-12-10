@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { eq, sql } from "drizzle-orm";
-import { goofUsageEvents, type Db } from "@goofs/db";
+import { eq } from "drizzle-orm";
+import { goofUsageEvents, usageTotalsBy, type Db } from "@goofs/db";
 import type { MeteredUsage } from "@goofs/types";
 import type { InstanceUsage } from "@goofs/types";
 
@@ -73,39 +73,5 @@ function writeUsageRow(
  * Instance totals exclude creation spend, whose rows carry no instance id.
  */
 export function usageTotals(db: Db, instanceId: string): InstanceUsage {
-  const rows = db
-    .select({
-      kind: goofUsageEvents.kind,
-      provider: goofUsageEvents.provider,
-      calls: sql<number>`count(*)`,
-      characters: sql<number>`coalesce(sum(${goofUsageEvents.characters}), 0)`,
-      inputTokens: sql<number>`coalesce(sum(${goofUsageEvents.inputTokens}), 0)`,
-      outputTokens: sql<number>`coalesce(sum(${goofUsageEvents.outputTokens}), 0)`,
-    })
-    .from(goofUsageEvents)
-    .where(eq(goofUsageEvents.goofInstanceId, instanceId))
-    .groupBy(goofUsageEvents.kind, goofUsageEvents.provider)
-    .all();
-
-  const totals: InstanceUsage = {
-    tts: { calls: 0, characters: 0 },
-    llm: { calls: 0, inputTokens: 0, outputTokens: 0 },
-    providers: [],
-  };
-
-  const providers = new Set<string>();
-  for (const row of rows) {
-    providers.add(row.provider);
-    if (row.kind === "tts") {
-      totals.tts.calls += row.calls;
-      totals.tts.characters += row.characters;
-    } else {
-      totals.llm.calls += row.calls;
-      totals.llm.inputTokens += row.inputTokens;
-      totals.llm.outputTokens += row.outputTokens;
-    }
-  }
-  totals.providers = [...providers].sort();
-
-  return totals;
+  return usageTotalsBy(db, eq(goofUsageEvents.goofInstanceId, instanceId));
 }

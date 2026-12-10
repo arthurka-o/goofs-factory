@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { goofInstances } from "@goofs/db";
-import { createInstance } from "../src/goof/seed";
+import { createInstance } from "./harness";
 import { createTestPlatform, seededGoof, waitFor, type TestPlatform } from "./harness";
 import { BINGO, type BingoState } from "./contract-harness";
 

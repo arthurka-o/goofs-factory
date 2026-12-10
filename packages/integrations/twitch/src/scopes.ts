@@ -19,4 +19,3 @@ export const TWITCH_SCOPES = [
   "channel:read:hype_train",
 ] as const;
 
-export type TwitchScope = (typeof TWITCH_SCOPES)[number];

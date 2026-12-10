@@ -1,28 +1,20 @@
-export * from "./api";
-/** Sum usage across several calls with `addUsage`; a second copy of that arithmetic is a second thing to get wrong. */
+export type { BuildInput, BuildResult, Harness, SessionInput, TurnResult } from "./api";
 export {
-  addUsage,
   type BundleFiles,
-  type Caps,
-  type ChatRequest,
-  type CompleteRequest,
   type Emit,
   type Model,
-  type Reasoning,
   type RunTests,
-  type StopReason,
-  type Tool,
   type WorkedExample,
 } from "./ports";
 export { CAPS } from "./caps";
 export { formatProblems } from "./problems";
 export { bundleSchema, scenariosSchema, testsSchema, triageSchema } from "./schemas";
-export { createModel, AnswerUnusableError } from "./model";
+export { createModel } from "./model";
 export { readBrandPalette, type IconPalette } from "./palette";
 export { searchIcons, type IconRef, type IconStock } from "./stock";
 /** The banned-API lint on its own: the loader runs it before it compiles anything. */
 export { lintBundle } from "./lint";
-export { deriveSurface, registerDrivers, registeredDrivers, type SurfaceSlots } from "./surface";
+export { deriveSurface, registerDrivers, registeredDrivers } from "./surface";
 export {
   formatExample,
   formatScenarios,
@@ -30,7 +22,7 @@ export {
   type PromptName,
   type PromptSlots,
 } from "./prompts";
-export { runStage, type StageContext, type StageSpec, type StageResult } from "./stage";
+export { runStage } from "./stage";
 
 import type { Harness, HarnessDeps } from "./api";
 import { createBuild, createChangelog } from "./build";

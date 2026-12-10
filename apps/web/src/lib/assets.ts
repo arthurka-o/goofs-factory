@@ -19,9 +19,6 @@ const MAX_BYTES = 12 * 1024 * 1024;
 /** Storage is capped per streamer account, not globally: `env.assetQuotaPerUserBytes`, closed-beta default 50 MB. */
 const MAX_TOTAL_BYTES_PER_STREAMER = env.assetQuotaPerUserBytes;
 
-/** The quota, exported for the library screen's meter. */
-export const ASSET_QUOTA_BYTES = MAX_TOTAL_BYTES_PER_STREAMER;
-
 /**
  * Where the uploaded files live. `env.uploadsDir` is already absolute — `env.ts` anchors it to
  * the repo root — so there is nothing left to resolve against the working directory.
@@ -54,7 +51,7 @@ export function assetUsage(streamerId: string): AssetUsage {
     .from(assets)
     .where(eq(assets.streamerId, streamerId))
     .get();
-  return { bytes: row?.bytes ?? 0, quota: ASSET_QUOTA_BYTES, count: row?.count ?? 0 };
+  return { bytes: row?.bytes ?? 0, quota: MAX_TOTAL_BYTES_PER_STREAMER, count: row?.count ?? 0 };
 }
 
 export function listAssets(streamerId: string, kind?: AssetKind): StoredAsset[] {
