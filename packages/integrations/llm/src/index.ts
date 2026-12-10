@@ -1,33 +1,37 @@
 import { createFixtureProvider } from "./fixture";
-import { createLlmVendor } from "./vendor";
+import { createLlmVendor, VENDORS, type LlmVendorName } from "./vendor";
 import { LlmNotConfiguredError, type LlmProvider, type LlmVendor } from "./types";
 
 export * from "./types";
 export { createFixtureProvider } from "./fixture";
-export { createDeepSeekProvider, createLlmVendor, parseAnswerAsText, schemaFooter, usageOf } from "./vendor";
+export { createDeepSeekProvider, createLlmVendor, parseAnswerAsText, schemaFooter, usageOf, type LlmVendorName } from "./vendor";
 
-/** Adding a vendor appends here, so inference below never changes what an existing `.env` resolves to. */
-const NAMES = ["anthropic", "openai", "deepseek", "minimax", "fixture"] as const;
-
-export type LlmProviderName = (typeof NAMES)[number];
+/** The canned stand-in is a provider of this package, not a vendor, so it is named here, where it is used. */
+export type LlmProviderName = LlmVendorName | "fixture";
 
 /** Role names are platform vocabulary, never model ids; nothing above this package may name a model. */
 export type LlmRole = "default" | "draft";
 
 export function readLlmProviderName(): LlmProviderName {
   const configured = process.env.LLM_PROVIDER;
-  if (configured !== undefined && (NAMES as readonly string[]).includes(configured)) {
-    return configured as LlmProviderName;
+  if (configured !== undefined && isProviderName(configured)) {
+    return configured;
   }
   if (configured) {
-    throw new Error(`Unknown LLM_PROVIDER "${configured}". Expected one of: ${NAMES.join(", ")}`);
+    throw new Error(
+      `Unknown LLM_PROVIDER "${configured}". Expected one of: ${[...Object.keys(VENDORS), "fixture"].join(", ")}`
+    );
   }
-  // Precedence when several vendor keys are present is arbitrary — set `LLM_PROVIDER` to choose explicitly.
-  if (process.env.ANTHROPIC_API_KEY) return "anthropic";
-  if (process.env.OPENAI_API_KEY) return "openai";
-  if (process.env.DEEPSEEK_API_KEY) return "deepseek";
-  if (process.env.MINIMAX_API_KEY) return "minimax";
+  // Precedence when several vendor keys are present is arbitrary — set `LLM_PROVIDER` to choose
+  // explicitly. The table's order is the precedence, so a vendor appended to it cannot change an answer.
+  for (const [name, spec] of Object.entries(VENDORS)) {
+    if (process.env[spec.apiKeyEnv]) return name as LlmVendorName;
+  }
   return "fixture";
+}
+
+function isProviderName(name: string): name is LlmProviderName {
+  return name === "fixture" || Object.hasOwn(VENDORS, name);
 }
 
 /** Falls back to the fixture rather than throwing when a vendor is unconfigured; `real` on the vendor face tells them apart. */
