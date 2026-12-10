@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { AssertionFailed, runGoofTests } from "@goofs/platform-primitives";
-import type { GoofTestCase, PlatformId } from "@goofs/goof-sdk";
+import type { GoofTestCase, PickedId } from "@goofs/goof-sdk";
 import type { RuntimeEvent } from "@goofs/types";
 import { SimulatedChatSource } from "../src/chat/simulated";
 import { SimulatedTwitchSource } from "@goofs/twitch";
 import { TakePlayer, type TakeRuntime } from "../src/goof/take-player";
 
-type Case = GoofTestCase<unknown, PlatformId>;
+type Case = GoofTestCase<unknown, PickedId>;
 
 /** A stand-in for a running instance, shaped by `TakeRuntime`. */
 function fakeRuntime(cases: Case[]): TakeRuntime {
@@ -26,7 +26,7 @@ function fakeRuntime(cases: Case[]): TakeRuntime {
     takePlayedClips: () => [],
     takeAudioStops: () => [],
     recentLogs: () => [],
-    dispatchControl: () => true,
+    routeControl: () => true,
     advanceClock: noop,
     pinRandom: noop,
     pinLlm: noop,

@@ -1,15 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type {
-  ChatSource,
-  ControlValue,
-  GoofCapability,
-  LogLevel,
-} from "@goofs/goof-sdk";
+import type { ChatSource, ControlValue, LogLevel } from "@goofs/goof-sdk";
 import type { TtsProvider, TtsRegistry } from "@goofs/tts";
 import { createFixtureProvider, type LlmProvider } from "@goofs/llm";
+import type { MeteredUsage } from "@goofs/types";
 import { SimulatedTwitchSource } from "@goofs/twitch";
-import { createGoofContext, type GoofContextDeps, type MeteredUsage } from "../src/context";
+import { createTwitchDriver } from "@goofs/twitch/driver";
+import { createGoofContext, type GoofContextDeps } from "../src/context";
 
 const chat: ChatSource = {
   onMessage: () => () => {},
@@ -46,15 +43,12 @@ function stubLlm(
   };
 }
 
-function build(
-  capabilities?: GoofCapability[],
-  overrides: Partial<GoofContextDeps<Record<string, unknown>>> = {}
-) {
+function build(overrides: Partial<GoofContextDeps<Record<string, unknown>>> = {}) {
   const logs: { level: LogLevel; message: string }[] = [];
   const metered: MeteredUsage[] = [];
   const handle = createGoofContext<Record<string, unknown>>({
     chat,
-    capabilities,
+    twitch: (hooks) => createTwitchDriver({ source: new SimulatedTwitchSource(), ...hooks }),
     initialState: {},
     controlValues: {},
     restoredPool: {},
@@ -77,96 +71,13 @@ function build(
     onMetered: (usage) => metered.push(usage),
     ...overrides,
   });
-  const undeclared = () => logs.filter((l) => l.message.includes("without declaring"));
-  return { ...handle, logs, metered, undeclared };
+  return { ...handle, logs, metered };
 }
-
-test("declared capabilities are used without complaint", async () => {
-  const goof = build(["chat:read", "chat:send", "tts"]);
-
-  goof.context.chat.onMessage(() => {});
-  await goof.context.chat.send("hello");
-  await goof.context.tts.speak("a line");
-
-  assert.deepEqual(goof.undeclared(), []);
-  goof.dispose();
-});
-
-test("an undeclared capability warns exactly once, not once per call", async () => {
-  const goof = build([]);
-
-  for (let i = 0; i < 5; i++) await goof.context.tts.speak(`line ${i}`);
-
-  const warnings = goof.undeclared();
-  assert.equal(warnings.length, 1, "a chatty goof must not be able to spam the panel's log");
-  assert.equal(warnings[0].level, "warn");
-  assert.match(warnings[0].message, /"tts"/);
-  assert.match(warnings[0].message, /capabilities\.ts/);
-  goof.dispose();
-});
-
-test("reading chat does not imply permission to post as the streamer", async () => {
-  const goof = build(["chat:read"]);
-
-  goof.context.chat.onMessage(() => {});
-  assert.deepEqual(goof.undeclared(), [], "reading was declared");
-
-  await goof.context.chat.send("posted in the streamer's name");
-
-  const warnings = goof.undeclared();
-  assert.equal(warnings.length, 1);
-  assert.match(warnings[0].message, /"chat:send"/);
-  goof.dispose();
-});
-
-test("each undeclared capability warns on its own", async () => {
-  const goof = build([]);
-
-  goof.context.chat.onMessage(() => {});
-  await goof.context.chat.send("hello");
-  goof.context.pool.create("!play");
-  await goof.context.tts.speak("a line");
-  await goof.context.llm.complete("a prompt");
-
-  assert.deepEqual(
-    goof.undeclared().map((l) => l.message.match(/"([\w:]+)"/)?.[1]).sort(),
-    ["chat:read", "chat:send", "llm", "pool", "tts"]
-  );
-  goof.dispose();
-});
-
-/** The warning does not withhold the capability: an undeclared capability call still executes and only logs. */
-test("warning does not withhold the capability", async () => {
-  const spoken: string[] = [];
-  const goof = build([], { onSpeech: (speech) => spoken.push(speech.text) });
-
-  await goof.context.tts.speak("this still gets spoken");
-  await new Promise((r) => setTimeout(r, 50));
-
-  assert.equal(goof.undeclared().length, 1, "it did warn");
-  assert.deepEqual(spoken, ["this still gets spoken"], "and it spoke anyway");
-  goof.dispose();
-});
-
-/**
- * Absent means "assume everything". Keeps the dep optional for callers with no bundle behind
- * them, which would otherwise warn about something they had no way to declare.
- */
-test("an absent declaration warns about nothing", async () => {
-  const goof = build(undefined);
-
-  await goof.context.tts.speak("a line");
-  await goof.context.llm.complete("a prompt");
-  goof.context.pool.create("!play");
-
-  assert.deepEqual(goof.undeclared(), []);
-  goof.dispose();
-});
 
 /** When the goof changes a control's value by other means, the field still shows the last typed value; call `controls.set` to update it. */
 test("a goof can write a valued control's value, and it persists like a press", () => {
   const changes: Record<string, unknown>[] = [];
-  const goof = build(undefined, {
+  const goof = build({
     llm: createFixtureProvider(),
     onControlValuesChange: (values) => changes.push(values),
   });
@@ -182,7 +93,7 @@ test("a goof can write a valued control's value, and it persists like a press", 
 });
 
 test("setting a control does not invoke its handler", () => {
-  const goof = build(undefined, { llm: createFixtureProvider() });
+  const goof = build({ llm: createFixtureProvider() });
 
   // A handler that normalizes its own control is the ordinary shape — bingo's textarea does
   // exactly this — so dispatching on `set` would recurse forever.
@@ -193,7 +104,7 @@ test("setting a control does not invoke its handler", () => {
     goof.context.controls.set("notes", "normalized");
   });
 
-  goof.dispatchControl("notes", "raw");
+  goof.routeControl("notes", "raw");
 
   assert.equal(calls, 1);
   assert.equal(goof.context.controls.value("notes"), "normalized");
@@ -215,7 +126,7 @@ test("a polled control persists its value and reports the dispatch as handled", 
     { id: "fadeSeconds", kind: "number", label: "Fade", defaultValue: 3, polled: true },
   ]);
 
-  assert.equal(goof.dispatchControl("fadeSeconds", 2), true, "a pulled control is not a no-op");
+  assert.equal(goof.routeControl("fadeSeconds", 2), true, "a pulled control is not a no-op");
   assert.equal(goof.context.controls.value("fadeSeconds"), 2, "and the value is persisted");
 
   goof.dispose();
@@ -230,7 +141,7 @@ test("a subscribed-but-silent control is still a reported no-op", () => {
     { id: "fadeSeconds", kind: "number", label: "Fade", defaultValue: 3 },
   ]);
 
-  assert.equal(goof.dispatchControl("fadeSeconds", 2), false, "no handler and no polled flag");
+  assert.equal(goof.routeControl("fadeSeconds", 2), false, "no handler and no polled flag");
   assert.equal(
     goof.context.controls.value("fadeSeconds"),
     2,
@@ -239,7 +150,7 @@ test("a subscribed-but-silent control is still a reported no-op", () => {
 
   // Adding the handler flips the same dispatch to handled with no other change.
   goof.context.controls.on("fadeSeconds", () => {});
-  assert.equal(goof.dispatchControl("fadeSeconds", 4), true);
+  assert.equal(goof.routeControl("fadeSeconds", 4), true);
 
   goof.dispose();
 });
@@ -257,7 +168,7 @@ test("a polled control may also be subscribed, and the handler still runs", () =
     seen = value;
   });
 
-  assert.equal(goof.dispatchControl("threshold", 1200), true);
+  assert.equal(goof.routeControl("threshold", 1200), true);
   assert.equal(seen, 1200, "the handler still fired");
   assert.equal(goof.context.controls.value("threshold"), 1200);
 
@@ -272,7 +183,7 @@ test("a control nobody declared is not excused", () => {
   goof.context.controls.declare([
     { id: "fadeSeconds", kind: "number", label: "Fade", polled: true },
   ]);
-  assert.equal(goof.dispatchControl("gone", 1), false);
+  assert.equal(goof.routeControl("gone", 1), false);
 
   goof.dispose();
 });
@@ -282,7 +193,7 @@ test("a control nobody declared is not excused", () => {
  * A metered row must name the provider that served it: character cost differs per vendor, so an unattributed row misprices.
  */
 test("a spoken line is metered with the vendor that served it and the billed characters", async () => {
-  const goof = build(["tts"]);
+  const goof = build();
 
   await goof.context.tts.speak("twelve chars", { as: "narrator", voice: "narrator" });
 
@@ -300,7 +211,7 @@ test("a spoken line is metered with the vendor that served it and the billed cha
 });
 
 test("the metered voice is the one actually resolved, not the alias the goof named", async () => {
-  const goof = build(["tts"], { voiceBindings: () => ({ narrator: { provider: "fake", voiceId: "provider-voice-7" } }) });
+  const goof = build({ voiceBindings: () => ({ narrator: { provider: "fake", voiceId: "provider-voice-7" } }) });
 
   await goof.context.tts.speak("hi", { as: "narrator", voice: "narrator" });
 
@@ -312,7 +223,7 @@ test("the metered voice is the one actually resolved, not the alias the goof nam
 
 /** Metering uses the vendor's reported usage, not `prompt.length`: prompt characters miss the system message and the completion, the expensive half. */
 test("an LLM call is metered from what the vendor reported, not from the prompt", async () => {
-  const goof = build(["llm"], {
+  const goof = build({
     llm: stubLlm(async () => ({
       text: "an answer",
       usage: {
@@ -341,7 +252,7 @@ test("an LLM call is metered from what the vendor reported, not from the prompt"
 });
 
 test("an LLM call that fails is not metered", async () => {
-  const goof = build(["llm"], {
+  const goof = build({
     llm: stubLlm(async () => {
       throw new Error("vendor down");
     }),
@@ -354,7 +265,7 @@ test("an LLM call that fails is not metered", async () => {
 });
 
 test("an unbound alias still meters the concrete voice the vendor billed for", async () => {
-  const goof = build(["tts"], { voiceBindings: () => ({}) });
+  const goof = build({ voiceBindings: () => ({}) });
 
   await goof.context.tts.speak("unbound", { as: "narrator", voice: "nobody-bound-this" });
 
@@ -374,7 +285,7 @@ test("an unbound alias still meters the concrete voice the vendor billed for", a
 test("the ceiling and the temperature a goof asks for reach the vendor, on both paths", async () => {
   const ceilings: (number | undefined)[] = [];
   const temperatures: (number | undefined)[] = [];
-  const goof = build(["llm"], {
+  const goof = build({
     llm: stubLlm(
       async (opts) => {
         ceilings.push(opts.maxOutputTokens);
@@ -411,7 +322,7 @@ test("the ceiling and the temperature a goof asks for reach the vendor, on both 
 /** An absent option leaves the vendor's default in charge; an explicit `undefined` is a different request. */
 test("a temperature nobody asked for is absent, not an explicit undefined", async () => {
   const sent: object[] = [];
-  const goof = build(["llm"], {
+  const goof = build({
     llm: stubLlm(
       async (opts) => {
         sent.push(opts);
@@ -445,7 +356,7 @@ test("a temperature nobody asked for is absent, not an explicit undefined", asyn
 
 test("a structured call returns the declared shape, and is metered like any other", async () => {
   const prompts: string[] = [];
-  const goof = build(["llm"], {
+  const goof = build({
     llm: stubLlm(
       async () => ({
         text: "",
@@ -487,7 +398,7 @@ test("a structured call returns the declared shape, and is metered like any othe
 
 test("a model answering off-shape is asked exactly once more", async () => {
   let calls = 0;
-  const goof = build(["llm"], {
+  const goof = build({
     llm: stubLlm(
       async () => ({
         text: "",
@@ -518,7 +429,7 @@ test("a model answering off-shape is asked exactly once more", async () => {
 
 test("a second failure throws rather than inventing a value", async () => {
   let calls = 0;
-  const goof = build(["llm"], {
+  const goof = build({
     llm: stubLlm(
       async () => ({
         text: "",
@@ -543,7 +454,7 @@ test("a second failure throws rather than inventing a value", async () => {
 
 test("a malformed descriptor fails before any model is called", async () => {
   let called = false;
-  const goof = build(["llm"], {
+  const goof = build({
     llm: stubLlm(
       async () => ({
         text: "",
@@ -570,12 +481,12 @@ test("a malformed descriptor fails before any model is called", async () => {
  * An async handler that rejects must be caught: no process-level `unhandledRejection` handler exists, so Node would exit.
  */
 test("a control handler that throws is contained and logged", () => {
-  const goof = build([]);
+  const goof = build();
   goof.context.controls.on("boom", () => {
     throw new Error("the goof is wrong");
   });
 
-  assert.doesNotThrow(() => goof.dispatchControl("boom", null));
+  assert.doesNotThrow(() => goof.routeControl("boom", null));
   assert.equal(
     goof.logs.filter((l) => l.level === "error" && /the goof is wrong/.test(l.message)).length,
     1
@@ -584,12 +495,12 @@ test("a control handler that throws is contained and logged", () => {
 });
 
 test("an async handler that rejects is contained too", async () => {
-  const goof = build([]);
+  const goof = build();
   goof.context.controls.on("boom", async () => {
     throw new Error("rejected later");
   });
 
-  goof.dispatchControl("boom", null);
+  goof.routeControl("boom", null);
   await new Promise((resolve) => setImmediate(resolve));
 
   assert.equal(
@@ -601,12 +512,12 @@ test("an async handler that rejects is contained too", async () => {
 });
 
 test("containment names which handler failed", () => {
-  const goof = build([]);
+  const goof = build();
   goof.context.controls.onPrefix("cell:", () => {
     throw new Error("bad cell");
   });
 
-  goof.dispatchControl("cell:7", null);
+  goof.routeControl("cell:7", null);
 
   const [entry] = goof.logs.filter((l) => l.level === "error");
   assert.match(entry.message, /cell:/);
@@ -616,7 +527,7 @@ test("containment names which handler failed", () => {
 
 /** Without an API key the default provider is the credential-free fixture, which answers a schema-shaped object rather than prose. */
 test("the credential-free fixture answers a structured call in shape", async () => {
-  const goof = build(["llm"], { llm: createFixtureProvider() });
+  const goof = build({ llm: createFixtureProvider() });
 
   const turn = await goof.context.llm.generateObject("What happens next?", {
     line: "string",
@@ -635,7 +546,7 @@ test("the credential-free fixture answers a structured call in shape", async () 
 
 test("a twitch handler that throws is contained and logged, not thrown at the source", () => {
   const source = new SimulatedTwitchSource();
-  const goof = build(["twitch:events"], { twitch: source });
+  const goof = build({ twitch: (hooks) => createTwitchDriver({ source, ...hooks }) });
   goof.context.twitch.events.onRaid(() => {
     throw new Error("the goof is broken");
   });
@@ -648,7 +559,8 @@ test("a twitch handler that throws is contained and logged, not thrown at the so
     goof.logs.some(
       (l) =>
         l.level === "error" &&
-        l.message === "The handler for twitch.events.onRaid failed: the goof is broken"
+        /twitch\.events\.onRaid/.test(l.message) &&
+        l.message.includes("the goof is broken")
     ),
     `the instance log was ${JSON.stringify(goof.logs)}`
   );

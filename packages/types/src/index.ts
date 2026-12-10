@@ -6,8 +6,7 @@ import type {
   ChatMessage,
   ControlDescriptor,
   ControlValue,
-  GoofCapability,
-  PlatformId,
+  PickedId,
   Viewer,
 } from "@goofs/goof-sdk";
 
@@ -15,7 +14,7 @@ export * from "./generation";
 
 import type { Scenario } from "./generation";
 
-export type { PlatformId } from "@goofs/goof-sdk";
+export type { PickedId } from "@goofs/goof-sdk";
 
 export interface Streamer {
   id: string;
@@ -23,24 +22,25 @@ export interface Streamer {
   twitchLogin: string | null;
 }
 
-export type GoofKind = "static" | "llm-enabled";
 export type GoofOrigin = "generated" | "library";
 export type GoofVisibility = "private" | "library";
+
+/** What a stored file is: rendered as an image, or played as a sound. */
+export type AssetKind = "image" | "audio";
 
 /** Identity only. The code lives on versions; a streamer's data lives on instances. */
 export interface GoofDefinition {
   id: string;
   name: string;
   description: string;
-  kind: GoofKind;
   origin: GoofOrigin;
   authorStreamerId: string | null;
   visibility: GoofVisibility;
-  /** The streaming platform(s) this goof targets — picked at step 0, fixed for the definition. */
-  platforms: PlatformId[];
+  /** The drivers this goof picked — fixed for the definition. */
+  picked: PickedId[];
   /**
-   * The living copy of the approved scenarios — see `goof_definitions.scenarios`. Optional
-   * because a snapshot does not always carry it and pre-step-13 definitions do not have one.
+   * The living copy of the approved scenarios — `goof_definitions.scenarios`. Optional because a
+   * snapshot may omit it; null when nobody approved any.
    */
   scenarios?: Scenario[] | null;
   /** Set when this private definition started as a fork of a library goof. */
@@ -56,7 +56,6 @@ export interface LibraryGoofSummary {
   name: string;
   description: string;
   latestVersion: number;
-  capabilities: GoofCapability[];
   /** The latest version's changelog, when it has one. */
   changelog?: string[] | null;
   /**
@@ -260,6 +259,30 @@ export type ChatMode = "dry" | "live";
 /** Which control surface an instance opens in. Independent of `ChatMode` in `test`; locked together in `live`. */
 export type PanelMode = "live" | "test";
 
+/**
+ * Units are per-kind and stay separate (TTS characters, LLM input/output), and `provider` is
+ * required because rates differ per vendor.
+ */
+export interface MeteredUsage {
+  kind: "tts" | "llm";
+  /** The vendor actually called. */
+  provider: string;
+  /** For speech, `model` must be the provider's default voice id when no alias was bound, not undefined — an undefined model cannot be priced. */
+  model?: string;
+  /** The role the goof asked to speak as, so spend is answerable per voice, not just per goof. */
+  voiceAlias?: string;
+  /** TTS's billed unit. */
+  characters?: number;
+  /** An LLM's billed units. */
+  inputTokens?: number;
+  outputTokens?: number;
+  /**
+   * The prefix-cached subset of `inputTokens` — see `LlmUsage.cachedInputTokens`. Undefined
+   * means the vendor did not report, which is not the same as nothing having been cached.
+   */
+  cachedInputTokens?: number;
+}
+
 /** Raw metered quantities, never money: vendor rates change independently, so applying one here would require un-applying it to reprice history. */
 export interface InstanceUsage {
   tts: { calls: number; characters: number };
@@ -300,26 +323,9 @@ export interface InstanceSnapshot {
   };
   usage: InstanceUsage;
 }
-/** `overridden` marks a build that went past a triage refusal on the streamer's insistence — no other field records it. */
-export interface GoofSpec {
-  /** The description this was built from — after any narrowing the streamer accepted. */
-  description: string;
-  /** Omitted or empty on bundles built before the platform pick existed; read as `["twitch"]`. */
-  platforms?: PlatformId[];
-  /** The sentences they approved. Empty for a bundle generated before or without them. */
-  scenarios: Scenario[];
-  /** True when this was built past a triage refusal, on the streamer's insistence. */
-  overridden?: boolean;
-}
-
 /** `provider.real` must not be omitted: a real provider costs money, and the confirmation must name it. */
 export interface CreateContext {
   provider: { name: string; model: string; real: boolean };
   /** Seeded descriptions known to produce a working goof, offered as quick starts. */
   examples: { name: string; description: string }[];
-  /**
-   * The platforms a goof can target — the step-0 pick. v1 is a 1-of-N with Twitch the only
-   * option; `default` is what a streamer who does not touch the control gets.
-   */
-  platforms: { options: { id: PlatformId; label: string }[]; default: PlatformId[] };
 }

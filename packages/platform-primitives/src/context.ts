@@ -1,57 +1,31 @@
 import type { LlmProvider } from "@goofs/llm";
-import { ALL_CAPABILITIES } from "@goofs/goof-sdk";
 import type {
   ChatSource,
   ControlDescriptor,
   ControlValue,
-  GoofCapability,
   GoofContext,
   InferObject,
   LlmOptions,
   LogLevel,
   ObjectSpec,
-  PlatformId,
-  TwitchContext,
-  TwitchSource,
+  PickedId,
   Unsubscribe,
   Viewer,
 } from "@goofs/goof-sdk";
+import type { DriverHooks, TwitchDriver } from "@goofs/goof-sdk/driver";
 import type { SynthesisResult, TtsRegistry } from "@goofs/tts";
-import { createTwitchIntegration } from "@goofs/twitch/abi";
-import type { VoiceBinding } from "@goofs/types";
+import type { MeteredUsage, VoiceBinding } from "@goofs/types";
 import { ClipDirector } from "./audio";
 import { ControlRegistry } from "./controls";
-import { createIntegrationNamespace } from "./dispatch";
 import { describeSpec, objectToZod } from "./schema";
 import { PoolRegistry } from "./pool";
 import { GoofStateHandle } from "./state";
 import { SpeechDirector, type Speech, type VoiceResolver } from "./tts";
 
-/** Units are per-kind and stay separate (TTS characters, LLM input/output), and `provider` is required because rates differ per vendor. */
-export interface MeteredUsage {
-  kind: "tts" | "llm";
-  /** The vendor actually called. */
-  provider: string;
-  /** For speech, `model` must be the provider's default voice id when no alias was bound, not undefined — an undefined model cannot be priced. */
-  model?: string;
-  /** The role the goof asked to speak as, so spend is answerable per voice, not just per goof. */
-  voiceAlias?: string;
-  /** TTS's billed unit. */
-  characters?: number;
-  /** An LLM's billed units. */
-  inputTokens?: number;
-  outputTokens?: number;
-  /**
-   * The prefix-cached subset of `inputTokens` — see `LlmUsage.cachedInputTokens`. Undefined
-   * means the vendor did not report, which is not the same as nothing having been cached.
-   */
-  cachedInputTokens?: number;
-}
-
 export interface GoofContextDeps<TState> {
   chat: ChatSource;
-  /** Absent means no platform picked or Twitch not connected yet: every `goof.twitch` method becomes a logged no-op. */
-  twitch?: TwitchSource;
+  /** The Twitch driver the platform builds; it answers `goof.twitch` and the context never holds a second implementation of it. */
+  twitch: (hooks: DriverHooks) => TwitchDriver;
   /** Inject the LLM provider; never import `llmGenerateText` directly — a module-level call cannot be faked or sandboxed. */
   llm: LlmProvider;
   /** Already rehydrated by the caller — the goof's declared initial state if fresh. */
@@ -63,8 +37,6 @@ export interface GoofContextDeps<TState> {
   /** Read at use time, not captured at setup: a panel rebinding must apply to the next line spoken. */
   voiceBindings: () => Record<string, VoiceBinding>;
   ttsChannels?: number;
-  /** Absent means assume every capability; the `capabilities.ts` declaration only narrows what is allowed. */
-  capabilities?: readonly GoofCapability[];
 
   onStateChange: (next: TState) => void | Promise<void>;
   onControlsChange: (list: ControlDescriptor[]) => void;
@@ -108,9 +80,9 @@ export interface GoofContextDeps<TState> {
 
 /** What the runtime keeps after handing the context to a goof. */
 export interface GoofRuntimeHandle<TState> {
-  context: GoofContext<TState, PlatformId>;
+  context: GoofContext<TState, PickedId>;
   state: GoofStateHandle<TState>;
-  dispatchControl(controlId: string, value: ControlValue): boolean;
+  routeControl(controlId: string, value: ControlValue): boolean;
   speechEnded(speechId: string): void;
   /** Same idea as {@link speechEnded}, for a clip played through `goof.audio.play`. */
   audioEnded(clipId: string): void;
@@ -127,16 +99,7 @@ export function createGoofContext<TState>(
 ): GoofRuntimeHandle<TState> {
   const subscriptions: Unsubscribe[] = [];
 
-  /** Undeclared capabilities only warn — nothing is withheld or thrown; warnings dedupe per instance per capability. */
-  const declared = new Set<string>(deps.capabilities ?? ALL_CAPABILITIES);
-  const warned = new Set<string>();
-  const useCapability = (name: string): void => {
-    if (declared.has(name) || warned.has(name)) return;
-    warned.add(name);
-    deps.onLog("warn", `Used capability "${name}" without declaring it in capabilities.ts`);
-  };
-
-  /** Same once-per-instance discipline as `useCapability`, for `goof.audio.play` misfires. */
+  /** One warning per control, so a clip that misfires on every tick cannot flood the panel log. */
   const clipWarned = new Set<string>();
   const warnOnceAboutClip = (controlId: string, message: string): void => {
     if (clipWarned.has(controlId)) return;
@@ -192,18 +155,13 @@ export function createGoofContext<TState>(
     awaitTimeoutMs: deps.awaitClipTimeoutMs,
   });
 
-  const twitch = createIntegrationNamespace(
-    createTwitchIntegration({ source: deps.twitch, onLog: deps.onLog }),
-    { useCapability, guard }
-  );
+  const twitch = deps.twitch({ onLog: deps.onLog, guard });
 
   async function generateObject<const TShape extends ObjectSpec>(
     prompt: string,
     shape: TShape,
     opts?: LlmOptions
   ): Promise<InferObject<TShape>> {
-    useCapability("llm");
-
     const schema = objectToZod(shape);
     const withShape = `${prompt}\n\nAnswer with an object of exactly this shape:\n${describeSpec(shape)}`;
 
@@ -275,43 +233,30 @@ export function createGoofContext<TState>(
     };
   }
 
-  const context: GoofContext<TState, PlatformId> = {
+  const context: GoofContext<TState, PickedId> = {
     chat: {
       onMessage(handler) {
-        useCapability("chat:read");
         const unsubscribe = deps.chat.onMessage(guard("A chat handler", handler));
         subscriptions.push(unsubscribe);
         return unsubscribe;
       },
-      // `chat.send` posts under the streamer's own account, indistinguishable from a user message — a different act from `chat:read`.
-      send(text) {
-        useCapability("chat:send");
-        return deps.chat.sendMessage(text);
-      },
+      // `chat.send` posts under the streamer's own account, indistinguishable from a user message.
+      send: (text) => deps.chat.sendMessage(text),
     },
 
     pool: {
-      create: (command) => {
-        useCapability("pool");
-        return pools.create(command);
-      },
-      // `pickRandom` is not a reach: it reads a pool the goof already holds. Only `create`,
-      // which subscribes to chat, actually acquires anything.
+      create: (command) => pools.create(command),
+      // `pickRandom` reads a pool the goof already holds; only `create` subscribes to chat.
       pickRandom: (pool) => pools.pickRandom(pool),
     },
 
     tts: {
-      speak: (text, opts) => {
-        useCapability("tts");
-        return speech.speak(text, opts);
-      },
+      speak: (text, opts) => speech.speak(text, opts),
     },
 
     audio: {
       // A control with no assigned clip, or one that is not an `audio` control, logs a warning and broadcasts nothing; warnings dedupe per control.
       play: (controlId, opts) => {
-        useCapability("audio");
-
         const descriptor = controls.currentDescriptors().find((d) => d.id === controlId);
         if (descriptor && descriptor.kind !== "audio") {
           warnOnceAboutClip(
@@ -335,13 +280,10 @@ export function createGoofContext<TState>(
           { await: opts?.await }
         );
       },
-      stop: (controlId) => {
-        useCapability("audio");
-        deps.onAudioStop(controlId);
-      },
+      stop: (controlId) => deps.onAudioStop(controlId),
     },
 
-    twitch: twitch.namespace as TwitchContext,
+    twitch: twitch.context,
 
     state: {
       get: () => state.get(),
@@ -369,8 +311,6 @@ export function createGoofContext<TState>(
 
     llm: {
       async complete(prompt, opts) {
-        useCapability("llm");
-
         deps.onPreCall?.("llm");
         const result = await deps.llm.generateText({
           prompt,
@@ -407,7 +347,7 @@ export function createGoofContext<TState>(
   return {
     context,
     state,
-    dispatchControl: (controlId, value) => controls.dispatch(controlId, value),
+    routeControl: (controlId, value) => controls.route(controlId, value),
     speechEnded: (speechId) => speech.speechEnded(speechId),
     audioEnded: (clipId) => clips.audioEnded(clipId),
     currentControls: () => controls.currentDescriptors(),

@@ -32,6 +32,9 @@ importers:
 
   apps/runtime:
     dependencies:
+      '@goofs/config':
+        specifier: workspace:*
+        version: link:../../packages/config
       '@goofs/db':
         specifier: workspace:*
         version: link:../../packages/db
@@ -111,6 +114,9 @@ importers:
 
   apps/web:
     dependencies:
+      '@goofs/config':
+        specifier: workspace:*
+        version: link:../../packages/config
       '@goofs/db':
         specifier: workspace:*
         version: link:../../packages/db
@@ -120,6 +126,12 @@ importers:
       '@goofs/overlay-primitives':
         specifier: workspace:*
         version: link:../../packages/overlay-primitives
+      '@goofs/platform-primitives':
+        specifier: workspace:*
+        version: link:../../packages/platform-primitives
+      '@goofs/twitch':
+        specifier: workspace:*
+        version: link:../../packages/integrations/twitch
       '@goofs/types':
         specifier: workspace:*
         version: link:../../packages/types
@@ -204,6 +216,15 @@ importers:
       react:
         specifier: ^19.2.8
         version: 19.2.8
+      typescript:
+        specifier: ^5.9.2
+        version: 5.9.3
+
+  packages/config:
+    devDependencies:
+      '@types/node':
+        specifier: ^22.10.0
+        version: 22.20.1
       typescript:
         specifier: ^5.9.2
         version: 5.9.3

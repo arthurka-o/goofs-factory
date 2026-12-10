@@ -6,7 +6,7 @@ import { after, before, describe, test } from "node:test";
 import { createTestPlatform, seededGoof, type TestPlatform } from "./harness";
 
 /**
- * A polled control has no handler, but `dispatchControl` must return true; `test.press` passes it to generated tests.
+ * A polled control has no handler, but `routeControl` must return true; `test.press` passes it to generated tests.
  * Soundboard `audio` pads are where audio and polled rules overlap.
  */
 
@@ -34,11 +34,11 @@ describe("a polled control reports its dispatch as handled", () => {
 
     const clip = "/api/assets/22222222-2222-2222-2222-222222222222.mp3";
     // Assign-and-play in one dispatch, with nothing listening.
-    assert.equal(runtime.dispatchControl("pad:1", clip), true);
-    assert.equal(runtime.dispatchControl("pad:2", clip), true);
+    assert.equal(runtime.routeControl("pad:1", clip), true);
+    assert.equal(runtime.routeControl("pad:2", clip), true);
     // The control that declares the kind does the work; `handled` is not the handler count.
     assert.equal(
-      runtime.dispatchControl("pad:3", null),
+      runtime.routeControl("pad:3", null),
       false,
       "no clip assigned is still a no-op, polled or not"
     );
@@ -51,7 +51,7 @@ describe("a polled control reports its dispatch as handled", () => {
 
     // A stale panel pressing something the goof does not declare has no descriptor to carry
     // `polled` or an audio kind, so it stays a reported no-op.
-    assert.equal(runtime.dispatchControl("gone", "x"), false);
+    assert.equal(runtime.routeControl("gone", "x"), false);
   });
 
   test("the runtime reports both routes, and does not shadow either", async () => {
@@ -62,13 +62,13 @@ describe("a polled control reports its dispatch as handled", () => {
     const runtime = platform.manager.get(instanceId)!;
 
     const clip = "/api/assets/33333333-3333-3333-3333-333333333333.mp3";
-    assert.equal(runtime.dispatchControl("pad:5", clip), true, "audio pads keep their route");
+    assert.equal(runtime.routeControl("pad:5", clip), true, "audio pads keep their route");
 
     const bingo = seededGoof(platform, "def-bingo");
     await platform.manager.startInstance(bingo.instanceId);
     const bingoRuntime = platform.manager.get(bingo.instanceId)!;
     assert.equal(
-      bingoRuntime.dispatchControl("board:0", "0"),
+      bingoRuntime.routeControl("board:0", "0"),
       true,
       "a subscribed prefix handler is still handled"
     );
@@ -80,7 +80,7 @@ describe("a polled control reports its dispatch as handled", () => {
     await platform.manager.startInstance(instanceId);
     const runtime = platform.manager.get(instanceId)!;
 
-    assert.equal(runtime.dispatchControl("threshold", 1200), true);
-    assert.equal(runtime.dispatchControl("direction", "below"), true);
+    assert.equal(runtime.routeControl("threshold", 1200), true);
+    assert.equal(runtime.routeControl("direction", "below"), true);
   });
 });

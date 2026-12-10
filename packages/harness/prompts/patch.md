@@ -12,7 +12,7 @@ The streamer is looking at the current overlay and control panel. A layout, a wo
 
 `logic.test.ts` is editable only when `edit_file` offers it. When it does, the cases for sentences nobody changed are approved behaviour: leave each of them asserting exactly what it asserts now, and add or change a case only for a sentence the streamer just sent or changed. When the message asks for something the goof did not do before, add a case for it to `logic.test.ts` in the same turn, with the streamer's message in that case's `name`, because the next turn is held to every sentence it inherits and one with no case fails that turn's checks. When the tools do not offer it, a failing test is fixed by changing the code the test is complaining about, never the test.
 
-A sentence marked *posts as the streamer* is the licence for `chat:send`, and the only licence: a bundle with no marked sentence must not declare it.
+A sentence marked *posts as the streamer* is the licence to act in public, and the only licence: a bundle with no marked sentence must not call a function that acts in public — posting in the streamer's chat, reading outward, writing anywhere.
 
 ## The reply
 

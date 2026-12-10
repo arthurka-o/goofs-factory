@@ -15,7 +15,7 @@ function workspace(over: Partial<WorkspaceInput> = {}) {
     check: () => [],
     runTests: async () => [],
     scenarios: [{ text: "The counter starts at zero", outward: false }],
-    platforms: ["twitch"],
+    picked: ["twitch"],
     testsEditable: false,
     signal: new AbortController().signal,
     ...over,

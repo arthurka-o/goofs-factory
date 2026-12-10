@@ -32,7 +32,9 @@ function reqWithCookie(value: string): Request {
 }
 
 before(() => {
-  db.insert(goofDefinitions).values({ id: "def-1", name: "Under test" }).run();
+  db.insert(goofDefinitions)
+    .values({ id: "def-1", name: "Under test", picked: ["twitch"] })
+    .run();
 });
 
 beforeEach(() => {

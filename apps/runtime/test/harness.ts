@@ -7,6 +7,8 @@ import type { RuntimeEvent } from "@goofs/types";
 import { SimulatedChatSource } from "../src/chat/simulated";
 import { TWITCH_SOURCE } from "../src/chat/twitch";
 import { SimulatedTwitchSource } from "@goofs/twitch";
+import { TWITCH_DRIVER_INFO } from "@goofs/twitch/driver";
+import { registerDrivers } from "@goofs/harness";
 import { createFixtureProvider } from "@goofs/llm";
 import { readAllBundleFiles } from "../src/goof/bundle-files";
 import { GoofManager } from "../src/goof/manager";
@@ -50,6 +52,9 @@ export interface TestPlatform {
 
 /** Needs no credentials and spends nothing metered: TTS is faked at the seam, chat is simulated, and nothing external is touched, so it runs in CI on every commit. */
 export async function createTestPlatform(dir: string): Promise<TestPlatform> {
+  // The runtime registers its drivers at boot; the platform under test must answer the same way.
+  registerDrivers([TWITCH_DRIVER_INFO]);
+
   const db = createDb(join(dir, "test.db"));
   const cacheRoot = join(dir, "goof-cache");
 

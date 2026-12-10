@@ -1,4 +1,5 @@
 /** A stage is one call; only a chat turn has a tool loop, so only one stage carries a `steps` cap. */
+import type { StageName } from "@goofs/types";
 import type { Caps } from "./ports";
 
 export const CAPS = {
@@ -10,7 +11,7 @@ export const CAPS = {
   icon: { output: 1_000, reasoning: "none" },
   patch: { output: 12_000, steps: 20, totalOutput: 48_000, reasoning: "high" },
   changelog: { output: 1_000, reasoning: "none" },
-} as const satisfies Record<string, Caps>;
+} as const satisfies Record<StageName | "patch", Caps>;
 
 /** How many follow-up turns one `say()` may spend on problems before it gives up. */
 export const MAX_FOLLOW_UPS = 3;

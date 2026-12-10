@@ -31,10 +31,10 @@ test("ambient randomness and clock reads are banned, the platform's own sources 
 
   // Formatting a time the goof was handed reads no clock, so the argument-taking form stays legal.
   const sanctioned = `export default function start(goof) {
-    const pick = Math.floor(goof.random() * 10);
-    const at = new Date(goof.now()).toISOString();
-    return () => [pick, at];
-  }`;
+  const pick = Math.floor(goof.random() * 10);
+  const at = new Date(goof.now()).toISOString();
+  return () => [pick, at];
+}`;
   assert.deepEqual(lintBundle({ "logic.ts": sanctioned }), []);
 });
 
@@ -51,16 +51,21 @@ test("a view gets the extra bans and keeps the universal ones", () => {
   assert.deepEqual(lintBundle({ "logic.ts": `export default function start() { document.title = "x"; }` }), []);
 });
 
-test("capabilities are handed in, never imported", () => {
+test("what a goof may do is handed to it, never imported", () => {
   assert.match(messages("logic.ts", `import { zod } from "zod";`), /data literal, not a schema object/);
   assert.match(
     messages("logic.ts", `import { tts } from "@goofs/platform-primitives";`),
-    /capabilities are handed in, never imported/,
+    /never imported/,
   );
-  assert.match(messages("logic.ts", `import { db } from "@goofs/db";`), /capabilities are handed in, never imported/);
+  assert.match(messages("logic.ts", `import { db } from "@goofs/db";`), /never imported/);
   assert.match(
     messages("view.tsx", `export { x } from "@goofs/platform-primitives";`),
-    /capabilities are handed in, never imported/,
+    /never imported/,
+  );
+  // The driver module is not a bundle's to import either.
+  assert.match(
+    messages("logic.ts", `import { DriverInfo } from "@goofs/goof-sdk/driver";`),
+    /never imported/,
   );
 
   // The two packages a bundle may use, and its own files, are untouched.

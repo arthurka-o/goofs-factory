@@ -3,17 +3,17 @@ import type {
   ChatMessage,
   ChatSource,
   ControlValue,
-  GoofCapability,
   GoofStart,
   GoofTest,
   GoofTestCase,
-  PlatformId,
+  PickedId,
   PlayedClip,
   TwitchTestSteps,
   Unsubscribe,
 } from "@goofs/goof-sdk";
 import type { TtsProvider, TtsRegistry } from "@goofs/tts";
 import { SimulatedTwitchSource } from "@goofs/twitch";
+import { createTwitchDriver } from "@goofs/twitch/driver";
 import { createGoofContext } from "./context";
 import { TestTimers } from "./timers";
 
@@ -29,15 +29,10 @@ export interface GoofTestResult {
 
 export interface RunGoofTestsOptions<TState> {
   /** The harness always builds a full context, including a simulated `goof.twitch`; a bundle typed to a narrower platform still assigns here. */
-  start: GoofStart<TState, PlatformId>;
+  start: GoofStart<TState, PickedId>;
   /** Its `state.ts` initial state. Each case starts from a fresh copy. */
   initialState: TState;
-  cases: GoofTestCase<TState, PlatformId>[];
-  /**
-   * What the bundle's `capabilities.ts` declared. Absent means "assume everything", as it does
-   * for the context itself: a run with no bundle behind it has nothing to have declared.
-   */
-  capabilities?: readonly GoofCapability[];
+  cases: GoofTestCase<TState, PickedId>[];
   /**
    * Called as each case begins, before the goof's `start` runs for it.
    * A case that never returns produces no result, so `onCaseStart` is the only record it ran.
@@ -207,7 +202,7 @@ export async function runGoofTests<TState>(
 }
 
 async function runOne<TState>(
-  testCase: GoofTestCase<TState, PlatformId>,
+  testCase: GoofTestCase<TState, PickedId>,
   options: RunGoofTestsOptions<TState>
 ): Promise<GoofTestResult> {
   const pending: Promise<unknown>[] = [];
@@ -250,7 +245,7 @@ async function runOne<TState>(
 
   const handle = createGoofContext<TState>({
     chat,
-    twitch,
+    twitch: (hooks) => createTwitchDriver({ source: twitch, ...hooks }),
     llm: stubLlm(llmQueue, (message) => {
       badPin ??= message;
     }),
@@ -259,7 +254,6 @@ async function runOne<TState>(
     restoredPool: {},
     ttsRegistry,
     voiceBindings: () => ({}),
-    capabilities: options.capabilities,
     random: () => {
       if (draws.length === 0) return fallbackRandom();
       const value = draws[drawIndex % draws.length];
@@ -326,7 +320,7 @@ async function runOne<TState>(
     pool: () => handle.currentPool(),
 
     async press(controlId: string, value: ControlValue = null) {
-      const handled = handle.dispatchControl(controlId, value);
+      const handled = handle.routeControl(controlId, value);
       await settleCase();
       return handled;
     },

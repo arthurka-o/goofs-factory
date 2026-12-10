@@ -9,13 +9,14 @@
     "harness": "tsx scripts/harness.ts",
     "llm-probe": "tsx scripts/llm-probe.ts",
     "tts-probe": "tsx scripts/tts-probe.ts",
+    "twitch-events-probe": "tsx scripts/twitch-events-probe.ts",
     "twitch-probe": "tsx scripts/twitch-probe.ts",
-    "platform-probe": "tsx scripts/platform-probe.ts",
     "typecheck": "tsc --noEmit",
     "test": "node --import tsx --test --test-concurrency=2 test/*.test.ts",
     "lint": "eslint ."
   },
   "dependencies": {
+    "@goofs/config": "workspace:*",
     "@goofs/db": "workspace:*",
     "@goofs/goof-sdk": "workspace:*",
     "@goofs/harness": "workspace:*",

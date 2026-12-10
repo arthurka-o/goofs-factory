@@ -95,8 +95,8 @@ export class ControlRegistry {
     return { ...this.values };
   }
 
-  /** A grid press arrives as `<gridId>:<cellId>`, matching no declared descriptor; dispatch must not require a declared id. */
-  dispatch(controlId: string, value: ControlValue): boolean {
+  /** A grid press arrives as `<gridId>:<cellId>`, matching no declared descriptor; route must not require a declared id. */
+  route(controlId: string, value: ControlValue): boolean {
     const descriptor = this.descriptors.find((d) => d.id === controlId);
     if (descriptor && isValuedKind(descriptor.kind)) {
       this.values[controlId] = value;

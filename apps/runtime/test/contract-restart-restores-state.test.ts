@@ -26,7 +26,7 @@ describe("M2 (c) — a runtime restart restores state, controls, and the viewer 
     await before.manager.startInstance(spotlight.instanceId);
 
     const board = before.manager.get(bingo.instanceId)!;
-    for (const i of [2, 8, 14]) board.dispatchControl(`board:${i}`, String(i));
+    for (const i of [2, 8, 14]) board.routeControl(`board:${i}`, String(i));
     await waitFor(
       () => (board.snapshot().data as BingoState).marked.length === 3,
       "three squares were marked"
@@ -38,7 +38,7 @@ describe("M2 (c) — a runtime restart restores state, controls, and the viewer 
       () => (spot.snapshot().pool["!play"] ?? []).length === 1,
       "a viewer opted in"
     );
-    spot.dispatchControl("reroll", null);
+    spot.routeControl("reroll", null);
     await waitFor(
       () => (spot.snapshot().data as SpotlightState).selected !== null,
       "a viewer was selected"
@@ -78,7 +78,7 @@ describe("M2 (c) — a runtime restart restores state, controls, and the viewer 
       );
 
       // And the restored state is live, not a frozen snapshot.
-      rebootedBoard.dispatchControl("board:3", "3");
+      rebootedBoard.routeControl("board:3", "3");
       await waitFor(
         () => (rebootedBoard.snapshot().data as BingoState).marked.length === 4,
         "the resumed goof still responds to controls"

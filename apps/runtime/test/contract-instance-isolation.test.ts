@@ -38,9 +38,9 @@ describe("M2 (b) — one definition, many instances, independent state", () => {
     const first = platform.manager.get(bingo.instanceId)!;
     const other = platform.manager.get(second)!;
 
-    first.dispatchControl("board:1", "1");
-    other.dispatchControl("board:20", "20");
-    other.dispatchControl("board:21", "21");
+    first.routeControl("board:1", "1");
+    other.routeControl("board:20", "20");
+    other.routeControl("board:21", "21");
 
     await waitFor(
       () => (other.snapshot().data as BingoState).marked.length === 2,

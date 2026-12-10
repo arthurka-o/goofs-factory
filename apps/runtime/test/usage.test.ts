@@ -40,7 +40,7 @@ async function speakOnce(
     `${instanceId}: viewer joined the pool`
   );
 
-  runtime.dispatchControl("reroll", null);
+  runtime.routeControl("reroll", null);
   await waitFor(
     () => (runtime.snapshot().data as { selected: unknown }).selected !== null,
     `${instanceId}: a viewer was selected`
@@ -96,7 +96,7 @@ describe("metered usage is recorded per instance, carrying the vendor", () => {
     await platform.manager.startInstance(instanceId);
 
     const runtime = platform.manager.get(instanceId)!;
-    runtime.dispatchControl("board:3", "3");
+    runtime.routeControl("board:3", "3");
     await waitFor(
       () => (runtime.snapshot().data as { marked: number[] }).marked.length === 1,
       "bingo marked a square"

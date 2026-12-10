@@ -7,7 +7,7 @@ import type {
   InstanceSnapshot,
   LibraryGoofSummary,
   PlatformAction,
-  PlatformId,
+  PickedId,
   RunEvent,
   RunJob,
   SubmittedScenario,
@@ -50,7 +50,7 @@ export async function fetchSnapshot(instanceId: string): Promise<InstanceSnapsho
   return snapshot;
 }
 
-export async function dispatchControl(
+export async function routeControl(
   instanceId: string,
   controlId: string,
   value: ControlValue
@@ -72,8 +72,8 @@ export async function dispatchPlatformAction(
 }
 
 export async function fetchCreateContext(): Promise<CreateContext> {
-  const { provider, examples, platforms } = await call<CreateContext & { ok: true }>("/goofs/new");
-  return { provider, examples, platforms };
+  const { provider, examples } = await call<CreateContext & { ok: true }>("/goofs/new");
+  return { provider, examples };
 }
 
 /**
@@ -85,11 +85,11 @@ export async function startGeneration(
   description: string,
   override = false,
   scenarios: SubmittedScenario[] = [],
-  platforms?: PlatformId[]
+  picked?: PickedId[]
 ): Promise<RunJob> {
   const { job } = await call<{ job: RunJob }>("/goofs", {
     method: "POST",
-    body: JSON.stringify({ streamerId, description, override, scenarios, platforms }),
+    body: JSON.stringify({ streamerId, description, override, scenarios, picked }),
   });
   return job;
 }

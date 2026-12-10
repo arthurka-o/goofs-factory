@@ -15,10 +15,12 @@ const nextConfig: NextConfig = {
   // Workspace packages ship TS source (no prebuild step) — Next needs to transpile them itself.
   transpilePackages: [
     "@goofs/types",
+    "@goofs/config",
     "@goofs/db",
     "@goofs/goof-sdk",
     "@goofs/overlay-primitives",
     "@goofs/platform-primitives",
+    "@goofs/twitch",
   ],
   agentRules: false,
 };

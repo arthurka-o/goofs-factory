@@ -17,7 +17,7 @@ export interface Grant {
   login: string;
   /** Every scope the token carries. */
   scopes: string[];
-  /** The roadmap scopes this grant does not carry — a drift between two copies of the list. */
+  /** The scopes the token does not carry: this script diffs the grant against the one list. */
   missing: string[];
 }
 
@@ -46,7 +46,7 @@ export async function preflight(): Promise<StreamerRow> {
     fail(
       `Streamer ${env.streamerId} has no stored Twitch tokens`,
       `Open ${process.env.SITE_URL ?? "http://localhost:3000"} and sign in with Twitch` +
-        ` (as ${env.streamerTwitchLogin || "the dogfood login"}, so this row is the one claimed)`
+        ` (as ${env.twitchLogin || "the dogfood login"}, so this row is the one claimed)`
     );
   }
 

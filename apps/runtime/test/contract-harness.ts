@@ -1,7 +1,7 @@
-import { and, eq } from "drizzle-orm";
-import { goofDefinitionVersions } from "@goofs/db";
-import type { GoofCapability } from "@goofs/goof-sdk";
-import { REPO_ROOT, seededGoof, type TestPlatform } from "./harness";
+import { eq } from "drizzle-orm";
+import { goofDefinitions } from "@goofs/db";
+import type { PickedId } from "@goofs/goof-sdk";
+import { REPO_ROOT, type TestPlatform } from "./harness";
 
 export interface SpotlightState {
   selected: { userId: string; displayName: string } | null;
@@ -26,24 +26,18 @@ export const BINGO = "def-bingo";
 export const CURTAIN = "def-curtain";
 export const SOUNDBOARD = "def-soundboard";
 
-/** Capabilities must be read from the stored version row, not the in-memory bundle: that row is what the platform queries for a goof it is not running. */
-export function declaredCapabilities(
+/** The drivers a seeded goof reaches for: the definition's own `picked` column. */
+export function pickedDrivers(
   platform: TestPlatform,
   definitionId: string
-): GoofCapability[] {
-  const { version } = seededGoof(platform, definitionId);
+): PickedId[] {
   const [row] = platform.db
-    .select()
-    .from(goofDefinitionVersions)
-    .where(
-      and(
-        eq(goofDefinitionVersions.definitionId, definitionId),
-        eq(goofDefinitionVersions.version, version)
-      )
-    )
+    .select({ picked: goofDefinitions.picked })
+    .from(goofDefinitions)
+    .where(eq(goofDefinitions.id, definitionId))
     .limit(1)
     .all();
-  return row.capabilities;
+  return row?.picked ?? [];
 }
 
 export { REPO_ROOT };

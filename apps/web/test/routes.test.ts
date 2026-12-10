@@ -52,7 +52,9 @@ before(async () => {
       expiresAt: new Date(Date.now() + 60_000).toISOString(),
     })
     .run();
-  db.insert(goofDefinitions).values({ id: "def-1", name: "Under test" }).run();
+  db.insert(goofDefinitions)
+    .values({ id: "def-1", name: "Under test", picked: ["twitch"] })
+    .run();
   // No version row: the gate reads the instance and nothing else, and a bundle these tests
   // never compile has no business existing in their fixture.
   db.insert(goofInstances)

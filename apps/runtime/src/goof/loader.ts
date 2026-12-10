@@ -6,7 +6,6 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { formatProblems, lintBundle } from "@goofs/harness";
 import {
-  BUNDLE_CAPABILITIES,
   BUNDLE_CONTROLS,
   BUNDLE_ENTRY,
   BUNDLE_STATE,
@@ -17,10 +16,9 @@ import {
   SDK_VERSION,
   type ControlDescriptor,
   type GoofBundleFiles,
-  type GoofCapability,
   type GoofStart,
   type GoofTestCase,
-  type PlatformId,
+  type PickedId,
 } from "@goofs/goof-sdk";
 
 const RUNTIME_PKG_DIR = resolve(
@@ -45,15 +43,13 @@ export class BundleCompileError extends Error {
 
 export interface CompiledBundle {
   bundleHash: string;
-  start: GoofStart<unknown, PlatformId>;
+  start: GoofStart<unknown, PickedId>;
   /** Tests are compiled unconditionally: the cache key is the bundle hash, so a build that sometimes included tests would return whichever variant was cached first. */
-  tests: GoofTestCase<unknown, PlatformId>[];
+  tests: GoofTestCase<unknown, PickedId>[];
   /** The goof's declared starting state, used when an instance has no snapshot yet. */
   initialState: unknown;
-  /** Stored on the version row so the panel can render before the goof has ever run. */
-  controlsManifest: ControlDescriptor[];
-  /** What the bundle declared it will reach for. Stored alongside the controls manifest. */
-  capabilities: GoofCapability[];
+  /** The bundle's control declaration, read from the compiled code so the panel can render before the goof has ever run. */
+  controls: ControlDescriptor[];
   /** Browser ESM chunk for the overlay host, or null for a goof with no overlay presence. */
   viewChunkPath: string | null;
 }
@@ -62,7 +58,6 @@ const ENTRY_SOURCE = `
 export { default as start } from "./logic";
 export { initialState } from "./state";
 export { controls } from "./controls";
-export { capabilities } from "./capabilities";
 `;
 
 /** Appended when the bundle carries tests. `logic.test.ts` is optional; the rest are not. */
@@ -205,11 +200,10 @@ export async function compileBundle(
 
   const specifier = pathToFileURL(logicOut).href;
   const module = (await import(specifier)) as {
-    start?: GoofStart<unknown, PlatformId>;
+    start?: GoofStart<unknown, PickedId>;
     initialState?: unknown;
     controls?: ControlDescriptor[];
-    capabilities?: GoofCapability[];
-    tests?: GoofTestCase<unknown, PlatformId>[];
+    tests?: GoofTestCase<unknown, PickedId>[];
   };
 
   if (typeof module.start !== "function") {
@@ -223,8 +217,7 @@ export async function compileBundle(
     start: module.start,
     tests: module.tests ?? [],
     initialState: requiredExport(BUNDLE_STATE, "initialState", module.initialState),
-    controlsManifest: requiredExport(BUNDLE_CONTROLS, "controls", module.controls),
-    capabilities: requiredExport(BUNDLE_CAPABILITIES, "capabilities", module.capabilities),
+    controls: requiredExport(BUNDLE_CONTROLS, "controls", module.controls),
     viewChunkPath: hasView ? viewOut : null,
   };
 }

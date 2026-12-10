@@ -1,7 +1,6 @@
 /** Schemas stay flat and every field is required; optional or nested fields break OpenAI-compatible vendors. */
 import { z } from "zod";
 import {
-  BUNDLE_CAPABILITIES,
   BUNDLE_CONTROLS,
   BUNDLE_ENTRY,
   BUNDLE_STATE,
@@ -32,7 +31,7 @@ export const triageSchema = z.object({
     ),
   missing: z
     .string()
-    .describe("cannot_build only: the one capability the platform is missing, named plainly."),
+    .describe("cannot_build only: the one thing the platform cannot do, named plainly."),
   dropped: z
     .string()
     .describe("A partial yes: the clause that cannot be built, quoted or paraphrased."),
@@ -144,7 +143,7 @@ export const scenarioTriageSchema = z.object({
           .describe("One sentence addressed to the streamer, about this sentence of theirs."),
         missing: z
           .string()
-          .describe("cannot_build only: the one capability the platform is missing."),
+          .describe("cannot_build only: the one thing the platform cannot do."),
       })
     )
     .describe("Only the sentences that are a problem. Empty when they are all fine."),
@@ -217,7 +216,6 @@ export const bundleSchema = z.object({
   state: z.string().describe(`The contents of ${BUNDLE_STATE}.`),
   controls: z.string().describe(`The contents of ${BUNDLE_CONTROLS}.`),
   logic: z.string().describe(`The contents of ${BUNDLE_ENTRY}.`),
-  capabilities: z.string().describe(`The contents of ${BUNDLE_CAPABILITIES}.`),
   view: z
     .string()
     .describe(`The contents of ${BUNDLE_VIEW}, or an empty string for a goof with no overlay.`),
@@ -291,7 +289,6 @@ export function bundleAnswerToFiles(answer: BundleAnswer, tests: string): Bundle
     [BUNDLE_STATE]: stripFence(answer.state),
     [BUNDLE_CONTROLS]: stripFence(answer.controls),
     [BUNDLE_ENTRY]: stripFence(answer.logic),
-    [BUNDLE_CAPABILITIES]: stripFence(answer.capabilities),
   };
   const view = stripFence(answer.view);
   // An empty string means "no overlay", which is a legitimate goof. Writing the file anyway

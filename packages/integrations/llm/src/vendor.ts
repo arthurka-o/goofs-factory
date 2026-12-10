@@ -5,9 +5,6 @@ import { createDeepSeek } from "@ai-sdk/deepseek";
 import { createOpenAI } from "@ai-sdk/openai";
 import { LlmNotConfiguredError, type GenerateObjectOptions, type GenerateTextOptions, type LlmProvider, type LlmUsage, type LlmVendor, type ProviderOptions, type ReasoningEffort } from "./types";
 
-/** Only this file may import a vendor AI SDK package; a vendor that does not fit the `ai` call shape gets its own file. */
-type VendorName = "anthropic" | "openai" | "deepseek" | "minimax";
-
 interface VendorSpec {
   /** Where the key is read from. Also what the fallback warning names. */
   apiKeyEnv: string;
@@ -24,22 +21,23 @@ interface VendorSpec {
   jsonSafeReasoning?: ReasoningEffort;
 }
 
-const VENDORS: Record<VendorName, VendorSpec> = {
+/** Only this file may import a vendor AI SDK package; a vendor that does not fit the `ai` call shape gets its own file. */
+export const VENDORS = {
   anthropic: {
     apiKeyEnv: "ANTHROPIC_API_KEY",
     defaultModel: "claude-sonnet-5",
-    createModel: (apiKey, modelId) => createAnthropic({ apiKey })(modelId),
+    createModel: (apiKey, modelId): LanguageModel => createAnthropic({ apiKey })(modelId),
   },
   openai: {
     apiKeyEnv: "OPENAI_API_KEY",
     defaultModel: "gpt-5",
-    createModel: (apiKey, modelId) => createOpenAI({ apiKey })(modelId),
+    createModel: (apiKey, modelId): LanguageModel => createOpenAI({ apiKey })(modelId),
   },
   /** `@ai-sdk/deepseek`, not the OpenAI-compat mapping: that one sends an unsupported `response_format` and drops `prompt_cache_hit_tokens`. */
   deepseek: {
     apiKeyEnv: "DEEPSEEK_API_KEY",
     defaultModel: "deepseek-chat",
-    createModel: (apiKey, modelId) => createDeepSeek({ apiKey })(modelId),
+    createModel: (apiKey, modelId): LanguageModel => createDeepSeek({ apiKey })(modelId),
     schemaLeadsTheRequest: true,
     // The effort scale has no zero here: turning thinking off is its own switch.
     reasoningOptions: (effort) => ({
@@ -56,7 +54,7 @@ const VENDORS: Record<VendorName, VendorSpec> = {
   minimax: {
     apiKeyEnv: "MINIMAX_API_KEY",
     defaultModel: "MiniMax-M3",
-    createModel: (apiKey, modelId) =>
+    createModel: (apiKey, modelId): LanguageModel =>
       createAnthropic({
         apiKey,
         baseURL: "https://api.minimax.io/anthropic/v1",
@@ -69,7 +67,9 @@ const VENDORS: Record<VendorName, VendorSpec> = {
       anthropic: { thinking: { type: effort === "none" ? "disabled" : "adaptive" } },
     }),
   },
-};
+} satisfies Record<string, VendorSpec>;
+
+export type LlmVendorName = keyof typeof VENDORS;
 
 /**
  * DeepSeek under its own name. Every other vendor is reached through `createLlmVendor`; this
@@ -80,12 +80,12 @@ export function createDeepSeekProvider(model?: string): LlmProvider {
 }
 
 /** The same registration, as the harness's model port needs it. */
-export function createLlmVendor(vendor: VendorName, override?: string): LlmProvider & LlmVendor {
+export function createLlmVendor(vendor: LlmVendorName, override?: string): LlmProvider & LlmVendor {
   return createVendor(vendor, override);
 }
 
-function createVendor(vendor: VendorName, override?: string): LlmProvider & LlmVendor {
-  const spec = VENDORS[vendor];
+function createVendor(vendor: LlmVendorName, override?: string): LlmProvider & LlmVendor {
+  const spec: VendorSpec = VENDORS[vendor];
   const apiKey = process.env[spec.apiKeyEnv];
   if (!apiKey) throw new LlmNotConfiguredError(`${spec.apiKeyEnv} is not set`);
   /** `LLM_MODEL` is vendor-blind: a leftover value from another vendor is rejected at the first call, naming the model. */
