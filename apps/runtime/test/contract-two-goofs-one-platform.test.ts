@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import type { RuntimeEvent } from "@goofs/types";
 import { createTestPlatform, seededGoof, waitFor, type TestPlatform } from "./harness";
-import { declaredCapabilities, SPOTLIGHT, BINGO, type BingoState, type SpotlightState } from "./contract-harness";
+import { pickedDrivers, SPOTLIGHT, BINGO, type BingoState, type SpotlightState } from "./contract-harness";
 
 let dir: string;
 let platform: TestPlatform;
@@ -27,7 +27,7 @@ describe("M2 (a) — two structurally different goofs, one platform", () => {
     const runtime = platform.manager.get(instanceId)!;
 
     // Rerolling before anyone has opted in is normal, not an error.
-    assert.equal(runtime.dispatchControl("reroll", null), true);
+    assert.equal(runtime.routeControl("reroll", null), true);
     assert.equal((runtime.snapshot().data as SpotlightState).selected, null);
 
     platform.simulated.inject("pixel_pat", "!play");
@@ -39,12 +39,12 @@ describe("M2 (a) — two structurally different goofs, one platform", () => {
     // Assign a clip to the fanfare pad — a press carrying its URL, exactly what the panel
     // sends. (That press plays it once too; the goof fires the same control on the next pick.)
     const fanfareClip = "/api/assets/22222222-2222-2222-2222-222222222222.mp3";
-    runtime.dispatchControl("fanfare", fanfareClip);
+    runtime.routeControl("fanfare", fanfareClip);
     const audioBeforePick = platform
       .eventsFor(instanceId)
       .filter((e) => e.type === "audio").length;
 
-    runtime.dispatchControl("reroll", null);
+    runtime.routeControl("reroll", null);
     await waitFor(
       () => (runtime.snapshot().data as SpotlightState).selected !== null,
       "a viewer was selected"
@@ -85,22 +85,11 @@ describe("M2 (a) — two structurally different goofs, one platform", () => {
     assert.ok(!published.includes("audioUrl"));
     assert.ok(!published.includes(fanfareClip), "nor the fanfare clip it triggered");
 
-    // Everything it just did, it declared — and nothing warned.
-    assert.deepEqual(declaredCapabilities(platform, SPOTLIGHT).sort(), [
-      "audio",
-      "chat:read",
-      "pool",
-      "tts",
-    ]);
-    assert.deepEqual(
-      platform
-        .eventsFor(instanceId)
-        .filter((e) => e.type === "log" && e.message.includes("without declaring")),
-      []
-    );
+    // It picked no driver: everything it just did is the neutral core.
+    assert.deepEqual(pickedDrivers(platform, SPOTLIGHT), []);
   });
 
-  test("the bingo goof runs on the same platform using no capabilities at all", async () => {
+  test("the bingo goof runs on the same platform reaching for nothing at all", async () => {
     const { instanceId } = seededGoof(platform, BINGO);
     await platform.manager.startInstance(instanceId);
     const runtime = platform.manager.get(instanceId)!;
@@ -111,7 +100,7 @@ describe("M2 (a) — two structurally different goofs, one platform", () => {
 
     // A grid press: an id that was never declared as a descriptor, carrying a payload. This
     // is the case a closed control union cannot express at all.
-    assert.equal(runtime.dispatchControl("board:7", "7"), true);
+    assert.equal(runtime.routeControl("board:7", "7"), true);
     await waitFor(
       () => (runtime.snapshot().data as BingoState).marked.length === 1,
       "square 7 was marked"
@@ -127,13 +116,13 @@ describe("M2 (a) — two structurally different goofs, one platform", () => {
 
     // A collection replaced wholesale, not index-merged — the exact shape of state change
     // that a flat-scalar goof could never have surfaced.
-    runtime.dispatchControl("board:7", "7");
+    runtime.routeControl("board:7", "7");
     await waitFor(
       () => (runtime.snapshot().data as BingoState).marked.length === 0,
       "square 7 was unmarked"
     );
 
-    for (const i of [0, 1, 2, 3, 4]) runtime.dispatchControl(`board:${i}`, String(i));
+    for (const i of [0, 1, 2, 3, 4]) runtime.routeControl(`board:${i}`, String(i));
     await waitFor(
       () => (runtime.snapshot().data as BingoState).lines.length > 0,
       "a winning line was detected"
@@ -145,15 +134,8 @@ describe("M2 (a) — two structurally different goofs, one platform", () => {
     assert.equal(bingoEvents.filter((e) => e.type === "speech").length, 0);
     assert.deepEqual(runtime.snapshot().pool, {});
 
-    // The empty declaredCapabilities check is a bundle property, not fixture behavior: capabilities are read from the immutable version row before the goof runs.
-    assert.deepEqual(declaredCapabilities(platform, BINGO), []);
-
-    // No capability warnings, which is the structural form of the same claim: bingo did not
-    // reach for anything it left undeclared, and it declared nothing.
-    assert.deepEqual(
-      bingoEvents.filter((e) => e.type === "log" && e.message.includes("without declaring")),
-      []
-    );
+    // It picked no driver, so the neutral core is all it had to work with.
+    assert.deepEqual(pickedDrivers(platform, BINGO), []);
   });
 
   /**

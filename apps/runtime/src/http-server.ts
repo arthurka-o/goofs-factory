@@ -4,10 +4,11 @@ import { basename, join } from "node:path";
 import { eq } from "drizzle-orm";
 import { goofDefinitions, goofInstances, type Db } from "@goofs/db";
 import { resolveLlmProvider } from "@goofs/llm";
+import { registeredDrivers } from "@goofs/harness";
 import type {
   ControlDispatch,
   PlatformAction,
-  PlatformId,
+  PickedId,
   SubmittedScenario,
 } from "@goofs/types";
 import { env } from "./env";
@@ -70,9 +71,6 @@ export function createHttpServer(deps: HttpServerDeps) {
       ok: true,
       provider: { name: provider.name, model: provider.model, real: provider.real },
       examples: CONTRACT_GOOFS.map(({ name, description }) => ({ name, description })),
-      // v1 is a 1-of-N pick with Twitch the only option. The list is here
-      // rather than hardcoded in the web app so adding `youtube` is a runtime change.
-      platforms: { options: [{ id: "twitch", label: "Twitch" }], default: ["twitch"] },
     });
   });
 
@@ -85,7 +83,7 @@ export function createHttpServer(deps: HttpServerDeps) {
         description?: unknown;
         override?: unknown;
         scenarios?: unknown;
-        platforms?: unknown;
+        picked?: unknown;
       };
       const description = String(body.description ?? "").trim();
       if (!description) {
@@ -100,11 +98,17 @@ export function createHttpServer(deps: HttpServerDeps) {
         return;
       }
 
+      const picked = toPicked(body.picked);
+      if ("error" in picked) {
+        res.status(400).json({ ok: false, error: picked.error });
+        return;
+      }
+
       try {
         const job = deps.runs.start({
           streamerId,
           description,
-          platforms: toPlatforms(body.platforms),
+          picked: picked.picked,
           override: body.override === true,
           scenarios: toSubmittedScenarios(body.scenarios),
         });
@@ -356,7 +360,7 @@ export function createHttpServer(deps: HttpServerDeps) {
       return;
     }
 
-    const handled = runtime.dispatchControl(body.controlId, body.value ?? null);
+    const handled = runtime.routeControl(body.controlId, body.value ?? null);
     res.json({ ok: true, handled });
   });
 
@@ -433,13 +437,29 @@ export function createHttpServer(deps: HttpServerDeps) {
   return app;
 }
 
-/** Scenario input is untrusted and reaches a prompt: keep only a non-empty string and two booleans; `outward` is re-derived in the second pass, so a client lie buys nothing. */
-function toPlatforms(raw: unknown): PlatformId[] {
-  const known: PlatformId[] = ["twitch"];
-  if (!Array.isArray(raw)) return ["twitch"];
-  const picked = raw.filter((p): p is PlatformId => known.includes(p as PlatformId));
-  return picked.length > 0 ? picked : ["twitch"];
+/** A pick must name a registered driver: an unknown id is refused with its name, not dropped in silence. */
+function toPicked(raw: unknown): { picked: PickedId[] } | { error: string } {
+  const registered = registeredDrivers().map((info) => info.id);
+  const picked: PickedId[] = [];
+  if (raw !== undefined && raw !== null) {
+    if (!Array.isArray(raw)) return { error: "picked must be a list of driver ids" };
+    for (const entry of raw) {
+      if (typeof entry !== "string") return { error: "picked must be a list of driver ids" };
+      if (!registered.includes(entry as PickedId)) {
+        return { error: `No driver is registered for "${entry}".` };
+      }
+      picked.push(entry as PickedId);
+    }
+  }
+  // An empty pick falls back to the first registered driver: a request that names no reach
+  // still gets one.
+  if (picked.length === 0) {
+    const first = registered[0];
+    return { picked: first ? [first] : [] };
+  }
+  return { picked };
 }
+/** Scenario input is untrusted and reaches a prompt: keep only a non-empty string and two booleans; `outward` is re-derived in the second pass, so a client lie buys nothing. */
 function toSubmittedScenarios(raw: unknown): SubmittedScenario[] {
   if (!Array.isArray(raw)) return [];
 

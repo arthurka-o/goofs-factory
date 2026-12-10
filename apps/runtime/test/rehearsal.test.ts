@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
-import type { GoofTestCase, PlatformId } from "@goofs/goof-sdk";
+import type { GoofTestCase, PickedId } from "@goofs/goof-sdk";
 import type { RuntimeEvent } from "@goofs/types";
 import { TWITCH_SOURCE } from "../src/chat/twitch";
 import { SimulatedChatSource } from "../src/chat/simulated";
@@ -148,7 +148,7 @@ describe("playing a take", () => {
   });
 
   /**
-   * The two-goof rule for this layer: bingo declares no chat capability, so a take running for
+   * The two-goof rule for this layer: bingo reads no chat, so a take running for
    * the spotlight goof — reset, injection and all — must be entirely invisible to it.
    */
   test("a goof that reads no chat is untouched by another goof's take", async () => {
@@ -236,7 +236,7 @@ describe("filler and the chat feed", () => {
  */
 describe("TakePlayer", () => {
   /** Any new `TakeRuntime` member must be added here too, or the fake stops matching the live contract. */
-  function fakeRuntime(cases: GoofTestCase<unknown, PlatformId>[]): TakeRuntime {
+  function fakeRuntime(cases: GoofTestCase<unknown, PickedId>[]): TakeRuntime {
     const noop = () => {};
     return {
       instanceId: "fake",
@@ -253,7 +253,7 @@ describe("TakePlayer", () => {
       takePlayedClips: () => [],
       takeAudioStops: () => [],
       recentLogs: () => [],
-      dispatchControl: () => true,
+      routeControl: () => true,
       advanceClock: noop,
       pinRandom: noop,
       pinLlm: noop,

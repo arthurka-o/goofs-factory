@@ -295,7 +295,7 @@ describe("a chat turn", () => {
     const plain = await turn(instanceId!, "do that instead");
     assert.equal(plain.status, "blocked");
     assert.equal(plain.triage?.reason, "Not something to do.");
-    assert.equal(plain.triage?.missing, undefined, "no missing capability is invented");
+    assert.equal(plain.triage?.missing, undefined, "nothing is reported out of reach");
   });
 
   test("that fails carries the problems and the sentence in the way, or says it is stuck", async () => {

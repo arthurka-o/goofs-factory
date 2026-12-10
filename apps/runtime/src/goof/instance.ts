@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
-import type { Db, GoofDefinitionRow, GoofDefinitionVersionRow, GoofInstanceRow } from "@goofs/db";
+import type { Db, GoofDefinitionRow, GoofInstanceRow } from "@goofs/db";
 import { createGoofContext, type GoofRuntimeHandle } from "@goofs/platform-primitives";
+import { createTwitchDriver } from "@goofs/twitch/driver";
 import type { LlmProvider } from "@goofs/llm";
 import type { SynthesisResult, TtsRegistry } from "@goofs/tts";
 import type {
@@ -9,7 +10,7 @@ import type {
   ControlValue,
   GoofTestCase,
   LogLevel,
-  PlatformId,
+  PickedId,
   PlayedClip,
   TwitchSource,
   Unsubscribe,
@@ -29,7 +30,6 @@ export interface InstanceRuntimeDeps {
   db: Db;
   instance: GoofInstanceRow;
   definition: GoofDefinitionRow;
-  version: GoofDefinitionVersionRow;
   compiled: CompiledBundle;
   chat: ChatSource;
   /** Optional: wired to the simulated Twitch source in `test`/`dry`, the real one in `live`; omitted without a manager, `goof.twitch` calls degrade to a logged no-op. */
@@ -82,7 +82,7 @@ export class GoofInstanceRuntime {
     this.stateVersion = persisted?.version ?? 0;
     // `initialState` is a module-level constant shared by every instance of a definition; clone it or instances will mutate each other's state.
     this.data = persisted ? persisted.data : structuredClone(deps.compiled.initialState);
-    this.controls = persisted?.controls ?? deps.version.controlsManifest ?? [];
+    this.controls = persisted?.controls ?? deps.compiled.controls;
     this.pool = persisted?.pool ?? {};
     this.controlValues = deps.instance.controlValues ?? {};
     this.voiceBindings = deps.instance.voiceBindings;
@@ -108,9 +108,7 @@ export class GoofInstanceRuntime {
 
     const handle = createGoofContext<Record<string, unknown>>({
       chat: this.deps.chat,
-      twitch: this.deps.twitch,
-      // Capabilities come from the compiled bundle, not the version row — the code about to run is the authority on what it declared.
-      capabilities: this.deps.compiled.capabilities,
+      twitch: (hooks) => createTwitchDriver({ source: this.deps.twitch, ...hooks }),
       initialState: (this.data ?? {}) as Record<string, unknown>,
       controlValues: this.controlValues,
       restoredPool: this.pool,
@@ -277,9 +275,9 @@ export class GoofInstanceRuntime {
   }
 
   /** An `audio` control plays its assigned clip through the overlay even with no goof handler, so `handled: false` does not mean nothing happened. */
-  dispatchControl(controlId: string, value: ControlValue): boolean {
+  routeControl(controlId: string, value: ControlValue): boolean {
     if (!this.handle) return false;
-    const handled = this.handle.dispatchControl(controlId, value);
+    const handled = this.handle.routeControl(controlId, value);
 
     const descriptor = this.controls.find((c) => c.id === controlId);
     if (descriptor?.kind === "audio" && typeof value === "string" && value !== "") {
@@ -314,7 +312,7 @@ export class GoofInstanceRuntime {
     this.durable.clearSnapshot();
     this.stateVersion = 0;
     this.data = structuredClone(this.deps.compiled.initialState);
-    this.controls = this.deps.version.controlsManifest ?? [];
+    this.controls = this.deps.compiled.controls;
     this.pool = {};
 
     if (wasRunning) await this.start();
@@ -360,7 +358,7 @@ export class GoofInstanceRuntime {
     this.durable.update({ voiceBindings: bindings });
   }
 
-  takeCases(): GoofTestCase<unknown, PlatformId>[] {
+  takeCases(): GoofTestCase<unknown, PickedId>[] {
     return this.takeSession.takeCases();
   }
 

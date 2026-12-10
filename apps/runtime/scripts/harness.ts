@@ -6,25 +6,25 @@ import { pathToFileURL } from "node:url";
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { goofDefinitions, goofDefinitionVersions, goofInstances } from "@goofs/db";
-import type { PlatformId } from "@goofs/goof-sdk";
+import type { PickedId } from "@goofs/goof-sdk";
 import {
   bundleSchema, CAPS, createHarness, createModel, deriveSurface, formatExample, formatScenarios,
-  renderPrompt, registerIntegrations, runStage, scenariosSchema, testsSchema, triageSchema,
-  type BundleFiles, type Harness, type Model, type PromptName, type PromptSlots, type RunTests,
-  type WorkedExample,
+  registerDrivers, registeredDrivers, renderPrompt, runStage, scenariosSchema, testsSchema,
+  triageSchema, type BundleFiles, type Harness, type Model, type PromptName, type PromptSlots,
+  type RunTests, type WorkedExample,
 } from "@goofs/harness";
 // The token counts are printed by the package's own formatter: it phrases the cached figure as a
 // subset of the input one, so a reader does not add them.
 import { formatUsage, resolveLlmVendor } from "@goofs/llm";
 import type { Problem, RunEvent, Scenario } from "@goofs/types";
-import { TWITCH_ABI } from "@goofs/twitch/abi";
+import { TWITCH_DRIVER_INFO } from "@goofs/twitch/driver";
 import { env } from "../src/env";
 import { loadWorkedExample } from "../src/goof/example";
 import { definitionScenarios } from "../src/goof/library";
 import { runBundleTests } from "../src/generation/test-runner";
 
 // At module scope, not in `main()`: the tests import `runCli` from here and never run `main()`.
-registerIntegrations([TWITCH_ABI]);
+registerDrivers([TWITCH_DRIVER_INFO]);
 
 const USAGE = `harness <command> [args] [--out dir] [--tests file]
 
@@ -58,7 +58,7 @@ export interface Cli {
   harness: Harness;
   example: WorkedExample;
   runTests: RunTests;
-  platforms: PlatformId[];
+  picked: PickedId[];
   say(line: string): void;
 }
 
@@ -134,7 +134,7 @@ async function stages(name: keyof typeof STAGES, args: Args, flags: Flags, cli: 
 async function build(args: Args, flags: Flags, cli: Cli, signal: AbortSignal, emit: Emit): Promise<number> {
   const input = {
     description: args.join(" ") || battery("scenarios")[0].description,
-    platforms: cli.platforms,
+    picked: cli.picked,
     signal,
     emit,
   };
@@ -174,7 +174,7 @@ async function chat(args: Args, flags: Flags, cli: Cli, signal: AbortSignal, emi
     .select({
       definitionId: goofDefinitions.id,
       description: goofDefinitions.description,
-      platforms: goofDefinitions.platforms,
+      picked: goofDefinitions.picked,
       files: goofDefinitionVersions.files,
     })
     .from(goofInstances)
@@ -197,7 +197,7 @@ async function chat(args: Args, flags: Flags, cli: Cli, signal: AbortSignal, emi
   const session = cli.harness.open({
     files: goof.files,
     description: goof.description,
-    platforms: goof.platforms,
+    picked: goof.picked,
     scenarios: definitionScenarios(db, goof.definitionId),
     testsEditable: true,
     signal,
@@ -222,7 +222,7 @@ async function chat(args: Args, flags: Flags, cli: Cli, signal: AbortSignal, emi
 /** Every slot a prompt may reference, which is the whole set: a prompt that needs one is missing it. */
 function slotsFor(cli: Cli, item: Case, tests: string): PromptSlots {
   return {
-    ...deriveSurface(cli.platforms),
+    ...deriveSurface(cli.picked),
     name: item.name ?? "this goof",
     example: formatExample(cli.example),
     description: item.description,
@@ -280,7 +280,7 @@ async function main(): Promise<void> {
       harness: createHarness({ model, runTests, example }),
       example,
       runTests,
-      platforms: ["twitch"],
+      picked: registeredDrivers().map((info) => info.id),
       say: (line) => console.log(line),
     })
   );

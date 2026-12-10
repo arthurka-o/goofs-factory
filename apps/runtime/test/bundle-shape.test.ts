@@ -2,13 +2,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { checkBundleShape, type GoofBundleFiles } from "@goofs/goof-sdk";
 
-/** The four required files, present and empty, plus whatever a case is about. */
+/** The three required files, present and empty, plus whatever a case is about. */
 function shape(extra: GoofBundleFiles = {}) {
   return checkBundleShape({
     "state.ts": "",
     "controls.ts": "",
     "logic.ts": "",
-    "capabilities.ts": "",
     ...extra,
   });
 }

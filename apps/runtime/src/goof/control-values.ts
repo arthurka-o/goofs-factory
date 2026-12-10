@@ -1,7 +1,7 @@
 import type { ControlDescriptor, ControlValue } from "@goofs/goof-sdk";
 
 /**
- * Drop only controls the previous manifest declared and the new one omits; runtime ids stay.
+ * Drop only controls the previous declaration named and the new one omits; runtime ids stay.
  * Prune only on version change, so conditionally declared controls survive a mode switch.
  */
 export function pruneControlValues(
@@ -20,9 +20,4 @@ export function pruneControlValues(
     Object.entries(values).filter(([id]) => !dropped.includes(id))
   );
   return { values: kept, dropped };
-}
-
-/** Manifests are stored as JSON, so they arrive as `unknown` and may predate the current shape. */
-export function asDescriptors(manifest: unknown): ControlDescriptor[] {
-  return Array.isArray(manifest) ? (manifest as ControlDescriptor[]) : [];
 }

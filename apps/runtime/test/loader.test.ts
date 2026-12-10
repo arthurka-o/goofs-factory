@@ -54,15 +54,6 @@ describe("the compiled-bundle cache", () => {
     assert.equal(first.viewChunkPath, second.viewChunkPath);
   });
 
-  /** What the staleness bug actually cost: the declaration silently reading as empty. */
-  test("a compiled bundle carries the declaration its capabilities.ts exports", async () => {
-    const bingo = await compileBundle(await readBundle("bingo"), { cacheRoot });
-    const spotlight = await compileBundle(await readBundle("spotlight"), { cacheRoot });
-
-    assert.deepEqual(bingo.capabilities, []);
-    assert.deepEqual([...spotlight.capabilities].sort(), ["audio", "chat:read", "pool", "tts"]);
-  });
-
   /**
    * A cache hit that only looks for `logic.mjs` hands back a `viewChunkPath` for a chunk that
    * is not there, and the overlay host then fails to load a goof the platform says is compiled.
@@ -74,14 +65,6 @@ describe("the compiled-bundle cache", () => {
 
     const second = await compileBundle(files, { cacheRoot });
     assert.ok(existsSync(second.viewChunkPath!), "the chunk the cache claims to hold must exist");
-  });
-
-  /** "Declared nothing" and "said nothing" are different things, and only one of them is a bundle. */
-  test("a bundle that says nothing about its capabilities does not load as one that declared nothing", async () => {
-    const files = await readBundle("bingo");
-    files["capabilities.ts"] = "export default [];\n";
-
-    await assert.rejects(() => compileBundle(files, { cacheRoot }));
   });
 });
 

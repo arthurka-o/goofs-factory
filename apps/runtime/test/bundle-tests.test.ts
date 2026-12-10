@@ -35,23 +35,6 @@ describe("a bundle's own tests", () => {
     );
     assert.match(problems[0].message, /marked and unmarked/);
   });
-
-  /**
-   * The declaration is what a streamer reads before a goof goes live, so the run that decides
-   * whether to keep a bundle has to see the same warnings the live instance would raise.
-   */
-  test("a bundle's own test run raises the capability warning its declaration earns", async () => {
-    const files = await readBundle("spotlight");
-    files["capabilities.ts"] =
-      'import type { GoofCapabilityManifest } from "@goofs/goof-sdk";\n' +
-      "export const capabilities: GoofCapabilityManifest = [];\n";
-    files["logic.test.ts"] = singleCase(
-      "reads chat it never declared",
-      `test.assert(test.logs().some((entry) => entry.message.includes("without declaring")), "an undeclared capability must warn in the bundle's own run");`
-    );
-
-    assert.deepEqual(await runBundleTests(files), []);
-  });
 });
 
 const TIMED_FADE =

@@ -40,6 +40,7 @@ async function seedTwoVersions(compatible: boolean, tag: string) {
     description: "bingo",
     origin: "generated",
     visibility: "private",
+    picked: [],
   });
 
   const v2 = await readBundle("bingo");
@@ -64,6 +65,7 @@ async function seedTwoVersions(compatible: boolean, tag: string) {
       description: "bingo",
       origin: "generated",
       visibility: "private",
+      picked: [],
       parentVersion: 1,
     }
   );

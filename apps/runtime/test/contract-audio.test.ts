@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import type { RuntimeEvent } from "@goofs/types";
 import { createTestPlatform, seededGoof, waitFor, type TestPlatform } from "./harness";
-import { declaredCapabilities, SOUNDBOARD } from "./contract-harness";
+import { pickedDrivers, SOUNDBOARD } from "./contract-harness";
 
 let dir: string;
 let platform: TestPlatform;
@@ -34,7 +34,7 @@ describe("the audio control kind plays a clip the goof never touches", () => {
 
     // Assigning a clip and firing it are the same dispatch — see AudioControl. Either way the
     // platform emits a playback event; nothing in the goof is listening.
-    assert.equal(runtime.dispatchControl("pad:3", clip), true, "an audio press is never a no-op");
+    assert.equal(runtime.routeControl("pad:3", clip), true, "an audio press is never a no-op");
 
     await waitFor(
       () => platform.eventsFor(instanceId).some((e) => e.type === "audio"),
@@ -54,20 +54,14 @@ describe("the audio control kind plays a clip the goof never touches", () => {
     assert.equal(runtime.currentControlValues()["pad:3"], clip, "the assignment persists");
 
     // Firing again with no fresh assignment still plays: the panel re-sends the stored URL.
-    runtime.dispatchControl("pad:3", clip);
+    runtime.routeControl("pad:3", clip);
     await waitFor(
       () => platform.eventsFor(instanceId).filter((e) => e.type === "audio").length === 2,
       "a replay is another event"
     );
 
-    // Declared nothing, reached for nothing, warned about nothing.
-    assert.deepEqual(declaredCapabilities(platform, SOUNDBOARD), []);
-    assert.deepEqual(
-      platform
-        .eventsFor(instanceId)
-        .filter((e) => e.type === "log" && e.message.includes("without declaring")),
-      []
-    );
+    // It picked no driver: panel-triggered playback is the neutral core.
+    assert.deepEqual(pickedDrivers(platform, SOUNDBOARD), []);
   });
 
   test("an audio control with no clip assigned does nothing", async () => {
@@ -76,7 +70,7 @@ describe("the audio control kind plays a clip the goof never touches", () => {
     const before = platform.eventsFor(instanceId).filter((e) => e.type === "audio").length;
 
     // A bare press with no value — the panel disables this, but the runtime must not assume it.
-    runtime.dispatchControl("pad:8", null);
+    runtime.routeControl("pad:8", null);
     await new Promise((r) => setTimeout(r, 20));
 
     assert.equal(

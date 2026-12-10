@@ -9,6 +9,6 @@ export const controls: ControlDescriptor[] = [
     label: "Viewer image",
     group: "Appearance",
   },
-  /** The goof fires the fanfare itself from the reroll handler, so the manifest must carry `audio` even though the streamer only presses it to assign and preview a clip. */
+  /** The goof fires the fanfare itself from the reroll handler, so the control must be an `audio` one even though the streamer only presses it to assign and preview a clip. */
   { id: "fanfare", kind: "audio", label: "Pick fanfare" },
 ];
