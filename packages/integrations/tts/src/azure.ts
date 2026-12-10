@@ -7,12 +7,15 @@ import {
 
 const FALLBACK_VOICE = "en-US-JennyNeural";
 
+/** The provider table in `index.ts` reads this name, so the env var is written once. */
+export const AZURE_SPEECH_KEY_ENV = "AZURE_SPEECH_KEY";
+
 /** Credentials must already be in the environment: `.env` is loaded by `apps/runtime/src/env.ts`, not by this process. */
 export function createAzureProvider(): TtsProvider {
-  const apiKey = process.env.AZURE_SPEECH_KEY;
+  const apiKey = process.env[AZURE_SPEECH_KEY_ENV];
   const region = process.env.AZURE_SPEECH_REGION;
 
-  if (!apiKey) throw new TtsNotConfiguredError("AZURE_SPEECH_KEY is not set");
+  if (!apiKey) throw new TtsNotConfiguredError(`${AZURE_SPEECH_KEY_ENV} is not set`);
   if (!region) throw new TtsNotConfiguredError("AZURE_SPEECH_REGION is not set");
 
   const defaultVoiceId = process.env.AZURE_SPEECH_VOICE ?? FALLBACK_VOICE;

@@ -8,14 +8,17 @@ import {
 /** Rachel — ElevenLabs' stock voice, so a fresh install speaks without any configuration. */
 const FALLBACK_VOICE = "21m00Tcm4TlvDq8ikWAM";
 
+/** The provider table in `index.ts` reads this name, so the env var is written once. */
+export const ELEVENLABS_API_KEY_ENV = "ELEVENLABS_API_KEY";
+
 /**
  * ElevenLabs Flash v2.5, non-streaming: it is the low-latency model, and chat messages are
  * short enough that streaming buys little for the added complexity.
  */
 export function createElevenLabsProvider(): TtsProvider {
-  const apiKey = process.env.ELEVENLABS_API_KEY;
+  const apiKey = process.env[ELEVENLABS_API_KEY_ENV];
   if (!apiKey) {
-    throw new TtsNotConfiguredError("ELEVENLABS_API_KEY is not set");
+    throw new TtsNotConfiguredError(`${ELEVENLABS_API_KEY_ENV} is not set`);
   }
 
   const model = process.env.ELEVENLABS_MODEL ?? "eleven_flash_v2_5";
