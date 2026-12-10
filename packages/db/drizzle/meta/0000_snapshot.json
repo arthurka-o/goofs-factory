@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "ed87d68c-f387-49b2-ba42-8b3c2dcf95ef",
+  "id": "22512a9f-4cc1-4ae8-a7e3-292d0e2b8c1c",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "tables": {
     "assets": {
@@ -329,29 +329,6 @@
           "notNull": true,
           "autoincrement": false
         },
-        "controls_manifest": {
-          "name": "controls_manifest",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'[]'"
-        },
-        "capabilities": {
-          "name": "capabilities",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'[]'"
-        },
-        "spec": {
-          "name": "spec",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
         "parent_version": {
           "name": "parent_version",
           "type": "integer",
@@ -443,14 +420,6 @@
           "autoincrement": false,
           "default": "''"
         },
-        "kind": {
-          "name": "kind",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'static'"
-        },
         "origin": {
           "name": "origin",
           "type": "text",
@@ -474,16 +443,29 @@
           "autoincrement": false,
           "default": "'private'"
         },
-        "platforms": {
-          "name": "platforms",
+        "picked": {
+          "name": "picked",
           "type": "text",
           "primaryKey": false,
           "notNull": true,
-          "autoincrement": false,
-          "default": "'[\"twitch\"]'"
+          "autoincrement": false
         },
         "scenarios": {
           "name": "scenarios",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "icon_svg": {
+          "name": "icon_svg",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "icon_alt": {
+          "name": "icon_alt",
           "type": "text",
           "primaryKey": false,
           "notNull": false,

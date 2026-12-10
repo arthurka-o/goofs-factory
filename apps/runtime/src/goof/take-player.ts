@@ -3,7 +3,7 @@ import type {
   ControlValue,
   GoofTest,
   GoofTestCase,
-  PlatformId,
+  PickedId,
   PlayedClip,
   TwitchTestSteps,
   Viewer,
@@ -24,7 +24,7 @@ class TakeAborted extends Error {}
 export interface TakeRuntime {
   readonly instanceId: string;
   /** This goof's `logic.test.ts` cases, in bundle order — the takes the panel can play. */
-  takeCases(): GoofTestCase<unknown, PlatformId>[];
+  takeCases(): GoofTestCase<unknown, PickedId>[];
   /** Back to `initialState` before the case runs, the way the panel's Reset control does it. */
   resetState(): Promise<void>;
   /** Arm take mode: the clock, the draws and the collected lines. */
@@ -40,7 +40,7 @@ export interface TakeRuntime {
   takePlayedClips(): PlayedClip[];
   takeAudioStops(): string[];
   recentLogs(): { level: string; message: string }[];
-  dispatchControl(controlId: string, value: ControlValue): boolean;
+  routeControl(controlId: string, value: ControlValue): boolean;
   /** Move the clock the case's `advance()` moved. */
   advanceClock(ms: number): void;
   /** Fix what `goof.random()` returns. */
@@ -103,7 +103,7 @@ export class TakePlayer {
     if (this.active) await this.stop();
 
     const testCase = runtime.takeCases()[index] as
-      | GoofTestCase<unknown, PlatformId>
+      | GoofTestCase<unknown, PickedId>
       | undefined;
     if (!testCase) throw new Error(`This goof has no take at index ${index}`);
 
@@ -266,7 +266,7 @@ class LiveGoofTest implements GoofTest<unknown>, TwitchTestSteps {
   }
 
   async press(controlId: string, value: ControlValue = null): Promise<boolean> {
-    const handled = this.runtime.dispatchControl(controlId, value);
+    const handled = this.runtime.routeControl(controlId, value);
     await this.runtime.settleTake();
     await this.pace(`press ${controlId}`, "action");
     return handled;

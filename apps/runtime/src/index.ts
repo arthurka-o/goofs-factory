@@ -2,7 +2,7 @@ import { createServer } from "node:http";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import { goofInstances } from "@goofs/db";
-import { createHarness, createModel, readBrandPalette, registerIntegrations } from "@goofs/harness";
+import { createHarness, createModel, readBrandPalette, registerDrivers } from "@goofs/harness";
 import { resolveLlmProvider, resolveLlmVendor } from "@goofs/llm";
 import { resolveTtsRegistry } from "@goofs/tts";
 import { env } from "./env";
@@ -10,7 +10,7 @@ import { db } from "./db";
 import { SimulatedChatSource } from "./chat/simulated";
 import { TWITCH_SOURCE } from "./chat/twitch";
 import { SimulatedTwitchSource } from "@goofs/twitch";
-import { TWITCH_ABI } from "@goofs/twitch/abi";
+import { TWITCH_DRIVER_INFO } from "@goofs/twitch/driver";
 import { GoofManager } from "./goof/manager";
 import { TwitchSources } from "./platform/twitch";
 import { loadWorkedExample } from "./goof/example";
@@ -38,7 +38,7 @@ async function main(): Promise<void> {
       (llm.real ? "" : " — scripted output, not a real model")
   );
 
-  registerIntegrations([TWITCH_ABI]);
+  registerDrivers([TWITCH_DRIVER_INFO]);
 
   // Generation needs a real LLM vendor; with no keys the checkout still boots and reports it at the first build.
   const harness = createHarness({

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import { goofUsageEvents, type Db } from "@goofs/db";
-import type { MeteredUsage } from "@goofs/platform-primitives";
+import type { MeteredUsage } from "@goofs/types";
 import type { InstanceUsage } from "@goofs/types";
 
 /**

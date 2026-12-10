@@ -9,7 +9,7 @@ export function ControlsCard({
   controls,
   values,
   running,
-  onDispatch,
+  onRoute,
   onUpload,
   audioAssets,
   imageAssets,
@@ -17,7 +17,7 @@ export function ControlsCard({
   controls: ControlDescriptor[];
   values: Record<string, ControlValue>;
   running: boolean;
-  onDispatch: (controlId: string, value: ControlValue) => void;
+  onRoute: (controlId: string, value: ControlValue) => void;
   onUpload: (file: File) => Promise<string | null>;
   audioAssets: StoredAsset[];
   imageAssets: StoredAsset[];
@@ -33,7 +33,7 @@ export function ControlsCard({
           controls={deskControls(controls)}
           values={values}
           disabled={!running}
-          onDispatch={onDispatch}
+          onRoute={onRoute}
           onUpload={onUpload}
           audioAssets={audioAssets}
           imageAssets={imageAssets}

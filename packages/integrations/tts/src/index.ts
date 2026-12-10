@@ -1,5 +1,5 @@
-import { createAzureProvider } from "./azure";
-import { createElevenLabsProvider } from "./elevenlabs";
+import { createAzureProvider, AZURE_SPEECH_KEY_ENV } from "./azure";
+import { createElevenLabsProvider, ELEVENLABS_API_KEY_ENV } from "./elevenlabs";
 import { createFixtureProvider } from "./fixture";
 import { createSilentProvider } from "./silent";
 import { TtsNotConfiguredError, type TtsProvider } from "./types";
@@ -10,34 +10,38 @@ export { createAzureProvider } from "./azure";
 export { createFixtureProvider } from "./fixture";
 export { createSilentProvider } from "./silent";
 
-/** The only place in the codebase allowed to call a TTS vendor's API. */
-export type TtsProviderName = "elevenlabs" | "azure" | "fixture" | "silent";
-
 interface ProviderSpec {
   create: () => TtsProvider;
-  /** Paid vendors are listed only when their credentials exist; local providers (fixture, silent) are reachable only when named explicitly as the default. */
-  credentialed: boolean;
+  /**
+   * Where the credential is read from. A provider without one is local: it is never offered in
+   * the picker, only reachable when named as the default.
+   */
+  credentialEnv: string | undefined;
 }
 
-const PROVIDERS: Record<TtsProviderName, ProviderSpec> = {
-  elevenlabs: { create: createElevenLabsProvider, credentialed: true },
-  azure: { create: createAzureProvider, credentialed: true },
-  fixture: { create: createFixtureProvider, credentialed: false },
-  silent: { create: createSilentProvider, credentialed: false },
-};
+/** The only place in the codebase allowed to call a TTS vendor's API. */
+const PROVIDERS = {
+  elevenlabs: { create: createElevenLabsProvider, credentialEnv: ELEVENLABS_API_KEY_ENV },
+  azure: { create: createAzureProvider, credentialEnv: AZURE_SPEECH_KEY_ENV },
+  fixture: { create: createFixtureProvider, credentialEnv: undefined },
+  silent: { create: createSilentProvider, credentialEnv: undefined },
+} satisfies Record<string, ProviderSpec>;
+
+export type TtsProviderName = keyof typeof PROVIDERS;
 
 /** TTS_PROVIDER is the fallback for voices that name no provider, not the deployment-wide vendor. */
 export function readTtsProviderName(): TtsProviderName {
-  const configured = process.env.TTS_PROVIDER as TtsProviderName | undefined;
-  if (configured && configured in PROVIDERS) return configured;
+  const configured = process.env.TTS_PROVIDER;
+  if (configured && configured in PROVIDERS) return configured as TtsProviderName;
   if (configured) {
     throw new Error(
       `Unknown TTS_PROVIDER "${configured}". Expected one of: ${Object.keys(PROVIDERS).join(", ")}`
     );
   }
   // Infer from whichever credentials exist, so the common case needs no extra config.
-  if (process.env.ELEVENLABS_API_KEY) return "elevenlabs";
-  if (process.env.AZURE_SPEECH_KEY) return "azure";
+  for (const [name, spec] of Object.entries(PROVIDERS)) {
+    if (spec.credentialEnv && process.env[spec.credentialEnv]) return name as TtsProviderName;
+  }
   return "silent";
 }
 
@@ -55,7 +59,7 @@ export function resolveTtsRegistry(): TtsRegistry {
   // Credentialed vendors first. A vendor with no key is absent rather than an error — a box
   // configured for one vendor must not warn every boot about the one it never intended to use.
   for (const [name, spec] of Object.entries(PROVIDERS)) {
-    if (!spec.credentialed) continue;
+    if (!spec.credentialEnv) continue;
     try {
       byName.set(name, spec.create());
     } catch (err) {

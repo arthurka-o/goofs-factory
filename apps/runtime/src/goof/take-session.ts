@@ -4,7 +4,7 @@ import type {
   ControlDescriptor,
   ControlValue,
   GoofTestCase,
-  PlatformId,
+  PickedId,
   PlayedClip,
   Viewer,
 } from "@goofs/goof-sdk";
@@ -36,11 +36,11 @@ export class TakeSession {
 
   constructor(
     private readonly host: TakeSessionHost,
-    private readonly cases: GoofTestCase<unknown, PlatformId>[]
+    private readonly cases: GoofTestCase<unknown, PickedId>[]
   ) {}
 
   /** This goof's `logic.test.ts` cases, in bundle order — the takes the panel can play. */
-  takeCases(): GoofTestCase<unknown, PlatformId>[] {
+  takeCases(): GoofTestCase<unknown, PickedId>[] {
     return this.cases;
   }
 

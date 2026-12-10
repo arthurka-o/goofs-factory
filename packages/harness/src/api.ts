@@ -2,7 +2,7 @@
  * What the harness offers: a fresh build, a chat session over an existing bundle, and the
  * changelog for a version a chat turn wrote. Nothing here knows about HTTP, storage or jobs.
  */
-import type { PlatformId } from "@goofs/goof-sdk";
+import type { PickedId } from "@goofs/goof-sdk";
 import type {
   ChatTurn,
   Problem,
@@ -52,7 +52,7 @@ export type BuildResult =
 
 export interface BuildInput {
   description: string;
-  platforms: PlatformId[];
+  picked: PickedId[];
   /** The approved sentences. Without them the build stops after drafting. */
   scenarios?: SubmittedScenario[];
   /** "Build it anyway": skip the description gate. */
@@ -64,7 +64,7 @@ export interface BuildInput {
 export interface SessionInput {
   files: BundleFiles;
   description: string;
-  platforms: PlatformId[];
+  picked: PickedId[];
   scenarios: Scenario[];
   /** The visible chat so far, oldest first. A session starts cold: files, sentences, and this. */
   history?: ChatTurn[];
@@ -90,7 +90,7 @@ export type TurnResult =
   | {
       outcome: "refused";
       reason: string;
-      /** Whether "do it anyway" is offered: true for a missing capability, false for a policy refusal. */
+      /** Whether "do it anyway" is offered: true for something the platform cannot do, false for a policy refusal. */
       overridable: boolean;
       /** What the platform has no way to do, when that is what is wrong with the message. */
       missing?: string;

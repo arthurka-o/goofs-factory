@@ -31,7 +31,7 @@ export function RehearseStep({
   onCloseTake,
   onTakeStep,
   onSetFiller,
-  onDispatch,
+  onRoute,
   onUpload,
   onGoLive,
   onStart,
@@ -57,7 +57,7 @@ export function RehearseStep({
   onCloseTake: () => void;
   onTakeStep: () => void;
   onSetFiller: (on: boolean) => void;
-  onDispatch: (controlId: string, value: ControlValue) => void;
+  onRoute: (controlId: string, value: ControlValue) => void;
   onUpload: (file: File) => Promise<string | null>;
   onGoLive: () => void;
   onStart: () => void;
@@ -130,7 +130,7 @@ export function RehearseStep({
             controls={controls}
             values={values}
             running={running}
-            onDispatch={onDispatch}
+            onRoute={onRoute}
             onUpload={onUpload}
             audioAssets={audioAssets}
             imageAssets={imageAssets}

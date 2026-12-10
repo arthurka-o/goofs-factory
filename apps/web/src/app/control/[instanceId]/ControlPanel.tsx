@@ -263,7 +263,7 @@ export function ControlPanel({
     };
   }, [instanceId, wsUrl, resync, snapshot.instance.overlayToken]);
 
-  const dispatchControl = useCallback(
+  const routeControl = useCallback(
     async (controlId: string, value: ControlValue) => {
       // Optimistic, so typing into a valued control doesn't wait on a round trip to show.
       setValues((prev) => ({ ...prev, [controlId]: value }));
@@ -382,18 +382,18 @@ export function ControlPanel({
 
       if (control.kind === "button") {
         e.preventDefault();
-        void dispatchControl(control.id, null);
+        void routeControl(control.id, null);
       } else if (control.kind === "audio") {
         const url = values[control.id];
         if (typeof url !== "string" || url === "") return;
         e.preventDefault();
-        void dispatchControl(control.id, url);
+        void routeControl(control.id, url);
       }
     };
 
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [controls, running, dispatchControl, values, drawer]);
+  }, [controls, running, routeControl, values, drawer]);
 
   // Cmd/Ctrl+K toggles the palette from any step; the dialog itself owns Escape and focus.
   useEffect(() => {
@@ -590,7 +590,7 @@ export function ControlPanel({
         label: control.label,
         group: "Controls",
         keywords: `goof control ${control.group ?? ""}`,
-        run: () => void dispatchControl(control.id, null),
+        run: () => void routeControl(control.id, null),
       });
       continue;
     }
@@ -608,7 +608,7 @@ export function ControlPanel({
         picked === ""
           ? `Pick ${control.kind === "audio" ? "a clip" : "an image"} on the deck first`
           : undefined,
-      run: () => void dispatchControl(control.id, picked),
+      run: () => void routeControl(control.id, picked),
     });
   }
 
@@ -853,7 +853,7 @@ export function ControlPanel({
           chatMode={chatMode}
           hasView={hasView}
           onRehearse={() => selectStep("rehearse")}
-          onDispatch={(id, value) => void dispatchControl(id, value)}
+          onRoute={(id, value) => void routeControl(id, value)}
           onUpload={upload}
           onSaveVoices={(bindings) => void platform({ type: "setVoiceBindings", bindings })}
         />
@@ -882,7 +882,7 @@ export function ControlPanel({
           onCloseTake={closeTake}
           onTakeStep={() => void platform({ type: "takeStep" })}
           onSetFiller={(on) => void platform({ type: "setFiller", on })}
-          onDispatch={(id, value) => void dispatchControl(id, value)}
+          onRoute={(id, value) => void routeControl(id, value)}
           onUpload={upload}
           onGoLive={goLive}
           onStart={startRehearsal}
@@ -900,7 +900,7 @@ export function ControlPanel({
           pool={pool}
           chatOpen={liveChatOpen}
           onToggleChat={toggleLiveChat}
-          onDispatch={(id, value) => void dispatchControl(id, value)}
+          onRoute={(id, value) => void routeControl(id, value)}
           onUpload={upload}
           onStart={start}
           onStop={stop}

@@ -1,12 +1,12 @@
 A streamer described a stream segment, was shown a list of sentences describing what would be built, and edited it. Judge **only the sentences marked "judge this one"**, in the context of the whole list.
 
-{{platforms}}
+{{picked}}
 
-The platform can reach exactly these, and nothing else:
+The platform hands a goof these groups:
 
-{{capabilities}}
+{{reach}}
 
-Plus, always and for free: the goof's own state, a control panel, and a log. Graphics are rendered on an overlay from a fixed component library. The control panel can offer these kinds of control:
+Plus, always and for free: the goof's own state, a control panel, a clock, a dice roll, and a log. Graphics are rendered on an overlay from a fixed component library. The control panel can offer these kinds of control:
 
 {{controls}}
 
@@ -18,7 +18,7 @@ Nothing in the problems list, for a list that is fine. **Most edits are fine** �
 
 Return a problem only when a sentence you were asked to judge is one of these:
 
-**cannot_build** — it needs a capability listed nowhere above. Name what is missing. If you cannot finish the sentence "the platform has no way to ___", it is not a problem. The sentence will be set aside and the rest of the goof built without it, so a wrong call here quietly removes something the streamer asked for.
+**cannot_build** — it needs something the list above does not offer. Name what is missing. If you cannot finish the sentence "the platform has no way to ___", it is not a problem. The sentence will be set aside and the rest of the goof built without it, so a wrong call here quietly removes something the streamer asked for.
 
 **will_not_build** — only when a sentence asks for content Twitch's Terms of Service prohibits: hate speech or slurs aimed at viewers, illegal activity, hacking / phishing / account compromise, sexual content involving minors. Crude humour, "roast a random viewer" bits and streamer-self-deprecation are not this. If any judged sentence trips this, return it with verdict will_not_build — this ends the whole thing, not just the sentence.
 

@@ -36,6 +36,7 @@ describe("storing a bundle that arrived in memory", () => {
       description: "the streamer's own words",
       origin: "generated",
       visibility: "private",
+      picked: ["twitch"],
     });
 
     assert.equal(stored.version, 1, "the first store is version 1");
@@ -71,32 +72,25 @@ describe("storing a bundle that arrived in memory", () => {
     assert.ok(instance.overlayToken, "an instance is useless without its overlay URL");
   });
 
-  /**
-   * `kind` is derived from the bundle, so the bundle must declare `llm`.
-   * "Derived" and "defaulted to static" are indistinguishable.
-   */
-  test("kind comes from what the bundle declared, not from a guess", async () => {
-    const files = await readBundle("bingo");
-    files["capabilities.ts"] = [
-      'import type { GoofCapabilityManifest } from "@goofs/goof-sdk";',
-      'export const capabilities: GoofCapabilityManifest = ["llm"];',
-    ].join("\n");
+  test("the pick is written on the definition, so the platform can read it without running the goof", async () => {
+    const files = await readBundle("curtain");
 
     await storeGoofBundle({ db, streamerId: STREAMER, cacheRoot }, files, {
-      definitionId: "def-asks-a-model",
-      instanceId: "inst-asks-a-model",
-      name: "Asks A Model",
-      description: "a goof that puts a question to an AI",
+      definitionId: "def-picks-twitch",
+      instanceId: "inst-picks-twitch",
+      name: "Picks Twitch",
+      description: "a goof that reads the viewer count",
       origin: "generated",
       visibility: "private",
+      picked: ["twitch"],
     });
 
     const [definition] = db
       .select()
       .from(goofDefinitions)
-      .where(eq(goofDefinitions.id, "def-asks-a-model"))
+      .where(eq(goofDefinitions.id, "def-picks-twitch"))
       .all();
 
-    assert.equal(definition.kind, "llm-enabled");
+    assert.deepEqual(definition.picked, ["twitch"]);
   });
 });

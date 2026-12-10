@@ -1,4 +1,3 @@
-/** Scopes are duplicated in apps/web/src/lib/twitch.ts (sign-in); apps/runtime/scripts/lib/twitch.ts diffs granted scopes against this list to catch drift. */
 export const TWITCH_SCOPES = [
   /** Receive `channel.chat.message` over EventSub. Without it no message ever arrives. */
   "user:read:chat",

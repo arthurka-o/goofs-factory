@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { dispatchControl, RuntimeApiError } from "@/lib/runtime";
+import { routeControl, RuntimeApiError } from "@/lib/runtime";
 import { instanceGuardFromRequest } from "@/lib/auth";
 
 /** controlId is never validated against a list of known controls; any string such as `board:7` is accepted. */
@@ -21,7 +21,7 @@ export async function POST(
   }
 
   try {
-    const result = await dispatchControl(
+    const result = await routeControl(
       id,
       body.controlId,
       (body.value ?? null) as never

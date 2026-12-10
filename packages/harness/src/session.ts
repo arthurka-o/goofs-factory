@@ -19,8 +19,8 @@ import { deriveSurface } from "./surface";
 import { runStage, type StageContext, type StageResult, type StageSpec } from "./stage";
 import { createWorkspace } from "./tools";
 
-/** The one stage a session runs, as a parameter so a test can script the gate without a model. */
-export type Gate = (
+/** The one stage a session runs, as a parameter so a test can script the triage stage without a model. */
+export type TriageStage = (
   ctx: StageContext,
   spec: StageSpec<typeof scenarioTriageSchema>
 ) => Promise<StageResult<typeof scenarioTriageSchema>>;
@@ -38,14 +38,15 @@ function sameProblems(a: Problem[], b: Problem[]): boolean {
 /** What a turn says when its tool loop hit a ceiling rather than the model choosing to stop. */
 const CUT_OFF = "I ran out of room to work before I finished, so that answer is cut short.";
 
-export function createSession(deps: HarnessDeps, gate: Gate = runStage): Harness["open"] {
-  return ({ description, platforms, scenarios, history, testsEditable, override, signal, emit, files: input }) => {
+export function createSession(deps: HarnessDeps, triage: TriageStage = runStage): Harness["open"] {
+  return ({ description, picked, scenarios, history, testsEditable, override, signal, emit, files: input }) => {
     const files: BundleFiles = { ...input };
     const check = createCheck();
-    const surface = deriveSurface(platforms);
+    const surface = deriveSurface(picked);
     const system = [
       renderPrompt("system-code", {
-        platforms: surface.platforms,
+        picked: surface.picked,
+        reach: surface.reach,
         surface: surface.surface,
         example: formatExample(deps.example),
       }),
@@ -54,12 +55,15 @@ export function createSession(deps: HarnessDeps, gate: Gate = runStage): Harness
     const visible: ChatTurn[] = [...(history ?? [])];
     let approved = scenarios;
     let turns = 0;
-    /** Repair turns (no `logic.test.ts` edit) skip the gate, add no sentence, emit no chat message, and are sent as the whole first message without files or sentences. */
+    /**
+     * A repair turn skips the triage stage, adds no sentence and emits no chat message; its first
+     * message is the rendered repair prompt, which carries the files, the sentences and the problems.
+     */
     const repair = !testsEditable;
 
     /** The case guard checks only sentences approved before this turn; the turn's new sentence is not approved until the turn lands. */
     async function verify(judged: Scenario[], originalTests: string): Promise<Problem[]> {
-      const problems = check(files, { scenarios: judged, platforms });
+      const problems = check(files, { scenarios: judged, picked });
       if (problems.length > 0) {
         emit({ kind: "problems", source: "checks", problems });
       } else {
@@ -108,17 +112,17 @@ export function createSession(deps: HarnessDeps, gate: Gate = runStage): Harness
           // On screen whatever comes of it: a refusal leaves the message there with no reply under it.
           visible.push({ role: "streamer", text, at: Date.now() });
 
-          // The message is the new sentence, and the only one the gate is asked to judge.
+          // The message is the new sentence, and the only one the triage stage is asked to judge.
           judged = [...approved, { text, outward: false }];
           const index = judged.length - 1;
-          const { object, usage } = await gate(
+          const { object, usage } = await triage(
             { model: deps.model, emit, signal },
             {
               name: "triage-scenarios",
               system: renderPrompt("system-gate", {}),
               prompt: renderPrompt("triage-scenarios", {
-                platforms: surface.platforms,
-                capabilities: surface.capabilities,
+                picked: surface.picked,
+                reach: surface.reach,
                 controls: surface.controls,
                 description,
                 scenarios: formatScenarios(judged, [index]),
@@ -128,7 +132,7 @@ export function createSession(deps: HarnessDeps, gate: Gate = runStage): Harness
             }
           );
           const verdict = normalizeScenarioTriage(object, judged, [index]);
-          // An override answers only a refusal; the gate still runs to check the sentence against the `chat:send` capability.
+          // An override answers only a refusal; the triage stage still runs to check the sentence against the reach the picked drivers and the neutral core give it.
           if (override !== true) {
             if (verdict.refusal !== undefined) {
               return { outcome: "refused", reason: verdict.refusal, overridable: false, usage };
@@ -159,7 +163,7 @@ export function createSession(deps: HarnessDeps, gate: Gate = runStage): Harness
             check,
             runTests: deps.runTests,
             scenarios: judged,
-            platforms,
+            picked,
             testsEditable,
             signal,
           });

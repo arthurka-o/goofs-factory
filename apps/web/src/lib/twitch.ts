@@ -1,21 +1,6 @@
 import "server-only";
+import { TWITCH_SCOPES } from "@goofs/twitch/scopes";
 import { env } from "./env";
-
-/**
- * The apps deploy separately, so scopes must match `TWITCH_SCOPES` in `@goofs/twitch`.
- * `twitch-probe` diffs granted scopes against the runtime copy; no write scopes beyond chat.
- */
-export const TWITCH_SCOPES = [
-  "user:read:chat",
-  "user:write:chat",
-  "moderator:read:followers",
-  "channel:read:subscriptions",
-  "bits:read",
-  "channel:read:redemptions",
-  "channel:read:predictions",
-  "channel:read:polls",
-  "channel:read:hype_train",
-];
 
 export const TWITCH_REDIRECT_PATH = "/api/auth/twitch/callback";
 

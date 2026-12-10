@@ -22,7 +22,7 @@ export { readBrandPalette, type IconPalette } from "./palette";
 export { searchIcons, type IconRef, type IconStock } from "./stock";
 /** The banned-API lint on its own: the loader runs it before it compiles anything. */
 export { lintBundle } from "./lint";
-export { deriveSurface, registerIntegrations, registeredIntegrations, type SurfaceSlots } from "./surface";
+export { deriveSurface, registerDrivers, registeredDrivers, type SurfaceSlots } from "./surface";
 export {
   formatExample,
   formatScenarios,

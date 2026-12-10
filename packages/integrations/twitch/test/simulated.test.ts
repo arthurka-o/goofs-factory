@@ -6,7 +6,7 @@ import { TwitchSourceRouter } from "../src/router";
 import { normalizeTier } from "../src/normalize";
 import { TWITCH_SCOPES } from "../src/scopes";
 
-test("the simulated source delivers the count and every event kind", () => {
+test("the simulated source delivers the count and every event type", () => {
   const source = new SimulatedTwitchSource();
   const counts: (number | null)[] = [];
   const events: TwitchEvent[] = [];

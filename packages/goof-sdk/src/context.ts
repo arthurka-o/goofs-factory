@@ -2,7 +2,7 @@ import type { ChatMessage, Unsubscribe } from "./chat";
 import type { Pool, Viewer } from "./viewer";
 import type { ControlDescriptor, ControlValue } from "./controls";
 import type { InferObject, ObjectSpec } from "./schema";
-import type { PlatformId, TwitchContext } from "./twitch";
+import type { PickedId, TwitchContext } from "./twitch";
 
 export interface LlmOptions {
   system?: string;
@@ -32,7 +32,7 @@ export interface AudioPlayOptions {
 export type LogLevel = "info" | "warn" | "error";
 
 /** The context is scoped to one instance for one streamer, so no `streamerId` parameter exists and a goof cannot reach another streamer. */
-export interface GoofContext<TState = unknown, TPlatform extends PlatformId = never> {
+export interface GoofContext<TState = unknown, TPicked extends PickedId = never> {
   chat: {
     /** Chat is filtered on ingestion before the handler runs, so a goof never filters chat itself. */
     onMessage(handler: (msg: ChatMessage) => void): Unsubscribe;
@@ -63,7 +63,7 @@ export interface GoofContext<TState = unknown, TPlatform extends PlatformId = ne
   };
 
   /** Every method degrades to a logged no-op until the streamer has finished connecting Twitch. */
-  twitch: "twitch" extends TPlatform ? TwitchContext : never;
+  twitch: "twitch" extends TPicked ? TwitchContext : never;
 
   state: {
     /** Rehydrated from storage on restart; the goof's declared initial state when fresh. */
@@ -111,6 +111,6 @@ export interface GoofContext<TState = unknown, TPlatform extends PlatformId = ne
 }
 
 /** May return a cleanup function, called when the instance stops — release anything `start()` created that the platform cannot see, such as a timer. */
-export type GoofStart<TState = unknown, TPlatform extends PlatformId = never> = (
-  goof: GoofContext<TState, TPlatform>
+export type GoofStart<TState = unknown, TPicked extends PickedId = never> = (
+  goof: GoofContext<TState, TPicked>
 ) => void | (() => void) | Promise<void | (() => void)>;

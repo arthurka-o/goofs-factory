@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { describe, test } from "node:test";
-import { ttsAudioDir } from "../src/lib/env";
+import { ttsAudioDir } from "@goofs/platform-primitives/src/paths";
 
-/** This copy must stay in sync with `apps/runtime/test/ttsDir.test.ts`; drift makes one of the two fail. */
 const REPO_ROOT = resolve(process.cwd(), "..", "..");
 
 const original = process.env.TTS_AUDIO_DIR;

@@ -11,7 +11,7 @@ import {
 } from "./controls";
 import { EMPTY_CELL, type State } from "./state";
 
-/** Uses no external capabilities (no chat, viewer pool, TTS, or LLM) and needs no credentials, so it can run in CI on every commit. */
+/** Reaches for nothing outside itself (no chat, viewer pool, TTS, or LLM) and needs no credentials, so it can run in CI on every commit. */
 export default function start(goof: GoofContext<State>) {
   const republish = (next: State) => {
     // Controls must be re-declared on every change: the panel renders only the current declaration.

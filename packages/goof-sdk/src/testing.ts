@@ -1,17 +1,17 @@
 import type { ControlDescriptor, ControlValue } from "./controls";
 import type { Viewer } from "./viewer";
-import type { PlatformId, TwitchTestStepsFor } from "./twitch";
+import type { PickedId, TwitchTestStepsFor } from "./twitch";
 
 /**
  * A test drives a goof from outside, as the streamer and chat do: press a control, post a message, read published state.
  * It never imports `logic.ts` or calls into the goof directly.
  */
-export interface GoofTestCase<TState = unknown, TPlatform extends PlatformId = never> {
+export interface GoofTestCase<TState = unknown, TPicked extends PickedId = never> {
   /** What is being asserted, in a sentence. Shown as-is when the test fails. */
   name: string;
   /** `demonstrates` is ignored by `runGoofTests`: it only labels which approved scenario a case demonstrates, and does not affect whether the case passes. */
   demonstrates?: number;
-  run(test: GoofTest<TState> & TwitchTestStepsFor<TPlatform>): void | Promise<void>;
+  run(test: GoofTest<TState> & TwitchTestStepsFor<TPicked>): void | Promise<void>;
 }
 
 /** One line the goof asked the platform to speak. */

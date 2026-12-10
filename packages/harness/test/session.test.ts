@@ -6,11 +6,11 @@ import type { z } from "zod";
 import { MAX_FOLLOW_UPS } from "../src/caps";
 import type { BundleFiles, ChatRequest, Model, RunTests, StopReason } from "../src/ports";
 import { scenarioTriageSchema } from "../src/schemas";
-import { createSession, type Gate } from "../src/session";
-import { registerIntegrations } from "../src/surface";
-import { TWITCH_ABI } from "../../integrations/twitch/src/abi";
+import { createSession, type TriageStage } from "../src/session";
+import { registerDrivers } from "../src/surface";
+import { TWITCH_DRIVER_INFO } from "../../integrations/twitch/src/driver";
 
-registerIntegrations([TWITCH_ABI]);
+registerDrivers([TWITCH_DRIVER_INFO]);
 
 /** A bundle the real check passes: a counter with one case, named for the one approved sentence. */
 const BUNDLE: BundleFiles = {
@@ -18,9 +18,6 @@ const BUNDLE: BundleFiles = {
   "controls.ts":
     'import type { ControlDescriptor } from "@goofs/goof-sdk";\n' +
     'export const controls: ControlDescriptor[] = [{ id: "up", kind: "button", label: "Up" }];',
-  "capabilities.ts":
-    'import type { GoofCapabilityManifest } from "@goofs/goof-sdk";\n' +
-    "export const capabilities: GoofCapabilityManifest = [];",
   [BUNDLE_ENTRY]: `import type { GoofContext } from "@goofs/goof-sdk";
 import type { State } from "./state";
 export default function start(goof: GoofContext<State>) {
@@ -89,7 +86,7 @@ function scripted(rounds: Round[]) {
 type Answer = z.infer<typeof scenarioTriageSchema>;
 
 /** The gate finds nothing wrong and nothing outward, unless the answer says otherwise. */
-const gate = (answer: Partial<Answer> = {}): Gate => async () => ({
+const gate = (answer: Partial<Answer> = {}): TriageStage => async () => ({
   object: { problems: [], outward: [], ...answer },
   usage: USAGE,
   attempts: 1,
@@ -99,7 +96,7 @@ function open(
   over: {
     rounds?: Round[];
     runTests?: RunTests;
-    gate?: Gate;
+    gate?: TriageStage;
     testsEditable?: boolean;
     history?: ChatTurn[];
     override?: boolean;
@@ -120,7 +117,7 @@ function open(
   )({
     files: { ...BUNDLE },
     description: "a counter that goes up",
-    platforms: [],
+    picked: [],
     scenarios: APPROVED,
     history: over.history,
     testsEditable: over.testsEditable ?? true,
@@ -258,7 +255,7 @@ test("a turn that runs out of follow-ups fails, and names the sentence whose cas
   assert.equal(requests.length, MAX_FOLLOW_UPS + 1);
 });
 
-test("the gate refuses before any work: a policy refusal is final, a missing capability is not", async () => {
+test("the gate refuses before any work: a policy refusal is final, a missing reach is not", async () => {
   const answers: Answer[] = [
     { problems: [{ index: 1, verdict: "will_not_build", reason: "Not that.", missing: "" }], outward: [] },
     { problems: [{ index: 1, verdict: "cannot_build", reason: "No viewer count.", missing: "viewer count" }], outward: [] },
@@ -316,8 +313,8 @@ test("do it anyway answers a refusal and nothing else: the gate still runs, and 
   assert.equal(asked, 1, "the gate still runs: its answer is what the turn is allowed to do");
   assert.ok(result.outcome === "ok");
   assert.equal(result.changed, true);
-  // The refusal is ignored, but the sentence keeps the licence the gate gave it: whether it posts
-  // in the streamer's chat is what `chat:send` is checked against.
+  // The refusal is ignored, but the sentence keeps the licence the gate gave it: whether it acts in
+  // public is what the approved sentences are checked against.
   assert.deepEqual(result.scenarios, [...APPROVED, { text: "show the viewer count", outward: true }]);
 });
 
