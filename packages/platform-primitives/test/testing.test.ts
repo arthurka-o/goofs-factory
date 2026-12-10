@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { GoofCapability, GoofStart, GoofTestCase, PlatformId } from "@goofs/goof-sdk";
+import type { GoofStart, GoofTestCase, PickedId } from "@goofs/goof-sdk";
 import { runGoofTests } from "../src/testing";
 
 /**
@@ -8,38 +8,12 @@ import { runGoofTests } from "../src/testing";
  * builds the real context, so what a case sees here is what the platform would see.
  */
 
-type Case = GoofTestCase<unknown, PlatformId>;
+type Case = GoofTestCase<unknown, PickedId>;
 type Step = Parameters<Case["run"]>[0];
 
-function run(
-  start: GoofStart<unknown, PlatformId>,
-  cases: Case[],
-  capabilities?: readonly GoofCapability[]
-) {
-  return runGoofTests({ start, initialState: {}, cases, capabilities });
+function run(start: GoofStart<unknown, PickedId>, cases: Case[]) {
+  return runGoofTests({ start, initialState: {}, cases });
 }
-
-test("a bundle's own run raises the capability warning its declaration earns", async () => {
-  const start: GoofStart<unknown, PlatformId> = (goof) => {
-    goof.chat.onMessage(() => {});
-  };
-  const warns = (step: Step) =>
-    step.logs().some((entry) => entry.message.includes("without declaring"));
-
-  const undeclared = await run(
-    start,
-    [{ name: "reads chat", run: (step) => step.assert(warns(step), "undeclared, so it must warn") }],
-    []
-  );
-  assert.equal(undeclared[0].passed, true, undeclared[0].error);
-
-  const declared = await run(
-    start,
-    [{ name: "reads chat", run: (step) => step.assert(!warns(step), "declared, so it must not") }],
-    ["chat:read"]
-  );
-  assert.equal(declared[0].passed, true, declared[0].error);
-});
 
 test("a case that fails still runs the goof's cleanup", async () => {
   let cleaned = 0;
@@ -55,7 +29,7 @@ test("a case that fails still runs the goof's cleanup", async () => {
 });
 
 test("a second line from one speaker waits for the channel, and the newest line wins", async () => {
-  const start: GoofStart<unknown, PlatformId> = (goof) => {
+  const start: GoofStart<unknown, PickedId> = (goof) => {
     goof.controls.on("go", () => {
       for (const line of ["one", "two", "three"]) void goof.tts.speak(line, { as: "host" });
     });
@@ -78,7 +52,7 @@ test("a second line from one speaker waits for the channel, and the newest line 
 });
 
 test("a pinned answer the goof could never have received fails the case", async () => {
-  const start: GoofStart<unknown, PlatformId> = (goof) => {
+  const start: GoofStart<unknown, PickedId> = (goof) => {
     goof.controls.on("ask", () => goof.llm.generateObject("what happens?", { line: "string" }));
     goof.controls.on("askText", () => goof.llm.complete("say something"));
   };
