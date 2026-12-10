@@ -10,12 +10,16 @@ import {
 import type {
   ControlDescriptor,
   ControlValue,
-  GoofCapability,
-  PlatformId,
+  PickedId,
   Viewer,
 } from "@goofs/goof-sdk";
 import type {
-  GoofSpec,
+  AssetKind,
+  ChatMode,
+  GoofOrigin,
+  GoofVisibility,
+  MeteredUsage,
+  PanelMode,
   RunEvent,
   RunOutcome,
   Scenario,
@@ -23,9 +27,6 @@ import type {
 } from "@goofs/types";
 
 const now = sql`(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`;
-
-/** What kind of metered call a usage row records. Matches `MeteredUsage.kind`. */
-export type UsageKind = "tts" | "llm";
 
 export const streamers = sqliteTable(
   "streamers",
@@ -68,7 +69,7 @@ export const assets = sqliteTable(
       .notNull()
       .references(() => streamers.id, { onDelete: "cascade" }),
     /** What a control's `accept` is matched against. `image` covers the existing upload path. */
-    kind: text("kind").$type<"image" | "audio">().notNull(),
+    kind: text("kind").$type<AssetKind>().notNull(),
     /** Streamer-facing label, shown in the picker. Defaults from the uploaded filename. */
     name: text("name").notNull(),
     /** File on disk under `UPLOADS_DIR`, named `<id><ext>`. The URL is derived, not stored. */
@@ -86,16 +87,12 @@ export const goofDefinitions = sqliteTable("goof_definitions", {
   id: text("id").primaryKey(),
   name: text("name").notNull(),
   description: text("description").notNull().default(""),
-  kind: text("kind").$type<"static" | "llm-enabled">().notNull().default("static"),
-  origin: text("origin").$type<"generated" | "library">().notNull().default("generated"),
+  origin: text("origin").$type<GoofOrigin>().notNull().default("generated"),
   authorStreamerId: text("author_streamer_id").references(() => streamers.id),
-  visibility: text("visibility").$type<"private" | "library">().notNull().default("private"),
-  /** Platforms are fixed for the life of the definition: porting to another platform is a regeneration, not an edit. */
-  platforms: text("platforms", { mode: "json" })
-    .$type<PlatformId[]>()
-    .notNull()
-    .default(sql`'["twitch"]'`),
-  /** Living copy of approved scenarios; each version's frozen copy is `goof_definition_versions.spec`. Null when nobody approved any scenarios. */
+  visibility: text("visibility").$type<GoofVisibility>().notNull().default("private"),
+  /** Picked once for the life of the definition: porting to another driver is a regeneration, not an edit. */
+  picked: text("picked", { mode: "json" }).$type<PickedId[]>().notNull(),
+  /** Living copy of the approved scenarios. Null when nobody approved any. */
   scenarios: text("scenarios", { mode: "json" }).$type<Scenario[]>(),
   /** The goof's mark: one composed `<svg>` in the family. Null until an icon has been drawn for it. */
   iconSvg: text("icon_svg"),
@@ -124,17 +121,6 @@ export const goofDefinitionVersions = sqliteTable(
     files: text("files", { mode: "json" }).$type<Record<string, string>>().notNull(),
     /** sha256 of the canonical serialization. Dedup key, integrity check, and cache path. */
     bundleHash: text("bundle_hash").notNull(),
-    /** The bundle's initial control declaration, so the panel renders before the goof starts. */
-    controlsManifest: text("controls_manifest", { mode: "json" })
-      .$type<ControlDescriptor[]>()
-      .notNull()
-      .default([]),
-    capabilities: text("capabilities", { mode: "json" })
-      .$type<GoofCapability[]>()
-      .notNull()
-      .default([]),
-    /** Null when the bundle was not built from an approved description: contract goofs, the browser harness fixture, and forks of a spec-less source. */
-    spec: text("spec", { mode: "json" }).$type<GoofSpec>(),
     /** `parentVersion` is not always `version - 1`: a revision can target an older version. Null for a first version; a fork's v1 records origin on `goof_definitions.forkedFrom`. */
     parentVersion: integer("parent_version"),
     changelog: text("changelog", { mode: "json" }).$type<string[]>(),
@@ -165,8 +151,8 @@ export const goofInstances = sqliteTable(
      * `live` panelMode pins `chatMode` to `live`; entering `test` resets it to `dry`.
      * panelMode is UI-only and never reaches a goof; chatMode routes to the simulated or real chat source.
      */
-    panelMode: text("panel_mode").notNull().default("live"),
-    chatMode: text("chat_mode").notNull().default("live"),
+    panelMode: text("panel_mode").$type<PanelMode>().notNull().default("live"),
+    chatMode: text("chat_mode").$type<ChatMode>().notNull().default("live"),
     /** Persisted values of valued controls — this is also the per-instance config mechanism. */
     controlValues: text("control_values", { mode: "json" })
       .$type<Record<string, ControlValue>>()
@@ -221,7 +207,7 @@ export const goofUsageEvents = sqliteTable(
     goofDefinitionId: text("goof_definition_id"),
     /** `runId` is set for creation spend (triage, drafting, tests, repair rounds) and null for a running goof's calls. */
     runId: text("run_id"),
-    kind: text("kind").$type<UsageKind>().notNull(),
+    kind: text("kind").$type<MeteredUsage["kind"]>().notNull(),
     /** The vendor actually called. Rates differ, so a usage row without one is unpriceable. */
     provider: text("provider").notNull(),
     /** LLM model id, or the resolved voice id. Null means the provider's own default. */
@@ -259,7 +245,7 @@ export const generationRuns = sqliteTable(
      * copy it can rewrite; this is what the run actually started from.
      */
     description: text("description").notNull(),
-    origin: text("origin").$type<"web" | "cli">().notNull().default("web"),
+    origin: text("origin").$type<"web">().notNull().default("web"),
     /**
      * Set once, when the run ends. Null while it is still going. An open vocabulary on purpose
      * — a new terminal state is a new string, not a migration. `RunOutcome` is the known set.
