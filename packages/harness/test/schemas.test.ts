@@ -125,13 +125,12 @@ test("an answer's files: fences stripped, empty view dropped, tests injected ver
       state: "export default {};",
       controls: "```ts\nexport default [];\n```",
       logic: "export default {};",
-      capabilities: "export default [];",
       view: "",
       caveats: [],
     },
     "export const cases = [];"
   );
-  assert.deepEqual(Object.keys(files).sort(), ["capabilities.ts", "controls.ts", "logic.test.ts", "logic.ts", "state.ts"]);
+  assert.deepEqual(Object.keys(files).sort(), ["controls.ts", "logic.test.ts", "logic.ts", "state.ts"]);
   assert.equal(files["controls.ts"], "export default [];");
   assert.equal(files[BUNDLE_TEST], "export const cases = [];");
   assert.equal(BUNDLE_VIEW in files, false);

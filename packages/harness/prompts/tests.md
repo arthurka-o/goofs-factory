@@ -12,7 +12,7 @@ The streamer was shown these sentences and approved them. They are what this goo
 
 ## The file
 
-A **default** export of `GoofTestCase<State>[]`. It may import exactly two things:
+A **default** export of `GoofTestCase<State>[]` — `GoofTestCase<State, "twitch">[]` when the goof picked Twitch. It may import exactly two things:
 
 ```ts
 import type { GoofTestCase } from "@goofs/goof-sdk";
@@ -21,7 +21,7 @@ import type { State } from "./state";
 
 Nothing else in the bundle has been written, so never import `controls.ts` or any other file of it. Write control ids as plain string literals.
 
-It is written against this. Platform-specific steps (`setViewers`, `raid`, …) are on the handle only when the goof targets that platform.
+It is written against this. Driver-specific steps (`setViewers`, `raid`, …) are on the handle only when the type argument names the driver the goof picked.
 
 ```ts
 {{testing_surface}}

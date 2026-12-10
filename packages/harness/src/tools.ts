@@ -2,7 +2,7 @@
 import ts from "typescript";
 import { z } from "zod";
 import { BUNDLE_TEST, BUNDLE_VIEW } from "@goofs/goof-sdk";
-import type { PlatformId } from "@goofs/goof-sdk";
+import type { PickedId } from "@goofs/goof-sdk";
 import type { Scenario } from "@goofs/types";
 import type { BundleFiles, Check, Problem, RunTests, Tool } from "./ports";
 import { formatProblems } from "./problems";
@@ -14,7 +14,7 @@ export interface WorkspaceInput {
   check: Check;
   runTests: RunTests;
   scenarios: Scenario[];
-  platforms: PlatformId[];
+  picked: PickedId[];
   /** False while repairing a fresh build: `logic.test.ts` is then not in the file enum. */
   testsEditable: boolean;
   signal: AbortSignal;
@@ -30,7 +30,7 @@ export interface Workspace {
 const ECHO_FILE_ABOVE_LINES = 8;
 
 export function createWorkspace(input: WorkspaceInput): Workspace {
-  const { files, scenarios, platforms, signal } = input;
+  const { files, scenarios, picked, signal } = input;
   const original: BundleFiles = { ...files };
   // Excluding `logic.test.ts` from the enum is deliberate: a round told its test is failing otherwise has no way to name the file, so the cheapest fix is weakening the assertion.
   const filePath = z.enum(
@@ -76,9 +76,9 @@ export function createWorkspace(input: WorkspaceInput): Workspace {
       ),
       tool(
         "run_checks",
-        "Check the bundle as it stands for anything that would stop it running: missing files, banned APIs, type errors, a missing `logic.test.ts`, and a capability no approved sentence licenses. Run it after editing.",
+        "Check the bundle as it stands: the files it must have, the APIs it may not use, the types it must satisfy, a `logic.test.ts` missing while the goof has approved sentences, a `goof` parameter that is not typed, and a call that acts in public with no approved sentence licensing it. Run it after editing. It does not check that every approved sentence has a case — the turn does.",
         z.object({}),
-        () => show(input.check(files, { scenarios, platforms }), "No problems.")
+        () => show(input.check(files, { scenarios, picked }), "No problems.")
       ),
       tool(
         "run_tests",

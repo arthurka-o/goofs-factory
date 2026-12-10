@@ -1,27 +1,27 @@
 import { createRequire } from "node:module";
 import { dirname, relative } from "node:path";
 import ts from "typescript";
-import { IMPLEMENTED_CAPABILITIES, type PlatformId } from "@goofs/goof-sdk";
-import { abiCapabilityTokens, type IntegrationAbi } from "@goofs/goof-sdk/abi";
+import type { PickedId } from "@goofs/goof-sdk";
+import type { DriverInfo } from "@goofs/goof-sdk/driver";
 
 /** The prompt slots this module computes. Plain text, all of it. */
 export interface SurfaceSlots {
-  /** Declarations of `goof-sdk` and `overlay-primitives`, for the platforms picked. */
+  /** Declarations of `goof-sdk` and `overlay-primitives`, for the drivers picked. */
   surface: string;
   /** The `goof-sdk` testing declarations, for the calls that write `logic.test.ts`. */
   testing_surface: string;
-  /** The capabilities that have something behind them, one per line. */
-  capabilities: string;
+  /** The groups a goof can reach, one per line. */
+  reach: string;
   /** Every control kind the panel can render, one per line. */
   controls: string;
-  /** The sentence stating which platform the goof targets. */
-  platforms: string;
+  /** The sentence stating which drivers the goof picked. */
+  picked: string;
 }
 
 const require = createRequire(import.meta.url);
 
 /** Packages a bundle may import from. Nothing else resolves inside a generated bundle. */
-const CONTRACT_PACKAGES = ["@goofs/goof-sdk", "@goofs/overlay-primitives"] as const;
+export const CONTRACT_PACKAGES = ["@goofs/goof-sdk", "@goofs/overlay-primitives"] as const;
 
 /** Review apparatus for us, not contract text for a goof author: a marker points at a repo path. */
 export const PROVENANCE_MARKERS = ["measured:", "observed:", "inferred:", "decided:"] as const;
@@ -100,76 +100,74 @@ function memberNames(names: Map<string, Entry>, typeName: string): Set<string> {
   return members;
 }
 
-/** A capability token whose prefix belongs to a registered integration is omitted from the hand-written set; the ABI is the authority for it. */
-function capabilityTokens(picked: readonly IntegrationAbi[], names: Map<string, Entry>): string[] {
-  const context = memberNames(names, "GoofContext");
-  const prefixes = registered.map((abi) => `${abi.id}:`);
-  const neutral = IMPLEMENTED_CAPABILITIES.filter(
-    (capability) =>
-      !prefixes.some((prefix) => capability.startsWith(prefix)) &&
-      context.has(capability.split(":")[0])
-  );
-  return [...neutral, ...picked.flatMap(abiCapabilityTokens)];
+/**
+ * The context members the prompt covers in prose: `state`, `controls`, `random`, `now`, `log`.
+ * Covered in prose by system-code.md, and by the always-free line in the triage prompts.
+ */
+const IN_PROSE = new Set(["state", "controls", "random", "now", "log"]);
+
+/** The groups a goof can reach: the context members, less the ones in prose, plus the drivers picked. */
+function reachLines(names: Map<string, Entry>, chosen: readonly DriverInfo[]): string[] {
+  const registeredIds = new Set<string>(registered.map((info) => info.id));
+  const core = [...memberNames(names, "GoofContext")]
+    .filter((member) => !IN_PROSE.has(member) && !registeredIds.has(member))
+    .sort();
+  return [...core, ...chosen.map((info) => info.id)].map((member) => `- goof.${member}`);
 }
 
-function describePlatforms(
-  platforms: readonly PlatformId[],
-  picked: readonly IntegrationAbi[]
-): string {
-  if (platforms.length === 0) {
-    return "This goof targets no specific streaming platform — only the neutral core (chat, its own state, controls, voice, and the language model) is available.";
+function describePicked(picked: readonly PickedId[], chosen: readonly DriverInfo[]): string {
+  if (picked.length === 0) {
+    return "This goof picked no driver: everything it can reach is in the neutral core.";
   }
-  const labels = picked.map((abi) => abi.label).join(" and ");
-  return `This goof targets ${labels}. ${picked.map((abi) => abi.summary).join(" ")}`;
+  const labels = chosen.map((info) => info.label).join(" and ");
+  return `This goof picked ${labels}. ${chosen.map((info) => info.summary).join(" ")}`;
 }
 
 /**
- * Memoized slots stay valid only while the process lives; each platform costs a compiler program per package.
- * Registering integrations drops the memoized slots.
+ * Memoized slots stay valid only while the process lives; each driver costs a compiler program per package.
+ * Registering drivers drops the memoized slots.
  */
-let registered: readonly IntegrationAbi[] = [];
+let registered: readonly DriverInfo[] = [];
 
 /** Registering changes what a surface renders, so the memoized slots are dropped. */
-export function registerIntegrations(abis: readonly IntegrationAbi[]): void {
-  registered = [...abis];
+export function registerDrivers(drivers: readonly DriverInfo[]): void {
+  registered = [...drivers];
   built.clear();
 }
 
-export function registeredIntegrations(): readonly IntegrationAbi[] {
+export function registeredDrivers(): readonly DriverInfo[] {
   return registered;
 }
 
-/** Memoized per platform set: it costs a compiler program per package and cannot change while the process lives. */
+/** Memoized per picked set: it costs a compiler program per package and cannot change while the process lives. */
 const built = new Map<string, SurfaceSlots>();
 
-function build(platforms: readonly PlatformId[]): SurfaceSlots {
-  // A platform named twice is one platform: the runtime keeps whatever the client sent.
-  const unique = [...new Set(platforms)];
+function build(picked: readonly PickedId[]): SurfaceSlots {
+  // A driver named twice is one driver: the runtime keeps whatever the client sent.
+  const unique = [...new Set(picked)];
   const key = [...unique].sort().join(",");
   const cached = built.get(key);
   if (cached) return cached;
 
   if (registered.length === 0) {
     throw new Error(
-      "No integration is registered, so no surface can be derived — call registerIntegrations([...]) first."
+      "No driver is registered, so no surface can be derived — call registerDrivers([...]) first."
     );
   }
 
-  const picked = registered.filter((abi) => unique.includes(abi.id as PlatformId));
-  const missing = unique.filter((platform) => !picked.some((abi) => abi.id === platform));
+  const chosen = registered.filter((info) => unique.includes(info.id));
+  const missing = unique.filter((id) => !chosen.some((info) => info.id === id));
   if (missing.length > 0) {
     throw new Error(
-      `No integration is registered for ${missing.join(", ")}. Registered: ` +
-        `${registered.map((abi) => abi.id).join(", ") || "none"}.`
+      `No driver is registered for ${missing.join(", ")}. Registered: ` +
+        `${registered.map((info) => info.id).join(", ") || "none"}.`
     );
   }
 
-  // An integration's declarations are in the surface only for a goof that picked it: the ABI
-  // names the files, and a registered integration nobody picked contributes nothing.
+  // A driver's declarations are in the surface only for a goof that picked it: the driver info
+  // names the files, and a registered driver nobody picked contributes nothing.
   const skip = new Set<string>(
-    registered
-      .filter((abi) => !unique.includes(abi.id as PlatformId))
-      .flatMap((abi) => abi.declarations)
+    registered.filter((info) => !unique.includes(info.id)).flatMap((info) => info.declarations)
   );
 
   const names = new Map<string, Entry>();
@@ -190,13 +188,13 @@ function build(platforms: readonly PlatformId[]): SurfaceSlots {
     }
   }
 
-  // A name no contract package emits is a typo, and a typo means the declarations this ABI
+  // A name no contract package emits is a typo, and a typo means the declarations this driver
   // contributes are never skipped — a neutral goof would be shown them.
-  for (const abi of registered) {
-    for (const declaration of abi.declarations) {
+  for (const info of registered) {
+    for (const declaration of info.declarations) {
       if (emittedPaths.has(declaration)) continue;
       throw new Error(
-        `${abi.id}: the ABI names the declaration "${declaration}", which neither ` +
+        `${info.id}: the driver names the declaration "${declaration}", which neither ` +
           `${CONTRACT_PACKAGES.join(" nor ")} emits.`
       );
     }
@@ -208,14 +206,14 @@ function build(platforms: readonly PlatformId[]): SurfaceSlots {
   const slots: SurfaceSlots = {
     surface: blocks.join("\n\n"),
     testing_surface: stripMarkers(testing).trim(),
-    capabilities: capabilityTokens(picked, names).map((capability) => `- ${capability}`).join("\n"),
+    reach: reachLines(names, chosen).join("\n"),
     controls: [...memberNames(names, "ControlKind")].sort().map((kind) => `- ${kind}`).join("\n"),
-    platforms: describePlatforms(unique, picked),
+    picked: describePicked(unique, chosen),
   };
   built.set(key, slots);
   return slots;
 }
 
-export function deriveSurface(platforms: readonly PlatformId[]): SurfaceSlots {
-  return build(platforms);
+export function deriveSurface(picked: readonly PickedId[]): SurfaceSlots {
+  return build(picked);
 }

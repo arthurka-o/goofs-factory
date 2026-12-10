@@ -6,7 +6,7 @@ The bundle you wrote for this goof does not pass, and the streamer is waiting on
 
 {{scenarios}}
 
-A sentence marked *posts as the streamer* is the licence for `chat:send`, and the only licence. If no sentence is marked, this bundle must not declare it.
+A sentence marked *posts as the streamer* is the licence to act in public, and the only licence. If no sentence is marked, this bundle must not call a function that acts in public — posting in the streamer's chat, reading outward, writing anywhere.
 
 ## Problems
 

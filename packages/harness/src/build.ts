@@ -40,11 +40,11 @@ export function createBuild(
   deps: HarnessDeps,
   open: Harness["open"] = createSession(deps)
 ): Harness["build"] {
-  return async ({ description, platforms, scenarios: submitted, override, signal, emit }) => {
+  return async ({ description, picked, scenarios: submitted, override, signal, emit }) => {
     const ctx: StageContext = { model: deps.model, emit, signal };
     // Derived once: a compiler program per package, and the same bytes for every stage that shows
     // them — which is also what lets a vendor's prefix cache serve the two code stages.
-    const slots = { ...deriveSurface(platforms), example: formatExample(deps.example) };
+    const slots = { ...deriveSurface(picked), example: formatExample(deps.example) };
     const gate = renderPrompt("system-gate", {});
     const code = renderPrompt("system-code", slots);
 
@@ -136,7 +136,7 @@ export function createBuild(
     const defects = (raw: string): { problems: Problem[]; missing: Problem[] } => {
       const tests = stripFence(raw);
       return {
-        problems: typecheckTestsFile(tests, platforms),
+        problems: typecheckTestsFile(tests, picked),
         missing: missingScenarioCases(tests, scenarios).map((scenario) => ({
           file: BUNDLE_TEST,
           line: 0,
@@ -178,7 +178,7 @@ export function createBuild(
     const files = bundleAnswerToFiles(answer, tests);
     const meta = { name: answer.name, summary: answer.summary, caveats: normalizeCaveats(answer.caveats) };
 
-    let problems = check(files, { scenarios, platforms });
+    let problems = check(files, { scenarios, picked });
     if (problems.length > 0) {
       emit({ kind: "problems", source: "checks", problems });
     } else {
@@ -189,7 +189,7 @@ export function createBuild(
     }
     if (problems.length === 0) return { outcome: "built", files, ...meta, scenarios, usage: total() };
 
-    const session = open({ files, description, platforms, scenarios, testsEditable: false, signal, emit });
+    const session = open({ files, description, picked, scenarios, testsEditable: false, signal, emit });
     const turn = await session.say(
       renderPrompt("repair", {
         ...slots,

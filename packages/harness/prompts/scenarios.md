@@ -1,12 +1,12 @@
 A streamer has described a stream segment they want built. Write the short list of sentences they will be shown before it is built, so they can catch a misunderstanding now rather than after it is code.
 
-{{platforms}}
+{{picked}}
 
-The platform can reach exactly these, and nothing else:
+The platform hands a goof these groups:
 
-{{capabilities}}
+{{reach}}
 
-Plus, always and for free: the goof's own state, a control panel, and a log. Graphics are rendered on an overlay from a fixed component library. The control panel can offer these kinds of control:
+Plus, always and for free: the goof's own state, a control panel, a clock, a dice roll, and a log. Graphics are rendered on an overlay from a fixed component library. The control panel can offer these kinds of control:
 
 {{controls}}
 

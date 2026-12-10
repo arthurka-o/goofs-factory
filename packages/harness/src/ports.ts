@@ -1,6 +1,6 @@
 import type { z } from "zod";
 import type { ModelMessage } from "ai";
-import type { GoofBundleFiles, PlatformId } from "@goofs/goof-sdk";
+import type { GoofBundleFiles, PickedId } from "@goofs/goof-sdk";
 import type { Problem, RunEvent, Scenario, Usage } from "@goofs/types";
 
 export type {
@@ -12,7 +12,7 @@ export type {
   SubmittedScenario,
   TriageReport,
 } from "@goofs/types";
-export type { PlatformId } from "@goofs/goof-sdk";
+export type { PickedId } from "@goofs/goof-sdk";
 
 /** A bundle is a set of files, always read and written as one unit: path -> contents. */
 export type BundleFiles = GoofBundleFiles;
@@ -31,7 +31,7 @@ export interface Caps {
 /** Static validation. Pure: no model, no process, no disk. */
 export type Check = (
   files: BundleFiles,
-  ctx: { scenarios: Scenario[]; platforms: PlatformId[] }
+  ctx: { scenarios: Scenario[]; picked: PickedId[] }
 ) => Problem[];
 
 /** Runs the bundle's own `logic.test.ts`. The runtime implements it in a child process. */

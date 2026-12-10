@@ -1,6 +1,6 @@
-Write the bundle for this goof: the five implementation files, and nothing else.
+Write the bundle for this goof: the four implementation files, plus a short name for it and one sentence describing what it does.
 
-When you have the full bundle, **call `submit_answer` once with the entire bundle as the arguments — every file, in the schema**. The tool call *is* the answer, and its arguments are validated against the schema before anything reaches the platform. Do not narrate the bundle in prose or summarise it before submitting: the tool call is the only place a valid answer can land.
+When you have the full bundle, **call `submit_answer` once with every field in the schema — the four files, the name, the summary and the caveats**. The tool call *is* the answer, and its arguments are validated against the schema before anything reaches the platform. Do not narrate the bundle in prose or summarise it before submitting: the tool call is the only place a valid answer can land.
 
 "{{description}}"
 
@@ -10,7 +10,7 @@ The streamer was shown these sentences and approved them. They are what this goo
 
 {{scenarios}}
 
-A sentence marked *posts as the streamer* is the licence for `chat:send`, and the only licence. If no sentence is marked, this bundle **must not declare `chat:send`**: posting under their account is something the streamer agreed to sentence by sentence, and they have not agreed to it here.
+A sentence marked *posts as the streamer* is the licence to act in public, and the only licence. If no sentence is marked, this bundle **must not call a function that acts in public** — posting in the streamer's chat, reading outward, writing anywhere: that is something the streamer agreed to sentence by sentence, and they have not agreed to it here.
 
 ## The tests it has to pass
 
