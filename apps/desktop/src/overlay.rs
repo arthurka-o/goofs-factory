@@ -10,26 +10,28 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
 
 use anyhow::{Context, Result};
+use axum::Json;
 use axum::Router;
 use axum::body::Body;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path as AxumPath, Query, State};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use goofs_protocol::{
     HealthResponse, OverlayPageConfig, OverlayServerMessage, SceneBatch, SceneBatchOp,
 };
 use hmac::{Hmac, KeyInit, Mac};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::net::TcpListener;
 use tokio::sync::broadcast;
 
 use crate::contract::{constant_time_eq, fingerprint_bytes};
-use crate::core::AppCore;
+use crate::core::{AppCore, PairingRegistry};
 use crate::instances::{BootInfo, InstanceManager};
 
 /// How many events an instance channel keeps before slow subscribers lose messages.
@@ -562,6 +564,7 @@ pub struct OverlayState {
     pub tickets: TicketSigner,
     pub assets: Arc<RwLock<AssetCatalog>>,
     pub instances: InstanceManager,
+    pub pairing: Arc<Mutex<PairingRegistry>>,
 }
 
 /// The bound overlay server.
@@ -675,10 +678,71 @@ async fn bind_listener(preferred_port: u16) -> Result<(TcpListener, u16, bool)> 
 pub fn build_router(state: OverlayState) -> Router {
     Router::new()
         .route("/health", get(health))
+        .route("/pair", post(pair))
         .route("/obs/{instance}", get(obs_page))
         .route("/obs/{instance}/assets/{hash}", get(obs_asset))
         .route("/ws/obs/{instance}", get(obs_socket))
         .with_state(state)
+}
+
+#[derive(Debug, Deserialize)]
+struct PairRequest {
+    code: String,
+}
+
+async fn pair(
+    State(state): State<OverlayState>,
+    headers: HeaderMap,
+    Json(body): Json<PairRequest>,
+) -> Response {
+    let port = state.core.config().port;
+    if let Some(denied) = reject_request(&headers, port) {
+        return denied;
+    }
+    let pairing = state
+        .pairing
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .consume(body.code.trim());
+    let Some(pairing) = pairing else {
+        return forbidden("pairing code is invalid or expired");
+    };
+    match pairing.instance_id {
+        Some(instance) => {
+            let Some(capability) = state.core.known_instance_capability(&instance) else {
+                return (StatusCode::NOT_FOUND, "unknown instance").into_response();
+            };
+            let base = format!("http://127.0.0.1:{port}");
+            (
+                StatusCode::OK,
+                Json(json!({
+                    "ok": true,
+                    "install": false,
+                    "instanceId": instance,
+                    "key": capability,
+                    "url": format!("{base}/obs/{instance}?key={capability}"),
+                    "wsUrl": format!("ws://127.0.0.1:{port}/ws/obs/{instance}?key={capability}"),
+                    "expiresAt": pairing.expires_at_ms,
+                })),
+            )
+                .into_response()
+        }
+        None => {
+            let capability = state.core.config().install_capability.clone();
+            (
+                StatusCode::OK,
+                Json(json!({
+                    "ok": true,
+                    "install": true,
+                    "instanceId": null,
+                    "key": capability,
+                    "url": format!("http://127.0.0.1:{port}/"),
+                    "expiresAt": pairing.expires_at_ms,
+                })),
+            )
+                .into_response()
+        }
+    }
 }
 
 async fn health() -> Response {

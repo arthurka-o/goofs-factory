@@ -170,6 +170,21 @@ pub enum UsageError {
 pub struct UsageBudget {
     pub max_units: Option<f64>,
     pub max_calls_per_run: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub llm_units: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tts_units: Option<f64>,
+}
+
+impl UsageBudget {
+    /// The budget of one integration kind, falling back to the shared limit.
+    pub fn max_units_for(&self, kind: &str) -> Option<f64> {
+        match kind {
+            "llm" => self.llm_units.or(self.max_units),
+            "tts" => self.tts_units.or(self.max_units),
+            _ => self.max_units,
+        }
+    }
 }
 
 impl Default for UsageBudget {
@@ -177,6 +192,8 @@ impl Default for UsageBudget {
         Self {
             max_units: None,
             max_calls_per_run: 512,
+            llm_units: None,
+            tts_units: None,
         }
     }
 }
@@ -364,6 +381,10 @@ impl UsageSink for StorageUsageSink {
 
 /// Accounting for one vendor.
 pub trait UsageAdapter: Send + Sync {
+    /// The settled total of one vendor account in the durable ledger.
+    fn settled(&self, _vendor: &str, _account: &str) -> Result<f64, UsageError> {
+        Ok(0.0)
+    }
     /// Reserves the worst case before the call.
     fn reserve(
         &self,
@@ -419,6 +440,10 @@ impl LocalUsageCounter {
 }
 
 impl UsageAdapter for LocalUsageCounter {
+    fn settled(&self, vendor: &str, account: &str) -> Result<f64, UsageError> {
+        Ok(LocalUsageCounter::settled(self, vendor, account))
+    }
+
     fn reserve(
         &self,
         vendor: &str,
@@ -493,6 +518,10 @@ impl PersistedUsageCounter {
 }
 
 impl UsageAdapter for PersistedUsageCounter {
+    fn settled(&self, vendor: &str, account: &str) -> Result<f64, UsageError> {
+        self.sink.settled(vendor, account)
+    }
+
     fn reserve(
         &self,
         vendor: &str,
@@ -563,6 +592,21 @@ impl FakeUsageAdapter {
 }
 
 impl UsageAdapter for FakeUsageAdapter {
+    fn settled(&self, vendor: &str, account: &str) -> Result<f64, UsageError> {
+        Ok(self
+            .entries
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .iter()
+            .filter(|entry| {
+                entry.vendor == vendor
+                    && entry.account == account
+                    && entry.kind == UsageKind::Settle
+            })
+            .map(|entry| entry.units)
+            .sum())
+    }
+
     fn reserve(
         &self,
         vendor: &str,
@@ -634,14 +678,14 @@ struct LedgerState {
 #[derive(Clone)]
 pub struct UsageLedger {
     adapter: Arc<dyn UsageAdapter>,
-    budget: UsageBudget,
+    budget: Arc<Mutex<UsageBudget>>,
     state: Arc<Mutex<LedgerState>>,
 }
 
 impl std::fmt::Debug for UsageLedger {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("UsageLedger")
-            .field("budget", &self.budget)
+            .field("budget", &self.budget())
             .field("state", &self.snapshot())
             .finish()
     }
@@ -652,7 +696,7 @@ impl UsageLedger {
     pub fn new(adapter: Arc<dyn UsageAdapter>, budget: UsageBudget) -> Self {
         Self {
             adapter,
-            budget,
+            budget: Arc::new(Mutex::new(budget)),
             state: Arc::new(Mutex::new(LedgerState::default())),
         }
     }
@@ -664,7 +708,23 @@ impl UsageLedger {
 
     /// The configured budget.
     pub fn budget(&self) -> UsageBudget {
-        self.budget
+        *self
+            .budget
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Replaces the configured budget after the settings change.
+    pub fn set_budget(&self, budget: UsageBudget) {
+        *self
+            .budget
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = budget;
+    }
+
+    /// The settled total of one vendor account, persisted across runs.
+    pub fn settled_total(&self, vendor: &str, account: &str) -> Result<f64, UsageError> {
+        self.adapter.settled(vendor, account)
     }
 
     /// Starts a new run; the call counter goes back to zero.
@@ -685,12 +745,13 @@ impl UsageLedger {
         idempotency_key: &str,
     ) -> Result<Reservation, UsageError> {
         let worst_case = estimate.worst_case(max_output_units);
+        let budget = self.budget();
         {
             let mut state = self.lock();
-            if state.calls >= self.budget.max_calls_per_run {
+            if state.calls >= budget.max_calls_per_run {
                 return Err(UsageError::BudgetExceeded);
             }
-            if let Some(limit) = self.budget.max_units
+            if let Some(limit) = budget.max_units
                 && state.settled_units + state.reserved_units + worst_case > limit
             {
                 return Err(UsageError::BudgetExceeded);
@@ -742,12 +803,13 @@ impl UsageLedger {
     /// The state of the current run.
     pub fn snapshot(&self) -> UsageSnapshot {
         let state = self.lock();
+        let budget = self.budget();
         UsageSnapshot {
             calls_this_run: state.calls,
-            max_calls_per_run: self.budget.max_calls_per_run,
+            max_calls_per_run: budget.max_calls_per_run,
             reserved_units: state.reserved_units,
             settled_units: state.settled_units,
-            budget_units: self.budget.max_units,
+            budget_units: budget.max_units,
         }
     }
 

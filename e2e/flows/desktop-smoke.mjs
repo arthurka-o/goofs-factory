@@ -68,6 +68,32 @@ export default async function run() {
     const port = desktop.ready.port;
     const base = desktop.ready.url;
     const key = created.capability;
+    const pairInstance = await desktop.rpc("instances.create", { goofId: "chat-chaos-meter", id: "pairme" });
+    const pairIssue = await desktop.rpc("overlay.pair", { instanceId: "pairme" });
+    assert(/^\d{6}$/.test(pairIssue.code) && pairIssue.instanceId === "pairme" && pairIssue.expiresAt > Date.now(), "a single-use pairing code is issued for an instance");
+    const pairPost = (code, headers = {}) => fetch(base + "/pair", {
+      method: "POST",
+      headers: { "content-type": "application/json", ...headers },
+      body: JSON.stringify({ code }),
+    });
+    assertEqual((await pairPost(pairIssue.code, { Origin: "http://evil.example" })).status, 403, "a cross-origin pairing request is refused before consuming the code");
+    const paired = await pairPost(pairIssue.code);
+    assertEqual(paired.status, 200, "a pairing code is exchanged once");
+    const pairedBody = await paired.json();
+    assert(pairedBody.ok === true && pairedBody.instanceId === "pairme" && pairedBody.key === pairInstance.capability && pairedBody.url.includes("?key=" + pairInstance.capability), "pairing returns the instance capability and browser-source URL");
+    assertEqual((await pairPost(pairIssue.code)).status, 403, "a pairing code is single use");
+    assertEqual((await pairPost("bad")).status, 403, "an unknown pairing code is refused");
+    const rotated = await desktop.rpc("overlay.rotate", { instanceId: "pairme" });
+    assert(rotated.key && rotated.key !== pairInstance.capability && rotated.instanceId === "pairme", "the instance capability rotates");
+    assertEqual((await fetch(base + "/obs/pairme?key=" + pairInstance.capability)).status, 403, "the old instance capability stops working");
+    assertEqual((await fetch(base + "/obs/pairme?key=" + rotated.key)).status, 200, "the rotated instance capability reaches the overlay");
+    const installRotated = await desktop.rpc("overlay.rotate", {});
+    assert(installRotated.install === true && /^[0-9a-f]{48}$/.test(installRotated.key), "the install capability rotates");
+    const installIssue = await desktop.rpc("overlay.pair", {});
+    assert(installIssue.instanceId === null && /^\d{6}$/.test(installIssue.code), "an install pairing code is issued");
+    const installPair = await (await pairPost(installIssue.code)).json();
+    assert(installPair.install === true && installPair.key === installRotated.key, "an install pairing code returns the rotated install capability");
+    await desktop.rpc("instances.delete", { instanceId: "pairme" });
     const pagePath = "/obs/ccm?key=" + key;
     const missing = await fetch(base + "/obs/ccm");
     assertEqual(missing.status, 403, "overlay page without a key is forbidden");

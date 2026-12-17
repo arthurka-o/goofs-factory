@@ -67,6 +67,10 @@ export default async function run() {
   const overlaySource = read("apps/desktop/src/overlay.rs");
   assert(overlaySource.includes("default-src 'none';") && overlaySource.includes("connect-src 'self' ws://127.0.0.1:") && overlaySource.includes("frame-ancestors 'none';"), "desktop overlay server sends a strict CSP");
   assert(overlaySource.includes("host_is_allowed") && overlaySource.includes("origin_is_allowed") && overlaySource.includes("fetch_site_is_allowed"), "loopback server checks Host, Origin and Sec-Fetch-Site");
+  assert(overlaySource.includes('.route("/pair", post(pair))') && overlaySource.includes("PairingRegistry"), "loopback server exchanges single-use pairing codes");
+  const coreSource = read("apps/desktop/src/core.rs");
+  assert(coreSource.includes("allow_env_store") && coreSource.includes("cfg!(debug_assertions)") && coreSource.includes("GOOFS_FILE_SECRETS"), "the file-secret env override is gated to test and debug builds");
+  assert(coreSource.includes("rotate_install_capability") && coreSource.includes("rotate_instance_capability"), "the install and instance capabilities are rotatable");
 
   const permissions = read("apps/desktop/src/agent/permissions.rs");
   assert(/policy\.push\(ACTION_SHELL,\s*"\*",\s*PermissionEffect::Deny\)/.test(permissions), "standard agent policy denies the shell");

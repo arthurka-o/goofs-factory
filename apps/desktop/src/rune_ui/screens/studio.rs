@@ -72,6 +72,7 @@ pub fn view(state: &Ui, pal: &Pal) -> El {
     body = body.child(permissions_card(pal, goof));
     body = body.child(state_card(state, pal, goof));
     body = body.child(panel_card(state, pal, goof));
+    body = body.child(candidates_card(state, pal, goof));
 
     col().w_full().h_full().gap(8.0).child(header).child(
         body.scroll(rune::ScrollSpec::default())
@@ -293,6 +294,78 @@ fn panel_card(state: &Ui, pal: &Pal, goof: &GoofRow) -> El {
             out = out.child(section(pal, "Candidate preview"));
             out = out.child(panel_host::render(state, pal, candidate, &value));
         }
+    }
+    out
+}
+
+fn candidates_card(state: &Ui, pal: &Pal, goof: &GoofRow) -> El {
+    let mut out = titled_card(
+        pal,
+        "Candidates",
+        Some("Staged drafts that passed their checks"),
+    );
+    let rows: Vec<_> = state
+        .snapshot
+        .candidates
+        .iter()
+        .filter(|candidate| candidate.goof_id == goof.id)
+        .collect();
+    if rows.is_empty() {
+        out = out.child(status_dot(pal, "No staged candidate", Tone::Muted));
+        return out;
+    }
+    for candidate in rows {
+        out = out.child(divider(pal));
+        out = out.child(key_value(pal, "Candidate", &candidate.id));
+        out = out.child(key_value(pal, "Kind", &candidate.kind));
+        out = out.child(key_value(pal, "Status", &candidate.status));
+        out = out.child(key_value(pal, "Preview", &candidate.preview_status));
+        if candidate.test_diff {
+            out = out.child(status_dot(
+                pal,
+                "The candidate changes the scenario tests",
+                Tone::Warning,
+            ));
+        }
+        if candidate.view_changed {
+            out = out.child(status_dot(
+                pal,
+                "The candidate changes the view",
+                Tone::Warning,
+            ));
+        }
+        if candidate.requires_reset {
+            out = out.child(status_dot(
+                pal,
+                "Accepting resets the instance state",
+                Tone::Warning,
+            ));
+        }
+        for error in candidate.errors.iter().take(4) {
+            out = out.child(status_dot(pal, error, Tone::Danger));
+        }
+        let mut actions = row().w_full().gap(8.0);
+        if candidate.ready {
+            let id = candidate.id.clone();
+            let accept_tests = candidate.test_diff;
+            let accept_view = candidate.view_changed;
+            let reset_state = candidate.requires_reset;
+            actions = actions.child(button(pal, "Accept candidate").on_press(move |s: &mut Ui| {
+                s.send(Command::GoofAccept {
+                    candidate_id: id.clone(),
+                    accept_test_changes: accept_tests,
+                    accept_view_change: accept_view,
+                    reset_state,
+                })
+            }));
+        }
+        let reject_id = candidate.id.clone();
+        actions = actions.child(neutral_button(pal, "Reject").on_press(move |s: &mut Ui| {
+            s.send(Command::GoofReject {
+                candidate_id: reject_id.clone(),
+            })
+        }));
+        out = out.child(actions);
     }
     out
 }

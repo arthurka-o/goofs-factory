@@ -1242,6 +1242,31 @@ impl Storage {
         })
     }
 
+    /// Lists the local usage ledger entries, oldest first.
+    pub fn usage_entries(&self) -> StorageResult<Vec<UsageRecord>> {
+        self.with_writer(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT id, vendor, account, operation, units, kind, idempotency_key, created_at
+                 FROM usage_local ORDER BY created_at, id",
+            )?;
+            let rows = stmt
+                .query_map([], |row| {
+                    Ok(UsageRecord {
+                        id: row.get(0)?,
+                        vendor: row.get(1)?,
+                        account: row.get(2)?,
+                        operation: row.get(3)?,
+                        units: row.get(4)?,
+                        kind: row.get(5)?,
+                        idempotency_key: row.get(6)?,
+                        created_at: row.get(7)?,
+                    })
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(rows)
+        })
+    }
+
     /// Stores Twitch token metadata; the secret stays in the keychain.
     pub fn upsert_twitch_token(&self, meta: &TwitchTokenMeta) -> StorageResult<()> {
         self.with_writer(|conn| {

@@ -123,7 +123,12 @@ impl PairingRegistry {
     /// Issues a pairing code valid for one minute.
     pub fn issue(&mut self, instance_id: Option<String>) -> PairingCode {
         self.expire();
-        let code = format!("{:06}", rand::random::<u32>() % 1_000_000);
+        let code = loop {
+            let candidate = format!("{:06}", rand::random::<u32>() % 1_000_000);
+            if !self.codes.iter().any(|existing| existing.code == candidate) {
+                break candidate;
+            }
+        };
         let pairing = PairingCode {
             code,
             instance_id,
@@ -136,7 +141,9 @@ impl PairingRegistry {
     /// Consumes a pairing code when it is valid and unused.
     pub fn consume(&mut self, code: &str) -> Option<PairingCode> {
         self.expire();
-        let index = self.codes.iter().position(|c| c.code == code)?;
+        let index = self.codes.iter().position(|existing| {
+            crate::contract::constant_time_eq(existing.code.as_bytes(), code.as_bytes())
+        })?;
         Some(self.codes.remove(index))
     }
 
@@ -228,9 +235,14 @@ impl AppCore {
         }
         save_config(&paths.service_file, &config)?;
 
-        let force_file_store = std::env::var("GOOFS_FILE_SECRETS")
+        let requested_file_store = std::env::var("GOOFS_FILE_SECRETS")
             .map(|value| value == "1" || value.eq_ignore_ascii_case("true"))
             .unwrap_or(false);
+        let allow_env_store = options.mode.test_mode || cfg!(debug_assertions);
+        if requested_file_store && !allow_env_store {
+            tracing::warn!("GOOFS_FILE_SECRETS is ignored in release builds");
+        }
+        let force_file_store = requested_file_store && allow_env_store;
         let secrets: Arc<dyn SecretStore> = if options.mode.test_mode || force_file_store {
             Arc::new(FileSecretStore::new(paths.secrets.clone()))
         } else if KeychainSecretStore::available() {
@@ -308,6 +320,33 @@ impl AppCore {
         self.save_config()
     }
 
+    /// Rotates the per-install capability key and invalidates existing tickets.
+    pub fn rotate_install_capability(&self) -> Result<String> {
+        let key = random_capability();
+        {
+            let mut config = self.config_mut();
+            config.install_capability = key.clone();
+            config.ticket_secret = hex::encode(rand::random::<[u8; 32]>());
+            config.updated_at = now_ms();
+        }
+        self.save_config()?;
+        Ok(key)
+    }
+
+    /// Replaces the capability key of one instance.
+    pub fn rotate_instance_capability(&self, instance_id: &str) -> Result<String> {
+        let key = random_capability();
+        {
+            let mut config = self.config_mut();
+            config
+                .instances
+                .insert(instance_id.to_string(), key.clone());
+            config.updated_at = now_ms();
+        }
+        self.save_config()?;
+        Ok(key)
+    }
+
     /// Capability key of one instance.
     pub fn instance_capability(&self, instance_id: &str) -> Result<String> {
         let key = self.config_mut().instance_capability(instance_id);
@@ -352,7 +391,6 @@ impl AppCore {
 pub struct AppState {
     core: AppCore,
     services: Arc<DesktopServices>,
-    pairing: PairingRegistry,
     shutdown: Arc<AtomicBool>,
     notify: Arc<tokio::sync::Notify>,
 }
@@ -364,7 +402,6 @@ impl AppState {
         Ok(Self {
             core,
             services: Arc::new(services),
-            pairing: PairingRegistry::default(),
             shutdown: Arc::new(AtomicBool::new(false)),
             notify: Arc::new(tokio::sync::Notify::new()),
         })
@@ -388,6 +425,7 @@ impl AppState {
             tickets: self.core.ticket_signer(),
             assets: self.services.assets.clone(),
             instances: self.services.instances.clone(),
+            pairing: self.services.pairing.clone(),
         }
     }
 
@@ -401,9 +439,9 @@ impl AppState {
         &mut self.core
     }
 
-    /// The pairing code registry.
-    pub fn pairing(&mut self) -> &mut PairingRegistry {
-        &mut self.pairing
+    /// The shared pairing code registry.
+    pub fn pairing(&self) -> Arc<std::sync::Mutex<PairingRegistry>> {
+        self.services.pairing.clone()
     }
 
     /// Whether a shutdown was requested.

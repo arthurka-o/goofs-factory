@@ -126,7 +126,8 @@ JSON-RPC, kill tree), `core` (application state/service facade), `rune_ui` (Rune
   snapshot/restore`, `workspace.tree/read/write/apply`, `session.create/message/approve/
   resume/cancel`, `codemode.approve/list`, `obs.connect/read/write/revert/confirm/pending/status`,
   `twitch.connect/status/scopes/emit/chatRead/authBegin/authPoll`, `extensions.install/list/reload/consent`,
-  `panel.compile/consent`, `library.*`, `usage.read`, `shutdown`. Responses
+  `panel.compile/consent`, `library.*`, `usage.read`, `usage.vendor`, `settings.set`,
+  `overlay.pair/rotate`, `shutdown`. Responses
   `{ id, ok, value? / error? }`; ready line `{ event: "ready", url, port, pid }`.
 
 ## Server (apps/server)

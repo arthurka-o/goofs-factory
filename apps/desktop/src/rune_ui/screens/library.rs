@@ -4,8 +4,10 @@ use rune::{El, col, el, row, text};
 
 use crate::rune_ui::app::page_header;
 use crate::rune_ui::screens::Screen;
-use crate::rune_ui::theme::{Pal, Tone, UI, UI_MED};
-use crate::rune_ui::widgets::{badge, button, card, empty, neutral_button, section, status_dot};
+use crate::rune_ui::theme::{Pal, Tone, UI, UI_MED, UI_SMALL};
+use crate::rune_ui::widgets::{
+    badge, button, card, empty, key_value, neutral_button, section, status_dot, titled_card,
+};
 use crate::rune_ui::{Command, Ui};
 
 /// The library of the workspace.
@@ -46,29 +48,135 @@ pub fn view(state: &Ui, pal: &Pal) -> El {
         ],
     );
 
-    col()
-        .w_full()
-        .h_full()
-        .gap(8.0)
-        .child(header)
-        .child(
-            crate::rune_ui::widgets::field(
-                pal,
-                state.input("library.search"),
-                "Search the library",
-            )
+    let mut body = col().w_full().h_full().gap(8.0).child(header);
+    body = body.child(
+        crate::rune_ui::widgets::field(pal, state.input("library.search"), "Search the library")
             .on_edit(|s: &mut Ui| s.input_mut("library.search")),
-        )
-        .child(
-            rows.scroll(rune::ScrollSpec::default())
-                .shrink()
-                .min_h(0.0)
-                .grow(1.0),
-        )
+    );
+    body = body.child(
+        row()
+            .w_full()
+            .gap(8.0)
+            .items_center()
+            .child(
+                crate::rune_ui::widgets::field(
+                    pal,
+                    state.input("library.importPath"),
+                    "/path/to/file.goof",
+                )
+                .grow(1.0)
+                .on_edit(|s: &mut Ui| s.input_mut("library.importPath")),
+            )
+            .child(neutral_button(pal, "Import goof").on_press(|s: &mut Ui| {
+                let path = s.input_text("library.importPath");
+                if !path.trim().is_empty() {
+                    s.send(Command::GoofImport { path });
+                }
+            })),
+    );
+    if let Some(pending) = state.snapshot.pending_import.as_ref() {
+        body = body.child(import_card(pal, pending));
+    }
+    if !state.snapshot.curated.is_empty() {
+        let mut curated = titled_card(
+            pal,
+            "Curated library",
+            Some("Signed artifacts cached from the server"),
+        );
+        for item in &state.snapshot.curated {
+            let id = item.id.clone();
+            curated = curated.child(
+                row()
+                    .w_full()
+                    .gap(8.0)
+                    .items_center()
+                    .child(
+                        text(format!("{} · {}", item.id, item.version))
+                            .font(UI)
+                            .color(pal.text),
+                    )
+                    .child(badge(pal, &item.channel, Tone::Muted))
+                    .child(section(pal, &format!("{} bytes", item.bytes)))
+                    .child(el().grow(1.0))
+                    .child(neutral_button(pal, "Install").on_press(move |s: &mut Ui| {
+                        s.send(Command::LibraryInstall { id: id.clone() });
+                    })),
+            );
+        }
+        body = body.child(curated);
+    }
+    body.child(
+        rows.scroll(rune::ScrollSpec::default())
+            .shrink()
+            .min_h(0.0)
+            .grow(1.0),
+    )
+}
+
+fn import_card(pal: &Pal, pending: &crate::rune_ui::model::ImportRow) -> El {
+    let mut out = titled_card(
+        pal,
+        "Staged import",
+        Some("Review the package before installing it"),
+    );
+    out = out.child(key_value(
+        pal,
+        "Goof",
+        &format!("{} · {}", pending.name, pending.goof_id),
+    ));
+    if !pending.version.is_empty() {
+        out = out.child(key_value(pal, "Version", &pending.version));
+    }
+    out = out.child(key_value(pal, "Signature", &pending.signature));
+    out = out.child(key_value(
+        pal,
+        "Checks",
+        if pending.ok { "passed" } else { "failed" },
+    ));
+    if !pending.permissions.is_empty() {
+        out = out.child(section(pal, "Permissions"));
+        for permission in &pending.permissions {
+            out = out.child(
+                text(permission.clone())
+                    .font(UI_SMALL)
+                    .color(pal.text_muted),
+            );
+        }
+    }
+    if !pending.warnings.is_empty() {
+        out = out.child(section(pal, "Warnings"));
+        for warning in &pending.warnings {
+            out = out.child(
+                text(warning.clone())
+                    .font(UI_SMALL)
+                    .color(pal.text_muted)
+                    .wrap(),
+            );
+        }
+    }
+    let session = pending.session_id.clone();
+    let mut buttons = row().w_full().gap(8.0).wrap();
+    for (decision, label) in [
+        ("install_disabled", "Install disabled"),
+        ("keep_both", "Keep both"),
+        ("replace_archive", "Replace"),
+        ("fork", "Fork"),
+    ] {
+        let session_id = session.clone();
+        let decision = decision.to_string();
+        buttons = buttons.child(neutral_button(pal, label).on_press(move |s: &mut Ui| {
+            s.send(Command::ImportDecide {
+                session_id: session_id.clone(),
+                decision: decision.clone(),
+            });
+        }));
+    }
+    out.child(buttons)
 }
 
 fn goof_card(pal: &Pal, goof: &crate::rune_ui::model::GoofRow) -> El {
     let id = goof.id.clone();
+    let export_id = goof.id.clone();
     let origin = if goof.origin == "workspace" {
         "workspace"
     } else {
@@ -92,6 +200,11 @@ fn goof_card(pal: &Pal, goof: &crate::rune_ui::model::GoofRow) -> El {
                     instance_id: s.focus.instance_id.clone(),
                 });
                 s.goto(Screen::Studio);
+            }))
+            .child(neutral_button(pal, "Export").on_press(move |s: &mut Ui| {
+                s.send(Command::GoofExport {
+                    goof_id: export_id.clone(),
+                });
             })),
     );
     if !goof.description.is_empty() {

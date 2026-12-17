@@ -24,8 +24,9 @@ use crate::integrations::twitch::{
 use crate::storage::{SessionRecord, TwitchTokenMeta, now_ms};
 
 use super::model::{
-    self, CoreCtx, Focus, GoofRow, KEY_OBS_MODE, KEY_OBS_URL, KEY_THEME, KEY_TWITCH_IDENTITY,
-    ObsPendingRow, Probe, Snapshot,
+    self, CandidateRow, CoreCtx, CuratedRow, ExtensionRow, Focus, GoofRow, ImportRow,
+    KEY_LLM_BUDGET, KEY_OBS_MODE, KEY_OBS_URL, KEY_THEME, KEY_TTS_BUDGET, KEY_TWITCH_IDENTITY,
+    ObsPendingRow, Probe, Snapshot, UpdateRow,
 };
 use super::panel_host::{self, PanelEntry};
 
@@ -148,6 +149,48 @@ pub enum Command {
         action_id: String,
         payload: Option<Value>,
     },
+    OverlayPair {
+        instance_id: Option<String>,
+    },
+    OverlayRotate {
+        instance_id: Option<String>,
+    },
+    GoofExport {
+        goof_id: String,
+    },
+    GoofImport {
+        path: String,
+    },
+    ImportDecide {
+        session_id: String,
+        decision: String,
+    },
+    LibraryInstall {
+        id: String,
+    },
+    GoofAccept {
+        candidate_id: String,
+        accept_test_changes: bool,
+        accept_view_change: bool,
+        reset_state: bool,
+    },
+    GoofReject {
+        candidate_id: String,
+    },
+    ExtensionInstall {
+        path: String,
+    },
+    ExtensionReload {
+        id: String,
+        version: String,
+    },
+    ExtensionConsent {
+        id: String,
+        version: String,
+        tree_sha256: String,
+        granted: bool,
+    },
+    UpdatesDownload,
 }
 
 /// The level of a notice the window shows as a toast.
@@ -244,6 +287,7 @@ struct Worker {
     pending: Option<PendingTwitch>,
     probed_obs: bool,
     server_pending: bool,
+    update_manifest: Option<Value>,
 }
 
 impl Worker {
@@ -260,6 +304,7 @@ impl Worker {
             pending: None,
             probed_obs: false,
             server_pending: false,
+            update_manifest: None,
         }
     }
 
@@ -292,6 +337,37 @@ impl Worker {
             self.panels = model::load_panels(&self.ctx);
             self.panels_at = now;
         }
+        let candidates = self
+            .state
+            .services()
+            .goofs
+            .candidates(self.focus.goof_id.as_deref())
+            .unwrap_or_default()
+            .into_iter()
+            .take(32)
+            .map(candidate_row)
+            .collect();
+        let extensions = self
+            .state
+            .services()
+            .goofs
+            .extensions_list()
+            .unwrap_or_default()
+            .into_iter()
+            .map(extension_row)
+            .collect();
+        let curated = self
+            .state
+            .services()
+            .goofs
+            .library_list()
+            .unwrap_or_default()
+            .iter()
+            .filter_map(curated_row)
+            .collect();
+        self.probe.candidates = candidates;
+        self.probe.extensions = extensions;
+        self.probe.curated = curated;
         self.refresh_obs_pending();
         model::build(
             &self.ctx,
@@ -429,6 +505,36 @@ impl Worker {
                     Err(error) => vec![Notice::error("The panel could not be withdrawn", error)],
                 }
             }
+            Command::OverlayPair { instance_id } => self.overlay_pair(instance_id),
+            Command::OverlayRotate { instance_id } => self.overlay_rotate(instance_id),
+            Command::GoofExport { goof_id } => self.goof_export(&goof_id),
+            Command::GoofImport { path } => self.goof_import(&path),
+            Command::ImportDecide {
+                session_id,
+                decision,
+            } => self.import_decide(&session_id, &decision),
+            Command::LibraryInstall { id } => self.library_install(&id),
+            Command::GoofAccept {
+                candidate_id,
+                accept_test_changes,
+                accept_view_change,
+                reset_state,
+            } => self.goof_accept(
+                &candidate_id,
+                accept_test_changes,
+                accept_view_change,
+                reset_state,
+            ),
+            Command::GoofReject { candidate_id } => self.goof_reject(&candidate_id),
+            Command::ExtensionInstall { path } => self.extension_install(&path),
+            Command::ExtensionReload { id, version } => self.extension_reload(&id, &version),
+            Command::ExtensionConsent {
+                id,
+                version,
+                tree_sha256,
+                granted,
+            } => self.extension_consent(&id, &version, &tree_sha256, granted),
+            Command::UpdatesDownload => self.updates_download(),
             Command::PanelAction {
                 panel_id,
                 action_id,
@@ -465,7 +571,12 @@ impl Worker {
 
     fn set_setting(&mut self, key: &str, value: &str) -> Vec<Notice> {
         match self.ctx.storage.set_setting(key, value) {
-            Ok(()) => Vec::new(),
+            Ok(()) => {
+                if key == KEY_LLM_BUDGET || key == KEY_TTS_BUDGET {
+                    self.state.services().reload_usage_budget();
+                }
+                Vec::new()
+            }
             Err(error) => vec![Notice::error(
                 "The setting was not stored",
                 error.to_string(),
@@ -1431,16 +1542,32 @@ impl Worker {
     fn updates_check(&mut self) -> Vec<Notice> {
         match self.state.services().server_updates_check(0, "stable") {
             Ok(value) => {
-                if value
+                let available = value
                     .get("updateAvailable")
                     .and_then(Value::as_bool)
-                    .unwrap_or(false)
-                {
-                    let release = value
-                        .get("releaseId")
-                        .and_then(Value::as_str)
-                        .unwrap_or("new release");
-                    vec![Notice::info("Update available", release.to_string())]
+                    .unwrap_or(false);
+                let release = value
+                    .get("releaseId")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string();
+                let sequence = value.get("sequence").and_then(Value::as_i64).unwrap_or(0);
+                self.update_manifest = value.get("manifest").cloned();
+                self.probe.update = Some(UpdateRow {
+                    release_id: release.clone(),
+                    sequence,
+                    available,
+                    downloaded_path: None,
+                });
+                if available {
+                    vec![Notice::info(
+                        "Update available",
+                        if release.is_empty() {
+                            "new release".to_string()
+                        } else {
+                            release
+                        },
+                    )]
                 } else {
                     vec![Notice::info("Goofs Factory is current", String::new())]
                 }
@@ -1448,6 +1575,380 @@ impl Worker {
             Err(error) => vec![Notice::error("The update check failed", error.to_string())],
         }
     }
+
+    fn updates_download(&mut self) -> Vec<Notice> {
+        let Some(manifest) = self.update_manifest.clone() else {
+            return vec![Notice::error(
+                "No checked update",
+                "Check for updates before downloading a release.".to_string(),
+            )];
+        };
+        match self.state.services().server_updates_download(&manifest) {
+            Ok(value) => {
+                let path = value
+                    .get("path")
+                    .and_then(Value::as_str)
+                    .map(str::to_string);
+                if let Some(update) = self.probe.update.as_mut() {
+                    update.downloaded_path = path.clone();
+                }
+                vec![Notice::success(
+                    "Update downloaded and verified",
+                    path.unwrap_or_default(),
+                )]
+            }
+            Err(error) => vec![Notice::error(
+                "The update download failed",
+                error.to_string(),
+            )],
+        }
+    }
+
+    fn goof_export(&mut self, goof_id: &str) -> Vec<Notice> {
+        match self.state.services().goofs.export(goof_id, None) {
+            Ok(result) => {
+                let dir = self.ctx.paths.workspace.join("exports");
+                if let Err(error) = std::fs::create_dir_all(&dir) {
+                    return vec![Notice::error(
+                        "The export directory failed",
+                        error.to_string(),
+                    )];
+                }
+                let path = dir.join(format!("{}-{}.goof", result.id, result.version));
+                match std::fs::write(&path, &result.bytes) {
+                    Ok(()) => vec![Notice::success(
+                        "Goof exported",
+                        format!("{} · {}", path.display(), result.package_digest),
+                    )],
+                    Err(error) => vec![Notice::error(
+                        "The export was not written",
+                        error.to_string(),
+                    )],
+                }
+            }
+            Err(error) => vec![Notice::error(
+                "The goof was not exported",
+                error.to_string(),
+            )],
+        }
+    }
+
+    fn goof_import(&mut self, path: &str) -> Vec<Notice> {
+        let bytes = match crate::goofs::fsutil::read_bounded(
+            std::path::Path::new(path),
+            64 * 1024 * 1024,
+        ) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                return vec![Notice::error(
+                    "The package could not be read",
+                    error.to_string(),
+                )];
+            }
+        };
+        match self
+            .state
+            .services()
+            .goofs
+            .import(&bytes, goofs_protocol::SignatureStatus::Unsigned)
+        {
+            Ok(session) => {
+                let ok = session.ok;
+                let id = session.manifest.id.clone();
+                self.probe.pending_import = Some(import_row(session));
+                if ok {
+                    vec![Notice::info("Package staged", id)]
+                } else {
+                    vec![Notice::warning("Package staged but its checks failed", id)]
+                }
+            }
+            Err(error) => vec![Notice::error(
+                "The package was not staged",
+                error.to_string(),
+            )],
+        }
+    }
+
+    fn import_decide(&mut self, session_id: &str, decision: &str) -> Vec<Notice> {
+        let decision: goofs_protocol::GoofImportDecision =
+            match serde_json::from_value(Value::String(decision.to_string())) {
+                Ok(decision) => decision,
+                Err(error) => {
+                    return vec![Notice::error("Unknown import decision", error.to_string())];
+                }
+            };
+        let request = crate::goofs::records::ImportDecisionRequest {
+            session_id: session_id.to_string(),
+            decision,
+            consents: Vec::new(),
+            new_id: None,
+        };
+        match self.state.services().goofs.decide_import(request) {
+            Ok(outcome) => {
+                self.probe.pending_import = None;
+                self.invalidate();
+                vec![Notice::success(
+                    "Import installed",
+                    format!("{} · enabled={}", outcome.goof_id, outcome.enabled),
+                )]
+            }
+            Err(error) => vec![Notice::error(
+                "The import was not installed",
+                error.to_string(),
+            )],
+        }
+    }
+
+    fn library_install(&mut self, id: &str) -> Vec<Notice> {
+        match self.state.services().goofs.library_install(id) {
+            Ok(session) => {
+                let goof_id = session.manifest.id.clone();
+                self.probe.pending_import = Some(import_row(session));
+                vec![Notice::info("Curated goof staged", goof_id)]
+            }
+            Err(error) => vec![Notice::error(
+                "The curated goof was not staged",
+                error.to_string(),
+            )],
+        }
+    }
+
+    fn goof_accept(
+        &mut self,
+        candidate_id: &str,
+        accept_test_changes: bool,
+        accept_view_change: bool,
+        reset_state: bool,
+    ) -> Vec<Notice> {
+        let options = crate::goofs::service::AcceptOptions {
+            accept_test_changes,
+            accept_view_change,
+            skip_preview: false,
+            reset_state,
+        };
+        match self.state.services().goofs.accept(candidate_id, options) {
+            Ok(outcome) => {
+                self.invalidate();
+                vec![Notice::success(
+                    "Candidate accepted",
+                    format!("{} · {}", outcome.version, outcome.tree_sha256),
+                )]
+            }
+            Err(error) => vec![Notice::error(
+                "The candidate was not accepted",
+                error.to_string(),
+            )],
+        }
+    }
+
+    fn goof_reject(&mut self, candidate_id: &str) -> Vec<Notice> {
+        match self.state.services().goofs.reject(candidate_id) {
+            Ok(()) => {
+                self.invalidate();
+                vec![Notice::info("Candidate rejected", candidate_id.to_string())]
+            }
+            Err(error) => vec![Notice::error(
+                "The candidate was not rejected",
+                error.to_string(),
+            )],
+        }
+    }
+
+    fn extension_install(&mut self, path: &str) -> Vec<Notice> {
+        match self
+            .state
+            .services()
+            .goofs
+            .extensions_install(std::path::Path::new(path))
+        {
+            Ok(version) => {
+                self.invalidate();
+                vec![Notice::success(
+                    "Extension installed",
+                    format!(
+                        "{}@{} · {}",
+                        version.id, version.version, version.tree_sha256
+                    ),
+                )]
+            }
+            Err(error) => vec![Notice::error(
+                "The extension was not installed",
+                error.to_string(),
+            )],
+        }
+    }
+
+    fn extension_reload(&mut self, id: &str, version: &str) -> Vec<Notice> {
+        match self.state.services().goofs.extensions_reload(id, version) {
+            Ok(version) => {
+                self.invalidate();
+                vec![Notice::info(
+                    "Extension reloaded",
+                    format!(
+                        "{}@{} · {}",
+                        version.id, version.version, version.tree_sha256
+                    ),
+                )]
+            }
+            Err(error) => vec![Notice::error(
+                "The extension was not reloaded",
+                error.to_string(),
+            )],
+        }
+    }
+
+    fn extension_consent(
+        &mut self,
+        id: &str,
+        version: &str,
+        tree_sha256: &str,
+        granted: bool,
+    ) -> Vec<Notice> {
+        match self
+            .state
+            .services()
+            .goofs
+            .extensions_consent(id, version, tree_sha256, granted)
+        {
+            Ok(version) => {
+                self.invalidate();
+                let label = if granted {
+                    "Extension allowed"
+                } else {
+                    "Extension withdrawn"
+                };
+                vec![Notice::success(
+                    label,
+                    format!(
+                        "{}@{} · active={}",
+                        version.id, version.version, version.active
+                    ),
+                )]
+            }
+            Err(error) => vec![Notice::error(
+                "The extension decision failed",
+                error.to_string(),
+            )],
+        }
+    }
+
+    fn overlay_pair(&mut self, instance_id: Option<String>) -> Vec<Notice> {
+        let pairing = self
+            .state
+            .services()
+            .pairing
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .issue(instance_id);
+        self.probe.pairing_code = Some(pairing.code.clone());
+        self.probe.pairing_instance = pairing.instance_id.clone();
+        let detail = match &pairing.instance_id {
+            Some(instance) => format!("{instance} · enter the code once within a minute"),
+            None => "install · enter the code once within a minute".to_string(),
+        };
+        vec![Notice::info("Pairing code issued", detail)]
+    }
+
+    fn overlay_rotate(&mut self, instance_id: Option<String>) -> Vec<Notice> {
+        self.probe.pairing_code = None;
+        self.probe.pairing_instance = None;
+        let result = match &instance_id {
+            Some(instance) => self
+                .state
+                .core()
+                .rotate_instance_capability(instance)
+                .map(|_| format!("The capability of {instance} was rotated")),
+            None => self
+                .state
+                .core()
+                .rotate_install_capability()
+                .map(|_| "The install capability was rotated".to_string()),
+        };
+        self.invalidate();
+        match result {
+            Ok(detail) => vec![Notice::success("Capability rotated", detail)],
+            Err(error) => vec![Notice::error(
+                "The capability was not rotated",
+                error.to_string(),
+            )],
+        }
+    }
+}
+
+fn import_row(session: crate::goofs::records::ImportSession) -> ImportRow {
+    let mut warnings = session.preview.warnings.clone();
+    for error in &session.report.checks.errors {
+        if !warnings.contains(error) {
+            warnings.push(error.clone());
+        }
+    }
+    ImportRow {
+        session_id: session.id,
+        goof_id: session.manifest.id,
+        name: session.manifest.name,
+        version: String::new(),
+        permissions: session
+            .manifest
+            .permissions
+            .iter()
+            .map(model::grant_label)
+            .collect(),
+        warnings,
+        ok: session.ok,
+        signature: serde_json::to_value(&session.signature)
+            .ok()
+            .and_then(|value| value.as_str().map(str::to_string))
+            .unwrap_or_else(|| format!("{:?}", session.signature)),
+    }
+}
+
+fn candidate_row(candidate: crate::goofs::candidate::Candidate) -> CandidateRow {
+    CandidateRow {
+        id: candidate.id,
+        goof_id: candidate.goof_id,
+        kind: serde_json::to_value(&candidate.kind)
+            .ok()
+            .and_then(|value| value.as_str().map(str::to_string))
+            .unwrap_or_else(|| format!("{:?}", candidate.kind)),
+        status: serde_json::to_value(&candidate.status)
+            .ok()
+            .and_then(|value| value.as_str().map(str::to_string))
+            .unwrap_or_else(|| format!("{:?}", candidate.status)),
+        ready: candidate.status == crate::goofs::candidate::CandidateStatus::Ready,
+        preview_status: candidate.report.preview_status.clone(),
+        test_diff: candidate.report.test_diff.is_some(),
+        view_changed: candidate.report.view_changed,
+        requires_reset: candidate.report.requires_reset,
+        errors: candidate.report.checks.errors.clone(),
+    }
+}
+
+fn extension_row(version: crate::goofs::extensions::ExtensionVersion) -> ExtensionRow {
+    ExtensionRow {
+        id: version.id,
+        version: version.version,
+        status: serde_json::to_value(&version.status)
+            .ok()
+            .and_then(|value| value.as_str().map(str::to_string))
+            .unwrap_or_else(|| format!("{:?}", version.status)),
+        active: version.active,
+        needs_consent: version.needs_consent,
+        tree_sha256: version.tree_sha256,
+        rejected: version.rejected,
+    }
+}
+
+fn curated_row(value: &Value) -> Option<CuratedRow> {
+    Some(CuratedRow {
+        id: value.get("id")?.as_str()?.to_string(),
+        version: value.get("version")?.as_str()?.to_string(),
+        channel: value
+            .get("channel")
+            .and_then(Value::as_str)
+            .unwrap_or("curated")
+            .to_string(),
+        bytes: value.get("bytes").and_then(Value::as_u64).unwrap_or(0) as usize,
+    })
 }
 
 fn twitch_client_id() -> String {

@@ -303,12 +303,81 @@ pub struct ServerRow {
     pub error: Option<String>,
 }
 
+/// The local loopback service: port, re-pair links, pairing code and rotation.
+#[derive(Debug, Clone, Default)]
+pub struct ServiceRow {
+    pub url: String,
+    pub re_pair_required: bool,
+    pub re_pair_urls: Vec<String>,
+    pub pairing_code: Option<String>,
+    pub pairing_instance: Option<String>,
+}
+
+/// One cached curated artifact of the server library.
+#[derive(Debug, Clone, Default)]
+pub struct CuratedRow {
+    pub id: String,
+    pub version: String,
+    pub channel: String,
+    pub bytes: usize,
+}
+
+/// A staged import waiting for the user's decision.
+#[derive(Debug, Clone, Default)]
+pub struct ImportRow {
+    pub session_id: String,
+    pub goof_id: String,
+    pub name: String,
+    pub version: String,
+    pub permissions: Vec<String>,
+    pub warnings: Vec<String>,
+    pub ok: bool,
+    pub signature: String,
+}
+
+/// One staged candidate of the focused goof.
+#[derive(Debug, Clone, Default)]
+pub struct CandidateRow {
+    pub id: String,
+    pub goof_id: String,
+    pub kind: String,
+    pub status: String,
+    pub ready: bool,
+    pub preview_status: String,
+    pub test_diff: bool,
+    pub view_changed: bool,
+    pub requires_reset: bool,
+    pub errors: Vec<String>,
+}
+
+/// One installed extension pack version.
+#[derive(Debug, Clone, Default)]
+pub struct ExtensionRow {
+    pub id: String,
+    pub version: String,
+    pub status: String,
+    pub active: bool,
+    pub needs_consent: bool,
+    pub tree_sha256: String,
+    pub rejected: Option<String>,
+}
+
+/// The checked update release and its downloaded artifact.
+#[derive(Debug, Clone, Default)]
+pub struct UpdateRow {
+    pub release_id: String,
+    pub sequence: i64,
+    pub available: bool,
+    pub downloaded_path: Option<String>,
+}
+
 /// Everything the integrations page shows.
 #[derive(Debug, Clone, Default)]
 pub struct Integrations {
     pub twitch: TwitchRow,
     pub obs: ObsRow,
     pub server: ServerRow,
+    pub service: ServiceRow,
     pub llm: ModelRow,
     pub tts: ModelRow,
     pub usage: Vec<UsageRow>,
@@ -327,6 +396,11 @@ pub struct Snapshot {
     pub snapshots: Vec<SnapshotRow>,
     pub panels: Vec<PanelEntry>,
     pub integrations: Integrations,
+    pub curated: Vec<CuratedRow>,
+    pub pending_import: Option<ImportRow>,
+    pub candidates: Vec<CandidateRow>,
+    pub extensions: Vec<ExtensionRow>,
+    pub update: Option<UpdateRow>,
 }
 
 /// The probe results the worker keeps between refreshes.
@@ -345,6 +419,13 @@ pub struct Probe {
     pub twitch_error: Option<String>,
     pub twitch_connected: bool,
     pub server_error: Option<String>,
+    pub pairing_code: Option<String>,
+    pub pairing_instance: Option<String>,
+    pub curated: Vec<CuratedRow>,
+    pub pending_import: Option<ImportRow>,
+    pub candidates: Vec<CandidateRow>,
+    pub extensions: Vec<ExtensionRow>,
+    pub update: Option<UpdateRow>,
 }
 
 /// The label of one permission grant: action, resource and effect.
@@ -859,10 +940,36 @@ fn integrations(ctx: &CoreCtx, probe: &Probe, focus: &Focus) -> Integrations {
             .is_some_and(|value| !value.is_empty())
     };
 
+    let service_config = ctx.service_config();
+    let service_port = service_config
+        .as_ref()
+        .map(|config| config.port)
+        .unwrap_or(0);
+    let re_pair_required = service_config
+        .as_ref()
+        .map(|config| config.re_pair_required)
+        .unwrap_or(false);
+    let mut re_pair_urls: Vec<String> = Vec::new();
+    if re_pair_required {
+        let mut ids: Vec<String> = service_config
+            .as_ref()
+            .map(|config| config.instances.keys().cloned().collect())
+            .unwrap_or_default();
+        ids.sort();
+        re_pair_urls = ids.into_iter().map(|id| overlay_url(ctx, &id)).collect();
+    }
+    let service = ServiceRow {
+        url: format!("http://127.0.0.1:{service_port}"),
+        re_pair_required,
+        re_pair_urls,
+        pairing_code: probe.pairing_code.clone(),
+        pairing_instance: probe.pairing_instance.clone(),
+    };
     Integrations {
         twitch,
         obs,
         server,
+        service,
         llm: ModelRow {
             mode: setting_or(ctx, KEY_LLM_MODE, "byok"),
             key_set: key_set(&llm_vendor, &llm_account),
@@ -911,6 +1018,11 @@ pub fn build(
         approvals: approval_rows(ctx, focus.session_id.as_deref()),
         snapshots: snapshot_rows(ctx, focus.session_id.as_deref()),
         integrations: integrations(ctx, probe, focus),
+        curated: probe.curated.clone(),
+        pending_import: probe.pending_import.clone(),
+        candidates: probe.candidates.clone(),
+        extensions: probe.extensions.clone(),
+        update: probe.update.clone(),
         goofs,
         panels,
     }
