@@ -1,3 +1,0 @@
-# Output of drizzle-kit and the glyph index: generated, so keep them out of stats and collapsed in review.
-packages/db/drizzle/** linguist-generated=true
-goofs/icons/catalogue.json linguist-generated=true

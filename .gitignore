@@ -1,22 +1,10 @@
-node_modules
-**/node_modules
-# Agent scratch: the pnpm CLI, the pnpm store and per-unit worktrees live here so
-# they survive between sandboxed shell calls.
 .agent-tmp/
-.worktrees/
-.fleet/
-.pnpm-store/
-**/dist
-**/.next
-**/.next-harness
-**/.turbo
-data/
-# Glyph SVGs fetched from the icon packs: a cache, rebuilt on demand.
-goofs/icons/parts/
-apps/runtime/generated/
-apps/runtime/.codegen-tmp/
-.env
+target/
+node_modules/
+dist/
 *.log
-.obsidian/
-.trash/
-apps/runtime/.goof-cache/
+.env
+.env.*
+data/
+.DS_Store
+*.tsbuildinfo
