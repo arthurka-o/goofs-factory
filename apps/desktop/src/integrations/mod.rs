@@ -4,6 +4,7 @@
 pub mod keychain;
 pub mod llm;
 pub mod obs;
+pub mod obs_local;
 pub mod server;
 pub mod support;
 pub mod tts;

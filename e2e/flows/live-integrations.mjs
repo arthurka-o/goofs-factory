@@ -115,6 +115,16 @@ export default async function run() {
   const slowLlm = await startSlowLlm();
   const obs = await startFakeObs({ password: "obs-secret" });
   const twitch = await startFakeTwitch({ clientId: "client-123", accessToken: "access-123" });
+  const obsConfigDir = mkdtempSync(join(tmpdir(), "goofs-obs-live-"));
+  mkdirSync(join(obsConfigDir, "plugin_config", "obs-websocket"), { recursive: true });
+  writeFileSync(join(obsConfigDir, "plugin_config", "obs-websocket", "config.json"), JSON.stringify({
+    first_load: false,
+    server_enabled: true,
+    server_port: Number(new URL(obs.url).port),
+    alerts_enabled: false,
+    auth_required: true,
+    server_password: "obs-secret",
+  }));
   const profile = mkdtempSync(join(tmpdir(), "goofs-live-"));
   const workspace = join(profile, "workspace");
   const desktop = await startDesktop({
@@ -124,6 +134,8 @@ export default async function run() {
     env: {
       GOOFS_WORKSPACE: workspace,
       GOOFS_FILE_SECRETS: "1",
+      GOOFS_OBS_CONFIG_DIR: obsConfigDir,
+      GOOFS_OBS_RUNNING: "1",
       GOOFS_TWITCH_CLIENT_ID: twitch.clientId,
       GOOFS_TWITCH_OAUTH_URL: twitch.oauthUrl,
       GOOFS_TWITCH_HELIX_URL: twitch.helixUrl,
@@ -138,6 +150,14 @@ export default async function run() {
   try {
     const scopes = await desktop.rpc("twitch.scopes", {});
     const allScopes = scopes.all;
+
+    const obsDetected = await desktop.rpc("obs.detect", {});
+    assert(obsDetected.configFound === true && obsDetected.configEnabled === true && obsDetected.running === true, "obs.detect reads the live fake OBS config");
+    assert(obsDetected.connected === true && obsDetected.online === true, "obs.detect connects to the live fake OBS without a typed password");
+    assertEqual(obsDetected.state.scenes, ["Scene", "Break"], "obs.detect reads the live scene list through the config password");
+    assertEqual(obs.authFailures.length, 0, "obs.detect authenticates with the password from the OBS config");
+    const autoStatus = await desktop.rpc("obs.status", {});
+    assert(autoStatus.online === true && autoStatus.url === obs.url, "obs.status uses the detected OBS endpoint");
 
     const obsConnected = await desktop.rpc("obs.connect", {
       url: obs.url,
@@ -520,5 +540,6 @@ export default async function run() {
     await obs.close();
     await twitch.close();
     await slowLlm.close();
+    rmSync(obsConfigDir, { recursive: true, force: true });
   }
 }

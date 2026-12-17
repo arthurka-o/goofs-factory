@@ -415,6 +415,245 @@ impl ObsRuntime {
         self.status(params)
     }
 
+    fn store_obs_target(&self, url: &str, password: Option<&str>) -> GoofResult<()> {
+        let _ = self.core.storage().set_setting("integration.obs.url", url);
+        if let Some(password) = password {
+            self.core
+                .secrets()
+                .set(&Self::password_key(), password)
+                .map_err(|error| GoofError::new("secret_store", error.to_string()))?;
+        } else {
+            let _ = self.core.secrets().delete(&Self::password_key());
+        }
+        let mut guard = self
+            .config
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.url = url.to_string();
+        guard.password_set = password.is_some();
+        Ok(())
+    }
+
+    fn obs_reachable(&self, port: u16, running: bool) -> bool {
+        if matches!(self.backend(), ObsBackend::Fake(_)) {
+            return running;
+        }
+        crate::integrations::obs_local::reachable(port)
+    }
+
+    pub(crate) fn detect(&self) -> GoofResult<Value> {
+        let discovery = crate::integrations::obs_local::discover();
+        let mut connected = false;
+        let mut state = crate::integrations::obs::ObsState::default();
+        let mut error: Option<String> = discovery.config_error.clone();
+        if discovery.config_enabled {
+            let url = format!("ws://127.0.0.1:{}", discovery.server_port);
+            let password = if discovery.auth_required {
+                discovery.password.clone()
+            } else {
+                None
+            };
+            if discovery.auth_required && password.is_none() {
+                error = Some(
+                    "OBS WebSocket authentication is on but its password is missing".to_string(),
+                );
+            } else if let Err(failure) = self.store_obs_target(&url, password.as_deref()) {
+                error = Some(failure.message.to_string());
+            } else if self.obs_reachable(discovery.server_port, discovery.running) {
+                match self.connect(&json!({ "url": url, "password": password })) {
+                    Ok(value) => {
+                        connected = value
+                            .get("connected")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(true);
+                        if let Some(raw) = value.get("state") {
+                            state = serde_json::from_value(raw.clone()).unwrap_or_default();
+                        }
+                    }
+                    Err(failure) => error = Some(failure.message.to_string()),
+                }
+            }
+        }
+        if !discovery.config_enabled
+            && let ObsBackend::Live(client) = self.backend()
+        {
+            client.disconnect();
+        }
+        let config = self.config();
+        let streaming = if connected {
+            state.streaming
+        } else {
+            discovery.streaming
+        };
+        let recording = if connected {
+            state.recording
+        } else {
+            discovery.recording
+        };
+        Ok(json!({
+            "configPath": discovery.config_path.to_string_lossy(),
+            "configFound": discovery.config_found,
+            "configEnabled": discovery.config_enabled,
+            "configError": discovery.config_error,
+            "port": discovery.server_port,
+            "authRequired": discovery.auth_required,
+            "running": discovery.running,
+            "outputsKnown": discovery.outputs_known,
+            "streaming": streaming,
+            "recording": recording,
+            "replayBuffer": discovery.replay_buffer,
+            "virtualCamera": discovery.virtual_camera,
+            "connected": connected,
+            "online": connected,
+            "url": config.url,
+            "passwordSet": config.password_set,
+            "state": state,
+            "error": error,
+        }))
+    }
+
+    pub(crate) fn enable_obs(&self) -> GoofResult<Value> {
+        let discovery = crate::integrations::obs_local::discover();
+        if discovery.running {
+            return Err(GoofError::new(
+                "obs_running",
+                "OBS is running; restart it or enable the WebSocket server in OBS",
+            ));
+        }
+        let enabled = crate::integrations::obs_local::enable()
+            .map_err(|message| GoofError::new("obs_config", message))?;
+        let url = format!("ws://127.0.0.1:{}", enabled.server_port);
+        let password = if enabled.auth_required {
+            enabled.password.as_deref()
+        } else {
+            None
+        };
+        self.store_obs_target(&url, password)?;
+        let (launched, launch_error) =
+            match crate::integrations::obs_local::launch(self.core.mode().test_mode) {
+                Ok(()) => (true, None),
+                Err(message) => (false, Some(message)),
+            };
+        let mut value = self.detect()?;
+        if let Some(object) = value.as_object_mut() {
+            object.insert("launched".to_string(), Value::Bool(launched));
+            object.insert(
+                "launchError".to_string(),
+                launch_error.map(Value::String).unwrap_or(Value::Null),
+            );
+        }
+        Ok(value)
+    }
+
+    pub(crate) fn launch_obs(&self) -> GoofResult<Value> {
+        let discovery = crate::integrations::obs_local::discover();
+        let launched = if discovery.running {
+            false
+        } else {
+            crate::integrations::obs_local::launch(self.core.mode().test_mode)
+                .map_err(|message| GoofError::new("obs_launch", message))?;
+            true
+        };
+        let mut value = self.detect()?;
+        if let Some(object) = value.as_object_mut() {
+            object.insert("launched".to_string(), Value::Bool(launched));
+        }
+        Ok(value)
+    }
+
+    pub(crate) fn reset_obs(&self) -> GoofResult<Value> {
+        let _ = self.core.secrets().delete(&Self::password_key());
+        let _ = self.core.storage().set_setting("integration.obs.url", "");
+        let _ = self
+            .core
+            .storage()
+            .set_setting("integration.obs.write_mode", "");
+        if let Ok(settings) = self.core.storage().settings() {
+            for (key, _) in settings {
+                if key.starts_with("integration.obs.write_mode.") {
+                    let _ = self.core.storage().set_setting(&key, "");
+                }
+            }
+        }
+        let config = ObsConfig::default();
+        match self.backend() {
+            ObsBackend::Fake(_) => {
+                let client = Arc::new(FakeObsClient::new(config.clone()));
+                client.set_offline(true);
+                *self
+                    .backend
+                    .write()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner()) = ObsBackend::Fake(client);
+            }
+            ObsBackend::Live(old) => {
+                old.disconnect();
+                let client = Arc::new(Self::live_client(&self.event_sink, config.clone(), None));
+                *self
+                    .backend
+                    .write()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner()) = ObsBackend::Live(client);
+            }
+        }
+        *self
+            .config
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = config;
+        self.pending
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clear();
+        Ok(json!({ "reset": true }))
+    }
+
+    pub(crate) fn restart_obs(&self) -> GoofResult<Value> {
+        let discovery = crate::integrations::obs_local::discover();
+        if !discovery.running {
+            return self.enable_obs();
+        }
+        if !discovery.outputs_known {
+            return Err(GoofError::new(
+                "obs_outputs_unknown",
+                "Could not verify whether OBS is streaming or recording; enable the WebSocket server in OBS instead",
+            ));
+        }
+        let active = discovery.active_outputs();
+        if !active.is_empty() {
+            return Err(GoofError::new(
+                "obs_live",
+                format!(
+                    "OBS is {} right now; enable the WebSocket server in OBS instead of restarting it",
+                    active.join(", ")
+                ),
+            ));
+        }
+        let (enabled, launched, note) = if self.core.mode().test_mode {
+            let enabled = crate::integrations::obs_local::enable()
+                .map_err(|message| GoofError::new("obs_config", message))?;
+            (enabled, true, None)
+        } else {
+            let outcome = crate::integrations::obs_local::restart_and_enable()
+                .map_err(|message| GoofError::new("obs_restart", message))?;
+            (outcome.enabled, outcome.launched, outcome.note)
+        };
+        let url = format!("ws://127.0.0.1:{}", enabled.server_port);
+        let password = if enabled.auth_required {
+            enabled.password.as_deref()
+        } else {
+            None
+        };
+        self.store_obs_target(&url, password)?;
+        let mut value = self.detect()?;
+        if let Some(object) = value.as_object_mut() {
+            object.insert("restarted".to_string(), Value::Bool(true));
+            object.insert("launched".to_string(), Value::Bool(launched));
+            object.insert(
+                "note".to_string(),
+                note.map(Value::String).unwrap_or(Value::Null),
+            );
+        }
+        Ok(value)
+    }
+
     fn backend_online(&self) -> bool {
         match self.backend() {
             ObsBackend::Fake(client) => client
@@ -3442,6 +3681,32 @@ pub fn register_test_methods(registry: &mut crate::test_rpc::MethodRegistry, sta
             obs.connect(&params.unwrap_or_else(|| json!({})))
                 .map_err(to_rpc)
         });
+    }
+    {
+        let obs = services.obs.clone();
+        registry.register("obs.detect", move |_params| obs.detect().map_err(to_rpc));
+    }
+    {
+        let obs = services.obs.clone();
+        registry.register("obs.enable", move |_params| {
+            obs.enable_obs().map_err(to_rpc)
+        });
+    }
+    {
+        let obs = services.obs.clone();
+        registry.register("obs.restart", move |_params| {
+            obs.restart_obs().map_err(to_rpc)
+        });
+    }
+    {
+        let obs = services.obs.clone();
+        registry.register("obs.launch", move |_params| {
+            obs.launch_obs().map_err(to_rpc)
+        });
+    }
+    {
+        let obs = services.obs.clone();
+        registry.register("obs.reset", move |_params| obs.reset_obs().map_err(to_rpc));
     }
     {
         let obs = services.obs.clone();

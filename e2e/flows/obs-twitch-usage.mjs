@@ -1,4 +1,4 @@
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -332,5 +332,147 @@ export default async function run() {
     if (first) await first.close({ keepProfile: true });
     if (second) await second.close({ keepProfile: true });
     rmSync(persistProfile, { recursive: true, force: true });
+  }
+
+  const obsConfigDir = mkdtempSync(join(tmpdir(), "goofs-obs-config-"));
+  const obsConfigPath = join(obsConfigDir, "plugin_config", "obs-websocket", "config.json");
+  const obsLogDir = join(obsConfigDir, "logs");
+  const obsLogPath = join(obsLogDir, "2026-01-01 00-00-00.txt");
+  mkdirSync(join(obsConfigDir, "plugin_config", "obs-websocket"), { recursive: true });
+  mkdirSync(obsLogDir, { recursive: true });
+  writeFileSync(obsConfigPath, JSON.stringify({
+    first_load: false,
+    server_enabled: false,
+    server_port: 4455,
+    alerts_enabled: false,
+    auth_required: true,
+    server_password: "existing-obs-password",
+  }));
+  writeFileSync(obsLogPath, [
+    "Info: ==== Streaming Start ===============================================",
+    "Info: ==== Recording Start ===============================================",
+    "Info: ==== Virtual Camera Start ==========================================",
+  ].join("\n") + "\n");
+  let obsDesktop = null;
+  try {
+    obsDesktop = await startDesktop({
+      env: { GOOFS_OBS_CONFIG_DIR: obsConfigDir, GOOFS_OBS_RUNNING: "1" },
+    });
+    const detected = await obsDesktop.rpc("obs.detect", {});
+    assert(detected.configFound === true && detected.configEnabled === false && detected.configError === null, "obs.detect reads the local OBS config");
+    assert(detected.running === true && detected.outputsKnown === true, "obs.detect reports the running OBS and known outputs");
+    assert(detected.streaming === true && detected.recording === true && detected.virtualCamera === true, "obs.detect reads active outputs from the OBS log");
+    assert(detected.connected === false, "obs.detect does not connect while the WebSocket server is off");
+    const blocked = await obsDesktop.rpc("obs.restart", {}).then(() => null, (error) => error);
+    assert(blocked && blocked.code === "obs_live" && blocked.message.includes("streaming") && blocked.message.includes("recording"), "obs.restart refuses while OBS is live or recording");
+    assertEqual(JSON.parse(readFileSync(obsConfigPath, "utf8")).server_enabled, false, "a refused restart leaves the OBS config unchanged");
+    const blockedByVirtualCamera = blocked.message.includes("virtual camera");
+    assert(blockedByVirtualCamera === true, "the restart refusal names every active output");
+
+    await obsDesktop.rpc("ui.start");
+    const activeSnap = await waitFor(async () => {
+      const snapshot = await obsDesktop.rpc("ui.snapshot", { waitMs: 150 });
+      const text = snapshot.texts.join("\n");
+      return text.includes("The OBS WebSocket server is off") && text.includes("Tools > WebSocket Server Settings") ? snapshot : null;
+    }, { timeout: 8000, interval: 120, label: "OBS setup help in Rune UI" });
+    const activeText = activeSnap.texts.join("\n");
+    assert(activeText.includes("OBS is streaming, recording, virtual camera right now"), "the OBS help warns about the active output");
+    assert(!activeSnap.texts.includes("Restart OBS"), "the live OBS help hides the restart action");
+
+    writeFileSync(obsLogPath, readFileSync(obsLogPath, "utf8") + [
+      "Info: ==== Streaming Stop ================================================",
+      "Info: ==== Recording Stop ===============================================",
+      "Info: ==== Virtual Camera Stop ===========================================",
+    ].join("\n") + "\n");
+    const idle = await obsDesktop.rpc("obs.detect", {});
+    assert(idle.streaming === false && idle.recording === false && idle.virtualCamera === false && idle.outputsKnown === true, "obs.detect sees the idle OBS outputs");
+    await obsDesktop.rpc("ui.click", { target: "Check again" });
+    const restartSnap = await waitFor(async () => {
+      const snapshot = await obsDesktop.rpc("ui.snapshot", { waitMs: 150 });
+      return snapshot.texts.includes("Restart OBS") ? snapshot : null;
+    }, { timeout: 8000, interval: 120, label: "Restart OBS action after outputs stop" });
+    assert(restartSnap.texts.join("\n").includes("OBS is running. Restart it to apply the setting"), "the idle OBS help explains the restart");
+
+    await obsDesktop.rpc("ui.click", { target: "Restart OBS" });
+    const onlineSnap = await waitFor(async () => {
+      const snapshot = await obsDesktop.rpc("ui.snapshot", { waitMs: 150 });
+      const text = snapshot.texts.join("\n");
+      return text.includes("online") && text.includes("Scene") && !snapshot.texts.includes("Restart OBS") ? snapshot : null;
+    }, { timeout: 10000, interval: 150, label: "OBS online after restart" });
+    assert(onlineSnap.texts.includes("OBS"), "the dashboard still shows the OBS card");
+    const enabledConfig = JSON.parse(readFileSync(obsConfigPath, "utf8"));
+    assert(enabledConfig.server_enabled === true && enabledConfig.auth_required === true, "restarting OBS enables the WebSocket server in its config");
+    assertEqual(enabledConfig.server_password, "existing-obs-password", "enabling the WebSocket server keeps the existing OBS password");
+    const afterRestart = await obsDesktop.rpc("obs.detect", {});
+    assert(afterRestart.configEnabled === true && afterRestart.connected === true && afterRestart.state.scenes.length === 2, "obs.detect connects to the enabled OBS server");
+    await obsDesktop.rpc("ui.click", { target: "Reset OBS state" });
+    await waitFor(async () => {
+      const snapshot = await obsDesktop.rpc("ui.snapshot", { waitMs: 150 });
+      return snapshot.texts.includes("Find OBS") ? snapshot : null;
+    }, { timeout: 8000, interval: 120, label: "OBS reset returns to Find OBS" });
+    const resetStatus = await obsDesktop.rpc("obs.status", {});
+    assert(resetStatus.online === false && resetStatus.url === "ws://127.0.0.1:4455" && resetStatus.writeMode === "Confirm", "Reset OBS state clears the connection and restores defaults");
+    const resetSecrets = existsSync(join(obsDesktop.profile, "secrets.json")) ? readFileSync(join(obsDesktop.profile, "secrets.json"), "utf8") : "";
+    assert(!resetSecrets.includes("existing-obs-password"), "Reset OBS state removes the stored OBS password");
+    assertEqual(JSON.parse(readFileSync(obsConfigPath, "utf8")).server_enabled, true, "Reset OBS state leaves the OBS config untouched");
+    await obsDesktop.rpc("ui.stop");
+  } finally {
+    if (obsDesktop) await obsDesktop.close();
+    rmSync(obsConfigDir, { recursive: true, force: true });
+  }
+
+  const freshConfigDir = mkdtempSync(join(tmpdir(), "goofs-obs-fresh-"));
+  const fakeObsBin = join(freshConfigDir, "fake-obs.sh");
+  const fakeObsMarker = join(freshConfigDir, "obs-launches.log");
+  writeFileSync(fakeObsBin, "#!/bin/sh\necho launched >> " + JSON.stringify(fakeObsMarker) + "\n");
+  chmodSync(fakeObsBin, 0o755);
+  let freshDesktop = null;
+  try {
+    freshDesktop = await startDesktop({
+      env: {
+        GOOFS_OBS_CONFIG_DIR: freshConfigDir,
+        GOOFS_OBS_RUNNING: "0",
+        GOOFS_OBS_BIN: fakeObsBin,
+      },
+    });
+    const missing = await freshDesktop.rpc("obs.detect", {});
+    assert(missing.configFound === false && missing.configEnabled === false && missing.running === false, "obs.detect reports a missing OBS config");
+    await freshDesktop.rpc("ui.start");
+    const setupSnap = await waitFor(async () => {
+      const snapshot = await freshDesktop.rpc("ui.snapshot", { waitMs: 150 });
+      return snapshot.texts.includes("Enable WebSocket & Open OBS") ? snapshot : null;
+    }, { timeout: 8000, interval: 120, label: "Enable WebSocket action with OBS closed" });
+    assert(setupSnap.texts.join("\n").includes("No OBS WebSocket config was found"), "the setup explains the missing OBS config");
+    await freshDesktop.rpc("ui.click", { target: "Enable WebSocket & Open OBS" });
+    await waitFor(() => existsSync(fakeObsMarker), { timeout: 8000, interval: 100, label: "OBS launch after enabling" });
+    const waitingSnap = await waitFor(async () => {
+      const snapshot = await freshDesktop.rpc("ui.snapshot", { waitMs: 150 });
+      return snapshot.texts.includes("Opening OBS...") ? snapshot : null;
+    }, { timeout: 8000, interval: 120, label: "OBS opening state while waiting" });
+    assert(waitingSnap.texts.join("\n").includes("The WebSocket server is enabled. Reconnecting when OBS is ready."), "the waiting state explains that OBS is opening");
+    assert(!waitingSnap.texts.join("\n").includes("but OBS is not reachable"), "the waiting state hides the offline warning");
+    assert(!waitingSnap.texts.includes("Check again"), "the waiting state hides the Check again action");
+    const freshConfig = JSON.parse(readFileSync(join(freshConfigDir, "plugin_config", "obs-websocket", "config.json"), "utf8"));
+    assert(freshConfig.server_enabled === true && freshConfig.auth_required === true, "Enable WebSocket writes an enabled OBS config");
+    assert(typeof freshConfig.server_password === "string" && freshConfig.server_password.length >= 6, "Enable WebSocket generates an OBS password");
+    assertEqual(readFileSync(fakeObsMarker, "utf8").trim().split("\n").length, 1, "Enable WebSocket opens OBS once");
+    await freshDesktop.rpc("ui.click", { target: "Reset OBS state" });
+    await waitFor(async () => {
+      const snapshot = await freshDesktop.rpc("ui.snapshot", { waitMs: 150 });
+      return snapshot.texts.includes("Find OBS") ? snapshot : null;
+    }, { timeout: 8000, interval: 120, label: "OBS reset after waiting" });
+    await freshDesktop.rpc("ui.click", { target: "Find OBS" });
+    await waitFor(async () => {
+      const snapshot = await freshDesktop.rpc("ui.snapshot", { waitMs: 150 });
+      return snapshot.texts.includes("Open OBS") && snapshot.texts.join("\n").includes("Open OBS and the app reconnects when it is ready.") ? snapshot : null;
+    }, { timeout: 8000, interval: 120, label: "Open OBS action after waiting stops" });
+    await freshDesktop.rpc("ui.click", { target: "Open OBS" });
+    await waitFor(() => readFileSync(fakeObsMarker, "utf8").trim().split("\n").length >= 2, { timeout: 8000, interval: 100, label: "Open OBS action launches OBS" });
+    const afterEnable = await freshDesktop.rpc("obs.detect", {});
+    assert(afterEnable.configEnabled === true && afterEnable.passwordSet === true && afterEnable.connected === false, "obs.detect stores the generated OBS password and waits for OBS");
+    await freshDesktop.rpc("ui.stop");
+  } finally {
+    if (freshDesktop) await freshDesktop.close();
+    rmSync(freshConfigDir, { recursive: true, force: true });
   }
 }

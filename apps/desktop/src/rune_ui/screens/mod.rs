@@ -3,6 +3,7 @@
 mod customize;
 mod dashboard;
 mod library;
+mod obs;
 mod settings;
 mod studio;
 

@@ -597,18 +597,34 @@ fn obs_card(state: &Ui, pal: &Pal) -> El {
             .child(el().grow(1.0))
             .child(status_dot(
                 pal,
-                if obs.online { "online" } else { "offline" },
+                if obs.online {
+                    "online"
+                } else if obs.waiting {
+                    "opening OBS"
+                } else {
+                    "offline"
+                },
                 if obs.online {
                     Tone::Success
+                } else if obs.waiting {
+                    Tone::Warning
                 } else {
                     Tone::Muted
                 },
             )),
     );
+    if !obs.online {
+        out = out.child(super::obs::setup(state, pal));
+    }
     out = out.child(
         col()
             .w_full()
             .gap(4.0)
+            .child(
+                text("Manual connection")
+                    .font(UI_SMALL)
+                    .color(pal.text_faint),
+            )
             .child(text("Address").font(UI_SMALL).color(pal.text_muted))
             .child(
                 crate::rune_ui::widgets::field(pal, state.input("obs.url"), "ws://127.0.0.1:4455")
@@ -737,7 +753,11 @@ fn obs_card(state: &Ui, pal: &Pal) -> El {
                     write_mode,
                 })
             }))
-            .child(neutral_button(pal, "Probe").on_press(|s: &mut Ui| s.send(Command::ObsRefresh))),
+            .child(neutral_button(pal, "Probe").on_press(|s: &mut Ui| s.send(Command::ObsRefresh)))
+            .child(
+                neutral_button(pal, "Reset OBS state")
+                    .on_press(|s: &mut Ui| s.send(Command::ObsReset)),
+            ),
     );
     out
 }
