@@ -399,7 +399,7 @@ impl LoopbackAuthorization {
         let address = listener.local_addr().map_err(|error| {
             TwitchError::Transport(format!("reading the loopback port failed: {error}"))
         })?;
-        let redirect_uri = format!("http://127.0.0.1:{}", address.port());
+        let redirect_uri = format!("http://localhost:{}", address.port());
         let pkce = PkcePair::generate();
         let state: [u8; 16] = rand::random();
         let state = hex::encode(state);
