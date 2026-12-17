@@ -6,7 +6,7 @@ const bad = [];
 function walk(dir) {
   if (!existsSync(dir)) return;
   for (const name of readdirSync(dir)) {
-    if (name === "node_modules" || name === "target" || name === "dist" || name === "generated") continue;
+    if (name === "node_modules" || name === "target" || name === "dist" || name === "generated" || name === "resources") continue;
     const p = join(dir, name);
     const st = statSync(p);
     if (st.isDirectory()) walk(p);

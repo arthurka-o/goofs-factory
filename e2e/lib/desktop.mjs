@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -36,6 +36,33 @@ export function desktopBin() {
   ].filter(Boolean);
   for (const candidate of candidates) if (existsSync(candidate)) return candidate;
   return null;
+}
+
+let resourcesStaged = false;
+function stagedResourcesRoot() {
+  return join(repoRoot, "apps", "desktop", "resources");
+}
+export function ensureResourcesStaged() {
+  if (resourcesStaged) return stagedResourcesRoot();
+  const result = spawnSync(process.execPath, [join(repoRoot, "scripts", "stage-resources.mjs"), "--out", stagedResourcesRoot()], {
+    cwd: repoRoot, encoding: "utf8", timeout: 120_000,
+  });
+  if (result.status !== 0) {
+    throw new Error("staging desktop resources failed: " + (result.stderr || result.stdout).slice(-1200));
+  }
+  resourcesStaged = true;
+  return stagedResourcesRoot();
+}
+
+function linkProfileResources(profile) {
+  const source = ensureResourcesStaged();
+  const target = join(profile, "resources");
+  mkdirSync(target, { recursive: true });
+  for (const name of readdirSync(source)) {
+    if (name === ".staging.json") continue;
+    const dest = join(target, name);
+    if (!existsSync(dest)) symlinkSync(join(source, name), dest);
+  }
 }
 
 let desktopBuildChecked = false;
@@ -167,6 +194,7 @@ export class DesktopHarness {
 export async function startDesktop(options = {}) {
   const bin = options.bin || ensureDesktopBuilt();
   const profile = options.profile || mkdtempSync(join(tmpdir(), "goofs-e2e-"));
+  linkProfileResources(profile);
   const args = [
     "--headless",
     ...(options.testMode === false ? [] : ["--test-mode"]),

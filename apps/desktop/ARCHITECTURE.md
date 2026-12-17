@@ -110,5 +110,5 @@ their methods in `test_rpc::default_registry`.
 - The runner compiles no bundle yet: `LogicBundle` and the runner boundary are types only.
 - The overlay shell comes from `packages/overlay-runtime/dist`; without it the server serves
   a placeholder page.
-- The sidecar script comes from `GOOFS_SIDECAR`, the profile resources or
-  `packages/harness/dist/sidecar.mjs`.
+- The sidecar script, pinned node runtime and harness packages come from the profile resources
+  staged by `scripts/stage-resources.mjs`.

@@ -82,11 +82,12 @@ without it.
 | Model | `ModelBroker` | `complete(ModelRequest) -> ModelResponse`: one model request for a draft or a regeneration; the credentials stay in the broker, never in the goof layer. |
 | Panel script | `PanelScriptValidator` | `validate(source)`: checks the confined script of a Rune UI panel plugin against the typed panel contract. |
 
-The sidecar is not a hook: `SidecarLauncher::resolve(resources)` finds it in `GOOFS_SIDECAR`,
-in the profile resources or in `packages/harness/dist/sidecar.mjs`, and `HarnessPaths::resolve`
-finds the authoring packages in bundled resources or the checkout. `SidecarJob` runs it with a
-stripped environment in a scratch directory, kills its process group when the job ends, and
-stages package aliases in the scratch directory so subpath imports bundle and typecheck.
+The sidecar is not a hook: `SidecarLauncher::resolve(resources, workspace)` finds the pinned
+node runtime, script, authoring packages and prompts in the read-only profile resources staged by
+`scripts/stage-resources.mjs`. `SidecarJob` runs it under `bwrap` with no network, a masked
+home, read-only resources, a scratch directory, rlimits and a node heap cap, kills its process group
+when the job ends, and stages package aliases in the scratch directory so subpath imports bundle
+and typecheck.
 
 ## Files
 

@@ -100,6 +100,15 @@ export default async function run() {
   const desktopSource = read("apps/desktop/src/desktop.rs");
   assert(/#\[cfg\(feature = "test-tooling"\)\]\s*pub fn register_test_methods/.test(desktopSource), "desktop test methods are feature gated");
 
+  const sidecarSource = read("apps/desktop/src/sidecar.rs");
+  assert(sidecarSource.includes("bwrap") && sidecarSource.includes("--unshare-all") && sidecarSource.includes("--clearenv") && sidecarSource.includes("--tmpfs"), "sidecar jobs run under bwrap with masked home and cleared env");
+  assert(sidecarSource.includes("max-old-space-size") && sidecarSource.includes("RLIMIT_CPU") && sidecarSource.includes("RLIMIT_NOFILE"), "sidecar jobs apply a heap cap and resource limits");
+  assert(!sidecarSource.includes("find_checkout_root") && !sidecarSource.includes("GOOFS_NODE") && !sidecarSource.includes("GOOFS_SIDECAR"), "sidecar resolution relies on pinned resources, not node or checkout fallbacks");
+  const sidecarJobSource = read("apps/desktop/src/goofs/sidecar_job.rs");
+  assert(!sidecarJobSource.includes("find_checkout_root") && !sidecarJobSource.includes("GOOFS_NODE") && sidecarJobSource.includes("resolve_node"), "sidecar jobs resolve the pinned node runtime only");
+  const workspaceSource = read("apps/desktop/src/goofs/workspace.rs");
+  assert(!workspaceSource.includes("find_checkout_root"), "built-in goofs resolve from resources only");
+
   const releaseBin = ensureReleaseDesktopBuilt();
   for (const flag of ["--test-mode", "--test-rpc"]) {
     const profile = tempDir("goofs-e2e-security-");
