@@ -91,11 +91,15 @@ export default async function run() {
     assert(wrongDigest && wrongDigest.code === "consent_mismatch", "changed package digest re-asks or fails consent mismatch");
     const partial = await desktop.rpc("goofs.consent", { goofId: "consent-goof", packageDigest: disabledImport.packageDigest, consents: [] }).then(() => null, (error) => error);
     assert(partial && partial.code === "consent_required", "enabling needs every permission consented");
+    const blockedCreate = await desktop.rpc("instances.create", { goofId: "consent-goof", id: "consent-blocked" }).then(() => null, (error) => error);
+    assert(blockedCreate && blockedCreate.code === "consent_required", "a disabled imported goof cannot create an instance before consent");
     const enabled = await desktop.rpc("goofs.consent", {
       goofId: "consent-goof", packageDigest: disabledImport.packageDigest,
       consents: consentAll(disabledImport.preview.requiredPermissions),
     });
     assert(enabled.enabled === true && enabled.packageDigest === disabledImport.packageDigest && enabled.capabilities.length === disabledImport.preview.requiredPermissions.length, "consent enables the install pinned to the digest");
+    const consentInstance = await desktop.rpc("instances.create", { goofId: "consent-goof", id: "consent-inst" });
+    assert(consentInstance.goofId === "consent-goof", "a consented import can create an instance");
 
     const unsafeDir = tempDir("goofs-e2e-unsafe-");
     try {
@@ -161,6 +165,9 @@ export default async function run() {
     assert(draftCandidate && draftCandidate.status === "ready", "the staged draft candidate is ready");
     assert(draftCandidate.report.checks.validate?.ok === true && draftCandidate.report.checks.typecheck?.ok === true && draftCandidate.report.checks.lint?.ok === true, "the staged draft passes validate, typecheck and lint");
     assert(draftCandidate.report.tests.length > 0 && draftCandidate.report.tests.every((test) => test.status === "passed"), "the staged draft passes its scenario tests");
+    assert(draftCandidate.report.previewStatus === "captured", "the staged draft has a captured browser preview");
+    assert(draftCandidate.report.preview && draftCandidate.report.preview.ok === true && draftCandidate.report.preview.states.length >= 1, "the preview capture covers representative states");
+    assert(draftCandidate.report.preview.states.every((state) => typeof state.screenshot === "string" && state.screenshot.startsWith("data:image/png;base64,") && state.errors.length === 0), "every preview state has a PNG screenshot and no errors");
     const beforeAccept = await desktop.rpc("goofs.list");
     assert(!beforeAccept.goofs.some((goof) => goof.id === "draft-score"), "a draft is not live before acceptance");
     const accepted = await desktop.rpc("goofs.accept", {

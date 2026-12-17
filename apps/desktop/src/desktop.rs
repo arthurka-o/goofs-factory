@@ -12,7 +12,7 @@ use crate::core::{AppCore, AppState};
 use crate::goofs::error::{GoofError, GoofResult};
 use crate::goofs::hooks::{
     GoofTestHost, Hooks, PreviewCapture, PreviewCaptureRequest, PreviewForkRequest, PreviewState,
-    PreviewStateReport, ScenarioResult, ScenarioRunReport, ScenarioRunRequest,
+    ScenarioResult, ScenarioRunReport, ScenarioRunRequest,
 };
 use crate::goofs::manifest::AuthoringManifest;
 use crate::goofs::service::GoofService;
@@ -36,6 +36,7 @@ use crate::integrations::twitch::{
 use crate::integrations::usage::{
     FileUsageSink, PersistedUsageCounter, UsageBudget, UsageLedger, UsageSink,
 };
+use crate::integrations::{DEFAULT_BYOK_ACCOUNT, DEFAULT_LLM_VENDOR, DEFAULT_TTS_VENDOR};
 use crate::overlay::{AssetCatalog, OverlayBus};
 use crate::runner::{LogicBundle, RunnerConfig, ScenarioRunner};
 use crate::storage::now_ms;
@@ -105,22 +106,66 @@ impl GoofTestHost for RunnerTestHost {
         })
     }
 
-    fn fork_preview_states(&self, _request: &PreviewForkRequest) -> GoofResult<Vec<PreviewState>> {
-        Ok(Vec::new())
+    fn fork_preview_states(&self, request: &PreviewForkRequest) -> GoofResult<Vec<PreviewState>> {
+        let Some(bundle_path) = request.logic_bundle.as_ref() else {
+            return Ok(Vec::new());
+        };
+        let source = std::fs::read_to_string(bundle_path)
+            .map_err(|error| GoofError::new("io_error", error.to_string()))?;
+        let bundle = LogicBundle::new(
+            request.goof_id.clone(),
+            request.candidate_id.clone(),
+            source,
+        );
+        let authoring = AuthoringManifest::read(&request.dir)?;
+        let Some(test_file) = authoring.files().test else {
+            return Ok(Vec::new());
+        };
+        let test_path = request.dir.join(&test_file);
+        if !test_path.is_file() {
+            return Ok(Vec::new());
+        }
+        let test_source = std::fs::read_to_string(&test_path)
+            .map_err(|error| GoofError::new("io_error", error.to_string()))?;
+        let config = RunnerConfig::for_test(
+            request.candidate_id.clone(),
+            request.goof_id.clone(),
+            request.candidate_id.clone(),
+            request.seed,
+        );
+        let runner = ScenarioRunner::new(config);
+        let reports = runner
+            .run_source(&bundle, &test_source)
+            .map_err(|error| GoofError::new(error.tag, error.message))?;
+        let mut out: Vec<PreviewState> = Vec::new();
+        let mut seen: Vec<String> = Vec::new();
+        let initial = serde_json::to_string(&request.initial_state).unwrap_or_default();
+        seen.push(initial);
+        for report in reports {
+            for (label, state) in report.states {
+                if state.is_null() {
+                    continue;
+                }
+                let key = serde_json::to_string(&state).unwrap_or_default();
+                if seen.iter().any(|existing| existing == &key) {
+                    continue;
+                }
+                seen.push(key);
+                out.push(PreviewState {
+                    label,
+                    source: "fork".to_string(),
+                    state,
+                });
+                if out.len() >= 8 {
+                    return Ok(out);
+                }
+            }
+        }
+        Ok(out)
     }
 
     fn capture_preview(&self, request: &PreviewCaptureRequest) -> GoofResult<PreviewCapture> {
-        let states = request
-            .states
-            .iter()
-            .map(|state| PreviewStateReport {
-                label: state.label.clone(),
-                screenshot: None,
-                console: Vec::new(),
-                errors: Vec::new(),
-            })
-            .collect();
-        Ok(PreviewCapture { ok: true, states })
+        crate::goofs::preview::capture(request)
     }
 }
 
@@ -1517,7 +1562,7 @@ fn tts_error(error: TtsError) -> GoofError {
 
 fn parse_llm_vendor(raw: Option<&str>) -> GoofResult<LlmVendor> {
     let normalized: String = raw
-        .unwrap_or("openai")
+        .unwrap_or(DEFAULT_LLM_VENDOR)
         .chars()
         .filter(|ch| ch.is_ascii_alphanumeric())
         .flat_map(char::to_lowercase)
@@ -1535,7 +1580,7 @@ fn parse_llm_vendor(raw: Option<&str>) -> GoofResult<LlmVendor> {
 
 fn parse_tts_vendor_kind(raw: Option<&str>) -> GoofResult<TtsVendorKind> {
     let normalized: String = raw
-        .unwrap_or("openai-speech")
+        .unwrap_or(DEFAULT_TTS_VENDOR)
         .chars()
         .filter(|ch| ch.is_ascii_alphanumeric())
         .flat_map(char::to_lowercase)
@@ -1600,7 +1645,7 @@ fn complete_llm_with(core: &AppCore, usage: &UsageLedger, params: &Value) -> Goo
         .flatten();
     let account = param_text(params, &["account", "byokAccount"])
         .or(setting_account)
-        .unwrap_or_else(|| "default".to_string());
+        .unwrap_or_else(|| DEFAULT_BYOK_ACCOUNT.to_string());
     let mut byok = ByokLlmConfig::new(vendor, account);
     let base_url = param_text(params, &["baseUrl", "base_url", "endpoint"])
         .or_else(|| env_text(&["GOOFS_TEST_LLM_BASE_URL", "GOOFS_BYOK_LLM_BASE_URL"]));
@@ -1680,7 +1725,7 @@ fn speak_tts_with(core: &AppCore, usage: &UsageLedger, params: &Value) -> GoofRe
         .flatten();
     let account = param_text(params, &["account", "byokAccount"])
         .or(setting_account)
-        .unwrap_or_else(|| "default".to_string());
+        .unwrap_or_else(|| DEFAULT_BYOK_ACCOUNT.to_string());
     let mut vendor = VendorTtsConfig::new(kind, account);
     let base_url = param_text(params, &["baseUrl", "base_url", "endpoint"])
         .or_else(|| env_text(&["GOOFS_TEST_TTS_BASE_URL", "GOOFS_BYOK_TTS_BASE_URL"]));

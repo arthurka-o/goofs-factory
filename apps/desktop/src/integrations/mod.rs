@@ -11,6 +11,13 @@ pub mod tts;
 pub mod twitch;
 pub mod usage;
 
+/// Default vendor of the model card and the runtime call path.
+pub const DEFAULT_LLM_VENDOR: &str = "openai";
+/// Default vendor of the speech card and the runtime call path.
+pub const DEFAULT_TTS_VENDOR: &str = "elevenlabs";
+/// Default BYOK account label shared by the settings UI and the call path.
+pub const DEFAULT_BYOK_ACCOUNT: &str = "local";
+
 pub use keychain::{
     FileSecretStore, KeychainSecretStore, MemorySecretStore, SecretStore, SecretStoreError,
     read_json, secret_key, validate_secret_key, write_json,

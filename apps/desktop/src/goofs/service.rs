@@ -301,8 +301,40 @@ impl GoofService {
         }
     }
 
+    /// Checks that an installed goof is enabled with every required permission consented.
+    ///
+    /// Returns the accepted permissions for imported goofs, or None when the goof was not installed
+    /// from a package (built-ins and plain workspace edits).
+    pub fn runtime_consent(&self, goof_id: &str) -> GoofResult<Option<Vec<PermissionGrant>>> {
+        let record = self.record(goof_id)?;
+        let Some(state) = self.inner.records.install_state(goof_id)? else {
+            return Ok(None);
+        };
+        if !state.enabled {
+            return Err(GoofError::new(
+                "consent_required",
+                "the imported goof is disabled until its permissions are consented",
+            )
+            .with_path(goof_id.to_string()));
+        }
+        let required = if state.required_capabilities.is_empty() {
+            required_permissions_from_grants(&record.authoring.permissions)
+        } else {
+            state.required_capabilities.clone()
+        };
+        if !missing_consents(&required, &state.capabilities).is_empty() {
+            return Err(GoofError::new(
+                "consent_required",
+                "the imported goof needs fresh consent for its current permissions",
+            )
+            .with_path(goof_id.to_string()));
+        }
+        Ok(Some(state.capabilities))
+    }
+
     /// Validates a goof without touching it.
     pub fn validate(&self, goof_id: &str) -> GoofResult<ValidationReport> {
+        self.runtime_consent(goof_id)?;
         let record = self.record(goof_id)?;
         let candidate = self.check_scratch(&record)?;
         let mut report_data = candidate.report.clone();
@@ -1043,10 +1075,21 @@ impl GoofService {
             )
             .with_path(candidate.id));
         }
-        if candidate.report.preview_status == "unavailable" && !options.skip_preview {
+        let preview_ok = candidate.report.preview.as_ref().is_some_and(|capture| {
+            capture.ok
+                && !capture.states.is_empty()
+                && capture.states.iter().all(|state| {
+                    state
+                        .screenshot
+                        .as_deref()
+                        .is_some_and(|shot| !shot.is_empty())
+                        && state.errors.is_empty()
+                })
+        });
+        if !options.skip_preview && (candidate.report.preview_status != "captured" || !preview_ok) {
             return Err(GoofError::new(
                 "preview_required",
-                "no preview was captured for the candidate",
+                "a clean browser preview must be captured before accepting the candidate",
             )
             .with_path(candidate.id));
         }
@@ -1376,6 +1419,10 @@ impl GoofService {
                 *current = next.to_string();
             }
         };
+        if let Err(error) = self.runtime_consent(&instance.goof_id) {
+            set_status("blocked", &mut status);
+            reasons.push(error.tag.clone());
+        }
         let dir = self.inner.workspace.goof_dir(&instance.goof_id)?;
         match GoofRecord::load(&dir, GoofOrigin::Workspace) {
             Err(error) => {

@@ -763,10 +763,18 @@ fn integrations(ctx: &CoreCtx, probe: &Probe, focus: &Focus) -> Integrations {
         error: probe.obs_error.clone(),
     };
 
-    let llm_vendor = setting_or(ctx, KEY_LLM_VENDOR, "openai");
-    let llm_account = setting_or(ctx, KEY_LLM_ACCOUNT, "local");
-    let tts_vendor = setting_or(ctx, KEY_TTS_VENDOR, "elevenlabs");
-    let tts_account = setting_or(ctx, KEY_TTS_ACCOUNT, "local");
+    let llm_vendor = setting_or(ctx, KEY_LLM_VENDOR, crate::integrations::DEFAULT_LLM_VENDOR);
+    let llm_account = setting_or(
+        ctx,
+        KEY_LLM_ACCOUNT,
+        crate::integrations::DEFAULT_BYOK_ACCOUNT,
+    );
+    let tts_vendor = setting_or(ctx, KEY_TTS_VENDOR, crate::integrations::DEFAULT_TTS_VENDOR);
+    let tts_account = setting_or(
+        ctx,
+        KEY_TTS_ACCOUNT,
+        crate::integrations::DEFAULT_BYOK_ACCOUNT,
+    );
     let llm_spent = ctx
         .storage
         .settled_usage(&llm_vendor, &llm_account)
@@ -791,7 +799,7 @@ fn integrations(ctx: &CoreCtx, probe: &Probe, focus: &Focus) -> Integrations {
         twitch,
         obs,
         llm: ModelRow {
-            mode: setting_or(ctx, KEY_LLM_MODE, "managed"),
+            mode: setting_or(ctx, KEY_LLM_MODE, "byok"),
             key_set: key_set(&llm_vendor, &llm_account),
             vendor: llm_vendor.clone(),
             account: llm_account.clone(),
@@ -799,7 +807,7 @@ fn integrations(ctx: &CoreCtx, probe: &Probe, focus: &Focus) -> Integrations {
             spent: llm_spent,
         },
         tts: ModelRow {
-            mode: setting_or(ctx, KEY_TTS_MODE, "managed"),
+            mode: setting_or(ctx, KEY_TTS_MODE, "byok"),
             key_set: key_set(&tts_vendor, &tts_account),
             vendor: tts_vendor.clone(),
             account: tts_account.clone(),

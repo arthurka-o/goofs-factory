@@ -258,6 +258,7 @@ impl InstanceManager {
             GoofError::new("invalid_request", "goofId is required").with_path("goofId")
         })?;
         let record = self.goofs.record(&goof_id)?;
+        self.goofs.runtime_consent(&goof_id)?;
         let instance_id = param_str(params, &["id", "instanceId", "instance_id"])
             .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
         if instance_id.trim().is_empty() || instance_id.len() > 64 {
@@ -369,9 +370,11 @@ impl InstanceManager {
             return self.get(instance_id);
         }
         let goof_record = self.goofs.record(&goof_id)?;
+        let accepted = self.goofs.runtime_consent(&goof_id)?;
+        let permissions = accepted.unwrap_or_else(|| goof_record.authoring.permissions.clone());
         let build_id = goof_record.tree_sha256.clone();
         let logic = self.bundle_logic(instance_id, &goof_record, &build_id)?;
-        let grants = grants_for(&goof_record)?;
+        let grants = grants_for(&goof_record, &permissions)?;
         let mut config = RunnerConfig::new(instance_id, &goof_id, &build_id);
         config.test_mode = self.test_mode;
         let mut runner = PsychoRunner::new();
@@ -1324,12 +1327,15 @@ fn controls_map(contract: &Value) -> Value {
     Value::Object(map.into_iter().collect())
 }
 
-fn grants_for(record: &GoofRecord) -> GoofResult<GrantSet> {
+fn grants_for(
+    record: &GoofRecord,
+    permissions: &[goofs_protocol::PermissionGrant],
+) -> GoofResult<GrantSet> {
     let mut grants = GrantSet::for_digest(record.tree_sha256.clone());
     grants.allow("state.read", "*");
     grants.allow("state.write", "*");
     grants.allow("controls.update", "*");
-    for permission in &record.authoring.permissions {
+    for permission in permissions {
         let value = serde_json::to_value(permission)?;
         let action = value
             .get("action")

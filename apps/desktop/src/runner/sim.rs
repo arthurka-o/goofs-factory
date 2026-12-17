@@ -86,6 +86,9 @@ pub struct ScenarioReport {
     pub failures: Vec<String>,
     pub calls: Vec<RecordedCall>,
     pub final_state: Value,
+    /// States seen after each scenario step, used to fork preview states.
+    #[serde(skip)]
+    pub states: Vec<(String, Value)>,
 }
 
 /// The simulated host: seeded answers, no process boundary.
@@ -314,6 +317,7 @@ impl ScenarioRunner {
                 failures,
                 calls: host.calls(),
                 final_state: Value::Null,
+                states: Vec::new(),
             };
         }
         if let Err(error) = runner.start() {
@@ -325,10 +329,12 @@ impl ScenarioRunner {
                 failures,
                 calls: host.calls(),
                 final_state: runner.state(),
+                states: Vec::new(),
             };
         }
 
         let mut clock = config.clock_seed as i64;
+        let mut states: Vec<(String, Value)> = Vec::new();
         for (index, step) in scenario.steps.iter().enumerate() {
             if let Some(at_ms) = step.at_ms {
                 clock = at_ms;
@@ -356,6 +362,9 @@ impl ScenarioRunner {
                 break;
             }
             let state = runner.state();
+            if !state.is_null() {
+                states.push((format!("{}:step{}", scenario.id, index + 1), state.clone()));
+            }
             for expectation in &step.expect {
                 if let Some(failure) = check_expectation(&state, expectation) {
                     failures.push(format!("step {index}: {failure}"));
@@ -364,6 +373,9 @@ impl ScenarioRunner {
         }
 
         let final_state = runner.state();
+        if !final_state.is_null() && !states.last().is_some_and(|(_, last)| last == &final_state) {
+            states.push((format!("{}:final", scenario.id), final_state.clone()));
+        }
         let _ = runner.stop();
         ScenarioReport {
             scenario_id: scenario.id.clone(),
@@ -371,6 +383,7 @@ impl ScenarioRunner {
             failures,
             calls: host.calls(),
             final_state,
+            states,
         }
     }
 }
