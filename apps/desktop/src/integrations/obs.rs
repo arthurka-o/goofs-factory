@@ -297,6 +297,7 @@ impl ObsShared {
 /// The obs-websocket 5 client: allowlisted reads and writes, events and a revert journal.
 pub struct ObsWebSocketClient {
     config: ObsConfig,
+    write_mode: std::sync::RwLock<ObsWriteMode>,
     password: Option<String>,
     shared: Arc<ObsShared>,
     connection: Mutex<Option<ObsConnection>>,
@@ -320,8 +321,10 @@ impl std::fmt::Debug for ObsWebSocketClient {
 impl ObsWebSocketClient {
     /// Builds a client for one endpoint; the password stays in memory only.
     pub fn new(config: ObsConfig, password: Option<String>) -> Self {
+        let write_mode = std::sync::RwLock::new(config.write_mode);
         Self {
             config,
+            write_mode,
             password,
             shared: Arc::new(ObsShared {
                 online: AtomicBool::new(false),
@@ -369,6 +372,21 @@ impl ObsWebSocketClient {
     /// The configuration of this client.
     pub fn config(&self) -> &ObsConfig {
         &self.config
+    }
+
+    /// Changes the write mode of an existing connection.
+    pub fn set_write_mode(&self, mode: ObsWriteMode) {
+        *self
+            .write_mode
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = mode;
+    }
+
+    fn current_write_mode(&self) -> ObsWriteMode {
+        *self
+            .write_mode
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     /// The revert journal of this client.
@@ -566,7 +584,7 @@ impl ObsWebSocketClient {
         if !self.is_online() {
             return Ok(ObsResult::Offline);
         }
-        if self.config.write_mode == ObsWriteMode::ReadOnly {
+        if self.current_write_mode() == ObsWriteMode::ReadOnly {
             return Ok(ObsResult::Rejected {
                 reason: "the instance is read only".to_string(),
             });
@@ -601,7 +619,7 @@ impl ObsWebSocketClient {
         if !self.is_online() {
             return Ok(ObsResult::Offline);
         }
-        if self.config.write_mode == ObsWriteMode::ReadOnly {
+        if self.current_write_mode() == ObsWriteMode::ReadOnly {
             return Ok(ObsResult::Rejected {
                 reason: "the instance is read only".to_string(),
             });
@@ -615,7 +633,7 @@ impl ObsWebSocketClient {
             before,
             after,
         };
-        if self.config.write_mode == ObsWriteMode::Confirm {
+        if self.current_write_mode() == ObsWriteMode::Confirm {
             let confirmed = match &self.confirm {
                 Some(hook) => hook(&entry),
                 None => false,

@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 
 use base64::Engine as _;
 use serde_json::{Value, json};
@@ -16,7 +16,8 @@ use crate::goofs::hooks::{
 };
 use crate::goofs::manifest::AuthoringManifest;
 use crate::goofs::service::GoofService;
-use crate::instances::InstanceManager;
+use crate::instances::{InstanceManager, IntegrationCall, LiveIntegrations};
+use crate::integrations::keychain::secret_key;
 use crate::integrations::llm::{
     ByokLlmConfig, LlmConfig, LlmConversation, LlmError, LlmProvider, LlmService, LlmVendor,
 };
@@ -29,7 +30,7 @@ use crate::integrations::tts::{
 };
 use crate::integrations::twitch::{
     FakeTwitchClient, TwitchClient, TwitchConfig, TwitchError, TwitchEvent, TwitchEventKind,
-    TwitchService, TwitchStatus, TwitchToken, all_scopes, deterministic_event, scopes_for_binding,
+    TwitchEventSink, TwitchService, TwitchStatus, TwitchToken, all_scopes, scopes_for_binding,
 };
 use crate::integrations::usage::{
     FileUsageSink, PersistedUsageCounter, UsageBudget, UsageLedger, UsageSink,
@@ -122,6 +123,7 @@ impl GoofTestHost for RunnerTestHost {
     }
 }
 
+#[derive(Clone)]
 enum ObsBackend {
     Fake(Arc<FakeObsClient>),
     Live(Arc<ObsWebSocketClient>),
@@ -129,8 +131,9 @@ enum ObsBackend {
 
 /// The OBS integration of one desktop process.
 pub struct ObsRuntime {
+    core: AppCore,
     config: RwLock<ObsConfig>,
-    backend: ObsBackend,
+    backend: RwLock<ObsBackend>,
 }
 
 impl std::fmt::Debug for ObsRuntime {
@@ -142,21 +145,39 @@ impl std::fmt::Debug for ObsRuntime {
 }
 
 impl ObsRuntime {
+    fn password_key() -> String {
+        secret_key("goofs/obs", "host", "password")
+    }
+
     fn new(core: &AppCore) -> Self {
-        let config = ObsConfig::default();
+        let mut config = ObsConfig::default();
+        if let Ok(Some(url)) = core.storage().setting("integration.obs.url")
+            && !url.trim().is_empty()
+        {
+            config.url = url;
+        }
+        if let Ok(Some(mode)) = core.storage().setting("integration.obs.write_mode") {
+            config.write_mode = parse_obs_write_mode(&mode).unwrap_or(config.write_mode);
+        }
+        let password = core.secrets().get(&Self::password_key()).ok().flatten();
+        config.password_set = password.is_some();
         let backend = if core.mode().test_mode {
             ObsBackend::Fake(Arc::new(FakeObsClient::new(config.clone())))
         } else {
-            ObsBackend::Live(Arc::new(ObsWebSocketClient::from_secrets(
-                config.clone(),
-                core.secrets().clone(),
-                "default",
-            )))
+            ObsBackend::Live(Arc::new(ObsWebSocketClient::new(config.clone(), password)))
         };
         Self {
+            core: core.clone(),
             config: RwLock::new(config),
-            backend,
+            backend: RwLock::new(backend),
         }
+    }
+
+    fn backend(&self) -> ObsBackend {
+        self.backend
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
     }
 
     fn config(&self) -> ObsConfig {
@@ -184,65 +205,125 @@ impl ObsRuntime {
         let Some(raw) = raw else {
             return Ok(self.write_mode());
         };
-        let normalized: String = raw
-            .chars()
-            .filter(|ch| ch.is_ascii_alphanumeric())
-            .flat_map(char::to_lowercase)
-            .collect();
-        let mode = match normalized.as_str() {
-            "readonly" => ObsWriteMode::ReadOnly,
-            "confirm" | "confirmation" => ObsWriteMode::Confirm,
-            "live" => ObsWriteMode::Live,
-            _ => {
-                return Err(GoofError::new(
-                    "invalid_request",
-                    format!("unknown OBS write mode: {raw}"),
-                )
-                .with_path("writeMode"));
-            }
+        let Some(mode) = parse_obs_write_mode(raw) else {
+            return Err(GoofError::new(
+                "invalid_request",
+                format!("unknown OBS write mode: {raw}"),
+            )
+            .with_path("writeMode"));
         };
         self.config
             .write()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .write_mode = mode;
+        if let ObsBackend::Live(client) = self.backend() {
+            client.set_write_mode(mode);
+        }
         Ok(mode)
     }
 
-    fn set_write_mode(&self, params: &Value) -> GoofResult<Value> {
+    pub(crate) fn set_write_mode(&self, params: &Value) -> GoofResult<Value> {
         self.apply_write_mode(params)?;
         self.status(params)
     }
 
-    fn journal(&self) -> Arc<ObsRevertJournal> {
-        match &self.backend {
+    pub(crate) fn journal(&self) -> Arc<ObsRevertJournal> {
+        match self.backend() {
             ObsBackend::Fake(client) => client.journal().clone(),
             ObsBackend::Live(client) => client.journal().clone(),
         }
     }
 
-    fn connect(&self, params: &Value) -> GoofResult<Value> {
+    pub(crate) fn connect(&self, params: &Value) -> GoofResult<Value> {
         self.apply_write_mode(params)?;
-        if let Some(offline) = params.get("offline").and_then(Value::as_bool)
-            && let ObsBackend::Fake(client) = &self.backend
+        let url = params
+            .get("url")
+            .or_else(|| params.get("address"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string);
+        let explicit_password = params
+            .get("password")
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string);
+        if let Some(url) = &url {
+            self.config
+                .write()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .url = url.clone();
+            let _ = self.core.storage().set_setting("integration.obs.url", url);
+        }
+        if let Some(password) = &explicit_password {
+            self.core
+                .secrets()
+                .set(&Self::password_key(), password)
+                .map_err(|error| GoofError::new("secret_store", error.to_string()))?;
+        }
+        let password = explicit_password.or_else(|| {
+            self.core
+                .secrets()
+                .get(&Self::password_key())
+                .ok()
+                .flatten()
+        });
+        let write_mode = self.write_mode();
+        let mode_label = match write_mode {
+            ObsWriteMode::ReadOnly => "read_only",
+            ObsWriteMode::Confirm => "confirm",
+            ObsWriteMode::Live => "live",
+        };
+        let _ = self
+            .core
+            .storage()
+            .set_setting("integration.obs.write_mode", mode_label);
+        let mut config = self.config();
+        config.password_set = password.is_some();
+        config.write_mode = write_mode;
         {
-            client.set_offline(offline);
+            let mut guard = self
+                .config
+                .write()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            guard.password_set = password.is_some();
+            guard.write_mode = write_mode;
         }
-        let state = match &self.backend {
-            ObsBackend::Fake(client) => client.connect(),
-            ObsBackend::Live(client) => client.connect(),
+        match self.backend() {
+            ObsBackend::Fake(client) => {
+                if let Some(offline) = params.get("offline").and_then(Value::as_bool) {
+                    client.set_offline(offline);
+                }
+                let state = client.connect().map_err(obs_error)?;
+                Ok(json!({
+                    "connected": true,
+                    "online": true,
+                    "url": config.url,
+                    "state": state,
+                    "writeMode": write_mode,
+                }))
+            }
+            ObsBackend::Live(old) => {
+                old.disconnect();
+                let client = Arc::new(ObsWebSocketClient::new(config.clone(), password));
+                let connected = client.connect();
+                *self
+                    .backend
+                    .write()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner()) = ObsBackend::Live(client);
+                let state = connected.map_err(obs_error)?;
+                Ok(json!({
+                    "connected": true,
+                    "online": true,
+                    "url": config.url,
+                    "state": state,
+                    "writeMode": write_mode,
+                }))
+            }
         }
-        .map_err(obs_error)?;
-        let config = self.config();
-        Ok(json!({
-            "connected": true,
-            "online": true,
-            "url": config.url,
-            "state": state,
-            "writeMode": config.write_mode,
-        }))
     }
 
-    fn read(&self, params: &Value) -> GoofResult<Value> {
+    pub(crate) fn read(&self, params: &Value) -> GoofResult<Value> {
         let request_name = params
             .get("request")
             .or_else(|| params.get("type"))
@@ -251,9 +332,9 @@ impl ObsRuntime {
         if let Some(name) = request_name {
             if let Some(request) = ObsRequest::from_wire(name) {
                 let data = params.get("data").cloned().unwrap_or_else(|| json!({}));
-                let value = match &self.backend {
+                let value = match self.backend() {
                     ObsBackend::Live(client) => client.request(request, data).map_err(obs_error)?,
-                    ObsBackend::Fake(client) => fake_obs_request(client, request, &data)?,
+                    ObsBackend::Fake(client) => fake_obs_request(&client, request, &data)?,
                 };
                 return Ok(json!({ "request": request.wire_name(), "value": value }));
             }
@@ -261,7 +342,7 @@ impl ObsRuntime {
                 return self.status(params);
             }
         }
-        let state = match &self.backend {
+        let state = match self.backend() {
             ObsBackend::Fake(client) => client.state(),
             ObsBackend::Live(client) => client.state(),
         }
@@ -269,7 +350,7 @@ impl ObsRuntime {
         Ok(json!({ "state": state }))
     }
 
-    fn write(&self, params: &Value) -> GoofResult<Value> {
+    pub(crate) fn write(&self, params: &Value) -> GoofResult<Value> {
         let operation = params
             .get("operation")
             .or_else(|| params.get("op"))
@@ -321,7 +402,7 @@ impl ObsRuntime {
         }
         let result = match operation {
             "scene.switch" | "switchScene" | "switch_scene" | "SetCurrentProgramScene" => {
-                match &self.backend {
+                match self.backend() {
                     ObsBackend::Fake(client) => client.switch_scene(&target),
                     ObsBackend::Live(client) => client.switch_scene(&target),
                 }
@@ -332,7 +413,7 @@ impl ObsRuntime {
                     .or_else(|| params.get("value"))
                     .and_then(Value::as_bool)
                     .unwrap_or(false);
-                match &self.backend {
+                match self.backend() {
                     ObsBackend::Fake(client) => client.set_input_muted(&target, muted),
                     ObsBackend::Live(client) => client.set_input_muted(&target, muted),
                 }
@@ -343,7 +424,7 @@ impl ObsRuntime {
                     .or_else(|| params.get("value"))
                     .and_then(Value::as_f64)
                     .unwrap_or(1.0) as f32;
-                match &self.backend {
+                match self.backend() {
                     ObsBackend::Fake(client) => client.set_input_volume(&target, volume),
                     ObsBackend::Live(client) => client.set_input_volume(&target, volume),
                 }
@@ -357,7 +438,7 @@ impl ObsRuntime {
                     .or_else(|| params.get("value"))
                     .and_then(Value::as_bool)
                     .unwrap_or(false);
-                match &self.backend {
+                match self.backend() {
                     ObsBackend::Fake(client) => client.set_filter_enabled(&target, enabled),
                     ObsBackend::Live(client) => client.set_filter_enabled(&target, enabled),
                 }
@@ -406,7 +487,7 @@ impl ObsRuntime {
                 "writeMode": ObsWriteMode::ReadOnly,
             }));
         }
-        let result = match &self.backend {
+        let result = match self.backend() {
             ObsBackend::Live(client) => {
                 if index.is_some() {
                     client.revert(position)
@@ -414,7 +495,7 @@ impl ObsRuntime {
                     client.revert_last()
                 }
             }
-            ObsBackend::Fake(client) => fake_obs_revert(client, &entry),
+            ObsBackend::Fake(client) => fake_obs_revert(&client, &entry),
         }
         .map_err(obs_error)?;
         Ok(json!({
@@ -425,12 +506,12 @@ impl ObsRuntime {
         }))
     }
 
-    fn status(&self, _params: &Value) -> GoofResult<Value> {
-        let (online, state) = match &self.backend {
+    pub(crate) fn status(&self, _params: &Value) -> GoofResult<Value> {
+        let (online, state) = match self.backend() {
             ObsBackend::Fake(client) => (
                 client
                     .state()
-                    .map(|_| !is_fake_offline(client))
+                    .map(|_| !is_fake_offline(&client))
                     .unwrap_or(false),
                 client.state().unwrap_or_default(),
             ),
@@ -506,6 +587,20 @@ fn fake_obs_revert(
     }
 }
 
+fn parse_obs_write_mode(raw: &str) -> Option<ObsWriteMode> {
+    let normalized: String = raw
+        .chars()
+        .filter(|ch| ch.is_ascii_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect();
+    match normalized.as_str() {
+        "readonly" => Some(ObsWriteMode::ReadOnly),
+        "confirm" | "confirmation" => Some(ObsWriteMode::Confirm),
+        "live" => Some(ObsWriteMode::Live),
+        _ => None,
+    }
+}
+
 fn obs_error(error: ObsError) -> GoofError {
     let tag = match &error {
         ObsError::Offline => "obs_offline",
@@ -516,14 +611,34 @@ fn obs_error(error: ObsError) -> GoofError {
     GoofError::new(tag, error.to_string())
 }
 
+#[derive(Clone)]
 enum TwitchBackend {
     Fake(Arc<FakeTwitchClient>),
     Live(Arc<TwitchService>),
 }
 
+fn all_event_kinds() -> Vec<TwitchEventKind> {
+    vec![
+        TwitchEventKind::ChatMessage,
+        TwitchEventKind::Subscription,
+        TwitchEventKind::Raid,
+        TwitchEventKind::Cheer,
+        TwitchEventKind::Redemption,
+        TwitchEventKind::StreamOnline,
+        TwitchEventKind::StreamOffline,
+        TwitchEventKind::Follow,
+        TwitchEventKind::Gift,
+        TwitchEventKind::Poll,
+        TwitchEventKind::Prediction,
+    ]
+}
+
 /// The Twitch integration of one desktop process.
 pub struct TwitchRuntime {
-    backend: TwitchBackend,
+    core: AppCore,
+    sink: Option<TwitchEventSink>,
+    recent: Arc<Mutex<Vec<Value>>>,
+    backend: RwLock<TwitchBackend>,
 }
 
 impl std::fmt::Debug for TwitchRuntime {
@@ -533,22 +648,254 @@ impl std::fmt::Debug for TwitchRuntime {
 }
 
 impl TwitchRuntime {
-    fn new(core: &AppCore) -> GoofResult<Self> {
+    fn configured_client_id(core: &AppCore) -> String {
+        core.storage()
+            .setting("integration.twitch.client_id")
+            .ok()
+            .flatten()
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or_else(|| {
+                std::env::var(crate::integrations::twitch::TWITCH_CLIENT_ID_ENV).unwrap_or_default()
+            })
+    }
+
+    fn configured_identity(core: &AppCore) -> String {
+        core.storage()
+            .setting("integration.twitch.identity")
+            .ok()
+            .flatten()
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or_else(|| "default".to_string())
+    }
+
+    fn new(
+        core: &AppCore,
+        sink: Option<TwitchEventSink>,
+        recent: Arc<Mutex<Vec<Value>>>,
+    ) -> GoofResult<Self> {
         if core.mode().test_mode {
             return Ok(Self {
-                backend: TwitchBackend::Fake(Arc::new(FakeTwitchClient::new("test"))),
+                core: core.clone(),
+                sink,
+                recent,
+                backend: RwLock::new(TwitchBackend::Fake(Arc::new(FakeTwitchClient::new("test")))),
             });
         }
-        let config = TwitchConfig::default();
-        let service =
-            TwitchService::new(config, core.secrets().clone(), None).map_err(twitch_error)?;
+        let client_id = Self::configured_client_id(core);
+        let identity = Self::configured_identity(core);
+        let service = build_twitch_service(core, sink.clone(), client_id, identity)?;
+        if let Ok(Some(token)) = service.tokens().load()
+            && let Err(error) = activate_twitch_service(&service, &token)
+        {
+            tracing::warn!(%error, "resuming the stored twitch connection failed");
+        }
         Ok(Self {
-            backend: TwitchBackend::Live(Arc::new(service)),
+            core: core.clone(),
+            sink,
+            recent,
+            backend: RwLock::new(TwitchBackend::Live(service)),
         })
     }
 
+    fn backend(&self) -> TwitchBackend {
+        self.backend
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+
+    fn live_service(&self) -> Option<Arc<TwitchService>> {
+        match self.backend() {
+            TwitchBackend::Fake(_) => None,
+            TwitchBackend::Live(service) => Some(service),
+        }
+    }
+
+    fn configure_live(&self, client_id: &str, identity: &str) -> GoofResult<Arc<TwitchService>> {
+        if let TwitchBackend::Fake(_) = self.backend() {
+            return Err(GoofError::new("invalid_request", "Twitch is in test mode"));
+        }
+        let client_id = if client_id.trim().is_empty() {
+            Self::configured_client_id(&self.core)
+        } else {
+            client_id.trim().to_string()
+        };
+        let identity = if identity.trim().is_empty() {
+            Self::configured_identity(&self.core)
+        } else {
+            identity.trim().to_string()
+        };
+        let service = build_twitch_service(&self.core, self.sink.clone(), client_id, identity)?;
+        *self
+            .backend
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) =
+            TwitchBackend::Live(service.clone());
+        Ok(service)
+    }
+
+    #[cfg_attr(not(feature = "rune-ui"), allow(dead_code))]
+    pub(crate) fn activate_with_token(
+        &self,
+        client_id: &str,
+        identity: &str,
+        token: TwitchToken,
+    ) -> GoofResult<Value> {
+        let service = self.configure_live(client_id, identity)?;
+        service.tokens().store(&token).map_err(twitch_error)?;
+        if let Err(error) = subscribe_twitch_service(&service, &token) {
+            service.disconnect();
+            return Err(twitch_error(error));
+        }
+        Ok(self.status_json())
+    }
+
+    #[cfg_attr(not(feature = "rune-ui"), allow(dead_code))]
+    pub(crate) fn disconnect(&self) -> Value {
+        if let Some(service) = self.live_service() {
+            service.disconnect();
+        }
+        self.status_json()
+    }
+
+    pub(crate) fn recent_events(&self, kind: Option<&str>) -> Value {
+        let guard = self
+            .recent
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let filter = kind.map(|value| value.to_ascii_lowercase());
+        let events: Vec<Value> = guard
+            .iter()
+            .filter(|event| match &filter {
+                None => true,
+                Some(filter) => event
+                    .get("kind")
+                    .and_then(Value::as_str)
+                    .map(|kind| kind.eq_ignore_ascii_case(filter))
+                    .unwrap_or(false),
+            })
+            .cloned()
+            .collect();
+        Value::Array(events)
+    }
+
+    pub(crate) fn live_effect(&self, binding: &str, args: &Value) -> GoofResult<Value> {
+        let Some(service) = self.live_service() else {
+            return Ok(Value::Null);
+        };
+        let helix = service.helix();
+        match binding {
+            "twitch.events.read" => {
+                let kind = args.get("kind").and_then(Value::as_str);
+                Ok(self.recent_events(kind))
+            }
+            "twitch.chat.send" | "chat.send" => {
+                let text = param_text(args, &["body", "text", "message"]).unwrap_or_default();
+                if text.trim().is_empty() {
+                    return Err(GoofError::new("invalid_request", "body is required"));
+                }
+                let channel = param_text(args, &["channel", "channelLogin"])
+                    .filter(|value| !value.trim().is_empty())
+                    .unwrap_or_else(|| service.config().identity.clone());
+                service.send_chat(&channel, &text).map_err(twitch_error)?;
+                Ok(json!({ "sent": true }))
+            }
+            "twitch.chat.read" => Ok(json!({ "messages": [] })),
+            "twitch.stream.read" => {
+                let channel = param_text(args, &["channel"])
+                    .filter(|value| !value.trim().is_empty())
+                    .unwrap_or_else(|| service.config().identity.clone());
+                let stream = helix.stream(&channel).map_err(twitch_error)?;
+                match stream {
+                    Some(stream) => Ok(json!({
+                        "online": true,
+                        "title": stream.get("title").and_then(Value::as_str).unwrap_or_default(),
+                        "viewers": stream.get("viewer_count").and_then(Value::as_i64).unwrap_or(0),
+                        "startedAtMs": stream.get("started_at").and_then(Value::as_str),
+                    })),
+                    None => Ok(json!({ "online": false })),
+                }
+            }
+            "twitch.poll.manage" => {
+                let broadcaster = helix.user_id().map_err(twitch_error)?;
+                let title = param_text(args, &["title"]).unwrap_or_default();
+                let options: Vec<String> = args
+                    .get("options")
+                    .or_else(|| args.get("choices"))
+                    .and_then(Value::as_array)
+                    .map(|items| {
+                        items
+                            .iter()
+                            .filter_map(Value::as_str)
+                            .map(str::to_string)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let duration = args
+                    .get("durationSeconds")
+                    .or_else(|| args.get("duration"))
+                    .and_then(Value::as_i64)
+                    .unwrap_or(60)
+                    .clamp(15, 1800);
+                if title.trim().is_empty() || options.len() < 2 {
+                    return Err(GoofError::new(
+                        "invalid_request",
+                        "a poll needs a title and at least two options",
+                    ));
+                }
+                let body = helix
+                    .create_poll(&broadcaster, &title, &options, duration)
+                    .map_err(twitch_error)?;
+                let id = body
+                    .pointer("/data/0/id")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string();
+                Ok(json!({ "id": id, "state": "open" }))
+            }
+            "twitch.prediction.manage" => {
+                let broadcaster = helix.user_id().map_err(twitch_error)?;
+                let title = param_text(args, &["title", "question"]).unwrap_or_default();
+                let outcomes: Vec<String> = args
+                    .get("outcomes")
+                    .and_then(Value::as_array)
+                    .map(|items| {
+                        items
+                            .iter()
+                            .filter_map(Value::as_str)
+                            .map(str::to_string)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if title.trim().is_empty() || outcomes.len() < 2 {
+                    return Err(GoofError::new(
+                        "invalid_request",
+                        "a prediction needs a question and two outcomes",
+                    ));
+                }
+                let body = helix
+                    .create_prediction(&broadcaster, &title, &outcomes, 60)
+                    .map_err(twitch_error)?;
+                let id = body
+                    .pointer("/data/0/id")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string();
+                Ok(json!({ "id": id, "state": "open" }))
+            }
+            "twitch.points.manage" => Err(GoofError::new(
+                "integration_unavailable",
+                "channel points management is not available over the public Twitch API",
+            )),
+            other => Err(GoofError::new(
+                "integration_unavailable",
+                format!("no live Twitch handler for {other}"),
+            )),
+        }
+    }
+
     fn status_json(&self) -> Value {
-        let status = match &self.backend {
+        let status = match self.backend() {
             TwitchBackend::Fake(client) => client.status(),
             TwitchBackend::Live(client) => client.status(),
         };
@@ -564,10 +911,17 @@ impl TwitchRuntime {
         twitch_scopes_json()
     }
 
-    fn connect(&self, params: &Value) -> GoofResult<Value> {
-        match &self.backend {
+    pub(crate) fn connect(&self, params: &Value) -> GoofResult<Value> {
+        match self.backend() {
             TwitchBackend::Fake(_) => Ok(self.status_json()),
             TwitchBackend::Live(service) => {
+                let client_id = param_text(params, &["clientId", "client_id"]).unwrap_or_default();
+                let identity = param_text(params, &["identity"]).unwrap_or_default();
+                let service = if !client_id.trim().is_empty() || !identity.trim().is_empty() {
+                    self.configure_live(&client_id, &identity)?
+                } else {
+                    service
+                };
                 if let Some(code) = params.get("code").and_then(Value::as_str) {
                     let verifier = params
                         .get("verifier")
@@ -580,6 +934,12 @@ impl TwitchRuntime {
                     service
                         .connect_with_code(code, verifier, redirect)
                         .map_err(twitch_error)?;
+                    if let Ok(Some(token)) = service.tokens().load()
+                        && let Err(error) = subscribe_twitch_service(&service, &token)
+                    {
+                        service.disconnect();
+                        return Err(twitch_error(error));
+                    }
                 } else if let Some(token) = params.get("token") {
                     let token: TwitchToken = if token.is_string() {
                         TwitchToken {
@@ -599,21 +959,30 @@ impl TwitchRuntime {
                                         .map(str::to_string)
                                         .collect()
                                 })
-                                .unwrap_or_default(),
+                                .unwrap_or_else(all_scopes),
                             expires_at: now_ms() + 3_600_000,
                         }
                     } else {
                         serde_json::from_value(token.clone())
                             .map_err(|error| GoofError::new("invalid_request", error.to_string()))?
                     };
-                    service.connect_with_token(token).map_err(twitch_error)?;
+                    service.tokens().store(&token).map_err(twitch_error)?;
+                    if let Err(error) = subscribe_twitch_service(&service, &token) {
+                        service.disconnect();
+                        return Err(twitch_error(error));
+                    }
+                } else if let Ok(Some(token)) = service.tokens().load()
+                    && let Err(error) = subscribe_twitch_service(&service, &token)
+                {
+                    service.disconnect();
+                    return Err(twitch_error(error));
                 }
                 Ok(self.status_json())
             }
         }
     }
 
-    fn status(&self) -> Value {
+    pub(crate) fn status(&self) -> Value {
         self.status_json()
     }
 
@@ -624,9 +993,14 @@ impl TwitchRuntime {
             .and_then(Value::as_str)
             .unwrap_or("follow");
         let kind = parse_twitch_kind(raw_kind)?;
-        let mut event = match &self.backend {
+        let mut event = match self.backend() {
             TwitchBackend::Fake(client) => client.emit(kind),
-            TwitchBackend::Live(_) => deterministic_event(kind),
+            TwitchBackend::Live(_) => {
+                return Err(GoofError::new(
+                    "invalid_request",
+                    "twitch.emit is only available in test mode",
+                ));
+            }
         };
         let mut extra = serde_json::Map::new();
         let user = params
@@ -720,6 +1094,105 @@ impl TwitchRuntime {
         }
         Ok((format!("{kind:?}"), event, Value::Object(extra)))
     }
+}
+
+fn build_twitch_service(
+    core: &AppCore,
+    sink: Option<TwitchEventSink>,
+    client_id: String,
+    identity: String,
+) -> GoofResult<Arc<TwitchService>> {
+    let config = TwitchConfig {
+        client_id,
+        identity,
+        scopes: all_scopes(),
+        ..Default::default()
+    };
+    let service = TwitchService::new(config, core.secrets().clone(), sink).map_err(twitch_error)?;
+    let loopback = [
+        crate::integrations::twitch::TWITCH_OAUTH_URL_ENV,
+        crate::integrations::twitch::TWITCH_HELIX_URL_ENV,
+        crate::integrations::twitch::TWITCH_EVENTSUB_URL_ENV,
+    ]
+    .iter()
+    .any(|key| {
+        std::env::var(key)
+            .map(|value| value.contains("127.0.0.1") || value.contains("localhost"))
+            .unwrap_or(false)
+    });
+    let service = if loopback {
+        service.allow_loopback(true).map_err(twitch_error)?
+    } else {
+        service
+    };
+    Ok(Arc::new(service))
+}
+
+fn subscribe_twitch_service(
+    service: &TwitchService,
+    token: &TwitchToken,
+) -> Result<(), TwitchError> {
+    let kinds: Vec<TwitchEventKind> = all_event_kinds()
+        .into_iter()
+        .filter(|kind| {
+            kind.required_scopes()
+                .iter()
+                .all(|scope| token.scopes.iter().any(|have| have == scope))
+        })
+        .collect();
+    if kinds.is_empty() {
+        return Ok(());
+    }
+    service.subscribe(&kinds)
+}
+
+fn activate_twitch_service(
+    service: &TwitchService,
+    token: &TwitchToken,
+) -> Result<(), TwitchError> {
+    service.tokens().store(token)?;
+    subscribe_twitch_service(service, token).inspect_err(|_| {
+        service.disconnect();
+    })
+}
+
+fn twitch_event_parts(event: &TwitchEvent) -> (String, Value, Value) {
+    let kind = format!("{event:?}");
+    let short = short_kind(kind.split_whitespace().next().unwrap_or(&kind));
+    let mut payload = serde_json::to_value(event).unwrap_or(Value::Null);
+    let at_ms = now_ms();
+    let id = format!("twitch-{}", uuid::Uuid::new_v4());
+    let user = match event {
+        TwitchEvent::ChatMessage { user, .. }
+        | TwitchEvent::Subscription { user, .. }
+        | TwitchEvent::Cheer { user, .. }
+        | TwitchEvent::Redemption { user, .. }
+        | TwitchEvent::Follow { user, .. }
+        | TwitchEvent::Gift { user, .. } => user.clone(),
+        TwitchEvent::Raid { from, .. } => from.clone(),
+        _ => String::new(),
+    };
+    let amount = match event {
+        TwitchEvent::Cheer { bits, .. } => *bits,
+        TwitchEvent::Gift { total, .. } => *total,
+        TwitchEvent::Raid { viewers, .. } => *viewers,
+        _ => 0i64,
+    };
+    if let Some(object) = payload.as_object_mut() {
+        object.insert("userName".to_string(), json!(user));
+        object.insert("amount".to_string(), json!(amount));
+        object.insert("id".to_string(), json!(id));
+        object.insert("atMs".to_string(), json!(at_ms));
+    }
+    let normalized = json!({
+        "id": id,
+        "kind": short,
+        "userName": user,
+        "amount": amount,
+        "atMs": at_ms,
+        "payload": payload,
+    });
+    (short, payload, normalized)
 }
 
 fn twitch_scopes_json() -> Value {
@@ -849,13 +1322,42 @@ impl DesktopServices {
         let instances =
             InstanceManager::new(core.clone(), goofs.clone(), bus.clone(), assets.clone());
         let obs = Arc::new(ObsRuntime::new(&core));
-        let twitch = Arc::new(TwitchRuntime::new(&core)?);
+        let recent = Arc::new(Mutex::new(Vec::<Value>::new()));
+        let recent_sink = recent.clone();
+        let instances_sink = instances.clone();
+        let twitch_sink: TwitchEventSink = Arc::new(move |event| {
+            let (short, payload, normalized) = twitch_event_parts(&event);
+            let _ = instances_sink.deliver_twitch_event(&short, payload);
+            let mut guard = recent_sink
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            guard.push(normalized);
+            if guard.len() > 128 {
+                let excess = guard.len() - 128;
+                guard.drain(0..excess);
+            }
+        });
+        let twitch = Arc::new(TwitchRuntime::new(&core, Some(twitch_sink), recent)?);
         let usage_path = core.paths().root.join("usage.jsonl");
         let sink: Arc<dyn UsageSink> = Arc::new(FileUsageSink::open(usage_path.clone()));
         let usage = UsageLedger::new(
             Arc::new(PersistedUsageCounter::new(sink)),
             UsageBudget::default(),
         );
+        let llm_core = core.clone();
+        let llm_usage = usage.clone();
+        let llm: IntegrationCall =
+            Arc::new(move |params| complete_llm_with(&llm_core, &llm_usage, params));
+        let tts_core = core.clone();
+        let tts_usage = usage.clone();
+        let tts: IntegrationCall =
+            Arc::new(move |params| speak_tts_with(&tts_core, &tts_usage, params));
+        instances.attach_integrations(LiveIntegrations {
+            obs: obs.clone(),
+            twitch: twitch.clone(),
+            llm,
+            tts,
+        });
         Ok(Self {
             core,
             goofs,
@@ -1051,6 +1553,10 @@ fn parse_tts_vendor_kind(raw: Option<&str>) -> GoofResult<TtsVendorKind> {
 }
 
 fn complete_llm_rpc(state: &AppState, params: &Value) -> GoofResult<Value> {
+    complete_llm_with(state.core(), &state.services().usage, params)
+}
+
+fn complete_llm_with(core: &AppCore, usage: &UsageLedger, params: &Value) -> GoofResult<Value> {
     let prompt = param_text(params, &["prompt", "text", "message"]).ok_or_else(|| {
         GoofError::new("invalid_request", "prompt is required").with_path("prompt")
     })?;
@@ -1075,17 +1581,28 @@ fn complete_llm_rpc(state: &AppState, params: &Value) -> GoofResult<Value> {
         .to_request()
         .estimate()
         .worst_case(max_output_tokens);
-    let services = state.services();
-    let usage = services.usage.clone();
+    let usage = usage.clone();
     check_local_usage_limits(params, &usage, projected)?;
 
+    let setting_vendor = core
+        .storage()
+        .setting("integration.llm.vendor")
+        .ok()
+        .flatten();
     let vendor = parse_llm_vendor(
         param_text(params, &["vendor", "provider"])
             .as_deref()
+            .or(setting_vendor.as_deref())
             .or(env_text(&["GOOFS_TEST_LLM_VENDOR"]).as_deref()),
     )?;
-    let account =
-        param_text(params, &["account", "byokAccount"]).unwrap_or_else(|| "default".to_string());
+    let setting_account = core
+        .storage()
+        .setting("integration.llm.account")
+        .ok()
+        .flatten();
+    let account = param_text(params, &["account", "byokAccount"])
+        .or(setting_account)
+        .unwrap_or_else(|| "default".to_string());
     let mut byok = ByokLlmConfig::new(vendor, account);
     let base_url = param_text(params, &["baseUrl", "base_url", "endpoint"])
         .or_else(|| env_text(&["GOOFS_TEST_LLM_BASE_URL", "GOOFS_BYOK_LLM_BASE_URL"]));
@@ -1096,13 +1613,11 @@ fn complete_llm_rpc(state: &AppState, params: &Value) -> GoofResult<Value> {
     let api_key = param_text(params, &["apiKey", "api_key", "key", "token"])
         .or_else(|| env_text(&["GOOFS_TEST_BYOK_KEY", "GOOFS_TEST_LLM_API_KEY"]));
     if let Some(api_key) = &api_key {
-        services
-            .core
-            .secrets()
+        core.secrets()
             .set(&secret_key, api_key)
             .map_err(|error| GoofError::new("not_configured", error.to_string()))?;
     }
-    let model = param_text(params, &["model"]).unwrap_or_else(|| "test-model".to_string());
+    let model = param_text(params, &["model"]).unwrap_or_else(|| "gpt-4o-mini".to_string());
     let max_calls_per_run = param_u64(params, &["maxCallsPerRun", "max_calls_per_run", "maxCalls"])
         .unwrap_or(64)
         .clamp(1, 65_535) as u32;
@@ -1115,7 +1630,7 @@ fn complete_llm_rpc(state: &AppState, params: &Value) -> GoofResult<Value> {
     let service = LlmService::byok(
         config,
         byok,
-        services.core.secrets().clone(),
+        core.secrets().clone(),
         Some(Arc::new(usage.clone())),
     )
     .map_err(llm_error)?
@@ -1136,23 +1651,38 @@ fn complete_llm_rpc(state: &AppState, params: &Value) -> GoofResult<Value> {
 }
 
 fn speak_tts_rpc(state: &AppState, params: &Value) -> GoofResult<Value> {
+    speak_tts_with(state.core(), &state.services().usage, params)
+}
+
+fn speak_tts_with(core: &AppCore, usage: &UsageLedger, params: &Value) -> GoofResult<Value> {
     let text = param_text(params, &["text", "prompt", "phrase"])
         .ok_or_else(|| GoofError::new("invalid_request", "text is required").with_path("text"))?;
     if text.trim().is_empty() {
         return Err(GoofError::new("invalid_request", "text must not be empty").with_path("text"));
     }
     let chars = text.chars().count() as f64;
-    let services = state.services();
-    let usage = services.usage.clone();
+    let usage = usage.clone();
     check_local_usage_limits(params, &usage, chars)?;
 
+    let setting_vendor = core
+        .storage()
+        .setting("integration.tts.vendor")
+        .ok()
+        .flatten();
     let kind = parse_tts_vendor_kind(
         param_text(params, &["vendor", "vendorKind", "kind"])
             .as_deref()
+            .or(setting_vendor.as_deref())
             .or(env_text(&["GOOFS_TEST_TTS_VENDOR"]).as_deref()),
     )?;
-    let account =
-        param_text(params, &["account", "byokAccount"]).unwrap_or_else(|| "default".to_string());
+    let setting_account = core
+        .storage()
+        .setting("integration.tts.account")
+        .ok()
+        .flatten();
+    let account = param_text(params, &["account", "byokAccount"])
+        .or(setting_account)
+        .unwrap_or_else(|| "default".to_string());
     let mut vendor = VendorTtsConfig::new(kind, account);
     let base_url = param_text(params, &["baseUrl", "base_url", "endpoint"])
         .or_else(|| env_text(&["GOOFS_TEST_TTS_BASE_URL", "GOOFS_BYOK_TTS_BASE_URL"]));
@@ -1166,9 +1696,7 @@ fn speak_tts_rpc(state: &AppState, params: &Value) -> GoofResult<Value> {
     let api_key = param_text(params, &["apiKey", "api_key", "key", "token"])
         .or_else(|| env_text(&["GOOFS_TEST_BYOK_KEY", "GOOFS_TEST_TTS_API_KEY"]));
     if let Some(api_key) = &api_key {
-        services
-            .core
-            .secrets()
+        core.secrets()
             .set(&secret_key, api_key)
             .map_err(|error| GoofError::new("not_configured", error.to_string()))?;
     }
@@ -1184,7 +1712,7 @@ fn speak_tts_rpc(state: &AppState, params: &Value) -> GoofResult<Value> {
     let service = TtsService::vendor(
         config,
         vendor,
-        services.core.secrets().clone(),
+        core.secrets().clone(),
         Some(Arc::new(usage.clone())),
     )
     .map_err(tts_error)?
@@ -1485,7 +2013,6 @@ pub fn register_test_methods(registry: &mut crate::test_rpc::MethodRegistry, sta
     }
 }
 
-#[cfg(feature = "test-tooling")]
 fn short_kind(kind: &str) -> String {
     match kind {
         "ChatMessage" => "chat",

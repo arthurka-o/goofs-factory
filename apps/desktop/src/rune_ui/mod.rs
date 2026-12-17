@@ -14,7 +14,7 @@ use anyhow::{Context, Result};
 use rune::{App, AppSpec, ColorScheme, Cx, El, Key, KeyEvent, TextEdit, Tx, Waker};
 use serde_json::Value;
 
-use crate::cli::Cli;
+use crate::core::AppState;
 
 pub use bridge::{Bridge, Command, Event, Level};
 pub use model::{CoreCtx, Focus, Snapshot};
@@ -70,6 +70,7 @@ impl Ui {
             inputs: HashMap::from([
                 ("library.search".to_string(), TextEdit::default()),
                 ("twitch.identity".to_string(), TextEdit::default()),
+                ("twitch.client_id".to_string(), TextEdit::default()),
                 ("obs.url".to_string(), TextEdit::default()),
                 ("obs.password".to_string(), TextEdit::default()),
                 ("budget.llm".to_string(), TextEdit::default()),
@@ -217,6 +218,11 @@ fn seed_fields(state: &mut Ui) {
         "twitch.identity",
         integrations.twitch.identity.clone(),
     );
+    seed(
+        &mut state.inputs,
+        "twitch.client_id",
+        integrations.twitch.client_id.clone(),
+    );
     if integrations.llm.budget > 0.0 {
         seed(
             &mut state.inputs,
@@ -282,15 +288,14 @@ fn view(state: &Ui, cx: &mut Cx<Ui>) -> El {
     app::view(state, cx)
 }
 
-/// Starts the native window.
-pub async fn run_native() -> Result<()> {
-    let cli = Cli::parse(std::env::args().skip(1)).unwrap_or_default();
-    // The profile opens on a worker thread; the window thread never touches the database.
-    let ctx = tokio::task::spawn_blocking(move || CoreCtx::open(&cli))
+/// Starts the native window over the already initialized app state.
+pub async fn run_native(state: AppState) -> Result<()> {
+    let state_for_ctx = state.clone();
+    // The view model opens on a worker thread; the window thread never touches the database.
+    let ctx = tokio::task::spawn_blocking(move || CoreCtx::from_state(&state_for_ctx))
         .await
-        .context("the profile did not open")?
-        .context("opening the profile of the window")?;
-    let bridge = Bridge::start(&tokio::runtime::Handle::current(), ctx);
+        .context("the view context did not open")?;
+    let bridge = Bridge::start(&tokio::runtime::Handle::current(), state, ctx);
     let state = Ui::new(bridge);
     let spec = AppSpec {
         setup: Some(setup),

@@ -23,21 +23,49 @@ pub fn view(state: &Ui, pal: &Pal) -> El {
     };
 
     let validate_id = goof.id.clone();
-    let header = page_header(
-        pal,
-        &goof.name,
-        &goof.version,
-        vec![
-            neutral_button(pal, "Validate").on_press(move |s: &mut Ui| {
-                s.send(Command::GoofValidate {
-                    goof_id: validate_id.clone(),
+    let start_id = goof.id.clone();
+    let running = state
+        .snapshot
+        .instances
+        .iter()
+        .find(|instance| instance.goof_id == goof.id)
+        .map(|instance| instance.status == "running")
+        .unwrap_or(false);
+    let stop_id = state
+        .snapshot
+        .instances
+        .iter()
+        .find(|instance| instance.goof_id == goof.id)
+        .map(|instance| instance.id.clone());
+    let mut actions = vec![neutral_button(pal, "Validate").on_press(move |s: &mut Ui| {
+        s.send(Command::GoofValidate {
+            goof_id: validate_id.clone(),
+        })
+    })];
+    if running {
+        if let Some(stop_id) = stop_id {
+            actions.push(neutral_button(pal, "Stop").on_press(move |s: &mut Ui| {
+                s.send(Command::InstanceStop {
+                    instance_id: stop_id.clone(),
                 })
-            }),
+            }));
+        }
+    } else {
+        actions.push(neutral_button(pal, "Start").on_press(move |s: &mut Ui| {
+            s.send(Command::InstanceStart {
+                goof_id: start_id.clone(),
+            })
+        }));
+    }
+    let header = page_header(pal, &goof.name, &goof.version, {
+        actions.push(
             neutral_button(pal, "Reload the panels")
                 .on_press(|s: &mut Ui| s.send(Command::PanelReload)),
-            neutral_button(pal, "Refresh").on_press(|s: &mut Ui| s.send(Command::Refresh)),
-        ],
-    );
+        );
+        actions
+            .push(neutral_button(pal, "Refresh").on_press(|s: &mut Ui| s.send(Command::Refresh)));
+        actions
+    });
 
     let mut body = col().w_full().gap(8.0);
     body = body.child(details_card(state, pal, goof));

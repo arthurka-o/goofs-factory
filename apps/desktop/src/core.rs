@@ -44,6 +44,11 @@ impl ProfilePaths {
         };
         let workspace = if test_mode {
             root.join("workspace")
+        } else if let Some(dir) = std::env::var_os("GOOFS_WORKSPACE")
+            .map(PathBuf::from)
+            .filter(|path| !path.as_os_str().is_empty())
+        {
+            dir
         } else {
             default_workspace_dir()?
         };
@@ -223,7 +228,10 @@ impl AppCore {
         }
         save_config(&paths.service_file, &config)?;
 
-        let secrets: Arc<dyn SecretStore> = if options.mode.test_mode {
+        let force_file_store = std::env::var("GOOFS_FILE_SECRETS")
+            .map(|value| value == "1" || value.eq_ignore_ascii_case("true"))
+            .unwrap_or(false);
+        let secrets: Arc<dyn SecretStore> = if options.mode.test_mode || force_file_store {
             Arc::new(FileSecretStore::new(paths.secrets.clone()))
         } else if KeychainSecretStore::available() {
             Arc::new(KeychainSecretStore::new("goofs-factory"))

@@ -168,7 +168,9 @@ export async function startDesktop(options = {}) {
   const bin = options.bin || ensureDesktopBuilt();
   const profile = options.profile || mkdtempSync(join(tmpdir(), "goofs-e2e-"));
   const args = [
-    "--headless", "--test-mode", "--test-rpc",
+    "--headless",
+    ...(options.testMode === false ? [] : ["--test-mode"]),
+    "--test-rpc",
     "--profile", profile,
     "--port", String(options.port ?? 0),
     "--print-url",
