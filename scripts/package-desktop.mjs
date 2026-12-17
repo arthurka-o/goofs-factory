@@ -1,5 +1,15 @@
 #!/usr/bin/env node
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import {
+  chmodSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
@@ -34,8 +44,77 @@ for (const keyName of ["library.pub", "update.pub"]) {
   }
 }
 
+function writeAppRun(path) {
+  const lines = [
+    "#!/bin/sh",
+    "set -eu",
+    'HERE="$(dirname "$(readlink -f "$0")")"',
+    'PROFILE="${XDG_DATA_HOME:-$HOME/.local/share}/goofs-factory"',
+    'RES="${PROFILE}/resources"',
+    'SRC="${HERE}/usr/share/goofs-factory/resources"',
+    'if [ -d "${SRC}" ]; then',
+    '  mkdir -p "${PROFILE}"',
+    '  if [ ! -d "${RES}" ] || ! cmp -s "${SRC}/.staging.json" "${RES}/.staging.json" 2>/dev/null; then',
+    '    TMP="${RES}.tmp.$$"',
+    '    rm -rf "${TMP}"',
+    '    cp -a "${SRC}" "${TMP}"',
+    '    rm -rf "${RES}"',
+    '    mv "${TMP}" "${RES}"',
+    "  fi",
+    "fi",
+    'exec "${HERE}/usr/bin/goofs-factory" "$@"',
+  ];
+  writeFileSync(path, lines.join("\n") + "\n", { mode: 0o755 });
+}
+
+function packageAppImage() {
+  const arch = process.arch === "arm64" ? "aarch64" : "x86_64";
+  const appDir = mkdtempSync(join(tmpdir(), "goofs-appdir-"));
+  const image = join(out, "GoofsFactory-" + arch + ".AppImage");
+  try {
+    mkdirSync(join(appDir, "usr", "bin"), { recursive: true });
+    mkdirSync(join(appDir, "usr", "share", "applications"), { recursive: true });
+    mkdirSync(join(appDir, "usr", "share", "icons", "hicolor", "scalable", "apps"), { recursive: true });
+    mkdirSync(join(appDir, "usr", "share", "goofs-factory"), { recursive: true });
+    cpSync(binary, join(appDir, "usr", "bin", "goofs-factory"));
+    chmodSync(join(appDir, "usr", "bin", "goofs-factory"), 0o755);
+    cpSync(resources, join(appDir, "usr", "share", "goofs-factory", "resources"), {
+      recursive: true,
+      dereference: true,
+    });
+    cpSync(join(repoRoot, "packaging", "goofs-factory.desktop"), join(appDir, "goofs-factory.desktop"));
+    cpSync(join(repoRoot, "assets", "goofs-factory.svg"), join(appDir, "goofs-factory.svg"));
+    cpSync(
+      join(repoRoot, "packaging", "goofs-factory.desktop"),
+      join(appDir, "usr", "share", "applications", "goofs-factory.desktop"),
+    );
+    cpSync(
+      join(repoRoot, "assets", "goofs-factory.svg"),
+      join(appDir, "usr", "share", "icons", "hicolor", "scalable", "apps", "goofs-factory.svg"),
+    );
+    writeAppRun(join(appDir, "AppRun"));
+    spawnSync("chmod", ["-R", "a+rX", appDir], { stdio: "inherit" });
+    const tool = process.env.APPIMAGETOOL || "appimagetool";
+    const result = spawnSync(tool, ["--no-appstream", appDir, image], {
+      env: { ...process.env, ARCH: arch, APPIMAGE_EXTRACT_AND_RUN: "1" },
+      stdio: "inherit",
+    });
+    if (result.error || result.status !== 0) {
+      console.error("package: appimagetool failed: " + (result.error ? result.error.message : "exit " + result.status));
+      process.exit(1);
+    }
+    process.stderr.write("package: wrote " + image + " (" + process.platform + "-" + process.arch + ")\n");
+  } finally {
+    rmSync(appDir, { recursive: true, force: true });
+  }
+}
+
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
+if (process.platform === "linux") {
+  packageAppImage();
+  process.exit(0);
+}
 const binaryName = process.platform === "win32" ? "goofs-factory.exe" : "goofs-factory";
 cpSync(binary, join(out, binaryName));
 cpSync(resources, join(out, "resources"), { recursive: true, dereference: true });

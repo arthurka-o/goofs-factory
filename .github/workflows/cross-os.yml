@@ -40,6 +40,11 @@ jobs:
       - run: cargo check -p goofs-protocol --all-targets
       - run: cargo check -p goofs-server --all-targets
       - run: cargo check -p goofs-desktop --no-default-features --features headless,test-tooling
+      - name: Install appimagetool
+        if: runner.os == 'Linux'
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/appimagetool" https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x "$RUNNER_TEMP/appimagetool"
       - name: Cross-OS smoke
         shell: bash
         run: |
@@ -50,7 +55,14 @@ jobs:
           else
             export GOOFS_DESKTOP_BIN="$PWD/target/debug/goofs-factory"
           fi
+          export APPIMAGETOOL="$RUNNER_TEMP/appimagetool"
+          export APPIMAGE_EXTRACT_AND_RUN=1
           node e2e/run.mjs curated-refresh
           node scripts/package-desktop.mjs --out dist/package
-          test -f dist/package/resources/library.pub
-          test -f dist/package/resources/update.pub
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            test -n "$(ls dist/package/*.AppImage)"
+            dist/package/GoofsFactory-*.AppImage --version
+          else
+            test -f dist/package/resources/library.pub
+            test -f dist/package/resources/update.pub
+          fi
