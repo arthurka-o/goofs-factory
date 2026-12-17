@@ -166,6 +166,7 @@ impl AgentModelBroker for GoofBrokerAdapter {
         files.insert("prompt.md".to_string(), request.prompt.clone());
         let goof_request = crate::goofs::hooks::ModelRequest {
             id: request.session_id.clone(),
+            goof_id: request.session_id.clone(),
             kind: crate::goofs::hooks::ModelTaskKind::Draft,
             goal: request.prompt.clone(),
             hints: Vec::new(),

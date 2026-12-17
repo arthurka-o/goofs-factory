@@ -499,6 +499,7 @@ impl InstanceManager {
         self.core.storage().upsert_instance(&updated)?;
         self.broadcast_state(instance_id, rev, &state, &controls, &boot.theme);
         self.broadcast_controls(instance_id, rev, &controls);
+        let _ = self.drain_panel_actions(&goof_id);
         self.get(instance_id)
     }
 
@@ -573,6 +574,65 @@ impl InstanceManager {
         let at = param_i64(params, &["atMs", "at_ms", "nowMs", "now_ms"]).unwrap_or_else(now_ms);
         let event = host_event_from_value(&event_value, at)?;
         self.apply_event(&instance_id, event, at)
+    }
+
+    /// Drains the queued panel actions of one panel into its running instance controls.
+    pub fn drain_panel_actions(&self, panel_id: &str) -> GoofResult<Value> {
+        let instance_id = {
+            let map = self.lock();
+            let mut ids: Vec<&String> = map
+                .iter()
+                .filter(|(_, active)| active.goof_id == panel_id && active.status == "running")
+                .map(|(id, _)| id)
+                .collect();
+            ids.sort();
+            ids.first().map(|id| (*id).clone())
+        };
+        let Some(instance_id) = instance_id else {
+            let pending =
+                crate::goofs::panel::pending_panel_actions(self.core.storage(), panel_id)?;
+            return Ok(json!({ "applied": 0, "actions": [], "errors": [], "pending": pending }));
+        };
+        let actions = crate::goofs::panel::take_panel_actions(self.core.storage(), panel_id)?;
+        let mut applied = Vec::new();
+        let mut errors = Vec::new();
+        let mut last = json!({});
+        for action in actions {
+            let control_id = action
+                .action_id
+                .strip_prefix("action.")
+                .unwrap_or(&action.action_id)
+                .to_string();
+            let value = match &action.payload {
+                Some(Value::Object(map)) if map.contains_key("value") => {
+                    map.get("value").cloned().unwrap_or(Value::Null)
+                }
+                Some(value) => value.clone(),
+                None => Value::Bool(true),
+            };
+            let mut controls = serde_json::Map::new();
+            controls.insert(control_id, value);
+            match self.set_controls(&json!({
+                "instanceId": instance_id,
+                "controls": Value::Object(controls),
+            })) {
+                Ok(state) => {
+                    applied.push(action.action_id);
+                    last = state;
+                }
+                Err(error) => errors.push(json!({
+                    "actionId": action.action_id,
+                    "tag": error.tag,
+                    "message": error.message.to_string(),
+                })),
+            }
+        }
+        Ok(json!({
+            "applied": applied.len(),
+            "actions": applied,
+            "errors": errors,
+            "state": last,
+        }))
     }
 
     /// Sets one or more controls and pushes control events into the runner.

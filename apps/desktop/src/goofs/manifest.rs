@@ -28,7 +28,10 @@ pub const LINEAGE_FILE: &str = "lineage.json";
 /// The generated manifest names the hash of the rest, and the lineage describes the copy of a
 /// goof rather than its behavior.
 pub fn tree_skip() -> Skip<'static> {
-    Skip::new(&[".git", "node_modules"], &[GENERATED_FILE, LINEAGE_FILE])
+    Skip::new(
+        &[".git", "node_modules"],
+        &[GENERATED_FILE, LINEAGE_FILE, super::panel::PANEL_FILE],
+    )
 }
 
 /// Whether a string is a goof id: lowercase, digits and dashes, at most 64 characters.

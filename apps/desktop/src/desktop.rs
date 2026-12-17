@@ -1359,14 +1359,42 @@ impl DesktopServices {
             .unwrap_or_else(|| core.paths().resources.join("overlay"));
         let assets = Arc::new(RwLock::new(AssetCatalog::load(&dist)));
         let bus = OverlayBus::default();
+        let usage_path = core.paths().root.join("usage.jsonl");
+        let sink: Arc<dyn UsageSink> = Arc::new(FileUsageSink::open(usage_path.clone()));
+        let usage = UsageLedger::new(
+            Arc::new(PersistedUsageCounter::new(sink)),
+            UsageBudget::default(),
+        );
+        let test_mode = core.mode().test_mode;
+        let goof_model: Option<Arc<dyn crate::goofs::hooks::ModelBroker>> = if test_mode {
+            None
+        } else {
+            Some(Arc::new(crate::model_broker::DesktopModelBroker::new(
+                core.clone(),
+                usage.clone(),
+            )))
+        };
         let hooks = Hooks {
             test_host: Some(Arc::new(RunnerTestHost)),
-            model_broker: None,
+            model_broker: goof_model,
             panel_script_validator: None,
         };
         let goofs = GoofService::with_hooks(&core, hooks)?;
-        let agent = AgentService::with_goofs(&core, goofs.clone())
-            .map_err(|error| GoofError::new(error.tag, error.message.to_string()))?;
+        let agent_model: Arc<dyn crate::agent::AgentModelBroker> = if test_mode {
+            Arc::new(crate::agent::FakeModelBroker::new())
+        } else {
+            Arc::new(crate::model_broker::DesktopAgentModelBroker::new(
+                core.clone(),
+                usage.clone(),
+            ))
+        };
+        let agent = AgentService::build(
+            &core,
+            agent_model,
+            crate::agent::PermissionPolicy::standard(),
+            Some(goofs.clone()),
+        )
+        .map_err(|error| GoofError::new(error.tag, error.message.to_string()))?;
         let instances =
             InstanceManager::new(core.clone(), goofs.clone(), bus.clone(), assets.clone());
         let obs = Arc::new(ObsRuntime::new(&core));
@@ -1390,12 +1418,6 @@ impl DesktopServices {
             core.storage().clone(),
             core.secrets().clone(),
             core.paths().resources.clone(),
-        );
-        let usage_path = core.paths().root.join("usage.jsonl");
-        let sink: Arc<dyn UsageSink> = Arc::new(FileUsageSink::open(usage_path.clone()));
-        let usage = UsageLedger::new(
-            Arc::new(PersistedUsageCounter::new(sink)),
-            UsageBudget::default(),
         );
         let llm_core = core.clone();
         let llm_usage = usage.clone();
@@ -1790,7 +1812,11 @@ fn server_error(error: crate::integrations::server::ServerError) -> GoofError {
     GoofError::new(error.tag(), error.to_string())
 }
 
-fn complete_llm_with(core: &AppCore, usage: &UsageLedger, params: &Value) -> GoofResult<Value> {
+pub(crate) fn complete_llm_with(
+    core: &AppCore,
+    usage: &UsageLedger,
+    params: &Value,
+) -> GoofResult<Value> {
     let prompt = param_text(params, &["prompt", "text", "message"]).ok_or_else(|| {
         GoofError::new("invalid_request", "prompt is required").with_path("prompt")
     })?;
@@ -2106,6 +2132,19 @@ pub fn register_test_methods(registry: &mut crate::test_rpc::MethodRegistry, sta
 
     let services = state.services();
 
+    {
+        let instances = services.instances.clone();
+        registry.register("panel.drainActions", move |params| {
+            let value = params.unwrap_or_else(|| json!({}));
+            let panel_id = value
+                .get("panelId")
+                .or_else(|| value.get("goofId"))
+                .and_then(Value::as_str)
+                .ok_or_else(|| RpcError::new("invalid_request", "panelId is required"))?
+                .to_string();
+            instances.drain_panel_actions(&panel_id).map_err(to_rpc)
+        });
+    }
     {
         let instances = services.instances.clone();
         registry.register("instances.create", move |params| {

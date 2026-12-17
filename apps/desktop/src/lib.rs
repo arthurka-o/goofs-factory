@@ -11,6 +11,7 @@ pub mod desktop;
 pub mod goofs;
 pub mod instances;
 pub mod integrations;
+pub mod model_broker;
 pub mod overlay;
 pub mod runner;
 pub mod sidecar;

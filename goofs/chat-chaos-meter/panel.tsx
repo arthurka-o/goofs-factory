@@ -9,7 +9,7 @@ export default function Panel() {
           <ui.stat id="peak" label="Peak" bind="state.peak" />
           <ui.stat id="alerts" label="Alerts" bind="state.alerts" />
         </ui.row>
-        <ui.slider id="threshold" label="Threshold" bind="state.threshold" min={5} max={100} step={5} />
+        <ui.slider id="threshold" label="Threshold" bind="state.threshold" action="action.threshold" min={5} max={100} step={5} />
         <ui.row gap="sm">
           <ui.button id="reset" label="Reset" action="action.reset" />
           <ui.button id="threshold_down" label="Threshold down" action="action.threshold_down" />

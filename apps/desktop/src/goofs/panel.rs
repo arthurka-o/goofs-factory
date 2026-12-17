@@ -1,21 +1,29 @@
 //! Streamer panels: declarative `ui.*` trees, their capabilities and hash-bound consent.
 
 use std::collections::{BTreeSet, HashMap};
+use std::path::Path;
 
 use goofs_protocol::{
-    Effect, GoofConsentChange, PanelManifest, PanelNodeKind, PanelPropValue, PanelTree,
-    PermissionAction, PermissionGrant,
+    Effect, GoofConsentChange, PanelAction, PanelManifest, PanelNodeKind, PanelPropValue,
+    PanelTree, PermissionAction, PermissionGrant,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::contract::fingerprint;
+use crate::runner::{CapabilityGate, GrantSet};
 use crate::storage::{ConsentRecord, Storage, now_ms};
 
 use super::error::{GoofError, GoofResult};
 
 /// Most nodes of a panel tree.
 pub const MAX_PANEL_NODES: usize = 256;
+/// Compiled panel tree file in a workspace goof.
+pub const PANEL_FILE: &str = "panel.json";
+/// Settings key prefix of the action queue the core drains.
+pub const PANEL_ACTION_JOURNAL: &str = "panel.actions.";
+/// Most actions one panel queues for the core.
+pub const MAX_PANEL_ACTIONS: usize = 64;
 /// Deepest panel tree.
 pub const MAX_PANEL_DEPTH: usize = 16;
 /// Most children of one node.
@@ -85,25 +93,25 @@ pub const PANEL_NODE_PROPS: &[PanelKindProps] = &[
     },
     PanelKindProps {
         kind: "ui.toggle",
-        allowed: &["id", "label", "bind", "value", "tone"],
+        allowed: &["id", "label", "bind", "value", "tone", "action"],
         required: &[],
         leaf: true,
     },
     PanelKindProps {
         kind: "ui.slider",
-        allowed: &["id", "label", "bind", "min", "max", "step"],
+        allowed: &["id", "label", "bind", "min", "max", "step", "action"],
         required: &[],
         leaf: true,
     },
     PanelKindProps {
         kind: "ui.select",
-        allowed: &["id", "label", "bind", "options"],
+        allowed: &["id", "label", "bind", "options", "action"],
         required: &[],
         leaf: true,
     },
     PanelKindProps {
         kind: "ui.input",
-        allowed: &["id", "label", "bind", "placeholder", "value"],
+        allowed: &["id", "label", "bind", "placeholder", "value", "action"],
         required: &[],
         leaf: true,
     },
@@ -350,6 +358,10 @@ pub fn validate_panel_tree(tree: &PanelTree) -> GoofResult<PanelDerived> {
                 actions.insert(action.clone());
             }
         }
+        if let Some(action) = implicit_action_for(node) {
+            check_path(&action, "action.")?;
+            actions.insert(action);
+        }
     }
     Ok(PanelDerived {
         binds: binds.into_iter().collect(),
@@ -572,4 +584,136 @@ impl PanelStore {
         )?;
         Ok(())
     }
+}
+
+fn implicit_action_for(node: &goofs_protocol::PanelUiNode) -> Option<String> {
+    if !matches!(
+        node.kind,
+        PanelNodeKind::UiToggle
+            | PanelNodeKind::UiSlider
+            | PanelNodeKind::UiSelect
+            | PanelNodeKind::UiInput
+    ) {
+        return None;
+    }
+    if node.props.contains_key("action")
+        || node
+            .binding
+            .as_ref()
+            .and_then(|binding| binding.action_id.as_ref())
+            .is_some()
+    {
+        return None;
+    }
+    let bind = match node.props.get("bind") {
+        Some(PanelPropValue::PanelPropValueMember3(binding)) => Some(binding.bind.as_str()),
+        _ => node
+            .binding
+            .as_ref()
+            .and_then(|binding| binding.state_path.as_deref()),
+    };
+    let control = bind
+        .and_then(|path| path.strip_prefix("state."))
+        .and_then(|rest| rest.rsplit('.').next())
+        .filter(|name| !name.is_empty())
+        .unwrap_or(node.id.as_str());
+    Some(format!("action.{control}"))
+}
+
+/// Writes the compiled panel tree into a workspace goof or removes a stale generated file.
+pub fn install_panel_file(dir: &Path, manifest: Option<&PanelManifest>) -> GoofResult<()> {
+    let path = dir.join(PANEL_FILE);
+    match manifest {
+        Some(manifest) => {
+            let payload = serde_json::to_vec_pretty(&manifest.tree)?;
+            super::fsutil::write_atomic(&path, &payload)
+        }
+        None => {
+            if path.is_file() {
+                std::fs::remove_file(&path)
+                    .map_err(|error| GoofError::new("io_error", error.to_string()))?;
+            }
+            Ok(())
+        }
+    }
+}
+
+/// Queues one panel action after checking the accepted tree and its capabilities.
+pub fn dispatch_panel_action(
+    storage: &Storage,
+    panel_id: &str,
+    action_id: &str,
+    payload: Option<Value>,
+) -> GoofResult<()> {
+    let store = PanelStore::new(storage.clone());
+    let active = store
+        .active(panel_id)?
+        .ok_or_else(|| GoofError::new("panel_inactive", "the panel does not contribute"))?;
+    let derived = validate_panel_tree(&active.tree)?;
+    if !derived.actions.iter().any(|declared| declared == action_id) {
+        return Err(GoofError::new(
+            "panel_action_unknown",
+            "the accepted tree does not declare this action",
+        )
+        .with_path(action_id));
+    }
+    let mut grants = GrantSet::for_digest(active.tree_fingerprint.clone());
+    for capability in &active.capabilities {
+        let action = serde_json::to_value(capability.action)
+            .ok()
+            .and_then(|value| value.as_str().map(str::to_string))
+            .unwrap_or_default();
+        grants.allow(action, capability.resource.clone());
+    }
+    let gate = CapabilityGate::new(Vec::new(), grants);
+    if !gate.allows("controls.update", "controls") {
+        return Err(GoofError::new(
+            "panel_capability",
+            "the capability gate denies controls.update",
+        ));
+    }
+    let action = PanelAction {
+        panel_id: panel_id.to_string(),
+        action_id: action_id.to_string(),
+        payload,
+    };
+    action.validate().map_err(|error| {
+        GoofError::new("invalid_panel_action", error.message).with_path(action_id)
+    })?;
+    let key = format!("{PANEL_ACTION_JOURNAL}{panel_id}");
+    let mut queue: Vec<Value> = storage
+        .setting(&key)?
+        .and_then(|raw| serde_json::from_str::<Vec<Value>>(&raw).ok())
+        .unwrap_or_default();
+    queue.push(serde_json::to_value(&action)?);
+    if queue.len() > MAX_PANEL_ACTIONS {
+        let overflow = queue.len() - MAX_PANEL_ACTIONS;
+        queue.drain(..overflow);
+    }
+    storage.set_setting(&key, &serde_json::to_string(&queue)?)?;
+    Ok(())
+}
+
+/// Reads and clears the queued panel actions of one panel.
+pub fn take_panel_actions(storage: &Storage, panel_id: &str) -> GoofResult<Vec<PanelAction>> {
+    let key = format!("{PANEL_ACTION_JOURNAL}{panel_id}");
+    let Some(raw) = storage.setting(&key)? else {
+        return Ok(Vec::new());
+    };
+    let values: Vec<Value> = serde_json::from_str(&raw).unwrap_or_default();
+    storage.set_setting(&key, "[]")?;
+    Ok(values
+        .into_iter()
+        .filter_map(|value| serde_json::from_value::<PanelAction>(value).ok())
+        .collect())
+}
+
+/// Counts actions waiting for an instance of the panel.
+pub fn pending_panel_actions(storage: &Storage, panel_id: &str) -> GoofResult<usize> {
+    let key = format!("{PANEL_ACTION_JOURNAL}{panel_id}");
+    Ok(storage
+        .setting(&key)?
+        .and_then(|raw| serde_json::from_str::<Vec<Value>>(&raw).ok())
+        .map(|queue| queue.len())
+        .unwrap_or(0))
 }

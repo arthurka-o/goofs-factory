@@ -209,7 +209,43 @@ impl GoofService {
                 )?;
             }
         }
+        service.ensure_panel_files();
         Ok(service)
+    }
+
+    fn ensure_panel_files(&self) {
+        let goofs = self.inner.workspace.layout().goofs.clone();
+        let Ok(entries) = std::fs::read_dir(&goofs) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let id = entry.file_name().to_string_lossy().to_string();
+            if !entry.path().is_dir() || !super::manifest::is_goof_id(&id) {
+                continue;
+            }
+            let Ok(record) = GoofRecord::load(&entry.path(), GoofOrigin::Workspace) else {
+                continue;
+            };
+            let Some(panel_file) = record.authoring.files().panel else {
+                continue;
+            };
+            let panel_path = record.path.join(&panel_file);
+            let compiled = record.path.join(panel::PANEL_FILE);
+            if record.read_only || !panel_path.is_file() || compiled.is_file() {
+                continue;
+            }
+            match self.compile_goof_panel(&record) {
+                Ok(manifest) => {
+                    if let Err(error) = panel::install_panel_file(&record.path, Some(&manifest)) {
+                        tracing::warn!(goof = %id, error = %error, "panel file was not installed");
+                    }
+                    let _ = self.inner.panels.offer(&manifest);
+                }
+                Err(error) => {
+                    tracing::warn!(goof = %id, error = %error, "panel file was not compiled");
+                }
+            }
+        }
     }
 
     /// The workspace the service owns.
@@ -920,6 +956,10 @@ impl GoofService {
                 format!("installing the imported goof: {error}"),
             ));
         }
+        panel::install_panel_file(&target, session.report.checks.panel.as_ref())?;
+        if let Some(panel) = &session.report.checks.panel {
+            let _ = self.inner.panels.offer(panel);
+        }
         self.record_pin(
             &target_id,
             &authoring.version_or_default(),
@@ -1233,6 +1273,7 @@ impl GoofService {
                 },
             )?;
         }
+        panel::install_panel_file(&target, candidate.report.checks.panel.as_ref())?;
         if let Some(panel) = &candidate.report.checks.panel {
             self.inner.panels.offer(panel)?;
         }
@@ -1794,6 +1835,7 @@ impl GoofService {
     pub fn panel_compile(&self, goof_id: &str) -> GoofResult<PanelOffer> {
         let record = self.record(goof_id)?;
         let manifest = self.compile_goof_panel(&record)?;
+        panel::install_panel_file(&record.path, Some(&manifest))?;
         self.inner.panels.offer(&manifest)
     }
 
@@ -2182,6 +2224,17 @@ pub fn register_test_methods(registry: &mut crate::test_rpc::MethodRegistry, ser
             &tree,
             param_bool(&params, "granted"),
         )?)?)
+    });
+    register(registry, &service, "panel.dispatch", |service, params| {
+        let panel_id = param_str(&params, "panelId").or_else(|_| param_str(&params, "goofId"))?;
+        let action_id = param_str(&params, "actionId")?;
+        panel::dispatch_panel_action(
+            service.inner.records_storage(),
+            &panel_id,
+            &action_id,
+            param_value(&params, "payload"),
+        )?;
+        Ok(json!({ "queued": true, "panelId": panel_id, "actionId": action_id }))
     });
     register(registry, &service, "library.list", |service, _| {
         Ok(serde_json::to_value(service.library_list()?)?)

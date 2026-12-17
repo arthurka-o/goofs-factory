@@ -444,6 +444,7 @@ async fn run_draft(
         progress("draft", "asking the model for a draft", 10);
         let response = broker.complete(&ModelRequest {
             id: job_id,
+            goof_id: id.clone(),
             kind: ModelTaskKind::Draft,
             goal: draft.goal.clone(),
             hints: draft.hints.clone(),
@@ -666,6 +667,7 @@ async fn run_regeneration(
         }
         let response = broker.complete(&ModelRequest {
             id: job_id,
+            goof_id: record.id.clone(),
             kind: ModelTaskKind::Regenerate,
             goal: regenerate.instructions.clone().unwrap_or_default(),
             hints: Vec::new(),

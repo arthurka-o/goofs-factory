@@ -5,5 +5,6 @@ export const controls = [
   { id: "resume", label: "Resume from state", kind: "button" },
   { id: "slower", label: "Slower", kind: "button" },
   { id: "faster", label: "Faster", kind: "button" },
-  { id: "joining", label: "Accept joins", kind: "toggle", default: true },
+  { id: "speed", label: "Simulation speed", kind: "slider", min: 1, max: 5, step: 1, default: 2 },
+  { id: "joining", label: "Accept joins", kind: "toggle", action: "action.joining", default: true },
 ];

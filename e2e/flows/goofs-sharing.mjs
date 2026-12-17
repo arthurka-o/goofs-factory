@@ -203,6 +203,26 @@ export default async function run() {
     assert(panelConsent.active && panelConsent.active.treeFingerprint === panel.manifest.treeFingerprint, "panel consent activates the exact tree");
     const recompiled = await desktop.rpc("panel.compile", { goofId: "chat-chaos-meter" });
     assert(recompiled.status === "active" && recompiled.needsConsent === false, "a consented unchanged panel stays active");
+    const panelGoofDir = join(profile, "workspace", "goofs", "chat-chaos-meter");
+    assert(existsSync(join(panelGoofDir, "panel.json")), "the compiled panel tree is installed in the workspace goof");
+    await desktop.rpc("instances.create", { goofId: "chat-chaos-meter", id: "panel-inst" });
+    await desktop.rpc("instances.start", { instanceId: "panel-inst" });
+    await desktop.rpc("instances.event", { instanceId: "panel-inst", event: { type: "chat", user: "alice", text: "!hype" } });
+    const beforePanelAction = await desktop.rpc("instances.state", { instanceId: "panel-inst" });
+    assert(beforePanelAction.state.meter === 10, "the panel instance has state before the action");
+    await desktop.rpc("panel.dispatch", { panelId: "chat-chaos-meter", actionId: "action.reset" });
+    const drainedReset = await desktop.rpc("panel.drainActions", { panelId: "chat-chaos-meter" });
+    assert(drainedReset.applied === 1 && drainedReset.errors.length === 0, "a queued panel action drains with no errors");
+    const afterPanelReset = await desktop.rpc("instances.state", { instanceId: "panel-inst" });
+    assert(afterPanelReset.state.meter === 0 && afterPanelReset.controls.reset === true, "a panel action updates the instance controls and logic state");
+    await desktop.rpc("panel.dispatch", { panelId: "chat-chaos-meter", actionId: "action.threshold", payload: { value: 75 } });
+    const drainedThreshold = await desktop.rpc("panel.drainActions", { panelId: "chat-chaos-meter" });
+    assert(drainedThreshold.applied === 1 && drainedThreshold.errors.length === 0, "a slider panel action drains with its payload value");
+    const afterPanelThreshold = await desktop.rpc("instances.state", { instanceId: "panel-inst" });
+    assert(afterPanelThreshold.controls.threshold === 75 && afterPanelThreshold.state.threshold === 75, "the slider panel action sets the control and state threshold");
+    const rejectedAction = await desktop.rpc("panel.dispatch", { panelId: "chat-chaos-meter", actionId: "action.not_declared" }).then(() => null, (error) => error);
+    assert(rejectedAction && rejectedAction.code === "panel_action_unknown", "an undeclared panel action is refused before queueing");
+    await desktop.rpc("instances.stop", { instanceId: "panel-inst" });
 
     const extensionSource = tempDir("goofs-e2e-ext-");
     try {

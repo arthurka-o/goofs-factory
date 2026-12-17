@@ -9,7 +9,7 @@ export default function Panel() {
           <ui.stat id="alive" label="Alive" bind="state.alive" />
           <ui.stat id="winner" label="Winner" bind="state.winner" />
         </ui.row>
-        <ui.slider id="speed" label="Speed" bind="state.speed" min={1} max={5} step={1} />
+        <ui.slider id="speed" label="Speed" bind="state.speed" action="action.speed" min={1} max={5} step={1} />
         <ui.row gap="sm">
           <ui.button id="start" label="Start" action="action.start" />
           <ui.button id="pause" label="Pause" action="action.pause" />
