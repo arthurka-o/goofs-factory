@@ -88,7 +88,8 @@ impl LibraryStore {
                 }
             }
             (Some(_), None) => SignatureStatus::Invalid,
-            (None, _) => SignatureStatus::Unsigned,
+            // Curated artifacts are only accepted with a pinned key: fail closed.
+            (None, _) => SignatureStatus::Invalid,
         }
     }
 
@@ -117,7 +118,7 @@ impl LibraryStore {
             );
         }
         let status = self.verify(&body, digest, signature);
-        if status == SignatureStatus::Invalid {
+        if status != SignatureStatus::Curated {
             return Err(
                 GoofError::new("invalid_signature", "the artifact failed verification")
                     .with_path(id.to_string()),

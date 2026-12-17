@@ -1793,7 +1793,7 @@ impl GoofService {
         let artifact = self.inner.library.get(id)?.ok_or_else(|| {
             GoofError::new("not_found", "library artifact is not cached").with_path(id)
         })?;
-        if artifact.signature == SignatureStatus::Invalid {
+        if artifact.signature != SignatureStatus::Curated {
             return Err(GoofError::new(
                 "invalid_signature",
                 "the cached artifact fails verification",

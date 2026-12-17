@@ -126,6 +126,11 @@ pub enum Command {
     },
     TwitchPoll,
     TwitchDisconnect,
+    ServerSignIn,
+    ServerSignOut,
+    ServerRefresh,
+    LibrarySync,
+    UpdatesCheck,
     PanelReload,
     PanelDecide {
         panel_id: String,
@@ -226,6 +231,7 @@ struct Worker {
     panels_at: i64,
     pending: Option<PendingTwitch>,
     probed_obs: bool,
+    server_pending: bool,
 }
 
 impl Worker {
@@ -241,6 +247,7 @@ impl Worker {
             panels_at: 0,
             pending: None,
             probed_obs: false,
+            server_pending: false,
         }
     }
 
@@ -351,6 +358,11 @@ impl Worker {
             Command::TwitchDeviceCode { identity } => self.twitch_device_code(&identity),
             Command::TwitchPoll => self.twitch_poll(),
             Command::TwitchDisconnect => self.twitch_disconnect(),
+            Command::ServerSignIn => self.server_sign_in(),
+            Command::ServerSignOut => self.server_sign_out(),
+            Command::ServerRefresh => self.server_refresh(),
+            Command::LibrarySync => self.library_sync(),
+            Command::UpdatesCheck => self.updates_check(),
             Command::PanelReload => {
                 self.panels_at = 0;
                 Vec::new()
@@ -1072,12 +1084,13 @@ impl Worker {
     }
 
     fn poll_pending(&mut self) -> Vec<Notice> {
+        let mut notices = self.poll_server_auth();
         let result = match &self.pending {
             Some(PendingTwitch::Loopback { authorization, .. }) => authorization.try_code(),
-            _ => return Vec::new(),
+            _ => return notices,
         };
         let Some(result) = result else {
-            return Vec::new();
+            return notices;
         };
         let Some(PendingTwitch::Loopback {
             identity,
@@ -1086,9 +1099,10 @@ impl Worker {
             ..
         }) = self.pending.take()
         else {
-            return Vec::new();
+            return notices;
         };
-        self.finish_loopback(&identity, &verifier, &redirect_uri, result)
+        notices.extend(self.finish_loopback(&identity, &verifier, &redirect_uri, result));
+        notices
     }
 
     fn finish_loopback(
@@ -1192,6 +1206,167 @@ impl Worker {
                 "Twitch was not disconnected",
                 error.to_string(),
             )],
+        }
+    }
+}
+
+impl Worker {
+    fn server_sign_in(&mut self) -> Vec<Notice> {
+        match self.state.services().server_auth_begin() {
+            Ok(value) => {
+                let url = value
+                    .get("authorizeUrl")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string();
+                let opened = open_browser(&url);
+                self.server_pending = true;
+                self.probe.server_error = None;
+                let detail = if opened {
+                    "Sign in through the browser; this window connects when the server redirects back."
+                        .to_string()
+                } else {
+                    format!("Open this URL in a browser: {url}")
+                };
+                vec![Notice::info("Sign in to your account", detail)]
+            }
+            Err(error) => {
+                self.probe.server_error = Some(error.to_string());
+                vec![Notice::error(
+                    "The server sign-in could not start",
+                    error.to_string(),
+                )]
+            }
+        }
+    }
+
+    fn poll_server_auth(&mut self) -> Vec<Notice> {
+        if !self.server_pending {
+            return Vec::new();
+        }
+        match self.state.services().server_auth_poll() {
+            Ok(value) => {
+                let pending = value
+                    .get("pending")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                if pending {
+                    return Vec::new();
+                }
+                self.server_pending = false;
+                if let Some(error) = value.get("error").and_then(Value::as_str) {
+                    self.probe.server_error = Some(error.to_string());
+                    return vec![Notice::error(
+                        "The server refused the sign-in",
+                        error.to_string(),
+                    )];
+                }
+                let account = value.get("account").cloned().unwrap_or(Value::Null);
+                let connected = account
+                    .get("connected")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                if connected {
+                    self.probe.server_error = None;
+                    vec![Notice::success("Account connected", String::new())]
+                } else {
+                    let error = account
+                        .get("error")
+                        .and_then(Value::as_str)
+                        .unwrap_or("the session was not established");
+                    self.probe.server_error = Some(error.to_string());
+                    vec![Notice::error(
+                        "The account is not connected",
+                        error.to_string(),
+                    )]
+                }
+            }
+            Err(error) => {
+                self.server_pending = false;
+                self.probe.server_error = Some(error.to_string());
+                vec![Notice::error(
+                    "The server refused the sign-in",
+                    error.to_string(),
+                )]
+            }
+        }
+    }
+
+    fn server_refresh(&mut self) -> Vec<Notice> {
+        match self.state.services().server_account_sync() {
+            Ok(_) => {
+                self.probe.server_error = None;
+                vec![Notice::info("Account refreshed", String::new())]
+            }
+            Err(error) => {
+                self.probe.server_error = Some(error.to_string());
+                vec![Notice::error(
+                    "The account could not be refreshed",
+                    error.to_string(),
+                )]
+            }
+        }
+    }
+
+    fn server_sign_out(&mut self) -> Vec<Notice> {
+        self.server_pending = false;
+        match self.state.services().server_logout() {
+            Ok(_) => {
+                self.probe.server_error = None;
+                vec![Notice::info("Signed out", String::new())]
+            }
+            Err(error) => vec![Notice::error("Sign out failed", error.to_string())],
+        }
+    }
+
+    fn library_sync(&mut self) -> Vec<Notice> {
+        match self.state.services().server_library_sync() {
+            Ok(value) => {
+                let cached = value
+                    .get("cached")
+                    .and_then(Value::as_array)
+                    .map(Vec::len)
+                    .unwrap_or(0);
+                let errors = value
+                    .get("errors")
+                    .and_then(Value::as_array)
+                    .map(Vec::len)
+                    .unwrap_or(0);
+                self.invalidate();
+                if errors > 0 {
+                    vec![Notice::info(
+                        "Curated library synced",
+                        format!("{cached} artifacts cached, {errors} failed verification"),
+                    )]
+                } else {
+                    vec![Notice::success(
+                        "Curated library synced",
+                        format!("{cached} artifacts cached"),
+                    )]
+                }
+            }
+            Err(error) => vec![Notice::error("The library sync failed", error.to_string())],
+        }
+    }
+
+    fn updates_check(&mut self) -> Vec<Notice> {
+        match self.state.services().server_updates_check(0, "stable") {
+            Ok(value) => {
+                if value
+                    .get("updateAvailable")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false)
+                {
+                    let release = value
+                        .get("releaseId")
+                        .and_then(Value::as_str)
+                        .unwrap_or("new release");
+                    vec![Notice::info("Update available", release.to_string())]
+                } else {
+                    vec![Notice::info("Goofs Factory is current", String::new())]
+                }
+            }
+            Err(error) => vec![Notice::error("The update check failed", error.to_string())],
         }
     }
 }
