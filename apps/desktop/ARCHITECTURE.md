@@ -111,5 +111,5 @@ and listed in `docs/Implementation Contracts.md`; release builds reject the test
 - `packages/overlay-runtime/dist` is built by `packages/overlay-runtime/scripts/build.mjs`;
   without it the server serves a placeholder page.
 - `scripts/stage-resources.mjs` stages the pinned node runtime, sidecar bundle, esbuild,
-  typescript, harness packages, prompts and curated goofs under `apps/desktop/resources`.
+  typescript, harness packages, prompts, curated goofs and trust public keys under `apps/desktop/resources`.
 - `e2e/run.mjs` runs the end-to-end flows against the test-tooling binary and a headless browser.

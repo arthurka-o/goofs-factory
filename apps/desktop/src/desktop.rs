@@ -2717,6 +2717,21 @@ impl DesktopServices {
             .download_update(manifest, None)
             .map_err(server_error)
     }
+
+    /// Installs a verified update and keeps the previous release for rollback.
+    pub fn server_updates_install(&self, manifest: &Value) -> GoofResult<Value> {
+        self.server.install_update(manifest).map_err(server_error)
+    }
+
+    /// Rolls the installed update back to the previous release.
+    pub fn server_updates_rollback(&self) -> GoofResult<Value> {
+        self.server.rollback_update().map_err(server_error)
+    }
+
+    /// The installed update, channel heads and cached manifest.
+    pub fn server_updates_status(&self) -> Value {
+        self.server.update_status()
+    }
 }
 
 fn param_text(params: &Value, keys: &[&str]) -> Option<String> {
@@ -3624,6 +3639,48 @@ pub fn register_test_methods(registry: &mut crate::test_rpc::MethodRegistry, sta
                 .services()
                 .server_updates_download(&manifest)
                 .map_err(to_rpc)
+        });
+    }
+    {
+        let rpc_state = state.clone();
+        registry.register("server.updates.install", move |params| {
+            let params = params.unwrap_or_else(|| json!({}));
+            let manifest = params.get("manifest").cloned().unwrap_or(Value::Null);
+            rpc_state
+                .services()
+                .server_updates_install(&manifest)
+                .map_err(to_rpc)
+        });
+    }
+    {
+        let rpc_state = state.clone();
+        registry.register("server.updates.rollback", move |_| {
+            rpc_state
+                .services()
+                .server_updates_rollback()
+                .map_err(to_rpc)
+        });
+    }
+    {
+        let rpc_state = state.clone();
+        registry.register("server.updates.status", move |_| {
+            Ok(rpc_state.services().server_updates_status())
+        });
+    }
+    {
+        let rpc_state = state.clone();
+        registry.register("sidecar.confinementProbe", move |params| {
+            let params = params.unwrap_or_else(|| json!({}));
+            let port = param_u64(&params, &["port"]).unwrap_or(0) as u16;
+            let paths = rpc_state.core().paths().clone();
+            let resources = paths.resources.clone();
+            let scratch = paths.scratch.join("confinement-probe");
+            let secret = paths.root.join("confinement-probe-secret.txt");
+            let outcome = crate::integrations::support::run_blocking(async move {
+                crate::sidecar::probe_confinement(&resources, &scratch, &secret, port).await
+            })
+            .map_err(|error| RpcError::new("sandbox_error", error))?;
+            outcome.map_err(|error| RpcError::new("sandbox_error", error))
         });
     }
     {

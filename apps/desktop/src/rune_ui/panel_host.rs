@@ -8,7 +8,7 @@ use goofs_protocol::{PanelManifest, PanelNodeKind, PanelPropValue, PanelTree, Pa
 use rune::{El, ScrollSpec, col, el, row, spacer, text, text_input};
 use serde_json::{Value, json};
 
-pub use crate::goofs::panel::{PANEL_ACTION_JOURNAL, PANEL_FILE};
+pub use crate::goofs::panel::PANEL_FILE;
 use crate::goofs::panel::{
     PanelStatus, PanelStore, panel_manifest, parse_panel_tree, validate_panel_tree,
 };
@@ -330,10 +330,10 @@ fn resolve(state: &Value, path: &str) -> Option<Value> {
 
 fn parse_list(value: &str) -> Vec<String> {
     let trimmed = value.trim();
-    if trimmed.starts_with('[') {
-        if let Ok(Value::Array(items)) = serde_json::from_str::<Value>(trimmed) {
-            return items.iter().map(value_text).collect();
-        }
+    if trimmed.starts_with('[')
+        && let Ok(Value::Array(items)) = serde_json::from_str::<Value>(trimmed)
+    {
+        return items.iter().map(value_text).collect();
     }
     trimmed
         .split(',')

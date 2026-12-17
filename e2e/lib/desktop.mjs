@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, symlinkSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -29,10 +29,11 @@ function newestMtime(path) {
 }
 
 export function desktopBin() {
+  const names = process.platform === "win32" ? ["goofs-factory.exe", "goofs-factory"] : ["goofs-factory"];
   const candidates = [
     process.env.GOOFS_DESKTOP_BIN,
-    join(process.env.CARGO_TARGET_DIR || "/target", "debug", "goofs-factory"),
-    join(repoRoot, "target", "debug", "goofs-factory"),
+    ...names.map((name) => join(process.env.CARGO_TARGET_DIR || "/target", "debug", name)),
+    ...names.map((name) => join(repoRoot, "target", "debug", name)),
   ].filter(Boolean);
   for (const candidate of candidates) if (existsSync(candidate)) return candidate;
   return null;
@@ -61,7 +62,13 @@ function linkProfileResources(profile) {
   for (const name of readdirSync(source)) {
     if (name === ".staging.json") continue;
     const dest = join(target, name);
-    if (!existsSync(dest)) symlinkSync(join(source, name), dest);
+    if (existsSync(dest)) continue;
+    const from = join(source, name);
+    try {
+      symlinkSync(from, dest, process.platform === "win32" ? "junction" : "dir");
+    } catch {
+      cpSync(from, dest, { recursive: true, dereference: true });
+    }
   }
 }
 
@@ -80,9 +87,12 @@ export function ensureDesktopBuilt() {
     newestMtime(join(repoRoot, "Cargo.toml")),
     newestMtime(join(repoRoot, "packages/protocol/rust/src/generated")),
   );
-  const stale = !existing || statSync(existing).mtimeMs < sourceMtime;
+  const functional = existing
+    ? spawnSync(existing, ["--test-mode", "--test-rpc", "--version"], { encoding: "utf8", timeout: 5000 }).status === 0
+    : false;
+  const stale = !existing || statSync(existing).mtimeMs < sourceMtime || !functional;
   if (stale && process.env.GOOFS_E2E_NO_BUILD !== "1") {
-    const r = spawnSync("cargo", ["build", "-p", "goofs-desktop", "--no-default-features", "--features", "headless,test-tooling"], {
+    const r = spawnSync("cargo", ["build", "-p", "goofs-desktop", "--no-default-features", "--features", "headless,test-tooling,rune-ui"], {
       cwd: repoRoot, env: cargoEnv(), stdio: "inherit",
     });
     if (r.status !== 0) throw new Error("cargo build desktop failed");
@@ -94,8 +104,12 @@ export function ensureDesktopBuilt() {
 
 export function releaseDesktopBin() {
   const targetDir = process.env.GOOFS_RELEASE_TARGET_DIR || "/target/e2e-release-target";
-  const binary = join(targetDir, "debug", "goofs-factory");
-  return existsSync(binary) ? binary : null;
+  const names = process.platform === "win32" ? ["goofs-factory.exe", "goofs-factory"] : ["goofs-factory"];
+  for (const name of names) {
+    const binary = join(targetDir, "debug", name);
+    if (existsSync(binary)) return binary;
+  }
+  return null;
 }
 
 export function ensureReleaseDesktopBuilt() {

@@ -83,6 +83,17 @@ export default async function run() {
   const primitivesBridge = read("packages/overlay-primitives/src/bridge.ts");
   assert(!primitivesBridge.includes('result: { ok: true, code: "played" }') && primitivesBridge.includes('result: { ok: false, code: "unsupported" }'), "the standalone bridge does not fake audio success");
   assert(overlaySource.includes('.route("/pair", post(pair))') && overlaySource.includes("PairingRegistry"), "loopback server exchanges single-use pairing codes");
+  for (const keyName of ["library.pub", "update.pub"]) {
+    const key = read("packaging/keys/" + keyName).trim();
+    assert(/^[0-9a-fA-F]{64}$/.test(key), "packaging ships a 32-byte hex " + keyName);
+  }
+  const stagingSource = read("scripts/stage-resources.mjs");
+  assert(stagingSource.includes("packaging") && stagingSource.includes("library.pub") && stagingSource.includes("update.pub") && stagingSource.includes("process.platform"), "resource staging bundles trust keys and is platform aware");
+  const serverSource = read("apps/desktop/src/integrations/server.rs");
+  assert(serverSource.includes("ensure_manifest_policy") && serverSource.includes("install_update") && serverSource.includes("rollback_update") && serverSource.includes("MAX_UPDATE_AGE_MS"), "the server client enforces update rollback/freeze policy and installs with rollback");
+  const crossOs = read(".github/workflows/cross-os.yml");
+  assert(crossOs.includes("windows-latest") && crossOs.includes("macos-latest") && crossOs.includes("package-desktop.mjs"), "CI builds, packages and smoke-tests the desktop on all three operating systems");
+  assert(read(".github/workflows/check.yml").includes("pnpm check"), "the Linux CI runs the typecheck and Rust check command");
   const coreSource = read("apps/desktop/src/core.rs");
   assert(coreSource.includes("allow_env_store") && coreSource.includes("cfg!(debug_assertions)") && coreSource.includes("GOOFS_FILE_SECRETS"), "the file-secret env override is gated to test and debug builds");
   assert(coreSource.includes("rotate_install_capability") && coreSource.includes("rotate_instance_capability"), "the install and instance capabilities are rotatable");
@@ -145,8 +156,8 @@ export default async function run() {
 
   const flowDir = join(repoRoot, "e2e", "flows");
   const flowFiles = readdirSync(flowDir).filter((name) => name.endsWith(".mjs")).sort();
-  const expectedFlows = ["agent-codemode.mjs", "curated-refresh.mjs", "desktop-server.mjs", "desktop-smoke.mjs", "goofs-sharing.mjs", "live-integrations.mjs", "obs-twitch-usage.mjs", "overlay-scene.mjs", "security-guardrails.mjs", "server.mjs"];
-  assert(JSON.stringify(flowFiles) === JSON.stringify(expectedFlows), "the e2e suite holds the ten expected flows");
+  const expectedFlows = ["agent-codemode.mjs", "curated-refresh.mjs", "desktop-server.mjs", "desktop-smoke.mjs", "goofs-sharing.mjs", "live-integrations.mjs", "obs-twitch-usage.mjs", "overlay-scene.mjs", "perf-soak.mjs", "rune-ui.mjs", "security-behavior.mjs", "security-guardrails.mjs", "server.mjs"];
+  assert(JSON.stringify(flowFiles) === JSON.stringify(expectedFlows), "the e2e suite holds the thirteen expected flows");
   for (const file of flowFiles) {
     const source = readFileSync(join(flowDir, file), "utf8");
     assert(/export\s+default\s+async\s+function/.test(source), file + " exports a default async flow");

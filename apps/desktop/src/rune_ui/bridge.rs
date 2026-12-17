@@ -191,6 +191,8 @@ pub enum Command {
         granted: bool,
     },
     UpdatesDownload,
+    UpdatesInstall,
+    UpdatesRollback,
 }
 
 /// The level of a notice the window shows as a toast.
@@ -535,6 +537,8 @@ impl Worker {
                 granted,
             } => self.extension_consent(&id, &version, &tree_sha256, granted),
             Command::UpdatesDownload => self.updates_download(),
+            Command::UpdatesInstall => self.updates_install(),
+            Command::UpdatesRollback => self.updates_rollback(),
             Command::PanelAction {
                 panel_id,
                 action_id,
@@ -1549,12 +1553,29 @@ impl Worker {
                     .to_string();
                 let sequence = value.get("sequence").and_then(Value::as_i64).unwrap_or(0);
                 self.update_manifest = value.get("manifest").cloned();
-                self.probe.update = Some(UpdateRow {
+                let installed = self.state.services().server_updates_status();
+                let installed_state = installed.get("installed").cloned().unwrap_or(Value::Null);
+                let mut row = UpdateRow {
                     release_id: release.clone(),
                     sequence,
                     available,
                     downloaded_path: None,
-                });
+                    installed_release_id: installed_state
+                        .get("releaseId")
+                        .and_then(Value::as_str)
+                        .map(str::to_string),
+                    installed_sequence: installed_state
+                        .get("sequence")
+                        .and_then(Value::as_i64)
+                        .unwrap_or(0),
+                    rollback_available: installed_state
+                        .get("previous")
+                        .is_some_and(|value| !value.is_null()),
+                };
+                if let Some(previous) = self.probe.update.as_ref() {
+                    row.downloaded_path = previous.downloaded_path.clone();
+                }
+                self.probe.update = Some(row);
                 if available {
                     vec![Notice::info(
                         "Update available",
@@ -1595,6 +1616,72 @@ impl Worker {
             }
             Err(error) => vec![Notice::error(
                 "The update download failed",
+                error.to_string(),
+            )],
+        }
+    }
+
+    fn updates_install(&mut self) -> Vec<Notice> {
+        let Some(manifest) = self.update_manifest.clone() else {
+            return vec![Notice::error(
+                "No checked update",
+                "Check for updates before installing a release.".to_string(),
+            )];
+        };
+        match self.state.services().server_updates_install(&manifest) {
+            Ok(value) => {
+                let release = value
+                    .get("releaseId")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string();
+                let sequence = value.get("sequence").and_then(Value::as_i64).unwrap_or(0);
+                if let Some(update) = self.probe.update.as_mut() {
+                    update.available = value
+                        .get("alreadyInstalled")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false);
+                    update.installed_release_id = Some(release.clone());
+                    update.installed_sequence = sequence;
+                    update.rollback_available = value
+                        .get("previousReleaseId")
+                        .is_some_and(|value| !value.is_null());
+                }
+                vec![Notice::success(
+                    "Update installed",
+                    format!("{release} · sequence {sequence}"),
+                )]
+            }
+            Err(error) => vec![Notice::error(
+                "The update install failed",
+                error.to_string(),
+            )],
+        }
+    }
+
+    fn updates_rollback(&mut self) -> Vec<Notice> {
+        match self.state.services().server_updates_rollback() {
+            Ok(value) => {
+                let release = value
+                    .get("releaseId")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string();
+                let sequence = value.get("sequence").and_then(Value::as_i64).unwrap_or(0);
+                if let Some(update) = self.probe.update.as_mut() {
+                    update.available = false;
+                    update.downloaded_path = None;
+                    update.installed_release_id = Some(release.clone());
+                    update.installed_sequence = sequence;
+                    update.rollback_available = false;
+                }
+                vec![Notice::success(
+                    "Update rolled back",
+                    format!("{release} · sequence {sequence}"),
+                )]
+            }
+            Err(error) => vec![Notice::error(
+                "The update rollback failed",
                 error.to_string(),
             )],
         }
@@ -1891,7 +1978,7 @@ fn import_row(session: crate::goofs::records::ImportSession) -> ImportRow {
             .collect(),
         warnings,
         ok: session.ok,
-        signature: serde_json::to_value(&session.signature)
+        signature: serde_json::to_value(session.signature)
             .ok()
             .and_then(|value| value.as_str().map(str::to_string))
             .unwrap_or_else(|| format!("{:?}", session.signature)),
@@ -1902,11 +1989,11 @@ fn candidate_row(candidate: crate::goofs::candidate::Candidate) -> CandidateRow 
     CandidateRow {
         id: candidate.id,
         goof_id: candidate.goof_id,
-        kind: serde_json::to_value(&candidate.kind)
+        kind: serde_json::to_value(candidate.kind)
             .ok()
             .and_then(|value| value.as_str().map(str::to_string))
             .unwrap_or_else(|| format!("{:?}", candidate.kind)),
-        status: serde_json::to_value(&candidate.status)
+        status: serde_json::to_value(candidate.status)
             .ok()
             .and_then(|value| value.as_str().map(str::to_string))
             .unwrap_or_else(|| format!("{:?}", candidate.status)),
@@ -1923,7 +2010,7 @@ fn extension_row(version: crate::goofs::extensions::ExtensionVersion) -> Extensi
     ExtensionRow {
         id: version.id,
         version: version.version,
-        status: serde_json::to_value(&version.status)
+        status: serde_json::to_value(version.status)
             .ok()
             .and_then(|value| value.as_str().map(str::to_string))
             .unwrap_or_else(|| format!("{:?}", version.status)),
@@ -1995,10 +2082,10 @@ fn publish(worker: &Arc<Mutex<Worker>>, events: &Sender<Event>, waker: &WakerSlo
     if events.send(Event::Snapshot(Box::new(snapshot))).is_err() {
         return;
     }
-    if let Ok(slot) = waker.lock() {
-        if let Some(waker) = slot.as_ref() {
-            waker();
-        }
+    if let Ok(slot) = waker.lock()
+        && let Some(waker) = slot.as_ref()
+    {
+        waker();
     }
 }
 

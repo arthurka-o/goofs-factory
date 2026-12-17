@@ -85,6 +85,7 @@ const SIDECAR_NOFILE: u64 = 256;
 pub fn resolve_node(resources: &Path) -> Option<PathBuf> {
     let candidates = [
         resources.join("node").join("bin").join("node"),
+        resources.join("node").join("bin").join("node.exe"),
         resources.join("node").join("node"),
         resources.join("node").join("node.exe"),
     ];
@@ -196,22 +197,29 @@ pub fn confined_command(
         push(&mut args, "--proc");
         push(&mut args, "/proc");
         let mut created = HashSet::new();
-        let mut seen: HashSet<PathBuf> = HashSet::new();
+        let mut merged: Vec<SidecarBind> = Vec::new();
         for bind in &all {
             let Ok(source) = std::fs::canonicalize(&bind.path) else {
                 continue;
             };
-            if !seen.insert(source.clone()) {
-                continue;
+            if let Some(existing) = merged.iter_mut().find(|entry| entry.path == source) {
+                existing.writable |= bind.writable;
+            } else {
+                merged.push(SidecarBind {
+                    path: source,
+                    writable: bind.writable,
+                });
             }
-            ensure_masked_parents(&mut args, &mut created, &source);
+        }
+        for bind in &merged {
+            ensure_masked_parents(&mut args, &mut created, &bind.path);
             args.push(OsString::from(if bind.writable {
                 "--bind"
             } else {
                 "--ro-bind"
             }));
-            args.push(source.clone().into_os_string());
-            args.push(source.into_os_string());
+            args.push(bind.path.clone().into_os_string());
+            args.push(bind.path.clone().into_os_string());
         }
         for (key, value) in [
             ("PATH", "/usr/bin:/bin".to_string()),
@@ -260,6 +268,67 @@ pub fn confined_command(
         apply_limits(&mut command, Duration::from_secs(300));
     }
     Ok(command)
+}
+
+/// Runs a confined probe script that checks the sandbox boundary from inside node.
+#[cfg(feature = "test-tooling")]
+pub async fn probe_confinement(
+    resources: &Path,
+    scratch: &Path,
+    secret_path: &Path,
+    port: u16,
+) -> Result<Value, String> {
+    let node =
+        resolve_node(resources).ok_or_else(|| "the pinned node runtime is missing".to_string())?;
+    std::fs::create_dir_all(scratch).map_err(|error| error.to_string())?;
+    std::fs::write(secret_path, b"probe-secret-value").map_err(|error| error.to_string())?;
+    let script = scratch.join("probe.mjs");
+    let resource_file = std::fs::canonicalize(resources.join("sidecar.mjs"))
+        .map_err(|error| format!("the sidecar script is missing: {error}"))?;
+    let source = format!(
+        r#"import {{ readFileSync, writeFileSync }} from "node:fs";
+const out = {{}};
+out.envSecret = process.env.GOOFS_TEST_SECRET ?? null;
+try {{ out.secretRead = readFileSync({secret:?}, "utf8"); }} catch (error) {{ out.secretRead = error.code ?? String(error); }}
+try {{ writeFileSync("scratch-write.txt", "ok"); out.scratchWrite = readFileSync("scratch-write.txt", "utf8"); }} catch (error) {{ out.scratchWrite = error.code ?? String(error); }}
+try {{ out.resourceRead = readFileSync({resource:?}, "utf8").length > 0; }} catch (error) {{ out.resourceRead = error.code ?? String(error); }}
+try {{ writeFileSync({ro:?}, "x"); out.resourceWrite = "allowed"; }} catch (error) {{ out.resourceWrite = error.code ?? String(error); }}
+try {{ const response = await fetch("http://127.0.0.1:{port}/", {{ signal: AbortSignal.timeout(800) }}); out.network = response.status; }} catch (error) {{ out.network = error.code ?? error.name ?? String(error); }}
+console.log(JSON.stringify(out));
+"#,
+        secret = secret_path.to_string_lossy().to_string(),
+        resource = resource_file.to_string_lossy().to_string(),
+        ro = resource_file.to_string_lossy().to_string(),
+        port = port,
+    );
+    std::fs::write(&script, source).map_err(|error| error.to_string())?;
+    let mut command = confined_command(
+        &node,
+        &script,
+        scratch,
+        &[SidecarBind {
+            path: resource_file.clone(),
+            writable: false,
+        }],
+    )?;
+    let output = tokio::time::timeout(Duration::from_secs(15), command.output())
+        .await
+        .map_err(|_| "the confinement probe timed out".to_string())?
+        .map_err(|error| error.to_string())?;
+    if !output.status.success() {
+        return Err(format!(
+            "the confinement probe exited {}: {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr)
+        ));
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let line = stdout
+        .lines()
+        .rev()
+        .find(|line| !line.trim().is_empty())
+        .ok_or_else(|| "the confinement probe printed nothing".to_string())?;
+    serde_json::from_str(line).map_err(|error| format!("the probe output is not JSON: {error}"))
 }
 
 /// A running sidecar process.

@@ -29,6 +29,16 @@ pub const ACCOUNT_SETTING: &str = "account.session";
 pub const UPDATE_SEQUENCE_PREFIX: &str = "updates.sequence.";
 /// Settings key of the newest verified update manifest.
 pub const UPDATE_MANIFEST_SETTING: &str = "updates.manifest";
+/// Settings key prefix of the newest verified manifest per channel.
+pub const UPDATE_MANIFEST_PREFIX: &str = "updates.manifest.";
+/// Settings key prefix of the newest signed publication time per channel.
+pub const UPDATE_PUBLISHED_PREFIX: &str = "updates.published.";
+/// Settings key prefix of the latest release id per channel.
+pub const UPDATE_RELEASE_PREFIX: &str = "updates.release.";
+/// Settings key of the installed update and its rollback record.
+pub const UPDATE_INSTALLED_SETTING: &str = "updates.installed";
+/// Longest accepted age of a signed update manifest before it looks stale.
+pub const MAX_UPDATE_AGE_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 /// Environment variable holding the hex public key of the update/library feeds.
 pub const UPDATE_PUBKEY_ENV: &str = "GOOFS_UPDATE_PUBKEY";
 /// File in the profile resources holding the hex public key of the update feed.
@@ -91,6 +101,19 @@ pub struct AccountMeta {
     #[serde(default)]
     pub subscription_status: Option<String>,
     pub expires_at_ms: i64,
+}
+
+/// The installed update and the release it replaced, persisted for rollback.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateInstallState {
+    pub channel: String,
+    pub sequence: i64,
+    pub release_id: String,
+    pub path: String,
+    pub installed_at_ms: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous: Option<Box<UpdateInstallState>>,
 }
 
 /// The account view reported to the UI and RPC callers.
@@ -590,12 +613,159 @@ impl ServerClient {
         .map_err(ServerError::Transport)?
     }
 
-    /// Checks for a newer signed release and verifies its signature and sequence.
+    /// The installed update state, if one was installed in this profile.
+    pub fn installed_update(&self) -> Option<UpdateInstallState> {
+        self.storage
+            .setting(UPDATE_INSTALLED_SETTING)
+            .ok()
+            .flatten()
+            .filter(|raw| !raw.trim().is_empty())
+            .and_then(|raw| serde_json::from_str::<UpdateInstallState>(&raw).ok())
+    }
+
+    fn stored_sequence(&self, channel: &str) -> i64 {
+        self.storage
+            .setting(&format!("{UPDATE_SEQUENCE_PREFIX}{channel}"))
+            .ok()
+            .flatten()
+            .and_then(|raw| raw.parse::<i64>().ok())
+            .unwrap_or(0)
+    }
+
+    fn installed_for_channel(&self, channel: &str) -> Option<UpdateInstallState> {
+        self.installed_update()
+            .filter(|state| state.channel == channel)
+    }
+
+    fn ensure_manifest_policy(
+        &self,
+        manifest: &Value,
+        channel: &str,
+        stored_manifest: Option<Value>,
+    ) -> Result<(i64, i64, String), ServerError> {
+        let manifest_channel = manifest
+            .get("channel")
+            .and_then(Value::as_str)
+            .ok_or_else(|| ServerError::Invalid("the manifest has no channel".to_string()))?;
+        if manifest_channel != channel {
+            return Err(ServerError::InvalidSignature(
+                "the manifest belongs to another channel".to_string(),
+            ));
+        }
+        let sequence = manifest
+            .get("sequence")
+            .and_then(Value::as_i64)
+            .filter(|sequence| *sequence > 0)
+            .ok_or_else(|| ServerError::Invalid("the manifest has no sequence".to_string()))?;
+        let published = manifest
+            .get("publishedAtMs")
+            .and_then(Value::as_i64)
+            .filter(|published| *published > 0)
+            .ok_or_else(|| {
+                ServerError::Invalid("the manifest has no publication time".to_string())
+            })?;
+        let release_id = manifest
+            .get("releaseId")
+            .and_then(Value::as_str)
+            .filter(|release| !release.is_empty())
+            .ok_or_else(|| ServerError::Invalid("the manifest has no release id".to_string()))?
+            .to_string();
+        let now = now_ms();
+        if published > now.saturating_add(24 * 60 * 60 * 1000) {
+            return Err(ServerError::InvalidSignature(
+                "the release timestamp is in the future".to_string(),
+            ));
+        }
+        if now.saturating_sub(published) > MAX_UPDATE_AGE_MS {
+            return Err(ServerError::InvalidSignature(
+                "the release manifest is stale (possible freeze attack)".to_string(),
+            ));
+        }
+        let stored_sequence = self.stored_sequence(channel);
+        let installed_sequence = self
+            .installed_for_channel(channel)
+            .map(|state| state.sequence)
+            .unwrap_or(0);
+        let floor = stored_sequence.max(installed_sequence);
+        if sequence < floor {
+            return Err(ServerError::InvalidSignature(
+                "the release sequence moves backwards".to_string(),
+            ));
+        }
+        let stored_published = self
+            .storage
+            .setting(&format!("{UPDATE_PUBLISHED_PREFIX}{channel}"))
+            .ok()
+            .flatten()
+            .and_then(|raw| raw.parse::<i64>().ok())
+            .unwrap_or(0);
+        if stored_published > 0 && published < stored_published {
+            return Err(ServerError::InvalidSignature(
+                "the release publication time moves backwards".to_string(),
+            ));
+        }
+        let stored_release = self
+            .storage
+            .setting(&format!("{UPDATE_RELEASE_PREFIX}{channel}"))
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        if sequence == stored_sequence && !stored_release.is_empty() && stored_release != release_id
+        {
+            return Err(ServerError::InvalidSignature(
+                "the release sequence was reused for another release".to_string(),
+            ));
+        }
+        if let Some(previous) = stored_manifest {
+            let previous_sequence = previous
+                .get("sequence")
+                .and_then(Value::as_i64)
+                .unwrap_or(0);
+            if sequence == previous_sequence
+                && canonical_json(&previous) != canonical_json(manifest)
+            {
+                return Err(ServerError::InvalidSignature(
+                    "the signed manifest changed for the same sequence".to_string(),
+                ));
+            }
+        }
+        Ok((sequence, published, release_id))
+    }
+
+    fn record_manifest_policy(
+        &self,
+        manifest: &Value,
+        channel: &str,
+        sequence: i64,
+        published: i64,
+        release_id: &str,
+    ) {
+        let _ = self.storage.set_setting(
+            &format!("{UPDATE_SEQUENCE_PREFIX}{channel}"),
+            &sequence.to_string(),
+        );
+        let _ = self.storage.set_setting(
+            &format!("{UPDATE_PUBLISHED_PREFIX}{channel}"),
+            &published.to_string(),
+        );
+        let _ = self
+            .storage
+            .set_setting(&format!("{UPDATE_RELEASE_PREFIX}{channel}"), release_id);
+        if let Ok(raw) = serde_json::to_string(manifest) {
+            let _ = self
+                .storage
+                .set_setting(&format!("{UPDATE_MANIFEST_PREFIX}{channel}"), &raw);
+            let _ = self.storage.set_setting(UPDATE_MANIFEST_SETTING, &raw);
+        }
+    }
+
+    /// Checks for a newer signed release and verifies its signature, channel, freshness and sequence.
     pub fn check_updates(
         &self,
         current_sequence: i64,
         channel: &str,
     ) -> Result<Value, ServerError> {
+        let channel = validate_update_channel(channel)?;
         let base = self.base_url()?;
         let url = join_url(&base, "/v1/updates/check");
         let body = json!({
@@ -624,40 +794,32 @@ impl ServerClient {
         })
         .map_err(ServerError::Transport)??;
         verify_update_manifest(&self.resources, &manifest)?;
-        let sequence = manifest
-            .get("sequence")
-            .and_then(Value::as_i64)
-            .ok_or_else(|| ServerError::Invalid("the manifest has no sequence".to_string()))?;
-        let key = format!("{UPDATE_SEQUENCE_PREFIX}{channel}");
-        let stored = self
+        let stored_manifest = self
             .storage
-            .setting(&key)
+            .setting(&format!("{UPDATE_MANIFEST_PREFIX}{channel}"))
             .ok()
             .flatten()
-            .and_then(|raw| raw.parse::<i64>().ok())
-            .unwrap_or(0);
-        if sequence < stored || sequence < current_sequence {
+            .and_then(|raw| serde_json::from_str::<Value>(&raw).ok());
+        let (sequence, published, release_id) =
+            self.ensure_manifest_policy(&manifest, channel, stored_manifest)?;
+        if current_sequence > sequence {
             return Err(ServerError::InvalidSignature(
                 "the release sequence moves backwards".to_string(),
             ));
         }
-        if sequence == current_sequence {
+        let installed_sequence = self
+            .installed_for_channel(channel)
+            .map(|state| state.sequence)
+            .unwrap_or(0);
+        let effective_current = current_sequence.max(0).max(installed_sequence);
+        self.record_manifest_policy(&manifest, channel, sequence, published, &release_id);
+        if sequence <= effective_current {
             return Ok(json!({
                 "updateAvailable": false,
                 "sequence": sequence,
-                "currentSequence": current_sequence,
+                "currentSequence": effective_current,
             }));
         }
-        let _ = self.storage.set_setting(&key, &sequence.to_string());
-        let _ = self.storage.set_setting(
-            UPDATE_MANIFEST_SETTING,
-            &serde_json::to_string(&manifest).unwrap_or_default(),
-        );
-        let release_id = manifest
-            .get("releaseId")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string();
         let artifact = manifest
             .get("artifacts")
             .and_then(Value::as_array)
@@ -667,11 +829,14 @@ impl ServerClient {
                         && item.get("arch").and_then(Value::as_str) == Some(update_arch())
                 })
             })
-            .cloned();
+            .cloned()
+            .ok_or_else(|| {
+                ServerError::Invalid("the release has no artifact for this platform".to_string())
+            })?;
         Ok(json!({
             "updateAvailable": true,
             "sequence": sequence,
-            "currentSequence": current_sequence,
+            "currentSequence": effective_current,
             "releaseId": release_id,
             "channel": channel,
             "artifact": artifact,
@@ -691,6 +856,19 @@ impl ServerClient {
             ));
         }
         verify_update_manifest(&self.resources, manifest)?;
+        let channel = manifest
+            .get("channel")
+            .and_then(Value::as_str)
+            .ok_or_else(|| ServerError::Invalid("the manifest has no channel".to_string()))?;
+        let channel = validate_update_channel(channel)?;
+        let stored_manifest = self
+            .storage
+            .setting(&format!("{UPDATE_MANIFEST_PREFIX}{channel}"))
+            .ok()
+            .flatten()
+            .and_then(|raw| serde_json::from_str::<Value>(&raw).ok());
+        let (sequence, published, release_id) =
+            self.ensure_manifest_policy(manifest, channel, stored_manifest)?;
         let platform = update_platform();
         let arch = update_arch();
         let artifact = manifest
@@ -718,8 +896,13 @@ impl ServerClient {
         let expected_size = artifact
             .get("sizeBytes")
             .and_then(Value::as_u64)
-            .unwrap_or(MAX_ARTIFACT_BYTES);
-        let bytes = self.download(url, expected_size.saturating_add(1))?;
+            .ok_or_else(|| ServerError::Invalid("the artifact has no size".to_string()))?;
+        let bytes = self.download(url, expected_size)?;
+        if bytes.len() as u64 != expected_size {
+            return Err(ServerError::Invalid(
+                "the artifact size does not match the manifest".to_string(),
+            ));
+        }
         let actual_digest = hex::encode(Sha256::digest(&bytes));
         if actual_digest != digest.to_ascii_lowercase() {
             return Err(ServerError::InvalidSignature(
@@ -728,26 +911,280 @@ impl ServerClient {
         }
         let key = update_public_key(&self.resources)?;
         verify_ed25519(&key, &bytes, signature)?;
-        let release = manifest
-            .get("releaseId")
-            .and_then(Value::as_str)
-            .unwrap_or("release");
+        self.record_manifest_policy(manifest, channel, sequence, published, &release_id);
         let dir = self.resources.join("updates");
         std::fs::create_dir_all(&dir).map_err(|error| ServerError::Transport(error.to_string()))?;
-        let name = format!("{release}-{platform}-{arch}.bin");
+        let name = format!("{release_id}-{platform}-{arch}.bin");
         let safe_name: String = name
             .chars()
             .filter(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-' | '_'))
             .collect();
         let path = dir.join(safe_name);
-        std::fs::write(&path, &bytes).map_err(|error| ServerError::Transport(error.to_string()))?;
+        let temp = path.with_extension("part");
+        std::fs::write(&temp, &bytes).map_err(|error| ServerError::Transport(error.to_string()))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&temp, std::fs::Permissions::from_mode(0o600));
+        }
+        std::fs::rename(&temp, &path).map_err(|error| ServerError::Transport(error.to_string()))?;
         Ok(json!({
-            "releaseId": release,
+            "releaseId": release_id,
+            "sequence": sequence,
+            "channel": channel,
             "path": path.to_string_lossy(),
             "bytes": bytes.len(),
             "digest": actual_digest,
             "verified": true,
         }))
+    }
+
+    /// Installs the verified artifact of a manifest and keeps the previous release for rollback.
+    pub fn install_update(&self, manifest: &Value) -> Result<Value, ServerError> {
+        verify_update_manifest(&self.resources, manifest)?;
+        let channel = manifest
+            .get("channel")
+            .and_then(Value::as_str)
+            .ok_or_else(|| ServerError::Invalid("the manifest has no channel".to_string()))?;
+        let channel = validate_update_channel(channel)?;
+        let stored_manifest = self
+            .storage
+            .setting(&format!("{UPDATE_MANIFEST_PREFIX}{channel}"))
+            .ok()
+            .flatten()
+            .and_then(|raw| serde_json::from_str::<Value>(&raw).ok());
+        let (sequence, published, release_id) =
+            self.ensure_manifest_policy(manifest, channel, stored_manifest)?;
+        let platform = update_platform();
+        let arch = update_arch();
+        let artifact = manifest
+            .get("artifacts")
+            .and_then(Value::as_array)
+            .and_then(|items| {
+                items.iter().find(|item| {
+                    item.get("platform").and_then(Value::as_str) == Some(platform)
+                        && item.get("arch").and_then(Value::as_str) == Some(arch)
+                })
+            })
+            .ok_or(ServerError::NoUpdate)?;
+        let digest = artifact
+            .get("digest")
+            .and_then(Value::as_str)
+            .ok_or_else(|| ServerError::Invalid("the artifact has no digest".to_string()))?;
+        let signature = artifact
+            .get("signature")
+            .and_then(Value::as_str)
+            .ok_or_else(|| ServerError::Invalid("the artifact has no signature".to_string()))?;
+        let expected_size = artifact
+            .get("sizeBytes")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| ServerError::Invalid("the artifact has no size".to_string()))?;
+        let name = format!("{release_id}-{platform}-{arch}.bin");
+        let safe_name: String = name
+            .chars()
+            .filter(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-' | '_'))
+            .collect();
+        let artifact_path = self.resources.join("updates").join(safe_name);
+        let metadata = std::fs::metadata(&artifact_path).map_err(|_| ServerError::NoUpdate)?;
+        if metadata.len() != expected_size {
+            return Err(ServerError::Invalid(
+                "the downloaded artifact size does not match the manifest".to_string(),
+            ));
+        }
+        let bytes = std::fs::read(&artifact_path)
+            .map_err(|error| ServerError::Transport(error.to_string()))?;
+        if hex::encode(Sha256::digest(&bytes)) != digest.to_ascii_lowercase() {
+            return Err(ServerError::InvalidSignature(
+                "the downloaded artifact digest does not match".to_string(),
+            ));
+        }
+        let key = update_public_key(&self.resources)?;
+        verify_ed25519(&key, &bytes, signature)?;
+        let current = self.installed_update();
+        if let Some(state) = current.as_ref()
+            && state.channel == channel
+            && state.sequence == sequence
+            && state.release_id == release_id
+        {
+            self.record_manifest_policy(manifest, channel, sequence, published, &release_id);
+            return Ok(json!({
+                "installed": true,
+                "alreadyInstalled": true,
+                "releaseId": state.release_id,
+                "sequence": state.sequence,
+                "channel": state.channel,
+                "path": state.path,
+                "previousReleaseId": state.previous.as_ref().map(|previous| previous.release_id.clone()),
+                "previousSequence": state.previous.as_ref().map(|previous| previous.sequence),
+                "state": state,
+            }));
+        }
+        let root = self.resources.join("updates").join("installed");
+        let bin_name = if cfg!(target_os = "windows") {
+            "goofs-factory.exe"
+        } else {
+            "goofs-factory"
+        };
+        let current_dir = root.join("current");
+        let previous_dir = root.join("previous");
+        std::fs::create_dir_all(&current_dir)
+            .map_err(|error| ServerError::Transport(error.to_string()))?;
+        let current_path = current_dir.join(bin_name);
+        let previous_path = previous_dir.join(bin_name);
+        let previous = match current {
+            Some(state) => {
+                std::fs::create_dir_all(&previous_dir)
+                    .map_err(|error| ServerError::Transport(error.to_string()))?;
+                let old = std::fs::read(&current_path).ok();
+                if let Some(old) = old {
+                    std::fs::write(&previous_path, old)
+                        .map_err(|error| ServerError::Transport(error.to_string()))?;
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::PermissionsExt;
+                        let _ = std::fs::set_permissions(
+                            &previous_path,
+                            std::fs::Permissions::from_mode(0o755),
+                        );
+                    }
+                    Some(Box::new(UpdateInstallState {
+                        channel: state.channel,
+                        sequence: state.sequence,
+                        release_id: state.release_id,
+                        path: previous_path.to_string_lossy().to_string(),
+                        installed_at_ms: state.installed_at_ms,
+                        previous: None,
+                    }))
+                } else {
+                    None
+                }
+            }
+            None => None,
+        };
+        let temp = current_path.with_extension("tmp");
+        std::fs::write(&temp, &bytes).map_err(|error| ServerError::Transport(error.to_string()))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&temp, std::fs::Permissions::from_mode(0o755));
+        }
+        std::fs::rename(&temp, &current_path)
+            .map_err(|error| ServerError::Transport(error.to_string()))?;
+        let state = UpdateInstallState {
+            channel: channel.to_string(),
+            sequence,
+            release_id: release_id.clone(),
+            path: current_path.to_string_lossy().to_string(),
+            installed_at_ms: now_ms(),
+            previous,
+        };
+        self.storage
+            .set_setting(
+                UPDATE_INSTALLED_SETTING,
+                &serde_json::to_string(&state).unwrap_or_default(),
+            )
+            .map_err(|error| ServerError::Transport(error.to_string()))?;
+        self.record_manifest_policy(manifest, channel, sequence, published, &release_id);
+        Ok(json!({
+            "installed": true,
+            "alreadyInstalled": false,
+            "releaseId": state.release_id,
+            "sequence": state.sequence,
+            "channel": state.channel,
+            "path": state.path,
+            "previousReleaseId": state.previous.as_ref().map(|previous| previous.release_id.clone()),
+            "previousSequence": state.previous.as_ref().map(|previous| previous.sequence),
+            "state": state,
+        }))
+    }
+
+    /// Rolls the installed update back to the release it replaced.
+    pub fn rollback_update(&self) -> Result<Value, ServerError> {
+        let current = self.installed_update().ok_or(ServerError::NoUpdate)?;
+        let previous = current.previous.clone().ok_or_else(|| {
+            ServerError::Invalid("there is no previous update to roll back to".to_string())
+        })?;
+        let root = self.resources.join("updates").join("installed");
+        let bin_name = if cfg!(target_os = "windows") {
+            "goofs-factory.exe"
+        } else {
+            "goofs-factory"
+        };
+        let current_path = root.join("current").join(bin_name);
+        let bytes = std::fs::read(&previous.path).map_err(|_| ServerError::NoUpdate)?;
+        std::fs::create_dir_all(current_path.parent().unwrap_or(&root))
+            .map_err(|error| ServerError::Transport(error.to_string()))?;
+        let temp = current_path.with_extension("tmp");
+        std::fs::write(&temp, bytes).map_err(|error| ServerError::Transport(error.to_string()))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&temp, std::fs::Permissions::from_mode(0o755));
+        }
+        std::fs::rename(&temp, &current_path)
+            .map_err(|error| ServerError::Transport(error.to_string()))?;
+        let state = UpdateInstallState {
+            channel: previous.channel,
+            sequence: previous.sequence,
+            release_id: previous.release_id,
+            path: current_path.to_string_lossy().to_string(),
+            installed_at_ms: now_ms(),
+            previous: None,
+        };
+        self.storage
+            .set_setting(
+                UPDATE_INSTALLED_SETTING,
+                &serde_json::to_string(&state).unwrap_or_default(),
+            )
+            .map_err(|error| ServerError::Transport(error.to_string()))?;
+        Ok(json!({
+            "rolledBack": true,
+            "fromReleaseId": current.release_id,
+            "fromSequence": current.sequence,
+            "releaseId": state.release_id,
+            "sequence": state.sequence,
+            "channel": state.channel,
+            "path": state.path,
+            "state": state,
+        }))
+    }
+
+    /// The installed update, stored channel heads and cached manifest.
+    pub fn update_status(&self) -> Value {
+        let installed = self.installed_update();
+        let mut channels = serde_json::Map::new();
+        for channel in ["stable", "beta"] {
+            channels.insert(
+                channel.to_string(),
+                json!({
+                    "sequence": self.stored_sequence(channel),
+                    "publishedAtMs": self.storage
+                        .setting(&format!("{UPDATE_PUBLISHED_PREFIX}{channel}"))
+                        .ok()
+                        .flatten()
+                        .and_then(|raw| raw.parse::<i64>().ok())
+                        .unwrap_or(0),
+                    "releaseId": self.storage
+                        .setting(&format!("{UPDATE_RELEASE_PREFIX}{channel}"))
+                        .ok()
+                        .flatten()
+                        .unwrap_or_default(),
+                }),
+            );
+        }
+        let manifest = self
+            .storage
+            .setting(UPDATE_MANIFEST_SETTING)
+            .ok()
+            .flatten()
+            .filter(|raw| !raw.trim().is_empty())
+            .and_then(|raw| serde_json::from_str::<Value>(&raw).ok());
+        json!({
+            "installed": installed,
+            "channels": channels,
+            "manifest": manifest,
+            "maxAgeMs": MAX_UPDATE_AGE_MS,
+        })
     }
 }
 
@@ -852,6 +1289,16 @@ fn read_callback(listener: TcpListener, expected_state: &str) -> Result<String, 
             }
             Err(error) => return Err(ServerError::Transport(error.to_string())),
         }
+    }
+}
+
+fn validate_update_channel(channel: &str) -> Result<&'static str, ServerError> {
+    match channel {
+        "stable" => Ok("stable"),
+        "beta" => Ok("beta"),
+        _ => Err(ServerError::Invalid(
+            "the update channel must be stable or beta".to_string(),
+        )),
     }
 }
 
@@ -975,8 +1422,13 @@ pub fn verify_update_manifest(
 /// Clears the update cache; used by tests that switch signing keys.
 pub fn clear_update_cache(storage: &Storage) {
     let _ = storage.set_setting(UPDATE_MANIFEST_SETTING, "");
-    let _ = storage.set_setting("updates.sequence.stable", "");
-    let _ = storage.set_setting("updates.sequence.beta", "");
+    let _ = storage.set_setting(UPDATE_INSTALLED_SETTING, "");
+    for channel in ["stable", "beta"] {
+        let _ = storage.set_setting(&format!("{UPDATE_SEQUENCE_PREFIX}{channel}"), "");
+        let _ = storage.set_setting(&format!("{UPDATE_PUBLISHED_PREFIX}{channel}"), "");
+        let _ = storage.set_setting(&format!("{UPDATE_RELEASE_PREFIX}{channel}"), "");
+        let _ = storage.set_setting(&format!("{UPDATE_MANIFEST_PREFIX}{channel}"), "");
+    }
 }
 
 /// Keeps one server client per profile when the UI needs a shared handle.

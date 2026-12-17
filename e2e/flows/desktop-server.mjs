@@ -40,6 +40,7 @@ export default async function run() {
   const updateChecks = [];
   let libraryBytes = null;
   let librarySignature = null;
+  let updateConfig = { sequence: 1, releaseId: "0.2.0", content: "goofs-factory update artifact v1\n", publishedAtMs: null };
 
   const account = {
     accountId: "acct-e2e",
@@ -198,13 +199,14 @@ export default async function run() {
     if (req.method === "POST" && url.pathname === "/v1/updates/check") {
       const payload = JSON.parse(body.toString("utf8") || "{}");
       updateChecks.push(payload);
-      const updateBytes = Buffer.from("goofs-factory update artifact v1\n");
+      const updateBytes = Buffer.from(updateConfig.content);
       const digest = sha256Hex(updateBytes);
+      if (updateConfig.publishedAtMs === null) updateConfig.publishedAtMs = Date.now();
       const manifest = {
-        sequence: 1,
-        releaseId: "0.2.0",
-        channel: "stable",
-        publishedAtMs: Date.now(),
+        sequence: updateConfig.sequence,
+        releaseId: updateConfig.releaseId,
+        channel: payload.channel || "stable",
+        publishedAtMs: updateConfig.publishedAtMs,
         artifacts: [{
           platform: payload.platform,
           arch: payload.arch,
@@ -219,8 +221,18 @@ export default async function run() {
     }
     if (req.method === "GET" && url.pathname === "/updates/artifact") {
       res.writeHead(200, { "content-type": "application/octet-stream" });
-      res.end(Buffer.from("goofs-factory update artifact v1\n"));
+      res.end(Buffer.from(updateConfig.content));
       return;
+    }
+    if (req.method === "POST" && url.pathname === "/test/update-config") {
+      const payload = JSON.parse(body.toString("utf8") || "{}");
+      updateConfig = {
+        sequence: payload.sequence ?? updateConfig.sequence,
+        releaseId: payload.releaseId ?? updateConfig.releaseId,
+        content: payload.content ?? updateConfig.content,
+        publishedAtMs: payload.publishedAtMs === undefined ? updateConfig.publishedAtMs : payload.publishedAtMs,
+      };
+      return sendJson(res, 200, updateConfig);
     }
     if (req.method === "POST" && url.pathname === "/test/expire-session") {
       sessions.clear();
@@ -288,6 +300,16 @@ export default async function run() {
     assert(libraryList.some((item) => item.id === "chat-chaos-meter" && item.version === "1.0.1" && item.channel === "curated"), "the synced curated artifact is listed");
     const staged = await desktop.rpc("library.install", { id: "chat-chaos-meter" });
     assert(staged.status === "staged" && staged.ok === true && staged.signature === "curated", "a curated artifact stages through the import pipeline");
+    const consents = staged.preview.requiredPermissions.map((permission) => ({ action: permission.action, resource: permission.resource, effect: "allow" }));
+    const installedCurated = await desktop.rpc("goofs.importDecide", {
+      sessionId: staged.id,
+      decision: "install_enabled",
+      newId: "curated-install",
+      consents,
+    });
+    assert(installedCurated.status === "installed_enabled" && installedCurated.goofId === "curated-install" && installedCurated.enabled === true, "a verified library artifact installs into the workspace after consent");
+    const afterInstallList = await desktop.rpc("goofs.list");
+    assert(afterInstallList.goofs.some((goof) => goof.id === "curated-install" && goof.origin === "workspace"), "the installed curated artifact is listed in the workspace");
     const unsignedBody = Buffer.from("unsigned artifact bytes");
     const unsigned = await expectRpcError(
       desktop.rpc("library.cache", {
@@ -318,6 +340,48 @@ export default async function run() {
       "invalid_signature",
     );
     assert(rollback && rollback.code === "invalid_signature", "a release sequence that moves backwards is refused");
+
+    const installedUpdate = await desktop.rpc("server.updates.install", { manifest: update.manifest });
+    assert(installedUpdate.installed === true && installedUpdate.releaseId === "0.2.0" && installedUpdate.sequence === 1 && existsSync(installedUpdate.path), "the downloaded update installs into the staged update slot");
+    assert(readFileSync(installedUpdate.path, "utf8") === "goofs-factory update artifact v1\n", "the installed update carries the verified release bytes");
+    const statusAfterInstall = await desktop.rpc("server.updates.status");
+    assert(statusAfterInstall.installed.releaseId === "0.2.0" && statusAfterInstall.channels.stable.sequence === 1, "update status records the installed release and channel head");
+    const unchanged = await desktop.rpc("server.updates.check", { currentSequence: 0, channel: "stable" });
+    assert(unchanged.updateAvailable === false && unchanged.currentSequence === 1, "the installed sequence counts as current even when the caller passes zero");
+
+    await fetch(base + "/test/update-config", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ sequence: 2, releaseId: "0.3.0", content: "goofs-factory update artifact v2\n", publishedAtMs: Date.now() }),
+    });
+    const second = await desktop.rpc("server.updates.check", { currentSequence: 0, channel: "stable" });
+    assert(second.updateAvailable === true && second.sequence === 2 && second.releaseId === "0.3.0", "a newer release is offered after install");
+    const secondDownloaded = await desktop.rpc("server.updates.download", { manifest: second.manifest });
+    assert(readFileSync(secondDownloaded.path, "utf8") === "goofs-factory update artifact v2\n", "the second release downloads with its own bytes");
+    const secondInstalled = await desktop.rpc("server.updates.install", { manifest: second.manifest });
+    assert(secondInstalled.sequence === 2 && secondInstalled.previousReleaseId === "0.2.0" && secondInstalled.previousSequence === 1, "installing a second release keeps the previous one for rollback");
+    assert(readFileSync(secondInstalled.path, "utf8") === "goofs-factory update artifact v2\n", "the second release is live in the install slot");
+    const rolledBack = await desktop.rpc("server.updates.rollback");
+    assert(rolledBack.rolledBack === true && rolledBack.releaseId === "0.2.0" && rolledBack.sequence === 1, "rollback restores the previous release");
+    assert(readFileSync(rolledBack.path, "utf8") === "goofs-factory update artifact v1\n", "rollback restores the previous verified bytes");
+    const statusAfterRollback = await desktop.rpc("server.updates.status");
+    assert(statusAfterRollback.installed.releaseId === "0.2.0" && statusAfterRollback.installed.previous === undefined, "rollback clears the previous slot");
+
+    await fetch(base + "/test/update-config", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ sequence: 3, releaseId: "0.4.0", content: "stale release\n", publishedAtMs: Date.now() - 31 * 24 * 60 * 60 * 1000 }),
+    });
+    const stale = await expectRpcError(
+      desktop.rpc("server.updates.check", { currentSequence: 0, channel: "stable" }),
+      "invalid_signature",
+    );
+    assert(stale && stale.code === "invalid_signature" && /stale/.test(stale.message), "a signed manifest older than the freshness window is refused as stale");
+    const unknownChannel = await expectRpcError(
+      desktop.rpc("server.updates.check", { currentSequence: 0, channel: "nightly" }),
+      "invalid_response",
+    );
+    assert(unknownChannel && unknownChannel.code === "invalid_response", "unknown update channels are refused before any request");
 
     const loggedOut = await desktop.rpc("account.logout");
     assert(loggedOut.account.connected === false, "logout clears the stored session");

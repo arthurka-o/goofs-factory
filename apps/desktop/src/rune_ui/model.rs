@@ -369,6 +369,9 @@ pub struct UpdateRow {
     pub sequence: i64,
     pub available: bool,
     pub downloaded_path: Option<String>,
+    pub installed_release_id: Option<String>,
+    pub installed_sequence: i64,
+    pub rollback_available: bool,
 }
 
 /// Everything the integrations page shows.
@@ -671,7 +674,7 @@ fn approval_rows(ctx: &CoreCtx, session_id: Option<&str>) -> Vec<ApprovalRow> {
             });
         }
     }
-    rows.sort_by(|left, right| left.decided_at.cmp(&right.decided_at));
+    rows.sort_by_key(|left| left.decided_at);
     rows.truncate(MAX_APPROVALS);
     rows
 }
