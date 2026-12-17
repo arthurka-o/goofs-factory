@@ -370,7 +370,7 @@ impl AppCore {
         json!({
             "status": "running",
             "pid": std::process::id(),
-            "version": env!("CARGO_PKG_VERSION"),
+            "version": crate::build_info::VERSION,
             "profile": self.paths.root.to_string_lossy(),
             "workspace": self.paths.workspace.to_string_lossy(),
             "port": config.port,

@@ -530,7 +530,7 @@ fn profile_row(ctx: &CoreCtx) -> ProfileRow {
         url: format!("http://127.0.0.1:{port}"),
         test_mode: ctx.test_mode,
         live: ctx.live,
-        version: env!("CARGO_PKG_VERSION").to_string(),
+        version: crate::build_info::VERSION.to_string(),
         theme: setting_or(ctx, KEY_THEME, "system"),
     }
 }

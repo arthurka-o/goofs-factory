@@ -2,6 +2,7 @@
 //! and the in-app agent sessions. The native window is an optional layer on top.
 
 pub mod agent;
+pub mod build_info;
 pub mod cli;
 pub mod contract;
 pub mod core;

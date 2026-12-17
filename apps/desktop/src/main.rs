@@ -13,7 +13,7 @@ fn main() -> ExitCode {
         }
     };
     if cli.version {
-        println!("goofs-factory {}", env!("CARGO_PKG_VERSION"));
+        println!("goofs-factory {}", goofs_desktop::build_info::VERSION);
         return ExitCode::SUCCESS;
     }
     if cli.help {
