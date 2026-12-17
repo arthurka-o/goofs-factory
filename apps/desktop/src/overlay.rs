@@ -1126,6 +1126,18 @@ fn shell_page(
         .as_ref()
         .map(|hash| format!("/obs/{instance}/assets/{hash}?ticket={assets_ticket}"))
         .unwrap_or_else(|| shell_url.clone());
+    let mut assets_config = serde_json::Map::new();
+    for (id, asset) in &boot.assets {
+        assets_config.insert(
+            id.clone(),
+            json!({
+                "mime": asset.mime,
+                "bytes": asset.bytes,
+                "sha256": asset.sha256,
+                "url": format!("/obs/{instance}/assets/{}?ticket={assets_ticket}", asset.hash),
+            }),
+        );
+    }
     let mut config = json!({
         "instanceId": instance,
         "nonce": nonce,
@@ -1136,6 +1148,7 @@ fn shell_page(
         "wsUrl": format!("ws://127.0.0.1:{port}/ws/obs/{instance}?key={capability}"),
         "audioEnabled": true,
         "audioCues": boot.audio_cues,
+        "assets": assets_config,
         "backend": "raw-webgl2",
     });
     if let Some(scene_spec) = &boot.scene_spec
@@ -1209,13 +1222,18 @@ pub fn find_overlay_dist() -> Option<PathBuf> {
 
 /// The overlay page config of one instance, as the shell sees it.
 pub fn page_config(state: &OverlayState, instance: &str) -> OverlayPageConfig {
+    let assets = state
+        .instances
+        .boot_info(instance)
+        .map(|boot| boot.assets.keys().cloned().collect())
+        .unwrap_or_default();
     OverlayPageConfig {
         instance_id: instance.to_string(),
         capability_id: state
             .core
             .known_instance_capability(instance)
             .unwrap_or_default(),
-        assets: Vec::new(),
+        assets,
         ws_url: format!(
             "ws://127.0.0.1:{}/ws/obs/{instance}",
             state.core.config().port

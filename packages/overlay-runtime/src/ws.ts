@@ -17,6 +17,16 @@ export type HostEvent =
   | { readonly type: "scene.spec"; readonly sceneId: string; readonly generation: number; readonly spec: SceneSpec }
   | { readonly type: "scene.batch"; readonly sceneId: string; readonly generation: number; readonly seq: number; readonly bytes: ArrayBuffer }
   | { readonly type: "scene.command"; readonly sceneId: string; readonly command: SceneCommand }
+  | {
+      readonly type: "audio";
+      readonly op: "play" | "stop" | "volume";
+      readonly cue: string;
+      readonly volume?: number;
+      readonly loop?: boolean;
+      readonly fadeMs?: number;
+      readonly mime?: string;
+      readonly bytes?: ArrayBuffer;
+    }
   | { readonly type: "error"; readonly message: string }
   | { readonly type: "pong" };
 
@@ -97,6 +107,41 @@ export function parseHostEvent(raw: unknown): Valid<HostEvent> {
       const command = parseSceneCommand(raw["command"]);
       if (!command.ok) return command;
       return ok({ type: "scene.command", sceneId, command: command.value });
+    }
+    case "audio": {
+      const op = raw["op"];
+      if (op !== "play" && op !== "stop" && op !== "volume") return fail("unknown audio op");
+      const cue = raw["cue"];
+      if (typeof cue !== "string" || cue.length > 256) return fail("audio cue must be a string");
+      const out: Record<string, unknown> = { type: "audio", op, cue };
+      const volume = raw["volume"];
+      if (volume !== undefined) {
+        if (typeof volume !== "number" || !Number.isFinite(volume)) return fail("audio volume must be a number");
+        out["volume"] = Math.min(Math.max(volume, 0), 1);
+      }
+      const loop = raw["loop"];
+      if (loop !== undefined) {
+        if (typeof loop !== "boolean") return fail("audio loop must be a boolean");
+        out["loop"] = loop;
+      }
+      const fadeMs = raw["fadeMs"];
+      if (fadeMs !== undefined) {
+        if (!isUint32(fadeMs) || fadeMs > 60000) return fail("audio fadeMs is out of range");
+        out["fadeMs"] = fadeMs;
+      }
+      const mime = raw["mime"];
+      if (mime !== undefined) {
+        if (typeof mime !== "string" || mime.length > 128) return fail("audio mime must be a short string");
+        out["mime"] = mime;
+      }
+      const bytes = raw["bytes"];
+      if (bytes !== undefined) {
+        const decoded = decodeBase64(bytes);
+        if (!decoded.ok) return decoded;
+        if (decoded.value.byteLength > 8 * 1024 * 1024) return fail("audio bytes exceed the budget");
+        out["bytes"] = decoded.value;
+      }
+      return ok(out as unknown as HostEvent);
     }
     case "error": {
       const message = raw["message"];

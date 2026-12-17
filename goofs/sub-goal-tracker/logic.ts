@@ -116,7 +116,11 @@ async function handle(ctx: GoofContext<State, JsonObject>, state: State, event: 
     const fallbackId = event.name + ":" + String(event.atMs) + ":" + user;
     const goalEvent = fromPayload(payload, fallbackId, kindOf(suffix), event.atMs);
     if (!goalEvent) return false;
+    const milestonesBefore = state.milestones;
     applyEvent(state, goalEvent);
+    if (state.milestones > milestonesBefore) {
+      await ctx.audio.play({ cue: "celebration", volume: 0.8 });
+    }
     return true;
   }
   if (event.type === "control") {
@@ -125,12 +129,16 @@ async function handle(ctx: GoofContext<State, JsonObject>, state: State, event: 
   if (event.type === "tick" || event.type === "timer") {
     const events = await ctx.twitch.events.read();
     let changed = false;
+    let celebrated = false;
     for (const twitchEvent of events) {
       const goalEvent = fromTwitchEvent(twitchEvent);
       if (!goalEvent) continue;
+      const milestonesBefore = state.milestones;
       applyEvent(state, goalEvent);
+      if (state.milestones > milestonesBefore) celebrated = true;
       changed = true;
     }
+    if (celebrated) await ctx.audio.play({ cue: "celebration", volume: 0.8 });
     return changed;
   }
   return false;
