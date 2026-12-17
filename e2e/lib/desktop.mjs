@@ -1,16 +1,24 @@
 import { spawn, spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, symlinkSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 
 export const repoRoot = resolve(new URL("../..", import.meta.url).pathname);
 
+function defaultCargoHome() {
+  return existsSync("/target") ? "/target/cargo-home" : join(homedir(), ".cargo");
+}
+
+function defaultTargetDir() {
+  return process.env.CARGO_TARGET_DIR || (existsSync("/target") ? "/target" : join(repoRoot, "target"));
+}
+
 export function cargoEnv() {
   return {
     ...process.env,
-    CARGO_HOME: process.env.CARGO_HOME || "/target/cargo-home",
-    CARGO_TARGET_DIR: process.env.CARGO_TARGET_DIR || "/target",
+    CARGO_HOME: process.env.CARGO_HOME || defaultCargoHome(),
+    CARGO_TARGET_DIR: defaultTargetDir(),
     CARGO_PROFILE_DEV_DEBUG: "0",
     CARGO_BUILD_JOBS: process.env.CARGO_BUILD_JOBS || "1",
     CARGO_INCREMENTAL: "0",
@@ -32,7 +40,7 @@ export function desktopBin() {
   const names = process.platform === "win32" ? ["goofs-factory.exe", "goofs-factory"] : ["goofs-factory"];
   const candidates = [
     process.env.GOOFS_DESKTOP_BIN,
-    ...names.map((name) => join(process.env.CARGO_TARGET_DIR || "/target", "debug", name)),
+    ...names.map((name) => join(defaultTargetDir(), "debug", name)),
     ...names.map((name) => join(repoRoot, "target", "debug", name)),
   ].filter(Boolean);
   for (const candidate of candidates) if (existsSync(candidate)) return candidate;
@@ -102,8 +110,12 @@ export function ensureDesktopBuilt() {
   return bin;
 }
 
+function releaseTargetDir() {
+  return process.env.GOOFS_RELEASE_TARGET_DIR || join(defaultTargetDir(), "e2e-release-target");
+}
+
 export function releaseDesktopBin() {
-  const targetDir = process.env.GOOFS_RELEASE_TARGET_DIR || "/target/e2e-release-target";
+  const targetDir = releaseTargetDir();
   const names = process.platform === "win32" ? ["goofs-factory.exe", "goofs-factory"] : ["goofs-factory"];
   for (const name of names) {
     const binary = join(targetDir, "debug", name);
@@ -115,7 +127,7 @@ export function releaseDesktopBin() {
 export function ensureReleaseDesktopBuilt() {
   const existing = releaseDesktopBin();
   if (existing) return existing;
-  const targetDir = process.env.GOOFS_RELEASE_TARGET_DIR || "/target/e2e-release-target";
+  const targetDir = releaseTargetDir();
   const env = { ...cargoEnv(), CARGO_TARGET_DIR: targetDir };
   const r = spawnSync("cargo", ["build", "-p", "goofs-desktop", "--no-default-features", "--features", "headless"], {
     cwd: repoRoot, env, stdio: "inherit", timeout: 600_000,

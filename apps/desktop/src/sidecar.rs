@@ -132,7 +132,7 @@ fn apply_limits(command: &mut Command, timeout: Duration) {
     let cpu = timeout.as_secs().saturating_add(30);
     unsafe {
         command.pre_exec(move || {
-            let set = |resource: libc::__rlimit_resource_t, value: u64| {
+            let set = |resource, value: u64| {
                 let limit = libc::rlimit {
                     rlim_cur: value as libc::rlim_t,
                     rlim_max: value as libc::rlim_t,
