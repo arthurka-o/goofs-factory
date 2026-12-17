@@ -20,7 +20,7 @@ use crate::integrations::support::{
 };
 
 /// The bundled public client id of the desktop app.
-pub const DEFAULT_TWITCH_CLIENT_ID: &str = "kgbg1ot5w4a0ft6uhpj2yezdfue7o3";
+pub const DEFAULT_TWITCH_CLIENT_ID: &str = "n8f90kebuwa61q70177ht8ipeohfk1";
 /// Environment override of the bundled client id for development and tests.
 pub const TWITCH_CLIENT_ID_ENV: &str = "GOOFS_TWITCH_CLIENT_ID";
 /// EventSub websocket endpoint.
