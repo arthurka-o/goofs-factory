@@ -17,6 +17,7 @@ pub mod locks;
 pub mod manifest;
 pub mod package;
 pub mod panel;
+pub mod preview;
 pub mod records;
 pub mod runtime;
 pub mod service;

@@ -726,6 +726,9 @@ impl Pipeline {
                                 };
                                 report.preview = Some(capture);
                             }
+                            Err(error) if error.tag == "preview_unavailable" => {
+                                report.preview_status = "unavailable".to_string();
+                            }
                             Err(error) => {
                                 report.preview_status = "failed".to_string();
                                 report.checks.errors.push(error.to_string());
