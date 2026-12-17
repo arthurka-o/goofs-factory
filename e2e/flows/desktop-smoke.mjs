@@ -125,6 +125,8 @@ export default async function run() {
         parentAccess,
         fetchResult,
         text: document.getElementById("root")?.innerText ?? "",
+        stage: (() => { const el = document.querySelector(".gf-stage-frame"); if (!el) return null; const rect = el.getBoundingClientRect(); return { width: rect.width, height: rect.height }; })(),
+        card: (() => { const el = document.querySelector(".gf-card"); if (!el) return null; const rect = el.getBoundingClientRect(); return { width: rect.width, height: rect.height }; })(),
       };
     }, "http://127.0.0.1:" + probePort + "/escape");
     assertEqual(frameInfo.origin, "null", "iframe has an opaque origin");
@@ -134,6 +136,8 @@ export default async function run() {
     assert(frameInfo.fetchResult !== "allowed", "iframe network fetch is blocked by CSP");
     assertEqual(probeHits, 0, "blocked iframe fetch never reached the probe server");
     assert(frameInfo.text.toLowerCase().includes("chat chaos") && frameInfo.text.includes("Threshold 60"), "view renders initial state and controls");
+    assert(frameInfo.stage && frameInfo.stage.width > 0 && frameInfo.stage.height > 0, "view stage has real layout height");
+    assert(frameInfo.card && frameInfo.card.width > 0 && frameInfo.card.height > 0, "view card is visibly laid out");
     assert(!requests.some((entry) => entry.includes(String(probePort))), "the overlay page made no request to the probe server");
 
     const wsUrl = base.replace(/^http/, "ws") + "/ws/obs/ccm?key=" + key;
