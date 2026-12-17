@@ -1319,10 +1319,7 @@ impl InstanceManager {
                 .with_path(test_file)
         })?;
         let config = RunnerConfig::for_test(&goof_id, &goof_id, &build_id, 1);
-        let mut grants = GrantSet::for_digest(build_id);
-        for binding in crate::runner::BINDINGS {
-            grants.allow(binding.action, "*");
-        }
+        let grants = grants_for_digest(&build_id, &record.authoring.permissions)?;
         let runner = crate::runner::ScenarioRunner::new(config).with_grants(grants);
         let mut reports = runner
             .run_source(&logic, &source)
@@ -1914,7 +1911,15 @@ fn grants_for(
     record: &GoofRecord,
     permissions: &[goofs_protocol::PermissionGrant],
 ) -> GoofResult<GrantSet> {
-    let mut grants = GrantSet::for_digest(record.tree_sha256.clone());
+    grants_for_digest(&record.tree_sha256, permissions)
+}
+
+/// Builds the grants of one manifest from its declared allow permissions plus the implicit state actions.
+pub(crate) fn grants_for_digest(
+    digest: &str,
+    permissions: &[goofs_protocol::PermissionGrant],
+) -> GoofResult<GrantSet> {
+    let mut grants = GrantSet::for_digest(digest.to_string());
     grants.allow("state.read", "*");
     grants.allow("state.write", "*");
     grants.allow("controls.update", "*");

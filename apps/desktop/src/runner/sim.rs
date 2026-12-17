@@ -1,8 +1,5 @@
-//! The deterministic test host and the scenario runner.
-//!
-//! A scenario run binds a simulated host instead of live integrations: seeded clock, seeded
-//! randomness and simulated binding answers. Scenarios come from `logic.test.ts` as a bounded
-//! literal, or from JSON, and run in the same runner the desktop uses.
+//! The deterministic test host and the scenario runner. A scenario run binds a simulated host instead of live
+//! integrations: seeded clock, seeded randomness and simulated binding answers.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -10,7 +7,6 @@ use std::sync::{Arc, Mutex};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::bindings::BINDINGS;
 use super::events::{DeterministicRandom, read_path};
 use super::{
     GoofRunner, GrantSet, HostEffect, HostEvent, LogicBundle, PsychoRunner, RecordedCall,
@@ -264,13 +260,12 @@ pub struct ScenarioRunner {
 }
 
 impl ScenarioRunner {
-    /// A runner that allows every binding, for a capability-free scenario run.
+    /// A runner without grants; callers pass the manifest permissions explicitly.
     pub fn new(config: RunnerConfig) -> Self {
-        let mut grants = GrantSet::empty();
-        for binding in BINDINGS {
-            grants.allow(binding.action, "*");
+        Self {
+            config,
+            grants: GrantSet::empty(),
         }
-        Self { config, grants }
     }
 
     /// Uses an explicit grant set instead of the permissive default.

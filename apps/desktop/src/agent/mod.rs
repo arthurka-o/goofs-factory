@@ -1,9 +1,5 @@
-//! In-app agent sessions, the workspace tools, the approvals and the codemode batch runner.
-//!
-//! The agent works in the user workspace: it reads and writes files, validates, tests, previews and
-//! applies goofs, and asks the brokered model for completions. Every call goes through the
-//! permission gate; a call that needs a decision waits for the user, and the transcript, the
-//! snapshots and the pending decisions live in SQLite so a session survives a restart.
+//! In-app agent sessions, the workspace tools, the approvals and
+//! the codemode batch runner.
 
 pub mod codemode;
 pub mod error;

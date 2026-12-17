@@ -98,10 +98,8 @@ pub fn state_contract(
     Ok(contract)
 }
 
-/// Checks one state contract in this layer's bounds.
-///
-/// The generated JSON-value bounds are meant for runtime payloads, not for the schema itself;
-/// schema bounds live in validate_schema.
+/// Checks one state contract in this layer's bounds. The generated JSON-value bounds are meant for runtime
+/// payloads, not for the schema itself; schema bounds live in validate_schema.
 pub fn validate_contract(contract: &StateContract) -> GoofResult<()> {
     if contract.contract_id.is_empty() || contract.contract_id.chars().count() > 64 {
         return Err(
@@ -617,11 +615,8 @@ fn compare_object(
     }
 }
 
-/// Compares a stored state with a new contract.
-///
-/// Additive optional fields are compatible and fill from the initial state; everything else
-/// needs an explicit reset. An initial state that does not satisfy the new contract is rejected
-/// before the comparison.
+/// Compares a stored state with a new contract. Additive optional fields are compatible and fill from
+/// the initial state; everything else needs an explicit reset.
 pub fn compare(
     old: &Value,
     new: &Value,

@@ -1,9 +1,4 @@
 //! One sidecar job: a Node process per job, spoken to over newline-delimited JSON.
-//!
-//! The process runs with a stripped environment in a scratch directory and its whole process
-//! group is killed when the job ends. Requests carry the protocol fields plus the `dir` and
-//! `options` keys the harness reads, and both result shapes the harness and the protocol use are
-//! accepted; every result is revalidated here before anything is staged.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -129,10 +124,8 @@ impl HarnessPaths {
             && self.react_dom.is_some()
     }
 
-    /// Options for esbuild bundling: the harness aliases package names to this entry path,
-    /// and esbuild treats an entry file as a directory for subpath imports. Stage package
-    /// directories whose root resolves to a directory so subpaths such as react/jsx-runtime
-    /// and @goofs/goof-sdk/tokens resolve.
+    /// Options for esbuild bundling: the harness aliases package names to this entry path, and esbuild
+    /// treats an entry file as a directory for subpath imports.
     pub fn bundle_options(&self, scratch: &Path) -> GoofResult<Value> {
         let base = scratch.join("harness-alias");
         fsutil::remove_tree(&base)?;
@@ -317,9 +310,8 @@ pub struct SidecarJob {
 }
 
 impl SidecarJob {
-    /// Starts a sidecar in a scratch directory with a stripped environment.
-    ///
-    /// The cancel flag is shared with whoever owns the job: setting it kills the process group.
+    /// Starts a sidecar in a scratch directory with a stripped environment. The cancel flag is shared
+    /// with whoever owns the job: setting it kills the process group.
     pub async fn spawn(
         launcher: &SidecarLauncher,
         scratch: &Path,

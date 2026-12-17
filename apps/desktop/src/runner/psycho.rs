@@ -1,9 +1,5 @@
-//! The psychoscript VM driver: compilation, host functions, limits, the pump and suspend/resume.
-//!
-//! One runner owns one runtime, one long-lived program and one host state. The program runs on a
-//! dedicated thread; every await it makes is a host future this module parks, so no Tokio worker
-//! ever blocks on VM work. The pump on the caller's side delivers events, settles effects and
-//! waits for the program to park again.
+//! The psychoscript VM driver: compilation, host functions, limits, the pump and suspend/resume. One
+//! runner owns one runtime, one long-lived program and one host state.
 
 use std::collections::BTreeMap;
 use std::future::Future;

@@ -1,6 +1,4 @@
 //! Goofs Factory protocol contracts.
-//! The types in `generated` come from `packages/protocol/scripts/generate.ts` and report the same
-//! stable `{ tag, path, message }` error triple as the TypeScript boundary validators.
 
 pub mod error;
 pub mod generated;

@@ -1,8 +1,5 @@
-//! The typed chat command parser.
-//!
-//! Commands are declared as bounded data: a prefix, a name, aliases and typed arguments with
-//! explicit bounds. The parser walks the declaration, never a pattern, and emits a structured
-//! command event.
+//! The typed chat command parser. Commands are declared as bounded data: a prefix, a name,
+//! aliases and typed arguments with explicit bounds.
 
 use std::collections::BTreeMap;
 

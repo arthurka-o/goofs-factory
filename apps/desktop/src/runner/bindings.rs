@@ -1,7 +1,4 @@
 //! Binding dispatch: the host functions a program reaches and the effects they produce.
-//!
-//! Every outward call goes through the capability gate inside the host function, on every
-//! invocation, before an effect exists. Values crossing the boundary are bounded JSON.
 
 use std::sync::Arc;
 

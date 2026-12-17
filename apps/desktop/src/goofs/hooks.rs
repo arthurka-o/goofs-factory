@@ -1,6 +1,5 @@
-//! Host hooks the goof layer calls out to: the Rust test host, the model broker and the
-//! confined panel script validator. The runner, the overlay and the integrations own the
-//! implementations; the goof layer only defines the calls.
+//! Host hooks the goof layer calls out to: the Rust test host, the model broker
+//! and the confined panel script validator.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;

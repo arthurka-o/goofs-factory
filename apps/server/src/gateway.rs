@@ -1,7 +1,5 @@
-//! The metered vendor gateway: allowlists, worst-case reserve, upstream call, settle and refund.
-//!
-//! Prompts and TTS text pass through in memory only. Nothing here writes them to the database
-//! or to a log; the idempotent replay cache holds a result for minutes and is never persisted.
+//! The metered vendor gateway: allowlists, worst-case reserve, upstream call, settle and
+//! refund. Prompts and TTS text pass through in memory only.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::Ordering;

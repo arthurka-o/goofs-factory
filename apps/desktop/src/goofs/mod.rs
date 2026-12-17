@@ -1,8 +1,5 @@
-//! Goof artifacts: the workspace, manifests, fingerprints, staged regeneration, sharing,
-//! extensions, panels and generation jobs.
-//!
-//! `GoofService` is the entry point the core, the agent and the test channel call; the README
-//! of this module lists its methods and the JSON shapes they take and return.
+//! Goof artifacts: the workspace, manifests, fingerprints, staged regeneration,
+//! sharing, extensions, panels and generation jobs.
 
 pub mod candidate;
 pub mod error;

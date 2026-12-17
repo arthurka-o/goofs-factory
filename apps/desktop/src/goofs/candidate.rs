@@ -1,8 +1,5 @@
-//! Staged candidates: a draft, a regeneration or an import that has not been accepted yet.
-//!
-//! A candidate lives in the profile, never in the workspace. Its checks, tests and preview run
-//! against the staged files; the live pin and the durable state are only touched by an explicit
-//! acceptance.
+//! Staged candidates: a draft, a regeneration or an import that has not been accepted yet. A
+//! candidate lives in the profile, never in the workspace.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -302,9 +299,6 @@ impl CandidateStore {
 }
 
 /// Applies model or draft output to the staged source of a candidate.
-///
-/// A preserved view is never replaced, and an approved test only changes when the candidate is
-/// accepted with an explicit test change; the proposal is kept beside the candidate.
 pub fn apply_files(
     candidate: &Candidate,
     files: &BTreeMap<String, String>,

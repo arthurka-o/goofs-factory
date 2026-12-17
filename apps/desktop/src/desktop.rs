@@ -75,7 +75,11 @@ impl GoofTestHost for RunnerTestHost {
                     request.candidate_id.clone(),
                     request.seed,
                 );
-                let runner = ScenarioRunner::new(config);
+                let grants = crate::instances::grants_for_digest(
+                    &request.candidate_id,
+                    &authoring.permissions,
+                )?;
+                let runner = ScenarioRunner::new(config).with_grants(grants);
                 let reports = runner
                     .run_source(&bundle, &test_source)
                     .map_err(|error| GoofError::new(error.tag, error.message))?;
@@ -136,7 +140,9 @@ impl GoofTestHost for RunnerTestHost {
             request.candidate_id.clone(),
             request.seed,
         );
-        let runner = ScenarioRunner::new(config);
+        let grants =
+            crate::instances::grants_for_digest(&request.candidate_id, &authoring.permissions)?;
+        let runner = ScenarioRunner::new(config).with_grants(grants);
         let reports = runner
             .run_source(&bundle, &test_source)
             .map_err(|error| GoofError::new(error.tag, error.message))?;

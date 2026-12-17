@@ -1,8 +1,5 @@
-//! The scene surface of the runner: the GFSB batch decoder, its compact summary and the
-//! validators for scene specs and commands.
-//!
-//! The decoder mirrors `packages/overlay-runtime/src/gfsb.ts`: the same header layout, the same
-//! column order and the same refusals, so a batch the runner accepts is one the overlay accepts.
+//! The scene surface of the runner: the GFSB batch decoder, its compact summary and
+//! the validators for scene specs and commands.
 
 use std::collections::BTreeMap;
 

@@ -93,9 +93,8 @@ impl LibraryStore {
         }
     }
 
-    /// Caches one artifact after checking its digest and, when a key is configured, its signature.
-    ///
-    /// The signature is an Ed25519 signature over the artifact bytes, hex encoded.
+    /// Caches one artifact after checking its digest and, when a key is configured, its signature. The
+    /// signature is an Ed25519 signature over the artifact bytes, hex encoded.
     pub fn cache(
         &self,
         id: &str,
@@ -153,10 +152,8 @@ impl LibraryStore {
         }))
     }
 
-    /// Reads one cached artifact.
-    ///
-    /// The signature is kept beside the artifact so a cached download is verified again on
-    /// every read instead of once at fetch time.
+    /// Reads one cached artifact. The signature is kept beside the artifact so a cached download is
+    /// verified again on every read instead of once at fetch time.
     pub fn get(&self, id: &str) -> GoofResult<Option<LibraryArtifact>> {
         let Some(record) = self.storage.library(id)? else {
             return Ok(None);

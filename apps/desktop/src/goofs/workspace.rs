@@ -101,9 +101,8 @@ pub struct Workspace {
 }
 
 impl Workspace {
-    /// Opens a workspace, creates the layout and seeds the files that are missing.
-    ///
-    /// Existing files are never overwritten; an optional git repository in the root is left alone.
+    /// Opens a workspace, creates the layout and seeds the files that are missing. Existing files are never
+    /// overwritten; an optional git repository in the root is left alone.
     pub fn open(root: &Path, builtin: Option<PathBuf>) -> GoofResult<Self> {
         fsutil::ensure_dir(root)?;
         let root = std::fs::canonicalize(root)
@@ -285,9 +284,8 @@ impl Workspace {
         self.fork(&source, target_id, lineage)
     }
 
-    /// Copies a goof into the workspace under its own id and records the lineage of the copy.
-    ///
-    /// The source is never touched and the target must be free.
+    /// Copies a goof into the workspace under its own id and records the lineage of the copy. The
+    /// source is never touched and the target must be free.
     pub fn fork(&self, source: &Path, new_id: &str, lineage: Lineage) -> GoofResult<ForkOutcome> {
         let target = self.goof_dir(new_id)?;
         if target.exists() {

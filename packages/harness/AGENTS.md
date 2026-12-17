@@ -27,8 +27,8 @@ Methods: `ping`, `validateGoof`, `bundleLogic`, `bundleView`, `compilePanel`, `t
 `lint`, `generateDraft`. A malformed line is answered with `"id": null`. Closing stdin drains
 the in-flight requests and exits.
 
-The esbuild service is a child process of the sidecar. The parent points it at the shipped binary
-with `ESBUILD_BINARY_PATH` and kills the process tree when the job ends.
+The sidecar imports the bundled `esbuild` package and platform binary from the staged resources;
+`scripts/stage-resources.mjs` ships them next to `dist/sidecar.mjs` and `typescript`.
 
 ## Goof layout
 
@@ -55,8 +55,6 @@ are rejected.
 
 ## Module resolution
 
-The sidecar resolves `@goofs/goof-sdk`, `@goofs/overlay-primitives`, `react` and
-`react-dom/client` from the goof directory, then from the workspace root, then from the
-`packages/*` workspace sources. The parent may override a resolution per request through
-`params.options.paths` or the environment (`GOOFS_SDK_PATH`, `GOOFS_PRIMITIVES_PATH`,
-`GOOFS_REACT_PATH`, `GOOFS_REACT_DOM_PATH`, `GOOFS_WORKSPACE_ROOT`).
+The desktop passes explicit path overrides for `@goofs/goof-sdk`, `@goofs/overlay-primitives`,
+`react`, `react-dom/client` and types through `params.options.paths`; `resolve.ts` also reads
+the `GOOFS_*` environment overrides for direct runs and falls back to the goof directory and workspace root.

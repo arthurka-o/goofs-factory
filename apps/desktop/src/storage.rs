@@ -1,7 +1,5 @@
-//! Local SQLite storage.
-//!
-//! One bundled SQLite file, WAL journalling and a single writer behind one mutex.
-//! The schema is created fresh: the app is undeployed, so there is no migration history.
+//! Local SQLite storage. One bundled SQLite file, WAL journalling and a single writer behind one mutex. The schema
+//! is created fresh: the app is undeployed, so there is no migration history.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};

@@ -67,6 +67,11 @@ export default async function run() {
   const overlaySource = read("apps/desktop/src/overlay.rs");
   assert(overlaySource.includes("default-src 'none';") && overlaySource.includes("connect-src 'self' ws://127.0.0.1:") && overlaySource.includes("frame-ancestors 'none';"), "desktop overlay server sends a strict CSP");
   assert(overlaySource.includes("host_is_allowed") && overlaySource.includes("origin_is_allowed") && overlaySource.includes("fetch_site_is_allowed"), "loopback server checks Host, Origin and Sec-Fetch-Site");
+  const simSource = read("apps/desktop/src/runner/sim.rs");
+  assert(!simSource.includes('grants.allow(binding.action, "*")') && simSource.includes("GrantSet::empty()"), "the scenario runner starts without wildcard grants");
+  assert(read("apps/desktop/src/instances.rs").includes("grants_for_digest") && read("apps/desktop/src/desktop.rs").includes("grants_for_digest"), "scenario runs receive grants from manifest permissions");
+  const primitivesBridge = read("packages/overlay-primitives/src/bridge.ts");
+  assert(!primitivesBridge.includes('result: { ok: true, code: "played" }') && primitivesBridge.includes('result: { ok: false, code: "unsupported" }'), "the standalone bridge does not fake audio success");
   assert(overlaySource.includes('.route("/pair", post(pair))') && overlaySource.includes("PairingRegistry"), "loopback server exchanges single-use pairing codes");
   const coreSource = read("apps/desktop/src/core.rs");
   assert(coreSource.includes("allow_env_store") && coreSource.includes("cfg!(debug_assertions)") && coreSource.includes("GOOFS_FILE_SECRETS"), "the file-secret env override is gated to test and debug builds");
