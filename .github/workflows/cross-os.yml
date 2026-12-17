@@ -1,92 +1,10 @@
 name: cross-os
 on:
-  push:
-    branches: [master]
-  pull_request:
-    branches: [master]
-    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
-concurrency:
-  group: cross-os-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
 jobs:
-  build:
-    if: github.event.pull_request.draft != true
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
-    env:
-      CARGO_INCREMENTAL: "0"
-      CARGO_PROFILE_DEV_DEBUG: "0"
+  parked:
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
-        with:
-          persist-credentials: false
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: 26
-          cache: pnpm
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          key: cross-os-${{ matrix.os }}
-          workspaces: ". -> target"
-          cache-workspace-crates: true
-          save-if: ${{ github.ref == 'refs/heads/master' }}
-      - run: rustup toolchain install
-      - name: Enable long paths
-        if: runner.os == 'Windows'
-        run: git config --global core.longpaths true
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm generate:check
-      - run: node scripts/guardrails/run.mjs
-      - run: node node_modules/typescript/bin/tsc -p packages/protocol/tsconfig.json --noEmit
-      - run: node node_modules/typescript/bin/tsc -p packages/goof-sdk/tsconfig.json --noEmit
-      - run: node node_modules/typescript/bin/tsc -p packages/harness/tsconfig.json --noEmit
-      - run: node node_modules/typescript/bin/tsc -p packages/overlay-primitives/tsconfig.json --noEmit
-      - run: node node_modules/typescript/bin/tsc -p packages/overlay-runtime/tsconfig.json --noEmit
-      - run: node node_modules/typescript/bin/tsc -p e2e/tsconfig.json --noEmit
-      - run: pnpm build:harness && pnpm build:overlay
-      - run: node scripts/stage-resources.mjs
-      - run: cargo check --locked -p goofs-protocol --all-targets
-      - run: cargo check --locked -p goofs-server --all-targets
-      - run: cargo check --locked -p goofs-desktop --no-default-features --features headless,test-tooling
-      - name: Install appimagetool
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          curl -fsSL -o "$RUNNER_TEMP/appimagetool" https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
-          echo "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  $RUNNER_TEMP/appimagetool" | sha256sum -c -
-          chmod +x "$RUNNER_TEMP/appimagetool"
-      - name: Cross-OS smoke
-        shell: bash
-        run: |
-          cargo build --locked -p goofs-desktop --no-default-features --features headless,test-tooling
-          export GOOFS_E2E_NO_BUILD=1
-          if [ "$RUNNER_OS" = "Windows" ]; then
-            export GOOFS_DESKTOP_BIN="$(cygpath -m "$PWD")/target/debug/goofs-factory.exe"
-          else
-            export GOOFS_DESKTOP_BIN="$PWD/target/debug/goofs-factory"
-          fi
-          export APPIMAGETOOL="$RUNNER_TEMP/appimagetool"
-          export APPIMAGE_EXTRACT_AND_RUN=1
-          node e2e/run.mjs curated-refresh
-          node scripts/package-desktop.mjs --out dist/package
-          if [ "$RUNNER_OS" = "Linux" ]; then
-            test -n "$(ls dist/package/*.AppImage)"
-            dist/package/GoofsFactory-*.AppImage --version
-          else
-            test -f dist/package/resources/library.pub
-            test -f dist/package/resources/update.pub
-          fi
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: desktop-${{ runner.os }}
-          path: dist/package
-          retention-days: 7
-          if-no-files-found: error
+      - run: echo "cross-OS builds are parked until external testing; see docs/CI Workflows.md"

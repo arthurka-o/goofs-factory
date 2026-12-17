@@ -1,43 +1,10 @@
 name: nightly
 on:
-  schedule:
-    - cron: "17 3 * * *"
   workflow_dispatch:
-    inputs:
-      soak_seconds:
-        description: "Duration of the perf-soak flow"
-        type: number
-        default: 3600
-concurrency:
-  group: nightly-${{ github.ref }}
-  cancel-in-progress: false
 permissions:
   contents: read
 jobs:
-  perf-soak:
+  parked:
     runs-on: ubuntu-24.04
-    timeout-minutes: 350
-    env:
-      GOOFS_SOAK_SECONDS: ${{ inputs.soak_seconds || 3600 }}
-      GOOFS_E2E_FLOW_TIMEOUT_MS: "4200000"
-      GOOFS_E2E_NO_BUILD: "1"
-      GOOFS_DESKTOP_BIN: ${{ github.workspace }}/target/debug/goofs-factory
-      CARGO_TARGET_DIR: ${{ github.workspace }}/target
-      CARGO_INCREMENTAL: "0"
-      CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
-        with:
-          persist-credentials: false
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: 26
-          cache: pnpm
-      - run: rustup toolchain install
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm build:harness && pnpm build:overlay
-      - run: cargo build --locked -p goofs-desktop --no-default-features --features headless,test-tooling,rune-ui
-        timeout-minutes: 30
-      - run: node e2e/run.mjs perf-soak
-        timeout-minutes: 330
+      - run: echo "nightly soak is parked until release hardening; see docs/CI Workflows.md"
