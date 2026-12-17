@@ -1284,7 +1284,7 @@ impl Storage {
         self.with_writer(|conn| {
             let mut stmt = conn.prepare(
                 "SELECT id, path, digest, content, created_at FROM workspace_snapshots
-                 WHERE path = ?1 ORDER BY created_at, id",
+                 WHERE path = ?1 ORDER BY rowid",
             )?;
             let rows = stmt.query_map(params![path], |row| {
                 Ok(WorkspaceSnapshotRecord {
