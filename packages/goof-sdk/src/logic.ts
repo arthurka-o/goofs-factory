@@ -104,34 +104,72 @@ export interface TwitchEvent {
 }
 
 export interface TwitchPollInput {
-  readonly title: string;
-  readonly options: readonly string[];
-  readonly durationSeconds: number;
+  readonly action?: "create" | "end" | "read" | string;
+  readonly pollId?: string;
+  readonly status?: "terminated" | "archived" | string;
+  readonly title?: string;
+  readonly options?: readonly string[];
+  readonly durationSeconds?: number;
 }
 
 export interface TwitchPollResult {
-  readonly id: string;
+  readonly id?: string;
   readonly state: "open" | "closed" | "archived";
+  readonly status?: string;
+  readonly polls?: readonly JsonValue[];
 }
 
 export interface TwitchPredictionInput {
-  readonly question: string;
-  readonly outcomes: readonly string[];
+  readonly action?: "create" | "lock" | "resolve" | "cancel" | "read" | string;
+  readonly predictionId?: string;
+  readonly status?: "locked" | "resolved" | "canceled" | string;
+  readonly winningOutcomeId?: string;
+  readonly question?: string;
+  readonly title?: string;
+  readonly outcomes?: readonly string[];
+  readonly windowSeconds?: number;
 }
 
 export interface TwitchPredictionResult {
-  readonly id: string;
+  readonly id?: string;
   readonly state: "open" | "locked" | "closed";
+  readonly status?: string;
+  readonly winningOutcomeId?: string;
+  readonly outcomes?: readonly JsonValue[];
+  readonly predictions?: readonly JsonValue[];
 }
 
 export interface TwitchPointsInput {
-  readonly userId: string;
-  readonly amount: number;
+  readonly action?:
+    | "rewards"
+    | "update_reward"
+    | "redemptions"
+    | "fulfill"
+    | "cancel"
+    | string;
+  readonly rewardId?: string;
+  readonly redemptionIds?: readonly string[];
+  readonly title?: string;
+  readonly prompt?: string;
+  readonly cost?: number;
+  readonly isEnabled?: boolean;
+  readonly isPaused?: boolean;
+  readonly status?: string;
+  readonly fulfill?: boolean;
+  readonly patch?: JsonObject;
+  readonly userId?: string;
+  readonly amount?: number;
   readonly reason?: string;
 }
 
 export interface TwitchPointsResult {
-  readonly granted: boolean;
+  readonly rewards?: readonly JsonValue[];
+  readonly redemptions?: readonly JsonValue[];
+  readonly reward?: JsonValue;
+  readonly resolved?: number;
+  readonly fulfilled?: boolean;
+  readonly status?: string;
+  readonly granted?: boolean;
   readonly balance?: number;
 }
 

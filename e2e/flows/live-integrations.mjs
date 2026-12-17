@@ -201,6 +201,10 @@ export default async function run() {
     manifest.permissions = [
       { action: "obs.scene.switch", resource: "obs/scene/*", effect: "allow" },
       { action: "obs.state.read", resource: "obs", effect: "allow" },
+      { action: "twitch.chat.read", resource: "twitch/chat", effect: "allow" },
+      { action: "twitch.poll.manage", resource: "twitch/poll", effect: "allow" },
+      { action: "twitch.prediction.manage", resource: "twitch/prediction", effect: "allow" },
+      { action: "twitch.points.manage", resource: "twitch/points", effect: "allow" },
     ];
     writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
     const validation = await desktop.rpc("goofs.validate", { goofId: "outward-denied" });
@@ -261,6 +265,89 @@ export default async function run() {
     const confirmedGoof = await desktop.rpc("obs.confirm", { id: pendingScene.id, allow: true });
     assert(confirmedGoof.result === "Applied" && obs.state.current_scene === "Break", "confirming the pending goof OBS write applies it");
     assert((await desktop.rpc("obs.status", {})).journal.length > confirmJournal, "confirmed goof OBS write is journaled");
+
+    const runTwitchOp = async (op, args) => {
+      const before = await desktop.rpc("instances.state", { instanceId: "live-obs" });
+      await desktop.rpc("instances.event", {
+        instanceId: "live-obs",
+        event: { type: "custom", name: "twitch-op", payload: { op, args } },
+      });
+      const state = await waitFor(async () => {
+        const current = await desktop.rpc("instances.state", { instanceId: "live-obs" });
+        if (current.state.mode !== "twitch:" + op) return null;
+        if (current.state.result === before.state.result && before.state.mode === "twitch:" + op) return null;
+        return current;
+      }, { timeout: 8000, interval: 25, label: "twitch op " + op });
+      assert(!state.state.denied, "twitch op " + op + " succeeded: " + state.state.error);
+      return JSON.parse(state.state.result);
+    };
+    const chatHistory = await runTwitchOp("chat.read", { limit: 20 });
+    assert(chatHistory.messages.some((message) => message.author === "viewer" && message.body === "!hello"), "live Twitch chat history cache serves EventSub chat messages");
+    const createdPoll = await runTwitchOp("poll.manage", { action: "create", title: "Choice?", options: ["A", "B"], durationSeconds: 60 });
+    assert(createdPoll.id && createdPoll.state === "open", "live Twitch poll.manage creates a poll");
+    const endedPoll = await runTwitchOp("poll.manage", { action: "end", pollId: createdPoll.id, status: "terminated" });
+    assert(endedPoll.state === "closed" && twitch.polls.find((poll) => poll.id === createdPoll.id)?.status === "TERMINATED", "live Twitch poll.manage ends a poll");
+    const createdPrediction = await runTwitchOp("prediction.manage", { question: "Winner?", outcomes: ["A", "B"], windowSeconds: 60 });
+    assert(createdPrediction.id && createdPrediction.state === "open" && createdPrediction.outcomes.length === 2, "live Twitch prediction.manage creates a prediction");
+    const lockedPrediction = await runTwitchOp("prediction.manage", { action: "lock", predictionId: createdPrediction.id });
+    assert(lockedPrediction.state === "locked", "live Twitch prediction.manage locks a prediction");
+    const resolvedPrediction = await runTwitchOp("prediction.manage", { action: "resolve", predictionId: createdPrediction.id, winningOutcomeId: createdPrediction.outcomes[0].id });
+    assert(resolvedPrediction.state === "closed" && twitch.predictions.find((prediction) => prediction.id === createdPrediction.id)?.winning_outcome_id === createdPrediction.outcomes[0].id, "live Twitch prediction.manage resolves a prediction");
+    const rewards = await runTwitchOp("points.manage", { action: "rewards" });
+    assert(rewards.rewards.some((reward) => reward.id === "reward-1" && reward.title === "Hydrate"), "live Twitch points.manage reads custom rewards");
+    const updatedReward = await runTwitchOp("points.manage", { action: "update_reward", rewardId: "reward-1", title: "Hydrated", isEnabled: false });
+    assert(updatedReward.reward.title === "Hydrated" && updatedReward.reward.is_enabled === false, "live Twitch points.manage updates a custom reward");
+    const redemptions = await runTwitchOp("points.manage", { action: "redemptions", rewardId: "reward-1" });
+    assert(redemptions.redemptions.some((redemption) => redemption.id === "redemption-1" && redemption.status === "UNFULFILLED"), "live Twitch points.manage reads redemptions");
+    const resolvedRedemptions = await runTwitchOp("points.manage", { action: "fulfill", rewardId: "reward-1", redemptionIds: ["redemption-1"] });
+    assert(resolvedRedemptions.resolved === 1 && resolvedRedemptions.fulfilled === true && resolvedRedemptions.status === "FULFILLED", "live Twitch points.manage fulfills redemptions");
+    assert(twitch.redemptions.find((redemption) => redemption.id === "redemption-1")?.status === "FULFILLED", "live Twitch points.manage updates the redemption status");
+
+    const deviceAuth = await desktop.rpc("twitch.authBegin", { flow: "device", identity: "device-user" });
+    assert(deviceAuth.userCode === "ABCD-1234" && deviceAuth.deviceCode === "device-1" && deviceAuth.verificationUri.includes("activate"), "Twitch device code auth starts with a user code");
+    const devicePending = await desktop.rpc("twitch.authPoll", {});
+    assertEqual(devicePending.status, "pending", "Twitch device code reports pending while authorization waits");
+    const deviceConnected = await desktop.rpc("twitch.authPoll", {});
+    assert(deviceConnected.connected === true, "Twitch device code poll connects after authorization");
+    assert(twitch.requests.some((request) => request.path === "/oauth2/token" && String(request.body?.grant_type || "").includes("device_code")), "Twitch device code exchanges the device code at the OAuth endpoint");
+
+    const loopbackAuth = await desktop.rpc("twitch.authBegin", { flow: "loopback", identity: "loopback-user" });
+    const authorize = new URL(loopbackAuth.authorizeUrl);
+    assert(authorize.searchParams.get("code_challenge_method") === "S256" && (authorize.searchParams.get("code_challenge") || "").length >= 20, "Twitch loopback auth sends an S256 PKCE challenge");
+    assertEqual(authorize.searchParams.get("client_id"), twitch.clientId, "Twitch loopback auth uses the configured public client id");
+    assert(authorize.searchParams.get("redirect_uri") === loopbackAuth.redirectUri && loopbackAuth.redirectUri.startsWith("http://localhost:"), "Twitch loopback auth redirects to the local loopback listener");
+    assertEqual(authorize.searchParams.get("state"), loopbackAuth.state, "Twitch loopback auth carries a state nonce");
+    const callback = await fetch(loopbackAuth.redirectUri + "?code=loopback-code&state=" + encodeURIComponent(loopbackAuth.state));
+    assertEqual(callback.status, 200, "Twitch loopback callback answers the browser");
+    const loopbackConnected = await waitFor(async () => {
+      const result = await desktop.rpc("twitch.authPoll", {});
+      return result.connected === true ? result : null;
+    }, { timeout: 8000, interval: 50, label: "Twitch loopback PKCE token exchange" });
+    assert(loopbackConnected.connected === true, "Twitch loopback PKCE poll connects with the exchanged token");
+    const codeRequest = [...twitch.requests].reverse().find((request) => request.path === "/oauth2/token" && request.body?.grant_type === "authorization_code");
+    assert(codeRequest && codeRequest.body.code === "loopback-code" && codeRequest.body.redirect_uri === loopbackAuth.redirectUri && typeof codeRequest.body.code_verifier === "string" && codeRequest.body.code_verifier.length >= 43, "Twitch loopback PKCE exchanges the code with its verifier");
+
+    await waitFor(() => twitch.eventSub.clients.size > 0 ? true : null, { timeout: 8000, label: "EventSub connected after loopback auth" });
+    const connectionsBefore = twitch.connections();
+    const subscriptionsBefore = twitch.subscriptions.length;
+    twitch.reconnect();
+    await waitFor(() => twitch.connections() > connectionsBefore && twitch.subscriptions.length > subscriptionsBefore ? true : null, { timeout: 8000, interval: 25, label: "EventSub reconnect and resubscribe" });
+    assert(twitch.connections() > connectionsBefore, "EventSub opens a new socket on session_reconnect");
+    assert(twitch.subscriptions.length > subscriptionsBefore, "EventSub recreates subscriptions on the reconnected session");
+
+    twitch.emitNotification("channel.chat.message", { broadcaster_user_name: "streamer", chatter_user_name: "viewer", message: { text: "dedup-check" } }, "dup-msg-1");
+    await waitFor(async () => {
+      const chat = await desktop.rpc("twitch.chatRead", { limit: 200 });
+      return chat.messages.some((message) => message.body === "dedup-check") ? chat : null;
+    }, { timeout: 8000, interval: 25, label: "EventSub chat notification reaches the cache" });
+    twitch.emitNotification("channel.chat.message", { broadcaster_user_name: "streamer", chatter_user_name: "viewer", message: { text: "dedup-check" } }, "dup-msg-1");
+    twitch.emitNotification("channel.chat.message", { broadcaster_user_name: "streamer", chatter_user_name: "viewer", message: { text: "after-dup" } }, "dup-msg-2");
+    await waitFor(async () => {
+      const chat = await desktop.rpc("twitch.chatRead", { limit: 200 });
+      return chat.messages.some((message) => message.body === "after-dup") ? chat : null;
+    }, { timeout: 8000, interval: 25, label: "EventSub chat after duplicate message" });
+    const deduped = await desktop.rpc("twitch.chatRead", { limit: 200 });
+    assertEqual(deduped.messages.filter((message) => message.body === "dedup-check").length, 1, "EventSub drops a replayed notification message id");
 
     const slowSource = join(repoRoot, "e2e", "fixtures", "slow-effect");
     const slowDest = join(desktop.profile, "workspace", "goofs", "slow-effect");

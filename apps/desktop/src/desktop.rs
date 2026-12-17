@@ -32,9 +32,9 @@ use crate::integrations::tts::{
     GatewayTtsConfig, TtsConfig, TtsError, TtsService, TtsVendor, TtsVendorKind, VendorTtsConfig,
 };
 use crate::integrations::twitch::{
-    DEFAULT_TWITCH_CLIENT_ID, FakeTwitchClient, TWITCH_CLIENT_ID_ENV, TwitchClient, TwitchConfig,
-    TwitchError, TwitchEvent, TwitchEventKind, TwitchEventSink, TwitchService, TwitchStatus,
-    TwitchToken, all_scopes, scopes_for_binding,
+    DEFAULT_TWITCH_CLIENT_ID, FakeTwitchClient, LoopbackAuthorization, TWITCH_CLIENT_ID_ENV,
+    TwitchClient, TwitchConfig, TwitchError, TwitchEvent, TwitchEventKind, TwitchEventSink,
+    TwitchService, TwitchStatus, TwitchToken, all_scopes, scopes_for_binding,
 };
 use crate::integrations::usage::{
     FileUsageSink, PersistedUsageCounter, UsageBudget, UsageLedger, UsageSink,
@@ -1147,12 +1147,69 @@ fn all_event_kinds() -> Vec<TwitchEventKind> {
     ]
 }
 
+enum PendingTwitchAuth {
+    Loopback {
+        identity: String,
+        verifier: String,
+        redirect_uri: String,
+        authorization: LoopbackAuthorization,
+    },
+    Device {
+        identity: String,
+        device_code: String,
+    },
+}
+
 /// The Twitch integration of one desktop process.
 pub struct TwitchRuntime {
     core: AppCore,
     sink: Option<TwitchEventSink>,
     recent: Arc<Mutex<Vec<Value>>>,
+    chat: Arc<Mutex<Vec<Value>>>,
+    auth_pending: Mutex<Option<PendingTwitchAuth>>,
     backend: RwLock<TwitchBackend>,
+}
+
+fn push_chat_cache(
+    chat: &Arc<Mutex<Vec<Value>>>,
+    channel: &str,
+    author: &str,
+    body: &str,
+    badges: &[String],
+) {
+    let mut guard = chat.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    guard.push(json!({
+        "id": format!("chat-{}", uuid::Uuid::new_v4()),
+        "author": author,
+        "body": body,
+        "channel": channel,
+        "badges": badges,
+        "atMs": now_ms(),
+    }));
+    if guard.len() > 200 {
+        let excess = guard.len() - 200;
+        guard.drain(0..excess);
+    }
+}
+
+fn wrap_twitch_sink(
+    inner: Option<TwitchEventSink>,
+    chat: Arc<Mutex<Vec<Value>>>,
+) -> Option<TwitchEventSink> {
+    Some(Arc::new(move |event| {
+        if let TwitchEvent::ChatMessage {
+            channel,
+            user,
+            text,
+            badges,
+        } = &event
+        {
+            push_chat_cache(&chat, channel, user, text, badges);
+        }
+        if let Some(inner) = &inner {
+            inner(event);
+        }
+    }))
 }
 
 impl std::fmt::Debug for TwitchRuntime {
@@ -1184,11 +1241,15 @@ impl TwitchRuntime {
         sink: Option<TwitchEventSink>,
         recent: Arc<Mutex<Vec<Value>>>,
     ) -> GoofResult<Self> {
+        let chat = Arc::new(Mutex::new(Vec::new()));
+        let sink = wrap_twitch_sink(sink, chat.clone());
         if core.mode().test_mode {
             return Ok(Self {
                 core: core.clone(),
                 sink,
                 recent,
+                chat,
+                auth_pending: Mutex::new(None),
                 backend: RwLock::new(TwitchBackend::Fake(Arc::new(FakeTwitchClient::new("test")))),
             });
         }
@@ -1204,6 +1265,8 @@ impl TwitchRuntime {
             core: core.clone(),
             sink,
             recent,
+            chat,
+            auth_pending: Mutex::new(None),
             backend: RwLock::new(TwitchBackend::Live(service)),
         })
     }
@@ -1269,6 +1332,172 @@ impl TwitchRuntime {
         self.status_json()
     }
 
+    pub(crate) fn chat_read(&self, args: &Value) -> Value {
+        let limit = args
+            .get("limit")
+            .and_then(Value::as_u64)
+            .unwrap_or(50)
+            .clamp(1, 200) as usize;
+        let cursor = args.get("cursor").and_then(Value::as_str);
+        let guard = self
+            .chat
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let start = match cursor {
+            Some(cursor) => guard
+                .iter()
+                .position(|message| message.get("id").and_then(Value::as_str) == Some(cursor))
+                .map(|index| index + 1)
+                .unwrap_or_else(|| guard.len().saturating_sub(limit)),
+            None => guard.len().saturating_sub(limit),
+        };
+        let messages: Vec<Value> = guard.iter().skip(start).take(limit).cloned().collect();
+        let next = messages
+            .last()
+            .and_then(|message| message.get("id").and_then(Value::as_str))
+            .map(str::to_string);
+        json!({ "messages": messages, "cursor": next })
+    }
+
+    pub(crate) fn auth_begin(&self, params: &Value) -> GoofResult<Value> {
+        let service = self
+            .live_service()
+            .ok_or_else(|| GoofError::new("invalid_request", "Twitch OAuth is not available"))?;
+        let flow = param_text(params, &["flow", "mode"])
+            .unwrap_or_else(|| "loopback".to_string())
+            .to_ascii_lowercase();
+        let identity = param_text(params, &["identity"])
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or_else(|| service.config().identity.clone());
+        if flow == "device" {
+            let authorization = service
+                .oauth()
+                .begin_device_code(&all_scopes())
+                .map_err(twitch_error)?;
+            *self
+                .auth_pending
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) =
+                Some(PendingTwitchAuth::Device {
+                    identity: identity.clone(),
+                    device_code: authorization.device_code.clone(),
+                });
+            return Ok(json!({
+                "flow": "device",
+                "identity": identity,
+                "deviceCode": authorization.device_code,
+                "userCode": authorization.user_code,
+                "verificationUri": authorization.verification_uri,
+                "expiresIn": authorization.expires_in,
+                "interval": authorization.interval,
+            }));
+        }
+        let port = params.get("port").and_then(Value::as_u64).unwrap_or(0) as u16;
+        let authorization = LoopbackAuthorization::begin(
+            &service.config().client_id,
+            &service.config().oauth_url(),
+            &all_scopes(),
+            port,
+        )
+        .map_err(twitch_error)?;
+        let out = json!({
+            "flow": "loopback",
+            "identity": identity.clone(),
+            "authorizeUrl": authorization.authorize_url,
+            "redirectUri": authorization.redirect_uri,
+            "state": authorization.state,
+        });
+        let verifier = authorization.verifier.clone();
+        let redirect_uri = authorization.redirect_uri.clone();
+        *self
+            .auth_pending
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(PendingTwitchAuth::Loopback {
+            identity,
+            verifier,
+            redirect_uri,
+            authorization,
+        });
+        Ok(out)
+    }
+
+    pub(crate) fn auth_poll(&self, _params: &Value) -> GoofResult<Value> {
+        let pending = self
+            .auth_pending
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take();
+        let Some(pending) = pending else {
+            return Err(GoofError::new(
+                "not_found",
+                "no Twitch authorization is pending",
+            ));
+        };
+        match pending {
+            PendingTwitchAuth::Device {
+                identity,
+                device_code,
+            } => {
+                let service = self.configure_live("", &identity)?;
+                match service.oauth().poll_device_code(&device_code) {
+                    Ok(token) => {
+                        service.connect_with_token(token).map_err(twitch_error)?;
+                        self.finish_twitch_auth(&service)?;
+                        Ok(self.status_json())
+                    }
+                    Err(TwitchError::Pending) => {
+                        *self
+                            .auth_pending
+                            .lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner()) =
+                            Some(PendingTwitchAuth::Device {
+                                identity,
+                                device_code,
+                            });
+                        Ok(json!({ "status": "pending" }))
+                    }
+                    Err(error) => Err(twitch_error(error)),
+                }
+            }
+            PendingTwitchAuth::Loopback {
+                identity,
+                verifier,
+                redirect_uri,
+                authorization,
+            } => match authorization.try_code() {
+                None => {
+                    *self
+                        .auth_pending
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner()) =
+                        Some(PendingTwitchAuth::Loopback {
+                            identity,
+                            verifier,
+                            redirect_uri,
+                            authorization,
+                        });
+                    Ok(json!({ "status": "pending" }))
+                }
+                Some(Ok(code)) => {
+                    let service = self.configure_live("", &identity)?;
+                    service
+                        .connect_with_code(&code, &verifier, &redirect_uri)
+                        .map_err(twitch_error)?;
+                    self.finish_twitch_auth(&service)?;
+                    Ok(self.status_json())
+                }
+                Some(Err(error)) => Err(twitch_error(error)),
+            },
+        }
+    }
+
+    fn finish_twitch_auth(&self, service: &Arc<TwitchService>) -> GoofResult<()> {
+        if let Ok(Some(token)) = service.tokens().load() {
+            subscribe_twitch_service(service, &token).map_err(twitch_error)?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn recent_events(&self, kind: Option<&str>) -> Value {
         let guard = self
             .recent
@@ -1311,7 +1540,7 @@ impl TwitchRuntime {
                 service.send_chat(&channel, &text).map_err(twitch_error)?;
                 Ok(json!({ "sent": true }))
             }
-            "twitch.chat.read" => Ok(json!({ "messages": [] })),
+            "twitch.chat.read" => Ok(self.chat_read(args)),
             "twitch.stream.read" => {
                 let channel = param_text(args, &["channel"])
                     .filter(|value| !value.trim().is_empty())
@@ -1329,6 +1558,54 @@ impl TwitchRuntime {
             }
             "twitch.poll.manage" => {
                 let broadcaster = helix.user_id().map_err(twitch_error)?;
+                let action = param_text(args, &["action", "operation", "op"])
+                    .unwrap_or_default()
+                    .to_ascii_lowercase();
+                if action == "read" || action == "list" {
+                    let body = helix.polls(&broadcaster).map_err(twitch_error)?;
+                    return Ok(json!({
+                        "polls": body.get("data").cloned().unwrap_or_else(|| json!([])),
+                    }));
+                }
+                let poll_id = param_text(args, &["pollId", "poll_id", "id"]).unwrap_or_default();
+                let ending = matches!(action.as_str(), "end" | "terminate" | "archive")
+                    || (!poll_id.is_empty() && args.get("title").and_then(Value::as_str).is_none());
+                if ending {
+                    if poll_id.trim().is_empty() {
+                        return Err(GoofError::new(
+                            "invalid_request",
+                            "pollId is required to end a poll",
+                        )
+                        .with_path("pollId"));
+                    }
+                    let raw_status = param_text(args, &["status"]).unwrap_or_else(|| {
+                        if action == "archive" {
+                            "archived".to_string()
+                        } else {
+                            "terminated".to_string()
+                        }
+                    });
+                    let status = match raw_status.to_ascii_lowercase().as_str() {
+                        "archived" | "archive" => "ARCHIVED",
+                        "terminated" | "terminate" | "closed" | "end" => "TERMINATED",
+                        other => {
+                            return Err(GoofError::new(
+                                "invalid_request",
+                                format!("unknown poll end status: {other}"),
+                            )
+                            .with_path("status"));
+                        }
+                    };
+                    helix
+                        .end_poll(&broadcaster, &poll_id, status)
+                        .map_err(twitch_error)?;
+                    let state = if status == "ARCHIVED" {
+                        "archived"
+                    } else {
+                        "closed"
+                    };
+                    return Ok(json!({ "id": poll_id, "state": state, "status": status }));
+                }
                 let title = param_text(args, &["title"]).unwrap_or_default();
                 let options: Vec<String> = args
                     .get("options")
@@ -1362,10 +1639,91 @@ impl TwitchRuntime {
                     .and_then(Value::as_str)
                     .unwrap_or_default()
                     .to_string();
-                Ok(json!({ "id": id, "state": "open" }))
+                Ok(json!({ "id": id, "state": "open", "status": "ACTIVE" }))
             }
             "twitch.prediction.manage" => {
                 let broadcaster = helix.user_id().map_err(twitch_error)?;
+                let action = param_text(args, &["action", "operation", "op"])
+                    .unwrap_or_default()
+                    .to_ascii_lowercase();
+                if action == "read" || action == "list" {
+                    let body = helix.predictions(&broadcaster).map_err(twitch_error)?;
+                    return Ok(json!({
+                        "predictions": body.get("data").cloned().unwrap_or_else(|| json!([])),
+                    }));
+                }
+                let prediction_id =
+                    param_text(args, &["predictionId", "prediction_id", "id"]).unwrap_or_default();
+                let ending = matches!(
+                    action.as_str(),
+                    "end"
+                        | "lock"
+                        | "locked"
+                        | "resolve"
+                        | "resolved"
+                        | "cancel"
+                        | "canceled"
+                        | "cancelled"
+                ) || (!prediction_id.is_empty()
+                    && args.get("question").and_then(Value::as_str).is_none()
+                    && args.get("title").and_then(Value::as_str).is_none());
+                if ending {
+                    if prediction_id.trim().is_empty() {
+                        return Err(GoofError::new(
+                            "invalid_request",
+                            "predictionId is required to end a prediction",
+                        )
+                        .with_path("predictionId"));
+                    }
+                    let raw_status = param_text(args, &["status"]).unwrap_or_default();
+                    let status = match raw_status.to_ascii_lowercase().as_str() {
+                        "locked" | "lock" => "LOCKED",
+                        "canceled" | "cancelled" | "cancel" => "CANCELED",
+                        "resolved" | "resolve" => "RESOLVED",
+                        "" => match action.as_str() {
+                            "lock" | "locked" => "LOCKED",
+                            "cancel" | "canceled" | "cancelled" => "CANCELED",
+                            _ => "RESOLVED",
+                        },
+                        other => {
+                            return Err(GoofError::new(
+                                "invalid_request",
+                                format!("unknown prediction end status: {other}"),
+                            )
+                            .with_path("status"));
+                        }
+                    };
+                    let winning = param_text(
+                        args,
+                        &[
+                            "winningOutcomeId",
+                            "winning_outcome_id",
+                            "outcomeId",
+                            "outcome_id",
+                        ],
+                    );
+                    if status == "RESOLVED" && winning.as_deref().unwrap_or("").trim().is_empty() {
+                        return Err(GoofError::new(
+                            "invalid_request",
+                            "winningOutcomeId is required to resolve a prediction",
+                        )
+                        .with_path("winningOutcomeId"));
+                    }
+                    helix
+                        .end_prediction(&broadcaster, &prediction_id, status, winning.as_deref())
+                        .map_err(twitch_error)?;
+                    let state = if status == "LOCKED" {
+                        "locked"
+                    } else {
+                        "closed"
+                    };
+                    return Ok(json!({
+                        "id": prediction_id,
+                        "state": state,
+                        "status": status,
+                        "winningOutcomeId": winning,
+                    }));
+                }
                 let title = param_text(args, &["title", "question"]).unwrap_or_default();
                 let outcomes: Vec<String> = args
                     .get("outcomes")
@@ -1384,20 +1742,199 @@ impl TwitchRuntime {
                         "a prediction needs a question and two outcomes",
                     ));
                 }
+                let window = args
+                    .get("windowSeconds")
+                    .or_else(|| args.get("predictionWindow"))
+                    .and_then(Value::as_i64)
+                    .unwrap_or(60)
+                    .clamp(30, 1800);
                 let body = helix
-                    .create_prediction(&broadcaster, &title, &outcomes, 60)
+                    .create_prediction(&broadcaster, &title, &outcomes, window)
                     .map_err(twitch_error)?;
-                let id = body
-                    .pointer("/data/0/id")
+                let data = body.pointer("/data/0").cloned().unwrap_or(Value::Null);
+                let id = data
+                    .get("id")
                     .and_then(Value::as_str)
                     .unwrap_or_default()
                     .to_string();
-                Ok(json!({ "id": id, "state": "open" }))
+                let outcomes: Vec<Value> = data
+                    .get("outcomes")
+                    .and_then(Value::as_array)
+                    .map(|items| {
+                        items
+                            .iter()
+                            .map(|item| {
+                                json!({
+                                    "id": item.get("id").cloned().unwrap_or(Value::Null),
+                                    "title": item.get("title").cloned().unwrap_or(Value::Null),
+                                })
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                Ok(json!({ "id": id, "state": "open", "status": "ACTIVE", "outcomes": outcomes }))
             }
-            "twitch.points.manage" => Err(GoofError::new(
-                "integration_unavailable",
-                "channel points management is not available over the public Twitch API",
-            )),
+            "twitch.points.manage" => {
+                let broadcaster = helix.user_id().map_err(twitch_error)?;
+                let action = param_text(args, &["action", "operation", "op"])
+                    .unwrap_or_default()
+                    .to_ascii_lowercase();
+                let reward_id =
+                    param_text(args, &["rewardId", "reward_id", "id"]).unwrap_or_default();
+                let redemption_ids: Vec<String> = args
+                    .get("redemptionIds")
+                    .or_else(|| args.get("redemption_ids"))
+                    .or_else(|| args.get("ids"))
+                    .and_then(Value::as_array)
+                    .map(|items| {
+                        items
+                            .iter()
+                            .filter_map(Value::as_str)
+                            .map(str::to_string)
+                            .collect()
+                    })
+                    .or_else(|| {
+                        param_text(
+                            args,
+                            &[
+                                "redemptionId",
+                                "redemption_id",
+                                "redemption",
+                                "redemptionIdOrId",
+                            ],
+                        )
+                        .filter(|value| !value.is_empty())
+                        .map(|value| vec![value])
+                    })
+                    .unwrap_or_default();
+                let mut patch = args
+                    .get("patch")
+                    .and_then(Value::as_object)
+                    .cloned()
+                    .unwrap_or_default();
+                for (keys, field) in [
+                    (&["title", "rewardTitle"][..], "title"),
+                    (&["prompt", "rewardPrompt"][..], "prompt"),
+                ] {
+                    if let Some(value) = param_text(args, keys) {
+                        patch.insert(field.to_string(), json!(value));
+                    }
+                }
+                if let Some(value) = args
+                    .get("cost")
+                    .or_else(|| args.get("rewardCost"))
+                    .and_then(Value::as_i64)
+                {
+                    patch.insert("cost".to_string(), json!(value));
+                }
+                for (keys, field) in [
+                    (&["isEnabled", "is_enabled", "enabled"][..], "is_enabled"),
+                    (&["isPaused", "is_paused", "paused"][..], "is_paused"),
+                    (
+                        &["isUserInputRequired", "is_user_input_required"][..],
+                        "is_user_input_required",
+                    ),
+                ] {
+                    if let Some(value) = args
+                        .get("patch")
+                        .and_then(|patch| patch.get(field))
+                        .and_then(Value::as_bool)
+                        .or_else(|| {
+                            keys.iter()
+                                .find_map(|key| args.get(*key).and_then(Value::as_bool))
+                        })
+                    {
+                        patch.insert(field.to_string(), json!(value));
+                    }
+                }
+                if let Some(value) = param_text(args, &["backgroundColor", "background_color"]) {
+                    patch.insert("background_color".to_string(), json!(value));
+                }
+                let resolve = matches!(
+                    action.as_str(),
+                    "fulfill"
+                        | "fulfilled"
+                        | "resolve"
+                        | "resolve_redemptions"
+                        | "cancel"
+                        | "canceled"
+                        | "cancelled"
+                        | "cancel_redemption"
+                ) || (!redemption_ids.is_empty()
+                    && !matches!(action.as_str(), "rewards" | "redemptions" | "update_reward"));
+                if resolve {
+                    if reward_id.trim().is_empty() || redemption_ids.is_empty() {
+                        return Err(GoofError::new(
+                            "invalid_request",
+                            "rewardId and redemptionIds are required to resolve redemptions",
+                        ));
+                    }
+                    let fulfill = match param_text(args, &["status"])
+                        .unwrap_or_default()
+                        .to_ascii_lowercase()
+                        .as_str()
+                    {
+                        "canceled" | "cancelled" | "cancel" => false,
+                        "fulfilled" | "fulfill" => true,
+                        _ => args
+                            .get("fulfill")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(!action.contains("cancel")),
+                    };
+                    helix
+                        .resolve_redemptions(&broadcaster, &reward_id, &redemption_ids, fulfill)
+                        .map_err(twitch_error)?;
+                    return Ok(json!({
+                        "resolved": redemption_ids.len(),
+                        "fulfilled": fulfill,
+                        "status": if fulfill { "FULFILLED" } else { "CANCELED" },
+                    }));
+                }
+                let update = matches!(action.as_str(), "update" | "update_reward" | "patch_reward")
+                    || (!patch.is_empty() && !matches!(action.as_str(), "rewards" | "redemptions"));
+                if update {
+                    if reward_id.trim().is_empty() || patch.is_empty() {
+                        return Err(GoofError::new(
+                            "invalid_request",
+                            "rewardId and a reward patch are required to update a reward",
+                        ));
+                    }
+                    let body = helix
+                        .update_custom_reward(&broadcaster, &reward_id, Value::Object(patch))
+                        .map_err(twitch_error)?;
+                    return Ok(json!({
+                        "reward": body.pointer("/data/0").cloned().unwrap_or(Value::Null),
+                    }));
+                }
+                let read_redemptions = matches!(
+                    action.as_str(),
+                    "redemptions" | "read_redemptions" | "list_redemptions" | "redemptions.read"
+                ) || (!reward_id.trim().is_empty()
+                    && action.is_empty()
+                    && patch.is_empty());
+                if read_redemptions {
+                    if reward_id.trim().is_empty() {
+                        return Err(GoofError::new(
+                            "invalid_request",
+                            "rewardId is required to read redemptions",
+                        )
+                        .with_path("rewardId"));
+                    }
+                    let status = param_text(args, &["status"])
+                        .unwrap_or_else(|| "UNFULFILLED".to_string())
+                        .to_ascii_uppercase();
+                    let body = helix
+                        .redemptions(&broadcaster, &reward_id, &status)
+                        .map_err(twitch_error)?;
+                    return Ok(json!({
+                        "redemptions": body.get("data").cloned().unwrap_or_else(|| json!([])),
+                    }));
+                }
+                let body = helix.custom_rewards(&broadcaster).map_err(twitch_error)?;
+                Ok(json!({
+                    "rewards": body.get("data").cloned().unwrap_or_else(|| json!([])),
+                }))
+            }
             other => Err(GoofError::new(
                 "integration_unavailable",
                 format!("no live Twitch handler for {other}"),
@@ -2802,6 +3339,29 @@ pub fn register_test_methods(registry: &mut crate::test_rpc::MethodRegistry, sta
     {
         let twitch = services.twitch.clone();
         registry.register("twitch.scopes", move |_| Ok(twitch.scopes()));
+    }
+    {
+        let twitch = services.twitch.clone();
+        registry.register("twitch.chatRead", move |params| {
+            let params = params.unwrap_or_else(|| json!({}));
+            Ok(twitch.chat_read(&params))
+        });
+    }
+    {
+        let twitch = services.twitch.clone();
+        registry.register("twitch.authBegin", move |params| {
+            twitch
+                .auth_begin(&params.unwrap_or_else(|| json!({})))
+                .map_err(to_rpc)
+        });
+    }
+    {
+        let twitch = services.twitch.clone();
+        registry.register("twitch.authPoll", move |params| {
+            twitch
+                .auth_poll(&params.unwrap_or_else(|| json!({})))
+                .map_err(to_rpc)
+        });
     }
     {
         let twitch = services.twitch.clone();

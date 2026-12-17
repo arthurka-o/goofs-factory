@@ -143,14 +143,30 @@ export async function startFakeTwitch(options = {}) {
   const refreshToken = options.refreshToken ?? "refresh-123";
   const userId = options.userId ?? "12345";
   const userName = options.userName ?? "streamer";
+  const scopeString =
+    options.scopes ??
+    "user:write:chat user:read:chat channel:read:subscriptions bits:read channel:read:redemptions moderator:read:followers channel:read:polls channel:manage:polls channel:read:predictions channel:manage:predictions channel:manage:redemptions";
   const requests = [];
   const subscriptions = [];
+  const polls = [];
+  const predictions = [];
+  const rewards = [
+    { id: "reward-1", title: "Hydrate", prompt: "Drink water", cost: 100, is_enabled: true, is_paused: false, is_user_input_required: false, background_color: "#00AA00" },
+  ];
+  const redemptions = [
+    { id: "redemption-1", broadcaster_name: userName, user_login: "viewer", user_name: "viewer", reward: { id: "reward-1", title: "Hydrate", cost: 100 }, status: "UNFULFILLED", redeemed_at: new Date().toISOString() },
+  ];
+  const pendingDeviceCodes = new Set();
+  let wsConnections = 0;
+  let subscriptionCount = 0;
+  let eventSubUrl = "";
   const eventSub = await startFakeWsServer((client) => {
+    wsConnections += 1;
     client.send({
-      metadata: { message_id: "welcome-1", message_type: "session_welcome", message_timestamp: new Date().toISOString() },
+      metadata: { message_id: "welcome-" + wsConnections, message_type: "session_welcome", message_timestamp: new Date().toISOString() },
       payload: {
         session: {
-          id: "session-1",
+          id: "session-" + wsConnections,
           status: "connected",
           connected_at: new Date().toISOString(),
           keepalive_timeout_seconds: 10,
@@ -159,11 +175,12 @@ export async function startFakeTwitch(options = {}) {
       },
     });
   });
-  const notify = (subscription, event) => {
+  eventSubUrl = eventSub.url + "/ws";
+  const notify = (subscription, event, messageId) => {
     for (const client of eventSub.clients) {
       client.send({
         metadata: {
-          message_id: "msg-" + Math.random().toString(36).slice(2),
+          message_id: messageId ?? "msg-" + Math.random().toString(36).slice(2),
           message_type: "notification",
           message_timestamp: new Date().toISOString(),
         },
@@ -172,9 +189,9 @@ export async function startFakeTwitch(options = {}) {
             id: "sub-" + subscriptions.length,
             status: "enabled",
             type: subscription.type,
-            version: subscription.version,
-            condition: subscription.condition,
-            transport: subscription.transport,
+            version: subscription.version ?? "2",
+            condition: subscription.condition ?? {},
+            transport: subscription.transport ?? { method: "websocket", session_id: "session-1" },
             cost: 0,
           },
           event,
@@ -218,7 +235,7 @@ export async function startFakeTwitch(options = {}) {
     const clientHeader = req.headers["client-id"];
     const auth = req.headers.authorization || "";
     if (clientHeader !== clientId) return "wrong client id";
-    if (auth !== "Bearer " + accessToken && auth !== "Bearer access-refreshed") return "wrong token";
+    if (auth !== "Bearer " + accessToken && auth !== "Bearer access-refreshed" && auth !== "Bearer loopback-token" && auth !== "Bearer device-token") return "wrong token";
     return null;
   };
   const server = createServer((req, res) => {
@@ -242,7 +259,32 @@ export async function startFakeTwitch(options = {}) {
             access_token: "access-refreshed",
             refresh_token: "refresh-refreshed",
             expires_in: 3600,
-            scope: body.scope || "user:read:chat",
+            scope: body.scope || scopeString,
+            token_type: "bearer",
+          });
+        }
+        if (String(body?.grant_type || "").includes("device_code")) {
+          if (!pendingDeviceCodes.has(body.device_code)) {
+            pendingDeviceCodes.add(body.device_code);
+            return json(400, { status: 400, message: "authorization_pending", error: "authorization_pending" });
+          }
+          return json(200, {
+            access_token: "device-token",
+            refresh_token: "device-refresh",
+            expires_in: 3600,
+            scope: scopeString,
+            token_type: "bearer",
+          });
+        }
+        if (body?.grant_type === "authorization_code") {
+          if (!body.code || !body.code_verifier) {
+            return json(400, { status: 400, message: "invalid_request" });
+          }
+          return json(200, {
+            access_token: "loopback-token",
+            refresh_token: "loopback-refresh",
+            expires_in: 3600,
+            scope: scopeString,
             token_type: "bearer",
           });
         }
@@ -250,7 +292,7 @@ export async function startFakeTwitch(options = {}) {
           access_token: accessToken,
           refresh_token: refreshToken,
           expires_in: 3600,
-          scope: "user:read:chat user:write:chat",
+          scope: scopeString,
           token_type: "bearer",
         });
       }
@@ -280,6 +322,82 @@ export async function startFakeTwitch(options = {}) {
       if (path === "/helix/chat/messages" && req.method === "POST") {
         return json(200, { data: [{ message_id: "msg-chat-1", is_sent: true }] });
       }
+      if (path === "/helix/polls") {
+        if (req.method === "GET") return json(200, { data: polls });
+        if (req.method === "POST") {
+          subscriptionCount += 1;
+          const poll = {
+            id: "poll-" + subscriptionCount,
+            broadcaster_id: body?.broadcaster_id ?? userId,
+            title: body?.title ?? "",
+            choices: (body?.choices ?? []).map((choice, index) => ({ id: "poll-choice-" + index, title: choice.title, votes: 0 })),
+            duration: body?.duration ?? 60,
+            status: "ACTIVE",
+            started_at: new Date().toISOString(),
+          };
+          polls.push(poll);
+          return json(200, { data: [poll] });
+        }
+        if (req.method === "PATCH") {
+          const poll = polls.find((item) => item.id === body?.id);
+          if (!poll) return json(404, { error: "Not Found", status: 404, message: "no such poll" });
+          poll.status = body?.status ?? poll.status;
+          return json(200, { data: [poll] });
+        }
+      }
+      if (path === "/helix/predictions") {
+        if (req.method === "GET") return json(200, { data: predictions });
+        if (req.method === "POST") {
+          subscriptionCount += 1;
+          const id = "prediction-" + subscriptionCount;
+          const prediction = {
+            id,
+            broadcaster_id: body?.broadcaster_id ?? userId,
+            title: body?.title ?? "",
+            outcomes: (body?.outcomes ?? []).map((outcome, index) => ({ id: id + "-outcome-" + index, title: outcome.title, users: 0 })),
+            prediction_window: body?.prediction_window ?? 60,
+            status: "ACTIVE",
+            winning_outcome_id: null,
+          };
+          predictions.push(prediction);
+          return json(200, { data: [prediction] });
+        }
+        if (req.method === "PATCH") {
+          const prediction = predictions.find((item) => item.id === body?.id);
+          if (!prediction) return json(404, { error: "Not Found", status: 404, message: "no such prediction" });
+          prediction.status = body?.status ?? prediction.status;
+          if (body?.winning_outcome_id) prediction.winning_outcome_id = body.winning_outcome_id;
+          return json(200, { data: [prediction] });
+        }
+      }
+      if (path === "/helix/channel_points/custom_rewards") {
+        if (req.method === "GET") return json(200, { data: rewards });
+        if (req.method === "PATCH") {
+          const reward = rewards.find((item) => item.id === url.searchParams.get("id"));
+          if (!reward) return json(404, { error: "Not Found", status: 404, message: "no such reward" });
+          Object.assign(reward, body || {});
+          return json(200, { data: [reward] });
+        }
+      }
+      if (path === "/helix/channel_points/custom_rewards/redemptions") {
+        if (req.method === "GET") {
+          const rewardId = url.searchParams.get("reward_id");
+          const status = url.searchParams.get("status");
+          const data = redemptions.filter((item) => (!rewardId || item.reward?.id === rewardId) && (!status || item.status === status));
+          return json(200, { data });
+        }
+        if (req.method === "PATCH") {
+          const ids = url.searchParams.getAll("id");
+          const updated = [];
+          for (const redemption of redemptions) {
+            if (ids.includes(redemption.id)) {
+              redemption.status = body?.status ?? redemption.status;
+              updated.push(redemption);
+            }
+          }
+          return json(200, { data: updated });
+        }
+      }
       return json(404, { error: "Not Found", status: 404, message: "not a fake twitch path" });
     });
   });
@@ -295,10 +413,26 @@ export async function startFakeTwitch(options = {}) {
     accessToken,
     oauthUrl: base + "/oauth2",
     helixUrl: base + "/helix",
-    eventSubUrl: eventSub.url + "/ws",
+    eventSubUrl,
     requests,
     subscriptions,
+    polls,
+    predictions,
+    rewards,
+    redemptions,
     eventSub,
+    connections: () => wsConnections,
+    reconnect: () => {
+      for (const client of eventSub.clients) {
+        client.send({
+          metadata: { message_id: "reconnect-" + Math.random().toString(36).slice(2), message_type: "session_reconnect", message_timestamp: new Date().toISOString() },
+          payload: { session: { id: "session-reconnect", status: "reconnecting", reconnect_url: eventSubUrl + "/?reconnect=1" } },
+        });
+      }
+    },
+    emitNotification: (type, event, messageId) => {
+      notify({ type, version: "2", condition: {}, transport: { method: "websocket", session_id: "session-1" } }, event, messageId);
+    },
     async close() {
       await new Promise((resolve) => server.close(resolve));
       await eventSub.close();

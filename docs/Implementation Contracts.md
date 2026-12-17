@@ -124,8 +124,8 @@ JSON-RPC, kill tree), `core` (application state/service facade), `rune_ui` (Rune
   Methods include `ping`, `service.status`, `goofs.list/import/export/validate`,
   `instances.create/start/stop/delete/event/controls/preview`, `runner.scenario/fork/step/
   snapshot/restore`, `workspace.tree/read/write/apply`, `session.create/message/approve/
-  resume/cancel`, `codemode.approve/list`, `obs.connect/read/write/revert/status`,
-  `twitch.connect/status/emit`, `extensions.install/list/reload/consent`,
+  resume/cancel`, `codemode.approve/list`, `obs.connect/read/write/revert/confirm/pending/status`,
+  `twitch.connect/status/scopes/emit/chatRead/authBegin/authPoll`, `extensions.install/list/reload/consent`,
   `panel.compile/consent`, `library.*`, `usage.read`, `shutdown`. Responses
   `{ id, ok, value? / error? }`; ready line `{ event: "ready", url, port, pid }`.
 
