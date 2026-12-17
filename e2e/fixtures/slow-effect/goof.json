@@ -1,0 +1,18 @@
+{
+  "id": "slow-effect",
+  "name": "Slow Effect",
+  "description": "Calls a slow LLM effect while chat events must keep flowing.",
+  "version": "1.0.0",
+  "author": "E2E",
+  "license": "MIT",
+  "entry": "logic.ts",
+  "state": "state.ts",
+  "controls": "controls.ts",
+  "view": "view.tsx",
+  "panel": "panel.tsx",
+  "permissions": [
+    { "action": "llm.complete", "resource": "*", "effect": "allow" }
+  ],
+  "integrations": ["llm"],
+  "scenarios": ["logic.test.ts"]
+}

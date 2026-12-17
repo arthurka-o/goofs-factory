@@ -780,6 +780,7 @@ __goofs_init(
   __goofs_logic.name === undefined ? null : __goofs_logic.name,
   __goofs_logic.initialState === undefined ? null : __goofs_logic.initialState,
 );
+const __goofs_worker_limit = __GOOFS_WORKER_LIMIT__;
 const __goofs_ctx = {
   get state() { return __goofs_state(); },
   get controls() { return __goofs_controls(); },
@@ -822,22 +823,43 @@ const __goofs_ctx = {
   audio: { play: (request) => __goofs_audio_play(request) },
   integration: "host",
 };
-await __goofs_logic.run(__goofs_ctx);
+const __goofs_workers =
+  typeof __goofs_logic.concurrency === "number"
+    ? Math.max(1, Math.min(16, Math.trunc(__goofs_logic.concurrency)))
+    : __goofs_worker_limit;
+const __goofs_loops = [];
+for (let __goofs_worker = 0; __goofs_worker < __goofs_workers; __goofs_worker++) {
+  __goofs_loops.push((async () => {
+    try {
+      await __goofs_logic.run(__goofs_ctx);
+    } catch (error) {
+      const tag =
+        error && (error.goofsTag || error.tag)
+          ? String(error.goofsTag || error.tag)
+          : "goofs_task_error";
+      const message = error && error.message ? String(error.message) : String(error);
+      __goofs_task_failed(tag, message);
+    }
+  })());
+}
+await Promise.all(__goofs_loops);
 return true;
 "#;
 
 /// Builds the program source: the global shim, the bundle and the host driver.
-pub(crate) fn driver_source(bundle_source: &str) -> String {
+pub(crate) fn driver_source(bundle_source: &str, concurrency: u32) -> String {
     let shim = psychoscript::global_names()
         .iter()
         .copied()
         .filter(|name| *name != "require")
         .collect::<Vec<_>>()
         .join(", ");
+    let workers = concurrency.clamp(1, 16);
+    let epilogue = DRIVER_EPILOGUE.replace("__GOOFS_WORKER_LIMIT__", &workers.to_string());
     format!(
         "const globalThis = {{ {shim} }};
 {bundle_source}
-{DRIVER_EPILOGUE}"
+{epilogue}"
     )
 }
 
@@ -1227,7 +1249,7 @@ impl GoofRunner for PsychoRunner {
         if bundle.source.trim().is_empty() {
             return Err(RunnerError::Load("the bundle source is empty".to_string()));
         }
-        let source = driver_source(&bundle.source);
+        let source = driver_source(&bundle.source, config.concurrency);
         if source.len() > config.limits.max_source_bytes.max(1) {
             return Err(RunnerError::Limit(
                 "the bundle source exceeds the source limit".to_string(),

@@ -247,6 +247,7 @@ function handle(run: Run, state: State, event: GoofEvent): boolean {
 
 export default defineGoof<State, JsonObject>({
   name: "rps-battle-royale",
+  concurrency: 1,
   initialState: {
     phase: "idle",
     round: 0,

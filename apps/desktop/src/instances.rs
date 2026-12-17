@@ -1,6 +1,6 @@
 //! Instance lifecycle and the local control loop for running goofs.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 
@@ -67,6 +67,17 @@ struct Active {
     state: Value,
     controls: Value,
     status: String,
+    in_flight: HashSet<String>,
+}
+
+struct ActiveOutput {
+    state: Value,
+    controls: Value,
+    rev: i64,
+    goof_id: String,
+    theme: Value,
+    effects: Vec<Value>,
+    emitted: Vec<HostEvent>,
 }
 
 /// The lifecycle and control loop of the running instances.
@@ -377,6 +388,7 @@ impl InstanceManager {
         let grants = grants_for(&goof_record, &permissions)?;
         let mut config = RunnerConfig::new(instance_id, &goof_id, &build_id);
         config.test_mode = self.test_mode;
+        config.concurrency = if self.test_mode { 1 } else { 4 };
         let mut runner = PsychoRunner::new();
         runner
             .load(&logic, &config, &grants)
@@ -414,6 +426,7 @@ impl InstanceManager {
             state: state.clone(),
             controls: controls.clone(),
             status: "running".to_string(),
+            in_flight: HashSet::new(),
         };
         {
             let mut map = self.lock();
@@ -576,59 +589,109 @@ impl InstanceManager {
 
     fn apply_event(&self, instance_id: &str, event: HostEvent, at_ms: i64) -> GoofResult<Value> {
         let record = self.record(instance_id)?;
-        let mut map = self.lock();
-        let Some(active) = map.get_mut(instance_id) else {
-            return Err(
-                GoofError::new("instance_not_running", "the instance is not running")
-                    .with_path(instance_id),
-            );
+        let output = {
+            let mut map = self.lock();
+            let Some(active) = map.get_mut(instance_id) else {
+                return Err(
+                    GoofError::new("instance_not_running", "the instance is not running")
+                        .with_path(instance_id),
+                );
+            };
+            active.runner.push_event(event).map_err(runner_error)?;
+            active.runner.tick(at_ms).map_err(runner_error)?;
+            let effects = self.drain_effects(instance_id, active, at_ms)?;
+            finalize_active(active, effects)
         };
-        active.runner.push_event(event).map_err(runner_error)?;
-        active.runner.tick(at_ms).map_err(runner_error)?;
-        let effects = self.drain_effects(instance_id, active, at_ms)?;
-        let emitted = active.runner.drain_emitted();
-        let mut state = active.runner.state();
-        // Preserve host controls alongside the runner control projection.
-        let projected = active.runner.controls();
-        let mut controls = active.controls.clone();
-        if let (Some(target), Some(source)) = (controls.as_object_mut(), projected.as_object()) {
-            for (key, value) in source {
-                target.entry(key.clone()).or_insert_with(|| value.clone());
-            }
-        } else if projected.is_object() {
-            controls = projected;
-        }
-        if !state.is_object() {
-            state = active.state.clone();
-        }
-        active.state = state.clone();
-        active.controls = controls.clone();
-        active.boot.initial_state = state.clone();
-        active.boot.controls = controls.clone();
-        active.rev = active.rev.saturating_add(1);
-        let rev = active.rev;
-        let goof_id = active.goof_id.clone();
-        let theme = active.boot.theme.clone();
-        drop(map);
-        self.persist_state(instance_id, &goof_id, &state, &controls)?;
+        self.publish_output(instance_id, &record.name, output)
+    }
+
+    fn finalize(active: &mut Active, effects: Vec<Value>) -> ActiveOutput {
+        finalize_active(active, effects)
+    }
+
+    fn publish_output(
+        &self,
+        instance_id: &str,
+        record_name: &str,
+        output: ActiveOutput,
+    ) -> GoofResult<Value> {
+        self.persist_state(
+            instance_id,
+            &output.goof_id,
+            &output.state,
+            &output.controls,
+        )?;
         let mut boot = self
             .load_boot(instance_id)?
-            .unwrap_or_else(|| active_boot_placeholder(instance_id, &goof_id, &record.name));
-        boot.initial_state = state.clone();
-        boot.controls = controls.clone();
+            .unwrap_or_else(|| active_boot_placeholder(instance_id, &output.goof_id, record_name));
+        boot.initial_state = output.state.clone();
+        boot.controls = output.controls.clone();
         let _ = self.store_boot(&boot);
-        self.broadcast_state(instance_id, rev, &state, &controls, &theme);
-        self.broadcast_controls(instance_id, rev, &controls);
+        self.broadcast_state(
+            instance_id,
+            output.rev,
+            &output.state,
+            &output.controls,
+            &output.theme,
+        );
+        self.broadcast_controls(instance_id, output.rev, &output.controls);
         Ok(json!({
             "instanceId": instance_id,
-            "goofId": goof_id,
-            "state": state,
-            "controls": controls,
-            "rev": rev,
-            "effects": effects,
-            "emitted": emitted,
+            "goofId": output.goof_id,
+            "state": output.state,
+            "controls": output.controls,
+            "rev": output.rev,
+            "effects": output.effects,
+            "emitted": output.emitted,
             "status": "running",
         }))
+    }
+
+    fn should_resolve_async(&self, effect: &HostEffect) -> bool {
+        !self.test_mode
+            && matches!(
+                effect,
+                HostEffect::ObsRead { .. }
+                    | HostEffect::ObsWrite { .. }
+                    | HostEffect::Twitch { .. }
+                    | HostEffect::ChatSend { .. }
+                    | HostEffect::LlmComplete { .. }
+                    | HostEffect::TtsSpeak { .. }
+            )
+    }
+
+    fn finish_async_effect(
+        &self,
+        instance_id: &str,
+        effect_id: &str,
+        outcome: EffectOutcome,
+        overlay: Option<Value>,
+    ) {
+        let Ok(record) = self.record(instance_id) else {
+            return;
+        };
+        let now = now_ms();
+        let output = {
+            let mut map = self.lock();
+            let Some(active) = map.get_mut(instance_id) else {
+                return;
+            };
+            active.in_flight.remove(effect_id);
+            if let Some(message) = overlay {
+                if message.get("type").and_then(Value::as_str) == Some("scene.spec") {
+                    active.boot.scene_spec = message.get("spec").cloned();
+                    let _ = self.store_boot(&active.boot);
+                }
+                self.bus.publish_value(instance_id, message);
+            }
+            let _ = active.runner.settle_effect(effect_id, outcome);
+            let _ = active.runner.tick(now);
+            let effects = self
+                .drain_effects(instance_id, active, now)
+                .unwrap_or_default();
+            Self::finalize(active, effects)
+        };
+        let _ = self.publish_output(instance_id, &record.name, output);
     }
 
     fn drain_effects(
@@ -644,6 +707,39 @@ impl InstanceManager {
                 break;
             }
             for PendingEffect { id, effect } in pending {
+                if active.in_flight.contains(&id) {
+                    continue;
+                }
+                if self.should_resolve_async(&effect) {
+                    active.in_flight.insert(id.clone());
+                    let manager = self.clone();
+                    let instance = instance_id.to_string();
+                    let effect_id = id.clone();
+                    let effect_for_thread = effect.clone();
+                    let spawned = std::thread::Builder::new()
+                        .name("goofs-effect".to_string())
+                        .spawn({
+                            let manager = manager.clone();
+                            let instance = instance.clone();
+                            let effect_id = effect_id.clone();
+                            move || {
+                                let (outcome, overlay) =
+                                    manager.resolve_effect(&effect_for_thread, at_ms);
+                                manager
+                                    .finish_async_effect(&instance, &effect_id, outcome, overlay);
+                            }
+                        });
+                    if spawned.is_err() {
+                        active.in_flight.remove(&id);
+                        let outcome = EffectOutcome::failed(
+                            "goofs_internal",
+                            "the effect worker could not be started",
+                        );
+                        let _ = active.runner.settle_effect(&id, outcome);
+                    }
+                    seen.push(json!({ "id": id, "effect": effect, "pending": true }));
+                    continue;
+                }
                 let (outcome, overlay) = self.resolve_effect(&effect, at_ms);
                 if let Some(message) = overlay {
                     if message.get("type").and_then(Value::as_str) == Some("scene.spec") {
@@ -1325,6 +1421,37 @@ fn controls_map(contract: &Value) -> Value {
         }
     }
     Value::Object(map.into_iter().collect())
+}
+
+fn finalize_active(active: &mut Active, effects: Vec<Value>) -> ActiveOutput {
+    let emitted = active.runner.drain_emitted();
+    let mut state = active.runner.state();
+    let projected = active.runner.controls();
+    let mut controls = active.controls.clone();
+    if let (Some(target), Some(source)) = (controls.as_object_mut(), projected.as_object()) {
+        for (key, value) in source {
+            target.entry(key.clone()).or_insert_with(|| value.clone());
+        }
+    } else if projected.is_object() {
+        controls = projected;
+    }
+    if !state.is_object() {
+        state = active.state.clone();
+    }
+    active.state = state.clone();
+    active.controls = controls.clone();
+    active.boot.initial_state = state.clone();
+    active.boot.controls = controls.clone();
+    active.rev = active.rev.saturating_add(1);
+    ActiveOutput {
+        state,
+        controls,
+        rev: active.rev,
+        goof_id: active.goof_id.clone(),
+        theme: active.boot.theme.clone(),
+        effects,
+        emitted,
+    }
 }
 
 fn grants_for(

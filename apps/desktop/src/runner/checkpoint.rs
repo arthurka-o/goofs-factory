@@ -16,7 +16,7 @@ pub const CHECKPOINT_MAGIC: &[u8] = b"GFSNAP1";
 /// The envelope format version; a different version is never resumed.
 pub const CHECKPOINT_VERSION: u32 = 1;
 /// The version of the host global set; a different set cannot resume a snapshot.
-pub const HOST_GLOBALS_VERSION: u32 = 1;
+pub const HOST_GLOBALS_VERSION: u32 = 2;
 /// The pinned VM the checkpoint was produced by.
 pub const VM_PIN: &str = "psychoscript-0.10.0";
 

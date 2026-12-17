@@ -1,4 +1,5 @@
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { createServer as createHttpServer } from "node:http";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -17,7 +18,48 @@ async function freePort() {
   return port;
 }
 
+async function startSlowLlm() {
+  const port = await freePort();
+  let release = () => {};
+  const gate = new Promise((resolve) => { release = resolve; });
+  let started = false;
+  const calls = [];
+  const server = createHttpServer((req, res) => {
+    const chunks = [];
+    req.on("data", (chunk) => chunks.push(chunk));
+    req.on("end", async () => {
+      if (req.method !== "POST" || req.url !== "/chat/completions") {
+        res.statusCode = 404;
+        res.end();
+        return;
+      }
+      started = true;
+      calls.push({ headers: req.headers, body: Buffer.concat(chunks).toString("utf8") });
+      await gate;
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({
+        id: "slow-llm",
+        object: "chat.completion",
+        choices: [{ index: 0, message: { role: "assistant", content: "slow completion" }, finish_reason: "stop" }],
+        usage: { prompt_tokens: 5, completion_tokens: 2, total_tokens: 7 },
+      }));
+    });
+  });
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(port, "127.0.0.1", resolve);
+  });
+  return {
+    url: "http://127.0.0.1:" + port,
+    calls,
+    isStarted: () => started,
+    release: () => release(),
+    close: () => new Promise((resolve) => server.close(resolve)),
+  };
+}
+
 export default async function run() {
+  const slowLlm = await startSlowLlm();
   const obs = await startFakeObs({ password: "obs-secret" });
   const twitch = await startFakeTwitch({ clientId: "client-123", accessToken: "access-123" });
   const profile = mkdtempSync(join(tmpdir(), "goofs-live-"));
@@ -33,6 +75,9 @@ export default async function run() {
       GOOFS_TWITCH_OAUTH_URL: twitch.oauthUrl,
       GOOFS_TWITCH_HELIX_URL: twitch.helixUrl,
       GOOFS_TWITCH_EVENTSUB_URL: twitch.eventSubUrl,
+      GOOFS_BYOK_LLM_BASE_URL: slowLlm.url,
+      GOOFS_TEST_BYOK_KEY: "live-byok-key",
+      GOOFS_TEST_LLM_VENDOR: "openai",
     },
   });
   try {
@@ -105,16 +150,56 @@ export default async function run() {
     await desktop.rpc("instances.create", { goofId: "outward-denied", id: "live-obs" });
     await desktop.rpc("instances.start", { instanceId: "live-obs" });
     const journalBefore = (await desktop.rpc("obs.status", {})).journal.length;
-    const result = await desktop.rpc("instances.event", {
+    await desktop.rpc("instances.event", {
       instanceId: "live-obs",
       event: { type: "custom", name: "obs", payload: {} },
     });
-    assert(result.state.mode === "obs" && result.state.denied === false && result.state.error === "", "live OBS scene switch succeeds through the goof binding");
+    await waitFor(async () => {
+      const state = await desktop.rpc("instances.state", { instanceId: "live-obs" });
+      return state.state.mode === "obs" && state.state.denied === false && state.state.error === "" ? state : null;
+    }, { timeout: 8000, label: "live OBS goof effect settles asynchronously" });
     assertEqual(obs.state.current_scene, "Break", "the live goof binding switched OBS");
-    assert((await desktop.rpc("obs.status", {})).journal.length > journalBefore, "the live goof OBS write enters the revert journal");
+    await waitFor(async () => {
+      const status = await desktop.rpc("obs.status", {});
+      return status.journal.length > journalBefore ? status : null;
+    }, { timeout: 8000, label: "live OBS effect is journaled" });
+
+    const slowSource = join(repoRoot, "e2e", "fixtures", "slow-effect");
+    const slowDest = join(desktop.profile, "workspace", "goofs", "slow-effect");
+    mkdirSync(slowDest, { recursive: true });
+    cpSync(slowSource, slowDest, { recursive: true });
+    const slowValidation = await desktop.rpc("goofs.validate", { goofId: "slow-effect" });
+    assert(slowValidation.ok === true, "the slow-effect fixture validates");
+    await desktop.rpc("instances.create", { goofId: "slow-effect", id: "slow" });
+    await desktop.rpc("instances.start", { instanceId: "slow" });
+    const slowEvent = await desktop.rpc("instances.event", {
+      instanceId: "slow",
+      event: { type: "custom", name: "slow", payload: {} },
+    });
+    assert(slowEvent.effects.some((effect) => effect.pending === true && effect.effect?.type === "LlmComplete"), "the slow event starts an asynchronous LLM effect");
+    await waitFor(async () => {
+      const state = await desktop.rpc("instances.state", { instanceId: "slow" });
+      return state.state.llmStarted === true && state.state.llmDone === false ? state : null;
+    }, { timeout: 8000, label: "slow LLM effect is pending" });
+    const chatDuring = await desktop.rpc("instances.event", {
+      instanceId: "slow",
+      event: { type: "chat", message: { author: "viewer", body: "during slow" } },
+    });
+    assert(chatDuring.state.chatCount === 1 && chatDuring.state.lastChat === "during slow", "chat is handled while the slow LLM effect is pending");
+    assert(chatDuring.state.llmDone === false, "the slow LLM effect has not blocked chat");
+    await waitFor(() => slowLlm.isStarted() ? true : null, { timeout: 8000, label: "slow LLM request reached the vendor" });
+    slowLlm.release();
+    await waitFor(async () => {
+      const state = await desktop.rpc("instances.state", { instanceId: "slow" });
+      return state.state.llmDone === true && state.state.llmReply === "slow completion" ? state : null;
+    }, { timeout: 8000, label: "slow LLM effect completes" });
+    const slowFinal = await desktop.rpc("instances.state", { instanceId: "slow" });
+    assert(slowFinal.state.chatCount === 1 && slowFinal.state.lastChat === "during slow" && slowFinal.state.error === "", "the async effect preserves chat state and has no error");
+    assert(slowLlm.calls.length === 1 && slowLlm.calls[0].headers.authorization === "Bearer live-byok-key", "the slow LLM effect reached the BYOK vendor");
   } finally {
     await desktop.close();
     await obs.close();
     await twitch.close();
+    await slowLlm.close();
   }
 }

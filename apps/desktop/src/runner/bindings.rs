@@ -45,6 +45,7 @@ pub const GLOBAL_NAMES: &[&str] = &[
     "__goofs_scene_emit",
     "__goofs_scene_batch",
     "__goofs_audio_play",
+    "__goofs_task_failed",
 ];
 
 /// One binding of the host surface.
@@ -1031,6 +1032,22 @@ pub(crate) fn globals(shared: Arc<Shared>) -> Vec<(String, HostValue)> {
     out.push((
         "__goofs_audio_play".to_string(),
         effect_global(shared.clone(), "audio.play"),
+    ));
+    out.push((
+        "__goofs_task_failed".to_string(),
+        sync_global(shared.clone(), "taskFailed", |inner, args, _call| {
+            let tag = arg_json(&args, 0)
+                .ok()
+                .and_then(|value| value.as_str().map(str::to_string))
+                .unwrap_or_else(|| "goofs_task_error".to_string());
+            let message = arg_json(&args, 1)
+                .ok()
+                .and_then(|value| value.as_str().map(str::to_string))
+                .unwrap_or_default();
+            let at = inner.clock.now_ms();
+            inner.tasks.record_error("task-run", tag, message, at);
+            Ok(HostValue::Undefined)
+        }),
     ));
 
     out
