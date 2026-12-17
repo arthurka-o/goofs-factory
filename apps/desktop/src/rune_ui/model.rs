@@ -33,7 +33,6 @@ pub const MAX_SNAPSHOTS: usize = 32;
 /// Settings key of the appearance: "dark", "light" or "system".
 pub const KEY_THEME: &str = "ui.theme";
 pub const KEY_TWITCH_IDENTITY: &str = "integration.twitch.identity";
-pub const KEY_TWITCH_CLIENT_ID: &str = "integration.twitch.client_id";
 pub const KEY_OBS_URL: &str = "integration.obs.url";
 pub const KEY_OBS_MODE: &str = "integration.obs.write_mode";
 pub const KEY_LLM_MODE: &str = "integration.llm.mode";
@@ -234,7 +233,6 @@ pub struct SnapshotRow {
 #[derive(Debug, Clone, Default)]
 pub struct TwitchRow {
     pub identity: String,
-    pub client_id: String,
     pub connected: bool,
     pub scopes: Vec<String>,
     pub expires_at: i64,
@@ -716,7 +714,6 @@ fn integrations(ctx: &CoreCtx, probe: &Probe, focus: &Focus) -> Integrations {
     let identity = setting_or(ctx, KEY_TWITCH_IDENTITY, "default");
     let token = ctx.storage.twitch_token(&identity).ok().flatten();
     let twitch = TwitchRow {
-        client_id: setting_or(ctx, KEY_TWITCH_CLIENT_ID, ""),
         connected: probe.twitch_connected,
         scopes: token
             .as_ref()

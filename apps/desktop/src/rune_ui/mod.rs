@@ -70,7 +70,6 @@ impl Ui {
             inputs: HashMap::from([
                 ("library.search".to_string(), TextEdit::default()),
                 ("twitch.identity".to_string(), TextEdit::default()),
-                ("twitch.client_id".to_string(), TextEdit::default()),
                 ("obs.url".to_string(), TextEdit::default()),
                 ("obs.password".to_string(), TextEdit::default()),
                 ("budget.llm".to_string(), TextEdit::default()),
@@ -217,11 +216,6 @@ fn seed_fields(state: &mut Ui) {
         &mut state.inputs,
         "twitch.identity",
         integrations.twitch.identity.clone(),
-    );
-    seed(
-        &mut state.inputs,
-        "twitch.client_id",
-        integrations.twitch.client_id.clone(),
     );
     if integrations.llm.budget > 0.0 {
         seed(
