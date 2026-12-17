@@ -145,20 +145,6 @@ fn twitch_card(state: &Ui, pal: &Pal) -> El {
         col()
             .w_full()
             .gap(4.0)
-            .child(text("Client ID").font(UI_SMALL).color(pal.text_muted))
-            .child(
-                crate::rune_ui::widgets::field(
-                    pal,
-                    state.input("twitch.client_id"),
-                    &twitch.client_id,
-                )
-                .on_edit(|s: &mut Ui| s.input_mut("twitch.client_id")),
-            ),
-    );
-    out = out.child(
-        col()
-            .w_full()
-            .gap(4.0)
             .child(text("Identity").font(UI_SMALL).color(pal.text_muted))
             .child(
                 crate::rune_ui::widgets::field(
@@ -195,21 +181,18 @@ fn twitch_card(state: &Ui, pal: &Pal) -> El {
                 } else {
                     identity = identity.trim().to_string();
                 }
-                let mut client_id = s.input_text("twitch.client_id");
-                if client_id.trim().is_empty() {
-                    client_id = s.snapshot.integrations.twitch.client_id.clone();
-                } else {
-                    client_id = client_id.trim().to_string();
-                }
-                s.send(Command::TwitchConnect {
-                    identity,
-                    client_id,
-                });
+                s.send(Command::TwitchConnect { identity });
             }))
-            .child(
-                neutral_button(pal, "Check the code")
-                    .on_press(|s: &mut Ui| s.send(Command::TwitchPoll)),
-            )
+            .child(neutral_button(pal, "Device code").on_press(|s: &mut Ui| {
+                let mut identity = s.input_text("twitch.identity");
+                if identity.trim().is_empty() {
+                    identity = s.snapshot.integrations.twitch.identity.clone();
+                } else {
+                    identity = identity.trim().to_string();
+                }
+                s.send(Command::TwitchDeviceCode { identity });
+            }))
+            .child(neutral_button(pal, "Check").on_press(|s: &mut Ui| s.send(Command::TwitchPoll)))
             .child(
                 neutral_button(pal, "Disconnect")
                     .on_press(|s: &mut Ui| s.send(Command::TwitchDisconnect)),

@@ -1,6 +1,7 @@
 //! The bridge between the native window and the core: commands in, bounded snapshots out.
 //! The window thread owns no database, workspace or socket; one background worker applies.
 
+use std::process::Stdio;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -17,13 +18,14 @@ use crate::goofs::workspace::Workspace;
 use crate::integrations::keychain::secret_key;
 use crate::integrations::obs::DEFAULT_OBS_URL;
 use crate::integrations::twitch::{
-    DEFAULT_OAUTH_URL, TWITCH_CLIENT_ID_ENV, TwitchError, TwitchOAuth, TwitchTokenStore, all_scopes,
+    DEFAULT_OAUTH_URL, DEFAULT_TWITCH_CLIENT_ID, LoopbackAuthorization, TWITCH_CLIENT_ID_ENV,
+    TWITCH_OAUTH_URL_ENV, TwitchError, TwitchOAuth, TwitchToken, TwitchTokenStore, all_scopes,
 };
 use crate::storage::{SessionRecord, TwitchTokenMeta, now_ms};
 
 use super::model::{
-    self, CoreCtx, Focus, GoofRow, KEY_OBS_MODE, KEY_OBS_URL, KEY_THEME, KEY_TWITCH_CLIENT_ID,
-    KEY_TWITCH_IDENTITY, Probe, Snapshot,
+    self, CoreCtx, Focus, GoofRow, KEY_OBS_MODE, KEY_OBS_URL, KEY_THEME, KEY_TWITCH_IDENTITY,
+    Probe, Snapshot,
 };
 use super::panel_host::{self, PanelEntry};
 
@@ -118,7 +120,9 @@ pub enum Command {
     ObsRefresh,
     TwitchConnect {
         identity: String,
-        client_id: String,
+    },
+    TwitchDeviceCode {
+        identity: String,
     },
     TwitchPoll,
     TwitchDisconnect,
@@ -192,14 +196,22 @@ impl Notice {
 
 type WakerSlot = Arc<Mutex<Option<Waker>>>;
 
-/// A pending device authorization the user still has to confirm.
-#[derive(Debug, Clone)]
-struct PendingDevice {
-    identity: String,
-    client_id: String,
-    device_code: String,
-    user_code: String,
-    verification_uri: String,
+/// The loopback callback port registered as the desktop redirect URL.
+const TWITCH_LOOPBACK_PORT: u16 = 47931;
+
+enum PendingTwitch {
+    Device {
+        identity: String,
+        device_code: String,
+        user_code: String,
+        verification_uri: String,
+    },
+    Loopback {
+        identity: String,
+        verifier: String,
+        redirect_uri: String,
+        authorization: LoopbackAuthorization,
+    },
 }
 
 /// The background worker: the only place that reads the core.
@@ -212,7 +224,7 @@ struct Worker {
     goofs_at: i64,
     panels: Vec<PanelEntry>,
     panels_at: i64,
-    pending: Option<PendingDevice>,
+    pending: Option<PendingTwitch>,
     probed_obs: bool,
 }
 
@@ -335,10 +347,8 @@ impl Worker {
                 self.probe_obs();
                 Vec::new()
             }
-            Command::TwitchConnect {
-                identity,
-                client_id,
-            } => self.twitch_begin(&identity, &client_id),
+            Command::TwitchConnect { identity } => self.twitch_begin(&identity),
+            Command::TwitchDeviceCode { identity } => self.twitch_device_code(&identity),
             Command::TwitchPoll => self.twitch_poll(),
             Command::TwitchDisconnect => self.twitch_disconnect(),
             Command::PanelReload => {
@@ -885,56 +895,89 @@ impl Worker {
         }
     }
 
-    fn oauth(&self, client_id: &str) -> Result<TwitchOAuth, String> {
-        let client_id = client_id.trim();
-        if client_id.is_empty() {
-            return Err(format!(
-                "Set a Twitch Client ID in Settings or export {TWITCH_CLIENT_ID_ENV}"
-            ));
-        }
-        TwitchOAuth::new(DEFAULT_OAUTH_URL, client_id).map_err(|error| error.to_string())
+    fn oauth(&self) -> Result<TwitchOAuth, String> {
+        let base = twitch_oauth_base();
+        let client_id = twitch_client_id();
+        let oauth = TwitchOAuth::new(base.clone(), client_id).map_err(|error| error.to_string())?;
+        let loopback = base.contains("127.0.0.1") || base.contains("localhost");
+        Ok(oauth.allow_loopback(loopback))
     }
 
-    fn twitch_begin(&mut self, identity: &str, client_id: &str) -> Vec<Notice> {
-        let client_id = if client_id.trim().is_empty() {
+    fn twitch_identity(&self, identity: &str) -> String {
+        if identity.trim().is_empty() {
             self.ctx
-                .setting(KEY_TWITCH_CLIENT_ID)
-                .or_else(|| std::env::var(TWITCH_CLIENT_ID_ENV).ok())
-                .unwrap_or_default()
+                .setting(KEY_TWITCH_IDENTITY)
+                .unwrap_or_else(|| "default".to_string())
         } else {
-            client_id.trim().to_string()
-        };
-        let _ = self
-            .ctx
-            .storage
-            .set_setting(KEY_TWITCH_CLIENT_ID, &client_id);
-        let oauth = match self.oauth(&client_id) {
+            identity.trim().to_string()
+        }
+    }
+
+    fn twitch_begin(&mut self, identity: &str) -> Vec<Notice> {
+        let identity = self.twitch_identity(identity);
+        let _ = self.ctx.storage.set_setting(KEY_TWITCH_IDENTITY, &identity);
+        let client_id = twitch_client_id();
+        let oauth_base = twitch_oauth_base();
+        match LoopbackAuthorization::begin(
+            &client_id,
+            &oauth_base,
+            &all_scopes(),
+            TWITCH_LOOPBACK_PORT,
+        ) {
+            Ok(authorization) => {
+                let authorize_url = authorization.authorize_url.clone();
+                let redirect_uri = authorization.redirect_uri.clone();
+                let verifier = authorization.verifier.clone();
+                let opened = open_browser(&authorize_url);
+                self.probe.twitch_user_code = None;
+                self.probe.twitch_verification_uri = Some("browser opened".to_string());
+                self.probe.twitch_error = None;
+                self.pending = Some(PendingTwitch::Loopback {
+                    identity: identity.clone(),
+                    verifier,
+                    redirect_uri,
+                    authorization,
+                });
+                let detail = if opened {
+                    "Authorize Goofs Factory in the browser; this window connects when Twitch redirects back."
+                        .to_string()
+                } else {
+                    format!("Open this URL in a browser: {authorize_url}")
+                };
+                vec![Notice::info("Authorize Twitch in the browser", detail)]
+            }
+            Err(error) => {
+                let mut notices = vec![Notice::info(
+                    "Using the device code flow",
+                    format!("Loopback redirect unavailable: {error}"),
+                )];
+                notices.extend(self.twitch_device_code(&identity));
+                notices
+            }
+        }
+    }
+
+    fn twitch_device_code(&mut self, identity: &str) -> Vec<Notice> {
+        let identity = self.twitch_identity(identity);
+        let oauth = match self.oauth() {
             Ok(oauth) => oauth,
             Err(error) => {
                 self.probe.twitch_error = Some(error.clone());
                 return vec![Notice::error("Twitch cannot start", error)];
             }
         };
-        let identity = if identity.trim().is_empty() {
-            self.ctx
-                .setting(KEY_TWITCH_IDENTITY)
-                .unwrap_or_else(|| "default".to_string())
-        } else {
-            identity.trim().to_string()
-        };
+        let _ = self.ctx.storage.set_setting(KEY_TWITCH_IDENTITY, &identity);
         match oauth.begin_device_code(&all_scopes()) {
             Ok(authorization) => {
                 self.probe.twitch_user_code = Some(authorization.user_code.clone());
                 self.probe.twitch_verification_uri = Some(authorization.verification_uri.clone());
                 self.probe.twitch_error = None;
-                self.pending = Some(PendingDevice {
-                    identity: identity.clone(),
-                    client_id,
+                self.pending = Some(PendingTwitch::Device {
+                    identity,
                     device_code: authorization.device_code,
                     user_code: authorization.user_code.clone(),
                     verification_uri: authorization.verification_uri.clone(),
                 });
-                let _ = self.ctx.storage.set_setting(KEY_TWITCH_IDENTITY, &identity);
                 vec![Notice::info(
                     "Confirm the device code",
                     format!(
@@ -954,65 +997,171 @@ impl Worker {
     }
 
     fn twitch_poll(&mut self) -> Vec<Notice> {
-        let Some(pending) = self.pending.clone() else {
-            return vec![Notice::info("No device code is pending", String::new())];
+        let Some(pending) = self.pending.take() else {
+            return vec![Notice::info(
+                "No Twitch authorization is pending",
+                String::new(),
+            )];
         };
-        let oauth = match self.oauth(&pending.client_id) {
-            Ok(oauth) => oauth,
-            Err(error) => return vec![Notice::error("Twitch cannot poll", error)],
-        };
-        match oauth.poll_device_code(&pending.device_code) {
-            Ok(token) => {
-                let store =
-                    TwitchTokenStore::new(self.ctx.secrets.clone(), pending.identity.clone());
-                if let Err(error) = store.store(&token) {
-                    return vec![Notice::error("The token was not stored", error.to_string())];
-                }
-                let meta = TwitchTokenMeta {
-                    identity: pending.identity.clone(),
-                    scopes: token.scopes.join(" "),
-                    expires_at: token.expires_at,
-                    updated_at: now_ms(),
+        match pending {
+            PendingTwitch::Device {
+                identity,
+                device_code,
+                user_code,
+                verification_uri,
+            } => {
+                let oauth = match self.oauth() {
+                    Ok(oauth) => oauth,
+                    Err(error) => {
+                        self.pending = Some(PendingTwitch::Device {
+                            identity,
+                            device_code,
+                            user_code,
+                            verification_uri,
+                        });
+                        return vec![Notice::error("Twitch cannot poll", error)];
+                    }
                 };
-                if let Err(error) = self.ctx.storage.upsert_twitch_token(&meta) {
-                    return vec![Notice::error(
-                        "The token metadata was not stored",
-                        error.to_string(),
-                    )];
-                }
-                let activation = self.state.services().twitch.activate_with_token(
-                    &pending.client_id,
-                    &pending.identity,
-                    token,
-                );
-                self.pending = None;
-                self.probe.twitch_user_code = None;
-                self.probe.twitch_verification_uri = None;
-                match activation {
-                    Ok(status) => {
-                        self.probe.twitch_connected = status
-                            .get("connected")
-                            .and_then(Value::as_bool)
-                            .unwrap_or(false);
-                        self.probe.twitch_error = None;
-                        vec![Notice::success("Twitch connected", pending.identity)]
+                match oauth.poll_device_code(&device_code) {
+                    Ok(token) => self.finish_twitch_token(&identity, token),
+                    Err(TwitchError::Pending) => {
+                        self.pending = Some(PendingTwitch::Device {
+                            identity,
+                            device_code,
+                            user_code: user_code.clone(),
+                            verification_uri: verification_uri.clone(),
+                        });
+                        vec![Notice::info(
+                            "Still waiting",
+                            format!("{user_code} · {verification_uri}"),
+                        )]
                     }
                     Err(error) => {
-                        self.probe.twitch_error = Some(error.message.to_string());
-                        vec![Notice::error(
-                            "Twitch token stored but the live connection failed",
-                            error.message.to_string(),
-                        )]
+                        self.pending = Some(PendingTwitch::Device {
+                            identity,
+                            device_code,
+                            user_code,
+                            verification_uri,
+                        });
+                        self.probe.twitch_error = Some(error.to_string());
+                        vec![Notice::error("Twitch refused the code", error.to_string())]
                     }
                 }
             }
-            Err(TwitchError::Pending) => vec![Notice::info(
-                "Still waiting",
-                format!("{} · {}", pending.user_code, pending.verification_uri),
-            )],
+            PendingTwitch::Loopback {
+                identity,
+                verifier,
+                redirect_uri,
+                authorization,
+            } => match authorization.try_code() {
+                None => {
+                    self.pending = Some(PendingTwitch::Loopback {
+                        identity,
+                        verifier,
+                        redirect_uri,
+                        authorization,
+                    });
+                    vec![Notice::info(
+                        "Still waiting",
+                        "Authorize the app in the browser".to_string(),
+                    )]
+                }
+                Some(result) => self.finish_loopback(&identity, &verifier, &redirect_uri, result),
+            },
+        }
+    }
+
+    fn poll_pending(&mut self) -> Vec<Notice> {
+        let result = match &self.pending {
+            Some(PendingTwitch::Loopback { authorization, .. }) => authorization.try_code(),
+            _ => return Vec::new(),
+        };
+        let Some(result) = result else {
+            return Vec::new();
+        };
+        let Some(PendingTwitch::Loopback {
+            identity,
+            verifier,
+            redirect_uri,
+            ..
+        }) = self.pending.take()
+        else {
+            return Vec::new();
+        };
+        self.finish_loopback(&identity, &verifier, &redirect_uri, result)
+    }
+
+    fn finish_loopback(
+        &mut self,
+        identity: &str,
+        verifier: &str,
+        redirect_uri: &str,
+        result: Result<String, TwitchError>,
+    ) -> Vec<Notice> {
+        let code = match result {
+            Ok(code) => code,
+            Err(error) => {
+                self.probe.twitch_error = Some(error.to_string());
+                return vec![Notice::error(
+                    "Twitch refused the authorization",
+                    error.to_string(),
+                )];
+            }
+        };
+        let oauth = match self.oauth() {
+            Ok(oauth) => oauth,
+            Err(error) => return vec![Notice::error("Twitch cannot exchange the code", error)],
+        };
+        match oauth.exchange_code(&code, verifier, redirect_uri) {
+            Ok(token) => self.finish_twitch_token(identity, token),
             Err(error) => {
                 self.probe.twitch_error = Some(error.to_string());
                 vec![Notice::error("Twitch refused the code", error.to_string())]
+            }
+        }
+    }
+
+    fn finish_twitch_token(&mut self, identity: &str, token: TwitchToken) -> Vec<Notice> {
+        let store = TwitchTokenStore::new(self.ctx.secrets.clone(), identity.to_string());
+        if let Err(error) = store.store(&token) {
+            return vec![Notice::error("The token was not stored", error.to_string())];
+        }
+        let meta = TwitchTokenMeta {
+            identity: identity.to_string(),
+            scopes: token.scopes.join(" "),
+            expires_at: token.expires_at,
+            updated_at: now_ms(),
+        };
+        if let Err(error) = self.ctx.storage.upsert_twitch_token(&meta) {
+            return vec![Notice::error(
+                "The token metadata was not stored",
+                error.to_string(),
+            )];
+        }
+        let client_id = twitch_client_id();
+        let activation = self
+            .state
+            .services()
+            .twitch
+            .activate_with_token(&client_id, identity, token);
+        self.pending = None;
+        self.probe.twitch_user_code = None;
+        self.probe.twitch_verification_uri = None;
+        match activation {
+            Ok(status) => {
+                self.probe.twitch_connected = status
+                    .get("connected")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                self.probe.twitch_error = None;
+                vec![Notice::success("Twitch connected", identity.to_string())]
+            }
+            Err(error) => {
+                self.probe.twitch_error = Some(error.message.to_string());
+                vec![Notice::error(
+                    "Twitch token stored but the live connection failed",
+                    error.message.to_string(),
+                )]
             }
         }
     }
@@ -1045,6 +1194,49 @@ impl Worker {
             )],
         }
     }
+}
+
+fn twitch_client_id() -> String {
+    std::env::var(TWITCH_CLIENT_ID_ENV)
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| DEFAULT_TWITCH_CLIENT_ID.to_string())
+}
+
+fn twitch_oauth_base() -> String {
+    std::env::var(TWITCH_OAUTH_URL_ENV)
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| DEFAULT_OAUTH_URL.to_string())
+}
+
+fn open_browser(url: &str) -> bool {
+    #[cfg(target_os = "linux")]
+    let mut command = {
+        let mut command = std::process::Command::new("xdg-open");
+        command.arg(url);
+        command
+    };
+    #[cfg(target_os = "macos")]
+    let mut command = {
+        let mut command = std::process::Command::new("open");
+        command.arg(url);
+        command
+    };
+    #[cfg(target_os = "windows")]
+    let mut command = {
+        let mut command = std::process::Command::new("cmd");
+        command.args(["/C", "start", "", url]);
+        command
+    };
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .is_ok()
 }
 
 fn publish(worker: &Arc<Mutex<Worker>>, events: &Sender<Event>, waker: &WakerSlot) {
@@ -1093,7 +1285,18 @@ async fn run(
                 let worker = worker.clone();
                 let events = events.clone();
                 let waker = waker.clone();
-                let _ = tokio::task::spawn_blocking(move || publish(&worker, &events, &waker)).await;
+                let _ = tokio::task::spawn_blocking(move || {
+                    let notices = worker.lock().expect("worker lock").poll_pending();
+                    for notice in notices {
+                        let _ = events.send(Event::Notice {
+                            level: notice.level,
+                            title: notice.title,
+                            detail: notice.detail,
+                        });
+                    }
+                    publish(&worker, &events, &waker);
+                })
+                .await;
             }
         }
     }

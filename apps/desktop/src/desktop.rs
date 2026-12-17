@@ -29,8 +29,9 @@ use crate::integrations::tts::{
     TtsConfig, TtsError, TtsService, TtsVendor, TtsVendorKind, VendorTtsConfig,
 };
 use crate::integrations::twitch::{
-    FakeTwitchClient, TwitchClient, TwitchConfig, TwitchError, TwitchEvent, TwitchEventKind,
-    TwitchEventSink, TwitchService, TwitchStatus, TwitchToken, all_scopes, scopes_for_binding,
+    DEFAULT_TWITCH_CLIENT_ID, FakeTwitchClient, TWITCH_CLIENT_ID_ENV, TwitchClient, TwitchConfig,
+    TwitchError, TwitchEvent, TwitchEventKind, TwitchEventSink, TwitchService, TwitchStatus,
+    TwitchToken, all_scopes, scopes_for_binding,
 };
 use crate::integrations::usage::{
     FileUsageSink, PersistedUsageCounter, UsageBudget, UsageLedger, UsageSink,
@@ -648,15 +649,12 @@ impl std::fmt::Debug for TwitchRuntime {
 }
 
 impl TwitchRuntime {
-    fn configured_client_id(core: &AppCore) -> String {
-        core.storage()
-            .setting("integration.twitch.client_id")
+    fn configured_client_id(_core: &AppCore) -> String {
+        std::env::var(TWITCH_CLIENT_ID_ENV)
             .ok()
-            .flatten()
-            .filter(|value| !value.trim().is_empty())
-            .unwrap_or_else(|| {
-                std::env::var(crate::integrations::twitch::TWITCH_CLIENT_ID_ENV).unwrap_or_default()
-            })
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| DEFAULT_TWITCH_CLIENT_ID.to_string())
     }
 
     fn configured_identity(core: &AppCore) -> String {

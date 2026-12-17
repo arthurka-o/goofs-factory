@@ -224,16 +224,9 @@ fn twitch_card(state: &Ui, pal: &Pal) -> El {
             .gap(8.0)
             .child(neutral_button(pal, "Connect").on_press(|s: &mut Ui| {
                 let identity = s.snapshot.integrations.twitch.identity.clone();
-                let client_id = s.snapshot.integrations.twitch.client_id.clone();
-                s.send(Command::TwitchConnect {
-                    identity,
-                    client_id,
-                });
+                s.send(Command::TwitchConnect { identity });
             }))
-            .child(
-                neutral_button(pal, "Check the code")
-                    .on_press(|s: &mut Ui| s.send(Command::TwitchPoll)),
-            )
+            .child(neutral_button(pal, "Check").on_press(|s: &mut Ui| s.send(Command::TwitchPoll)))
             .child(
                 neutral_button(pal, "Disconnect")
                     .on_press(|s: &mut Ui| s.send(Command::TwitchDisconnect)),

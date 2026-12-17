@@ -19,7 +19,9 @@ use crate::integrations::support::{
     now_ms, run_blocking, spawn_background, url_host,
 };
 
-/// The bundled public client id, overridable per install.
+/// The bundled public client id of the desktop app.
+pub const DEFAULT_TWITCH_CLIENT_ID: &str = "kgbg1ot5w4a0ft6uhpj2yezdfue7o3";
+/// Environment override of the bundled client id for development and tests.
 pub const TWITCH_CLIENT_ID_ENV: &str = "GOOFS_TWITCH_CLIENT_ID";
 /// EventSub websocket endpoint.
 pub const EVENTSUB_URL: &str = "wss://eventsub.wss.twitch.tv/ws";
@@ -74,7 +76,11 @@ pub struct TwitchConfig {
 impl Default for TwitchConfig {
     fn default() -> Self {
         Self {
-            client_id: std::env::var(TWITCH_CLIENT_ID_ENV).unwrap_or_default(),
+            client_id: std::env::var(TWITCH_CLIENT_ID_ENV)
+                .ok()
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty())
+                .unwrap_or_else(|| DEFAULT_TWITCH_CLIENT_ID.to_string()),
             identity: "default".to_string(),
             scopes: Vec::new(),
             eventsub_url: std::env::var(TWITCH_EVENTSUB_URL_ENV)
@@ -438,6 +444,17 @@ impl LoopbackAuthorization {
             }
         }
     }
+
+    /// Checks for a browser callback without blocking.
+    pub fn try_code(&self) -> Option<Result<String, TwitchError>> {
+        match self.receiver.try_recv() {
+            Ok(result) => Some(result),
+            Err(std_mpsc::TryRecvError::Empty) => None,
+            Err(std_mpsc::TryRecvError::Disconnected) => Some(Err(TwitchError::Transport(
+                "the browser callback ended before answering".to_string(),
+            ))),
+        }
+    }
 }
 
 /// Reads one callback request and answers the browser.
@@ -763,17 +780,15 @@ impl TwitchOAuth {
 
 /// Reads a token pair out of an OAuth answer.
 fn token_from_body(body: &Value) -> TwitchToken {
-    let scopes = body
-        .get("scope")
-        .and_then(|scope| scope.as_array())
-        .map(|scope| {
-            scope
-                .iter()
-                .filter_map(|value| value.as_str())
-                .map(|value| value.to_string())
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
+    let scopes = match body.get("scope") {
+        Some(Value::Array(scope)) => scope
+            .iter()
+            .filter_map(|value| value.as_str())
+            .map(|value| value.to_string())
+            .collect(),
+        Some(Value::String(scope)) => scope.split_whitespace().map(str::to_string).collect(),
+        _ => Vec::new(),
+    };
     let expires_in = body
         .get("expires_in")
         .and_then(|value| value.as_i64())
