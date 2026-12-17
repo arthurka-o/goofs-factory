@@ -264,7 +264,7 @@ const listFiles = (root: string): ReadonlyArray<string> => {
       if (statSync(path).isDirectory()) {
         walk(path)
       } else {
-        out.push(relative(root, path))
+        out.push(relative(root, path).replaceAll("\\", "/"))
       }
     }
   }
@@ -300,7 +300,7 @@ const main = (): void => {
     for (const root of generatedRoots) {
       for (const relativePath of listFiles(root)) {
         const absolute = resolve(root, relativePath)
-        const relativeToPackage = relative(packageRoot, absolute)
+        const relativeToPackage = relative(packageRoot, absolute).replaceAll("\\", "/")
         if (!artifacts.has(relativeToPackage)) {
           extra.push(relativeToPackage)
         }
