@@ -136,6 +136,7 @@ pub enum ModelTaskKind {
 #[serde(rename_all = "camelCase")]
 pub struct ModelRequest {
     pub id: String,
+    pub goof_id: String,
     pub kind: ModelTaskKind,
     pub goal: String,
     pub hints: Vec<String>,

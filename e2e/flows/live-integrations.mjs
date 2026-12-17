@@ -24,6 +24,11 @@ async function startSlowLlm() {
   const gate = new Promise((resolve) => { release = resolve; });
   let started = false;
   const calls = [];
+  const fixtureDir = join(repoRoot, "e2e", "fixtures", "contract-violation");
+  const fixtureFiles = Object.fromEntries(
+    ["goof.json", "state.ts", "controls.ts", "logic.ts", "view.tsx", "panel.tsx", "logic.test.ts"]
+      .map((name) => [name, readFileSync(join(fixtureDir, name), "utf8")]),
+  );
   const server = createHttpServer((req, res) => {
     const chunks = [];
     req.on("data", (chunk) => chunks.push(chunk));
@@ -34,13 +39,26 @@ async function startSlowLlm() {
         return;
       }
       started = true;
-      calls.push({ headers: req.headers, body: Buffer.concat(chunks).toString("utf8") });
+      const body = Buffer.concat(chunks).toString("utf8");
+      calls.push({ headers: req.headers, body });
+      let content = "slow completion";
+      if (body.includes("Goofs Factory goof generator")) {
+        const match = body.match(/Goof id: ([a-z0-9-]+)/);
+        const id = match ? match[1] : "model-draft";
+        const files = {};
+        for (const [name, source] of Object.entries(fixtureFiles)) {
+          files[name] = source.replaceAll("contract-violation", id).replaceAll("Contract Violation", "Model Draft");
+        }
+        content = JSON.stringify(files);
+      } else if (body.includes("Goofs Factory agent")) {
+        content = JSON.stringify({ message: "broker agent reply" });
+      }
       await gate;
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({
         id: "slow-llm",
         object: "chat.completion",
-        choices: [{ index: 0, message: { role: "assistant", content: "slow completion" }, finish_reason: "stop" }],
+        choices: [{ index: 0, message: { role: "assistant", content }, finish_reason: "stop" }],
         usage: { prompt_tokens: 5, completion_tokens: 2, total_tokens: 7 },
       }));
     });
@@ -196,6 +214,33 @@ export default async function run() {
     const slowFinal = await desktop.rpc("instances.state", { instanceId: "slow" });
     assert(slowFinal.state.chatCount === 1 && slowFinal.state.lastChat === "during slow" && slowFinal.state.error === "", "the async effect preserves chat state and has no error");
     assert(slowLlm.calls.length === 1 && slowLlm.calls[0].headers.authorization === "Bearer live-byok-key", "the slow LLM effect reached the BYOK vendor");
+
+    const modelGeneration = await desktop.rpc("goofs.generate", {
+      goal: "a broker generated counter",
+      id: "model-draft",
+      name: "Model Draft",
+      hints: ["use the broker"],
+      permissions: [],
+      integrations: [],
+    });
+    const modelJob = await waitFor(async () => {
+      const job = await desktop.rpc("goofs.job", { jobId: modelGeneration.id });
+      return ["succeeded", "failed", "cancelled"].includes(job.status) ? job : null;
+    }, { timeout: 40_000, interval: 100, label: "broker draft job" });
+    const modelCandidates = await desktop.rpc("goofs.candidates", { goofId: "model-draft" });
+    const modelCandidate = modelCandidates.find((item) => item.id === modelJob.candidateId);
+    assert(modelJob.status === "succeeded" && modelJob.candidateId, "the release model broker generates a draft candidate");
+    assert(modelCandidate && modelCandidate.status === "ready", "the broker-generated draft passes the staged checks");
+    assert(modelCandidate.report.checks.validate?.ok === true && modelCandidate.report.checks.typecheck?.ok === true && modelCandidate.report.checks.lint?.ok === true, "the broker-generated draft validates, typechecks and lints");
+    assert(slowLlm.calls.some((call) => call.body.includes("Goofs Factory goof generator") && call.body.includes("a broker generated counter")), "the draft prompt carries the harness guidance and the goal");
+
+    const brokerSession = await desktop.rpc("agent.session.create", { kind: "app", title: "broker agent" });
+    const brokerTurn = await desktop.rpc("agent.session.message", {
+      sessionId: brokerSession.id,
+      content: "hello from the live agent",
+    });
+    assert(brokerTurn.status === "completed" && brokerTurn.messages.some((message) => message.role === "assistant" && message.content === "broker agent reply"), "the release agent broker completes a session turn");
+    assert(slowLlm.calls.some((call) => call.body.includes("Goofs Factory agent") && call.body.includes("hello from the live agent")), "the agent turn reached the configured model with its prompt");
 
     const contractSource = join(repoRoot, "e2e", "fixtures", "contract-violation");
     const contractDest = join(desktop.profile, "workspace", "goofs", "contract-violation");

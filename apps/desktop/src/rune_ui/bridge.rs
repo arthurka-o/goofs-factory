@@ -386,10 +386,26 @@ impl Worker {
                 action_id,
                 payload,
             } => match panel_host::dispatch(&self.ctx, &panel_id, &action_id, payload) {
-                Ok(()) => vec![Notice::info(
-                    "Action queued",
-                    format!("{panel_id} · {action_id}"),
-                )],
+                Ok(()) => match self
+                    .state
+                    .services()
+                    .instances
+                    .drain_panel_actions(&panel_id)
+                {
+                    Ok(outcome)
+                        if outcome.get("applied").and_then(Value::as_u64).unwrap_or(0) > 0 =>
+                    {
+                        vec![Notice::success(
+                            "Action applied",
+                            format!("{panel_id} · {action_id}"),
+                        )]
+                    }
+                    Ok(_) => vec![Notice::info(
+                        "Action queued",
+                        format!("{panel_id} · {action_id}"),
+                    )],
+                    Err(error) => vec![Notice::error("The panel action failed", error.to_string())],
+                },
                 Err(error) => vec![Notice::error("The action was refused", error)],
             },
         }

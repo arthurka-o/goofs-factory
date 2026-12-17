@@ -4,16 +4,14 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
-use goofs_protocol::{
-    PanelAction, PanelManifest, PanelNodeKind, PanelPropValue, PanelTree, PanelUiNode,
-};
+use goofs_protocol::{PanelManifest, PanelNodeKind, PanelPropValue, PanelTree, PanelUiNode};
 use rune::{El, ScrollSpec, col, el, row, spacer, text, text_input};
 use serde_json::{Value, json};
 
+pub use crate::goofs::panel::{PANEL_ACTION_JOURNAL, PANEL_FILE};
 use crate::goofs::panel::{
     PanelStatus, PanelStore, panel_manifest, parse_panel_tree, validate_panel_tree,
 };
-use crate::runner::{CapabilityGate, GrantSet};
 
 use super::Ui;
 use super::model::CoreCtx;
@@ -21,16 +19,10 @@ use super::theme::{
     BADGE, CARD_RADIUS, H1, H2, H3, Pal, ROW_H, ROW_RADIUS, Tone, UI, UI_MED, UI_SMALL,
 };
 
-/// The compiled tree a workspace goof or a panel pack may hold.
-pub const PANEL_FILE: &str = "panel.json";
 /// Most panel bytes the host reads.
 pub const MAX_PANEL_BYTES: usize = 512 * 1024;
 /// Most panels the host lists.
 pub const MAX_PANELS: usize = 32;
-/// Most actions one panel queues for the core.
-pub const MAX_JOURNAL: usize = 64;
-/// Settings key prefix of the action queue the core drains.
-pub const PANEL_ACTION_JOURNAL: &str = "panel.actions.";
 /// Deepest tree the renderer walks.
 const MAX_RENDER_DEPTH: usize = 24;
 /// Deepest state path the host resolves.
@@ -306,49 +298,7 @@ pub fn dispatch(
     action_id: &str,
     payload: Option<Value>,
 ) -> Result<(), String> {
-    let store = PanelStore::new(ctx.storage.clone());
-    let active = store
-        .active(panel_id)
-        .map_err(|error| error.to_string())?
-        .ok_or_else(|| "the panel does not contribute".to_string())?;
-    let derived = validate_panel_tree(&active.tree).map_err(|error| error.to_string())?;
-    if !derived.actions.iter().any(|declared| declared == action_id) {
-        return Err(format!("the accepted tree does not declare {action_id}"));
-    }
-    let mut grants = GrantSet::for_digest(active.tree_fingerprint.clone());
-    for capability in &active.capabilities {
-        let action = serde_json::to_value(capability.action)
-            .ok()
-            .and_then(|value| value.as_str().map(str::to_string))
-            .unwrap_or_default();
-        grants.allow(action, capability.resource.clone());
-    }
-    let gate = CapabilityGate::new(Vec::new(), grants);
-    if !gate.allows("controls.update", "controls") {
-        return Err("the capability gate denies controls.update".to_string());
-    }
-    let action = PanelAction {
-        panel_id: panel_id.to_string(),
-        action_id: action_id.to_string(),
-        payload,
-    };
-    action.validate().map_err(|error| error.message.clone())?;
-    let key = format!("{PANEL_ACTION_JOURNAL}{panel_id}");
-    let mut queue: Vec<Value> = ctx
-        .storage
-        .setting(&key)
-        .ok()
-        .flatten()
-        .and_then(|raw| serde_json::from_str::<Vec<Value>>(&raw).ok())
-        .unwrap_or_default();
-    queue.push(serde_json::to_value(&action).unwrap_or(Value::Null));
-    if queue.len() > MAX_JOURNAL {
-        let overflow = queue.len() - MAX_JOURNAL;
-        queue.drain(..overflow);
-    }
-    let encoded = serde_json::to_string(&queue).map_err(|error| error.to_string())?;
-    ctx.storage
-        .set_setting(&key, &encoded)
+    crate::goofs::panel::dispatch_panel_action(&ctx.storage, panel_id, action_id, payload)
         .map_err(|error| error.to_string())
 }
 
@@ -434,13 +384,33 @@ fn action_prop(node: &PanelUiNode, name: &str) -> Option<String> {
     }
 }
 
-/// The action a node dispatches: its own prop first, then the node binding.
+/// The action a node dispatches: its own prop first, then the node binding, then a control default.
 fn node_action(node: &PanelUiNode) -> Option<String> {
-    action_prop(node, "action").or_else(|| {
-        node.binding
-            .as_ref()
-            .and_then(|binding| binding.action_id.clone())
-    })
+    action_prop(node, "action")
+        .or_else(|| {
+            node.binding
+                .as_ref()
+                .and_then(|binding| binding.action_id.clone())
+        })
+        .or_else(|| implicit_action(node))
+}
+
+fn implicit_action(node: &PanelUiNode) -> Option<String> {
+    if !matches!(
+        node.kind,
+        PanelNodeKind::UiToggle
+            | PanelNodeKind::UiSlider
+            | PanelNodeKind::UiSelect
+            | PanelNodeKind::UiInput
+    ) {
+        return None;
+    }
+    let control = node_state_path(node)
+        .and_then(|path| path.strip_prefix("state.").map(str::to_string))
+        .and_then(|rest| rest.rsplit('.').next().map(str::to_string))
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| node.id.clone());
+    Some(format!("action.{control}"))
 }
 
 fn node_state_path(node: &PanelUiNode) -> Option<String> {
