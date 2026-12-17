@@ -387,6 +387,43 @@ fn obs_card(state: &Ui, pal: &Pal) -> El {
         "Recording",
         if obs.recording { "yes" } else { "no" },
     ));
+    for pending in &obs.pending {
+        let allow_id = pending.id.clone();
+        let deny_id = pending.id.clone();
+        out = out.child(
+            row()
+                .w_full()
+                .gap(8.0)
+                .items_center()
+                .child(
+                    col()
+                        .grow(1.0)
+                        .gap(2.0)
+                        .child(
+                            text(format!("{} {}", pending.operation, pending.target))
+                                .font(UI)
+                                .color(pal.text),
+                        )
+                        .child(
+                            text(format!("{} -> {}", pending.before, pending.after))
+                                .font(UI_SMALL)
+                                .color(pal.text_muted),
+                        ),
+                )
+                .child(neutral_button(pal, "Allow").on_press(move |s: &mut Ui| {
+                    s.send(Command::ObsConfirm {
+                        id: allow_id.clone(),
+                        allow: true,
+                    })
+                }))
+                .child(neutral_button(pal, "Deny").on_press(move |s: &mut Ui| {
+                    s.send(Command::ObsConfirm {
+                        id: deny_id.clone(),
+                        allow: false,
+                    })
+                })),
+        );
+    }
     if obs.pending_reverts > 0 {
         out = out.child(status_dot(
             pal,
@@ -447,9 +484,13 @@ fn write_mode_chip(state: &Ui, pal: &Pal, value: &str) -> El {
         } else {
             pal.text
         }));
+    let key = match &state.snapshot.integrations.obs.instance_id {
+        Some(id) => format!("{}.{}", crate::rune_ui::model::KEY_OBS_MODE, id),
+        None => crate::rune_ui::model::KEY_OBS_MODE.to_string(),
+    };
     chip.on_press(move |s: &mut Ui| {
         s.send(Command::SetSetting {
-            key: crate::rune_ui::model::KEY_OBS_MODE.to_string(),
+            key: key.clone(),
             value: value.clone(),
         })
     })

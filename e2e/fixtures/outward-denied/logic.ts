@@ -8,6 +8,7 @@ export default defineGoof<State>({
     mode: "idle",
     denied: false,
     error: "",
+    observed: "",
   },
   async run(ctx) {
     for (;;) {
@@ -15,6 +16,11 @@ export default defineGoof<State>({
       if (!event) break;
       if (event.type !== "custom") continue;
       const state = hydrate(ctx.state);
+      if (event.name.startsWith("obs.")) {
+        state.observed = event.name;
+        await ctx.setState({ ...state });
+        continue;
+      }
       state.mode = event.name;
       try {
         if (event.name === "obs") {

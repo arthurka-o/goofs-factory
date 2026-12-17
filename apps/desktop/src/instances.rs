@@ -862,7 +862,7 @@ impl InstanceManager {
                             let effect_id = effect_id.clone();
                             move || {
                                 let (outcome, overlay) =
-                                    manager.resolve_effect(&effect_for_thread, at_ms);
+                                    manager.resolve_effect(&instance, &effect_for_thread, at_ms);
                                 manager
                                     .finish_async_effect(&instance, &effect_id, outcome, overlay);
                             }
@@ -878,7 +878,7 @@ impl InstanceManager {
                     seen.push(json!({ "id": id, "effect": effect, "pending": true }));
                     continue;
                 }
-                let (outcome, overlay) = self.resolve_effect(&effect, at_ms);
+                let (outcome, overlay) = self.resolve_effect(instance_id, &effect, at_ms);
                 if let Some(message) = overlay {
                     if message.get("type").and_then(Value::as_str) == Some("scene.spec") {
                         active.boot.scene_spec = message.get("spec").cloned();
@@ -893,7 +893,12 @@ impl InstanceManager {
         Ok(seen)
     }
 
-    fn resolve_effect(&self, effect: &HostEffect, at_ms: i64) -> (EffectOutcome, Option<Value>) {
+    fn resolve_effect(
+        &self,
+        instance_id: &str,
+        effect: &HostEffect,
+        at_ms: i64,
+    ) -> (EffectOutcome, Option<Value>) {
         match effect {
             HostEffect::SceneDraw {
                 scene_id,
@@ -998,7 +1003,7 @@ impl InstanceManager {
                 Ok(value) => (EffectOutcome::ok(value), None),
                 Err(error) => (EffectOutcome::failed(error.tag, error.message), None),
             },
-            other => match self.resolve_live(other) {
+            other => match self.resolve_live(instance_id, other) {
                 Ok(value) => (EffectOutcome::ok(value), None),
                 Err(error) => (EffectOutcome::failed(error.tag, error.message), None),
             },
@@ -1072,7 +1077,7 @@ impl InstanceManager {
         Ok((outcome, message))
     }
 
-    fn resolve_live(&self, effect: &HostEffect) -> GoofResult<Value> {
+    fn resolve_live(&self, instance_id: &str, effect: &HostEffect) -> GoofResult<Value> {
         let live = self
             .live
             .lock()
@@ -1100,7 +1105,7 @@ impl InstanceManager {
                 target,
                 operation,
                 value,
-            } => resolve_live_obs_write(&live.obs, target, operation, value),
+            } => resolve_live_obs_write(&live.obs, instance_id, target, operation, value),
             HostEffect::Twitch { binding, args } => live.twitch.live_effect(binding, args),
             HostEffect::ChatSend { channel, text, .. } => live
                 .twitch
@@ -1257,6 +1262,30 @@ impl InstanceManager {
         let mut updated = Vec::new();
         for id in ids {
             let event = HostEvent::Twitch {
+                kind: kind.to_string(),
+                payload: payload.clone(),
+            };
+            if self.apply_event(&id, event, now_ms()).is_ok() {
+                updated.push(id);
+            }
+        }
+        Value::Array(updated.into_iter().map(Value::String).collect())
+    }
+
+    /// Pushes an OBS change event into every granted running instance.
+    pub fn deliver_obs_event(&self, kind: &str, payload: Value) -> Value {
+        let ids: Vec<String> = {
+            let map = self.lock();
+            map.iter()
+                .filter(|(_, active)| {
+                    active.status == "running" && active.grants.covers("obs.state.read", "obs")
+                })
+                .map(|(id, _)| id.clone())
+                .collect()
+        };
+        let mut updated = Vec::new();
+        for id in ids {
+            let event = HostEvent::Obs {
                 kind: kind.to_string(),
                 payload: payload.clone(),
             };
@@ -2101,6 +2130,22 @@ fn host_event_from_value(value: &Value, at_ms: i64) -> GoofResult<HostEvent> {
                 payload,
             })
         }
+        "obs" => {
+            let obs_kind = value
+                .get("kind")
+                .or_else(|| value.get("name"))
+                .and_then(Value::as_str)
+                .unwrap_or("event")
+                .to_string();
+            let payload = value
+                .get("payload")
+                .cloned()
+                .unwrap_or_else(|| value.clone());
+            Ok(HostEvent::Obs {
+                kind: obs_kind,
+                payload,
+            })
+        }
         "custom" => Ok(HostEvent::Custom {
             name: value
                 .get("name")
@@ -2146,6 +2191,13 @@ fn host_event_from_value(value: &Value, at_ms: i64) -> GoofResult<HostEvent> {
                 .cloned()
                 .unwrap_or_else(|| value.clone()),
         }),
+        other if other.starts_with("obs.") => Ok(HostEvent::Obs {
+            kind: other.trim_start_matches("obs.").to_string(),
+            payload: value
+                .get("payload")
+                .cloned()
+                .unwrap_or_else(|| value.clone()),
+        }),
         other => Err(GoofError::new(
             "invalid_request",
             format!("unknown host event type: {other}"),
@@ -2156,6 +2208,7 @@ fn host_event_from_value(value: &Value, at_ms: i64) -> GoofResult<HostEvent> {
 
 fn resolve_live_obs_write(
     obs: &crate::desktop::ObsRuntime,
+    instance_id: &str,
     target: &str,
     operation: &str,
     value: &Value,
@@ -2165,6 +2218,7 @@ fn resolve_live_obs_write(
     match operation {
         "scene.switch" => {
             let response = obs.write(&json!({
+                "instanceId": instance_id,
                 "operation": "scene.switch",
                 "target": target,
             }))?;
@@ -2182,6 +2236,7 @@ fn resolve_live_obs_write(
                     .and_then(Value::as_bool)
                 {
                     results.push(obs.write(&json!({
+                        "instanceId": instance_id,
                         "operation": "input.mute",
                         "target": target,
                         "muted": muted,
@@ -2189,6 +2244,7 @@ fn resolve_live_obs_write(
                 }
                 if let Some(volume) = object.get("volume").and_then(Value::as_f64) {
                     results.push(obs.write(&json!({
+                        "instanceId": instance_id,
                         "operation": "input.volume",
                         "target": target,
                         "volume": volume,
@@ -2196,12 +2252,14 @@ fn resolve_live_obs_write(
                 }
             } else if let Some(muted) = value.as_bool() {
                 results.push(obs.write(&json!({
+                    "instanceId": instance_id,
                     "operation": "input.mute",
                     "target": target,
                     "muted": muted,
                 }))?);
             } else if let Some(volume) = value.as_f64() {
                 results.push(obs.write(&json!({
+                    "instanceId": instance_id,
                     "operation": "input.volume",
                     "target": target,
                     "volume": volume,
@@ -2216,6 +2274,7 @@ fn resolve_live_obs_write(
                 .or_else(|| value.get("enabled").and_then(Value::as_bool))
                 .unwrap_or(false);
             let response = obs.write(&json!({
+                "instanceId": instance_id,
                 "operation": "filter.enabled",
                 "target": target,
                 "enabled": enabled,
@@ -2227,6 +2286,7 @@ fn resolve_live_obs_write(
         }
         "input.mute" | "input.volume" | "filter.enabled" => {
             let mut params = json!({
+                "instanceId": instance_id,
                 "operation": operation,
                 "target": target,
             });

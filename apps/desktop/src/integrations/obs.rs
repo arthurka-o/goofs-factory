@@ -82,6 +82,7 @@ impl Default for ObsConfig {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ObsResult {
     Applied,
+    Pending { id: String },
     Rejected { reason: String },
     Offline,
     RateLimited,
@@ -120,6 +121,23 @@ pub trait ObsClient: Send + Sync {
     fn set_input_volume(&self, input: &str, volume: f32) -> Result<ObsResult, ObsError>;
     /// Enables or disables a filter.
     fn set_filter_enabled(&self, filter: &str, enabled: bool) -> Result<ObsResult, ObsError>;
+    /// Whether one input is muted.
+    fn read_input_muted(&self, input: &str) -> Result<bool, ObsError>;
+    /// The volume multiplier of one input.
+    fn read_input_volume(&self, input: &str) -> Result<f32, ObsError>;
+    /// Whether one filter is enabled.
+    fn read_filter_enabled(&self, source: &str, filter: &str) -> Result<bool, ObsError>;
+    /// Whether one scene item is enabled.
+    fn read_scene_item_enabled(&self, scene: &str, item_id: i64) -> Result<bool, ObsError>;
+    /// Enables or disables one scene item.
+    fn set_scene_item_enabled(
+        &self,
+        scene: &str,
+        item_id: i64,
+        enabled: bool,
+    ) -> Result<ObsResult, ObsError>;
+    /// Puts one journalled write back without recording a new entry.
+    fn revert_write(&self, write: &ObsWrite) -> Result<ObsResult, ObsError>;
 }
 
 /// The requests this integration may send; every other request type stays out.
@@ -818,6 +836,49 @@ impl ObsClient for ObsWebSocketClient {
             enabled.to_string(),
         )
     }
+
+    fn read_input_muted(&self, input: &str) -> Result<bool, ObsError> {
+        ObsWebSocketClient::input_muted(self, input)
+    }
+
+    fn read_input_volume(&self, input: &str) -> Result<f32, ObsError> {
+        ObsWebSocketClient::input_volume(self, input)
+    }
+
+    fn read_filter_enabled(&self, source: &str, filter: &str) -> Result<bool, ObsError> {
+        let data = self.request(
+            ObsRequest::GetSourceFilter,
+            json!({ "sourceName": source, "filterName": filter }),
+        )?;
+        Ok(data
+            .get("filterEnabled")
+            .and_then(|value| value.as_bool())
+            .unwrap_or(false))
+    }
+
+    fn read_scene_item_enabled(&self, scene: &str, item_id: i64) -> Result<bool, ObsError> {
+        let data = self.request(
+            ObsRequest::GetSceneItemEnabled,
+            json!({ "sceneName": scene, "sceneItemId": item_id }),
+        )?;
+        Ok(data
+            .get("sceneItemEnabled")
+            .and_then(|value| value.as_bool())
+            .unwrap_or(false))
+    }
+
+    fn set_scene_item_enabled(
+        &self,
+        scene: &str,
+        item_id: i64,
+        enabled: bool,
+    ) -> Result<ObsResult, ObsError> {
+        ObsWebSocketClient::set_scene_item_enabled(self, scene, item_id, enabled)
+    }
+
+    fn revert_write(&self, write: &ObsWrite) -> Result<ObsResult, ObsError> {
+        ObsWebSocketClient::revert_write(self, write)
+    }
 }
 
 impl Drop for ObsWebSocketClient {
@@ -1355,5 +1416,139 @@ impl ObsClient for FakeObsClient {
             after: enabled.to_string(),
         });
         Ok(ObsResult::Applied)
+    }
+
+    fn read_input_muted(&self, input: &str) -> Result<bool, ObsError> {
+        Ok(self.input_muted(input))
+    }
+
+    fn read_input_volume(&self, input: &str) -> Result<f32, ObsError> {
+        Ok(self.input_volume(input))
+    }
+
+    fn read_filter_enabled(&self, source: &str, filter: &str) -> Result<bool, ObsError> {
+        Ok(self
+            .filters
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(&format!("{source}/{filter}"))
+            .copied()
+            .unwrap_or(false))
+    }
+
+    fn read_scene_item_enabled(&self, scene: &str, item_id: i64) -> Result<bool, ObsError> {
+        Ok(self.item_enabled(scene, item_id))
+    }
+
+    fn set_scene_item_enabled(
+        &self,
+        scene: &str,
+        item_id: i64,
+        enabled: bool,
+    ) -> Result<ObsResult, ObsError> {
+        if let Some(result) = self.guard_write() {
+            return Ok(result);
+        }
+        let before = self.item_enabled(scene, item_id);
+        self.set_item_enabled(scene, item_id, enabled);
+        self.journal.record(ObsWrite {
+            target: format!("{scene}#{item_id}"),
+            operation: "scene.item.enabled".to_string(),
+            before: before.to_string(),
+            after: enabled.to_string(),
+        });
+        Ok(ObsResult::Applied)
+    }
+
+    fn revert_write(&self, write: &ObsWrite) -> Result<ObsResult, ObsError> {
+        if self.offline.load(Ordering::SeqCst) {
+            return Ok(ObsResult::Offline);
+        }
+        match write.operation.as_str() {
+            "scene.switch" => {
+                let mut state = self
+                    .state
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                if !state.scenes.iter().any(|scene| scene == &write.before) {
+                    return Ok(ObsResult::Rejected {
+                        reason: format!("obs has no scene named {}", write.before),
+                    });
+                }
+                state.current_scene = Some(write.before.clone());
+                Ok(ObsResult::Applied)
+            }
+            "scene.item.enabled" => {
+                let Some((scene, item)) = write.target.split_once('#') else {
+                    return Ok(ObsResult::Rejected {
+                        reason: "the journalled write cannot be reverted".to_string(),
+                    });
+                };
+                let Ok(item_id) = item.parse::<i64>() else {
+                    return Ok(ObsResult::Rejected {
+                        reason: "the journalled write cannot be reverted".to_string(),
+                    });
+                };
+                let Ok(enabled) = write.before.parse::<bool>() else {
+                    return Ok(ObsResult::Rejected {
+                        reason: "the journalled write cannot be reverted".to_string(),
+                    });
+                };
+                self.set_item_enabled(scene, item_id, enabled);
+                Ok(ObsResult::Applied)
+            }
+            "input.mute" => {
+                let Ok(muted) = write.before.parse::<bool>() else {
+                    return Ok(ObsResult::Rejected {
+                        reason: "the journalled write cannot be reverted".to_string(),
+                    });
+                };
+                let mut inputs = self
+                    .inputs
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                let Some(entry) = inputs.get_mut(&write.target) else {
+                    return Ok(ObsResult::Rejected {
+                        reason: format!("obs has no input named {}", write.target),
+                    });
+                };
+                entry.0 = muted;
+                Ok(ObsResult::Applied)
+            }
+            "input.volume" => {
+                let Ok(volume) = write.before.parse::<f32>() else {
+                    return Ok(ObsResult::Rejected {
+                        reason: "the journalled write cannot be reverted".to_string(),
+                    });
+                };
+                let mut inputs = self
+                    .inputs
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                let Some(entry) = inputs.get_mut(&write.target) else {
+                    return Ok(ObsResult::Rejected {
+                        reason: format!("obs has no input named {}", write.target),
+                    });
+                };
+                entry.1 = volume;
+                Ok(ObsResult::Applied)
+            }
+            "filter.enabled" => {
+                let Ok(enabled) = write.before.parse::<bool>() else {
+                    return Ok(ObsResult::Rejected {
+                        reason: "the journalled write cannot be reverted".to_string(),
+                    });
+                };
+                let mut filters = self
+                    .filters
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                filters.insert(write.target.clone(), enabled);
+                Ok(ObsResult::Applied)
+            }
+            _ => Ok(ObsResult::Rejected {
+                reason: "the journalled write cannot be reverted".to_string(),
+            }),
+        }
     }
 }

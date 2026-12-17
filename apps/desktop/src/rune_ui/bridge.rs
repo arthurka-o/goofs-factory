@@ -25,7 +25,7 @@ use crate::storage::{SessionRecord, TwitchTokenMeta, now_ms};
 
 use super::model::{
     self, CoreCtx, Focus, GoofRow, KEY_OBS_MODE, KEY_OBS_URL, KEY_THEME, KEY_TWITCH_IDENTITY,
-    Probe, Snapshot,
+    ObsPendingRow, Probe, Snapshot,
 };
 use super::panel_host::{self, PanelEntry};
 
@@ -118,6 +118,10 @@ pub enum Command {
         write_mode: String,
     },
     ObsRefresh,
+    ObsConfirm {
+        id: String,
+        allow: bool,
+    },
     TwitchConnect {
         identity: String,
     },
@@ -193,6 +197,14 @@ impl Notice {
     fn error(title: impl Into<String>, detail: impl Into<String>) -> Self {
         Self {
             level: Level::Error,
+            title: title.into(),
+            detail: detail.into(),
+        }
+    }
+
+    fn warning(title: impl Into<String>, detail: impl Into<String>) -> Self {
+        Self {
+            level: Level::Warning,
             title: title.into(),
             detail: detail.into(),
         }
@@ -280,6 +292,7 @@ impl Worker {
             self.panels = model::load_panels(&self.ctx);
             self.panels_at = now;
         }
+        self.refresh_obs_pending();
         model::build(
             &self.ctx,
             &self.focus,
@@ -353,6 +366,41 @@ impl Worker {
             Command::ObsRefresh => {
                 self.probe_obs();
                 Vec::new()
+            }
+            Command::ObsConfirm { id, allow } => {
+                match self
+                    .state
+                    .services()
+                    .obs
+                    .confirm(&serde_json::json!({ "id": id, "allow": allow }))
+                {
+                    Ok(value) => {
+                        let applied =
+                            value.get("result") == Some(&Value::String("Applied".to_string()));
+                        let denied = value
+                            .get("denied")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false);
+                        self.refresh_obs_pending();
+                        if applied {
+                            vec![Notice::success("OBS write applied", id)]
+                        } else if denied {
+                            vec![Notice::info("OBS write denied", id)]
+                        } else {
+                            vec![Notice::warning(
+                                "The OBS write was not applied",
+                                value
+                                    .get("result")
+                                    .map(Value::to_string)
+                                    .unwrap_or_default(),
+                            )]
+                        }
+                    }
+                    Err(error) => vec![Notice::error(
+                        "The OBS decision failed",
+                        error.message.to_string(),
+                    )],
+                }
             }
             Command::TwitchConnect { identity } => self.twitch_begin(&identity),
             Command::TwitchDeviceCode { identity } => self.twitch_device_code(&identity),
@@ -856,6 +904,20 @@ impl Worker {
         notices
     }
 
+    fn refresh_obs_pending(&mut self) {
+        let instance = self
+            .focus
+            .instance_id
+            .clone()
+            .unwrap_or_else(|| "host".to_string());
+        let value = self
+            .state
+            .services()
+            .obs
+            .pending(&serde_json::json!({ "instanceId": instance }));
+        self.probe.obs_pending = obs_pending_rows(&value);
+    }
+
     fn probe_obs(&mut self) {
         let url = self
             .ctx
@@ -921,6 +983,7 @@ impl Worker {
                 self.probe.obs_error = Some(error.message.to_string());
             }
         }
+        self.refresh_obs_pending();
     }
 
     fn oauth(&self) -> Result<TwitchOAuth, String> {
@@ -1535,4 +1598,47 @@ impl Bridge {
         }
         out
     }
+}
+
+/// Parses the pending OBS writes of a runtime response.
+pub(crate) fn obs_pending_rows(value: &Value) -> Vec<ObsPendingRow> {
+    value
+        .get("pending")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| {
+                    Some(ObsPendingRow {
+                        id: item.get("id")?.as_str()?.to_string(),
+                        instance_id: item
+                            .get("instanceId")
+                            .and_then(Value::as_str)
+                            .unwrap_or("host")
+                            .to_string(),
+                        operation: item
+                            .get("operation")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_string(),
+                        target: item
+                            .get("target")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_string(),
+                        before: item
+                            .get("before")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_string(),
+                        after: item
+                            .get("after")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_string(),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }

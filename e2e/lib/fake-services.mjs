@@ -129,7 +129,12 @@ export async function startFakeObs(options = {}) {
       }
     };
   });
-  return { ...ws, state, requests, authFailures };
+  const emit = (eventType, eventData = {}, eventIntent = 0) => {
+    for (const client of ws.clients) {
+      client.send({ op: 5, d: { eventType, eventIntent, eventData } });
+    }
+  };
+  return { ...ws, state, requests, authFailures, emit };
 }
 
 export async function startFakeTwitch(options = {}) {
