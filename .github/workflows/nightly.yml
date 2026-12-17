@@ -23,7 +23,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 26
-      - run: corepack enable && pnpm install --frozen-lockfile
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.5.1
+      - run: pnpm install --frozen-lockfile
       - run: pnpm build:harness && pnpm build:overlay
       - run: cargo build -p goofs-desktop --no-default-features --features headless,test-tooling,rune-ui
       - run: node e2e/run.mjs perf-soak
