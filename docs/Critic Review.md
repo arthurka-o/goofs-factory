@@ -25,7 +25,7 @@ Legend: **Fixed** / **Partial** / **Open**.
 
 | ID | Finding | Status | Notes / next work |
 |---|---|---|---|
-| H6 | Release builds include Rune `tooling`/`devtools`. | **Open** | Fix `Cargo.toml` feature wiring and add a release-binary rejection test. |
+| H6 | Release builds include Rune `tooling`/`devtools`. | **Fixed** | Workspace `rune` dependency and `apps/desktop` default features exclude `tooling`/`devtools`; they are opt-in through the desktop `tooling` feature. `security-guardrails.mjs` checks the default feature graph with `cargo tree`. |
 | H7 | Generation and in-app AI are fake in release. | **Open** | Wire `ModelBroker`/`AgentModelBroker` over managed/BYOK broker, read `packages/harness/prompts`, replace fixed draft template. |
 | H8 | Goof control panels are not reachable in the Rune UI and panel actions do nothing. | **Open** | Compile/install `panel.json` during validation/acceptance, render panels in Studio, drain `panel.actions.<id>` into instance controls. |
 | H9 | Overlay audio/TTS/assets path is stubbed or unwired. | **Open** | Publish `audio.play` cues/data to overlay, populate boot assets/audio cues, make live TTS return usable audio. |
@@ -34,8 +34,8 @@ Legend: **Fixed** / **Partial** / **Open**.
 | H12 | Twitch live surface has missing operations and untested PKCE. | **Open** | Implement chat history cache, channel-point management, poll/prediction end/update; test loopback PKCE/device code/EventSub reconnect. |
 | H13 | Sidecar confinement and resource shipping fall short. | **Open** | Pinned Node runtime in resources, OS confinement, heap/process limits, remove checkout fallbacks. |
 | H14 | No desktop update/library trust path; library accepts unsigned artifacts by default. | **Partial** | Fixed: library now fails closed without a pinned key; signatures/hashes verified; update client verifies manifest signature and monotonic sequence, downloads verified artifacts. Missing: bundled public key in resources/packaging, update installer/rollback/freeze policy, desktop e2e for library install (covered in desktop-server with fake server). |
-| H15 | Instance readiness/fingerprint gating not enforced on start; no restart recovery. | **Partial** | Consent gating is enforced and readiness reports consent blocks; stale-surface/fingerprint pause still only reachable via `goofs.readiness` RPC, not enforced in `start`; no boot recovery of running instances. |
-| H16 | Runtime state/control contracts are not validated on publish. | **Open** | Compile state/control schema into Rust validator and enforce on load/each publish/each control set. |
+| H15 | Instance readiness/fingerprint gating not enforced on start; no restart recovery. | **Fixed** | `InstanceManager::start` runs `GoofService::evaluate_instance` and refuses non-ready instances with `instance_not_ready` (manifest staleness, surface fingerprints, extension deps, consent, contract compatibility, stored state validity); `create` pins the instance contract; `DesktopServices::new` calls `recover_running` to restart instances left running or leave them paused. The test-channel reset wrapper previews compatibility first so a non-mutating confirmation check does not stop a running instance. `live-integrations.mjs` asserts stale start refusal/readiness and restart recovery. |
+| H16 | Runtime state/control contracts are not validated on publish. | **Fixed** | `instances.rs` validates initial state and controls at create, stored state/controls on start, every finalized publish (rejecting and restoring the previous projection on violation), restore/step outputs, and every control update against the goof's control defs. `e2e/fixtures/contract-violation` plus `live-integrations.mjs` assert invalid state and control writes are rejected while valid ones continue. |
 
 ### Medium / Low findings
 

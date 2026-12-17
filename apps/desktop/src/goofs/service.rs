@@ -106,6 +106,14 @@ pub struct ResetOutcome {
     pub state: Value,
 }
 
+struct ResetCheck {
+    instance: InstanceRecord,
+    current: AcceptedContract,
+    stored: Value,
+    had_durable: bool,
+    comparison: state::Compatibility,
+}
+
 /// Whether an instance may start.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -1295,6 +1303,102 @@ impl GoofService {
     /// A compatible contract only fills additive optional fields; anything else needs an explicit
     /// confirmation, keeps a backup and is separate from deleting the instance.
     pub fn reset_state(&self, instance_id: &str, confirm: bool) -> GoofResult<ResetOutcome> {
+        let check = self.reset_check(instance_id)?;
+        let instance = check.instance;
+        let current = check.current;
+        let stored = check.stored;
+        if check.comparison.report.compatible {
+            if check.comparison.filled != stored || !check.had_durable {
+                let storage = self.inner.records_storage();
+                storage.save_durable_state(
+                    instance_id,
+                    &instance.goof_id,
+                    &check.comparison.filled,
+                    &current.contract.fingerprint,
+                )?;
+                let mut updated = instance.clone();
+                updated.state_json = serde_json::to_string(&check.comparison.filled)?;
+                updated.state_fingerprint = fingerprint(&check.comparison.filled);
+                updated.updated_at = now_ms();
+                storage.upsert_instance(&updated)?;
+            }
+            self.inner
+                .records
+                .set_instance_contract(instance_id, &current)?;
+            return Ok(ResetOutcome {
+                instance_id: instance_id.to_string(),
+                goof_id: instance.goof_id,
+                reset: false,
+                requires_confirmation: false,
+                compatibility: check.comparison.report,
+                backup_id: None,
+                state: check.comparison.filled,
+            });
+        }
+        if !confirm {
+            return Ok(ResetOutcome {
+                instance_id: instance_id.to_string(),
+                goof_id: instance.goof_id,
+                reset: false,
+                requires_confirmation: true,
+                compatibility: check.comparison.report,
+                backup_id: None,
+                state: stored,
+            });
+        }
+        let backup_id = self.inner.records.backup_state(instance_id, &stored)?;
+        let storage = self.inner.records_storage();
+        storage.save_durable_state(
+            instance_id,
+            &instance.goof_id,
+            &current.initial_state,
+            &current.contract.fingerprint,
+        )?;
+        let mut updated = instance.clone();
+        updated.state_json = serde_json::to_string(&current.initial_state)?;
+        updated.state_fingerprint = fingerprint(&current.initial_state);
+        updated.updated_at = now_ms();
+        storage.upsert_instance(&updated)?;
+        self.inner
+            .records
+            .set_instance_contract(instance_id, &current)?;
+        Ok(ResetOutcome {
+            instance_id: instance_id.to_string(),
+            goof_id: instance.goof_id,
+            reset: true,
+            requires_confirmation: false,
+            compatibility: check.comparison.report,
+            backup_id: Some(backup_id),
+            state: current.initial_state,
+        })
+    }
+
+    /// Reports what a reset would do without changing state or the contract pin.
+    pub fn reset_preview(&self, instance_id: &str) -> GoofResult<ResetOutcome> {
+        let check = self.reset_check(instance_id)?;
+        if check.comparison.report.compatible {
+            return Ok(ResetOutcome {
+                instance_id: instance_id.to_string(),
+                goof_id: check.instance.goof_id,
+                reset: false,
+                requires_confirmation: false,
+                compatibility: check.comparison.report,
+                backup_id: None,
+                state: check.comparison.filled,
+            });
+        }
+        Ok(ResetOutcome {
+            instance_id: instance_id.to_string(),
+            goof_id: check.instance.goof_id,
+            reset: false,
+            requires_confirmation: true,
+            compatibility: check.comparison.report,
+            backup_id: None,
+            state: check.stored,
+        })
+    }
+
+    fn reset_check(&self, instance_id: &str) -> GoofResult<ResetCheck> {
         let storage = self.inner.records_storage();
         let instance = storage.instance(instance_id)?.ok_or_else(|| {
             GoofError::new("not_found", "instance is missing").with_path(instance_id)
@@ -1324,67 +1428,12 @@ impl GoofService {
             &stored,
             &current.initial_state,
         )?;
-        if comparison.report.compatible {
-            if comparison.filled != stored || !had_durable {
-                storage.save_durable_state(
-                    instance_id,
-                    &instance.goof_id,
-                    &comparison.filled,
-                    &current.contract.fingerprint,
-                )?;
-                let mut updated = instance.clone();
-                updated.state_json = serde_json::to_string(&comparison.filled)?;
-                updated.state_fingerprint = fingerprint(&comparison.filled);
-                updated.updated_at = now_ms();
-                storage.upsert_instance(&updated)?;
-            }
-            self.inner
-                .records
-                .set_instance_contract(instance_id, &current)?;
-            return Ok(ResetOutcome {
-                instance_id: instance_id.to_string(),
-                goof_id: instance.goof_id,
-                reset: false,
-                requires_confirmation: false,
-                compatibility: comparison.report,
-                backup_id: None,
-                state: comparison.filled,
-            });
-        }
-        if !confirm {
-            return Ok(ResetOutcome {
-                instance_id: instance_id.to_string(),
-                goof_id: instance.goof_id,
-                reset: false,
-                requires_confirmation: true,
-                compatibility: comparison.report,
-                backup_id: None,
-                state: stored,
-            });
-        }
-        let backup_id = self.inner.records.backup_state(instance_id, &stored)?;
-        storage.save_durable_state(
-            instance_id,
-            &instance.goof_id,
-            &current.initial_state,
-            &current.contract.fingerprint,
-        )?;
-        let mut updated = instance.clone();
-        updated.state_json = serde_json::to_string(&current.initial_state)?;
-        updated.state_fingerprint = fingerprint(&current.initial_state);
-        updated.updated_at = now_ms();
-        storage.upsert_instance(&updated)?;
-        self.inner
-            .records
-            .set_instance_contract(instance_id, &current)?;
-        Ok(ResetOutcome {
-            instance_id: instance_id.to_string(),
-            goof_id: instance.goof_id,
-            reset: true,
-            requires_confirmation: false,
-            compatibility: comparison.report,
-            backup_id: Some(backup_id),
-            state: current.initial_state,
+        Ok(ResetCheck {
+            instance,
+            current,
+            stored,
+            had_durable,
+            comparison,
         })
     }
 

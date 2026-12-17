@@ -45,7 +45,7 @@ async-trait = "0.1"
 regex = "1"
 psychoscript = { version = "=0.10.0", default-features = false, features = ["compiler", "preserve-order"] }
 keyring = { version = "4.2", default-features = false, features = ["v1"] }
-rune = { git = "https://github.com/anomalyco/rune", rev = "ea3b36fa0ac1277c6a35733481398c9e045311f8", default-features = false, features = ["cpu-boot", "desktop-shell", "devtools", "headless", "json", "partial-damage", "retained-paint", "text-edit", "text-full", "tooling", "x11"] }
+rune = { git = "https://github.com/anomalyco/rune", rev = "ea3b36fa0ac1277c6a35733481398c9e045311f8", default-features = false, features = ["cpu-boot", "desktop-shell", "headless", "partial-damage", "retained-paint", "text-edit", "text-full", "x11"] }
 
 [profile.dev]
 debug = 0

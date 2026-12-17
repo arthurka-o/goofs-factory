@@ -674,6 +674,8 @@ pub trait GoofRunner: Send {
     fn state(&self) -> Value;
     /// The control projection.
     fn controls(&self) -> Value;
+    /// Seeds the host-owned state and control projections.
+    fn preset_host_state(&self, state: Value, controls: Value);
     /// Takes the custom events the logic emitted.
     fn drain_emitted(&mut self) -> Vec<HostEvent>;
     /// Schedules a host timer that fires at or after `at_ms`.
