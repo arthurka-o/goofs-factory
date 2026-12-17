@@ -1292,10 +1292,12 @@ export const emitRustModules = (families: ReadonlyArray<string>): string => {
   for (const family of families) {
     lines.push("pub mod " + (RUST_MODULE_NAMES[family] ?? family.toLowerCase()) + ";")
   }
+  lines.push("pub mod metadata;")
   lines.push("")
   for (const family of families) {
     lines.push("pub use " + (RUST_MODULE_NAMES[family] ?? family.toLowerCase()) + "::*;")
   }
+  lines.push("pub use metadata::*;")
   lines.push("")
   return lines.join("\n")
 }

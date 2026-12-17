@@ -121,7 +121,7 @@ JSON-RPC, kill tree), `core` (application state/service facade), `rune_ui` (Rune
 - Test-only control (compiled only with test-tooling feature; release rejects
   `--test-mode`/`--test-rpc`): `goofs-factory --headless --test-mode --profile <dir> --port 0
   --test-rpc` reads newline-delimited JSON-RPC on stdin and writes responses/events on stdout.
-  Methods include `ping`, `service.status`, `goofs.list/import/export/validate`,
+  Methods include `ping`, `service.status`, `goofs.list/import/export/validate/edit`,
   `instances.create/start/stop/delete/event/controls/preview`, `runner.scenario/fork/step/
   snapshot/restore`, `workspace.tree/read/write/apply`, `session.create/message/approve/
   resume/cancel`, `codemode.approve/list`, `obs.connect/read/write/revert/confirm/pending/status`,
@@ -150,8 +150,8 @@ only if Stripe blocks; use Rust.
 - `packages/overlay-primitives`: React 19 TSX components using OpenCode-derived tokens; exports
   `Text, Box, Stack, Row, Card, Badge, ProgressBar, BarChart, Stat, Timer, Avatar, Image,
   ChatList, Sparkline, Divider, Spacer, SceneCanvas, Confetti, AudioPlayer` etc.; browser ESM
-  source plus `dist/` built by esbuild. Core component catalog metadata generated/exported for
-  host metadata.
+  source plus `dist/` built by esbuild. Core component and panel metadata generated from `packages/protocol/src/metadata.ts`
+  for the SDK, harness, prompts and Rust host metadata.
 - `packages/overlay-runtime`: trusted overlay shell (`src/shell.ts`), iframe sandbox bridge,
   audio bridge, Scene renderer (`src/scene.ts`) using PixiJS v8 WebGL2 default + Canvas2D
   fallback + raw WebGL2 instanced fast lane for high-count batches; deterministic render summary;

@@ -585,19 +585,15 @@ impl Worker {
     }
 
     fn create_goof(&mut self, source_id: &str) -> Vec<Notice> {
-        let workspace = match self.workspace() {
-            Ok(workspace) => workspace,
-            Err(error) => return vec![Notice::error("The workspace is unavailable", error)],
-        };
-        match workspace.import_builtin(source_id, None, "curated") {
-            Ok(outcome) => {
+        match self.state.services().goofs.prepare_edit(source_id) {
+            Ok(record) => {
                 self.invalidate();
                 vec![Notice::success(
-                    "Goof added to the workspace",
-                    format!("{} · {}", outcome.id, outcome.tree_sha256),
+                    "Goof is now editable",
+                    format!("{} · {}", record.id, record.tree_sha256),
                 )]
             }
-            Err(error) => vec![Notice::error("The goof was not added", error.to_string())],
+            Err(error) => vec![Notice::error("The goof was not copied", error.to_string())],
         }
     }
 

@@ -2,6 +2,22 @@
   "generator": "packages/protocol/scripts/generate.ts",
   "generated": true,
   "files": {
+    "../goof-sdk/src/metadata.generated.ts": {
+      "sha256": "7a1811fed780875268b9e02868b0d2490dd4b9daa808cd91c8b943e3e6da5e62",
+      "bytes": 11825
+    },
+    "../harness/prompts/panel.md": {
+      "sha256": "d1f08090123c0f9b7698e8c936a3c2622adbeb46d65c7a4497d26306959aa8df",
+      "bytes": 1165
+    },
+    "../harness/prompts/view.md": {
+      "sha256": "31f413e36203200c26dc691141ae1271569103a57bc6f59d05293a66fbe773bd",
+      "bytes": 1231
+    },
+    "../harness/src/metadata.generated.ts": {
+      "sha256": "7a1811fed780875268b9e02868b0d2490dd4b9daa808cd91c8b943e3e6da5e62",
+      "bytes": 11825
+    },
     "generated/json-schema/GoofArtifacts.schema.json": {
       "sha256": "54b3e6636f6cef22a51bceaf7eb3dfada95a49e54683b5be88a29a3743ab181b",
       "bytes": 38223
@@ -42,9 +58,13 @@
       "sha256": "3d6143212b087e310956983e1ba49566357e5a190af3a8d037e514634b8f934a",
       "bytes": 11408
     },
+    "rust/src/generated/metadata.rs": {
+      "sha256": "0c6573dfdef8524978f204f3de83eea8dfad2eecabe59ea0a43939820ced1daa",
+      "bytes": 8562
+    },
     "rust/src/generated/mod.rs": {
-      "sha256": "d751dff9f2e21783116dc9976fb036b3a3cd0b81612b98ad15129fc3bbeb8675",
-      "bytes": 355
+      "sha256": "c2b889d480fc3a3a0f3766e720d40c5993b0dade1b1215225c2fb07a23b1f28a",
+      "bytes": 394
     },
     "rust/src/generated/wire_desktop.rs": {
       "sha256": "8e3349132417a714d0736b79af877317e5306953405daaab3db55026eae3f2d7",

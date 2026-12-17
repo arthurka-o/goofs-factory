@@ -1,4 +1,5 @@
 import { Schema } from "effect"
+import { HOST_ACTIONS } from "./metadata.ts"
 import {
   BoundedArray,
   BoundedInt,
@@ -26,27 +27,7 @@ export const IntegrationId = Schema.Literals([
 export const Effect = Schema.Literals(["allow", "ask", "deny"]).annotate({ identifier: "Effect" })
 
 /** Actions a goof can request from the host. */
-export const PermissionAction = Schema.Literals([
-  "chat.send",
-  "twitch.chat.read",
-  "twitch.chat.send",
-  "twitch.stream.read",
-  "twitch.events.read",
-  "twitch.poll.manage",
-  "twitch.prediction.manage",
-  "twitch.points.manage",
-  "tts.speak",
-  "llm.complete",
-  "obs.state.read",
-  "obs.scene.switch",
-  "obs.input.write",
-  "obs.filter.write",
-  "scene.draw",
-  "audio.play",
-  "state.read",
-  "state.write",
-  "controls.update",
-]).annotate({ identifier: "PermissionAction" })
+export const PermissionAction = Schema.Literals(HOST_ACTIONS).annotate({ identifier: "PermissionAction" })
 
 /** Resource pattern a rule or grant applies to. */
 export const PermissionResource = Schema.String.annotate({ identifier: "PermissionResource" }).check(

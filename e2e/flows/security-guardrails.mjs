@@ -70,6 +70,16 @@ export default async function run() {
   const simSource = read("apps/desktop/src/runner/sim.rs");
   assert(!simSource.includes('grants.allow(binding.action, "*")') && simSource.includes("GrantSet::empty()"), "the scenario runner starts without wildcard grants");
   assert(read("apps/desktop/src/instances.rs").includes("grants_for_digest") && read("apps/desktop/src/desktop.rs").includes("grants_for_digest"), "scenario runs receive grants from manifest permissions");
+  const metadataSource = read("packages/protocol/src/metadata.ts");
+  assert(metadataSource.includes("HOST_BINDINGS") && metadataSource.includes("PANEL_NODE_SPECS") && metadataSource.includes("COMPONENT_CATALOG"), "protocol metadata is the single owner of host, panel and component metadata");
+  assert(read("packages/goof-sdk/src/metadata.generated.ts") === read("packages/harness/src/metadata.generated.ts"), "the generated TS metadata is shared by the SDK and harness");
+  const bindingsSource = read("apps/desktop/src/runner/bindings.rs");
+  assert(bindingsSource.includes("goofs_protocol::HOST_BINDINGS") && !bindingsSource.includes("pub struct BindingDescriptor"), "runner bindings come from generated metadata");
+  assert(read("apps/desktop/src/goofs/fingerprint.rs").includes("HOST_SURFACE_BINDING_IDS") && read("apps/desktop/src/goofs/panel.rs").includes("PANEL_NODE_SPECS"), "Rust host surface and panel props come from generated metadata");
+  assert(read("packages/harness/src/compilePanel.ts").includes("./metadata.generated") && read("packages/goof-sdk/src/panel.ts").includes("./metadata.generated.js"), "TS panel validation and SDK props come from generated metadata");
+  assert(read("packages/harness/prompts/view.md").includes("WebcamFrame") && read("packages/harness/prompts/panel.md").includes("`ui.list`"), "authoring prompts are generated from metadata");
+  const curatedWorkspaceSource = read("apps/desktop/src/goofs/workspace.rs");
+  assert(!curatedWorkspaceSource.includes("seed_builtins") && curatedWorkspaceSource.includes("refresh_curated_copies") && curatedWorkspaceSource.includes("materialize_builtin_for_path"), "curated goofs stay read-only until edit and copies refresh");
   const primitivesBridge = read("packages/overlay-primitives/src/bridge.ts");
   assert(!primitivesBridge.includes('result: { ok: true, code: "played" }') && primitivesBridge.includes('result: { ok: false, code: "unsupported" }'), "the standalone bridge does not fake audio success");
   assert(overlaySource.includes('.route("/pair", post(pair))') && overlaySource.includes("PairingRegistry"), "loopback server exchanges single-use pairing codes");
@@ -135,8 +145,8 @@ export default async function run() {
 
   const flowDir = join(repoRoot, "e2e", "flows");
   const flowFiles = readdirSync(flowDir).filter((name) => name.endsWith(".mjs")).sort();
-  const expectedFlows = ["agent-codemode.mjs", "desktop-server.mjs", "desktop-smoke.mjs", "goofs-sharing.mjs", "live-integrations.mjs", "obs-twitch-usage.mjs", "overlay-scene.mjs", "security-guardrails.mjs", "server.mjs"];
-  assert(JSON.stringify(flowFiles) === JSON.stringify(expectedFlows), "the e2e suite holds the nine expected flows");
+  const expectedFlows = ["agent-codemode.mjs", "curated-refresh.mjs", "desktop-server.mjs", "desktop-smoke.mjs", "goofs-sharing.mjs", "live-integrations.mjs", "obs-twitch-usage.mjs", "overlay-scene.mjs", "security-guardrails.mjs", "server.mjs"];
+  assert(JSON.stringify(flowFiles) === JSON.stringify(expectedFlows), "the e2e suite holds the ten expected flows");
   for (const file of flowFiles) {
     const source = readFileSync(join(flowDir, file), "utf8");
     assert(/export\s+default\s+async\s+function/.test(source), file + " exports a default async flow");

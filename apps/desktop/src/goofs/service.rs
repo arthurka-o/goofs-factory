@@ -157,7 +157,7 @@ impl GoofService {
         let paths = core.paths().clone();
         let builtin = resolve_builtin(None, &paths.resources);
         let workspace = Workspace::open(&paths.workspace, builtin)?;
-        let seeded = workspace.seed_builtins()?;
+        let refreshed = workspace.refresh_curated_copies()?;
         let storage = core.storage().clone();
         let extensions = ExtensionStore::new(
             workspace.layout().extensions.clone(),
@@ -198,7 +198,7 @@ impl GoofService {
                 backups: paths.root.join("backups"),
             }),
         };
-        for id in seeded {
+        for id in refreshed {
             if let Ok(record) = service.record(&id) {
                 service.record_pin(
                     &id,
@@ -465,6 +465,30 @@ impl GoofService {
         Ok(outcome)
     }
 
+    /// Makes a curated goof editable by copying it into the workspace on its first edit.
+    pub fn prepare_edit(&self, goof_id: &str) -> GoofResult<GoofRecord> {
+        let dir = self.inner.workspace.goof_dir(goof_id)?;
+        if !dir.is_dir() {
+            self.inner
+                .workspace
+                .builtin_goof_dir(goof_id)
+                .ok_or_else(|| GoofError::new("not_found", "goof is missing").with_path(goof_id))?;
+            let outcome = self
+                .inner
+                .workspace
+                .import_builtin(goof_id, None, "curated")?;
+            let authoring = AuthoringManifest::read(&outcome.path)?;
+            self.record_pin(
+                &outcome.id,
+                &authoring.version_or_default(),
+                &outcome.tree_sha256,
+                Some(&outcome.lineage),
+                &outcome.path,
+            )?;
+        }
+        GoofRecord::load(&dir, GoofOrigin::Workspace)
+    }
+
     /// Exports a goof as a deterministic `.goof` archive.
     pub fn export(&self, goof_id: &str, out: Option<&Path>) -> GoofResult<ExportResult> {
         let record = self.record(goof_id)?;
@@ -636,7 +660,8 @@ impl GoofService {
     }
 
     fn archive_goof(&self, goof_id: &str) -> GoofResult<PathBuf> {
-        let dir = self.inner.workspace.goof_dir(goof_id)?;
+        let record = self.record(goof_id)?;
+        let dir = record.path;
         let (tree, _) = fsutil::tree_sha256_of(&dir, tree_skip())?;
         let backup = self.inner.backups.join("goofs").join(goof_id).join(format!(
             "{}-{}",
@@ -746,7 +771,12 @@ impl GoofService {
             );
         }
         let manifest_id = session.manifest.id.clone();
-        let existing = self.inner.workspace.goof_dir(&manifest_id)?.is_dir();
+        let existing = self.inner.workspace.goof_dir(&manifest_id)?.is_dir()
+            || self
+                .inner
+                .workspace
+                .builtin_goof_dir(&manifest_id)
+                .is_some();
         let required = package::required_permissions(&session.manifest);
         let mut enabled = false;
         let chosen_id = |service: &Self| -> GoofResult<String> {
@@ -1073,8 +1103,9 @@ impl GoofService {
         self.inner.jobs.start(JobRequest::Draft(request))
     }
 
-    /// Queues a staged regeneration of a workspace goof.
+    /// Queues a staged regeneration of a workspace goof; a curated goof is copied first.
     pub fn regenerate(&self, request: RegenerateRequest) -> GoofResult<JobStatus> {
+        self.prepare_edit(&request.goof_id)?;
         self.inner.jobs.start(JobRequest::Regenerate(request))
     }
 
@@ -1506,8 +1537,18 @@ impl GoofService {
             set_status("blocked", &mut status);
             reasons.push(error.tag.clone());
         }
-        let dir = self.inner.workspace.goof_dir(&instance.goof_id)?;
-        match GoofRecord::load(&dir, GoofOrigin::Workspace) {
+        let loaded = self.record(&instance.goof_id).and_then(|record| {
+            if record.origin == GoofOrigin::Builtin && record.generated.is_none() {
+                let report = self.validate(&instance.goof_id)?;
+                let mut ready = record;
+                ready.generated = report.manifest;
+                ready.generated_error = report.report.checks.errors.first().cloned();
+                Ok(ready)
+            } else {
+                Ok(record)
+            }
+        });
+        match loaded {
             Err(error) => {
                 set_status("needs_regeneration", &mut status);
                 reasons.push(format!("load_failed: {}", error.tag));
@@ -1824,7 +1865,9 @@ impl GoofService {
     pub fn panel_compile(&self, goof_id: &str) -> GoofResult<PanelOffer> {
         let record = self.record(goof_id)?;
         let manifest = self.compile_goof_panel(&record)?;
-        panel::install_panel_file(&record.path, Some(&manifest))?;
+        if !record.read_only {
+            panel::install_panel_file(&record.path, Some(&manifest))?;
+        }
         self.inner.panels.offer(&manifest)
     }
 
@@ -2054,6 +2097,10 @@ pub fn register_test_methods(registry: &mut crate::test_rpc::MethodRegistry, ser
             "treeSha256": outcome.tree_sha256,
             "lineage": outcome.lineage,
         }))
+    });
+    register(registry, &service, "goofs.edit", |service, params| {
+        let id = param_str(&params, "goofId")?;
+        service.prepare_edit(&id).map(|record| record.summary())
     });
     register(registry, &service, "goofs.export", |service, params| {
         let id = param_str(&params, "goofId")?;
