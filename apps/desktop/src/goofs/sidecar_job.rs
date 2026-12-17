@@ -7,7 +7,6 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -16,7 +15,7 @@ use goofs_protocol::{SidecarCheckResult, SidecarDiagnostic, SidecarDiagnosticSev
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
-use tokio::process::{Child, ChildStdin, ChildStdout, Command};
+use tokio::process::{Child, ChildStdin, ChildStdout};
 use tokio::sync::watch;
 
 use crate::contract::fingerprint_bytes;
@@ -102,58 +101,23 @@ pub struct HarnessPaths {
 }
 
 impl HarnessPaths {
-    /// Resolves the packages: environment overrides, bundled copies, then a checkout.
+    /// Resolves the authoring packages from the read-only resource bundle.
     pub fn resolve(resources: &Path) -> Self {
-        let checkout = crate::sidecar::find_checkout_root();
-        let pick = |env: &str, bundled: &str, repo: Option<PathBuf>| -> Option<PathBuf> {
-            std::env::var_os(env)
-                .map(PathBuf::from)
-                .filter(|path| path.exists())
-                .or_else(|| {
-                    let path = resources.join("harness").join(bundled);
-                    path.exists().then_some(path)
-                })
-                .or_else(|| repo.filter(|path| path.exists()))
+        let pick = |bundled: &str| -> Option<PathBuf> {
+            let path = resources.join("harness").join(bundled);
+            path.exists().then_some(path)
+        };
+        let pick_path = |bundled: &str| -> Option<PathBuf> {
+            let path = resources.join("harness").join(bundled);
+            path.exists().then_some(path)
         };
         Self {
-            root: checkout.clone(),
-            sdk: pick(
-                "GOOFS_SDK_PATH",
-                "goof-sdk",
-                checkout
-                    .as_ref()
-                    .map(|root| root.join("packages").join("goof-sdk")),
-            ),
-            primitives: pick(
-                "GOOFS_PRIMITIVES_PATH",
-                "overlay-primitives",
-                checkout
-                    .as_ref()
-                    .map(|root| root.join("packages").join("overlay-primitives")),
-            ),
-            react: pick(
-                "GOOFS_REACT_PATH",
-                "react",
-                checkout
-                    .as_ref()
-                    .map(|root| root.join("node_modules").join("react")),
-            ),
-            react_dom: pick(
-                "GOOFS_REACT_DOM_PATH",
-                "react-dom",
-                checkout.as_ref().map(|root| {
-                    root.join("node_modules")
-                        .join("react-dom")
-                        .join("client.js")
-                }),
-            ),
-            react_types: pick(
-                "GOOFS_REACT_TYPES_PATH",
-                "react-types",
-                checkout
-                    .as_ref()
-                    .map(|root| root.join("node_modules").join("@types").join("react")),
-            ),
+            root: Some(resources.join("harness")),
+            sdk: pick("goof-sdk"),
+            primitives: pick("overlay-primitives"),
+            react: pick_path("node_modules/react"),
+            react_dom: pick_path("node_modules/react-dom"),
+            react_types: pick_path("node_modules/@types/react"),
         }
     }
 
@@ -264,25 +228,73 @@ impl HarnessPaths {
 #[derive(Debug, Clone)]
 pub struct SidecarLauncher {
     pub script: Option<PathBuf>,
-    pub node: String,
+    pub node: Option<PathBuf>,
     pub timeout: Duration,
     pub paths: HarnessPaths,
+    pub binds: Vec<crate::sidecar::SidecarBind>,
 }
 
 impl SidecarLauncher {
-    /// Resolves the sidecar script and the authoring packages for a profile.
-    pub fn resolve(resources: &Path) -> Self {
+    /// Resolves the pinned node, sidecar script, authoring packages and confinement binds.
+    pub fn resolve(resources: &Path, workspace: &Path) -> Self {
+        let paths = HarnessPaths::resolve(resources);
+        let mut binds = Vec::new();
+        let mut bind = |path: &Path, writable: bool| {
+            if path.exists() {
+                binds.push(crate::sidecar::SidecarBind {
+                    path: path.to_path_buf(),
+                    writable,
+                });
+            }
+        };
+        bind(resources, false);
+        bind(workspace, false);
+        if let Some(root) = resources.parent() {
+            for (name, writable) in [
+                ("candidates", true),
+                ("instances", true),
+                ("scratch", true),
+                ("imports", true),
+                ("extensions", true),
+                ("backups", true),
+            ] {
+                let path = root.join(name);
+                let _ = std::fs::create_dir_all(&path);
+                bind(&path, writable);
+            }
+        }
+        for path in [
+            &paths.sdk,
+            &paths.primitives,
+            &paths.react,
+            &paths.react_dom,
+            &paths.react_types,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            bind(path, false);
+        }
+        let script = crate::sidecar::resolve_script(resources);
+        if let Some(script) = script.as_ref() {
+            bind(script, false);
+        }
+        let node = crate::sidecar::resolve_node(resources);
+        if let Some(node) = node.as_ref() {
+            bind(node, false);
+        }
         Self {
-            script: crate::sidecar::resolve_script(resources),
-            node: std::env::var("GOOFS_NODE").unwrap_or_else(|_| "node".to_string()),
+            script,
+            node,
             timeout: Duration::from_secs(300),
-            paths: HarnessPaths::resolve(resources),
+            paths,
+            binds,
         }
     }
 
     /// Whether a sidecar can be started.
     pub fn available(&self) -> bool {
-        self.script.is_some()
+        self.script.is_some() && self.node.is_some()
     }
 }
 
@@ -316,31 +328,19 @@ impl SidecarJob {
         let script = launcher.script.clone().ok_or_else(|| {
             GoofError::new("sidecar_unavailable", "the sidecar script is not installed")
         })?;
+        let node = launcher.node.clone().ok_or_else(|| {
+            GoofError::new(
+                "sidecar_unavailable",
+                "the pinned node runtime is not installed",
+            )
+        })?;
         if cancelled.load(Ordering::SeqCst) {
             return Err(GoofError::new("cancelled", "the sidecar job was cancelled"));
         }
         fsutil::ensure_dir(scratch)?;
-        let mut command = Command::new(&launcher.node);
-        command
-            .arg(&script)
-            .current_dir(scratch)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .env_clear()
-            .env(
-                "PATH",
-                std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin".to_string()),
-            )
-            .env("HOME", scratch)
-            .env("TMPDIR", scratch)
-            .env("GOOFS_SCRATCH_DIR", scratch)
-            .env("NO_COLOR", "1")
-            .env("NODE_NO_WARNINGS", "1");
-        #[cfg(unix)]
-        {
-            command.process_group(0);
-        }
+        let mut command =
+            crate::sidecar::confined_command(&node, &script, scratch, &launcher.binds)
+                .map_err(|error| GoofError::new("sidecar_unavailable", error))?;
         let mut child = command
             .spawn()
             .map_err(|error| GoofError::new("sidecar_unavailable", error.to_string()))?;

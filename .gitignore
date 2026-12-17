@@ -14,3 +14,4 @@ data/
 !packages/overlay-primitives/dist/
 preview/
 bin/
+apps/desktop/resources/

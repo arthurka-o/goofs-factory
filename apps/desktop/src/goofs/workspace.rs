@@ -362,8 +362,7 @@ impl Workspace {
     }
 }
 
-/// Resolves the read-only built-in sources: the option, the environment, the profile resources,
-/// then a repository checkout.
+/// Resolves the read-only built-in sources: the option, the environment, or the profile resources.
 pub fn resolve_builtin(explicit: Option<&Path>, profile_resources: &Path) -> Option<PathBuf> {
     let candidates = [
         explicit.map(Path::to_path_buf),
@@ -371,7 +370,6 @@ pub fn resolve_builtin(explicit: Option<&Path>, profile_resources: &Path) -> Opt
             .map(PathBuf::from)
             .filter(|path| !path.as_os_str().is_empty()),
         Some(profile_resources.join("goofs")),
-        crate::sidecar::find_checkout_root().map(|root| root.join("goofs")),
     ];
     candidates.into_iter().flatten().find(|path| path.is_dir())
 }

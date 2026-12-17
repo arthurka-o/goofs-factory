@@ -13,6 +13,7 @@
     "check:changed": "node scripts/check.mjs --changed",
     "check:rust": "bash scripts/check-rust.sh",
     "build:harness": "node packages/harness/scripts/build.mjs",
+    "build:resources": "node scripts/stage-resources.mjs",
     "build:overlay": "node packages/overlay-runtime/scripts/build.mjs",
     "e2e": "node e2e/run.mjs",
     "preview": "node scripts/preview.mjs",

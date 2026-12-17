@@ -4,7 +4,8 @@
 //! directory, and the host kills its whole process group when the job ends. The wire shapes
 //! come from the generated protocol crate.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
@@ -20,9 +21,6 @@ use thiserror::Error;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, Command};
 use tokio::sync::{mpsc, oneshot};
-
-/// Environment variable that overrides the sidecar script.
-pub const SIDECAR_ENV: &str = "GOOFS_SIDECAR";
 
 /// The byte that ends one line of the sidecar protocol.
 const LINE_FEED: &[u8] = &[10];
@@ -55,21 +53,216 @@ pub enum SidecarOutcome {
 #[derive(Debug, Clone)]
 pub struct SidecarConfig {
     pub script: PathBuf,
-    pub node: String,
+    pub node: PathBuf,
     pub scratch_dir: PathBuf,
     pub timeout: Duration,
 }
 
 impl SidecarConfig {
-    /// Builds a configuration for a script and a scratch directory.
-    pub fn new(script: PathBuf, scratch_dir: PathBuf) -> Self {
+    /// Builds a configuration for a script, pinned node binary and scratch directory.
+    pub fn new(script: PathBuf, node: PathBuf, scratch_dir: PathBuf) -> Self {
         Self {
             script,
-            node: std::env::var("GOOFS_NODE").unwrap_or_else(|_| "node".to_string()),
+            node,
             scratch_dir,
             timeout: Duration::from_secs(300),
         }
     }
+}
+
+/// One path a confined sidecar may see; writable paths are bound read-write.
+#[derive(Debug, Clone)]
+pub struct SidecarBind {
+    pub path: PathBuf,
+    pub writable: bool,
+}
+
+/// Heap limit of one generation sidecar process.
+pub const SIDECAR_HEAP_MB: u32 = 384;
+/// File size a sidecar may write.
+const SIDECAR_FSIZE_BYTES: u64 = 64 * 1024 * 1024;
+/// Open files a sidecar may hold.
+const SIDECAR_NOFILE: u64 = 256;
+
+/// Finds the pinned node runtime in the profile resources.
+pub fn resolve_node(resources: &Path) -> Option<PathBuf> {
+    let candidates = [
+        resources.join("node").join("bin").join("node"),
+        resources.join("node").join("node"),
+        resources.join("node").join("node.exe"),
+    ];
+    candidates.into_iter().find(|path| path.is_file())
+}
+
+fn find_bwrap() -> Option<PathBuf> {
+    ["/usr/bin/bwrap", "/bin/bwrap", "/usr/local/bin/bwrap"]
+        .into_iter()
+        .map(PathBuf::from)
+        .find(|path| path.is_file())
+}
+
+fn masked_root(path: &Path) -> bool {
+    ["/home", "/root", "/run", "/var", "/tmp"]
+        .iter()
+        .any(|root| path.starts_with(root))
+}
+
+fn ensure_masked_parents(args: &mut Vec<OsString>, created: &mut HashSet<PathBuf>, path: &Path) {
+    if !masked_root(path) {
+        return;
+    }
+    let components: Vec<_> = path.components().collect();
+    let mut current = PathBuf::new();
+    for (index, component) in components.iter().enumerate() {
+        current.push(component.as_os_str());
+        let textual = current.to_string_lossy().to_string();
+        if index == 0
+            || ["/home", "/root", "/run", "/var", "/tmp"].contains(&textual.as_str())
+            || current == path
+        {
+            continue;
+        }
+        if created.insert(current.clone()) {
+            args.push(OsString::from("--dir"));
+            args.push(current.clone().into_os_string());
+        }
+    }
+}
+
+#[cfg(unix)]
+fn apply_limits(command: &mut Command, timeout: Duration) {
+    let cpu = timeout.as_secs().saturating_add(30);
+    unsafe {
+        command.pre_exec(move || {
+            let set = |resource: libc::__rlimit_resource_t, value: u64| {
+                let limit = libc::rlimit {
+                    rlim_cur: value as libc::rlim_t,
+                    rlim_max: value as libc::rlim_t,
+                };
+                libc::setrlimit(resource, &limit);
+            };
+            set(libc::RLIMIT_CORE, 0);
+            set(libc::RLIMIT_FSIZE, SIDECAR_FSIZE_BYTES);
+            set(libc::RLIMIT_NOFILE, SIDECAR_NOFILE);
+            set(libc::RLIMIT_CPU, cpu);
+            Ok(())
+        });
+    }
+}
+
+/// Builds the confined node command for one sidecar job.
+pub fn confined_command(
+    program: &Path,
+    script: &Path,
+    scratch: &Path,
+    binds: &[SidecarBind],
+) -> Result<Command, String> {
+    let program = std::fs::canonicalize(program).map_err(|error| error.to_string())?;
+    let script = std::fs::canonicalize(script).map_err(|error| error.to_string())?;
+    let scratch = std::fs::canonicalize(scratch).map_err(|error| error.to_string())?;
+    let mut all: Vec<SidecarBind> = binds.to_vec();
+    all.push(SidecarBind {
+        path: script.clone(),
+        writable: false,
+    });
+    if let Some(parent) = script.parent() {
+        all.push(SidecarBind {
+            path: parent.to_path_buf(),
+            writable: false,
+        });
+    }
+    all.push(SidecarBind {
+        path: program.clone(),
+        writable: false,
+    });
+    all.push(SidecarBind {
+        path: scratch.clone(),
+        writable: true,
+    });
+    let heap = format!("--max-old-space-size={SIDECAR_HEAP_MB}");
+    let mut command = if let Some(bwrap) = find_bwrap() {
+        let mut args: Vec<OsString> = Vec::new();
+        let push = |args: &mut Vec<OsString>, value: &str| args.push(OsString::from(value));
+        push(&mut args, "--die-with-parent");
+        push(&mut args, "--new-session");
+        push(&mut args, "--unshare-all");
+        push(&mut args, "--clearenv");
+        push(&mut args, "--ro-bind");
+        push(&mut args, "/");
+        push(&mut args, "/");
+        for root in ["/home", "/root", "/run", "/var", "/tmp"] {
+            push(&mut args, "--tmpfs");
+            push(&mut args, root);
+        }
+        push(&mut args, "--dev");
+        push(&mut args, "/dev");
+        push(&mut args, "--proc");
+        push(&mut args, "/proc");
+        let mut created = HashSet::new();
+        let mut seen: HashSet<PathBuf> = HashSet::new();
+        for bind in &all {
+            let Ok(source) = std::fs::canonicalize(&bind.path) else {
+                continue;
+            };
+            if !seen.insert(source.clone()) {
+                continue;
+            }
+            ensure_masked_parents(&mut args, &mut created, &source);
+            args.push(OsString::from(if bind.writable {
+                "--bind"
+            } else {
+                "--ro-bind"
+            }));
+            args.push(source.clone().into_os_string());
+            args.push(source.into_os_string());
+        }
+        for (key, value) in [
+            ("PATH", "/usr/bin:/bin".to_string()),
+            ("HOME", scratch.to_string_lossy().to_string()),
+            ("TMPDIR", scratch.to_string_lossy().to_string()),
+            ("GOOFS_SCRATCH_DIR", scratch.to_string_lossy().to_string()),
+            ("NO_COLOR", "1".to_string()),
+            ("NODE_NO_WARNINGS", "1".to_string()),
+        ] {
+            push(&mut args, "--setenv");
+            push(&mut args, key);
+            args.push(OsString::from(value));
+        }
+        push(&mut args, "--chdir");
+        args.push(scratch.clone().into_os_string());
+        push(&mut args, "--");
+        args.push(program.clone().into_os_string());
+        args.push(OsString::from(&heap));
+        args.push(script.clone().into_os_string());
+        let mut command = Command::new(bwrap);
+        command.args(args);
+        command.env_clear();
+        command
+    } else {
+        let mut command = Command::new(&program);
+        command
+            .arg(&heap)
+            .arg(&script)
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("HOME", &scratch)
+            .env("TMPDIR", &scratch)
+            .env("GOOFS_SCRATCH_DIR", &scratch)
+            .env("NO_COLOR", "1")
+            .env("NODE_NO_WARNINGS", "1");
+        command
+    };
+    command
+        .current_dir(&scratch)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(unix)]
+    {
+        command.process_group(0);
+        apply_limits(&mut command, Duration::from_secs(300));
+    }
+    Ok(command)
 }
 
 /// A running sidecar process.
@@ -82,31 +275,12 @@ pub struct Sidecar {
 }
 
 impl Sidecar {
-    /// Starts the sidecar process with a stripped environment.
+    /// Starts the sidecar process inside the confined node sandbox.
     pub async fn spawn(config: &SidecarConfig) -> Result<Self, SidecarError> {
         std::fs::create_dir_all(&config.scratch_dir)
             .map_err(|error| SidecarError::Spawn(error.to_string()))?;
-        let mut command = Command::new(&config.node);
-        command
-            .arg(&config.script)
-            .current_dir(&config.scratch_dir)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .env_clear()
-            .env(
-                "PATH",
-                std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin".to_string()),
-            )
-            .env("HOME", &config.scratch_dir)
-            .env("TMPDIR", &config.scratch_dir)
-            .env("GOOFS_SCRATCH_DIR", &config.scratch_dir)
-            .env("NO_COLOR", "1")
-            .env("NODE_NO_WARNINGS", "1");
-        #[cfg(unix)]
-        {
-            command.process_group(0);
-        }
+        let mut command = confined_command(&config.node, &config.script, &config.scratch_dir, &[])
+            .map_err(SidecarError::Spawn)?;
         let child = command
             .spawn()
             .map_err(|error| SidecarError::Spawn(error.to_string()))?;
@@ -288,47 +462,13 @@ impl Drop for Sidecar {
     }
 }
 
-/// Finds the sidecar script: the environment override, the bundled copy, then the checkout.
+/// Finds the sidecar script in the read-only profile resources.
 pub fn resolve_script(profile_resources: &Path) -> Option<PathBuf> {
-    if let Ok(path) = std::env::var(SIDECAR_ENV)
-        && !path.trim().is_empty()
-    {
-        return Some(PathBuf::from(path));
-    }
-    let bundled = profile_resources.join("sidecar.mjs");
-    if bundled.is_file() {
-        return Some(bundled);
-    }
-    find_checkout_root()
-        .map(|root| {
-            root.join("packages")
-                .join("harness")
-                .join("dist")
-                .join("sidecar.mjs")
-        })
-        .filter(|path| path.is_file())
-}
-
-/// Finds the root of a repository checkout from the working directory or the binary path.
-pub fn find_checkout_root() -> Option<PathBuf> {
-    let starts = [
-        std::env::current_dir().ok(),
-        std::env::current_exe()
-            .ok()
-            .and_then(|exe| exe.parent().map(Path::to_path_buf)),
+    let candidates = [
+        profile_resources.join("sidecar.mjs"),
+        profile_resources.join("harness").join("sidecar.mjs"),
     ];
-    for start in starts.into_iter().flatten() {
-        let mut current = Some(start.as_path());
-        while let Some(dir) = current {
-            let is_root =
-                dir.join("pnpm-workspace.yaml").is_file() || dir.join("Cargo.toml").is_file();
-            if is_root && dir.join("packages").is_dir() {
-                return Some(dir.to_path_buf());
-            }
-            current = dir.parent();
-        }
-    }
-    None
+    candidates.into_iter().find(|path| path.is_file())
 }
 
 /// Creates a scratch directory for one job.
