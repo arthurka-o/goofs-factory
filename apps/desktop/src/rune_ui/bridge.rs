@@ -11,21 +11,19 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 use crate::agent::service::AgentService;
 use crate::agent::session::SessionKind;
+use crate::core::AppState;
 use crate::goofs::manifest::{GoofOrigin, GoofRecord};
-use crate::goofs::service::GoofService;
 use crate::goofs::workspace::Workspace;
 use crate::integrations::keychain::secret_key;
-use crate::integrations::obs::{
-    DEFAULT_OBS_URL, ObsClient, ObsConfig, ObsWebSocketClient, ObsWriteMode,
-};
+use crate::integrations::obs::DEFAULT_OBS_URL;
 use crate::integrations::twitch::{
     DEFAULT_OAUTH_URL, TWITCH_CLIENT_ID_ENV, TwitchError, TwitchOAuth, TwitchTokenStore, all_scopes,
 };
 use crate::storage::{SessionRecord, TwitchTokenMeta, now_ms};
 
 use super::model::{
-    self, CoreCtx, Focus, GoofRow, KEY_OBS_MODE, KEY_OBS_URL, KEY_THEME, KEY_TWITCH_IDENTITY,
-    Probe, Snapshot,
+    self, CoreCtx, Focus, GoofRow, KEY_OBS_MODE, KEY_OBS_URL, KEY_THEME, KEY_TWITCH_CLIENT_ID,
+    KEY_TWITCH_IDENTITY, Probe, Snapshot,
 };
 use super::panel_host::{self, PanelEntry};
 
@@ -55,6 +53,12 @@ pub enum Command {
     },
     GoofValidate {
         goof_id: String,
+    },
+    InstanceStart {
+        goof_id: String,
+    },
+    InstanceStop {
+        instance_id: String,
     },
     SessionCreate {
         title: String,
@@ -114,6 +118,7 @@ pub enum Command {
     ObsRefresh,
     TwitchConnect {
         identity: String,
+        client_id: String,
     },
     TwitchPoll,
     TwitchDisconnect,
@@ -191,6 +196,7 @@ type WakerSlot = Arc<Mutex<Option<Waker>>>;
 #[derive(Debug, Clone)]
 struct PendingDevice {
     identity: String,
+    client_id: String,
     device_code: String,
     user_code: String,
     verification_uri: String,
@@ -198,8 +204,8 @@ struct PendingDevice {
 
 /// The background worker: the only place that reads the core.
 struct Worker {
+    state: AppState,
     ctx: CoreCtx,
-    agent: Option<AgentService>,
     focus: Focus,
     probe: Probe,
     goofs: Vec<GoofRow>,
@@ -207,13 +213,14 @@ struct Worker {
     panels: Vec<PanelEntry>,
     panels_at: i64,
     pending: Option<PendingDevice>,
+    probed_obs: bool,
 }
 
 impl Worker {
-    fn new(ctx: CoreCtx) -> Self {
+    fn new(state: AppState, ctx: CoreCtx) -> Self {
         Self {
+            state,
             ctx,
-            agent: None,
             focus: Focus::default(),
             probe: Probe::default(),
             goofs: Vec::new(),
@@ -221,22 +228,13 @@ impl Worker {
             panels: Vec::new(),
             panels_at: 0,
             pending: None,
+            probed_obs: false,
         }
     }
 
-    /// Opens the agent lazily on the worker, never on the window thread.
+    /// The shared agent session service of the running app.
     fn ensure_agent(&mut self) -> Result<AgentService, String> {
-        if self.agent.is_none() {
-            let built = match GoofService::new(&self.ctx.core) {
-                Ok(goofs) => AgentService::with_goofs(&self.ctx.core, goofs)
-                    .or_else(|_| AgentService::new(&self.ctx.core)),
-                Err(_) => AgentService::new(&self.ctx.core),
-            };
-            self.agent = built.ok();
-        }
-        self.agent
-            .clone()
-            .ok_or_else(|| "the agent session service is unavailable".to_string())
+        Ok(self.state.services().agent.clone())
     }
 
     fn invalidate(&mut self) {
@@ -246,8 +244,14 @@ impl Worker {
 
     fn refresh(&mut self) -> Snapshot {
         let now = now_ms();
-        if self.agent.is_none() {
-            let _ = self.ensure_agent();
+        let twitch_status = self.state.services().twitch.status();
+        self.probe.twitch_connected = twitch_status
+            .get("connected")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        if !self.probed_obs {
+            self.probed_obs = true;
+            self.probe_obs();
         }
         if now - self.goofs_at > LIBRARY_TTL_MS {
             self.goofs = model::load_library(&self.ctx);
@@ -293,6 +297,8 @@ impl Worker {
             Command::SetSetting { key, value } => self.set_setting(&key, &value),
             Command::CreateGoof { source_id } => self.create_goof(&source_id),
             Command::GoofValidate { goof_id } => self.validate_goof(&goof_id),
+            Command::InstanceStart { goof_id } => self.start_instance(&goof_id),
+            Command::InstanceStop { instance_id } => self.stop_instance(&instance_id),
             Command::SessionCreate { title } => self.create_session(&title),
             Command::SessionSend {
                 session_id,
@@ -329,7 +335,10 @@ impl Worker {
                 self.probe_obs();
                 Vec::new()
             }
-            Command::TwitchConnect { identity } => self.twitch_begin(&identity),
+            Command::TwitchConnect {
+                identity,
+                client_id,
+            } => self.twitch_begin(&identity, &client_id),
             Command::TwitchPoll => self.twitch_poll(),
             Command::TwitchDisconnect => self.twitch_disconnect(),
             Command::PanelReload => {
@@ -392,6 +401,62 @@ impl Worker {
                 )]
             }
             Err(error) => vec![Notice::error("The goof was not added", error.to_string())],
+        }
+    }
+
+    fn start_instance(&mut self, goof_id: &str) -> Vec<Notice> {
+        let services = self.state.services();
+        let existing = self
+            .ctx
+            .storage
+            .instances()
+            .unwrap_or_default()
+            .into_iter()
+            .find(|record| record.goof_id == goof_id);
+        let instance_id = match existing {
+            Some(record) => record.id,
+            None => {
+                let id = goof_id.to_string();
+                if let Err(error) = services.instances.create(&serde_json::json!({
+                    "goofId": goof_id,
+                    "id": id,
+                })) {
+                    return vec![Notice::error(
+                        "The goof could not be instantiated",
+                        error.message.to_string(),
+                    )];
+                }
+                id
+            }
+        };
+        match services.instances.start(&instance_id) {
+            Ok(_instance) => {
+                self.focus.instance_id = Some(instance_id.clone());
+                self.focus.goof_id = Some(goof_id.to_string());
+                self.invalidate();
+                let url = crate::rune_ui::model::overlay_url(&self.ctx, &instance_id);
+                vec![Notice::success(
+                    "Goof started",
+                    format!("{instance_id} · {url}"),
+                )]
+            }
+            Err(error) => vec![Notice::error(
+                "The goof did not start",
+                error.message.to_string(),
+            )],
+        }
+    }
+
+    fn stop_instance(&mut self, instance_id: &str) -> Vec<Notice> {
+        match self.state.services().instances.stop(instance_id) {
+            Ok(_) => {
+                self.invalidate();
+                vec![Notice::info("Goof stopped", instance_id.to_string())]
+            }
+            Err(error) => vec![Notice::error(
+                "The goof did not stop",
+                error.message.to_string(),
+            )],
         }
     }
 
@@ -762,53 +827,100 @@ impl Worker {
             .ctx
             .setting(KEY_OBS_MODE)
             .unwrap_or_else(|| "confirm".to_string());
-        let write_mode = match mode.as_str() {
-            "read_only" => ObsWriteMode::ReadOnly,
-            "live" => ObsWriteMode::Live,
-            _ => ObsWriteMode::Confirm,
-        };
-        let password = self
-            .ctx
-            .secrets
-            .get(&secret_key("goofs/obs", "host", "password"))
-            .ok()
-            .flatten();
-        let config = ObsConfig {
-            url,
-            write_mode,
-            password_set: password.is_some(),
-        };
-        let client = ObsWebSocketClient::new(config, password);
-        match client.connect() {
-            Ok(state) => {
-                self.probe.obs_online = client.is_online();
-                self.probe.obs_scenes = state.scenes;
-                self.probe.obs_current_scene = state.current_scene;
-                self.probe.obs_inputs = state.inputs;
-                self.probe.obs_streaming = state.streaming;
-                self.probe.obs_recording = state.recording;
+        let obs = self.state.services().obs.clone();
+        let result = obs.connect(&serde_json::json!({
+            "url": url,
+            "writeMode": mode,
+        }));
+        match result {
+            Ok(value) => {
+                let state = value
+                    .get("state")
+                    .cloned()
+                    .unwrap_or_else(|| serde_json::json!({}));
+                self.probe.obs_online = value
+                    .get("connected")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(true);
+                self.probe.obs_scenes = state
+                    .get("scenes")
+                    .and_then(Value::as_array)
+                    .map(|items| {
+                        items
+                            .iter()
+                            .filter_map(Value::as_str)
+                            .map(str::to_string)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                self.probe.obs_current_scene = state
+                    .get("current_scene")
+                    .and_then(Value::as_str)
+                    .map(str::to_string);
+                self.probe.obs_inputs = state
+                    .get("inputs")
+                    .and_then(Value::as_array)
+                    .map(|items| {
+                        items
+                            .iter()
+                            .filter_map(Value::as_str)
+                            .map(str::to_string)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                self.probe.obs_streaming = state
+                    .get("streaming")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                self.probe.obs_recording = state
+                    .get("recording")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
                 self.probe.obs_error = None;
             }
             Err(error) => {
                 self.probe.obs_online = false;
-                self.probe.obs_error = Some(error.to_string());
+                self.probe.obs_error = Some(error.message.to_string());
             }
         }
     }
 
-    fn oauth(&self) -> Result<TwitchOAuth, String> {
-        let client_id = std::env::var(TWITCH_CLIENT_ID_ENV)
-            .map_err(|_| format!("{TWITCH_CLIENT_ID_ENV} is not set"))?;
+    fn oauth(&self, client_id: &str) -> Result<TwitchOAuth, String> {
+        let client_id = client_id.trim();
+        if client_id.is_empty() {
+            return Err(format!(
+                "Set a Twitch Client ID in Settings or export {TWITCH_CLIENT_ID_ENV}"
+            ));
+        }
         TwitchOAuth::new(DEFAULT_OAUTH_URL, client_id).map_err(|error| error.to_string())
     }
 
-    fn twitch_begin(&mut self, identity: &str) -> Vec<Notice> {
-        let oauth = match self.oauth() {
+    fn twitch_begin(&mut self, identity: &str, client_id: &str) -> Vec<Notice> {
+        let client_id = if client_id.trim().is_empty() {
+            self.ctx
+                .setting(KEY_TWITCH_CLIENT_ID)
+                .or_else(|| std::env::var(TWITCH_CLIENT_ID_ENV).ok())
+                .unwrap_or_default()
+        } else {
+            client_id.trim().to_string()
+        };
+        let _ = self
+            .ctx
+            .storage
+            .set_setting(KEY_TWITCH_CLIENT_ID, &client_id);
+        let oauth = match self.oauth(&client_id) {
             Ok(oauth) => oauth,
             Err(error) => {
                 self.probe.twitch_error = Some(error.clone());
                 return vec![Notice::error("Twitch cannot start", error)];
             }
+        };
+        let identity = if identity.trim().is_empty() {
+            self.ctx
+                .setting(KEY_TWITCH_IDENTITY)
+                .unwrap_or_else(|| "default".to_string())
+        } else {
+            identity.trim().to_string()
         };
         match oauth.begin_device_code(&all_scopes()) {
             Ok(authorization) => {
@@ -816,12 +928,13 @@ impl Worker {
                 self.probe.twitch_verification_uri = Some(authorization.verification_uri.clone());
                 self.probe.twitch_error = None;
                 self.pending = Some(PendingDevice {
-                    identity: identity.to_string(),
+                    identity: identity.clone(),
+                    client_id,
                     device_code: authorization.device_code,
                     user_code: authorization.user_code.clone(),
                     verification_uri: authorization.verification_uri.clone(),
                 });
-                let _ = self.ctx.storage.set_setting(KEY_TWITCH_IDENTITY, identity);
+                let _ = self.ctx.storage.set_setting(KEY_TWITCH_IDENTITY, &identity);
                 vec![Notice::info(
                     "Confirm the device code",
                     format!(
@@ -844,7 +957,7 @@ impl Worker {
         let Some(pending) = self.pending.clone() else {
             return vec![Notice::info("No device code is pending", String::new())];
         };
-        let oauth = match self.oauth() {
+        let oauth = match self.oauth(&pending.client_id) {
             Ok(oauth) => oauth,
             Err(error) => return vec![Notice::error("Twitch cannot poll", error)],
         };
@@ -867,10 +980,31 @@ impl Worker {
                         error.to_string(),
                     )];
                 }
+                let activation = self.state.services().twitch.activate_with_token(
+                    &pending.client_id,
+                    &pending.identity,
+                    token,
+                );
                 self.pending = None;
                 self.probe.twitch_user_code = None;
                 self.probe.twitch_verification_uri = None;
-                vec![Notice::success("Twitch connected", pending.identity)]
+                match activation {
+                    Ok(status) => {
+                        self.probe.twitch_connected = status
+                            .get("connected")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false);
+                        self.probe.twitch_error = None;
+                        vec![Notice::success("Twitch connected", pending.identity)]
+                    }
+                    Err(error) => {
+                        self.probe.twitch_error = Some(error.message.to_string());
+                        vec![Notice::error(
+                            "Twitch token stored but the live connection failed",
+                            error.message.to_string(),
+                        )]
+                    }
+                }
             }
             Err(TwitchError::Pending) => vec![Notice::info(
                 "Still waiting",
@@ -901,6 +1035,8 @@ impl Worker {
                 self.pending = None;
                 self.probe.twitch_user_code = None;
                 self.probe.twitch_verification_uri = None;
+                self.probe.twitch_connected = false;
+                self.state.services().twitch.disconnect();
                 vec![Notice::info("Twitch disconnected", String::new())]
             }
             Err(error) => vec![Notice::error(
@@ -972,11 +1108,11 @@ pub struct Bridge {
 
 impl Bridge {
     /// Starts the worker on the runtime that owns the core.
-    pub fn start(runtime: &tokio::runtime::Handle, ctx: CoreCtx) -> Self {
+    pub fn start(runtime: &tokio::runtime::Handle, state: AppState, ctx: CoreCtx) -> Self {
         let (commands, command_rx) = unbounded_channel::<Command>();
         let (events, event_rx) = channel::<Event>();
         let waker: WakerSlot = Arc::new(Mutex::new(None));
-        let worker = Arc::new(Mutex::new(Worker::new(ctx)));
+        let worker = Arc::new(Mutex::new(Worker::new(state, ctx)));
         runtime.spawn(run(worker, command_rx, events, waker.clone()));
         Self {
             commands,

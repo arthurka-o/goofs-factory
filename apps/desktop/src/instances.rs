@@ -43,6 +43,18 @@ pub struct BootInfo {
     pub audio_cues: Vec<String>,
 }
 
+/// One live integration call: JSON params in, JSON value out.
+pub type IntegrationCall = Arc<dyn Fn(&Value) -> GoofResult<Value> + Send + Sync>;
+
+/// The live services a running instance reaches through its effect bindings.
+#[derive(Clone)]
+pub struct LiveIntegrations {
+    pub obs: Arc<crate::desktop::ObsRuntime>,
+    pub twitch: Arc<crate::desktop::TwitchRuntime>,
+    pub llm: IntegrationCall,
+    pub tts: IntegrationCall,
+}
+
 struct Active {
     runner: Box<dyn GoofRunner>,
     config: RunnerConfig,
@@ -67,6 +79,7 @@ pub struct InstanceManager {
     active: Arc<Mutex<HashMap<String, Active>>>,
     sim: Arc<TestHost>,
     test_mode: bool,
+    live: Arc<Mutex<Option<LiveIntegrations>>>,
 }
 
 impl std::fmt::Debug for InstanceManager {
@@ -96,7 +109,16 @@ impl InstanceManager {
             active: Arc::new(Mutex::new(HashMap::new())),
             sim: Arc::new(TestHost::new(1)),
             test_mode,
+            live: Arc::new(Mutex::new(None)),
         }
+    }
+
+    /// Attaches the live integration runtimes after they are built.
+    pub fn attach_integrations(&self, live: LiveIntegrations) {
+        *self
+            .live
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(live);
     }
 
     fn lock(&self) -> MutexGuard<'_, HashMap<String, Active>> {
@@ -712,13 +734,109 @@ impl InstanceManager {
                 Ok(value) => (EffectOutcome::ok(value), None),
                 Err(error) => (EffectOutcome::failed(error.tag, error.message), None),
             },
-            _ => (
-                EffectOutcome::failed(
+            other => match self.resolve_live(other) {
+                Ok(value) => (EffectOutcome::ok(value), None),
+                Err(error) => (EffectOutcome::failed(error.tag, error.message), None),
+            },
+        }
+    }
+
+    fn resolve_live(&self, effect: &HostEffect) -> GoofResult<Value> {
+        let live = self
+            .live
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+            .ok_or_else(|| {
+                GoofError::new(
                     "integration_unavailable",
                     "no live integration is wired for this binding",
-                ),
-                None,
-            ),
+                )
+            })?;
+        match effect {
+            HostEffect::ObsRead { .. } => {
+                let status = live.obs.status(&json!({}))?;
+                let read = live.obs.read(&json!({}))?;
+                let state = read.get("state").cloned().unwrap_or_else(|| json!({}));
+                Ok(json!({
+                    "connected": status.get("online").and_then(Value::as_bool).unwrap_or(false),
+                    "scene": state.get("current_scene").cloned().unwrap_or(Value::Null),
+                    "scenes": state.get("scenes").cloned().unwrap_or_else(|| json!([])),
+                    "inputs": state.get("inputs").cloned().unwrap_or_else(|| json!([])),
+                }))
+            }
+            HostEffect::ObsWrite {
+                target,
+                operation,
+                value,
+            } => resolve_live_obs_write(&live.obs, target, operation, value),
+            HostEffect::Twitch { binding, args } => live.twitch.live_effect(binding, args),
+            HostEffect::ChatSend { channel, text, .. } => live
+                .twitch
+                .live_effect("chat.send", &json!({ "channel": channel, "body": text })),
+            HostEffect::LlmComplete {
+                prompt,
+                system,
+                model,
+                max_tokens,
+                temperature,
+            } => {
+                let mut params = json!({ "prompt": prompt });
+                if let Some(system) = system {
+                    params["system"] = json!(system);
+                }
+                if let Some(model) = model {
+                    params["model"] = json!(model);
+                }
+                if let Some(max_tokens) = max_tokens {
+                    params["maxTokens"] = json!(max_tokens);
+                }
+                if let Some(temperature) = temperature {
+                    params["temperature"] = json!(temperature);
+                }
+                let response = (live.llm)(&params)?;
+                let usage = response.get("usage").cloned().unwrap_or_else(|| json!({}));
+                let prompt_tokens = usage
+                    .get("input_units")
+                    .or_else(|| usage.get("inputUnits"))
+                    .or_else(|| usage.get("promptTokens"))
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.0);
+                let completion_tokens = usage
+                    .get("output_units")
+                    .or_else(|| usage.get("outputUnits"))
+                    .or_else(|| usage.get("completionTokens"))
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.0);
+                Ok(json!({
+                    "text": response.get("text").cloned().unwrap_or(Value::Null),
+                    "finishReason": "stop",
+                    "usage": {
+                        "promptTokens": prompt_tokens as i64,
+                        "completionTokens": completion_tokens as i64,
+                    }
+                }))
+            }
+            HostEffect::TtsSpeak { text, voice, .. } => {
+                let mut params = json!({ "text": text });
+                if let Some(voice) = voice {
+                    params["voice"] = json!(voice);
+                }
+                let response = (live.tts)(&params)?;
+                let chars = response
+                    .get("chars")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(text.chars().count() as i64);
+                Ok(json!({
+                    "spoken": true,
+                    "clipId": format!("tts-{}", uuid::Uuid::new_v4()),
+                    "durationMs": chars * 60,
+                }))
+            }
+            _ => Err(GoofError::new(
+                "integration_unavailable",
+                "no live integration is wired for this binding",
+            )),
         }
     }
 
@@ -1475,6 +1593,102 @@ fn host_event_from_value(value: &Value, at_ms: i64) -> GoofResult<HostEvent> {
             format!("unknown host event type: {other}"),
         )
         .with_path("type")),
+    }
+}
+
+fn resolve_live_obs_write(
+    obs: &crate::desktop::ObsRuntime,
+    target: &str,
+    operation: &str,
+    value: &Value,
+) -> GoofResult<Value> {
+    let applied =
+        |response: &Value| response.get("result") == Some(&Value::String("Applied".to_string()));
+    match operation {
+        "scene.switch" => {
+            let response = obs.write(&json!({
+                "operation": "scene.switch",
+                "target": target,
+            }))?;
+            Ok(json!({
+                "ok": applied(&response),
+                "result": response.get("result").cloned().unwrap_or(Value::Null),
+            }))
+        }
+        "input.write" => {
+            let mut results = Vec::new();
+            if let Some(object) = value.as_object() {
+                if let Some(muted) = object
+                    .get("muted")
+                    .or_else(|| object.get("mute"))
+                    .and_then(Value::as_bool)
+                {
+                    results.push(obs.write(&json!({
+                        "operation": "input.mute",
+                        "target": target,
+                        "muted": muted,
+                    }))?);
+                }
+                if let Some(volume) = object.get("volume").and_then(Value::as_f64) {
+                    results.push(obs.write(&json!({
+                        "operation": "input.volume",
+                        "target": target,
+                        "volume": volume,
+                    }))?);
+                }
+            } else if let Some(muted) = value.as_bool() {
+                results.push(obs.write(&json!({
+                    "operation": "input.mute",
+                    "target": target,
+                    "muted": muted,
+                }))?);
+            } else if let Some(volume) = value.as_f64() {
+                results.push(obs.write(&json!({
+                    "operation": "input.volume",
+                    "target": target,
+                    "volume": volume,
+                }))?);
+            }
+            let ok = !results.is_empty() && results.iter().all(applied);
+            Ok(json!({ "ok": ok }))
+        }
+        "filter.write" => {
+            let enabled = value
+                .as_bool()
+                .or_else(|| value.get("enabled").and_then(Value::as_bool))
+                .unwrap_or(false);
+            let response = obs.write(&json!({
+                "operation": "filter.enabled",
+                "target": target,
+                "enabled": enabled,
+            }))?;
+            Ok(json!({
+                "ok": applied(&response),
+                "result": response.get("result").cloned().unwrap_or(Value::Null),
+            }))
+        }
+        "input.mute" | "input.volume" | "filter.enabled" => {
+            let mut params = json!({
+                "operation": operation,
+                "target": target,
+            });
+            if operation == "input.mute" {
+                params["muted"] = value.clone();
+            } else if operation == "input.volume" {
+                params["volume"] = value.clone();
+            } else {
+                params["enabled"] = value.clone();
+            }
+            let response = obs.write(&params)?;
+            Ok(json!({
+                "ok": applied(&response),
+                "result": response.get("result").cloned().unwrap_or(Value::Null),
+            }))
+        }
+        other => Err(GoofError::new(
+            "invalid_request",
+            format!("unknown OBS operation: {other}"),
+        )),
     }
 }
 

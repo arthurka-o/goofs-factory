@@ -9,7 +9,7 @@ use goofs_protocol::PermissionGrant;
 use serde_json::Value;
 
 use crate::cli::Cli;
-use crate::core::{AppConfig, AppCore, CoreOptions, ProfilePaths, RunMode};
+use crate::core::{AppConfig, AppCore, AppState, CoreOptions, ProfilePaths, RunMode};
 use crate::goofs::manifest::{GoofOrigin, GoofRecord};
 use crate::goofs::workspace::{Workspace, resolve_builtin};
 use crate::integrations::keychain::SecretStore;
@@ -33,6 +33,7 @@ pub const MAX_SNAPSHOTS: usize = 32;
 /// Settings key of the appearance: "dark", "light" or "system".
 pub const KEY_THEME: &str = "ui.theme";
 pub const KEY_TWITCH_IDENTITY: &str = "integration.twitch.identity";
+pub const KEY_TWITCH_CLIENT_ID: &str = "integration.twitch.client_id";
 pub const KEY_OBS_URL: &str = "integration.obs.url";
 pub const KEY_OBS_MODE: &str = "integration.obs.write_mode";
 pub const KEY_LLM_MODE: &str = "integration.llm.mode";
@@ -83,6 +84,25 @@ impl CoreCtx {
             live: cli.live,
             builtin,
         })
+    }
+
+    /// Opens the view context over the already initialized app state.
+    pub fn from_state(state: &AppState) -> Self {
+        let core = state.core().clone();
+        let paths = core.paths().clone();
+        let storage = core.storage().clone();
+        let secrets = core.secrets().clone();
+        let mode = core.mode();
+        let builtin = resolve_builtin(None, &paths.resources);
+        Self {
+            core,
+            paths,
+            storage,
+            secrets,
+            test_mode: mode.test_mode,
+            live: mode.live,
+            builtin,
+        }
     }
 
     /// The persisted service file of the running core.
@@ -214,6 +234,7 @@ pub struct SnapshotRow {
 #[derive(Debug, Clone, Default)]
 pub struct TwitchRow {
     pub identity: String,
+    pub client_id: String,
     pub connected: bool,
     pub scopes: Vec<String>,
     pub expires_at: i64,
@@ -295,6 +316,7 @@ pub struct Probe {
     pub twitch_user_code: Option<String>,
     pub twitch_verification_uri: Option<String>,
     pub twitch_error: Option<String>,
+    pub twitch_connected: bool,
 }
 
 /// The label of one permission grant: action, resource and effect.
@@ -402,7 +424,6 @@ fn profile_row(ctx: &CoreCtx) -> ProfileRow {
 }
 
 fn instance_rows(ctx: &CoreCtx) -> Vec<InstanceRow> {
-    let base = ctx.base_url();
     let Ok(records) = ctx.storage.instances() else {
         return Vec::new();
     };
@@ -410,7 +431,7 @@ fn instance_rows(ctx: &CoreCtx) -> Vec<InstanceRow> {
         .into_iter()
         .take(MAX_INSTANCES)
         .map(|record| InstanceRow {
-            overlay_url: format!("{base}/obs/{}", record.id),
+            overlay_url: overlay_url(ctx, &record.id),
             state: serde_json::from_str::<Value>(&record.state_json).unwrap_or(Value::Null),
             id: record.id,
             goof_id: record.goof_id,
@@ -420,6 +441,15 @@ fn instance_rows(ctx: &CoreCtx) -> Vec<InstanceRow> {
             updated_at: record.updated_at,
         })
         .collect()
+}
+
+/// The browser-source URL of one instance, including its capability key.
+pub fn overlay_url(ctx: &CoreCtx, instance_id: &str) -> String {
+    let base = ctx.base_url();
+    match ctx.core.known_instance_capability(instance_id) {
+        Some(key) => format!("{base}/obs/{instance_id}?key={key}"),
+        None => format!("{base}/obs/{instance_id}"),
+    }
 }
 
 fn session_rows(ctx: &CoreCtx) -> Vec<SessionRow> {
@@ -686,9 +716,8 @@ fn integrations(ctx: &CoreCtx, probe: &Probe, focus: &Focus) -> Integrations {
     let identity = setting_or(ctx, KEY_TWITCH_IDENTITY, "default");
     let token = ctx.storage.twitch_token(&identity).ok().flatten();
     let twitch = TwitchRow {
-        connected: token
-            .as_ref()
-            .is_some_and(|meta| meta.expires_at > now_ms()),
+        client_id: setting_or(ctx, KEY_TWITCH_CLIENT_ID, ""),
+        connected: probe.twitch_connected,
         scopes: token
             .as_ref()
             .map(|meta| {
