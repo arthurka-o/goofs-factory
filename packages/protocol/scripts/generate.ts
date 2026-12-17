@@ -1,0 +1,314 @@
+import { spawnSync } from "node:child_process"
+import { createHash } from "node:crypto"
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs"
+import { dirname, join, relative, resolve } from "node:path"
+import { fileURLToPath } from "node:url"
+
+import { walkSchema } from "../src/bounded.ts"
+import { httpEndpoints } from "../src/http.ts"
+import { contractFamilies, contractRegistry } from "../src/registry.ts"
+import {
+  emitFamilyJsonSchema,
+  emitOpenApi,
+  emitRust,
+  emitRustModules,
+  emitTypeScript,
+  validateJsonSchema,
+  RUST_MODULE_NAMES,
+  type ContractModel,
+} from "./emit.ts"
+import { buildIr, referencesOf, type IR } from "./ir.ts"
+
+interface AstNodeLike {
+  readonly annotations?: { readonly identifier?: string }
+}
+
+const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..")
+
+const astOf = (schema: unknown): AstNodeLike =>
+  (schema as { readonly ast: AstNodeLike }).ast
+
+function fail(message: string): never {
+  throw new Error(message)
+}
+
+const sha256 = (content: string): string =>
+  createHash("sha256").update(Buffer.from(content, "utf8")).digest("hex")
+
+const assertUniqueNames = (): void => {
+  const seen = new Set<string>()
+  for (const entry of contractRegistry) {
+    if (seen.has(entry.name)) {
+      fail("duplicate contract name " + entry.name)
+    }
+    seen.add(entry.name)
+  }
+}
+
+const assertIdentifiers = (names: ReadonlySet<string>): void => {
+  for (const entry of contractRegistry) {
+    const identifier = astOf(entry.schema).annotations?.identifier
+    if (identifier !== entry.name) {
+      fail(
+        "contract " +
+          entry.name +
+          " carries the identifier " +
+          String(identifier) +
+          ", every registry entry must match its schema",
+      )
+    }
+  }
+  for (const entry of contractRegistry) {
+    const found = new Set<string>()
+    walkSchema(entry.schema, (node) => {
+      if (node.identifier !== undefined) {
+        found.add(node.identifier)
+      }
+    })
+    for (const identifier of found) {
+      if (!names.has(identifier)) {
+        fail("schema " + identifier + " is used but not registered")
+      }
+    }
+  }
+}
+
+const buildModels = (names: ReadonlySet<string>): ReadonlyArray<ContractModel> => {
+  const models: Array<ContractModel> = []
+  for (const entry of contractRegistry) {
+    const ir = buildIr((entry.schema as unknown as { readonly ast: never }).ast as never, names, entry.name)
+    models.push({ name: entry.name, family: entry.family, ir })
+  }
+  return models
+}
+
+const closureOf = (
+  models: ReadonlyArray<ContractModel>,
+  family: string,
+): ReadonlyArray<ContractModel> => {
+  const byName = new Map(models.map((model) => [model.name, model]))
+  const needed = new Set<string>()
+  const queue = models.filter((model) => model.family === family).map((model) => model.name)
+  while (queue.length > 0) {
+    const name = queue.pop()!
+    if (needed.has(name)) {
+      continue
+    }
+    const model = byName.get(name)
+    if (model === undefined) {
+      fail("unknown reference " + name)
+    }
+    needed.add(name)
+    for (const reference of referencesOf(model.ir)) {
+      if (!needed.has(reference)) {
+        queue.push(reference)
+      }
+    }
+  }
+  return [...needed]
+    .sort()
+    .map((name) => byName.get(name)!)
+}
+
+const recursiveOf = (models: ReadonlyArray<ContractModel>): ReadonlySet<string> => {
+  const recursive = new Set<string>()
+  for (const model of models) {
+    if (referencesOf(model.ir).has(model.name)) {
+      recursive.add(model.name)
+    }
+  }
+  return recursive
+}
+
+const foreignImports = (
+  models: ReadonlyArray<ContractModel>,
+  family: string,
+  recursive: ReadonlySet<string>,
+): ReadonlyArray<{ module: string; names: ReadonlyArray<string> }> => {
+  const byName = new Map(models.map((model) => [model.name, model]))
+  const foreign = new Map<string, Set<string>>()
+  for (const model of models) {
+    if (model.family !== family) {
+      continue
+    }
+    for (const reference of referencesOf(model.ir)) {
+      const target = byName.get(reference)
+      if (target === undefined || target.family === family || recursive.has(reference)) {
+        continue
+      }
+      const module = RUST_MODULE_NAMES[target.family] ?? target.family.toLowerCase()
+      const bucket = foreign.get(module) ?? new Set<string>()
+      bucket.add(reference)
+      foreign.set(module, bucket)
+    }
+  }
+  return [...foreign.entries()]
+    .sort((left, right) => (left[0] < right[0] ? -1 : 1))
+    .map(([module, names]) => ({ module, names: [...names].sort() }))
+}
+
+const stableJson = (value: unknown): string => JSON.stringify(value, null, 2) + "\n"
+
+/**
+ * Formats the emitted Rust with the pinned rustfmt so the checked in files pass
+ * `cargo fmt --check`.
+ */
+const rustfmt = (source: string): string => {
+  const result = spawnSync("rustfmt", ["--edition", "2024", "--emit", "stdout"], {
+    input: source,
+    encoding: "utf8",
+  })
+  if (result.error !== undefined) {
+    fail("rustfmt is required to format the generated Rust: " + result.error.message)
+  }
+  if (result.status !== 0) {
+    fail("rustfmt failed: " + String(result.stderr))
+  }
+  return result.stdout
+}
+
+const buildArtifacts = (): Map<string, string> => {
+  const names = new Set(contractRegistry.map((entry) => entry.name))
+  assertUniqueNames()
+  assertIdentifiers(names)
+  const models = buildModels(names)
+
+  for (const model of models) {
+    if (!contractFamilies.includes(model.family as never)) {
+      fail("contract " + model.name + " has an unknown family " + model.family)
+    }
+  }
+
+  const artifacts = new Map<string, string>()
+  for (const family of contractFamilies) {
+    const closure = closureOf(models, family)
+    const document = emitFamilyJsonSchema(family, closure)
+    validateJsonSchema(JSON.parse(document) as never, family)
+    artifacts.set("generated/json-schema/" + family + ".schema.json", document)
+  }
+
+  const typescript = emitTypeScript(models)
+  artifacts.set("generated/ts/index.ts", typescript)
+
+  const openapi = emitOpenApi(models, httpEndpoints)
+  const openapiDocument = JSON.parse(openapi) as {
+    components: { schemas: Record<string, unknown> }
+  }
+  for (const [name, schema] of Object.entries(openapiDocument.components.schemas)) {
+    validateJsonSchema(schema as never, "openapi.components.schemas." + name)
+  }
+  artifacts.set("generated/openapi/openapi.json", openapi)
+
+  const recursive = recursiveOf(models)
+  for (const family of contractFamilies) {
+    const familyModels = models.filter((model) => model.family === family)
+    const rust = emitRust(family, familyModels, recursive, foreignImports(models, family, recursive), models)
+    artifacts.set(
+      "rust/src/generated/" + (RUST_MODULE_NAMES[family] ?? family.toLowerCase()) + ".rs",
+      rustfmt(rust),
+    )
+  }
+  artifacts.set("rust/src/generated/mod.rs", rustfmt(emitRustModules([...contractFamilies])))
+
+  const manifest: Record<string, unknown> = {
+    generator: "packages/protocol/scripts/generate.ts",
+    generated: true,
+    files: {},
+  }
+  const files: Record<string, unknown> = {}
+  for (const path of [...artifacts.keys()].sort()) {
+    const content = artifacts.get(path)!
+    files[path] = { sha256: sha256(content), bytes: Buffer.byteLength(content, "utf8") }
+  }
+  manifest.files = files
+  artifacts.set("generated/manifest.json", stableJson(manifest))
+  return artifacts
+}
+
+const listFiles = (root: string): ReadonlyArray<string> => {
+  if (!existsSync(root)) {
+    return []
+  }
+  const out: Array<string> = []
+  const walk = (directory: string): void => {
+    for (const name of readdirSync(directory).sort()) {
+      const path = join(directory, name)
+      if (statSync(path).isDirectory()) {
+        walk(path)
+      } else {
+        out.push(relative(root, path))
+      }
+    }
+  }
+  walk(root)
+  return out
+}
+
+const main = (): void => {
+  const args = process.argv.slice(2)
+  const check = args.includes("--check")
+  const json = args.includes("--json")
+  const artifacts = buildArtifacts()
+
+  if (check) {
+    let stale = 0
+    let missing = 0
+    const extra: Array<string> = []
+    const records: Array<Record<string, string>> = []
+    for (const [path, content] of artifacts) {
+      const target = resolve(packageRoot, path)
+      if (!existsSync(target)) {
+        missing += 1
+        records.push({ code: "missing", path, expected: sha256(content) })
+        continue
+      }
+      const current = readFileSync(target, "utf8")
+      if (current !== content) {
+        stale += 1
+        records.push({ code: "stale", path, expected: sha256(content) })
+      }
+    }
+    const generatedRoots = [resolve(packageRoot, "generated"), resolve(packageRoot, "rust/src/generated")]
+    for (const root of generatedRoots) {
+      for (const relativePath of listFiles(root)) {
+        const absolute = resolve(root, relativePath)
+        const relativeToPackage = relative(packageRoot, absolute)
+        if (!artifacts.has(relativeToPackage)) {
+          extra.push(relativeToPackage)
+        }
+      }
+    }
+    if (json) {
+      console.log(JSON.stringify({ stale, missing, extra: extra.sort(), records }, null, 2))
+    } else {
+      console.log(
+        "generate --check: " +
+          String(stale) +
+          " stale, " +
+          String(missing) +
+          " missing, " +
+          String(extra.length) +
+          " extra",
+      )
+      for (const record of records) {
+        console.log(record.code + " " + record.path)
+      }
+      for (const path of extra.sort()) {
+        console.log("extra " + path)
+      }
+    }
+    if (stale > 0 || missing > 0 || extra.length > 0) {
+      process.exit(1)
+    }
+    return
+  }
+
+  for (const [path, content] of artifacts) {
+    const target = resolve(packageRoot, path)
+    mkdirSync(dirname(target), { recursive: true })
+    writeFileSync(target, content, "utf8")
+  }
+  console.log("generate: " + String(artifacts.size) + " files written")
+}
+
+main()

@@ -1,0 +1,2107 @@
+//! The public face of the goof layer: one service the core, the agent and the test channel call.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+
+#[cfg(feature = "test-tooling")]
+use base64::Engine as _;
+#[cfg(feature = "test-tooling")]
+use base64::engine::general_purpose::STANDARD as BASE64;
+use goofs_protocol::{
+    GoofConsentCheck, GoofImportDecision, GoofManifest, PanelTree, PermissionGrant,
+    SignatureStatus, StateCompatibility,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::contract::fingerprint;
+use crate::core::AppCore;
+use crate::storage::{ConsentRecord, GoofWorkspaceRecord, InstanceRecord, ScenarioRecord, now_ms};
+
+use super::candidate::{
+    AcceptedContract, Candidate, CandidateKind, CandidateReport, CandidateStatus, CandidateStore,
+    Pipeline, StageOptions, accepted_contract, record_accepted_contract,
+};
+use super::error::{GoofError, GoofResult};
+use super::extensions::{ExtensionStore, ExtensionVersion};
+use super::fingerprint::{self, resolve_surface};
+use super::fsutil::{self, Skip};
+use super::hooks::Hooks;
+use super::jobs::{GenerateRequest, JobRequest, JobRunner, JobStatus, RegenerateRequest};
+use super::library::LibraryStore;
+use super::locks::Locks;
+use super::manifest::{
+    AuthoringManifest, GENERATED_FILE, GoofOrigin, GoofRecord, LINEAGE_FILE, Lineage,
+    ManifestInputs, build_generated, is_goof_id, provenance_for, read_lineage, tree_skip,
+    write_lineage,
+};
+use super::package::{
+    self, ExportInput, ExportResult, ImportLimits, required_permissions_from_grants,
+};
+use super::panel::{self, PanelOffer, PanelOutcome, PanelStore};
+use super::records::{
+    ImportDecisionRequest, ImportOutcome, ImportSession, ImportStatus, InstallState, Records,
+    accepted_consents, build_preview, missing_consents, needs_consent, package_tests,
+};
+use super::runtime::block_on;
+use super::sidecar_job::SidecarLauncher;
+use super::state;
+use super::workspace::{ForkOutcome, Workspace, resolve_builtin};
+
+/// What a validation found.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ValidationReport {
+    pub id: String,
+    pub origin: GoofOrigin,
+    pub read_only: bool,
+    pub stale: bool,
+    pub ok: bool,
+    pub status: CandidateStatus,
+    pub tree_sha256: String,
+    pub manifest: Option<GoofManifest>,
+    pub report: CandidateReport,
+}
+
+/// What an acceptance is allowed to change.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AcceptOptions {
+    #[serde(default)]
+    pub accept_test_changes: bool,
+    #[serde(default)]
+    pub accept_view_change: bool,
+    #[serde(default)]
+    pub skip_preview: bool,
+    #[serde(default)]
+    pub reset_state: bool,
+}
+
+/// What an acceptance produced.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AcceptOutcome {
+    pub candidate_id: String,
+    pub goof_id: String,
+    pub tree_sha256: String,
+    pub version: String,
+    pub backup: Option<PathBuf>,
+    pub accepted_test_changes: bool,
+    pub view_changed: bool,
+    pub state_compatibility: Option<StateCompatibility>,
+    pub reset_instances: Vec<String>,
+}
+
+/// What a state reset produced.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResetOutcome {
+    pub instance_id: String,
+    pub goof_id: String,
+    pub reset: bool,
+    pub requires_confirmation: bool,
+    pub compatibility: StateCompatibility,
+    pub backup_id: Option<String>,
+    pub state: Value,
+}
+
+/// Whether an instance may start.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstanceReadiness {
+    pub instance_id: String,
+    pub goof_id: String,
+    /// "ready", "needs_regeneration", "needs_reset" or "blocked".
+    pub status: String,
+    pub reasons: Vec<String>,
+}
+
+struct Inner {
+    workspace: Workspace,
+    pipeline: Arc<Pipeline>,
+    candidates: CandidateStore,
+    extensions: ExtensionStore,
+    panels: PanelStore,
+    records: Records,
+    jobs: JobRunner,
+    locks: Locks,
+    hooks: Hooks,
+    library: LibraryStore,
+    imports: PathBuf,
+    backups: PathBuf,
+}
+
+/// The goof service: workspace, manifests, staged regeneration, sharing, extensions and panels.
+#[derive(Clone)]
+pub struct GoofService {
+    inner: Arc<Inner>,
+}
+
+impl GoofService {
+    /// Opens the workspace of a core, seeds the built-in goofs and wires the default hooks.
+    pub fn new(core: &AppCore) -> GoofResult<Self> {
+        Self::with_hooks(core, Hooks::default())
+    }
+
+    /// Opens the service with the host implementations it calls out to.
+    pub fn with_hooks(core: &AppCore, hooks: Hooks) -> GoofResult<Self> {
+        let paths = core.paths().clone();
+        let builtin = resolve_builtin(None, &paths.resources);
+        let workspace = Workspace::open(&paths.workspace, builtin)?;
+        let seeded = workspace.seed_builtins()?;
+        let storage = core.storage().clone();
+        let extensions = ExtensionStore::new(
+            workspace.layout().extensions.clone(),
+            paths.root.join("extensions"),
+            storage.clone(),
+        );
+        let candidates = CandidateStore::new(paths.root.join("candidates"), storage.clone());
+        let panels = PanelStore::new(storage.clone());
+        let locks = Locks::default();
+        let pipeline = Arc::new(Pipeline {
+            launcher: SidecarLauncher::resolve(&paths.resources),
+            surface: resolve_surface(&paths.resources),
+            test_host: hooks.test_host.clone(),
+            extensions: extensions.clone(),
+        });
+        let jobs = JobRunner::new(
+            storage.clone(),
+            pipeline.clone(),
+            candidates.clone(),
+            workspace.clone(),
+            locks.clone(),
+            hooks.clone(),
+            core.mode().test_mode,
+        );
+        let service = Self {
+            inner: Arc::new(Inner {
+                workspace,
+                pipeline,
+                candidates,
+                extensions,
+                panels,
+                records: Records::new(storage.clone()),
+                jobs,
+                locks,
+                hooks,
+                library: LibraryStore::new(storage, &paths.resources),
+                imports: paths.root.join("imports"),
+                backups: paths.root.join("backups"),
+            }),
+        };
+        for id in seeded {
+            if let Ok(record) = service.record(&id) {
+                service.record_pin(
+                    &id,
+                    &record.version(),
+                    &record.tree_sha256,
+                    record.lineage.as_ref(),
+                    &record.path,
+                )?;
+            }
+        }
+        Ok(service)
+    }
+
+    /// The workspace the service owns.
+    pub fn workspace(&self) -> &Workspace {
+        &self.inner.workspace
+    }
+
+    /// The extension store of the workspace.
+    pub fn extensions(&self) -> &ExtensionStore {
+        &self.inner.extensions
+    }
+
+    /// The job runner.
+    pub fn jobs(&self) -> &JobRunner {
+        &self.inner.jobs
+    }
+
+    /// Loads a goof from the workspace, or from the built-in sources when it is not there.
+    pub fn record(&self, goof_id: &str) -> GoofResult<GoofRecord> {
+        let dir = self.inner.workspace.goof_dir(goof_id)?;
+        if dir.is_dir() {
+            return GoofRecord::load(&dir, GoofOrigin::Workspace);
+        }
+        if let Some(dir) = self.inner.workspace.builtin_goof_dir(goof_id) {
+            return GoofRecord::load(&dir, GoofOrigin::Builtin);
+        }
+        Err(GoofError::new("not_found", "goof is missing").with_path(goof_id))
+    }
+
+    /// Lists the goofs of the workspace and the read-only built-ins it does not shadow.
+    pub fn list(&self) -> GoofResult<Value> {
+        let mut goofs = Vec::new();
+        let mut seen = Vec::new();
+        for id in self.inner.workspace.workspace_ids() {
+            seen.push(id.clone());
+            let dir = self.inner.workspace.goof_dir(&id)?;
+            if let Ok(record) = GoofRecord::load(&dir, GoofOrigin::Workspace) {
+                goofs.push(record.summary());
+            }
+        }
+        for id in self.inner.workspace.builtin_ids() {
+            if seen.contains(&id) {
+                continue;
+            }
+            if let Some(dir) = self.inner.workspace.builtin_goof_dir(&id)
+                && let Ok(record) = GoofRecord::load(&dir, GoofOrigin::Builtin)
+            {
+                goofs.push(record.summary());
+            }
+        }
+        Ok(json!({
+            "goofs": goofs,
+            "workspace": self.inner.workspace.root().to_string_lossy(),
+            "builtin": self.inner.workspace.builtin_dir().map(|dir| dir.to_string_lossy().to_string()),
+        }))
+    }
+
+    fn run_checks(&self, mut candidate: Candidate, options: StageOptions) -> GoofResult<Candidate> {
+        let pipeline = self.inner.pipeline.clone();
+        block_on(async move {
+            let mut progress = |_: &str, _: &str, _: u8| {};
+            pipeline
+                .run_checks(&mut candidate, &options, &mut progress)
+                .await?;
+            Ok(candidate)
+        })
+    }
+
+    fn check_scratch(&self, record: &GoofRecord) -> GoofResult<Candidate> {
+        let candidate = self
+            .inner
+            .candidates
+            .scratch(&record.id, CandidateKind::Validate)?;
+        let root = candidate.root.clone();
+        let prepared = (|| -> GoofResult<()> {
+            fsutil::copy_tree(&record.path, &candidate.source, tree_skip())?;
+            if let Some(lineage) = read_lineage(&record.path) {
+                write_lineage(&candidate.source, &lineage)?;
+            }
+            Ok(())
+        })();
+        if let Err(error) = prepared {
+            let _ = fsutil::remove_tree(&root);
+            return Err(error);
+        }
+        let options = StageOptions {
+            base_contract: accepted_contract(self.inner.records_storage(), &record.id)?
+                .map(|accepted| accepted.contract),
+            ..StageOptions::default()
+        };
+        match self.run_checks(candidate, options) {
+            Ok(candidate) => Ok(candidate),
+            Err(error) => {
+                let _ = fsutil::remove_tree(&root);
+                Err(error)
+            }
+        }
+    }
+
+    /// Validates a goof without touching it.
+    pub fn validate(&self, goof_id: &str) -> GoofResult<ValidationReport> {
+        let record = self.record(goof_id)?;
+        let candidate = self.check_scratch(&record)?;
+        let mut report_data = candidate.report.clone();
+        let mut status = candidate.status;
+        let manifest = match self.generated_manifest(&candidate) {
+            Ok(manifest) => Some(manifest),
+            Err(error) => {
+                report_data.checks.errors.push(error.to_string());
+                status = CandidateStatus::Failed;
+                None
+            }
+        };
+        let report = ValidationReport {
+            id: record.id.clone(),
+            origin: record.origin,
+            read_only: record.read_only,
+            stale: record.stale(),
+            ok: status == CandidateStatus::Ready && manifest.is_some(),
+            status,
+            tree_sha256: record.tree_sha256.clone(),
+            manifest,
+            report: report_data,
+        };
+        let _ = fsutil::remove_tree(&candidate.root);
+        Ok(report)
+    }
+
+    fn generated_manifest(&self, candidate: &Candidate) -> GoofResult<GoofManifest> {
+        let authoring = AuthoringManifest::read(&candidate.source)?;
+        let report = &candidate.report;
+        let lineage = read_lineage(&candidate.source);
+        let inputs = ManifestInputs {
+            tree_sha256: report.tree_sha256.clone(),
+            state_contract: report.state_contract.clone(),
+            controls_contract: None,
+            panel_tree_sha256: report
+                .checks
+                .panel
+                .as_ref()
+                .map(|panel| panel.tree_fingerprint.clone()),
+            view_bundle_sha256: report
+                .checks
+                .view_bundle
+                .as_ref()
+                .map(|bundle| bundle.digest.clone()),
+            used_surface: report.used_surface.clone().ok_or_else(|| {
+                GoofError::new("candidate_incomplete", "the candidate has no used surface")
+            })?,
+            scenarios: report.scenarios.clone(),
+            provenance: provenance_for(lineage.as_ref(), candidate.kind == CandidateKind::Draft),
+            extension_dependencies: report.extension_dependencies.clone(),
+        };
+        build_generated(&authoring, inputs)
+    }
+
+    /// Copies a goof into the workspace under its own id and records the lineage of the copy.
+    ///
+    /// The source keeps its bytes and its pin; the copy starts from the same tree.
+    pub fn fork_goof(&self, goof_id: &str, new_id: Option<&str>) -> GoofResult<ForkOutcome> {
+        let record = self.record(goof_id)?;
+        let target_id = match new_id {
+            Some(id) => id.to_string(),
+            None => self.unique_id(&record.id, "fork")?,
+        };
+        if target_id == goof_id {
+            return Err(GoofError::new("invalid_request", "a fork needs its own id")
+                .with_path(goof_id.to_string()));
+        }
+        let lineage = Lineage {
+            kind: "fork".to_string(),
+            parent_id: record.authoring.id.clone(),
+            parent_version: Some(record.version()),
+            parent_digest: Some(record.tree_sha256.clone()),
+            created_at_ms: now_ms(),
+        };
+        let outcome = self
+            .inner
+            .workspace
+            .fork(&record.path, &target_id, lineage)?;
+        let authoring = AuthoringManifest::read(&outcome.path)?;
+        self.record_pin(
+            &outcome.id,
+            &authoring.version_or_default(),
+            &outcome.tree_sha256,
+            Some(&outcome.lineage),
+            &outcome.path,
+        )?;
+        Ok(outcome)
+    }
+
+    /// Exports a goof as a deterministic `.goof` archive.
+    pub fn export(&self, goof_id: &str, out: Option<&Path>) -> GoofResult<ExportResult> {
+        let record = self.record(goof_id)?;
+        let candidate = self.check_scratch(&record)?;
+        let result = (|| -> GoofResult<ExportResult> {
+            let report = &candidate.report;
+            let contract = report.state_contract.clone().ok_or_else(|| {
+                GoofError::new("export_blocked", "the goof has no valid state contract")
+                    .with_path(record.id.clone())
+            })?;
+            let initial = report.initial_state.clone().unwrap_or(Value::Null);
+            let used_surface = report
+                .used_surface
+                .clone()
+                .ok_or_else(|| GoofError::new("export_blocked", "the goof has no used surface"))?;
+            if candidate.status != CandidateStatus::Ready {
+                return Err(
+                    GoofError::new("export_blocked", "the goof does not pass its checks")
+                        .with_path(record.id.clone()),
+                );
+            }
+            package::export(ExportInput {
+                record: &record,
+                state_contract: &contract,
+                initial_state: &initial,
+                controls_contract: report.controls_contract.as_ref(),
+                scenarios: report.scenarios.clone(),
+                used_surface,
+                extension_dependencies: report.extension_dependencies.clone(),
+                provenance: package::export_provenance(&record),
+            })
+        })();
+        let _ = fsutil::remove_tree(&candidate.root);
+        let result = result?;
+        if let Some(path) = out {
+            fsutil::write_atomic(path, &result.bytes)?;
+        }
+        Ok(result)
+    }
+
+    /// Stages an untrusted package: bounded unpack, digest check, confined checks and tests.
+    pub fn import(&self, bytes: &[u8], signature: SignatureStatus) -> GoofResult<ImportSession> {
+        let package = package::unpack(bytes, &ImportLimits::default())?;
+        let id = uuid::Uuid::new_v4().to_string();
+        let root = self.inner.imports.join(&id);
+        let source = root.join("source");
+        package::write_unpacked(&package, &source)?;
+        let mut candidate = self
+            .inner
+            .candidates
+            .scratch(&package.manifest.id, CandidateKind::Import)?;
+        let scratch_root = candidate.root.clone();
+        candidate.id = id.clone();
+        candidate.root = root.clone();
+        candidate.source = source.clone();
+        candidate.artifacts = root.join("artifacts");
+        candidate.scratch = root.join("scratch");
+        let _ = fsutil::remove_tree(&scratch_root);
+        fsutil::ensure_dir(&candidate.artifacts)?;
+        fsutil::ensure_dir(&candidate.scratch)?;
+        let candidate = self.run_checks(candidate, StageOptions::default())?;
+        let mut warnings = Vec::new();
+        if signature != SignatureStatus::Curated {
+            warnings.push("the package is not a signed curated artifact".to_string());
+        }
+        for dependency in &package.manifest.extension_dependencies {
+            warnings.push(format!(
+                "extension {}@{} is declared only and is not installed",
+                dependency.id, dependency.version
+            ));
+        }
+        if candidate.report.test_host == "unavailable" {
+            warnings.push("no test host is wired; the scenarios were not run".to_string());
+        }
+        for error in &candidate.report.checks.errors {
+            warnings.push(error.clone());
+        }
+        let preview = build_preview(
+            &package,
+            package_tests(&candidate.report),
+            signature,
+            warnings,
+        )?;
+        let ok = candidate.status == CandidateStatus::Ready;
+        let session = ImportSession {
+            id,
+            package_digest: package.package_digest,
+            archive_sha256: package.archive_sha256,
+            source_dir: source,
+            manifest: package.manifest,
+            preview,
+            report: candidate.report,
+            status: if ok {
+                ImportStatus::Staged
+            } else {
+                ImportStatus::Failed
+            },
+            ok,
+            signature,
+            created_at: now_ms(),
+            installed_id: None,
+        };
+        self.inner.records.save_session(&session)?;
+        Ok(session)
+    }
+
+    fn require_consents(
+        &self,
+        required: &[PermissionGrant],
+        granted: &[PermissionGrant],
+    ) -> GoofResult<()> {
+        let missing = missing_consents(required, granted);
+        if missing.is_empty() {
+            return Ok(());
+        }
+        let names: Vec<String> = missing
+            .iter()
+            .map(|grant| {
+                format!(
+                    "{}:{}",
+                    serde_json::to_value(grant.action)
+                        .ok()
+                        .and_then(|value| value.as_str().map(str::to_string))
+                        .unwrap_or_default(),
+                    grant.resource
+                )
+            })
+            .collect();
+        Err(GoofError::new(
+            "consent_required",
+            "every permission needs an explicit consent",
+        )
+        .with_path(names.join(", ")))
+    }
+
+    fn unique_id(&self, base: &str, suffix: &str) -> GoofResult<String> {
+        let sanitized_suffix: String = suffix
+            .chars()
+            .map(|ch| {
+                if ch.is_ascii_alphanumeric() {
+                    ch.to_ascii_lowercase()
+                } else {
+                    '-'
+                }
+            })
+            .collect();
+        let suffix = sanitized_suffix.trim_matches('-');
+        let suffix = if suffix.is_empty() { "copy" } else { suffix };
+        let base: String = base.chars().take(64).collect();
+        let base = base.trim_matches('-');
+        let base = if base.is_empty() { "goof" } else { base };
+        for counter in 1..1000u32 {
+            let tail = if counter == 1 {
+                format!("-{suffix}")
+            } else {
+                format!("-{suffix}-{counter}")
+            };
+            let room = 64usize.saturating_sub(tail.len());
+            let head_str: String = base.chars().take(room).collect();
+            let head = head_str.trim_matches('-');
+            let head = if head.is_empty() { "goof" } else { head };
+            let candidate = format!("{head}{tail}");
+            if is_goof_id(&candidate) && !self.inner.workspace.goof_dir(&candidate)?.exists() {
+                return Ok(candidate);
+            }
+        }
+        Err(GoofError::new("conflict", "no free id for the second copy")
+            .with_path(base.to_string()))
+    }
+
+    fn archive_goof(&self, goof_id: &str) -> GoofResult<PathBuf> {
+        let dir = self.inner.workspace.goof_dir(goof_id)?;
+        let (tree, _) = fsutil::tree_sha256_of(&dir, tree_skip())?;
+        let backup = self.inner.backups.join("goofs").join(goof_id).join(format!(
+            "{}-{}",
+            now_ms(),
+            &tree[..12.min(tree.len())]
+        ));
+        fsutil::copy_tree(&dir, &backup, Skip::TREE)?;
+        let storage = self.inner.records_storage();
+        for instance in storage.instances()? {
+            if instance.goof_id != goof_id {
+                continue;
+            }
+            if let Some((state, _, _)) = storage.durable_state(&instance.id)? {
+                self.inner.records.backup_state(&instance.id, &state)?;
+            }
+        }
+        Ok(backup)
+    }
+
+    fn record_pin(
+        &self,
+        goof_id: &str,
+        version: &str,
+        digest: &str,
+        lineage: Option<&Lineage>,
+        path: &Path,
+    ) -> GoofResult<()> {
+        self.inner
+            .records_storage()
+            .upsert_goof_workspace(&GoofWorkspaceRecord {
+                goof_id: goof_id.to_string(),
+                version: version.to_string(),
+                digest: digest.to_string(),
+                lineage: lineage.map(|lineage| {
+                    format!(
+                        "{}:{}@{}",
+                        lineage.kind,
+                        lineage.parent_id,
+                        lineage
+                            .parent_version
+                            .clone()
+                            .unwrap_or_else(|| "0.0.0".to_string())
+                    )
+                }),
+                path: path.to_string_lossy().to_string(),
+                updated_at: now_ms(),
+            })?;
+        Ok(())
+    }
+
+    fn record_scenarios(&self, goof_id: &str, report: &CandidateReport) -> GoofResult<()> {
+        let storage = self.inner.records_storage();
+        for scenario in &report.scenarios {
+            storage.upsert_scenario(&ScenarioRecord {
+                id: format!("{goof_id}:{}", scenario.id),
+                goof_id: goof_id.to_string(),
+                name: scenario
+                    .title
+                    .clone()
+                    .unwrap_or_else(|| scenario.id.clone()),
+                definition_json: serde_json::to_string(scenario)?,
+                updated_at: now_ms(),
+            })?;
+        }
+        Ok(())
+    }
+
+    fn record_consents(
+        &self,
+        goof_id: &str,
+        digest: &str,
+        granted: &[PermissionGrant],
+    ) -> GoofResult<()> {
+        let storage = self.inner.records_storage();
+        for grant in granted {
+            storage.record_consent(&ConsentRecord {
+                id: uuid::Uuid::new_v4().to_string(),
+                subject_type: "goof".to_string(),
+                subject_id: goof_id.to_string(),
+                digest: digest.to_string(),
+                action: serde_json::to_value(grant.action)
+                    .ok()
+                    .and_then(|value| value.as_str().map(str::to_string))
+                    .unwrap_or_default(),
+                resource: grant.resource.clone(),
+                effect: "allow".to_string(),
+                granted_at: now_ms(),
+            })?;
+        }
+        Ok(())
+    }
+
+    /// Applies the user's decision to a staged import.
+    pub fn decide_import(&self, request: ImportDecisionRequest) -> GoofResult<ImportOutcome> {
+        let mut session = self
+            .inner
+            .records
+            .session(&request.session_id)?
+            .ok_or_else(|| {
+                GoofError::new("not_found", "import session is missing")
+                    .with_path(request.session_id.clone())
+            })?;
+        if session.status != ImportStatus::Staged {
+            return Err(
+                GoofError::new("import_not_staged", "the import was already decided")
+                    .with_path(session.id),
+            );
+        }
+        let manifest_id = session.manifest.id.clone();
+        let existing = self.inner.workspace.goof_dir(&manifest_id)?.is_dir();
+        let required = package::required_permissions(&session.manifest);
+        let mut enabled = false;
+        let chosen_id = |service: &Self| -> GoofResult<String> {
+            match &request.new_id {
+                Some(new_id) => {
+                    if !is_goof_id(new_id) {
+                        return Err(GoofError::new(
+                            "invalid_id",
+                            "goof id must match ^[a-z0-9][a-z0-9-]{0,63}$",
+                        )
+                        .with_path(new_id.clone()));
+                    }
+                    if service.inner.workspace.goof_dir(new_id)?.exists() {
+                        return Err(GoofError::new(
+                            "conflict",
+                            "the workspace already holds this goof",
+                        )
+                        .with_path(new_id.clone()));
+                    }
+                    Ok(new_id.clone())
+                }
+                None => {
+                    if existing {
+                        return Err(GoofError::new(
+                            "conflict",
+                            "the workspace already holds this goof",
+                        )
+                        .with_path(manifest_id.clone()));
+                    }
+                    Ok(manifest_id.clone())
+                }
+            }
+        };
+        let target_id = match request.decision {
+            GoofImportDecision::InstallDisabled => chosen_id(self)?,
+            GoofImportDecision::InstallEnabled => {
+                let id = chosen_id(self)?;
+                self.require_consents(&required, &request.consents)?;
+                enabled = true;
+                id
+            }
+            GoofImportDecision::ReplaceArchive => {
+                if !existing {
+                    return Err(GoofError::new("not_found", "there is nothing to replace")
+                        .with_path(manifest_id));
+                }
+                let current = self.record(&manifest_id)?;
+                if session.signature == SignatureStatus::Curated
+                    && current
+                        .lineage
+                        .as_ref()
+                        .is_some_and(|lineage| lineage.kind == "fork")
+                {
+                    return Err(GoofError::new(
+                        "fork_protected",
+                        "a curated update never overwrites a fork",
+                    )
+                    .with_path(manifest_id));
+                }
+                let previous = self.inner.records.install_state(&manifest_id)?;
+                let consent = needs_consent(
+                    previous.as_ref(),
+                    &session.package_digest,
+                    &session.report.tree_sha256,
+                    &required,
+                );
+                if consent.needs_consent {
+                    self.require_consents(&required, &request.consents)?;
+                }
+                enabled = true;
+                manifest_id.clone()
+            }
+            GoofImportDecision::KeepBoth | GoofImportDecision::Fork => {
+                let suffix =
+                    session.package_digest[..8.min(session.package_digest.len())].to_string();
+                match &request.new_id {
+                    Some(new_id) => {
+                        if !is_goof_id(new_id) {
+                            return Err(GoofError::new(
+                                "invalid_id",
+                                "goof id must match ^[a-z0-9][a-z0-9-]{0,63}$",
+                            )
+                            .with_path(new_id.clone()));
+                        }
+                        if self.inner.workspace.goof_dir(new_id)?.exists() {
+                            return Err(GoofError::new(
+                                "conflict",
+                                "the workspace already holds this goof",
+                            )
+                            .with_path(new_id.clone()));
+                        }
+                        new_id.clone()
+                    }
+                    None => self.unique_id(&manifest_id, &suffix)?,
+                }
+            }
+        };
+        let _guard = self.inner.locks.try_acquire(&format!("goof:{target_id}"))?;
+        let target = self.inner.workspace.goof_dir(&target_id)?;
+        let goofs_dir = self.inner.workspace.layout().goofs.clone();
+        let token = uuid::Uuid::new_v4().to_string();
+        let staging = goofs_dir.join(format!(".{target_id}.{token}.new"));
+        let retired = goofs_dir.join(format!(".{target_id}.{token}.old"));
+        let prepared = (|| -> GoofResult<(Lineage, String, AuthoringManifest)> {
+            fsutil::copy_tree(
+                &session.source_dir,
+                &staging,
+                Skip::new(&[".git", "node_modules"], &[GENERATED_FILE, LINEAGE_FILE]),
+            )?;
+            let staged_authoring = AuthoringManifest::read(&session.source_dir)?;
+            if target_id != manifest_id {
+                AuthoringManifest::set_id(&staging, &target_id)?;
+            }
+            let lineage = Lineage {
+                kind: if request.decision == GoofImportDecision::Fork {
+                    "fork".to_string()
+                } else {
+                    "imported".to_string()
+                },
+                parent_id: manifest_id.clone(),
+                parent_version: Some(staged_authoring.version_or_default()),
+                parent_digest: Some(session.package_digest.clone()),
+                created_at_ms: now_ms(),
+            };
+            write_lineage(&staging, &lineage)?;
+            let authoring = AuthoringManifest::read(&staging)?;
+            let (tree, _) = fsutil::tree_sha256_of(&staging, tree_skip())?;
+            let generated = build_generated(
+                &authoring,
+                ManifestInputs {
+                    tree_sha256: tree.clone(),
+                    state_contract: session.report.state_contract.clone(),
+                    controls_contract: None,
+                    panel_tree_sha256: session
+                        .report
+                        .checks
+                        .panel
+                        .as_ref()
+                        .map(|panel| panel.tree_fingerprint.clone()),
+                    view_bundle_sha256: session
+                        .report
+                        .checks
+                        .view_bundle
+                        .as_ref()
+                        .map(|bundle| bundle.digest.clone()),
+                    used_surface: session.report.used_surface.clone().ok_or_else(|| {
+                        GoofError::new(
+                            "candidate_incomplete",
+                            "the staged package has no used surface",
+                        )
+                    })?,
+                    scenarios: session.report.scenarios.clone(),
+                    provenance: provenance_for(Some(&lineage), false),
+                    extension_dependencies: session.manifest.extension_dependencies.clone(),
+                },
+            )?;
+            fsutil::write_atomic(
+                &staging.join(GENERATED_FILE),
+                &serde_json::to_vec_pretty(&generated)?,
+            )?;
+            Ok((lineage, tree, authoring))
+        })();
+        let (lineage, tree, authoring) = match prepared {
+            Ok(prepared) => prepared,
+            Err(error) => {
+                let _ = fsutil::remove_tree(&staging);
+                return Err(error);
+            }
+        };
+        let backup = if request.decision == GoofImportDecision::ReplaceArchive {
+            match self.archive_goof(&target_id) {
+                Ok(path) => Some(path),
+                Err(error) => {
+                    let _ = fsutil::remove_tree(&staging);
+                    return Err(error);
+                }
+            }
+        } else {
+            None
+        };
+        if target.exists() {
+            let _ = fsutil::remove_tree(&retired);
+            if let Err(error) = std::fs::rename(&target, &retired) {
+                let _ = fsutil::remove_tree(&staging);
+                return Err(GoofError::new(
+                    "io_error",
+                    format!("retiring the old goof: {error}"),
+                ));
+            }
+            if let Err(error) = std::fs::rename(&staging, &target) {
+                let _ = std::fs::rename(&retired, &target);
+                let _ = fsutil::remove_tree(&staging);
+                return Err(GoofError::new(
+                    "io_error",
+                    format!("installing the imported goof: {error}"),
+                ));
+            }
+            let _ = fsutil::remove_tree(&retired);
+        } else if let Err(error) = std::fs::rename(&staging, &target) {
+            let _ = fsutil::remove_tree(&staging);
+            return Err(GoofError::new(
+                "io_error",
+                format!("installing the imported goof: {error}"),
+            ));
+        }
+        self.record_pin(
+            &target_id,
+            &authoring.version_or_default(),
+            &tree,
+            Some(&lineage),
+            &target,
+        )?;
+        self.record_scenarios(&target_id, &session.report)?;
+        if let (Some(contract), Some(initial)) = (
+            session.report.state_contract.clone(),
+            session.report.initial_state.clone(),
+        ) {
+            record_accepted_contract(
+                self.inner.records_storage(),
+                &target_id,
+                &AcceptedContract {
+                    contract,
+                    initial_state: initial,
+                    tree_sha256: tree.clone(),
+                    accepted_at: now_ms(),
+                },
+            )?;
+        }
+        // The consent is compared with the state before this decision: changed bytes are
+        // reported, and an install without consents stays disabled.
+        let previous_state = self.inner.records.install_state(&target_id)?;
+        let mut consent = needs_consent(
+            previous_state.as_ref(),
+            &session.package_digest,
+            &tree,
+            &required,
+        );
+        consent.needs_consent = !enabled;
+        let capabilities = if enabled {
+            let from_request = accepted_consents(&required, &request.consents);
+            if from_request.len() == required.len() {
+                from_request
+            } else if let Some(previous) = previous_state.as_ref() {
+                accepted_consents(&required, &previous.capabilities)
+            } else {
+                from_request
+            }
+        } else {
+            Vec::new()
+        };
+        self.inner.records.set_install_state(&InstallState {
+            goof_id: target_id.clone(),
+            package_digest: session.package_digest.clone(),
+            tree_sha256: tree.clone(),
+            enabled,
+            required_capabilities: required.clone(),
+            capabilities: capabilities.clone(),
+            signature: session.signature,
+            accepted_at: enabled.then(now_ms),
+        })?;
+        if enabled {
+            self.record_consents(&target_id, &session.package_digest, &capabilities)?;
+        }
+        session.status = match request.decision {
+            GoofImportDecision::ReplaceArchive => ImportStatus::Replaced,
+            GoofImportDecision::InstallEnabled => ImportStatus::InstalledEnabled,
+            _ => ImportStatus::InstalledDisabled,
+        };
+        session.installed_id = Some(target_id.clone());
+        self.inner.records.save_session(&session)?;
+        Ok(ImportOutcome {
+            session_id: session.id,
+            status: session.status,
+            goof_id: target_id,
+            path: target,
+            tree_sha256: tree,
+            enabled,
+            consent,
+            backup,
+        })
+    }
+
+    /// Enables a disabled install once the user consents to its permissions.
+    pub fn consent_install(
+        &self,
+        goof_id: &str,
+        package_digest: &str,
+        consents: &[PermissionGrant],
+    ) -> GoofResult<InstallState> {
+        let record = self.record(goof_id)?;
+        let mut state = self.inner.records.install_state(goof_id)?.ok_or_else(|| {
+            GoofError::new("not_found", "the goof was not installed from a package")
+                .with_path(goof_id)
+        })?;
+        if state.package_digest != package_digest || state.tree_sha256 != record.tree_sha256 {
+            return Err(GoofError::new(
+                "consent_mismatch",
+                "the goof changed since it was offered; review the new bytes",
+            )
+            .with_path(goof_id));
+        }
+        let required = if state.required_capabilities.is_empty() {
+            required_permissions_from_grants(&record.authoring.permissions)
+        } else {
+            state.required_capabilities.clone()
+        };
+        self.require_consents(&required, consents)?;
+        let accepted = accepted_consents(&required, consents);
+        state.required_capabilities = required;
+        state.enabled = true;
+        state.capabilities = accepted.clone();
+        state.accepted_at = Some(now_ms());
+        self.inner.records.set_install_state(&state)?;
+        self.record_consents(goof_id, package_digest, &accepted)?;
+        Ok(state)
+    }
+
+    /// Queues a draft; the files are staged and checked before anything is installed.
+    pub fn generate(&self, request: GenerateRequest) -> GoofResult<JobStatus> {
+        self.inner.jobs.start(JobRequest::Draft(request))
+    }
+
+    /// Queues a staged regeneration of a workspace goof.
+    pub fn regenerate(&self, request: RegenerateRequest) -> GoofResult<JobStatus> {
+        self.inner.jobs.start(JobRequest::Regenerate(request))
+    }
+
+    /// The state of one job.
+    pub fn job(&self, id: &str) -> GoofResult<JobStatus> {
+        self.inner.jobs.status(id)
+    }
+
+    /// Cancels a queued or running job.
+    pub fn cancel(&self, id: &str) -> GoofResult<JobStatus> {
+        self.inner.jobs.cancel(id)
+    }
+
+    /// The candidates of one goof, or of every goof.
+    pub fn candidates(&self, goof_id: Option<&str>) -> GoofResult<Vec<Candidate>> {
+        self.inner.candidates.list(goof_id)
+    }
+
+    /// Accepts a staged candidate and repins the goof atomically.
+    pub fn accept(&self, candidate_id: &str, options: AcceptOptions) -> GoofResult<AcceptOutcome> {
+        let mut candidate = self.inner.candidates.load(candidate_id)?.ok_or_else(|| {
+            GoofError::new("not_found", "candidate is missing").with_path(candidate_id)
+        })?;
+        if candidate.status != CandidateStatus::Ready {
+            return Err(GoofError::new(
+                "candidate_not_ready",
+                "the candidate did not pass its checks",
+            )
+            .with_path(candidate.id));
+        }
+        if candidate.report.test_diff.is_some() && !options.accept_test_changes {
+            return Err(GoofError::new(
+                "test_changes_need_acceptance",
+                "the candidate proposes a test change that was not accepted",
+            )
+            .with_path(candidate.id));
+        }
+        if candidate.report.view_changed && !options.accept_view_change {
+            return Err(GoofError::new(
+                "view_change_needs_acceptance",
+                "the candidate changes the view and the change was not accepted",
+            )
+            .with_path(candidate.id));
+        }
+        if candidate.report.preview_status == "unavailable" && !options.skip_preview {
+            return Err(GoofError::new(
+                "preview_required",
+                "no preview was captured for the candidate",
+            )
+            .with_path(candidate.id));
+        }
+        if candidate.report.requires_reset && !options.reset_state {
+            return Err(GoofError::new(
+                "reset_required",
+                "the state contract changed in a way that needs an explicit reset",
+            )
+            .with_path(candidate.id));
+        }
+        let _guard = self
+            .inner
+            .locks
+            .try_acquire(&format!("goof:{}", candidate.goof_id))?;
+
+        let mut accepted_test_changes = false;
+        if options.accept_test_changes
+            && let Some(diff) = candidate.report.test_diff.clone()
+        {
+            let original_report = candidate.report.clone();
+            let target = fsutil::resolve_confined(&candidate.source, &diff.file)?;
+            let approved = fsutil::read_bounded(&target, fsutil::MAX_FILE_BYTES)?;
+            let keep = candidate.root.join("approved").join(&diff.file);
+            fsutil::write_atomic(&keep, &approved)?;
+            let proposed = fsutil::read_bounded(&diff.proposed_path, fsutil::MAX_FILE_BYTES)?;
+            fsutil::write_atomic(&target, &proposed)?;
+            let options_for_recheck = StageOptions {
+                base_contract: accepted_contract(self.inner.records_storage(), &candidate.goof_id)?
+                    .map(|accepted| accepted.contract),
+                approved_test_digest: Some(diff.proposed_digest.clone()),
+                approved_test_file: Some(diff.file.clone()),
+                view_file: None,
+                seed: 1,
+                cancel: None,
+            };
+            let mut rechecked = self.run_checks(candidate.clone(), options_for_recheck)?;
+            if rechecked.status != CandidateStatus::Ready {
+                fsutil::write_atomic(&target, &approved)?;
+                return Err(GoofError::new(
+                    "test_change_failed",
+                    "the proposed tests did not pass; the approved tests are kept",
+                )
+                .with_path(candidate.id));
+            }
+            rechecked.report.view_preserved = original_report.view_preserved;
+            rechecked.report.view_changed = original_report.view_changed;
+            rechecked.report.test_diff = None;
+            candidate = rechecked;
+            accepted_test_changes = true;
+        }
+
+        let (tree, _) = fsutil::tree_sha256_of(&candidate.source, tree_skip())?;
+        if !candidate.report.tree_sha256.is_empty() && candidate.report.tree_sha256 != tree {
+            return Err(GoofError::new(
+                "candidate_changed",
+                "the staged files changed after the checks",
+            )
+            .with_path(candidate.id));
+        }
+        let target = self.inner.workspace.goof_dir(&candidate.goof_id)?;
+        let existing = target.is_dir();
+        let backup = if existing {
+            Some(self.archive_goof(&candidate.goof_id)?)
+        } else {
+            None
+        };
+        let lineage = if existing {
+            read_lineage(&target)
+        } else {
+            None
+        };
+        if let Some(lineage) = &lineage {
+            write_lineage(&candidate.source, lineage)?;
+        }
+        let mut for_manifest = candidate.clone();
+        for_manifest.report.tree_sha256 = tree.clone();
+        let generated = self.generated_manifest(&for_manifest)?;
+        fsutil::write_atomic(
+            &candidate.source.join(GENERATED_FILE),
+            &serde_json::to_vec_pretty(&generated)?,
+        )?;
+        let goofs = self.inner.workspace.layout().goofs.clone();
+        let staging = goofs.join(format!(".{}.{}.new", candidate.goof_id, candidate.id));
+        let retired = goofs.join(format!(".{}.{}.old", candidate.goof_id, candidate.id));
+        fsutil::remove_tree(&staging)?;
+        fsutil::remove_tree(&retired)?;
+        fsutil::copy_tree(
+            &candidate.source,
+            &staging,
+            Skip::new(&[".git", "node_modules"], &[]),
+        )?;
+        if existing {
+            std::fs::rename(&target, &retired).map_err(|error| {
+                GoofError::new("io_error", format!("retiring the old goof: {error}"))
+            })?;
+        }
+        if let Err(error) = std::fs::rename(&staging, &target) {
+            if existing {
+                let _ = std::fs::rename(&retired, &target);
+            }
+            return Err(GoofError::new(
+                "io_error",
+                format!("installing the candidate: {error}"),
+            ));
+        }
+        fsutil::remove_tree(&retired)?;
+        // The candidate carries no lineage; the copy keeps the one of the goof it replaces.
+        if let Some(lineage) = &lineage {
+            write_lineage(&target, lineage)?;
+        }
+
+        let authoring = AuthoringManifest::read(&target)?;
+        self.record_pin(
+            &candidate.goof_id,
+            &authoring.version_or_default(),
+            &tree,
+            lineage.as_ref(),
+            &target,
+        )?;
+        self.record_scenarios(&candidate.goof_id, &candidate.report)?;
+        if let (Some(contract), Some(initial)) = (
+            candidate.report.state_contract.clone(),
+            candidate.report.initial_state.clone(),
+        ) {
+            record_accepted_contract(
+                self.inner.records_storage(),
+                &candidate.goof_id,
+                &AcceptedContract {
+                    contract,
+                    initial_state: initial,
+                    tree_sha256: tree.clone(),
+                    accepted_at: now_ms(),
+                },
+            )?;
+        }
+        if let Some(panel) = &candidate.report.checks.panel {
+            self.inner.panels.offer(panel)?;
+        }
+        let previous_install = self.inner.records.install_state(&candidate.goof_id)?;
+        let required = required_permissions_from_grants(&authoring.permissions);
+        // A packaged goof keeps its package digest; a local one is pinned by its tree.
+        let (package_digest, signature) = match &previous_install {
+            Some(state) => (state.package_digest.clone(), state.signature),
+            None => (tree.clone(), SignatureStatus::Unsigned),
+        };
+        self.inner.records.set_install_state(&InstallState {
+            goof_id: candidate.goof_id.clone(),
+            package_digest: package_digest.clone(),
+            tree_sha256: tree.clone(),
+            enabled: true,
+            required_capabilities: required.clone(),
+            capabilities: required.clone(),
+            signature,
+            accepted_at: Some(now_ms()),
+        })?;
+        self.record_consents(&candidate.goof_id, &package_digest, &required)?;
+
+        let mut reset_instances = Vec::new();
+        if options.reset_state {
+            for instance in self.inner.records_storage().instances()? {
+                if instance.goof_id == candidate.goof_id
+                    && self.reset_state(&instance.id, true).is_ok()
+                {
+                    reset_instances.push(instance.id);
+                }
+            }
+        }
+        let outcome = AcceptOutcome {
+            candidate_id: candidate.id.clone(),
+            goof_id: candidate.goof_id.clone(),
+            tree_sha256: tree,
+            version: authoring.version_or_default(),
+            backup,
+            accepted_test_changes,
+            view_changed: candidate.report.view_changed,
+            state_compatibility: candidate.report.state_compatibility.clone(),
+            reset_instances,
+        };
+        candidate.status = CandidateStatus::Accepted;
+        self.inner.candidates.save(&candidate)?;
+        Ok(outcome)
+    }
+
+    /// Rejects a staged candidate and removes its files.
+    pub fn reject(&self, candidate_id: &str) -> GoofResult<()> {
+        let mut candidate = self.inner.candidates.load(candidate_id)?.ok_or_else(|| {
+            GoofError::new("not_found", "candidate is missing").with_path(candidate_id)
+        })?;
+        if candidate.status == CandidateStatus::Accepted {
+            return Err(
+                GoofError::new("conflict", "an accepted candidate cannot be rejected")
+                    .with_path(candidate.id),
+            );
+        }
+        candidate.status = CandidateStatus::Rejected;
+        self.inner.candidates.save(&candidate)?;
+        fsutil::remove_tree(&candidate.root)?;
+        Ok(())
+    }
+
+    /// Resets the durable state of an instance to the initial state of its contract.
+    ///
+    /// A compatible contract only fills additive optional fields; anything else needs an explicit
+    /// confirmation, keeps a backup and is separate from deleting the instance.
+    pub fn reset_state(&self, instance_id: &str, confirm: bool) -> GoofResult<ResetOutcome> {
+        let storage = self.inner.records_storage();
+        let instance = storage.instance(instance_id)?.ok_or_else(|| {
+            GoofError::new("not_found", "instance is missing").with_path(instance_id)
+        })?;
+        let current = accepted_contract(storage, &instance.goof_id)?.ok_or_else(|| {
+            GoofError::new(
+                "contract_unknown",
+                "the goof has no accepted state contract",
+            )
+            .with_path(instance.goof_id.clone())
+        })?;
+        let base = self
+            .inner
+            .records
+            .instance_contract(instance_id)?
+            .map(|accepted| accepted.contract)
+            .unwrap_or_else(|| current.contract.clone());
+        let durable = storage.durable_state(instance_id)?;
+        let had_durable = durable.is_some();
+        let stored = match durable {
+            Some((state, _, _)) => state,
+            None => serde_json::from_str(&instance.state_json).unwrap_or(Value::Null),
+        };
+        let comparison = state::compare(
+            &base.schema,
+            &current.contract.schema,
+            &stored,
+            &current.initial_state,
+        )?;
+        if comparison.report.compatible {
+            if comparison.filled != stored || !had_durable {
+                storage.save_durable_state(
+                    instance_id,
+                    &instance.goof_id,
+                    &comparison.filled,
+                    &current.contract.fingerprint,
+                )?;
+                let mut updated = instance.clone();
+                updated.state_json = serde_json::to_string(&comparison.filled)?;
+                updated.state_fingerprint = fingerprint(&comparison.filled);
+                updated.updated_at = now_ms();
+                storage.upsert_instance(&updated)?;
+            }
+            self.inner
+                .records
+                .set_instance_contract(instance_id, &current)?;
+            return Ok(ResetOutcome {
+                instance_id: instance_id.to_string(),
+                goof_id: instance.goof_id,
+                reset: false,
+                requires_confirmation: false,
+                compatibility: comparison.report,
+                backup_id: None,
+                state: comparison.filled,
+            });
+        }
+        if !confirm {
+            return Ok(ResetOutcome {
+                instance_id: instance_id.to_string(),
+                goof_id: instance.goof_id,
+                reset: false,
+                requires_confirmation: true,
+                compatibility: comparison.report,
+                backup_id: None,
+                state: stored,
+            });
+        }
+        let backup_id = self.inner.records.backup_state(instance_id, &stored)?;
+        storage.save_durable_state(
+            instance_id,
+            &instance.goof_id,
+            &current.initial_state,
+            &current.contract.fingerprint,
+        )?;
+        let mut updated = instance.clone();
+        updated.state_json = serde_json::to_string(&current.initial_state)?;
+        updated.state_fingerprint = fingerprint(&current.initial_state);
+        updated.updated_at = now_ms();
+        storage.upsert_instance(&updated)?;
+        self.inner
+            .records
+            .set_instance_contract(instance_id, &current)?;
+        Ok(ResetOutcome {
+            instance_id: instance_id.to_string(),
+            goof_id: instance.goof_id,
+            reset: true,
+            requires_confirmation: false,
+            compatibility: comparison.report,
+            backup_id: Some(backup_id),
+            state: current.initial_state,
+        })
+    }
+
+    /// Pins an instance to the accepted contract of its goof.
+    pub fn pin_instance(&self, instance_id: &str) -> GoofResult<()> {
+        let storage = self.inner.records_storage();
+        let instance = storage.instance(instance_id)?.ok_or_else(|| {
+            GoofError::new("not_found", "instance is missing").with_path(instance_id)
+        })?;
+        let current = accepted_contract(storage, &instance.goof_id)?.ok_or_else(|| {
+            GoofError::new(
+                "contract_unknown",
+                "the goof has no accepted state contract",
+            )
+            .with_path(instance.goof_id.clone())
+        })?;
+        self.inner
+            .records
+            .set_instance_contract(instance_id, &current)
+    }
+
+    /// Decides whether an instance may start; a mismatch pauses it and never calls a model.
+    pub fn evaluate_instance(&self, instance_id: &str) -> GoofResult<InstanceReadiness> {
+        let storage = self.inner.records_storage();
+        let instance = storage.instance(instance_id)?.ok_or_else(|| {
+            GoofError::new("not_found", "instance is missing").with_path(instance_id)
+        })?;
+        let mut reasons = Vec::new();
+        let mut status = "ready".to_string();
+        let set_status = |next: &str, current: &mut String| {
+            if severity(next) > severity(current) {
+                *current = next.to_string();
+            }
+        };
+        let dir = self.inner.workspace.goof_dir(&instance.goof_id)?;
+        match GoofRecord::load(&dir, GoofOrigin::Workspace) {
+            Err(error) => {
+                set_status("needs_regeneration", &mut status);
+                reasons.push(format!("load_failed: {}", error.tag));
+            }
+            Ok(record) => match &record.generated {
+                None => {
+                    if let Some(error) = &record.generated_error {
+                        set_status("needs_regeneration", &mut status);
+                        reasons.push(format!("load_failed: {error}"));
+                    } else {
+                        set_status("blocked", &mut status);
+                        reasons.push("unvalidated: the goof has no generated manifest".to_string());
+                    }
+                }
+                Some(generated) => {
+                    if record.stale() {
+                        set_status("needs_regeneration", &mut status);
+                        reasons.push("tree_changed".to_string());
+                    }
+                    let surface = self.inner.pipeline.surface.surface();
+                    let check = fingerprint::check_used_surface(&generated.used_surface, &surface);
+                    if !check.ok {
+                        set_status("needs_regeneration", &mut status);
+                        for binding in &check.missing {
+                            reasons.push(format!("surface_missing:{binding}"));
+                        }
+                        for binding in &check.changed {
+                            reasons.push(format!("surface_changed:{binding}"));
+                        }
+                        if check.malformed {
+                            reasons.push("surface_malformed".to_string());
+                        }
+                    }
+                    let dependencies = self
+                        .inner
+                        .extensions
+                        .resolve_dependencies(&generated.extension_dependencies)?;
+                    if !dependencies.ok {
+                        set_status("needs_regeneration", &mut status);
+                        for missing in &dependencies.missing {
+                            reasons.push(format!("extension_missing:{missing}"));
+                        }
+                        for mismatched in &dependencies.mismatched {
+                            reasons.push(format!("extension_changed:{mismatched}"));
+                        }
+                    }
+                    if let Some(current) = accepted_contract(storage, &instance.goof_id)? {
+                        if let Some(base) = self.inner.records.instance_contract(instance_id)? {
+                            if let Ok(comparison) = state::compare_contracts(
+                                &base.contract.schema,
+                                &current.contract.schema,
+                                &current.initial_state,
+                            ) && !comparison.compatible
+                            {
+                                set_status("needs_reset", &mut status);
+                                reasons.extend(
+                                    comparison
+                                        .reset_reasons
+                                        .iter()
+                                        .map(|reason| format!("state:{reason}")),
+                                );
+                            }
+                        } else if let Some((stored, _, _)) = storage.durable_state(instance_id)?
+                            && let Err(error) =
+                                state::validate_value(&current.contract.schema, &stored)
+                        {
+                            set_status("needs_reset", &mut status);
+                            reasons.push(format!(
+                                "state:stored_invalid:{}",
+                                error
+                                    .path
+                                    .map(|path| path.to_string())
+                                    .unwrap_or_else(|| "$".to_string())
+                            ));
+                        }
+                    }
+                }
+            },
+        }
+        if status == "needs_regeneration" && instance.status != "needs_regeneration" {
+            let mut paused: InstanceRecord = instance.clone();
+            paused.status = "needs_regeneration".to_string();
+            paused.updated_at = now_ms();
+            storage.upsert_instance(&paused)?;
+        }
+        Ok(InstanceReadiness {
+            instance_id: instance_id.to_string(),
+            goof_id: instance.goof_id,
+            status,
+            reasons,
+        })
+    }
+
+    /// Pauses an instance after a load failure; no model is called.
+    pub fn mark_needs_regeneration(&self, instance_id: &str, reason: &str) -> GoofResult<()> {
+        let storage = self.inner.records_storage();
+        let mut instance = storage.instance(instance_id)?.ok_or_else(|| {
+            GoofError::new("not_found", "instance is missing").with_path(instance_id)
+        })?;
+        instance.status = "needs_regeneration".to_string();
+        instance.updated_at = now_ms();
+        storage.upsert_instance(&instance)?;
+        tracing::warn!(
+            instance = instance_id,
+            reason,
+            "instance paused: needs regeneration"
+        );
+        Ok(())
+    }
+
+    /// The panel file of an extension pack: the declared panel entry or the only component.
+    fn pack_panel_file(&self, source: &Path) -> GoofResult<Option<String>> {
+        let manifest_path = source.join(super::extensions::EXTENSION_FILE);
+        if !manifest_path.is_file() {
+            return Ok(None);
+        }
+        let raw = fsutil::read_bounded(&manifest_path, fsutil::MAX_FILE_BYTES)?;
+        let value: Value = serde_json::from_slice(&raw)?;
+        if let Some(declared) = value.get("contributions").and_then(Value::as_array) {
+            for entry in declared {
+                let id = entry.get("id").and_then(Value::as_str).unwrap_or_default();
+                if !id.starts_with("panel:") {
+                    continue;
+                }
+                let path = entry
+                    .get("path")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                return Ok(Some(fsutil::normalize_relative(path)?));
+            }
+            return Ok(None);
+        }
+        let files = fsutil::list_files(source, Skip::TREE)?;
+        let panels: Vec<String> = files
+            .iter()
+            .filter(|file| file.path.ends_with(".tsx"))
+            .map(|file| file.path.clone())
+            .collect();
+        Ok(if panels.len() == 1 {
+            Some(panels[0].clone())
+        } else {
+            None
+        })
+    }
+
+    /// Compiles the panel of an extension pack with the sidecar.
+    ///
+    /// The harness loads a pack through a goof manifest, so the staged copy gets one that names
+    /// the panel file; the pack itself keeps its own manifest.
+    fn compile_pack_panel(&self, source: &Path, id: &str) -> GoofResult<Option<PanelTree>> {
+        let Some(relative) = self.pack_panel_file(source)? else {
+            return Ok(None);
+        };
+        if relative.ends_with(".json") {
+            return Ok(None);
+        }
+        let stage = self.inner.candidates.scratch(id, CandidateKind::Validate)?;
+        fsutil::copy_tree(source, &stage.source, Skip::TREE)?;
+        let authoring = json!({
+            "id": panel_slug(id),
+            "name": id,
+            "panel": relative,
+        });
+        fsutil::write_atomic(
+            &stage.source.join(super::manifest::AUTHORING_FILE),
+            &serde_json::to_vec_pretty(&authoring)?,
+        )?;
+        let launcher = self.inner.pipeline.launcher.clone();
+        let panel_file = relative;
+        let dir = stage.source.clone();
+        let scratch = stage.scratch.clone();
+        let out = stage.artifacts.join("panel.json");
+        let value = block_on(async move {
+            let mut job = super::sidecar_job::SidecarJob::spawn(
+                &launcher,
+                &scratch,
+                Arc::new(AtomicBool::new(false)),
+            )
+            .await?;
+            let mut progress = |_: &str, _: &str, _: u8| {};
+            let result = job
+                .compile_panel(&dir, &panel_file, &out, &mut progress)
+                .await;
+            job.shutdown().await;
+            result
+        });
+        let _ = fsutil::remove_tree(&stage.root);
+        let value = value?;
+        let tree = value
+            .get("tree")
+            .ok_or_else(|| GoofError::new("invalid_panel", "the compiled panel has no tree"))?;
+        Ok(Some(panel::parse_panel_tree(tree)?))
+    }
+
+    /// Installs a local extension pack; nothing contributes before its consent.
+    pub fn extensions_install(&self, source: &Path) -> GoofResult<ExtensionVersion> {
+        let validator = self.inner.hooks.panel_script_validator.as_deref();
+        let inspected = match super::extensions::inspect(source, None, validator) {
+            Ok(inspected) => inspected,
+            Err(error) if error.tag == "panel_not_compiled" => {
+                let manifest: Value = serde_json::from_slice(&fsutil::read_bounded(
+                    &source.join(super::extensions::EXTENSION_FILE),
+                    fsutil::MAX_FILE_BYTES,
+                )?)?;
+                let id = manifest
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .unwrap_or("extension")
+                    .to_string();
+                let tree = self.compile_pack_panel(source, &id)?;
+                super::extensions::inspect(source, tree.as_ref(), validator)?
+            }
+            Err(error) => return Err(error),
+        };
+        let tree = inspected.panel.as_ref().map(|panel| panel.tree.clone());
+        self.inner
+            .extensions
+            .install(source, tree.as_ref(), validator)
+    }
+
+    /// Lists the installed extension versions.
+    pub fn extensions_list(&self) -> GoofResult<Vec<ExtensionVersion>> {
+        self.inner.extensions.list()
+    }
+
+    /// Reloads one extension version after its files were edited.
+    pub fn extensions_reload(&self, id: &str, version: &str) -> GoofResult<ExtensionVersion> {
+        let validator = self.inner.hooks.panel_script_validator.as_deref();
+        let dir = self
+            .inner
+            .workspace
+            .layout()
+            .extensions
+            .join(id)
+            .join(version);
+        let tree = if dir.is_dir() {
+            self.compile_pack_panel(&dir, id)?
+        } else {
+            None
+        };
+        self.inner
+            .extensions
+            .reload(id, version, tree.as_ref(), validator)
+    }
+
+    /// Records a consent decision for one extension version.
+    pub fn extensions_consent(
+        &self,
+        id: &str,
+        version: &str,
+        tree_sha256: &str,
+        granted: bool,
+    ) -> GoofResult<ExtensionVersion> {
+        let validator = self.inner.hooks.panel_script_validator.as_deref();
+        let dir = self
+            .inner
+            .workspace
+            .layout()
+            .extensions
+            .join(id)
+            .join(version);
+        let tree = if dir.is_dir() {
+            self.compile_pack_panel(&dir, id)?
+        } else {
+            None
+        };
+        self.inner.extensions.consent_to(
+            id,
+            version,
+            tree_sha256,
+            granted,
+            tree.as_ref(),
+            validator,
+        )
+    }
+
+    fn compile_goof_panel(&self, record: &GoofRecord) -> GoofResult<goofs_protocol::PanelManifest> {
+        let panel_file = record.authoring.files().panel.ok_or_else(|| {
+            GoofError::new("missing_file", "the goof declares no panel")
+                .with_path(record.id.clone())
+        })?;
+        let candidate = self
+            .inner
+            .candidates
+            .scratch(&record.id, CandidateKind::Validate)?;
+        fsutil::copy_tree(&record.path, &candidate.source, tree_skip())?;
+        let launcher = self.inner.pipeline.launcher.clone();
+        let dir = candidate.source.clone();
+        let scratch = candidate.scratch.clone();
+        let out = candidate.artifacts.join("panel.json");
+        let value = block_on(async move {
+            let mut job = super::sidecar_job::SidecarJob::spawn(
+                &launcher,
+                &scratch,
+                Arc::new(AtomicBool::new(false)),
+            )
+            .await?;
+            let mut progress = |_: &str, _: &str, _: u8| {};
+            let result = job
+                .compile_panel(&dir, &panel_file, &out, &mut progress)
+                .await;
+            job.shutdown().await;
+            result
+        });
+        let _ = fsutil::remove_tree(&candidate.root);
+        let value = value?;
+        let tree = value
+            .get("tree")
+            .ok_or_else(|| GoofError::new("invalid_panel", "the compiled panel has no tree"))?;
+        let tree = panel::parse_panel_tree(tree)?;
+        let derived = panel::validate_panel_tree(&tree)?;
+        panel::panel_manifest(&record.id, tree, &derived)
+    }
+
+    /// Compiles the panel of a goof and offers it to the plugin host.
+    ///
+    /// A failed compile never replaces the panel that currently contributes.
+    pub fn panel_compile(&self, goof_id: &str) -> GoofResult<PanelOffer> {
+        let record = self.record(goof_id)?;
+        let manifest = self.compile_goof_panel(&record)?;
+        self.inner.panels.offer(&manifest)
+    }
+
+    /// Records a consent decision for the exact tree of a panel.
+    pub fn panel_consent(
+        &self,
+        goof_id: &str,
+        tree_fingerprint: &str,
+        granted: bool,
+    ) -> GoofResult<PanelOutcome> {
+        let record = self.record(goof_id)?;
+        let manifest = self.compile_goof_panel(&record)?;
+        if manifest.tree_fingerprint != tree_fingerprint {
+            return Err(GoofError::new(
+                "consent_mismatch",
+                "the panel changed since it was offered; review the new tree",
+            )
+            .with_path(goof_id)
+            .with_expected(manifest.tree_fingerprint));
+        }
+        self.inner.panels.decide(&manifest, granted)
+    }
+
+    /// Lists the cached curated artifacts.
+    pub fn library_list(&self) -> GoofResult<Vec<Value>> {
+        self.inner.library.list()
+    }
+
+    /// Caches one curated artifact after verifying its digest and signature.
+    pub fn library_cache(
+        &self,
+        id: &str,
+        channel: &str,
+        version: &str,
+        digest: &str,
+        body: Vec<u8>,
+        signature: Option<&str>,
+    ) -> GoofResult<Value> {
+        self.inner
+            .library
+            .cache(id, channel, version, digest, body, signature)
+    }
+
+    /// Stages a cached curated artifact through the import pipeline.
+    pub fn library_install(&self, id: &str) -> GoofResult<ImportSession> {
+        let artifact = self.inner.library.get(id)?.ok_or_else(|| {
+            GoofError::new("not_found", "library artifact is not cached").with_path(id)
+        })?;
+        if artifact.signature == SignatureStatus::Invalid {
+            return Err(GoofError::new(
+                "invalid_signature",
+                "the cached artifact fails verification",
+            )
+            .with_path(id));
+        }
+        self.import(&artifact.record.body, artifact.signature)
+    }
+
+    /// The consent a package needs compared with what was accepted before.
+    ///
+    /// A disabled install always needs the user, even when its bytes did not change.
+    pub fn consent_check(&self, goof_id: &str) -> GoofResult<GoofConsentCheck> {
+        let state = self.inner.records.install_state(goof_id)?;
+        let record = self.record(goof_id)?;
+        Ok(match state {
+            Some(state) => {
+                let required = if state.required_capabilities.is_empty() {
+                    required_permissions_from_grants(&record.authoring.permissions)
+                } else {
+                    state.required_capabilities.clone()
+                };
+                let mut check = needs_consent(
+                    Some(&state),
+                    &state.package_digest,
+                    &record.tree_sha256,
+                    &required,
+                );
+                if !state.enabled {
+                    check.needs_consent = true;
+                }
+                if !missing_consents(&required, &state.capabilities).is_empty() {
+                    check.needs_consent = true;
+                    if !check
+                        .changes
+                        .contains(&goofs_protocol::GoofConsentChange::Capabilities)
+                    {
+                        check
+                            .changes
+                            .push(goofs_protocol::GoofConsentChange::Capabilities);
+                    }
+                }
+                check
+            }
+            None => GoofConsentCheck {
+                needs_consent: false,
+                changes: Vec::new(),
+            },
+        })
+    }
+}
+
+impl Inner {
+    fn records_storage(&self) -> &crate::storage::Storage {
+        self.records.storage()
+    }
+}
+
+/// Builds a service for a core with the default hooks.
+pub fn service(core: &AppCore) -> GoofResult<GoofService> {
+    GoofService::new(core)
+}
+
+#[cfg(feature = "test-tooling")]
+fn param_str(params: &Option<Value>, key: &str) -> GoofResult<String> {
+    params
+        .as_ref()
+        .and_then(|value| value.get(key))
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .ok_or_else(|| {
+            GoofError::new("invalid_request", "a string parameter is missing").with_path(key)
+        })
+}
+
+#[cfg(feature = "test-tooling")]
+fn param_opt_str(params: &Option<Value>, key: &str) -> Option<String> {
+    params
+        .as_ref()
+        .and_then(|value| value.get(key))
+        .and_then(Value::as_str)
+        .map(str::to_string)
+}
+
+#[cfg(feature = "test-tooling")]
+fn param_bool(params: &Option<Value>, key: &str) -> bool {
+    params
+        .as_ref()
+        .and_then(|value| value.get(key))
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
+#[cfg(feature = "test-tooling")]
+fn param_value(params: &Option<Value>, key: &str) -> Option<Value> {
+    params.as_ref().and_then(|value| value.get(key)).cloned()
+}
+
+/// How urgent a readiness status is: the first one that blocks a start wins.
+fn severity(status: &str) -> u8 {
+    match status {
+        "needs_regeneration" => 3,
+        "blocked" => 2,
+        "needs_reset" => 1,
+        _ => 0,
+    }
+}
+
+/// A slug the harness accepts as a goof id: lowercase letters, digits and dashes.
+fn panel_slug(id: &str) -> String {
+    let mut slug: String = id
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() {
+                ch.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    while slug.contains("--") {
+        slug = slug.replace("--", "-");
+    }
+    let slug = slug.trim_matches('-').to_string();
+    if slug.is_empty() {
+        "panel".to_string()
+    } else {
+        slug.chars().take(64).collect()
+    }
+}
+
+#[cfg(feature = "test-tooling")]
+fn decode_base64(text: &str) -> GoofResult<Vec<u8>> {
+    BASE64.decode(text.trim()).map_err(|error| {
+        GoofError::new("invalid_request", error.to_string()).with_path("bytesBase64")
+    })
+}
+
+/// Registers the goof methods on the test channel.
+#[cfg(feature = "test-tooling")]
+pub fn register_test_methods(registry: &mut crate::test_rpc::MethodRegistry, service: GoofService) {
+    use crate::test_rpc::RpcError;
+
+    fn to_rpc(error: GoofError) -> RpcError {
+        RpcError {
+            tag: error.tag,
+            message: error.message.to_string(),
+            path: error.path.map(|path| path.to_string()),
+            retryable: error.retryable,
+        }
+    }
+
+    fn register(
+        registry: &mut crate::test_rpc::MethodRegistry,
+        service: &GoofService,
+        method: &str,
+        handler: impl Fn(&GoofService, Option<Value>) -> GoofResult<Value> + Send + Sync + 'static,
+    ) {
+        let owned = service.clone();
+        registry.register(method, move |params| {
+            handler(&owned, params).map_err(to_rpc)
+        });
+    }
+
+    register(registry, &service, "goofs.list", |service, _| {
+        service.list()
+    });
+    register(registry, &service, "goofs.validate", |service, params| {
+        let id = param_str(&params, "goofId")?;
+        Ok(serde_json::to_value(service.validate(&id)?)?)
+    });
+    register(registry, &service, "goofs.fork", |service, params| {
+        let id = param_str(&params, "goofId")?;
+        let new_id = param_opt_str(&params, "newId");
+        let outcome = service.fork_goof(&id, new_id.as_deref())?;
+        Ok(json!({
+            "id": outcome.id,
+            "path": outcome.path.to_string_lossy(),
+            "treeSha256": outcome.tree_sha256,
+            "lineage": outcome.lineage,
+        }))
+    });
+    register(registry, &service, "goofs.export", |service, params| {
+        let id = param_str(&params, "goofId")?;
+        let out = param_opt_str(&params, "outPath").map(PathBuf::from);
+        let result = service.export(&id, out.as_deref())?;
+        Ok(json!({
+            "id": result.id,
+            "version": result.version,
+            "packageDigest": result.package_digest,
+            "archiveSha256": result.archive_sha256,
+            "files": result.files,
+            "warnings": result.warnings,
+            "path": out.as_ref().map(|path| path.to_string_lossy().to_string()),
+            "bytesBase64": if out.is_some() { Value::Null } else { Value::String(BASE64.encode(&result.bytes)) },
+        }))
+    });
+    register(registry, &service, "goofs.import", |service, params| {
+        let bytes = match param_opt_str(&params, "bytesBase64") {
+            Some(encoded) => decode_base64(&encoded)?,
+            None => {
+                let path = param_str(&params, "path")?;
+                fsutil::read_bounded(Path::new(&path), ImportLimits::default().max_archive_bytes)?
+            }
+        };
+        let signature = match param_opt_str(&params, "signature").as_deref() {
+            Some("curated") => SignatureStatus::Curated,
+            Some("invalid") => SignatureStatus::Invalid,
+            _ => SignatureStatus::Unsigned,
+        };
+        Ok(serde_json::to_value(service.import(&bytes, signature)?)?)
+    });
+    register(
+        registry,
+        &service,
+        "goofs.importDecide",
+        |service, params| {
+            let request: ImportDecisionRequest =
+                serde_json::from_value(params.clone().unwrap_or(Value::Null))
+                    .map_err(|error| GoofError::new("invalid_request", error.to_string()))?;
+            Ok(serde_json::to_value(service.decide_import(request)?)?)
+        },
+    );
+    register(registry, &service, "goofs.consent", |service, params| {
+        let id = param_str(&params, "goofId")?;
+        let digest = param_str(&params, "packageDigest")?;
+        let consents: Vec<PermissionGrant> = param_value(&params, "consents")
+            .map(serde_json::from_value)
+            .transpose()
+            .map_err(|error| GoofError::new("invalid_request", error.to_string()))?
+            .unwrap_or_default();
+        Ok(serde_json::to_value(
+            service.consent_install(&id, &digest, &consents)?,
+        )?)
+    });
+    register(registry, &service, "goofs.generate", |service, params| {
+        let request: GenerateRequest =
+            serde_json::from_value(params.clone().unwrap_or(Value::Null))
+                .map_err(|error| GoofError::new("invalid_request", error.to_string()))?;
+        Ok(serde_json::to_value(service.generate(request)?)?)
+    });
+    register(registry, &service, "goofs.regenerate", |service, params| {
+        let request: RegenerateRequest =
+            serde_json::from_value(params.clone().unwrap_or(Value::Null))
+                .map_err(|error| GoofError::new("invalid_request", error.to_string()))?;
+        Ok(serde_json::to_value(service.regenerate(request)?)?)
+    });
+    register(registry, &service, "goofs.job", |service, params| {
+        Ok(serde_json::to_value(
+            service.job(&param_str(&params, "jobId")?)?,
+        )?)
+    });
+    register(registry, &service, "goofs.cancel", |service, params| {
+        Ok(serde_json::to_value(
+            service.cancel(&param_str(&params, "jobId")?)?,
+        )?)
+    });
+    register(registry, &service, "goofs.candidates", |service, params| {
+        let goof_id = param_opt_str(&params, "goofId");
+        Ok(serde_json::to_value(
+            service.candidates(goof_id.as_deref())?,
+        )?)
+    });
+    register(registry, &service, "goofs.accept", |service, params| {
+        let id = param_str(&params, "candidateId")?;
+        let options: AcceptOptions = serde_json::from_value(params.clone().unwrap_or(Value::Null))
+            .map_err(|error| GoofError::new("invalid_request", error.to_string()))?;
+        Ok(serde_json::to_value(service.accept(&id, options)?)?)
+    });
+    register(registry, &service, "goofs.reject", |service, params| {
+        service.reject(&param_str(&params, "candidateId")?)?;
+        Ok(json!({ "rejected": true }))
+    });
+    register(registry, &service, "goofs.resetState", |service, params| {
+        let id = param_str(&params, "instanceId")?;
+        Ok(serde_json::to_value(
+            service.reset_state(&id, param_bool(&params, "confirm"))?,
+        )?)
+    });
+    register(registry, &service, "goofs.readiness", |service, params| {
+        Ok(serde_json::to_value(
+            service.evaluate_instance(&param_str(&params, "instanceId")?)?,
+        )?)
+    });
+    register(
+        registry,
+        &service,
+        "extensions.install",
+        |service, params| {
+            let path = param_str(&params, "path")?;
+            Ok(serde_json::to_value(
+                service.extensions_install(Path::new(&path))?,
+            )?)
+        },
+    );
+    register(registry, &service, "extensions.list", |service, _| {
+        Ok(serde_json::to_value(service.extensions_list()?)?)
+    });
+    register(
+        registry,
+        &service,
+        "extensions.reload",
+        |service, params| {
+            let id = param_str(&params, "id")?;
+            let version = param_str(&params, "version")?;
+            Ok(serde_json::to_value(
+                service.extensions_reload(&id, &version)?,
+            )?)
+        },
+    );
+    register(
+        registry,
+        &service,
+        "extensions.consent",
+        |service, params| {
+            let id = param_str(&params, "id")?;
+            let version = param_str(&params, "version")?;
+            let tree = param_str(&params, "treeSha256")?;
+            Ok(serde_json::to_value(service.extensions_consent(
+                &id,
+                &version,
+                &tree,
+                param_bool(&params, "granted"),
+            )?)?)
+        },
+    );
+    register(registry, &service, "panel.compile", |service, params| {
+        Ok(serde_json::to_value(
+            service.panel_compile(&param_str(&params, "goofId")?)?,
+        )?)
+    });
+    register(registry, &service, "panel.consent", |service, params| {
+        let id = param_str(&params, "goofId")?;
+        let tree = param_str(&params, "treeFingerprint")?;
+        Ok(serde_json::to_value(service.panel_consent(
+            &id,
+            &tree,
+            param_bool(&params, "granted"),
+        )?)?)
+    });
+    register(registry, &service, "library.list", |service, _| {
+        Ok(serde_json::to_value(service.library_list()?)?)
+    });
+    register(registry, &service, "library.cache", |service, params| {
+        let id = param_str(&params, "id")?;
+        let channel = param_opt_str(&params, "channel").unwrap_or_else(|| "stable".to_string());
+        let version = param_str(&params, "version")?;
+        let digest = param_str(&params, "digest")?;
+        let body = decode_base64(&param_str(&params, "bodyBase64")?)?;
+        let signature = param_opt_str(&params, "signature");
+        service.library_cache(&id, &channel, &version, &digest, body, signature.as_deref())
+    });
+    register(registry, &service, "library.install", |service, params| {
+        Ok(serde_json::to_value(
+            service.library_install(&param_str(&params, "id")?)?,
+        )?)
+    });
+}

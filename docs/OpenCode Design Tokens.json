@@ -1,0 +1,1244 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "meta": {
+    "name": "OpenCode Design Tokens",
+    "sourceRepo": "/home/arthur/dev/anomalyco/opencode",
+    "sourceRef": "refs/heads/write-diff-draft",
+    "sourceCommit": "56f0891f1bc2df614a9966c4e615b1f0b12e9acc",
+    "defaultTheme": {
+      "id": "oc-2",
+      "name": "OpenCode"
+    },
+    "bundledThemes": 47,
+    "themeSource": "packages/desktop/apps/desktop/assets/themes.json",
+    "tokenSource": [
+      "packages/ui/src/styles/tokens/colors.css",
+      "packages/ui/src/styles/tokens/theme.css",
+      "packages/ui/src/styles/theme.css",
+      "packages/desktop/apps/desktop/assets/theme.json",
+      "packages/desktop/crates/opencode-ui/src/style.rs",
+      "packages/desktop/crates/opencode-ui/src/dialog.rs",
+      "packages/desktop/crates/opencode-ui/src/popover/mod.rs",
+      "packages/desktop/apps/desktop/src/shell/view/sidebar.rs",
+      "packages/desktop/apps/desktop/src/shell/view/chrome.rs",
+      "packages/desktop/features/panels/src/width.rs"
+    ],
+    "notes": [
+      "The desktop app paints the v2 token system; v1 tokens in packages/ui/src/styles/theme.css are a legacy fallback.",
+      "Radii are 2/4/6/8/10/12 in the app. The marketing site keeps square corners (0, 50%, 999px, 22.5%).",
+      "Hairlines are 0.5px box-shadow rings, drawn so they snap to one device pixel."
+    ]
+  },
+  "color": {
+    "light": {
+      "canvas": "#ffffff",
+      "chrome": "#fafafa",
+      "surface": {
+        "layer01": "#fafafa",
+        "layer02": "#f2f2f2",
+        "layer03": "#eeeeee",
+        "layer04": "#dbdbdb"
+      },
+      "panel": "#ffffff",
+      "sidebar": "#fafafa",
+      "card": "#fafafa",
+      "inverse": "#161616",
+      "contrast": "#242424",
+      "buttonNeutral": "#ffffff",
+      "accent": "#3b5cf6",
+      "codePathBg": "#e2f7fb",
+      "text": {
+        "primary": "#161616",
+        "secondary": "#5c5c5c",
+        "tertiary": "#808080",
+        "inverse": "#ffffff",
+        "onContrast": "#ffffff",
+        "accent": "#3b5cf6",
+        "accentHover": "#0b34f4",
+        "codeAccent": "#2c47c8",
+        "codePath": "#2c47c8"
+      },
+      "icon": {
+        "base": "#3a3a3a",
+        "muted": "#808080",
+        "faint": "#aeaeae",
+        "inverse": "#ffffff",
+        "onContrast": "#fafafa",
+        "accent": "#3b5cf6",
+        "accentHover": "#0b34f4"
+      },
+      "border": {
+        "subtle": "#00000014",
+        "base": "#0000001a",
+        "strong": "#00000033",
+        "inverse": "#242424",
+        "focus": "#7698fd"
+      },
+      "overlay": {
+        "hover": "#0000000a",
+        "pressed": "#00000014",
+        "contrastHover": "#ffffff1f",
+        "contrastPressed": "#ffffff3d",
+        "scrim": "#00000066"
+      },
+      "success": {
+        "bg": "#e7f9ea",
+        "fg": "#198b43",
+        "border": "#b8e9c1",
+        "icon": "#198b43"
+      },
+      "warning": {
+        "bg": "#fefaec",
+        "fg": "#cb9f34",
+        "border": "#f7e5b5",
+        "icon": "#cb9f34"
+      },
+      "danger": {
+        "bg": "#fceceb",
+        "fg": "#b82d35",
+        "border": "#f2bbb7",
+        "icon": "#b82d35"
+      },
+      "info": {
+        "bg": "#ecf1fe",
+        "fg": "#3250df",
+        "border": "#c3d4fd",
+        "icon": "#3250df"
+      },
+      "selection": {
+        "timeline": "rgba(34, 56, 143, 0.10)",
+        "note": "blue-1100 at 10%, text keeps its colour"
+      },
+      "agent": {
+        "plan": "#c83d8b",
+        "build": "#3250df",
+        "explore": "#ac8833",
+        "review": "#198b43",
+        "writer": "#623be2"
+      }
+    },
+    "dark": {
+      "canvas": "#161616",
+      "chrome": "#080808",
+      "surface": {
+        "layer01": "#242424",
+        "layer02": "#2e2e2e",
+        "layer03": "#3a3a3a",
+        "layer04": "#5c5c5c"
+      },
+      "panel": "#161616",
+      "sidebar": "#080808",
+      "card": "#242424",
+      "inverse": "#ffffff",
+      "contrast": "#5c5c5c",
+      "buttonNeutral": "#ffffff0f",
+      "accent": "#3b5cf6",
+      "codePathBg": "#00353f",
+      "text": {
+        "primary": "#fafafa",
+        "secondary": "#aeaeae",
+        "tertiary": "#808080",
+        "inverse": "#161616",
+        "onContrast": "#ffffff",
+        "accent": "#a2bcff",
+        "accentHover": "#c3d4fd",
+        "codeAccent": "#a2bcff",
+        "codePath": "#c3d4fd"
+      },
+      "icon": {
+        "base": "#dbdbdb",
+        "muted": "#808080",
+        "faint": "#5c5c5c",
+        "inverse": "#161616",
+        "onContrast": "#fafafa",
+        "accent": "#a2bcff",
+        "accentHover": "#c3d4fd"
+      },
+      "border": {
+        "subtle": "#ffffff14",
+        "base": "#ffffff1a",
+        "strong": "#ffffff33",
+        "inverse": "#fafafa",
+        "focus": "#a2bcff"
+      },
+      "overlay": {
+        "hover": "#ffffff0f",
+        "pressed": "#ffffff1a",
+        "contrastHover": "#0000003d",
+        "contrastPressed": "#00000066",
+        "scrim": "#00000099"
+      },
+      "success": {
+        "bg": "#14361d",
+        "fg": "#6bd586",
+        "border": "#1d783c",
+        "icon": "#6bd586"
+      },
+      "warning": {
+        "bg": "#4b4025",
+        "fg": "#f2cf76",
+        "border": "#ac8833",
+        "icon": "#f2cf76"
+      },
+      "danger": {
+        "bg": "#461516",
+        "fg": "#f17471",
+        "border": "#97252b",
+        "icon": "#f17471"
+      },
+      "info": {
+        "bg": "#021945",
+        "fg": "#7698fd",
+        "border": "#2c47c8",
+        "icon": "#7698fd"
+      },
+      "selection": {
+        "timeline": "rgba(162, 188, 255, 0.25)",
+        "note": "blue-400 at 25%, text keeps its colour"
+      },
+      "agent": {
+        "plan": "#f799c6",
+        "build": "#c3d4fd",
+        "explore": "#f3da9b",
+        "review": "#b8e9c1",
+        "writer": "#9e99f7"
+      }
+    }
+  },
+  "palette": {
+    "grey": {
+      "50": "#ffffff",
+      "100": "#fafafa",
+      "200": "#f2f2f2",
+      "300": "#eeeeee",
+      "400": "#dbdbdb",
+      "500": "#aeaeae",
+      "600": "#808080",
+      "700": "#5c5c5c",
+      "800": "#3a3a3a",
+      "900": "#2e2e2e",
+      "1000": "#242424",
+      "1100": "#161616",
+      "1200": "#080808"
+    },
+    "blue": {
+      "100": "#f5f8ff",
+      "200": "#ecf1fe",
+      "300": "#c3d4fd",
+      "400": "#a2bcff",
+      "500": "#7698fd",
+      "600": "#3b5cf6",
+      "700": "#0b34f4",
+      "800": "#3250df",
+      "900": "#2c47c8",
+      "1000": "#263fa9",
+      "1100": "#22388f",
+      "1200": "#021945"
+    },
+    "green": {
+      "100": "#e7f9ea",
+      "200": "#d0f0d5",
+      "300": "#b8e9c1",
+      "400": "#96e3a6",
+      "500": "#6bd586",
+      "600": "#49c970",
+      "700": "#2eaf5a",
+      "800": "#198b43",
+      "900": "#1d783c",
+      "1000": "#196130",
+      "1100": "#164c26",
+      "1200": "#14361d"
+    },
+    "yellow": {
+      "100": "#fefaec",
+      "200": "#fcefd0",
+      "300": "#f7e5b5",
+      "400": "#f3da9b",
+      "500": "#f2cf76",
+      "600": "#f6c251",
+      "700": "#e7af36",
+      "800": "#cb9f34",
+      "900": "#ac8833",
+      "1000": "#8e7231",
+      "1100": "#68552b",
+      "1200": "#4b4025"
+    },
+    "red": {
+      "100": "#fceceb",
+      "200": "#f6d5d3",
+      "300": "#f2bbb7",
+      "400": "#f29b96",
+      "500": "#f17471",
+      "600": "#f1484f",
+      "700": "#d92e3c",
+      "800": "#b82d35",
+      "900": "#97252b",
+      "1000": "#7a1f23",
+      "1100": "#5f1a1c",
+      "1200": "#461516"
+    },
+    "cyan": {
+      "100": "#e2f7fb",
+      "200": "#c4edf4",
+      "300": "#a3e4ef",
+      "400": "#65d9eb",
+      "500": "#00c5df",
+      "600": "#00abcf",
+      "700": "#0096b8",
+      "800": "#007d9b",
+      "900": "#006c85",
+      "1000": "#005a6e",
+      "1100": "#004756",
+      "1200": "#00353f"
+    },
+    "orange": {
+      "100": "#fdf2ed",
+      "200": "#ffe7dc",
+      "300": "#ffd8c6",
+      "400": "#ffc1a4",
+      "500": "#ffa478",
+      "600": "#ff8648",
+      "700": "#ee7330",
+      "800": "#d16427",
+      "900": "#b35624",
+      "1000": "#954c27",
+      "1100": "#723d22",
+      "1200": "#5a2c14"
+    },
+    "purple": {
+      "100": "#ebecfe",
+      "200": "#d5d5fc",
+      "300": "#b9b8f5",
+      "400": "#9e99f7",
+      "500": "#8271f8",
+      "600": "#7152f4",
+      "700": "#623be2",
+      "800": "#5230c2",
+      "900": "#442aa1",
+      "1000": "#361f83",
+      "1100": "#2b1b6a",
+      "1200": "#221358"
+    },
+    "pink": {
+      "100": "#fdecf3",
+      "200": "#f7d5e4",
+      "300": "#fabcd8",
+      "400": "#f799c6",
+      "500": "#f26cb2",
+      "600": "#f64aab",
+      "700": "#e4429e",
+      "800": "#c83d8b",
+      "900": "#aa3576",
+      "1000": "#8c2d61",
+      "1100": "#6f284f",
+      "1200": "#5c1d3f"
+    },
+    "alphaDark": {
+      "0": "#00000000",
+      "2": "#00000005",
+      "4": "#0000000a",
+      "6": "#0000000f",
+      "8": "#00000014",
+      "10": "#0000001a",
+      "12": "#0000001f",
+      "14": "#00000024",
+      "16": "#00000029",
+      "20": "#00000033",
+      "24": "#0000003d",
+      "30": "#0000004d",
+      "40": "#00000066",
+      "50": "#00000080",
+      "60": "#00000099",
+      "70": "#000000b2",
+      "80": "#000000cc",
+      "90": "#000000e5",
+      "100": "#000000ff"
+    },
+    "alphaLight": {
+      "0": "#ffffff00",
+      "2": "#ffffff05",
+      "4": "#ffffff0a",
+      "6": "#ffffff0f",
+      "8": "#ffffff14",
+      "10": "#ffffff1a",
+      "12": "#ffffff1f",
+      "14": "#ffffff24",
+      "16": "#ffffff29",
+      "20": "#ffffff33",
+      "24": "#ffffff3d",
+      "30": "#ffffff4d",
+      "40": "#ffffff66",
+      "50": "#ffffff80",
+      "60": "#ffffff99",
+      "70": "#ffffffb2",
+      "80": "#ffffffcc",
+      "90": "#ffffffe5",
+      "100": "#ffffffff"
+    }
+  },
+  "avatar": {
+    "note": "Theme-independent fill/border pairs, white foreground",
+    "light": {
+      "orange": [
+        "#ee7330",
+        "#d16427"
+      ],
+      "yellow": [
+        "#e7af36",
+        "#cb9f34"
+      ],
+      "cyan": [
+        "#0096b8",
+        "#007d9b"
+      ],
+      "green": [
+        "#2eaf5a",
+        "#198b43"
+      ],
+      "red": [
+        "#d92e3c",
+        "#b82d35"
+      ],
+      "pink": [
+        "#e4429e",
+        "#c83d8b"
+      ],
+      "blue": [
+        "#3250df",
+        "#2c47c8"
+      ],
+      "purple": [
+        "#623be2",
+        "#5230c2"
+      ],
+      "gray": [
+        "#5c5c5c",
+        "#3a3a3a"
+      ]
+    },
+    "dark": {
+      "orange": [
+        "#723d22",
+        "#ff8648"
+      ],
+      "yellow": [
+        "#68552b",
+        "#e7af36"
+      ],
+      "cyan": [
+        "#005a6e",
+        "#0096b8"
+      ],
+      "green": [
+        "#196130",
+        "#49c970"
+      ],
+      "red": [
+        "#7a1f23",
+        "#d92e3c"
+      ],
+      "pink": [
+        "#8c2d61",
+        "#e4429e"
+      ],
+      "blue": [
+        "#263fa9",
+        "#7698fd"
+      ],
+      "purple": [
+        "#361f83",
+        "#7152f4"
+      ],
+      "gray": [
+        "#5c5c5c",
+        "#aeaeae"
+      ]
+    }
+  },
+  "typography": {
+    "families": {
+      "sans": "\"Inter\", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", sans-serif",
+      "mono": "\"OpenMono\", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, \"Liberation Mono\", \"Courier New\", monospace",
+      "bundled": [
+        "packages/desktop/apps/desktop/assets/fonts/InterVariable.ttf",
+        "packages/desktop/apps/desktop/assets/fonts/OpenMono-Regular.ttf",
+        "packages/desktop/apps/desktop/assets/fonts/OpenMono-Bold.ttf",
+        "packages/desktop/apps/desktop/assets/fonts/OpenMono-Italic.ttf",
+        "packages/desktop/apps/desktop/assets/fonts/OpenMono-Icons.ttf",
+        "packages/desktop/apps/desktop/assets/fonts/CommitMono-400-Regular.otf",
+        "packages/desktop/apps/desktop/assets/fonts/CommitMono-700-Regular.otf",
+        "packages/desktop/apps/web/fonts/InterVariable.woff2"
+      ],
+      "faceWeights": {
+        "OpenMonoRegular": [
+          100,
+          599
+        ],
+        "OpenMonoBold": [
+          600,
+          900
+        ]
+      }
+    },
+    "size": {
+      "small": 13,
+      "base": 14,
+      "large": 16,
+      "xLarge": 20
+    },
+    "weight": {
+      "regular": 440,
+      "medium": 530,
+      "bold": 670,
+      "cjkRegular": 400,
+      "cjkMedium": 500
+    },
+    "lineHeight": {
+      "tight": 12,
+      "compact": 16,
+      "base": 20,
+      "normalPercent": 130,
+      "largePercent": 150,
+      "xLargePercent": 180,
+      "twoXLargePercent": 200
+    },
+    "letterSpacing": {
+      "normal": 0,
+      "tight": -0.16,
+      "tightest": -0.32,
+      "ui": -0.04,
+      "dialogTitle": -0.13,
+      "micro": 0.05,
+      "readableProse": 0.07
+    },
+    "roles": {
+      "ui": {
+        "size": 13,
+        "lineHeight": 16,
+        "weight": 440,
+        "tracking": -0.04,
+        "use": "controls, tabs, menus, sidebar rows"
+      },
+      "uiMedium": {
+        "size": 13,
+        "lineHeight": 16,
+        "weight": 530,
+        "tracking": -0.04,
+        "use": "labels, row titles, button text"
+      },
+      "small": {
+        "size": 12,
+        "lineHeight": 16,
+        "weight": 440,
+        "use": "section labels, compact meta"
+      },
+      "body": {
+        "size": 13,
+        "lineHeight": 20,
+        "weight": 440,
+        "tracking": -0.04,
+        "use": "descriptions, toast text, settings copy"
+      },
+      "bodyMedium": {
+        "size": 13,
+        "lineHeight": 20,
+        "weight": 530,
+        "tracking": -0.04,
+        "use": "toast title, field label"
+      },
+      "micro": {
+        "size": 11,
+        "lineHeight": 16,
+        "weight": 530,
+        "tracking": 0.05,
+        "use": "badges, keycaps, shortcuts, group labels"
+      },
+      "prose": {
+        "size": 14,
+        "lineHeight": 22.4,
+        "weight": 440,
+        "use": "assistant Markdown replies"
+      },
+      "proseReadable": {
+        "size": 14.5,
+        "lineHeight": 23.5,
+        "weight": 430,
+        "tracking": 0.07,
+        "features": "'cv05' 1"
+      },
+      "bubble": {
+        "size": 14,
+        "lineHeight": 21,
+        "weight": 440,
+        "maxWidth": 570.5,
+        "maxWidthReadable": 520
+      },
+      "h1": {
+        "size": 17,
+        "lineHeight": 24,
+        "weight": 600
+      },
+      "h2": {
+        "size": 15,
+        "lineHeight": 24,
+        "weight": 600
+      },
+      "h3": {
+        "size": 13,
+        "lineHeight": 20,
+        "weight": 600
+      },
+      "dialogTitle": {
+        "size": 15,
+        "lineHeight": 20,
+        "weight": 530,
+        "tracking": -0.13
+      },
+      "code": {
+        "size": 13,
+        "lineHeight": 20,
+        "weight": 440,
+        "mono": true,
+        "tracking": -0.04
+      },
+      "markdownHeadings": [
+        {
+          "size": 17,
+          "lineHeight": 25.5,
+          "weight": 600
+        },
+        {
+          "size": 15,
+          "lineHeight": 22.5,
+          "weight": 600
+        },
+        {
+          "size": 14,
+          "lineHeight": 21,
+          "weight": 670
+        },
+        {
+          "size": 14,
+          "lineHeight": 21,
+          "weight": 530
+        }
+      ],
+      "home": {
+        "size": 13,
+        "lineHeight": 24,
+        "weight": 440
+      },
+      "settingsBody": {
+        "size": 13,
+        "lineHeight": 18,
+        "weight": 440,
+        "tracking": -0.04
+      },
+      "popoverGroup": {
+        "size": 12,
+        "lineHeight": 18,
+        "weight": 440
+      },
+      "paletteSection": {
+        "size": 12,
+        "lineHeight": 18,
+        "weight": 440,
+        "tracking": 0.05
+      },
+      "paletteMeta": {
+        "size": 11,
+        "lineHeight": 16,
+        "weight": 440,
+        "tracking": 0.05,
+        "features": "'tnum' 1"
+      }
+    },
+    "numeric": "font-variant-numeric: tabular-nums on control labels, badges, counts"
+  },
+  "spacing": {
+    "baseUnit": 4,
+    "cssScalePx": [
+      0,
+      2,
+      4,
+      6,
+      8,
+      10,
+      12,
+      14,
+      16,
+      20,
+      24,
+      32,
+      48,
+      64
+    ],
+    "cssVar": "--spacing: 0.25rem",
+    "semantic": {
+      "shellInset": 8,
+      "panelGap": 8,
+      "sidebarStartInset": 11,
+      "sidebarEndInset": 3,
+      "sidebarRowHorizontal": 8,
+      "cardPadding": 12,
+      "settingsCardPaddingX": 20,
+      "dialogPadding": 16,
+      "composerInset": 12,
+      "sessionSides": 48,
+      "sessionSidesNarrow": 32,
+      "homeRowHorizontal": 12,
+      "paletteRowHorizontal": 6,
+      "paletteRowGap": 2,
+      "listGap": 12
+    },
+    "breakpoints": {
+      "sm": 640,
+      "md": 768,
+      "lg": 1024,
+      "xl": 1280,
+      "narrow": 768
+    }
+  },
+  "radii": {
+    "app": {
+      "xs": 2,
+      "sm": 4,
+      "md": 6,
+      "lg": 8,
+      "xl": 10,
+      "dialog": 12,
+      "panel": 10,
+      "row": 6,
+      "pill": 999
+    },
+    "cssVar": {
+      "xs": "0.125rem",
+      "sm": "0.25rem",
+      "md": "0.375rem",
+      "lg": "0.5rem",
+      "xl": "0.625rem"
+    },
+    "uses": {
+      "tagKeycapSwitchThumbBadge": 2,
+      "smallIconButtonMenuItemTooltip": 4,
+      "buttonInputSelectMenuCard": 6,
+      "toastSettingsListAccordion": 8,
+      "mainPanelComposer": 10,
+      "dialogCommandPalette": 12
+    },
+    "site": {
+      "note": "square corners only",
+      "allowed": [
+        "0",
+        "50%",
+        "999px",
+        "22.5%"
+      ]
+    }
+  },
+  "borders": {
+    "hairline": 0.5,
+    "hairlineNote": "drawn as an outside or inside box-shadow ring so it snaps to one device pixel",
+    "explicit": "1px solid var(--v2-border-border-base)",
+    "focusRing": {
+      "width": 2,
+      "offset": 2,
+      "insetOffset": -2,
+      "color": {
+        "light": "#7698fd",
+        "dark": "#a2bcff"
+      }
+    },
+    "disabled": {
+      "opacity": 0.5,
+      "contrastButtonOpacity": 0.4,
+      "cursor": "not-allowed"
+    }
+  },
+  "elevation": {
+    "light": {
+      "raised": "0 0 0 0 #00000000, 0 0 0 0.5px #0000001f, 0 1px 2px -1px #00000014, 0 2px 4px 0 #0000000a",
+      "floating": "0 0 0 0 #00000000, 0 0 0 0.5px #0000001f, 0 4px 8px 0 #00000014, 0 8px 16px 0 #0000000a",
+      "overlay": "0 0 0 0 #00000000, 0 0 0 0.5px #0000001f, 0 8px 16px 0 #00000014, 0 16px 32px 0 #0000000a",
+      "input": "0 0 0 0 #00000000, 0 0 0 0.5px #00000024, 0 1px 1.5px 0 #0000001a",
+      "buttonNeutral": "0 0 0 0 #00000000, 0 0 0 0.5px #00000024, 0 1px 1.5px 0 #0000001a",
+      "buttonContrast": "0 0 0 0 #00000000, inset 0 -1px 2px 0 #0000000f, inset 0 1px 2px 0 #ffffff24, 0 0 0 0.5px #3a3a3a, 0 1px 1.5px 0 #00000033",
+      "elements": "0 0.5px 0.5px 0 #00000066",
+      "switchOff": "inset 0 0 0 0.5px #0000001a, inset 0 0.5px 0.5px 0 #00000014, inset 0 1px 1px 0 #00000014",
+      "switchOn": "inset 0 0 0 0.5px #00000033, inset 0 1px 1px 0 #0000001a, inset 0 2px 2px 0 #0000001a"
+    },
+    "dark": {
+      "raised": "0 -0.5px 0 0 #ffffff0f, 0 0 0 0.5px #ffffff29, 0 1px 2px 0 #0000004d, 0 2px 4px 0 #0000004d",
+      "floating": "0 -0.5px 0 0 #ffffff0f, 0 0 0 0.5px #ffffff29, 0 4px 8px 0 #0000004d, 0 8px 16px 0 #0000004d",
+      "overlay": "0 -0.5px 0 0 #ffffff0f, 0 0 0 0.5px #ffffff29, 0 8px 16px 0 #0000004d, 0 16px 32px 0 #0000004d",
+      "input": "0 -0.5px 0 0 #ffffff0f, 0 0 0 0.5px #ffffff29, 0 1px 2px 0 #00000000",
+      "buttonNeutral": "0 -0.5px 0 0 #ffffff1a, 0 0 0 0.5px #ffffff33, 0 1px 2px 0 #00000066",
+      "buttonContrast": "0 -0.5px 0 0 #ffffff4d, inset 0 0 0 0 #ffffff00, inset 0 0 0 0 #ffffff00, 0 0 0 0.5px #ffffff66, 0 1px 2px 0 #00000066",
+      "elements": "0 0.5px 0.5px 0 #00000066",
+      "switchOff": "inset 0 0 0 0.5px #ffffff29, inset 0 0 0 0 #ffffff00, inset 0 -0.5px 0 0 #ffffff1a",
+      "switchOn": "inset 0 0 0 0.5px #ffffff29, inset 0 0 0 0 #ffffff00, inset 0 -0.5px 0 0 #ffffff1a"
+    }
+  },
+  "components": {
+    "button": {
+      "heights": {
+        "small": 24,
+        "normal": 28,
+        "large": 32
+      },
+      "paddingX": {
+        "small": 9,
+        "normal": 11,
+        "large": 15
+      },
+      "radius": {
+        "small": 4,
+        "normal": 6,
+        "large": 6
+      },
+      "gap": 6,
+      "font": "13/20 530 -0.04 tabular-nums",
+      "icon": 16,
+      "variants": [
+        "neutral",
+        "danger",
+        "warning",
+        "outline",
+        "contrast",
+        "loading",
+        "ghost",
+        "ghost-muted",
+        "ghost-danger",
+        "ghost-faint"
+      ],
+      "disabledOpacity": 0.5
+    },
+    "iconButton": {
+      "sizes": {
+        "small": 20,
+        "normal": 24,
+        "large": 28
+      },
+      "radius": {
+        "small": 4,
+        "normal": 6,
+        "large": 6
+      }
+    },
+    "textInput": {
+      "heights": {
+        "small": 24,
+        "normal": 28,
+        "large": 32
+      },
+      "width": 280,
+      "radius": 6,
+      "paddingInline": 8,
+      "font": "13/16 440 -0.04",
+      "focus": "outline 1px border-focus, offset -1px"
+    },
+    "tag": {
+      "height": 16,
+      "standardHeight": 18,
+      "radius": 2,
+      "padding": "0 4px",
+      "font": "11/1 530 +0.05",
+      "border": "0.5px border-base",
+      "fill": "layer-02"
+    },
+    "card": {
+      "padding": "10px 12px 10px 10px",
+      "radius": 6,
+      "gap": 8,
+      "icon": 16,
+      "accentBar": "2px wide, radius 2"
+    },
+    "menu": {
+      "surface": {
+        "fill": "layer-01",
+        "radius": 6,
+        "padding": 2,
+        "minWidth": 160,
+        "elevation": "floating"
+      },
+      "item": {
+        "height": 28,
+        "radius": 4,
+        "padding": "0 12px 0 6px",
+        "gap": 8,
+        "font": "13/16 440 -0.04"
+      },
+      "groupLabel": {
+        "height": 28,
+        "font": "11/530 +0.05",
+        "faint": true
+      },
+      "separator": "1px border-muted",
+      "badge": {
+        "height": 16,
+        "radius": 2,
+        "font": "11/530"
+      },
+      "shortcut": "11/530 faint"
+    },
+    "list": {
+      "gap": 12,
+      "itemPadding": "6px 8px",
+      "itemFont": "14/530",
+      "headerPadding": "8px 12px 8px 8px",
+      "headerFont": "14/530 weak",
+      "empty": {
+        "padding": "32px 48px",
+        "font": "14 weak",
+        "gap": 8
+      }
+    },
+    "popover": {
+      "minWidth": 200,
+      "maxWidth": 320,
+      "radius": 6,
+      "padding": 12,
+      "border": "1px border-muted",
+      "elevation": "shadow-md"
+    },
+    "dialog": {
+      "sizes": {
+        "normal": [
+          480,
+          368
+        ],
+        "tall": [
+          480,
+          600
+        ],
+        "large": [
+          680,
+          600
+        ],
+        "xLarge": [
+          880,
+          680
+        ]
+      },
+      "clamp": {
+        "width": "100vw - 32",
+        "height": "100vh - 96"
+      },
+      "radius": 12,
+      "headerPadding": 16,
+      "footerPadding": 16,
+      "footerGap": 8,
+      "title": "15/20 530 -0.13",
+      "description": "13/20 440 muted",
+      "close": "20x20 radius 4",
+      "formFill": "layer-01",
+      "listFill": "bg-base"
+    },
+    "commandPalette": {
+      "dialog": "large",
+      "head": 43,
+      "searchRow": {
+        "height": 28,
+        "paddingStart": 6,
+        "paddingEnd": 6,
+        "gap": 6,
+        "wide": {
+          "paddingStart": 8,
+          "paddingEnd": 6,
+          "gap": 8
+        }
+      },
+      "rowHeight": 32,
+      "rowGap": 2,
+      "rowPadding": 6,
+      "sectionHeight": 30,
+      "sectionStyle": "12/18 440 +0.05",
+      "emptyHeight": 120,
+      "divider": "1px hairline"
+    },
+    "toast": {
+      "width": 320,
+      "radius": 8,
+      "padding": 12,
+      "fill": "layer-01",
+      "elevation": "floating",
+      "grid": "16px 1fr 20px",
+      "gap": 12,
+      "title": "13/20 530 -0.04",
+      "description": "13/20 440 muted",
+      "maxHeight": "min(420px, 100dvh - 96px)",
+      "stackOffset": 9.5,
+      "stackScale": 0.05
+    },
+    "tabs": {
+      "barHeight": 48,
+      "reviewBarHeight": 52,
+      "tabHeight": 28,
+      "compactPillHeight": 24,
+      "compactPillRadius": 6,
+      "minTabWidth": 72,
+      "stripFade": 24,
+      "closeButton": "20x20 at 4px from the tab end"
+    },
+    "badge": {
+      "height": 16,
+      "radius": 2,
+      "padding": "0 4px",
+      "font": "11/530 +0.05",
+      "border": "0.5px border-base"
+    },
+    "switch": {
+      "trackHeight": 16,
+      "thumb": {
+        "compact": 12,
+        "standard": 14
+      },
+      "travel": {
+        "compact": 8,
+        "standard": 12
+      }
+    },
+    "spinner": {
+      "activity": {
+        "size": 14,
+        "name": "Soft Radar"
+      },
+      "loader": {
+        "duration": "900ms linear"
+      }
+    },
+    "panel": {
+      "barHeight": 48,
+      "rowHeight": 28
+    },
+    "statusDot": {
+      "size": 7,
+      "badgeSize": 6,
+      "colors": {
+        "unread": "accent",
+        "attention": "warning",
+        "failed": "danger"
+      }
+    }
+  },
+  "layout": {
+    "sidebar": {
+      "width": 240,
+      "min": 136,
+      "max": 640,
+      "pluginPane": {
+        "default": 240,
+        "min": 200,
+        "max": 480
+      },
+      "rowHeight": 28,
+      "twoLineRowHeight": 45,
+      "startInset": 11,
+      "endInset": 3,
+      "gapRoom": 8
+    },
+    "titlebar": {
+      "height": {
+        "macos": 48,
+        "windows": 44,
+        "linux": 44
+      },
+      "topRowHeight": 36,
+      "topRowPadding": 8,
+      "topInset": 8,
+      "settingsWindowTitlebar": 42,
+      "pill": {
+        "titlebarWidth": 20,
+        "footerWidth": 28,
+        "iconView": 14
+      }
+    },
+    "panels": {
+      "sessionDefault": 600,
+      "sessionMin": 400,
+      "sidePaneMin": 320,
+      "sessionFit": 450,
+      "reviewFit": 480,
+      "reviewFitSplit": 800,
+      "bottomDefaultHeight": 280,
+      "bottomMinHeight": 120,
+      "rowInset": 8,
+      "rowGap": 8,
+      "barHeight": 48,
+      "rowHeight": 28
+    },
+    "session": {
+      "headerHeight": 48,
+      "column": 696,
+      "container": 744,
+      "sides": 48,
+      "sidesNarrow": 32,
+      "widths": {
+        "focused": 440,
+        "comfortable": 696,
+        "wide": 952
+      },
+      "widthPresets": {
+        "focused": 488,
+        "comfortable": 744,
+        "wide": 1000
+      },
+      "dockSide": 12,
+      "dockWidth": 720,
+      "composerRadius": 10,
+      "composerMaxHeight": 180,
+      "bubbleMaxWidth": 570.5,
+      "timelineRowGap": 4,
+      "nestedGap": 8,
+      "proseLineHeight": 18,
+      "codeLineHeight": 18,
+      "userLineHeight": 19,
+      "userPadY": 12
+    },
+    "home": {
+      "gridMax": 1056,
+      "scopedMax": 768,
+      "projectsRail": 256,
+      "gridGap": 32,
+      "sessionsMax": 720,
+      "breakpoints": {
+        "lg": 1024,
+        "md": 768
+      }
+    },
+    "settings": {
+      "maxWidth": 1056,
+      "padding": 24,
+      "railWidth": {
+        "min": 240,
+        "max": 256
+      },
+      "modeCard": {
+        "width": 128,
+        "gap": 10,
+        "windowHeight": 56
+      },
+      "narrowBreakpoint": 768
+    },
+    "icons": {
+      "viewBox": 16,
+      "default": 16,
+      "sizes": {
+        "draft": 12,
+        "titlebar": 14,
+        "default": 16,
+        "emptyState": 20,
+        "activityTile": 22
+      },
+      "stroke": "1px in a 16px viewBox, currentColor"
+    }
+  },
+  "motion": {
+    "rule": "Animate transform and opacity only; never layout.",
+    "css": {
+      "input": {
+        "duration": "85ms",
+        "easing": "ease-out"
+      },
+      "tabs": {
+        "duration": "120ms",
+        "easing": "ease"
+      },
+      "tabLabel": {
+        "duration": "150ms",
+        "easing": "cubic-bezier(0.2, 0.8, 0.2, 1)"
+      },
+      "toast": {
+        "transform": {
+          "duration": "280ms",
+          "easing": "cubic-bezier(0.2, 0, 0, 1)"
+        },
+        "opacity": {
+          "duration": "160ms",
+          "easing": "ease-out"
+        }
+      },
+      "list": {
+        "duration": "150ms",
+        "easing": "ease"
+      },
+      "loader": {
+        "duration": "900ms",
+        "easing": "linear"
+      },
+      "pulse": {
+        "duration": "2s",
+        "easing": "ease-in-out",
+        "iterations": "infinite"
+      }
+    },
+    "rust": {
+      "instant": "Anim::INSTANT for hover-revealed controls",
+      "popover": {
+        "durationSeconds": 0.12,
+        "closeFactor": 0.8
+      },
+      "dialog": {
+        "scaleFrom": 0.96,
+        "inSeconds": 0.2,
+        "outSeconds": 0.15,
+        "bounce": 0
+      },
+      "titlebarPill": {
+        "openSeconds": 0.3,
+        "bounce": 0.12,
+        "closeSeconds": 0.22
+      },
+      "dockMorphSeconds": 0.4,
+      "rowGrowthSeconds": 0.32,
+      "actionsTailSeconds": 0.34,
+      "imageFlightSeconds": 0.2,
+      "questionFeedbackSeconds": 0.12,
+      "workingFade": {
+        "exitSeconds": 0.06,
+        "enterSeconds": 0.12
+      }
+    },
+    "springs": {
+      "omega": 26,
+      "zeta": 0.86,
+      "open": {
+        "duration": 0.42,
+        "bounce": 0.18
+      },
+      "close": {
+        "duration": 0.36,
+        "bounce": 0.08
+      },
+      "widthMorph": {
+        "duration": 0.42,
+        "bounce": 0.18,
+        "inset": 4
+      }
+    },
+    "reducedMotion": ":root[data-motion=reduce] and prefers-reduced-motion settle instead of travelling"
+  },
+  "copy": {
+    "case": "sentence case",
+    "labels": "short, literal, imperative",
+    "progress": "ellipsis, no exclamation mark",
+    "plurals": "plural(baseKey, count, params)",
+    "errors": "what happened, the cause when known, the next action",
+    "i18n": "every user-visible string is a key; English is the designer-written source copy",
+    "examples": [
+      "Zoom in",
+      "Expand all",
+      "Collapse all",
+      "Render anyway",
+      "Create Git repository",
+      "Loading…"
+    ],
+    "goofsFactoryTerms": [
+      "goofs",
+      "library",
+      "customize",
+      "integrations",
+      "control panel"
+    ]
+  }
+}

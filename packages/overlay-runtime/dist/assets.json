@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "shell": {
+    "path": "shell.js",
+    "bytes": 71067,
+    "sha256": "a3b17783a435276427f22701cb1f40b6a8a440c488aaec043099d06128dc2442",
+    "id": "a3b17783a435276427f22701cb1f40b6a8a440c488aaec043099d06128dc2442"
+  },
+  "pixi": {
+    "path": "pixi.backend.js",
+    "bytes": 565179,
+    "sha256": "d3905360d7cf3788ca35caaa2d09f956c8a0bdd1bdad88b42ebe3fd9990cd701",
+    "id": "d3905360d7cf3788ca35caaa2d09f956c8a0bdd1bdad88b42ebe3fd9990cd701"
+  },
+  "files": [
+    {
+      "path": "shell.js",
+      "bytes": 71067,
+      "sha256": "a3b17783a435276427f22701cb1f40b6a8a440c488aaec043099d06128dc2442",
+      "id": "a3b17783a435276427f22701cb1f40b6a8a440c488aaec043099d06128dc2442"
+    },
+    {
+      "path": "pixi.backend.js",
+      "bytes": 565179,
+      "sha256": "d3905360d7cf3788ca35caaa2d09f956c8a0bdd1bdad88b42ebe3fd9990cd701",
+      "id": "d3905360d7cf3788ca35caaa2d09f956c8a0bdd1bdad88b42ebe3fd9990cd701"
+    }
+  ]
+}

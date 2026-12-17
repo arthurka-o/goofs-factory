@@ -1,0 +1,823 @@
+//! The bounded view-model the native window renders, built on a background thread.
+//! The UI thread never opens the database, the workspace or a socket.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use anyhow::{Context, Result};
+use goofs_protocol::PermissionGrant;
+use serde_json::Value;
+
+use crate::cli::Cli;
+use crate::core::{AppConfig, AppCore, CoreOptions, ProfilePaths, RunMode};
+use crate::goofs::manifest::{GoofOrigin, GoofRecord};
+use crate::goofs::workspace::{Workspace, resolve_builtin};
+use crate::integrations::keychain::SecretStore;
+use crate::storage::{Storage, now_ms};
+
+use super::panel_host::{self, PanelEntry};
+
+/// Most goofs the library lists.
+pub const MAX_GOOFS: usize = 200;
+/// Most instances the library lists.
+pub const MAX_INSTANCES: usize = 64;
+/// Most sessions the customize screen lists.
+pub const MAX_SESSIONS: usize = 64;
+/// Most messages of one session.
+pub const MAX_MESSAGES: usize = 200;
+/// Most approvals the customize screen lists.
+pub const MAX_APPROVALS: usize = 64;
+/// Most workspace snapshots of one session.
+pub const MAX_SNAPSHOTS: usize = 32;
+
+/// Settings key of the appearance: "dark", "light" or "system".
+pub const KEY_THEME: &str = "ui.theme";
+pub const KEY_TWITCH_IDENTITY: &str = "integration.twitch.identity";
+pub const KEY_OBS_URL: &str = "integration.obs.url";
+pub const KEY_OBS_MODE: &str = "integration.obs.write_mode";
+pub const KEY_LLM_MODE: &str = "integration.llm.mode";
+pub const KEY_LLM_VENDOR: &str = "integration.llm.vendor";
+pub const KEY_LLM_ACCOUNT: &str = "integration.llm.account";
+pub const KEY_LLM_BUDGET: &str = "integration.llm.budget";
+pub const KEY_TTS_MODE: &str = "integration.tts.mode";
+pub const KEY_TTS_VENDOR: &str = "integration.tts.vendor";
+pub const KEY_TTS_ACCOUNT: &str = "integration.tts.account";
+pub const KEY_TTS_BUDGET: &str = "integration.tts.budget";
+
+/// The handles the background worker reads the core through.
+#[derive(Clone)]
+pub struct CoreCtx {
+    pub core: AppCore,
+    pub paths: ProfilePaths,
+    pub storage: Storage,
+    pub secrets: Arc<dyn SecretStore>,
+    pub test_mode: bool,
+    pub live: bool,
+    pub builtin: Option<PathBuf>,
+}
+
+impl CoreCtx {
+    /// Opens the profile of one command line; the running core already owns the same files.
+    pub fn open(cli: &Cli) -> Result<Self> {
+        let options = CoreOptions {
+            profile: cli.profile.clone(),
+            mode: RunMode {
+                headless: cli.headless,
+                live: cli.live,
+                test_mode: cli.test_mode,
+            },
+            requested_port: cli.port,
+        };
+        let core = AppCore::initialize(&options)
+            .with_context(|| "opening the core of the window".to_string())?;
+        let paths = core.paths().clone();
+        let storage = core.storage().clone();
+        let secrets = core.secrets().clone();
+        let builtin = resolve_builtin(None, &paths.resources);
+        Ok(Self {
+            core,
+            paths,
+            storage,
+            secrets,
+            test_mode: cli.test_mode,
+            live: cli.live,
+            builtin,
+        })
+    }
+
+    /// The persisted service file of the running core.
+    pub fn service_config(&self) -> Option<AppConfig> {
+        let raw = std::fs::read_to_string(&self.paths.service_file).ok()?;
+        serde_json::from_str(&raw).ok()
+    }
+
+    /// The base URL of the local overlay server.
+    pub fn base_url(&self) -> String {
+        let port = self.service_config().map(|config| config.port).unwrap_or(0);
+        format!("http://127.0.0.1:{port}")
+    }
+
+    /// One setting of the profile.
+    pub fn setting(&self, key: &str) -> Option<String> {
+        self.storage
+            .setting(key)
+            .ok()
+            .flatten()
+            .filter(|value| !value.is_empty())
+    }
+}
+
+/// What the window is looking at; the worker loads only the rows it needs.
+#[derive(Debug, Clone, Default)]
+pub struct Focus {
+    pub session_id: Option<String>,
+    pub goof_id: Option<String>,
+    pub instance_id: Option<String>,
+}
+
+/// The profile row of the settings screen.
+#[derive(Debug, Clone, Default)]
+pub struct ProfileRow {
+    pub root: String,
+    pub workspace: String,
+    pub port: u16,
+    pub url: String,
+    pub test_mode: bool,
+    pub live: bool,
+    pub version: String,
+    pub theme: String,
+}
+
+/// One goof of the library.
+#[derive(Debug, Clone, Default)]
+pub struct GoofRow {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub version: String,
+    pub origin: String,
+    pub read_only: bool,
+    pub stale: bool,
+    pub tree_sha256: String,
+    pub path: String,
+    pub permissions: Vec<String>,
+    pub integrations: Vec<String>,
+    pub scenarios: usize,
+    pub generated_error: Option<String>,
+    pub files: Vec<String>,
+    pub lineage: Option<String>,
+}
+
+/// One live instance of a goof.
+#[derive(Debug, Clone, Default)]
+pub struct InstanceRow {
+    pub id: String,
+    pub goof_id: String,
+    pub name: String,
+    pub status: String,
+    pub fingerprint: String,
+    pub updated_at: i64,
+    pub overlay_url: String,
+    pub state: Value,
+}
+
+/// One agent session.
+#[derive(Debug, Clone, Default)]
+pub struct SessionRow {
+    pub id: String,
+    pub kind: String,
+    pub title: String,
+    pub status: String,
+    pub model: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+/// One message of the focused session.
+#[derive(Debug, Clone, Default)]
+pub struct MessageRow {
+    pub id: String,
+    pub role: String,
+    pub content: String,
+    pub created_at: i64,
+}
+
+/// One approval decision, pending or taken.
+#[derive(Debug, Clone, Default)]
+pub struct ApprovalRow {
+    pub id: String,
+    pub session_id: Option<String>,
+    pub action: String,
+    pub resource: String,
+    pub effect: String,
+    pub decision: String,
+    pub decided_at: i64,
+    pub reason: Option<String>,
+    pub codemode_id: Option<String>,
+}
+
+/// One workspace snapshot of the focused session.
+#[derive(Debug, Clone, Default)]
+pub struct SnapshotRow {
+    pub id: String,
+    pub codemode_id: Option<String>,
+    pub label: String,
+    pub status: String,
+    pub pending_action: Option<String>,
+    pub pending_resource: Option<String>,
+    pub files: Vec<String>,
+    pub diff: Option<String>,
+    pub created_at: i64,
+}
+
+/// The Twitch row of the integrations page.
+#[derive(Debug, Clone, Default)]
+pub struct TwitchRow {
+    pub identity: String,
+    pub connected: bool,
+    pub scopes: Vec<String>,
+    pub expires_at: i64,
+    pub user_code: Option<String>,
+    pub verification_uri: Option<String>,
+    pub error: Option<String>,
+}
+
+/// The OBS row of the integrations page.
+#[derive(Debug, Clone, Default)]
+pub struct ObsRow {
+    pub url: String,
+    pub write_mode: String,
+    pub password_set: bool,
+    pub online: bool,
+    pub scenes: Vec<String>,
+    pub current_scene: Option<String>,
+    pub inputs: Vec<String>,
+    pub streaming: bool,
+    pub recording: bool,
+    pub pending_reverts: usize,
+    pub error: Option<String>,
+}
+
+/// One model or voice row: managed gateway or bring your own key.
+#[derive(Debug, Clone, Default)]
+pub struct ModelRow {
+    pub mode: String,
+    pub vendor: String,
+    pub account: String,
+    pub budget: f64,
+    pub spent: f64,
+    pub key_set: bool,
+}
+
+/// One settled usage total.
+#[derive(Debug, Clone, Default)]
+pub struct UsageRow {
+    pub vendor: String,
+    pub account: String,
+    pub units: f64,
+}
+
+/// Everything the integrations page shows.
+#[derive(Debug, Clone, Default)]
+pub struct Integrations {
+    pub twitch: TwitchRow,
+    pub obs: ObsRow,
+    pub llm: ModelRow,
+    pub tts: ModelRow,
+    pub usage: Vec<UsageRow>,
+}
+
+/// One snapshot of the core the window renders.
+#[derive(Debug, Clone, Default)]
+pub struct Snapshot {
+    pub generated_at: i64,
+    pub profile: ProfileRow,
+    pub goofs: Vec<GoofRow>,
+    pub instances: Vec<InstanceRow>,
+    pub sessions: Vec<SessionRow>,
+    pub messages: Vec<MessageRow>,
+    pub approvals: Vec<ApprovalRow>,
+    pub snapshots: Vec<SnapshotRow>,
+    pub panels: Vec<PanelEntry>,
+    pub integrations: Integrations,
+}
+
+/// The probe results the worker keeps between refreshes.
+#[derive(Debug, Clone, Default)]
+pub struct Probe {
+    pub obs_online: bool,
+    pub obs_scenes: Vec<String>,
+    pub obs_current_scene: Option<String>,
+    pub obs_inputs: Vec<String>,
+    pub obs_streaming: bool,
+    pub obs_recording: bool,
+    pub obs_error: Option<String>,
+    pub twitch_user_code: Option<String>,
+    pub twitch_verification_uri: Option<String>,
+    pub twitch_error: Option<String>,
+}
+
+/// The label of one permission grant: action, resource and effect.
+pub fn grant_label(grant: &PermissionGrant) -> String {
+    let action = wire_name(&grant.action);
+    let effect = wire_name(&grant.effect);
+    format!("{action} {} ({effect})", grant.resource)
+}
+
+fn wire_name<T: serde::Serialize>(value: &T) -> String {
+    serde_json::to_value(value)
+        .ok()
+        .and_then(|value| value.as_str().map(str::to_string))
+        .unwrap_or_default()
+}
+
+fn goof_row(record: &GoofRecord) -> GoofRow {
+    GoofRow {
+        id: record.id.clone(),
+        name: record.authoring.name.clone(),
+        description: record.authoring.description.clone().unwrap_or_default(),
+        version: record.version(),
+        origin: match record.origin {
+            GoofOrigin::Workspace => "workspace".to_string(),
+            GoofOrigin::Builtin => "curated".to_string(),
+        },
+        read_only: record.read_only,
+        stale: record.stale(),
+        tree_sha256: record.tree_sha256.clone(),
+        path: record.path.to_string_lossy().to_string(),
+        permissions: record
+            .authoring
+            .permissions
+            .iter()
+            .map(grant_label)
+            .collect(),
+        integrations: record
+            .authoring
+            .integrations
+            .iter()
+            .map(wire_name)
+            .collect(),
+        scenarios: record.authoring.scenarios.len(),
+        generated_error: record.generated_error.clone(),
+        files: record.files.iter().map(|file| file.path.clone()).collect(),
+        lineage: record
+            .lineage
+            .as_ref()
+            .map(|lineage| format!("{} from {}", lineage.kind, lineage.parent_id)),
+    }
+}
+
+/// Reads every goof of the workspace and the curated sources it shadows.
+pub fn load_library(ctx: &CoreCtx) -> Vec<GoofRow> {
+    let Ok(workspace) = Workspace::open(&ctx.paths.workspace, ctx.builtin.clone()) else {
+        return Vec::new();
+    };
+    let mut rows: Vec<GoofRow> = Vec::new();
+    for id in workspace.workspace_ids() {
+        let Ok(dir) = workspace.goof_dir(&id) else {
+            continue;
+        };
+        if let Ok(record) = GoofRecord::load(&dir, GoofOrigin::Workspace) {
+            rows.push(goof_row(&record));
+        }
+    }
+    for id in workspace.builtin_ids() {
+        if rows.iter().any(|row| row.id == id) {
+            continue;
+        }
+        let Some(dir) = workspace.builtin_goof_dir(&id) else {
+            continue;
+        };
+        if let Ok(record) = GoofRecord::load(&dir, GoofOrigin::Builtin) {
+            rows.push(goof_row(&record));
+        }
+    }
+    rows.sort_by(|left, right| left.name.cmp(&right.name));
+    rows.truncate(MAX_GOOFS);
+    rows
+}
+
+fn setting_or(ctx: &CoreCtx, key: &str, fallback: &str) -> String {
+    ctx.setting(key).unwrap_or_else(|| fallback.to_string())
+}
+
+fn setting_f64(ctx: &CoreCtx, key: &str, fallback: f64) -> f64 {
+    ctx.setting(key)
+        .and_then(|value| value.parse::<f64>().ok())
+        .unwrap_or(fallback)
+}
+
+fn profile_row(ctx: &CoreCtx) -> ProfileRow {
+    let port = ctx.service_config().map(|config| config.port).unwrap_or(0);
+    ProfileRow {
+        root: ctx.paths.root.to_string_lossy().to_string(),
+        workspace: ctx.paths.workspace.to_string_lossy().to_string(),
+        port,
+        url: format!("http://127.0.0.1:{port}"),
+        test_mode: ctx.test_mode,
+        live: ctx.live,
+        version: env!("CARGO_PKG_VERSION").to_string(),
+        theme: setting_or(ctx, KEY_THEME, "system"),
+    }
+}
+
+fn instance_rows(ctx: &CoreCtx) -> Vec<InstanceRow> {
+    let base = ctx.base_url();
+    let Ok(records) = ctx.storage.instances() else {
+        return Vec::new();
+    };
+    records
+        .into_iter()
+        .take(MAX_INSTANCES)
+        .map(|record| InstanceRow {
+            overlay_url: format!("{base}/obs/{}", record.id),
+            state: serde_json::from_str::<Value>(&record.state_json).unwrap_or(Value::Null),
+            id: record.id,
+            goof_id: record.goof_id,
+            name: record.name,
+            status: record.status,
+            fingerprint: record.state_fingerprint,
+            updated_at: record.updated_at,
+        })
+        .collect()
+}
+
+fn session_rows(ctx: &CoreCtx) -> Vec<SessionRow> {
+    let Ok(records) = ctx.storage.sessions() else {
+        return Vec::new();
+    };
+    records
+        .into_iter()
+        .take(MAX_SESSIONS)
+        .map(|record| SessionRow {
+            id: record.id,
+            kind: record.kind,
+            title: record
+                .title
+                .unwrap_or_else(|| "Untitled session".to_string()),
+            status: record.status,
+            model: record.model,
+            created_at: record.created_at,
+            updated_at: record.updated_at,
+        })
+        .collect()
+}
+
+fn message_rows(ctx: &CoreCtx, session_id: Option<&str>) -> Vec<MessageRow> {
+    let Some(session_id) = session_id else {
+        return Vec::new();
+    };
+    let Ok(records) = ctx.storage.messages(session_id) else {
+        return Vec::new();
+    };
+    records
+        .into_iter()
+        .take(MAX_MESSAGES)
+        .map(|record| MessageRow {
+            id: record.id,
+            role: record.role,
+            content: record.content,
+            created_at: record.created_at,
+        })
+        .collect()
+}
+
+fn approval_rows(ctx: &CoreCtx, session_id: Option<&str>) -> Vec<ApprovalRow> {
+    let mut rows = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    if let Ok(settings) = ctx.storage.settings() {
+        for (key, value) in settings {
+            if !key.starts_with("agent.approval.") {
+                continue;
+            }
+            let Ok(record) = serde_json::from_str::<Value>(&value) else {
+                continue;
+            };
+            if record.get("decided").and_then(Value::as_bool) == Some(true) {
+                continue;
+            }
+            let Some(pending) = record.get("pending") else {
+                continue;
+            };
+            let text = |name: &str| {
+                pending
+                    .get(name)
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+            };
+            let Some(id) = text("id") else {
+                continue;
+            };
+            let sid = text("session_id");
+            if let Some(filter) = session_id
+                && sid.as_deref() != Some(filter)
+            {
+                continue;
+            }
+            seen.insert(id.clone());
+            rows.push(ApprovalRow {
+                id,
+                session_id: sid,
+                action: text("action").unwrap_or_default(),
+                resource: text("resource").unwrap_or_default(),
+                effect: text("effect").unwrap_or_else(|| "ask".to_string()),
+                decision: "pending".to_string(),
+                decided_at: pending
+                    .get("requested_at")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0),
+                reason: text("reason"),
+                codemode_id: text("codemode_id"),
+            });
+        }
+    }
+    if let Ok(records) = ctx.storage.approvals(None) {
+        for record in records {
+            if session_id.is_some() && record.session_id.as_deref() != session_id {
+                continue;
+            }
+            if record.decision == "pending" && seen.contains(&record.id) {
+                continue;
+            }
+            rows.push(ApprovalRow {
+                id: record.id,
+                session_id: record.session_id,
+                action: record.action,
+                resource: record.resource,
+                effect: record.effect,
+                decision: record.decision,
+                decided_at: record.decided_at,
+                reason: None,
+                codemode_id: None,
+            });
+        }
+    }
+    rows.sort_by(|left, right| left.decided_at.cmp(&right.decided_at));
+    rows.truncate(MAX_APPROVALS);
+    rows
+}
+
+fn line_diff(before: &[u8], after: &[u8]) -> (usize, usize, bool) {
+    const MAX_LINES: usize = 5_000;
+    let before = String::from_utf8_lossy(before);
+    let after = String::from_utf8_lossy(after);
+    let before: Vec<&str> = before.lines().collect();
+    let after: Vec<&str> = after.lines().collect();
+    if before.len() > MAX_LINES || after.len() > MAX_LINES {
+        return (0, 0, true);
+    }
+    let mut head = 0usize;
+    while head < before.len() && head < after.len() && before[head] == after[head] {
+        head += 1;
+    }
+    let mut tail = 0usize;
+    while tail < before.len() - head
+        && tail < after.len() - head
+        && before[before.len() - 1 - tail] == after[after.len() - 1 - tail]
+    {
+        tail += 1;
+    }
+    (after.len() - head - tail, before.len() - head - tail, false)
+}
+
+fn diff_summary(ctx: &CoreCtx, files: &[String]) -> Option<String> {
+    let mut lines = Vec::new();
+    for path in files.iter().take(4) {
+        if path.starts_with('/') || path.contains("..") {
+            continue;
+        }
+        let Ok(snapshots) = ctx.storage.workspace_snapshots(path) else {
+            continue;
+        };
+        let Some(before) = snapshots.last() else {
+            continue;
+        };
+        let after = std::fs::read(ctx.paths.workspace.join(path)).unwrap_or_default();
+        if before.content == after {
+            continue;
+        }
+        let (added, removed, truncated) = line_diff(&before.content, &after);
+        let mut line = format!("{path}: +{added} −{removed}");
+        if truncated {
+            line.push_str(" (truncated)");
+        }
+        lines.push(line);
+    }
+    (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
+fn snapshot_rows(ctx: &CoreCtx, session_id: Option<&str>) -> Vec<SnapshotRow> {
+    let Some(session_id) = session_id else {
+        return Vec::new();
+    };
+    let Ok(records) = ctx.storage.codemode_snapshots(session_id) else {
+        return Vec::new();
+    };
+    records
+        .into_iter()
+        .take(MAX_SNAPSHOTS)
+        .map(|record| {
+            let value = serde_json::from_str::<Value>(&record.files_json).unwrap_or(Value::Null);
+            let mut files: Vec<String> = Vec::new();
+            let mut status = String::new();
+            let mut pending_action = None;
+            let mut pending_resource = None;
+            if let Some(items) = value.as_array() {
+                for item in items {
+                    if let Some(path) = item.get("path").and_then(Value::as_str)
+                        && !files.iter().any(|known| known == path)
+                    {
+                        files.push(path.to_string());
+                    }
+                }
+            } else {
+                status = value
+                    .get("status")
+                    .and_then(Value::as_str)
+                    .unwrap_or("unknown")
+                    .to_string();
+                if let Some(envelope) = value.get("envelope") {
+                    if let Some(pending) = envelope.get("pending") {
+                        pending_action = pending
+                            .get("action")
+                            .and_then(Value::as_str)
+                            .map(str::to_string);
+                        pending_resource = pending
+                            .get("resource")
+                            .and_then(Value::as_str)
+                            .map(str::to_string);
+                        if let Some(resource) = pending_resource.as_deref()
+                            && !files.iter().any(|known| known == resource)
+                        {
+                            files.push(resource.to_string());
+                        }
+                    }
+                    for call in envelope
+                        .get("calls")
+                        .and_then(Value::as_array)
+                        .into_iter()
+                        .flatten()
+                    {
+                        let Some(resource) = call.get("resource").and_then(Value::as_str) else {
+                            continue;
+                        };
+                        if (resource.contains('/') || resource.contains('.'))
+                            && !files.iter().any(|known| known == resource)
+                        {
+                            files.push(resource.to_string());
+                        }
+                    }
+                }
+            }
+            let codemode_id = record
+                .label
+                .strip_prefix("codemode:")
+                .and_then(|rest| rest.split(':').next())
+                .filter(|id| !id.is_empty())
+                .map(str::to_string);
+            let label = if let Some(rest) = record.label.strip_prefix("codemode:") {
+                let short = rest.split(':').next().unwrap_or(rest);
+                let short: String = short.chars().take(8).collect();
+                if status.is_empty() {
+                    format!("Codemode {short}")
+                } else {
+                    format!("Codemode {short} · {status}")
+                }
+            } else {
+                record.label.clone()
+            };
+            let diff = diff_summary(ctx, &files);
+            SnapshotRow {
+                id: record.id,
+                codemode_id,
+                label,
+                status,
+                pending_action,
+                pending_resource,
+                files,
+                diff,
+                created_at: record.created_at,
+            }
+        })
+        .collect()
+}
+
+fn integrations(ctx: &CoreCtx, probe: &Probe, focus: &Focus) -> Integrations {
+    let identity = setting_or(ctx, KEY_TWITCH_IDENTITY, "default");
+    let token = ctx.storage.twitch_token(&identity).ok().flatten();
+    let twitch = TwitchRow {
+        connected: token
+            .as_ref()
+            .is_some_and(|meta| meta.expires_at > now_ms()),
+        scopes: token
+            .as_ref()
+            .map(|meta| {
+                meta.scopes
+                    .split_whitespace()
+                    .map(str::to_string)
+                    .collect::<Vec<String>>()
+            })
+            .unwrap_or_default(),
+        expires_at: token.as_ref().map(|meta| meta.expires_at).unwrap_or(0),
+        identity,
+        user_code: probe.twitch_user_code.clone(),
+        verification_uri: probe.twitch_verification_uri.clone(),
+        error: probe.twitch_error.clone(),
+    };
+
+    let instance = focus
+        .instance_id
+        .clone()
+        .unwrap_or_else(|| "host".to_string());
+    let pending_reverts = ctx
+        .storage
+        .obs_reverts(&instance)
+        .map(|records| records.iter().filter(|record| !record.reverted).count())
+        .unwrap_or(0);
+    let obs = ObsRow {
+        url: setting_or(ctx, KEY_OBS_URL, crate::integrations::obs::DEFAULT_OBS_URL),
+        write_mode: setting_or(ctx, KEY_OBS_MODE, "confirm"),
+        password_set: ctx
+            .secrets
+            .get(&crate::integrations::keychain::secret_key(
+                "goofs/obs",
+                "host",
+                "password",
+            ))
+            .ok()
+            .flatten()
+            .is_some(),
+        online: probe.obs_online,
+        scenes: probe.obs_scenes.clone(),
+        current_scene: probe.obs_current_scene.clone(),
+        inputs: probe.obs_inputs.clone(),
+        streaming: probe.obs_streaming,
+        recording: probe.obs_recording,
+        pending_reverts,
+        error: probe.obs_error.clone(),
+    };
+
+    let llm_vendor = setting_or(ctx, KEY_LLM_VENDOR, "openai");
+    let llm_account = setting_or(ctx, KEY_LLM_ACCOUNT, "local");
+    let tts_vendor = setting_or(ctx, KEY_TTS_VENDOR, "elevenlabs");
+    let tts_account = setting_or(ctx, KEY_TTS_ACCOUNT, "local");
+    let llm_spent = ctx
+        .storage
+        .settled_usage(&llm_vendor, &llm_account)
+        .unwrap_or(0.0);
+    let tts_spent = ctx
+        .storage
+        .settled_usage(&tts_vendor, &tts_account)
+        .unwrap_or(0.0);
+    let key_set = |vendor: &str, account: &str| {
+        ctx.secrets
+            .get(&crate::integrations::keychain::secret_key(
+                "goofs/byok",
+                &format!("{vendor}/{account}"),
+                "key",
+            ))
+            .ok()
+            .flatten()
+            .is_some_and(|value| !value.is_empty())
+    };
+
+    Integrations {
+        twitch,
+        obs,
+        llm: ModelRow {
+            mode: setting_or(ctx, KEY_LLM_MODE, "managed"),
+            key_set: key_set(&llm_vendor, &llm_account),
+            vendor: llm_vendor.clone(),
+            account: llm_account.clone(),
+            budget: setting_f64(ctx, KEY_LLM_BUDGET, 0.0),
+            spent: llm_spent,
+        },
+        tts: ModelRow {
+            mode: setting_or(ctx, KEY_TTS_MODE, "managed"),
+            key_set: key_set(&tts_vendor, &tts_account),
+            vendor: tts_vendor.clone(),
+            account: tts_account.clone(),
+            budget: setting_f64(ctx, KEY_TTS_BUDGET, 0.0),
+            spent: tts_spent,
+        },
+        usage: vec![
+            UsageRow {
+                vendor: llm_vendor,
+                account: llm_account,
+                units: llm_spent,
+            },
+            UsageRow {
+                vendor: tts_vendor,
+                account: tts_account,
+                units: tts_spent,
+            },
+        ],
+    }
+}
+
+/// Builds the snapshot the window renders; the library and the panels come from the caches.
+pub fn build(
+    ctx: &CoreCtx,
+    focus: &Focus,
+    probe: &Probe,
+    goofs: Vec<GoofRow>,
+    panels: Vec<PanelEntry>,
+) -> Snapshot {
+    Snapshot {
+        generated_at: now_ms(),
+        profile: profile_row(ctx),
+        instances: instance_rows(ctx),
+        sessions: session_rows(ctx),
+        messages: message_rows(ctx, focus.session_id.as_deref()),
+        approvals: approval_rows(ctx, focus.session_id.as_deref()),
+        snapshots: snapshot_rows(ctx, focus.session_id.as_deref()),
+        integrations: integrations(ctx, probe, focus),
+        goofs,
+        panels,
+    }
+}
+
+/// Reads the candidate panels of the workspace and offers them to the consent store.
+pub fn load_panels(ctx: &CoreCtx) -> Vec<PanelEntry> {
+    panel_host::discover(ctx)
+}

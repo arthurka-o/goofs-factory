@@ -1,0 +1,12 @@
+{
+  "name": "@goofs/e2e",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "e2e": "node run.mjs"
+  },
+  "dependencies": {
+    "playwright": "1.62.1"
+  }
+}

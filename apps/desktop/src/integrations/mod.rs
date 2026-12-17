@@ -1,0 +1,50 @@
+//! Outward integrations: Twitch, OBS, text to speech, models, usage accounting and secrets.
+//!
+//! Every integration talks to its vendor from Rust. The host capability gate decides whether a
+//! binding may run; the types here describe the calls and their results.
+
+pub mod keychain;
+pub mod llm;
+pub mod obs;
+pub mod support;
+pub mod tts;
+pub mod twitch;
+pub mod usage;
+
+pub use keychain::{
+    FileSecretStore, KeychainSecretStore, MemorySecretStore, SecretStore, SecretStoreError,
+    read_json, secret_key, validate_secret_key, write_json,
+};
+pub use llm::{
+    ByokLlmConfig, FakeLlmClient, LlmBackend, LlmClient, LlmConfig, LlmConversation, LlmError,
+    LlmMessage, LlmProvider, LlmRequest, LlmResponse, LlmRole, LlmService, LlmVendor,
+    ManagedLlmConfig, extract_json,
+};
+pub use obs::{
+    DEFAULT_OBS_URL, FakeObsClient, ObsClient, ObsConfig, ObsConfirmHook, ObsError, ObsEvent,
+    ObsEventHook, ObsJournalHook, ObsRequest, ObsResult, ObsRevertJournal, ObsState,
+    ObsWebSocketClient, ObsWrite, ObsWriteMode, auth_string,
+};
+pub use support::{
+    Background, RateLimiter, RecentIds, StopSignal, http_client, is_loopback_url, join_url, now_ms,
+    run_blocking, spawn_background, url_host, url_scheme,
+};
+pub use tts::{
+    FakeTtsClient, GatewayTtsConfig, TtsAudio, TtsBackend, TtsClient, TtsCompleteHook, TtsConfig,
+    TtsError, TtsOutcome, TtsPlayback, TtsQueue, TtsService, TtsVendor, TtsVendorKind, TtsVoiceMap,
+    VendorTtsConfig,
+};
+pub use twitch::{
+    DEFAULT_HELIX_URL, DEFAULT_OAUTH_URL, DeviceAuthorization, EVENTSUB_URL, FakeTwitchClient,
+    HelixClient, LoopbackAuthorization, PkcePair, TWITCH_CLIENT_ID_ENV, TwitchClient, TwitchConfig,
+    TwitchError, TwitchEvent, TwitchEventKind, TwitchEventSink, TwitchEventSub, TwitchMetadataHook,
+    TwitchOAuth, TwitchService, TwitchStatus, TwitchToken, TwitchTokenMetadata, TwitchTokenStore,
+    all_scopes, deterministic_event, normalize_event, scopes_for_binding,
+};
+pub use usage::{
+    FakeUsageAdapter, FakeVendorUsageClient, FileUsageSink, HttpVendorUsageClient,
+    LocalUsageCounter, MemoryUsageSink, PersistedUsageCounter, Reservation, StorageUsageSink,
+    UsageAdapter, UsageBudget, UsageCredential, UsageEntry, UsageError, UsageEstimate, UsageKind,
+    UsageLedger, UsageReport, UsageSink, UsageSnapshot, UsageSource, UsageWindow,
+    VendorUsageClient, VendorUsageReader, VendorUsageReport, count_chars, estimate_tokens,
+};

@@ -1,0 +1,1702 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://goofs.factory/schemas/GoofArtifacts.schema.json",
+  "title": "GoofArtifacts",
+  "description": "Goofs Factory GoofArtifacts contracts.",
+  "x-goofs-family": "GoofArtifacts",
+  "x-goofs-generated": true,
+  "$defs": {
+    "BoundedJsonValue": {
+      "anyOf": [
+        {
+          "type": "string",
+          "maxLength": 256,
+          "minLength": 1
+        },
+        {
+          "type": "number",
+          "minimum": -1000000000,
+          "maximum": 1000000000
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/BoundedJsonValue"
+          },
+          "maxItems": 32
+        },
+        {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/BoundedJsonValue"
+          },
+          "maxProperties": 64
+        }
+      ]
+    },
+    "CheckpointRef": {
+      "type": "object",
+      "properties": {
+        "instanceId": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "checkpointId": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4102444800000
+        },
+        "contractFingerprint": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "createdAtMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4102444800000
+        },
+        "byteLength": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 268435456
+        },
+        "digest": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        }
+      },
+      "required": [
+        "instanceId",
+        "checkpointId",
+        "seq",
+        "contractFingerprint",
+        "createdAtMs",
+        "byteLength",
+        "digest"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 7
+    },
+    "ControlDef": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 256,
+          "minLength": 1
+        },
+        "kind": {
+          "$ref": "#/$defs/ControlKind"
+        },
+        "default": {
+          "$ref": "#/$defs/ControlValue"
+        },
+        "min": {
+          "type": "number",
+          "minimum": -1000000000000,
+          "maximum": 1000000000000
+        },
+        "max": {
+          "type": "number",
+          "minimum": -1000000000000,
+          "maximum": 1000000000000
+        },
+        "step": {
+          "type": "number",
+          "minimum": -1000000000000,
+          "maximum": 1000000000000
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 1
+          },
+          "maxItems": 64
+        },
+        "group": {
+          "type": "string",
+          "maxLength": 256,
+          "minLength": 1
+        }
+      },
+      "required": [
+        "id",
+        "kind"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 9
+    },
+    "ControlKind": {
+      "type": "string",
+      "enum": [
+        "slider",
+        "toggle",
+        "select",
+        "button",
+        "text"
+      ]
+    },
+    "ControlSnapshot": {
+      "type": "object",
+      "properties": {
+        "instanceId": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4102444800000
+        },
+        "values": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/ControlValue"
+          },
+          "maxProperties": 64
+        }
+      },
+      "required": [
+        "instanceId",
+        "seq",
+        "values"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 3
+    },
+    "ControlUpdate": {
+      "type": "object",
+      "properties": {
+        "instanceId": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "controlId": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "value": {
+          "$ref": "#/$defs/ControlValue"
+        }
+      },
+      "required": [
+        "instanceId",
+        "controlId",
+        "value"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 3
+    },
+    "ControlValue": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "const": "text"
+            },
+            "value": {
+              "type": "string",
+              "maxLength": 4096,
+              "minLength": 1
+            }
+          },
+          "required": [
+            "_tag",
+            "value"
+          ],
+          "additionalProperties": false,
+          "maxProperties": 2
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "const": "number"
+            },
+            "value": {
+              "type": "number",
+              "minimum": -1000000000000,
+              "maximum": 1000000000000
+            }
+          },
+          "required": [
+            "_tag",
+            "value"
+          ],
+          "additionalProperties": false,
+          "maxProperties": 2
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "const": "boolean"
+            },
+            "value": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "_tag",
+            "value"
+          ],
+          "additionalProperties": false,
+          "maxProperties": 2
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "const": "choice"
+            },
+            "value": {
+              "type": "string",
+              "maxLength": 128,
+              "minLength": 1
+            }
+          },
+          "required": [
+            "_tag",
+            "value"
+          ],
+          "additionalProperties": false,
+          "maxProperties": 2
+        }
+      ]
+    },
+    "ControlsContract": {
+      "type": "object",
+      "properties": {
+        "controls": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ControlDef"
+          },
+          "maxItems": 64
+        }
+      },
+      "required": [
+        "controls"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 1
+    },
+    "Effect": {
+      "type": "string",
+      "enum": [
+        "allow",
+        "ask",
+        "deny"
+      ]
+    },
+    "ExtensionDependency": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "version": {
+          "type": "string",
+          "maxLength": 32,
+          "minLength": 1
+        },
+        "treeSha256": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "treeSha256"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 3
+    },
+    "GoofFingerprints": {
+      "type": "object",
+      "properties": {
+        "treeSha256": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "stateContractSha256": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "panelTreeSha256": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "viewBundleSha256": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        }
+      },
+      "required": [
+        "treeSha256"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 4
+    },
+    "GoofManifest": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 128,
+          "minLength": 1
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 1024,
+          "minLength": 1
+        },
+        "version": {
+          "type": "string",
+          "maxLength": 32,
+          "minLength": 1
+        },
+        "author": {
+          "type": "string",
+          "maxLength": 256,
+          "minLength": 1
+        },
+        "license": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "provenance": {
+          "$ref": "#/$defs/GoofProvenance"
+        },
+        "entryFile": {
+          "type": "string",
+          "maxLength": 256,
+          "minLength": 1
+        },
+        "stateFile": {
+          "type": "string",
+          "maxLength": 256,
+          "minLength": 1
+        },
+        "controlsFile": {
+          "type": "string",
+          "maxLength": 256,
+          "minLength": 1
+        },
+        "viewFile": {
+          "type": "string",
+          "maxLength": 256,
+          "minLength": 1
+        },
+        "panelFile": {
+          "type": "string",
+          "maxLength": 256,
+          "minLength": 1
+        },
+        "sceneSpecFiles": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 1
+          },
+          "maxItems": 16
+        },
+        "specFiles": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 1
+          },
+          "maxItems": 32
+        },
+        "permissions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PermissionGrant"
+          },
+          "maxItems": 64
+        },
+        "integrations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/IntegrationId"
+          },
+          "maxItems": 16
+        },
+        "extensionDependencies": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExtensionDependency"
+          },
+          "maxItems": 16
+        },
+        "usedSurface": {
+          "$ref": "#/$defs/UsedSurfaceFingerprint"
+        },
+        "fingerprints": {
+          "$ref": "#/$defs/GoofFingerprints"
+        },
+        "scenarios": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GoofScenario"
+          },
+          "maxItems": 64
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "version",
+        "license",
+        "entryFile",
+        "sceneSpecFiles",
+        "specFiles",
+        "permissions",
+        "integrations",
+        "extensionDependencies",
+        "usedSurface",
+        "fingerprints",
+        "scenarios"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 20
+    },
+    "GoofProvenance": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "local",
+            "curated",
+            "imported",
+            "generated"
+          ]
+        },
+        "source": {
+          "type": "string",
+          "maxLength": 256,
+          "minLength": 1
+        },
+        "generator": {
+          "type": "string",
+          "maxLength": 256,
+          "minLength": 1
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 3
+    },
+    "GoofScenario": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 256,
+          "minLength": 1
+        },
+        "testDigest": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        }
+      },
+      "required": [
+        "id",
+        "testDigest"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 3
+    },
+    "IntegrationId": {
+      "type": "string",
+      "enum": [
+        "chat",
+        "twitch",
+        "tts",
+        "llm",
+        "obs",
+        "host",
+        "audio",
+        "scene",
+        "workspace"
+      ]
+    },
+    "PanelAction": {
+      "type": "object",
+      "properties": {
+        "panelId": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "actionId": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "payload": {
+          "$ref": "#/$defs/BoundedJsonValue"
+        }
+      },
+      "required": [
+        "panelId",
+        "actionId"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 3
+    },
+    "PanelBinding": {
+      "type": "object",
+      "properties": {
+        "statePath": {
+          "type": "string",
+          "maxLength": 128,
+          "minLength": 1
+        },
+        "actionId": {
+          "type": "string",
+          "maxLength": 128,
+          "minLength": 1
+        }
+      },
+      "required": [],
+      "additionalProperties": false,
+      "maxProperties": 2
+    },
+    "PanelManifest": {
+      "type": "object",
+      "properties": {
+        "panelId": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "treeFingerprint": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PermissionGrant"
+          },
+          "maxItems": 64
+        },
+        "tree": {
+          "$ref": "#/$defs/PanelTree"
+        }
+      },
+      "required": [
+        "panelId",
+        "treeFingerprint",
+        "capabilities",
+        "tree"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 4
+    },
+    "PanelNodeKind": {
+      "type": "string",
+      "enum": [
+        "ui.screen",
+        "ui.row",
+        "ui.column",
+        "ui.stack",
+        "ui.card",
+        "ui.text",
+        "ui.stat",
+        "ui.button",
+        "ui.toggle",
+        "ui.slider",
+        "ui.select",
+        "ui.input",
+        "ui.badge",
+        "ui.divider",
+        "ui.spacer",
+        "ui.scroll",
+        "ui.tabs",
+        "ui.list"
+      ]
+    },
+    "PanelPropAction": {
+      "type": "object",
+      "properties": {
+        "$action": {
+          "type": "string",
+          "maxLength": 128,
+          "minLength": 1
+        }
+      },
+      "required": [
+        "$action"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 1
+    },
+    "PanelPropBind": {
+      "type": "object",
+      "properties": {
+        "$bind": {
+          "type": "string",
+          "maxLength": 128,
+          "minLength": 1
+        }
+      },
+      "required": [
+        "$bind"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 1
+    },
+    "PanelPropValue": {
+      "anyOf": [
+        {
+          "type": "string",
+          "maxLength": 1024,
+          "minLength": 1
+        },
+        {
+          "type": "number",
+          "minimum": -1000000000000,
+          "maximum": 1000000000000
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "$ref": "#/$defs/PanelPropBind"
+        },
+        {
+          "$ref": "#/$defs/PanelPropAction"
+        }
+      ]
+    },
+    "PanelTree": {
+      "type": "object",
+      "properties": {
+        "rootId": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "nodes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PanelUiNode"
+          },
+          "maxItems": 512
+        }
+      },
+      "required": [
+        "rootId",
+        "nodes"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 2
+    },
+    "PanelUiNode": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "kind": {
+          "$ref": "#/$defs/PanelNodeKind"
+        },
+        "props": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 1
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/PanelPropValue"
+          },
+          "maxProperties": 32
+        },
+        "children": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1
+          },
+          "maxItems": 64
+        },
+        "binding": {
+          "$ref": "#/$defs/PanelBinding"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "props",
+        "children"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 5
+    },
+    "PermissionAction": {
+      "type": "string",
+      "enum": [
+        "chat.send",
+        "twitch.chat.read",
+        "twitch.chat.send",
+        "twitch.stream.read",
+        "twitch.events.read",
+        "twitch.poll.manage",
+        "twitch.prediction.manage",
+        "twitch.points.manage",
+        "tts.speak",
+        "llm.complete",
+        "obs.state.read",
+        "obs.scene.switch",
+        "obs.input.write",
+        "obs.filter.write",
+        "scene.draw",
+        "audio.play",
+        "state.read",
+        "state.write",
+        "controls.update"
+      ]
+    },
+    "PermissionGrant": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/PermissionAction"
+        },
+        "resource": {
+          "$ref": "#/$defs/PermissionResource"
+        },
+        "effect": {
+          "$ref": "#/$defs/Effect"
+        }
+      },
+      "required": [
+        "action",
+        "resource",
+        "effect"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 3
+    },
+    "PermissionRequest": {
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "instanceId": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "action": {
+          "$ref": "#/$defs/PermissionAction"
+        },
+        "resource": {
+          "$ref": "#/$defs/PermissionResource"
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 1024,
+          "minLength": 1
+        }
+      },
+      "required": [
+        "requestId",
+        "action",
+        "resource"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 5
+    },
+    "PermissionResource": {
+      "type": "string",
+      "maxLength": 128,
+      "minLength": 1
+    },
+    "SceneBatch": {
+      "type": "object",
+      "properties": {
+        "sceneId": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "frame": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4102444800000
+        },
+        "op": {
+          "$ref": "#/$defs/SceneBatchOp"
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000
+        },
+        "stride": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 64
+        },
+        "attributes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 32,
+            "minLength": 1
+          },
+          "maxItems": 32
+        },
+        "byteLength": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 268435456
+        }
+      },
+      "required": [
+        "sceneId",
+        "frame",
+        "op",
+        "count",
+        "stride",
+        "attributes",
+        "byteLength"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 7
+    },
+    "SceneBatchOp": {
+      "type": "string",
+      "enum": [
+        "upsert",
+        "update",
+        "remove",
+        "clear"
+      ]
+    },
+    "SceneCommand": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "const": "scene.spawn"
+            },
+            "id": {
+              "type": "string",
+              "maxLength": 64,
+              "minLength": 1
+            },
+            "kind": {
+              "type": "string",
+              "maxLength": 64,
+              "minLength": 1
+            },
+            "x": {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            "y": {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            "rotation": {
+              "type": "number",
+              "minimum": -10000,
+              "maximum": 10000
+            },
+            "scale": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 10000
+            }
+          },
+          "required": [
+            "_tag",
+            "id",
+            "kind",
+            "x",
+            "y"
+          ],
+          "additionalProperties": false,
+          "maxProperties": 7
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "const": "scene.update"
+            },
+            "id": {
+              "type": "string",
+              "maxLength": 64,
+              "minLength": 1
+            },
+            "x": {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            "y": {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            "rotation": {
+              "type": "number",
+              "minimum": -10000,
+              "maximum": 10000
+            },
+            "scale": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 10000
+            }
+          },
+          "required": [
+            "_tag",
+            "id"
+          ],
+          "additionalProperties": false,
+          "maxProperties": 6
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "const": "scene.remove"
+            },
+            "id": {
+              "type": "string",
+              "maxLength": 64,
+              "minLength": 1
+            }
+          },
+          "required": [
+            "_tag",
+            "id"
+          ],
+          "additionalProperties": false,
+          "maxProperties": 2
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "const": "scene.clear"
+            }
+          },
+          "required": [
+            "_tag"
+          ],
+          "additionalProperties": false,
+          "maxProperties": 1
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "const": "scene.camera"
+            },
+            "x": {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            "y": {
+              "type": "number",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            "zoom": {
+              "type": "number",
+              "minimum": 0.01,
+              "maximum": 100
+            }
+          },
+          "required": [
+            "_tag",
+            "x",
+            "y",
+            "zoom"
+          ],
+          "additionalProperties": false,
+          "maxProperties": 4
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "const": "scene.effect"
+            },
+            "recipe": {
+              "type": "string",
+              "maxLength": 64,
+              "minLength": 1
+            },
+            "seed": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483647
+            }
+          },
+          "required": [
+            "_tag",
+            "recipe",
+            "seed"
+          ],
+          "additionalProperties": false,
+          "maxProperties": 3
+        }
+      ]
+    },
+    "SceneSpec": {
+      "type": "object",
+      "properties": {
+        "sceneId": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "fingerprint": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "capacity": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000
+        },
+        "qualityTiers": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 32,
+            "minLength": 1
+          },
+          "maxItems": 8
+        },
+        "initial": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SceneCommand"
+          },
+          "maxItems": 256
+        }
+      },
+      "required": [
+        "sceneId",
+        "fingerprint",
+        "capacity",
+        "qualityTiers",
+        "initial"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 5
+    },
+    "SceneSummary": {
+      "type": "object",
+      "properties": {
+        "hash": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "counts": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 1
+          },
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000
+          },
+          "maxProperties": 32
+        },
+        "frame": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4102444800000
+        }
+      },
+      "required": [
+        "hash",
+        "counts",
+        "frame"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 3
+    },
+    "StateCompatibility": {
+      "type": "object",
+      "properties": {
+        "compatible": {
+          "type": "boolean"
+        },
+        "optionalAdditions": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 1
+          },
+          "maxItems": 64
+        },
+        "resetReasons": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 1
+          },
+          "maxItems": 64
+        },
+        "lossPreview": {
+          "$ref": "#/$defs/BoundedJsonValue"
+        }
+      },
+      "required": [
+        "compatible",
+        "optionalAdditions",
+        "resetReasons"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 4
+    },
+    "StateContract": {
+      "type": "object",
+      "properties": {
+        "contractId": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "fingerprint": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "schemaFile": {
+          "type": "string",
+          "maxLength": 256,
+          "minLength": 1
+        },
+        "initialStateFile": {
+          "type": "string",
+          "maxLength": 256,
+          "minLength": 1
+        },
+        "schema": {
+          "$ref": "#/$defs/BoundedJsonValue"
+        }
+      },
+      "required": [
+        "contractId",
+        "fingerprint",
+        "schemaFile",
+        "schema"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 5
+    },
+    "StatePublish": {
+      "type": "object",
+      "properties": {
+        "instanceId": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4102444800000
+        },
+        "contractFingerprint": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "state": {
+          "$ref": "#/$defs/BoundedJsonValue"
+        }
+      },
+      "required": [
+        "instanceId",
+        "seq",
+        "contractFingerprint",
+        "state"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 4
+    },
+    "StateSnapshot": {
+      "type": "object",
+      "properties": {
+        "instanceId": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4102444800000
+        },
+        "contractFingerprint": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "state": {
+          "$ref": "#/$defs/BoundedJsonValue"
+        }
+      },
+      "required": [
+        "instanceId",
+        "seq",
+        "contractFingerprint",
+        "state"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 4
+    },
+    "UsedSurfaceFingerprint": {
+      "type": "object",
+      "properties": {
+        "tokens": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/UsedSurfaceToken"
+          },
+          "maxItems": 256
+        },
+        "sha256": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        }
+      },
+      "required": [
+        "tokens",
+        "sha256"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 2
+    },
+    "UsedSurfaceToken": {
+      "type": "object",
+      "properties": {
+        "bindingId": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "schemaFingerprint": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        }
+      },
+      "required": [
+        "bindingId",
+        "schemaFingerprint"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 2
+    },
+    "ViewManifest": {
+      "type": "object",
+      "properties": {
+        "entry": {
+          "type": "string",
+          "maxLength": 256,
+          "minLength": 1
+        },
+        "bundleDigest": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "componentExports": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1
+          },
+          "maxItems": 64
+        },
+        "propSchemaRef": {
+          "type": "string",
+          "maxLength": 256,
+          "minLength": 1
+        }
+      },
+      "required": [
+        "entry",
+        "bundleDigest",
+        "componentExports",
+        "propSchemaRef"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 4
+    },
+    "ViewMessage": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "const": "hello"
+            },
+            "protocolVersion": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000
+            },
+            "instanceId": {
+              "type": "string",
+              "maxLength": 64,
+              "minLength": 1
+            }
+          },
+          "required": [
+            "_tag",
+            "protocolVersion",
+            "instanceId"
+          ],
+          "additionalProperties": false,
+          "maxProperties": 3
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "const": "ready"
+            },
+            "manifest": {
+              "$ref": "#/$defs/ViewManifest"
+            }
+          },
+          "required": [
+            "_tag",
+            "manifest"
+          ],
+          "additionalProperties": false,
+          "maxProperties": 2
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "const": "state"
+            },
+            "seq": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4102444800000
+            },
+            "state": {
+              "$ref": "#/$defs/BoundedJsonValue"
+            }
+          },
+          "required": [
+            "_tag",
+            "seq",
+            "state"
+          ],
+          "additionalProperties": false,
+          "maxProperties": 3
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "const": "controls"
+            },
+            "seq": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4102444800000
+            },
+            "values": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 1
+              },
+              "additionalProperties": {
+                "$ref": "#/$defs/ControlValue"
+              },
+              "maxProperties": 64
+            }
+          },
+          "required": [
+            "_tag",
+            "seq",
+            "values"
+          ],
+          "additionalProperties": false,
+          "maxProperties": 3
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "const": "resize"
+            },
+            "width": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 65535
+            },
+            "height": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 65535
+            },
+            "devicePixelRatio": {
+              "type": "number",
+              "minimum": 0.1,
+              "maximum": 10
+            }
+          },
+          "required": [
+            "_tag",
+            "width",
+            "height"
+          ],
+          "additionalProperties": false,
+          "maxProperties": 4
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "const": "error"
+            },
+            "code": {
+              "type": "string",
+              "maxLength": 64,
+              "minLength": 1
+            },
+            "message": {
+              "type": "string",
+              "maxLength": 512,
+              "minLength": 1
+            }
+          },
+          "required": [
+            "_tag",
+            "code",
+            "message"
+          ],
+          "additionalProperties": false,
+          "maxProperties": 3
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "const": "audio"
+            },
+            "action": {
+              "type": "string",
+              "enum": [
+                "play",
+                "stop"
+              ]
+            },
+            "source": {
+              "type": "string",
+              "maxLength": 256,
+              "minLength": 1
+            },
+            "volume": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            }
+          },
+          "required": [
+            "_tag",
+            "action"
+          ],
+          "additionalProperties": false,
+          "maxProperties": 4
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "const": "scene.mount"
+            },
+            "sceneId": {
+              "type": "string",
+              "maxLength": 64,
+              "minLength": 1
+            }
+          },
+          "required": [
+            "_tag",
+            "sceneId"
+          ],
+          "additionalProperties": false,
+          "maxProperties": 2
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "const": "scene.spec"
+            },
+            "spec": {
+              "$ref": "#/$defs/SceneSpec"
+            }
+          },
+          "required": [
+            "_tag",
+            "spec"
+          ],
+          "additionalProperties": false,
+          "maxProperties": 2
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "const": "scene.batch"
+            },
+            "batch": {
+              "$ref": "#/$defs/SceneBatch"
+            }
+          },
+          "required": [
+            "_tag",
+            "batch"
+          ],
+          "additionalProperties": false,
+          "maxProperties": 2
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "const": "scene.summary"
+            },
+            "summary": {
+              "$ref": "#/$defs/SceneSummary"
+            }
+          },
+          "required": [
+            "_tag",
+            "summary"
+          ],
+          "additionalProperties": false,
+          "maxProperties": 2
+        }
+      ]
+    }
+  }
+}

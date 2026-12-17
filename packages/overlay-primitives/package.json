@@ -1,0 +1,32 @@
+{
+  "name": "@goofs/overlay-primitives",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.tsx",
+    "./bootstrap": "./src/bootstrap.tsx",
+    "./catalog": "./src/catalog.ts",
+    "./tokens": "./src/tokens.ts",
+    "./css": "./src/css/base.css"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "build": "node scripts/build.mjs",
+    "css:check": "node scripts/build.mjs --check"
+  },
+  "dependencies": {
+    "@goofs/goof-sdk": "workspace:*"
+  },
+  "peerDependencies": {
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "esbuild": "0.25.12",
+    "typescript": "5.9.3"
+  }
+}

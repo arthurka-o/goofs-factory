@@ -1,0 +1,565 @@
+//! The workspace tools of the agent: typed calls the host checks before they touch anything.
+//!
+//! Every path is confined to the workspace root: no traversal, no symlink, no internal app path.
+
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::goofs::fsutil::{self, Skip};
+use crate::goofs::service::GoofService;
+
+use super::error::{AgentError, AgentResult};
+use super::model::{AgentModelBroker, AgentModelRequest};
+use super::permissions::{
+    ACTION_DELETE, ACTION_GOOF_APPLY, ACTION_GOOF_PREVIEW, ACTION_GOOF_TEST, ACTION_GOOF_VALIDATE,
+    ACTION_LIST, ACTION_MODEL, ACTION_MOVE, ACTION_READ, ACTION_WRITE,
+};
+
+/// The names the agent never reaches, whatever the rules say.
+pub const DENIED_NAMES: &[&str] = &[
+    "state",
+    "states",
+    "snapshot",
+    "snapshots",
+    "secrets",
+    "secrets.json",
+    "internal",
+    ".internal",
+    ".git",
+    "goofs.db",
+    "goofs.db-wal",
+    "goofs.db-shm",
+    "service.json",
+];
+
+/// The file kinds the agent never reaches.
+pub const DENIED_EXTENSIONS: &[&str] = &[
+    "db", "db-wal", "db-shm", "sqlite", "sqlite3", "key", "pem", "p12", "pfx",
+];
+
+/// The largest prompt the model tool forwards.
+pub const MAX_MODEL_PROMPT_BYTES: usize = 256 * 1024;
+
+/// The largest file the agent reads or writes.
+pub const MAX_TOOL_FILE_BYTES: u64 = 1024 * 1024;
+/// The most entries one listing returns.
+pub const MAX_LIST_ENTRIES: usize = 2_000;
+
+/// One tool the agent may call.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "tool", rename_all = "snake_case")]
+pub enum WorkspaceTool {
+    /// Read one file of the workspace.
+    ReadFile { path: String },
+    /// Write one file of the workspace.
+    WriteFile { path: String, content: String },
+    /// List one directory of the workspace.
+    ListFiles { path: String },
+    /// Delete one file or directory of the workspace.
+    Delete { path: String },
+    /// Move or rename one path of the workspace.
+    Move { from: String, to: String },
+    /// Validate a goof of the workspace.
+    ValidateGoof { goof_id: String },
+    /// Run the approved scenarios of a staged goof.
+    TestGoof { goof_id: String },
+    /// Capture the preview of a staged goof.
+    PreviewGoof { goof_id: String },
+    /// Apply a staged goof and repin the live instances.
+    ApplyGoof {
+        goof_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        candidate_id: Option<String>,
+    },
+    /// Ask the brokered model for a completion.
+    ModelComplete { prompt: String },
+}
+
+impl WorkspaceTool {
+    /// The permission action of the tool.
+    pub fn action(&self) -> &'static str {
+        match self {
+            Self::ReadFile { .. } => ACTION_READ,
+            Self::WriteFile { .. } => ACTION_WRITE,
+            Self::ListFiles { .. } => ACTION_LIST,
+            Self::Delete { .. } => ACTION_DELETE,
+            Self::Move { .. } => ACTION_MOVE,
+            Self::ValidateGoof { .. } => ACTION_GOOF_VALIDATE,
+            Self::TestGoof { .. } => ACTION_GOOF_TEST,
+            Self::PreviewGoof { .. } => ACTION_GOOF_PREVIEW,
+            Self::ApplyGoof { .. } => ACTION_GOOF_APPLY,
+            Self::ModelComplete { .. } => ACTION_MODEL,
+        }
+    }
+
+    /// The stable name of the tool.
+    pub fn id(&self) -> &'static str {
+        self.action()
+    }
+
+    /// The outward effect the tool has.
+    pub fn effect(&self) -> &'static str {
+        self.action()
+    }
+
+    /// The resource the rule matches.
+    pub fn resource(&self) -> String {
+        match self {
+            Self::ReadFile { path }
+            | Self::WriteFile { path, .. }
+            | Self::ListFiles { path }
+            | Self::Delete { path } => path.clone(),
+            Self::Move { from, .. } => from.clone(),
+            Self::ValidateGoof { goof_id }
+            | Self::TestGoof { goof_id }
+            | Self::PreviewGoof { goof_id }
+            | Self::ApplyGoof { goof_id, .. } => goof_id.clone(),
+            Self::ModelComplete { .. } => "model".to_string(),
+        }
+    }
+
+    /// Whether the tool changes the workspace.
+    pub fn mutates(&self) -> bool {
+        matches!(
+            self,
+            Self::WriteFile { .. }
+                | Self::Delete { .. }
+                | Self::Move { .. }
+                | Self::ApplyGoof { .. }
+        )
+    }
+
+    /// The paths the tool touches, so a snapshot can be taken before it runs.
+    pub fn paths(&self) -> Vec<String> {
+        match self {
+            Self::ReadFile { path }
+            | Self::WriteFile { path, .. }
+            | Self::ListFiles { path }
+            | Self::Delete { path } => vec![path.clone()],
+            Self::Move { from, to } => vec![from.clone(), to.clone()],
+            Self::ValidateGoof { goof_id }
+            | Self::TestGoof { goof_id }
+            | Self::PreviewGoof { goof_id }
+            | Self::ApplyGoof { goof_id, .. } => vec![format!("goofs/{goof_id}")],
+            Self::ModelComplete { .. } => Vec::new(),
+        }
+    }
+}
+
+/// What one tool call produced.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ToolOutcome {
+    pub ok: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<Value>,
+}
+
+impl ToolOutcome {
+    /// A successful outcome.
+    pub fn ok(value: Value) -> Self {
+        Self {
+            ok: true,
+            tag: None,
+            message: None,
+            value: Some(value),
+        }
+    }
+
+    /// A failed outcome.
+    pub fn failed(tag: impl Into<String>, message: impl Into<String>) -> Self {
+        Self {
+            ok: false,
+            tag: Some(tag.into()),
+            message: Some(message.into()),
+            value: None,
+        }
+    }
+
+    /// The JSON shape the transcript carries.
+    pub fn to_json(&self) -> Value {
+        json!({
+            "ok": self.ok,
+            "tag": self.tag,
+            "message": self.message,
+            "value": self.value,
+        })
+    }
+}
+
+/// What a tool call needs besides the tool itself.
+pub struct ToolContext<'a> {
+    pub tools: &'a WorkspaceTools,
+    pub goofs: Option<&'a GoofService>,
+    pub model: &'a dyn AgentModelBroker,
+}
+
+/// The workspace the tools work on.
+#[derive(Debug, Clone)]
+pub struct WorkspaceTools {
+    root: PathBuf,
+    profile_root: PathBuf,
+    max_file_bytes: u64,
+}
+
+impl WorkspaceTools {
+    /// Opens the tools of a workspace root; the root is created when it does not exist.
+    pub fn new(root: &Path, profile_root: &Path) -> AgentResult<Self> {
+        std::fs::create_dir_all(root)?;
+        let root = std::fs::canonicalize(root)?;
+        let profile_root =
+            std::fs::canonicalize(profile_root).unwrap_or_else(|_| profile_root.to_path_buf());
+        Ok(Self {
+            root,
+            profile_root,
+            max_file_bytes: MAX_TOOL_FILE_BYTES,
+        })
+    }
+
+    /// The canonical workspace root.
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// The largest file the tools read or write.
+    pub fn max_file_bytes(&self) -> u64 {
+        self.max_file_bytes
+    }
+
+    /// Resolves a relative path inside the workspace.
+    ///
+    /// The path may not traverse, cross a symlink or name an internal app path.
+    pub fn resolve(&self, relative: &str) -> AgentResult<PathBuf> {
+        let normalized = fsutil::normalize_relative(relative)
+            .map_err(|error| AgentError::from(error).with_path(relative.to_string()))?;
+        self.deny_internal(&normalized)?;
+        let path = fsutil::resolve_confined(&self.root, &normalized)
+            .map_err(|error| AgentError::from(error).with_path(normalized.clone()))?;
+        if path.starts_with(&self.profile_root) && !path.starts_with(&self.root) {
+            return Err(AgentError::new(
+                "path_denied",
+                "the path is inside the app profile and not part of the workspace",
+            )
+            .with_path(normalized));
+        }
+        Ok(path)
+    }
+
+    /// Rejects the names and kinds the agent never reaches.
+    pub fn deny_internal(&self, relative: &str) -> AgentResult<()> {
+        for part in relative.split('/') {
+            let lower = part.to_ascii_lowercase();
+            if DENIED_NAMES.contains(&lower.as_str())
+                || lower.starts_with("secrets.")
+                || lower.starts_with("goofs.db")
+            {
+                return Err(AgentError::new(
+                    "path_denied",
+                    "this path holds app state and is never part of the agent workspace",
+                )
+                .with_path(relative.to_string()));
+            }
+        }
+        let extension = Path::new(relative)
+            .extension()
+            .map(|value| value.to_string_lossy().to_ascii_lowercase())
+            .unwrap_or_default();
+        if DENIED_EXTENSIONS.contains(&extension.as_str()) {
+            return Err(AgentError::new(
+                "path_denied",
+                "this file kind is never part of the agent workspace",
+            )
+            .with_path(relative.to_string()));
+        }
+        Ok(())
+    }
+
+    /// Reads one file of the workspace.
+    pub fn read(&self, relative: &str) -> AgentResult<Vec<u8>> {
+        let path = self.resolve(relative)?;
+        let bytes = fsutil::read_bounded(&path, self.max_file_bytes)
+            .map_err(|error| AgentError::from(error).with_path(relative.to_string()))?;
+        Ok(bytes)
+    }
+
+    /// Writes one file of the workspace; the parents are created inside the root.
+    pub fn write(&self, relative: &str, bytes: &[u8]) -> AgentResult<()> {
+        if bytes.len() as u64 > self.max_file_bytes {
+            return Err(
+                AgentError::new("too_large", "the file exceeds the size budget")
+                    .with_path(relative.to_string()),
+            );
+        }
+        let path = self.resolve(relative)?;
+        if let Some(parent) = path.parent() {
+            fsutil::ensure_dir(parent)
+                .map_err(|error| AgentError::from(error).with_path(relative.to_string()))?;
+            let parent = std::fs::canonicalize(parent)
+                .map_err(|error| AgentError::from(error).with_path(relative.to_string()))?;
+            if !parent.starts_with(&self.root) {
+                return Err(AgentError::new(
+                    "path_denied",
+                    "the parent directory escaped the agent workspace",
+                )
+                .with_path(relative.to_string()));
+            }
+        }
+        fsutil::write_atomic(&path, bytes)
+            .map_err(|error| AgentError::from(error).with_path(relative.to_string()))
+    }
+
+    /// Lists one directory of the workspace.
+    pub fn list(&self, relative: &str) -> AgentResult<Vec<Value>> {
+        let normalized = if relative.is_empty() || relative == "." {
+            String::new()
+        } else {
+            fsutil::normalize_relative(relative)
+                .map_err(|error| AgentError::from(error).with_path(relative.to_string()))?
+        };
+        let dir = if normalized.is_empty() {
+            self.root.clone()
+        } else {
+            self.resolve(&normalized)?
+        };
+        let mut entries = Vec::new();
+        let reading = std::fs::read_dir(&dir)
+            .map_err(|error| AgentError::from(error).with_path(relative.to_string()))?;
+        for entry in reading.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            let Ok(meta) = std::fs::symlink_metadata(entry.path()) else {
+                continue;
+            };
+            if meta.file_type().is_symlink() {
+                continue;
+            }
+            let path = if normalized.is_empty() {
+                name.clone()
+            } else {
+                format!("{normalized}/{name}")
+            };
+            if self.deny_internal(&path).is_err() {
+                continue;
+            }
+            if meta.is_dir() {
+                entries.push(json!({ "path": path, "kind": "dir", "size": 0 }));
+            } else if meta.is_file() {
+                let digest = fsutil::read_bounded(&entry.path(), self.max_file_bytes)
+                    .map(|bytes| crate::contract::fingerprint_bytes(&bytes))
+                    .unwrap_or_default();
+                entries.push(json!({
+                    "path": path,
+                    "kind": "file",
+                    "size": meta.len(),
+                    "digest": digest,
+                }));
+            }
+            if entries.len() >= MAX_LIST_ENTRIES {
+                return Err(AgentError::new(
+                    "too_large",
+                    "the listing exceeds the entry budget",
+                ));
+            }
+        }
+        entries.sort_by(|left, right| {
+            left.get("path")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .cmp(
+                    right
+                        .get("path")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default(),
+                )
+        });
+        Ok(entries)
+    }
+
+    /// Deletes one file or directory of the workspace.
+    pub fn delete(&self, relative: &str) -> AgentResult<()> {
+        let path = self.resolve(relative)?;
+        let meta = std::fs::symlink_metadata(&path)
+            .map_err(|error| AgentError::from(error).with_path(relative.to_string()))?;
+        if meta.is_dir() {
+            fsutil::remove_tree(&path)
+                .map_err(|error| AgentError::from(error).with_path(relative.to_string()))
+        } else {
+            std::fs::remove_file(&path)
+                .map_err(|error| AgentError::from(error).with_path(relative.to_string()))
+        }
+    }
+
+    /// Moves one path of the workspace.
+    pub fn move_path(&self, from: &str, to: &str) -> AgentResult<()> {
+        let source = self.resolve(from)?;
+        let target = self.resolve(to)?;
+        if target.exists() {
+            return Err(
+                AgentError::new("conflict", "the target path already exists")
+                    .with_path(to.to_string()),
+            );
+        }
+        if let Some(parent) = target.parent() {
+            fsutil::ensure_dir(parent)
+                .map_err(|error| AgentError::from(error).with_path(to.to_string()))?;
+        }
+        std::fs::rename(&source, &target)
+            .map_err(|error| AgentError::from(error).with_path(from.to_string()))
+    }
+
+    /// The writer-lock key of one tool call.
+    pub fn lock_key(&self, tool: &WorkspaceTool) -> String {
+        match tool {
+            WorkspaceTool::ValidateGoof { goof_id }
+            | WorkspaceTool::TestGoof { goof_id }
+            | WorkspaceTool::PreviewGoof { goof_id }
+            | WorkspaceTool::ApplyGoof { goof_id, .. } => format!("goof:{goof_id}"),
+            _ => format!("workspace:{}", self.root.display()),
+        }
+    }
+
+    /// The digest of the whole workspace; approvals are bound to it.
+    pub fn digest(&self) -> AgentResult<String> {
+        let entries = fsutil::read_tree(&self.root, Skip::TREE).map_err(AgentError::from)?;
+        Ok(fsutil::tree_sha256(&entries))
+    }
+
+    /// The digest of one path of the workspace.
+    pub fn path_digest(&self, relative: &str) -> AgentResult<Option<String>> {
+        let path = self.resolve(relative)?;
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            return Ok(None);
+        };
+        if !meta.is_file() {
+            return Ok(None);
+        }
+        let bytes = fsutil::read_bounded(&path, self.max_file_bytes)
+            .map_err(|error| AgentError::from(error).with_path(relative.to_string()))?;
+        Ok(Some(crate::contract::fingerprint_bytes(&bytes)))
+    }
+
+    /// Runs one tool.
+    pub fn execute(&self, tool: &WorkspaceTool, ctx: &ToolContext<'_>) -> AgentResult<ToolOutcome> {
+        match tool {
+            WorkspaceTool::ReadFile { path } => {
+                let bytes = self.read(path)?;
+                let text = String::from_utf8(bytes).map_err(|_| {
+                    AgentError::new("not_text", "the file is not text").with_path(path.clone())
+                })?;
+                Ok(ToolOutcome::ok(json!({ "path": path, "content": text })))
+            }
+            WorkspaceTool::WriteFile { path, content } => {
+                self.write(path, content.as_bytes())?;
+                Ok(ToolOutcome::ok(json!({
+                    "path": path,
+                    "bytes": content.len(),
+                    "digest": crate::contract::fingerprint_bytes(content.as_bytes()),
+                })))
+            }
+            WorkspaceTool::ListFiles { path } => {
+                let entries = self.list(path)?;
+                Ok(ToolOutcome::ok(json!({ "path": path, "entries": entries })))
+            }
+            WorkspaceTool::Delete { path } => {
+                self.delete(path)?;
+                Ok(ToolOutcome::ok(json!({ "path": path, "deleted": true })))
+            }
+            WorkspaceTool::Move { from, to } => {
+                self.move_path(from, to)?;
+                Ok(ToolOutcome::ok(json!({ "from": from, "to": to })))
+            }
+            WorkspaceTool::ValidateGoof { goof_id } => {
+                let goofs = ctx.goofs.ok_or_else(|| {
+                    AgentError::new("goofs_unavailable", "the goof layer is not loaded")
+                })?;
+                let report = goofs.validate(goof_id)?;
+                Ok(ToolOutcome::ok(serde_json::to_value(report)?))
+            }
+            WorkspaceTool::TestGoof { goof_id } => {
+                let goofs = ctx.goofs.ok_or_else(|| {
+                    AgentError::new("goofs_unavailable", "the goof layer is not loaded")
+                })?;
+                let candidates = goofs.candidates(Some(goof_id))?;
+                let candidate = candidates.into_iter().next().ok_or_else(|| {
+                    AgentError::new("not_found", "the goof has no staged candidate to test")
+                        .with_path(goof_id.clone())
+                })?;
+                Ok(ToolOutcome::ok(json!({
+                    "goofId": goof_id,
+                    "candidateId": candidate.id,
+                    "testHost": candidate.report.test_host,
+                    "tests": candidate.report.tests,
+                })))
+            }
+            WorkspaceTool::PreviewGoof { goof_id } => {
+                let goofs = ctx.goofs.ok_or_else(|| {
+                    AgentError::new("goofs_unavailable", "the goof layer is not loaded")
+                })?;
+                let candidates = goofs.candidates(Some(goof_id))?;
+                let candidate = candidates.into_iter().next().ok_or_else(|| {
+                    AgentError::new("not_found", "the goof has no staged candidate to preview")
+                        .with_path(goof_id.clone())
+                })?;
+                Ok(ToolOutcome::ok(json!({
+                    "goofId": goof_id,
+                    "candidateId": candidate.id,
+                    "previewStatus": candidate.report.preview_status,
+                    "preview": candidate.report.preview,
+                })))
+            }
+            WorkspaceTool::ApplyGoof {
+                goof_id,
+                candidate_id,
+            } => {
+                let goofs = ctx.goofs.ok_or_else(|| {
+                    AgentError::new("goofs_unavailable", "the goof layer is not loaded")
+                })?;
+                let id = match candidate_id {
+                    Some(id) => id.clone(),
+                    None => goofs
+                        .candidates(Some(goof_id))?
+                        .into_iter()
+                        .next()
+                        .map(|candidate| candidate.id)
+                        .ok_or_else(|| {
+                            AgentError::new(
+                                "not_found",
+                                "the goof has no staged candidate to apply",
+                            )
+                            .with_path(goof_id.clone())
+                        })?,
+                };
+                let outcome = goofs.accept(
+                    &id,
+                    crate::goofs::service::AcceptOptions {
+                        accept_test_changes: false,
+                        accept_view_change: false,
+                        skip_preview: false,
+                        reset_state: false,
+                    },
+                )?;
+                Ok(ToolOutcome::ok(serde_json::to_value(outcome)?))
+            }
+            WorkspaceTool::ModelComplete { prompt } => {
+                if prompt.len() > MAX_MODEL_PROMPT_BYTES {
+                    return Err(AgentError::new(
+                        "too_large",
+                        "the model prompt exceeds the size budget",
+                    ));
+                }
+                let request = AgentModelRequest {
+                    session_id: "codemode".to_string(),
+                    prompt: prompt.clone(),
+                    history: Vec::new(),
+                    tools: Vec::new(),
+                };
+                let response = ctx.model.complete(&request)?;
+                Ok(ToolOutcome::ok(serde_json::to_value(response)?))
+            }
+        }
+    }
+}
