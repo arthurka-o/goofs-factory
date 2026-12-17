@@ -45,22 +45,20 @@ in `.github/workflows`.
 - Playwright Chromium cached by lockfile hash; system dependencies installed separately.
 - Step timeouts around `pnpm check` and `pnpm e2e`.
 
-### `cross-os.yml`
+### `cross-os.yml` (parked)
 
-- Same triggers, concurrency and pinned action setup as `check.yml` (master push, PR to master, manual dispatch).
-- Matrix remains Linux (`ubuntu-24.04`), Windows, macOS.
-- pnpm and Rust caching; Windows `core.longpaths`.
-- Rust commands use `--locked`.
-- `appimagetool` pinned to `1.9.1` with SHA-256 verification; Linux packaging emits only `GoofsFactory-*.AppImage`.
-- Windows smoke uses `cygpath -m` for `GOOFS_DESKTOP_BIN`; each OS uploads `dist/package` as an artifact.
-- Generator drift check normalizes paths to POSIX separators on Windows.
-- Sidecar rlimit setup uses portable resource inference for macOS.
+Currently a manual-dispatch stub. The build matrix (Linux AppImage, Windows, macOS,
+caches, smoke checks and artifact upload) is ready to restore when external testing
+starts; the previous version is in git history. Linux packaging remains in
+`scripts/package-desktop.mjs` (`GoofsFactory-*.AppImage` via pinned appimagetool).
+Generator paths normalize to POSIX separators and sidecar rlimits are portable for
+macOS/Windows builds.
 
-### `nightly.yml`
+### `nightly.yml` (parked)
 
-- Non-cancelling concurrency group.
-- Typed `soak_seconds` dispatch input; flow timeout allows the full soak instead of the 300s default.
-- pnpm cache, explicit Rust toolchain install, step timeouts.
+Currently a manual-dispatch stub. Restore the scheduled perf-soak workflow
+(`soak_seconds` input, full soak timeout, pnpm/Rust setup) when release hardening
+starts; previous version is in git history.
 
 ### E2E runtime
 
