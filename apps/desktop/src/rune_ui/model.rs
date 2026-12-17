@@ -242,11 +242,23 @@ pub struct TwitchRow {
     pub error: Option<String>,
 }
 
+/// One OBS write waiting for confirmation.
+#[derive(Debug, Clone, Default)]
+pub struct ObsPendingRow {
+    pub id: String,
+    pub instance_id: String,
+    pub operation: String,
+    pub target: String,
+    pub before: String,
+    pub after: String,
+}
+
 /// The OBS row of the integrations page.
 #[derive(Debug, Clone, Default)]
 pub struct ObsRow {
     pub url: String,
     pub write_mode: String,
+    pub instance_id: Option<String>,
     pub password_set: bool,
     pub online: bool,
     pub scenes: Vec<String>,
@@ -255,6 +267,7 @@ pub struct ObsRow {
     pub streaming: bool,
     pub recording: bool,
     pub pending_reverts: usize,
+    pub pending: Vec<ObsPendingRow>,
     pub error: Option<String>,
 }
 
@@ -325,6 +338,7 @@ pub struct Probe {
     pub obs_inputs: Vec<String>,
     pub obs_streaming: bool,
     pub obs_recording: bool,
+    pub obs_pending: Vec<ObsPendingRow>,
     pub obs_error: Option<String>,
     pub twitch_user_code: Option<String>,
     pub twitch_verification_uri: Option<String>,
@@ -756,9 +770,27 @@ fn integrations(ctx: &CoreCtx, probe: &Probe, focus: &Focus) -> Integrations {
         .obs_reverts(&instance)
         .map(|records| records.iter().filter(|record| !record.reverted).count())
         .unwrap_or(0);
+    let mode_key = match &focus.instance_id {
+        Some(id) => format!("{KEY_OBS_MODE}.{id}"),
+        None => KEY_OBS_MODE.to_string(),
+    };
+    let global_mode = setting_or(ctx, KEY_OBS_MODE, "confirm");
+    let write_mode = if focus.instance_id.is_some() {
+        setting_or(ctx, &mode_key, &global_mode)
+    } else {
+        global_mode
+    };
+    let pending = probe
+        .obs_pending
+        .iter()
+        .filter(|item| item.instance_id == instance)
+        .cloned()
+        .collect();
     let obs = ObsRow {
         url: setting_or(ctx, KEY_OBS_URL, crate::integrations::obs::DEFAULT_OBS_URL),
-        write_mode: setting_or(ctx, KEY_OBS_MODE, "confirm"),
+        write_mode,
+        instance_id: focus.instance_id.clone(),
+        pending,
         password_set: ctx
             .secrets
             .get(&crate::integrations::keychain::secret_key(

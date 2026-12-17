@@ -23,8 +23,8 @@ use crate::integrations::llm::{
     ManagedLlmConfig,
 };
 use crate::integrations::obs::{
-    FakeObsClient, ObsClient, ObsConfig, ObsError, ObsRequest, ObsResult, ObsRevertJournal,
-    ObsWebSocketClient, ObsWriteMode,
+    FakeObsClient, ObsClient, ObsConfig, ObsError, ObsEventHook, ObsRequest, ObsResult,
+    ObsWebSocketClient, ObsWrite, ObsWriteMode,
 };
 use crate::integrations::server::ServerClient;
 use crate::integrations::support::is_loopback_url;
@@ -42,7 +42,7 @@ use crate::integrations::usage::{
 use crate::integrations::{DEFAULT_BYOK_ACCOUNT, DEFAULT_LLM_VENDOR, DEFAULT_TTS_VENDOR};
 use crate::overlay::{AssetCatalog, OverlayBus};
 use crate::runner::{LogicBundle, RunnerConfig, ScenarioRunner};
-use crate::storage::now_ms;
+use crate::storage::{ObsRevertRecord, now_ms};
 
 /// The Rust test host: scenarios run through the runner, preview capture is explicit.
 #[derive(Debug, Default)]
@@ -178,11 +178,47 @@ enum ObsBackend {
     Live(Arc<ObsWebSocketClient>),
 }
 
+#[derive(Clone)]
+enum ObsWriteKind {
+    SceneSwitch {
+        scene: String,
+    },
+    InputMute {
+        input: String,
+        muted: bool,
+    },
+    InputVolume {
+        input: String,
+        volume: f32,
+    },
+    FilterEnabled {
+        source: String,
+        filter: String,
+        enabled: bool,
+    },
+    SceneItemEnabled {
+        scene: String,
+        item_id: i64,
+        enabled: bool,
+    },
+}
+
+#[derive(Clone)]
+struct ObsPendingWrite {
+    id: String,
+    instance_id: String,
+    entry: ObsWrite,
+    kind: ObsWriteKind,
+    created_at: i64,
+}
+
 /// The OBS integration of one desktop process.
 pub struct ObsRuntime {
     core: AppCore,
     config: RwLock<ObsConfig>,
     backend: RwLock<ObsBackend>,
+    pending: Mutex<Vec<ObsPendingWrite>>,
+    event_sink: Arc<RwLock<Option<ObsEventHook>>>,
 }
 
 impl std::fmt::Debug for ObsRuntime {
@@ -193,9 +229,59 @@ impl std::fmt::Debug for ObsRuntime {
     }
 }
 
+fn obs_mode_label(mode: ObsWriteMode) -> &'static str {
+    match mode {
+        ObsWriteMode::ReadOnly => "read_only",
+        ObsWriteMode::Confirm => "confirm",
+        ObsWriteMode::Live => "live",
+    }
+}
+
+fn obs_instance_of(params: &Value) -> Option<String> {
+    params
+        .get("instanceId")
+        .or_else(|| params.get("instance_id"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+}
+
+fn obs_bool(params: &Value, keys: &[&str]) -> Option<bool> {
+    keys.iter()
+        .find_map(|key| params.get(*key).and_then(Value::as_bool))
+}
+
+fn obs_number(params: &Value, keys: &[&str]) -> Option<f64> {
+    keys.iter().find_map(|key| {
+        params.get(*key).and_then(|value| {
+            value
+                .as_f64()
+                .or_else(|| value.as_str().and_then(|raw| raw.parse::<f64>().ok()))
+        })
+    })
+}
+
+fn obs_record_json(record: &ObsRevertRecord) -> Value {
+    json!({
+        "id": record.id,
+        "instanceId": record.instance_id,
+        "target": record.target,
+        "operation": record.operation,
+        "before": record.before_json,
+        "after": record.after_json,
+        "reverted": record.reverted,
+        "createdAt": record.created_at,
+    })
+}
+
 impl ObsRuntime {
     fn password_key() -> String {
         secret_key("goofs/obs", "host", "password")
+    }
+
+    fn mode_key(instance: &str) -> String {
+        format!("integration.obs.write_mode.{instance}")
     }
 
     fn new(core: &AppCore) -> Self {
@@ -210,16 +296,49 @@ impl ObsRuntime {
         }
         let password = core.secrets().get(&Self::password_key()).ok().flatten();
         config.password_set = password.is_some();
+        let event_sink: Arc<RwLock<Option<ObsEventHook>>> = Arc::new(RwLock::new(None));
+        let mut backend_config = config.clone();
+        backend_config.write_mode = ObsWriteMode::Live;
         let backend = if core.mode().test_mode {
-            ObsBackend::Fake(Arc::new(FakeObsClient::new(config.clone())))
+            ObsBackend::Fake(Arc::new(FakeObsClient::new(backend_config)))
         } else {
-            ObsBackend::Live(Arc::new(ObsWebSocketClient::new(config.clone(), password)))
+            ObsBackend::Live(Arc::new(Self::live_client(
+                &event_sink,
+                backend_config,
+                password,
+            )))
         };
         Self {
             core: core.clone(),
             config: RwLock::new(config),
             backend: RwLock::new(backend),
+            pending: Mutex::new(Vec::new()),
+            event_sink,
         }
+    }
+
+    fn live_client(
+        event_sink: &Arc<RwLock<Option<ObsEventHook>>>,
+        config: ObsConfig,
+        password: Option<String>,
+    ) -> ObsWebSocketClient {
+        let sink = event_sink.clone();
+        let mut config = config;
+        config.write_mode = ObsWriteMode::Live;
+        ObsWebSocketClient::new(config, password).with_events(Arc::new(move |event| {
+            let hook = sink.read().ok().and_then(|guard| guard.clone());
+            if let Some(hook) = hook {
+                hook(event);
+            }
+        }))
+    }
+
+    /// Registers the sink that receives OBS change events.
+    pub(crate) fn set_event_sink(&self, hook: ObsEventHook) {
+        *self
+            .event_sink
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(hook);
     }
 
     fn backend(&self) -> ObsBackend {
@@ -236,7 +355,13 @@ impl ObsRuntime {
             .clone()
     }
 
-    fn write_mode(&self) -> ObsWriteMode {
+    fn mode_for(&self, instance: Option<&str>) -> ObsWriteMode {
+        if let Some(instance) = instance
+            && let Ok(Some(raw)) = self.core.storage().setting(&Self::mode_key(instance))
+            && let Some(mode) = parse_obs_write_mode(&raw)
+        {
+            return mode;
+        }
         self.config
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -244,6 +369,7 @@ impl ObsRuntime {
     }
 
     fn apply_write_mode(&self, params: &Value) -> GoofResult<ObsWriteMode> {
+        let instance = obs_instance_of(params);
         let raw = match params.get("writeMode").or_else(|| params.get("write_mode")) {
             Some(value) => Some(value.as_str().ok_or_else(|| {
                 GoofError::new("invalid_request", "writeMode must be a string")
@@ -251,24 +377,31 @@ impl ObsRuntime {
             })?),
             None => None,
         };
-        let Some(raw) = raw else {
-            return Ok(self.write_mode());
-        };
-        let Some(mode) = parse_obs_write_mode(raw) else {
-            return Err(GoofError::new(
-                "invalid_request",
-                format!("unknown OBS write mode: {raw}"),
-            )
-            .with_path("writeMode"));
-        };
-        self.config
-            .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .write_mode = mode;
-        if let ObsBackend::Live(client) = self.backend() {
-            client.set_write_mode(mode);
+        if let Some(raw) = raw {
+            let Some(mode) = parse_obs_write_mode(raw) else {
+                return Err(GoofError::new(
+                    "invalid_request",
+                    format!("unknown OBS write mode: {raw}"),
+                )
+                .with_path("writeMode"));
+            };
+            if let Some(instance) = &instance {
+                let _ = self
+                    .core
+                    .storage()
+                    .set_setting(&Self::mode_key(instance), obs_mode_label(mode));
+            } else {
+                self.config
+                    .write()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .write_mode = mode;
+                let _ = self
+                    .core
+                    .storage()
+                    .set_setting("integration.obs.write_mode", obs_mode_label(mode));
+            }
         }
-        Ok(mode)
+        Ok(self.mode_for(instance.as_deref()))
     }
 
     pub(crate) fn set_write_mode(&self, params: &Value) -> GoofResult<Value> {
@@ -276,14 +409,80 @@ impl ObsRuntime {
         self.status(params)
     }
 
-    pub(crate) fn journal(&self) -> Arc<ObsRevertJournal> {
+    fn backend_online(&self) -> bool {
         match self.backend() {
-            ObsBackend::Fake(client) => client.journal().clone(),
-            ObsBackend::Live(client) => client.journal().clone(),
+            ObsBackend::Fake(client) => client
+                .state()
+                .map(|state| !state.scenes.is_empty())
+                .unwrap_or(false),
+            ObsBackend::Live(client) => client.is_online(),
+        }
+    }
+
+    fn backend_state(&self) -> GoofResult<crate::integrations::obs::ObsState> {
+        let state = match self.backend() {
+            ObsBackend::Fake(client) => client.state(),
+            ObsBackend::Live(client) => client.state(),
+        }
+        .map_err(obs_error)?;
+        Ok(state)
+    }
+
+    fn journal_records(&self, instance: Option<&str>) -> Vec<ObsRevertRecord> {
+        let result = match instance {
+            Some(instance) => self.core.storage().obs_reverts(instance),
+            None => self.core.storage().all_obs_reverts(),
+        };
+        result.unwrap_or_default()
+    }
+
+    fn journal_json(&self, instance: Option<&str>) -> Vec<Value> {
+        self.journal_records(instance)
+            .iter()
+            .map(obs_record_json)
+            .collect()
+    }
+
+    fn pending_json(&self, instance: Option<&str>) -> Vec<Value> {
+        let guard = self
+            .pending
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard
+            .iter()
+            .filter(|pending| instance.is_none_or(|id| pending.instance_id == id))
+            .map(|pending| {
+                json!({
+                    "id": pending.id,
+                    "instanceId": pending.instance_id,
+                    "operation": pending.entry.operation,
+                    "target": pending.entry.target,
+                    "before": pending.entry.before,
+                    "after": pending.entry.after,
+                    "createdAt": pending.created_at,
+                })
+            })
+            .collect()
+    }
+
+    fn record_write(&self, instance_id: &str, entry: &ObsWrite) {
+        let record = ObsRevertRecord {
+            id: format!("obs-{}", uuid::Uuid::new_v4()),
+            instance_id: instance_id.to_string(),
+            target: entry.target.clone(),
+            operation: entry.operation.clone(),
+            before_json: entry.before.clone(),
+            after_json: Some(entry.after.clone()),
+            reverted: false,
+            created_at: now_ms(),
+        };
+        if let Err(error) = self.core.storage().insert_obs_revert(&record) {
+            tracing::warn!(%error, "the OBS revert journal write failed");
         }
     }
 
     pub(crate) fn connect(&self, params: &Value) -> GoofResult<Value> {
+        let instance = obs_instance_of(params);
         self.apply_write_mode(params)?;
         let url = params
             .get("url")
@@ -317,16 +516,13 @@ impl ObsRuntime {
                 .ok()
                 .flatten()
         });
-        let write_mode = self.write_mode();
-        let mode_label = match write_mode {
-            ObsWriteMode::ReadOnly => "read_only",
-            ObsWriteMode::Confirm => "confirm",
-            ObsWriteMode::Live => "live",
-        };
-        let _ = self
-            .core
-            .storage()
-            .set_setting("integration.obs.write_mode", mode_label);
+        let write_mode = self.mode_for(instance.as_deref());
+        if instance.is_none() {
+            let _ = self
+                .core
+                .storage()
+                .set_setting("integration.obs.write_mode", obs_mode_label(write_mode));
+        }
         let mut config = self.config();
         config.password_set = password.is_some();
         config.write_mode = write_mode;
@@ -350,11 +546,17 @@ impl ObsRuntime {
                     "url": config.url,
                     "state": state,
                     "writeMode": write_mode,
+                    "journal": self.journal_json(instance.as_deref()),
+                    "pending": self.pending_json(instance.as_deref()),
                 }))
             }
             ObsBackend::Live(old) => {
                 old.disconnect();
-                let client = Arc::new(ObsWebSocketClient::new(config.clone(), password));
+                let client = Arc::new(Self::live_client(
+                    &self.event_sink,
+                    config.clone(),
+                    password,
+                ));
                 let connected = client.connect();
                 *self
                     .backend
@@ -367,6 +569,8 @@ impl ObsRuntime {
                     "url": config.url,
                     "state": state,
                     "writeMode": write_mode,
+                    "journal": self.journal_json(instance.as_deref()),
+                    "pending": self.pending_json(instance.as_deref()),
                 }))
             }
         }
@@ -391,15 +595,231 @@ impl ObsRuntime {
                 return self.status(params);
             }
         }
-        let state = match self.backend() {
-            ObsBackend::Fake(client) => client.state(),
-            ObsBackend::Live(client) => client.state(),
-        }
-        .map_err(obs_error)?;
+        let state = self.backend_state()?;
         Ok(json!({ "state": state }))
     }
 
+    fn apply_write_kind(&self, kind: &ObsWriteKind) -> Result<ObsResult, ObsError> {
+        match kind {
+            ObsWriteKind::SceneSwitch { scene } => match self.backend() {
+                ObsBackend::Fake(client) => client.switch_scene(scene),
+                ObsBackend::Live(client) => client.switch_scene(scene),
+            },
+            ObsWriteKind::InputMute { input, muted } => match self.backend() {
+                ObsBackend::Fake(client) => client.set_input_muted(input, *muted),
+                ObsBackend::Live(client) => client.set_input_muted(input, *muted),
+            },
+            ObsWriteKind::InputVolume { input, volume } => match self.backend() {
+                ObsBackend::Fake(client) => client.set_input_volume(input, *volume),
+                ObsBackend::Live(client) => client.set_input_volume(input, *volume),
+            },
+            ObsWriteKind::FilterEnabled {
+                source,
+                filter,
+                enabled,
+            } => match self.backend() {
+                ObsBackend::Fake(client) => {
+                    client.set_filter_enabled(&format!("{source}/{filter}"), *enabled)
+                }
+                ObsBackend::Live(client) => {
+                    client.set_filter_enabled(&format!("{source}/{filter}"), *enabled)
+                }
+            },
+            ObsWriteKind::SceneItemEnabled {
+                scene,
+                item_id,
+                enabled,
+            } => match self.backend() {
+                ObsBackend::Fake(client) => {
+                    client.set_scene_item_enabled(scene, *item_id, *enabled)
+                }
+                ObsBackend::Live(client) => {
+                    client.set_scene_item_enabled(scene, *item_id, *enabled)
+                }
+            },
+        }
+    }
+
+    fn parse_write_plan(
+        &self,
+        params: &Value,
+        operation: &str,
+        target: &str,
+    ) -> GoofResult<(ObsWriteKind, ObsWrite)> {
+        match operation {
+            "scene.switch" | "switchScene" | "switch_scene" | "SetCurrentProgramScene" => {
+                let scene = target.to_string();
+                if scene.is_empty() {
+                    return Err(
+                        GoofError::new("invalid_request", "scene is required").with_path("target")
+                    );
+                }
+                let before = self
+                    .backend_state()
+                    .ok()
+                    .and_then(|state| state.current_scene)
+                    .unwrap_or_default();
+                let kind = ObsWriteKind::SceneSwitch {
+                    scene: scene.clone(),
+                };
+                let entry = ObsWrite {
+                    target: scene.clone(),
+                    operation: "scene.switch".to_string(),
+                    before,
+                    after: scene,
+                };
+                Ok((kind, entry))
+            }
+            "input.mute" | "setInputMuted" | "set_input_muted" | "SetInputMute" => {
+                if target.is_empty() {
+                    return Err(
+                        GoofError::new("invalid_request", "input is required").with_path("target")
+                    );
+                }
+                let muted = obs_bool(params, &["muted", "value"]).unwrap_or(false);
+                let before = match self.backend() {
+                    ObsBackend::Fake(client) => client.read_input_muted(target),
+                    ObsBackend::Live(client) => client.read_input_muted(target),
+                }
+                .unwrap_or(false);
+                let kind = ObsWriteKind::InputMute {
+                    input: target.to_string(),
+                    muted,
+                };
+                let entry = ObsWrite {
+                    target: target.to_string(),
+                    operation: "input.mute".to_string(),
+                    before: before.to_string(),
+                    after: muted.to_string(),
+                };
+                Ok((kind, entry))
+            }
+            "input.volume" | "setInputVolume" | "set_input_volume" | "SetInputVolume" => {
+                if target.is_empty() {
+                    return Err(
+                        GoofError::new("invalid_request", "input is required").with_path("target")
+                    );
+                }
+                let volume = (obs_number(params, &["volume", "value"]).unwrap_or(1.0) as f32)
+                    .clamp(0.0, 20.0);
+                let before = match self.backend() {
+                    ObsBackend::Fake(client) => client.read_input_volume(target),
+                    ObsBackend::Live(client) => client.read_input_volume(target),
+                }
+                .unwrap_or(1.0);
+                let kind = ObsWriteKind::InputVolume {
+                    input: target.to_string(),
+                    volume,
+                };
+                let entry = ObsWrite {
+                    target: target.to_string(),
+                    operation: "input.volume".to_string(),
+                    before: format!("{before:.4}"),
+                    after: format!("{volume:.4}"),
+                };
+                Ok((kind, entry))
+            }
+            "filter.enabled"
+            | "setFilterEnabled"
+            | "set_filter_enabled"
+            | "SetSourceFilterEnabled" => {
+                if target.is_empty() {
+                    return Err(
+                        GoofError::new("invalid_request", "filter is required").with_path("target")
+                    );
+                }
+                let enabled = obs_bool(params, &["enabled", "value"]).unwrap_or(false);
+                let (source, filter) = match target.split_once('/') {
+                    Some((source, filter)) => (source.to_string(), filter.to_string()),
+                    None => {
+                        let scene = self
+                            .backend_state()
+                            .ok()
+                            .and_then(|state| state.current_scene)
+                            .unwrap_or_default();
+                        (scene, target.to_string())
+                    }
+                };
+                let before = match self.backend() {
+                    ObsBackend::Fake(client) => client.read_filter_enabled(&source, &filter),
+                    ObsBackend::Live(client) => client.read_filter_enabled(&source, &filter),
+                }
+                .unwrap_or(false);
+                let canonical = format!("{source}/{filter}");
+                let kind = ObsWriteKind::FilterEnabled {
+                    source,
+                    filter,
+                    enabled,
+                };
+                let entry = ObsWrite {
+                    target: canonical,
+                    operation: "filter.enabled".to_string(),
+                    before: before.to_string(),
+                    after: enabled.to_string(),
+                };
+                Ok((kind, entry))
+            }
+            "scene.item.enabled"
+            | "setSceneItemEnabled"
+            | "set_scene_item_enabled"
+            | "SetSceneItemEnabled" => {
+                let (scene, item_id) = if let Some((scene, item)) = target.split_once('#') {
+                    let item_id: i64 = item.parse().map_err(|_| {
+                        GoofError::new("invalid_request", "scene item id must be an integer")
+                            .with_path("target")
+                    })?;
+                    (scene.to_string(), item_id)
+                } else {
+                    let scene = params
+                        .get("scene")
+                        .or_else(|| params.get("sceneName"))
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                        .unwrap_or_else(|| target.to_string());
+                    let item_id = obs_number(
+                        params,
+                        &["itemId", "sceneItemId", "item_id", "scene_item_id"],
+                    )
+                    .ok_or_else(|| {
+                        GoofError::new("invalid_request", "itemId is required").with_path("itemId")
+                    })? as i64;
+                    (scene, item_id)
+                };
+                if scene.is_empty() {
+                    return Err(
+                        GoofError::new("invalid_request", "scene is required").with_path("scene")
+                    );
+                }
+                let enabled = obs_bool(params, &["enabled", "value"]).unwrap_or(false);
+                let before = match self.backend() {
+                    ObsBackend::Fake(client) => client.read_scene_item_enabled(&scene, item_id),
+                    ObsBackend::Live(client) => client.read_scene_item_enabled(&scene, item_id),
+                }
+                .unwrap_or(false);
+                let kind = ObsWriteKind::SceneItemEnabled {
+                    scene: scene.clone(),
+                    item_id,
+                    enabled,
+                };
+                let entry = ObsWrite {
+                    target: format!("{scene}#{item_id}"),
+                    operation: "scene.item.enabled".to_string(),
+                    before: before.to_string(),
+                    after: enabled.to_string(),
+                };
+                Ok((kind, entry))
+            }
+            other => Err(GoofError::new(
+                "invalid_request",
+                format!("unknown OBS operation: {other}"),
+            )
+            .with_path("operation")),
+        }
+    }
+
     pub(crate) fn write(&self, params: &Value) -> GoofResult<Value> {
+        let instance = obs_instance_of(params).unwrap_or_else(|| "host".to_string());
+        let mode = self.mode_for(Some(&instance));
         let operation = params
             .get("operation")
             .or_else(|| params.get("op"))
@@ -414,122 +834,168 @@ impl ObsRuntime {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_string();
-        let known_operation = matches!(
-            operation,
-            "scene.switch"
-                | "switchScene"
-                | "switch_scene"
-                | "SetCurrentProgramScene"
-                | "input.mute"
-                | "setInputMuted"
-                | "set_input_muted"
-                | "SetInputMute"
-                | "input.volume"
-                | "setInputVolume"
-                | "set_input_volume"
-                | "SetInputVolume"
-                | "filter.enabled"
-                | "setFilterEnabled"
-                | "set_filter_enabled"
-                | "SetSourceFilterEnabled"
-        );
-        if !known_operation {
-            return Err(GoofError::new(
-                "invalid_request",
-                format!("unknown OBS operation: {operation}"),
-            )
-            .with_path("operation"));
-        }
-        if self.write_mode() == ObsWriteMode::ReadOnly {
+        let (kind, entry) = self.parse_write_plan(params, operation, &target)?;
+        if mode == ObsWriteMode::ReadOnly {
             return Ok(json!({
                 "result": ObsResult::Rejected {
                     reason: "the instance is read only".to_string(),
                 },
-                "journal": self.journal().entries(),
-                "writeMode": ObsWriteMode::ReadOnly,
+                "journal": self.journal_json(None),
+                "pending": self.pending_json(None),
+                "writeMode": mode,
             }));
         }
-        let result = match operation {
-            "scene.switch" | "switchScene" | "switch_scene" | "SetCurrentProgramScene" => {
-                match self.backend() {
-                    ObsBackend::Fake(client) => client.switch_scene(&target),
-                    ObsBackend::Live(client) => client.switch_scene(&target),
-                }
-            }
-            "input.mute" | "setInputMuted" | "set_input_muted" | "SetInputMute" => {
-                let muted = params
-                    .get("muted")
-                    .or_else(|| params.get("value"))
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false);
-                match self.backend() {
-                    ObsBackend::Fake(client) => client.set_input_muted(&target, muted),
-                    ObsBackend::Live(client) => client.set_input_muted(&target, muted),
-                }
-            }
-            "input.volume" | "setInputVolume" | "set_input_volume" | "SetInputVolume" => {
-                let volume = params
-                    .get("volume")
-                    .or_else(|| params.get("value"))
-                    .and_then(Value::as_f64)
-                    .unwrap_or(1.0) as f32;
-                match self.backend() {
-                    ObsBackend::Fake(client) => client.set_input_volume(&target, volume),
-                    ObsBackend::Live(client) => client.set_input_volume(&target, volume),
-                }
-            }
-            "filter.enabled"
-            | "setFilterEnabled"
-            | "set_filter_enabled"
-            | "SetSourceFilterEnabled" => {
-                let enabled = params
-                    .get("enabled")
-                    .or_else(|| params.get("value"))
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false);
-                match self.backend() {
-                    ObsBackend::Fake(client) => client.set_filter_enabled(&target, enabled),
-                    ObsBackend::Live(client) => client.set_filter_enabled(&target, enabled),
-                }
-            }
-            other => {
-                return Err(GoofError::new(
-                    "invalid_request",
-                    format!("unknown OBS operation: {other}"),
-                )
-                .with_path("operation"));
-            }
+        if !self.backend_online() {
+            return Ok(json!({
+                "result": ObsResult::Offline,
+                "journal": self.journal_json(None),
+                "pending": self.pending_json(None),
+                "writeMode": mode,
+            }));
         }
-        .map_err(obs_error)?;
+        if mode == ObsWriteMode::Confirm {
+            let id = format!("obs-{}", uuid::Uuid::new_v4());
+            self.pending
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .push(ObsPendingWrite {
+                    id: id.clone(),
+                    instance_id: instance,
+                    entry,
+                    kind,
+                    created_at: now_ms(),
+                });
+            return Ok(json!({
+                "result": ObsResult::Pending { id: id.clone() },
+                "pendingId": id,
+                "journal": self.journal_json(None),
+                "pending": self.pending_json(None),
+                "writeMode": mode,
+            }));
+        }
+        let result = self.apply_write_kind(&kind).map_err(obs_error)?;
+        if result == ObsResult::Applied {
+            self.record_write(&instance, &entry);
+        }
         Ok(json!({
             "result": result,
-            "journal": self.journal().entries(),
-            "writeMode": self.write_mode(),
+            "journal": self.journal_json(None),
+            "pending": self.pending_json(None),
+            "writeMode": mode,
+        }))
+    }
+
+    pub(crate) fn confirm(&self, params: &Value) -> GoofResult<Value> {
+        let id = params
+            .get("id")
+            .or_else(|| params.get("pendingId"))
+            .and_then(Value::as_str)
+            .ok_or_else(|| GoofError::new("invalid_request", "id is required").with_path("id"))?
+            .to_string();
+        let allow = params
+            .get("allow")
+            .or_else(|| params.get("approved"))
+            .or_else(|| params.get("confirmed"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let pending = {
+            let mut guard = self
+                .pending
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let Some(index) = guard.iter().position(|item| item.id == id) else {
+                return Err(
+                    GoofError::new("not_found", "the pending OBS write is missing").with_path("id"),
+                );
+            };
+            guard.remove(index)
+        };
+        let mode = self.mode_for(Some(&pending.instance_id));
+        if !allow {
+            return Ok(json!({
+                "id": id,
+                "confirmed": true,
+                "denied": true,
+                "result": ObsResult::Rejected {
+                    reason: "the write was denied".to_string(),
+                },
+                "journal": self.journal_json(None),
+                "pending": self.pending_json(None),
+                "writeMode": mode,
+            }));
+        }
+        if mode == ObsWriteMode::ReadOnly {
+            return Ok(json!({
+                "id": id,
+                "confirmed": true,
+                "result": ObsResult::Rejected {
+                    reason: "the instance is read only".to_string(),
+                },
+                "journal": self.journal_json(None),
+                "pending": self.pending_json(None),
+                "writeMode": mode,
+            }));
+        }
+        let result = self.apply_write_kind(&pending.kind).map_err(obs_error)?;
+        if result == ObsResult::Applied {
+            self.record_write(&pending.instance_id, &pending.entry);
+        }
+        Ok(json!({
+            "id": id,
+            "confirmed": true,
+            "entry": {
+                "target": pending.entry.target,
+                "operation": pending.entry.operation,
+                "before": pending.entry.before,
+                "after": pending.entry.after,
+            },
+            "result": result,
+            "journal": self.journal_json(None),
+            "pending": self.pending_json(None),
+            "writeMode": mode,
         }))
     }
 
     fn revert(&self, params: &Value) -> GoofResult<Value> {
+        let instance = obs_instance_of(params);
         let index = params
             .get("index")
             .and_then(Value::as_u64)
             .map(|n| n as usize);
-        let entries = self.journal().entries();
-        let Some(position) = index.or_else(|| entries.len().checked_sub(1)) else {
-            return Err(GoofError::new(
-                "obs_nothing_to_revert",
-                "the OBS revert journal is empty",
-            ));
+        let records = self.journal_records(instance.as_deref());
+        let position = match index {
+            Some(index) => {
+                if records.get(index).is_none() {
+                    return Err(
+                        GoofError::new("not_found", "the OBS journal index is missing")
+                            .with_path("index"),
+                    );
+                }
+                index
+            }
+            None => {
+                let Some(index) = records.iter().rposition(|record| !record.reverted) else {
+                    return Err(GoofError::new(
+                        "obs_nothing_to_revert",
+                        "the OBS revert journal is empty",
+                    ));
+                };
+                index
+            }
         };
-        let Some(entry) = entries.get(position).cloned() else {
-            return Err(
-                GoofError::new("not_found", "the OBS journal index is missing").with_path("index"),
-            );
+        let record = records[position].clone();
+        let write = ObsWrite {
+            target: record.target.clone(),
+            operation: record.operation.clone(),
+            before: record.before_json.clone(),
+            after: record.after_json.clone().unwrap_or_default(),
         };
-        if self.write_mode() == ObsWriteMode::ReadOnly {
+        let mode = self.mode_for(Some(&record.instance_id));
+        if mode == ObsWriteMode::ReadOnly {
             return Ok(json!({
                 "reverted": false,
                 "index": position,
-                "entry": entry,
+                "entry": obs_record_json(&record),
                 "result": ObsResult::Rejected {
                     reason: "the instance is read only".to_string(),
                 },
@@ -537,58 +1003,66 @@ impl ObsRuntime {
             }));
         }
         let result = match self.backend() {
-            ObsBackend::Live(client) => {
-                if index.is_some() {
-                    client.revert(position)
-                } else {
-                    client.revert_last()
-                }
-            }
-            ObsBackend::Fake(client) => fake_obs_revert(&client, &entry),
+            ObsBackend::Live(client) => client.revert_write(&write),
+            ObsBackend::Fake(client) => client.revert_write(&write),
         }
         .map_err(obs_error)?;
+        let reverted = result == ObsResult::Applied;
+        if reverted {
+            let _ = self.core.storage().mark_obs_reverted(&record.id);
+            let inverse = ObsWrite {
+                target: record.target.clone(),
+                operation: record.operation.clone(),
+                before: write.after.clone(),
+                after: write.before.clone(),
+            };
+            self.record_write(&record.instance_id, &inverse);
+        }
         Ok(json!({
-            "reverted": true,
+            "reverted": reverted,
             "index": position,
-            "entry": entry,
+            "entry": obs_record_json(&record),
             "result": result,
+            "journal": self.journal_json(None),
+            "pending": self.pending_json(None),
+            "writeMode": mode,
         }))
     }
 
-    pub(crate) fn status(&self, _params: &Value) -> GoofResult<Value> {
+    pub(crate) fn pending(&self, params: &Value) -> Value {
+        let instance = obs_instance_of(params);
+        json!({ "pending": self.pending_json(instance.as_deref()) })
+    }
+
+    pub(crate) fn status(&self, params: &Value) -> GoofResult<Value> {
+        let instance = obs_instance_of(params);
         let (online, state) = match self.backend() {
             ObsBackend::Fake(client) => (
                 client
                     .state()
-                    .map(|_| !is_fake_offline(&client))
+                    .map(|state| !state.scenes.is_empty())
                     .unwrap_or(false),
                 client.state().unwrap_or_default(),
             ),
             ObsBackend::Live(client) => (client.is_online(), client.state().unwrap_or_default()),
         };
         let config = self.config();
+        let mode = self.mode_for(instance.as_deref());
         Ok(json!({
             "online": online,
             "url": config.url,
-            "writeMode": config.write_mode,
+            "writeMode": mode,
             "state": state,
-            "journal": self.journal().entries(),
+            "journal": self.journal_json(None),
+            "pending": self.pending_json(instance.as_deref()),
         }))
     }
-}
-
-fn is_fake_offline(client: &FakeObsClient) -> bool {
-    // The fake returns an empty studio when offline; a live studio always has scenes.
-    client
-        .state()
-        .map(|state| state.scenes.is_empty())
-        .unwrap_or(true)
 }
 
 fn fake_obs_request(
     client: &FakeObsClient,
     request: ObsRequest,
-    _data: &Value,
+    data: &Value,
 ) -> GoofResult<Value> {
     let state = client.state().map_err(obs_error)?;
     let value = match request {
@@ -611,29 +1085,20 @@ fn fake_obs_request(
         }),
         ObsRequest::GetStreamStatus => json!({ "outputActive": state.streaming }),
         ObsRequest::GetRecordStatus => json!({ "outputActive": state.recording }),
+        ObsRequest::GetSceneItemEnabled => {
+            let scene = data.get("sceneName").and_then(Value::as_str).unwrap_or("");
+            let item_id = data.get("sceneItemId").and_then(Value::as_i64).unwrap_or(0);
+            json!({ "sceneItemEnabled": client.item_enabled(scene, item_id) })
+        }
+        ObsRequest::GetSourceFilter => {
+            let source = data.get("sourceName").and_then(Value::as_str).unwrap_or("");
+            let filter = data.get("filterName").and_then(Value::as_str).unwrap_or("");
+            let enabled = client.read_filter_enabled(source, filter).unwrap_or(false);
+            json!({ "filterEnabled": enabled })
+        }
         _ => serde_json::to_value(&state)?,
     };
     Ok(value)
-}
-
-fn fake_obs_revert(
-    client: &FakeObsClient,
-    entry: &crate::integrations::obs::ObsWrite,
-) -> Result<ObsResult, ObsError> {
-    match entry.operation.as_str() {
-        "scene.switch" => client.switch_scene(&entry.before),
-        "input.mute" => client.set_input_muted(&entry.target, entry.before == "true"),
-        "input.volume" => {
-            let volume = entry.before.parse::<f32>().unwrap_or(1.0);
-            client.set_input_volume(&entry.target, volume)
-        }
-        "filter.enabled" | "input.write" => {
-            client.set_filter_enabled(&entry.target, entry.before == "true")
-        }
-        _ => Ok(ObsResult::Rejected {
-            reason: format!("cannot revert operation {}", entry.operation),
-        }),
-    }
 }
 
 fn parse_obs_write_mode(raw: &str) -> Option<ObsWriteMode> {
@@ -1398,6 +1863,10 @@ impl DesktopServices {
         let instances =
             InstanceManager::new(core.clone(), goofs.clone(), bus.clone(), assets.clone());
         let obs = Arc::new(ObsRuntime::new(&core));
+        let obs_instances = instances.clone();
+        obs.set_event_sink(Arc::new(move |event| {
+            let _ = obs_instances.deliver_obs_event(&event.event_type, event.data.clone());
+        }));
         let recent = Arc::new(Mutex::new(Vec::<Value>::new()));
         let recent_sink = recent.clone();
         let instances_sink = instances.clone();
@@ -2288,6 +2757,19 @@ pub fn register_test_methods(registry: &mut crate::test_rpc::MethodRegistry, sta
         registry.register("obs.revert", move |params| {
             obs.revert(&params.unwrap_or_else(|| json!({})))
                 .map_err(to_rpc)
+        });
+    }
+    {
+        let obs = services.obs.clone();
+        registry.register("obs.confirm", move |params| {
+            obs.confirm(&params.unwrap_or_else(|| json!({})))
+                .map_err(to_rpc)
+        });
+    }
+    {
+        let obs = services.obs.clone();
+        registry.register("obs.pending", move |params| {
+            Ok(obs.pending(&params.unwrap_or_else(|| json!({}))))
         });
     }
     {

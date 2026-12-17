@@ -188,6 +188,19 @@ pub struct ObsRevertRecord {
     pub created_at: i64,
 }
 
+fn obs_revert_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ObsRevertRecord> {
+    Ok(ObsRevertRecord {
+        id: row.get(0)?,
+        instance_id: row.get(1)?,
+        target: row.get(2)?,
+        operation: row.get(3)?,
+        before_json: row.get(4)?,
+        after_json: row.get(5)?,
+        reverted: row.get::<_, i64>(6)? != 0,
+        created_at: row.get(7)?,
+    })
+}
+
 /// A cached library artifact.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LibraryEntryRecord {
@@ -1134,20 +1147,21 @@ impl Storage {
         self.with_writer(|conn| {
             let mut stmt = conn.prepare(
                 "SELECT id, instance_id, target, operation, before_json, after_json, reverted, created_at
-                 FROM obs_revert_journal WHERE instance_id = ?1 ORDER BY created_at, id",
+                 FROM obs_revert_journal WHERE instance_id = ?1 ORDER BY created_at, rowid",
             )?;
-            let rows = stmt.query_map(params![instance_id], |row| {
-                Ok(ObsRevertRecord {
-                    id: row.get(0)?,
-                    instance_id: row.get(1)?,
-                    target: row.get(2)?,
-                    operation: row.get(3)?,
-                    before_json: row.get(4)?,
-                    after_json: row.get(5)?,
-                    reverted: row.get::<_, i64>(6)? != 0,
-                    created_at: row.get(7)?,
-                })
-            })?;
+            let rows = stmt.query_map(params![instance_id], obs_revert_row)?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()
+        })
+    }
+
+    /// Lists the OBS revert journal across every instance in insertion order.
+    pub fn all_obs_reverts(&self) -> StorageResult<Vec<ObsRevertRecord>> {
+        self.with_writer(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT id, instance_id, target, operation, before_json, after_json, reverted, created_at
+                 FROM obs_revert_journal ORDER BY created_at, rowid",
+            )?;
+            let rows = stmt.query_map([], obs_revert_row)?;
             rows.collect::<rusqlite::Result<Vec<_>>>()
         })
     }

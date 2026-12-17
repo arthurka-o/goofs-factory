@@ -158,6 +158,13 @@ fn obs_card(state: &Ui, pal: &Pal) -> El {
         "Recording",
         if obs.recording { "yes" } else { "no" },
     ));
+    if !obs.pending.is_empty() {
+        out = out.child(status_dot(
+            pal,
+            &format!("{} writes wait for confirmation", obs.pending.len()),
+            Tone::Warning,
+        ));
+    }
     if obs.pending_reverts > 0 {
         out = out.child(status_dot(
             pal,

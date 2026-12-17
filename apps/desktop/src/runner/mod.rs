@@ -264,6 +264,10 @@ pub enum HostEvent {
         kind: String,
         payload: Value,
     },
+    Obs {
+        kind: String,
+        payload: Value,
+    },
     Timer {
         now_ms: i64,
         #[serde(default)]
@@ -295,6 +299,7 @@ impl HostEvent {
             Self::Chat { .. } => "chat",
             Self::Command { .. } => "command",
             Self::Twitch { .. } => "twitch",
+            Self::Obs { .. } => "obs",
             Self::Timer { .. } => "timer",
             Self::Tick { .. } => "tick",
             Self::Control { .. } => "control",

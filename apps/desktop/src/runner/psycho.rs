@@ -912,6 +912,12 @@ pub(crate) fn event_json(event: &HostEvent, at_ms: i64, task_id: &str) -> Value 
             "name": format!("twitch.{kind}"),
             "payload": payload,
         }),
+        HostEvent::Obs { kind, payload } => json!({
+            "type": "custom",
+            "atMs": at_ms,
+            "name": format!("obs.{kind}"),
+            "payload": payload,
+        }),
         HostEvent::Timer { now_ms, id } => json!({
             "type": "timer",
             "atMs": at_ms,

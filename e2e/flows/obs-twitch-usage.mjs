@@ -1,5 +1,6 @@
-import { cpSync, mkdirSync, readFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startDesktop, repoRoot } from "../lib/desktop.mjs";
 import { assert, assertEqual, waitFor } from "../lib/util.mjs";
@@ -49,6 +50,12 @@ export default async function run() {
     const status = await desktop.rpc("obs.status", {});
     assert(status.online === true && status.journal.length === 0, "OBS status starts online with an empty journal");
 
+    const confirmWrite = async (params) => {
+      const pending = await desktop.rpc("obs.write", params);
+      assert(pending.result && typeof pending.result === "object" && pending.result.Pending && pending.result.Pending.id, "confirm-mode OBS write returns a pending id");
+      assert(pending.pending.some((item) => item.id === pending.result.Pending.id), "pending OBS write is listed for confirmation");
+      return desktop.rpc("obs.confirm", { id: pending.result.Pending.id, allow: true });
+    };
     const readState = await desktop.rpc("obs.read", {});
     assert(readState.state.current_scene === "Scene" && readState.state.scenes.length === 2, "OBS read returns normalized state");
     const sceneList = await desktop.rpc("obs.read", { request: "GetSceneList" });
@@ -64,20 +71,20 @@ export default async function run() {
     const unknownRead = await desktop.rpc("obs.read", { request: "RunArbitraryScript" });
     assert(unknownRead.state && unknownRead.state.scenes.length === 2, "an unknown OBS request falls back to neutral state, not an arbitrary call");
 
-    const switched = await desktop.rpc("obs.write", { operation: "scene.switch", target: "Break" });
-    assert(switched.result === "Applied" && switched.journal.length === 1, "OBS scene switch applies and journals");
+    const switched = await confirmWrite({ operation: "scene.switch", target: "Break" });
+    assert(switched.result === "Applied" && switched.journal.length === 1, "OBS scene switch applies and journals after confirmation");
     assert(switched.journal[0].operation === "scene.switch" && switched.journal[0].before === "Scene" && switched.journal[0].after === "Break", "OBS journal records the scene before and after");
     assertEqual((await desktop.rpc("obs.read", {})).state.current_scene, "Break", "OBS scene switch updates the current scene");
 
-    const muted = await desktop.rpc("obs.write", { operation: "input.mute", target: "Microphone", muted: true });
+    const muted = await confirmWrite({ operation: "input.mute", target: "Microphone", muted: true });
     assert(muted.result === "Applied" && muted.journal.length === 2, "OBS input mute applies and journals");
     const muteRead = await desktop.rpc("obs.read", { request: "GetInputMute" });
     assertEqual(muteRead.value.inputMuted.Microphone, true, "OBS input mute read reflects the change");
-    const volume = await desktop.rpc("obs.write", { operation: "input.volume", target: "Microphone", volume: 0.25 });
+    const volume = await confirmWrite({ operation: "input.volume", target: "Microphone", volume: 0.25 });
     assert(volume.result === "Applied" && volume.journal.length === 3, "OBS input volume applies and journals");
     const volumeRead = await desktop.rpc("obs.read", { request: "GetInputVolume" });
     assert(Math.abs(volumeRead.value.inputVolumeMul.Microphone - 0.25) < 0.001, "OBS input volume read reflects the change");
-    const filtered = await desktop.rpc("obs.write", { operation: "filter.enabled", target: "Scene/Blur", enabled: true });
+    const filtered = await confirmWrite({ operation: "filter.enabled", target: "Scene/Blur", enabled: true });
     assert(filtered.result === "Applied" && filtered.journal.length === 4, "OBS filter write applies and journals");
     assertEqual(filtered.journal[3].operation, "filter.enabled", "OBS journal names the filter operation");
     assertEqual(filtered.journal[3].before, "false", "OBS journal records the filter before state");
@@ -90,8 +97,26 @@ export default async function run() {
     const revertScene = await desktop.rpc("obs.revert", { index: 0 });
     assert(revertScene.reverted === true && revertScene.entry.operation === "scene.switch" && revertScene.result === "Applied", "OBS revert by journal index rolls back the scene");
     assertEqual((await desktop.rpc("obs.read", {})).state.current_scene, "Scene", "OBS scene revert restores the original scene");
+    const itemWrite = await confirmWrite({ operation: "scene.item.enabled", scene: "Scene", itemId: 1, enabled: false });
+    assert(itemWrite.result === "Applied" && itemWrite.journal.some((entry) => entry.operation === "scene.item.enabled" && entry.after === "false"), "OBS scene item write applies and journals");
+    const itemDisabled = await desktop.rpc("obs.read", { request: "GetSceneItemEnabled", data: { sceneName: "Scene", sceneItemId: 1 } });
+    assertEqual(itemDisabled.value.sceneItemEnabled, false, "OBS scene item read reflects the disabled item");
+    const itemRevert = await desktop.rpc("obs.revert", {});
+    assert(itemRevert.reverted === true && itemRevert.result === "Applied", "OBS scene item write reverts");
+    const itemRestored = await desktop.rpc("obs.read", { request: "GetSceneItemEnabled", data: { sceneName: "Scene", sceneItemId: 1 } });
+    assertEqual(itemRestored.value.sceneItemEnabled, true, "OBS scene item revert restores the item");
+
+    const journalBeforeDenied = (await desktop.rpc("obs.status", {})).journal.length;
+    const pendingDenied = await desktop.rpc("obs.write", { operation: "scene.switch", target: "Break" });
+    const deniedDecision = await desktop.rpc("obs.confirm", { id: pendingDenied.result.Pending.id, allow: false });
+    assert(deniedDecision.denied === true && deniedDecision.result && JSON.stringify(deniedDecision.result).includes("Rejected"), "OBS confirm denies the pending write");
+    assertEqual(deniedDecision.journal.length, journalBeforeDenied, "a denied OBS write does not enter the revert journal");
+    assertEqual((await desktop.rpc("obs.read", {})).state.current_scene, "Scene", "a denied OBS write leaves the scene unchanged");
+    assertEqual(deniedDecision.pending.length, 0, "a denied OBS write leaves no pending confirmation");
+
     const journalBeforeRejected = (await desktop.rpc("obs.status", {})).journal.length;
-    const rejectedScene = await desktop.rpc("obs.write", { operation: "scene.switch", target: "NoSuchScene" });
+    const rejectedPending = await desktop.rpc("obs.write", { operation: "scene.switch", target: "NoSuchScene" });
+    const rejectedScene = await desktop.rpc("obs.confirm", { id: rejectedPending.result.Pending.id, allow: true });
     assert(rejectedScene.result && rejectedScene.result !== "Applied" && JSON.stringify(rejectedScene.result).includes("Rejected"), "OBS rejects an unknown scene with the normalized result enum");
     assertEqual(rejectedScene.journal.length, journalBeforeRejected, "a rejected OBS write does not enter the revert journal");
     const unknownWrite = await desktop.rpc("obs.write", { operation: "execute.arbitrary", target: "Scene" }).then(() => null, (error) => error);
@@ -252,5 +277,29 @@ export default async function run() {
   } finally {
     if (vendorServer) await new Promise((resolve) => vendorServer.close(resolve));
     await desktop.close();
+  }
+
+  const persistProfile = mkdtempSync(join(tmpdir(), "goofs-obs-journal-"));
+  let first = null;
+  let second = null;
+  try {
+    first = await startDesktop({ profile: persistProfile });
+    await first.rpc("obs.connect", { writeMode: "Live" });
+    const applied = await first.rpc("obs.write", { operation: "scene.switch", target: "Break" });
+    assert(applied.result === "Applied", "the OBS journal persistence setup applies");
+    const count = (await first.rpc("obs.status", {})).journal.length;
+    await first.close({ keepProfile: true });
+    first = null;
+    second = await startDesktop({ profile: persistProfile });
+    const status = await second.rpc("obs.status", {});
+    assert(status.journal.length >= count && status.journal.some((entry) => entry.operation === "scene.switch" && entry.after === "Break" && entry.reverted === false), "the OBS revert journal persists across restart");
+    const reverted = await second.rpc("obs.revert", { index: 0 });
+    assert(reverted.reverted === true && reverted.result === "Applied" && reverted.entry.reverted === false, "a persisted OBS write reverts after restart");
+    const afterRevert = await second.rpc("obs.status", {});
+    assert(afterRevert.journal.some((entry) => entry.id === reverted.entry.id && entry.reverted === true), "the persisted journal marks the reverted write");
+  } finally {
+    if (first) await first.close({ keepProfile: true });
+    if (second) await second.close({ keepProfile: true });
+    rmSync(persistProfile, { recursive: true, force: true });
   }
 }

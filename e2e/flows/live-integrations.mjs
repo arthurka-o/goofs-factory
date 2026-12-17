@@ -198,7 +198,10 @@ export default async function run() {
     cpSync(fixtureSource, fixtureDest, { recursive: true });
     const manifestPath = join(fixtureDest, "goof.json");
     const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
-    manifest.permissions = [{ action: "obs.scene.switch", resource: "obs/scene/*", effect: "allow" }];
+    manifest.permissions = [
+      { action: "obs.scene.switch", resource: "obs/scene/*", effect: "allow" },
+      { action: "obs.state.read", resource: "obs", effect: "allow" },
+    ];
     writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
     const validation = await desktop.rpc("goofs.validate", { goofId: "outward-denied" });
     assert(validation.ok === true, "the live OBS fixture validates");
@@ -218,6 +221,46 @@ export default async function run() {
       const status = await desktop.rpc("obs.status", {});
       return status.journal.length > journalBefore ? status : null;
     }, { timeout: 8000, label: "live OBS effect is journaled" });
+
+    obs.emit("CurrentProgramSceneChanged", { sceneName: "Break" }, 4);
+    await waitFor(async () => {
+      const state = await desktop.rpc("instances.state", { instanceId: "live-obs" });
+      return state.state.observed === "obs.CurrentProgramSceneChanged" ? state : null;
+    }, { timeout: 8000, label: "live OBS change event reaches the granted goof" });
+
+    await desktop.rpc("obs.setWriteMode", { writeMode: "Live" });
+    await desktop.rpc("obs.write", { operation: "scene.switch", target: "Scene" });
+    await desktop.rpc("obs.setWriteMode", { instanceId: "live-obs", writeMode: "ReadOnly" });
+    const readOnlyMode = await desktop.rpc("obs.status", { instanceId: "live-obs" });
+    assertEqual(readOnlyMode.writeMode, "ReadOnly", "per-instance OBS mode overrides the host mode");
+    const journalBeforeReadOnlyGoof = (await desktop.rpc("obs.status", {})).journal.length;
+    await desktop.rpc("instances.event", {
+      instanceId: "live-obs",
+      event: { type: "custom", name: "obs", payload: {} },
+    });
+    await waitFor(async () => {
+      const state = await desktop.rpc("instances.state", { instanceId: "live-obs" });
+      return state.state.mode === "obs" ? state : null;
+    }, { timeout: 8000, label: "read-only per-instance OBS write settles" });
+    assertEqual(obs.state.current_scene, "Scene", "a read-only per-instance mode refuses the goof OBS write");
+    assertEqual((await desktop.rpc("obs.status", {})).journal.length, journalBeforeReadOnlyGoof, "a refused per-instance OBS write is not journaled");
+
+    await desktop.rpc("obs.setWriteMode", { instanceId: "live-obs", writeMode: "Confirm" });
+    const confirmJournal = (await desktop.rpc("obs.status", {})).journal.length;
+    await desktop.rpc("instances.event", {
+      instanceId: "live-obs",
+      event: { type: "custom", name: "obs", payload: {} },
+    });
+    let pendingScene = null;
+    await waitFor(async () => {
+      const status = await desktop.rpc("obs.status", { instanceId: "live-obs" });
+      pendingScene = status.pending.find((item) => item.instanceId === "live-obs" && item.operation === "scene.switch") || null;
+      return pendingScene;
+    }, { timeout: 8000, label: "confirm-mode goof OBS write waits for a decision" });
+    assertEqual(obs.state.current_scene, "Scene", "a confirm-mode goof OBS write does not apply before confirmation");
+    const confirmedGoof = await desktop.rpc("obs.confirm", { id: pendingScene.id, allow: true });
+    assert(confirmedGoof.result === "Applied" && obs.state.current_scene === "Break", "confirming the pending goof OBS write applies it");
+    assert((await desktop.rpc("obs.status", {})).journal.length > confirmJournal, "confirmed goof OBS write is journaled");
 
     const slowSource = join(repoRoot, "e2e", "fixtures", "slow-effect");
     const slowDest = join(desktop.profile, "workspace", "goofs", "slow-effect");
