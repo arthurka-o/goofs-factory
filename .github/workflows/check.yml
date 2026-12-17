@@ -1,9 +1,9 @@
 name: check
 on:
   push:
-    branches: [main, overnight/desktop-rewrite]
+    branches: [master, overnight/desktop-rewrite]
   pull_request:
-    branches: [main]
+    branches: [master]
 concurrency:
   group: check-${{ github.ref }}
   cancel-in-progress: true
