@@ -37,8 +37,8 @@ in `.github/workflows`.
 
 ### `check.yml`
 
-- `opened`/`synchronize`/`reopened`/`ready_for_review` PR triggers and `workflow_dispatch`.
-- PR runs cancel stale runs; branch pushes get unique `run_id` groups.
+- Runs on pushes to `master`, PRs to `master` (`opened`/`synchronize`/`reopened`/`ready_for_review`), and `workflow_dispatch`; feature-branch pushes do not trigger CI until there is a PR or manual run.
+- PR runs cancel stale runs; `master` pushes get unique `run_id` groups.
 - Read-only workflow permissions, SHA-pinned actions, checkout without persisted credentials.
 - `pnpm/action-setup` reads `packageManager` from `package.json`; Node uses pnpm cache.
 - `Swatinem/rust-cache` keyed to the workspace and saved only on `master`.
@@ -47,7 +47,7 @@ in `.github/workflows`.
 
 ### `cross-os.yml`
 
-- Same triggers, concurrency and pinned action setup as `check.yml`.
+- Same triggers, concurrency and pinned action setup as `check.yml` (master push, PR to master, manual dispatch).
 - Matrix remains Linux (`ubuntu-24.04`), Windows, macOS.
 - pnpm and Rust caching; Windows `core.longpaths`.
 - Rust commands use `--locked`.
