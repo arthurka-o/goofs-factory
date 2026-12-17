@@ -178,7 +178,7 @@ impl TwitchEventKind {
             TwitchEventKind::Subscription | TwitchEventKind::Gift => {
                 &["channel:read:subscriptions"]
             }
-            TwitchEventKind::Raid => &["channel:read:raids"],
+            TwitchEventKind::Raid => &[],
             TwitchEventKind::Cheer => &["bits:read"],
             TwitchEventKind::Redemption => &["channel:read:redemptions"],
             TwitchEventKind::StreamOnline | TwitchEventKind::StreamOffline => &[],
@@ -217,7 +217,6 @@ pub fn scopes_for_binding(binding_id: &str) -> &'static [&'static str] {
         "twitch.events.read" => &[
             "user:read:chat",
             "channel:read:subscriptions",
-            "channel:read:raids",
             "bits:read",
             "channel:read:redemptions",
             "moderator:read:followers",
