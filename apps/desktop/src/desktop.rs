@@ -1411,6 +1411,7 @@ impl DesktopServices {
             llm,
             tts,
         });
+        instances.recover_running();
         Ok(Self {
             core,
             goofs,

@@ -1,4 +1,4 @@
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer as createHttpServer } from "node:http";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -196,6 +196,83 @@ export default async function run() {
     const slowFinal = await desktop.rpc("instances.state", { instanceId: "slow" });
     assert(slowFinal.state.chatCount === 1 && slowFinal.state.lastChat === "during slow" && slowFinal.state.error === "", "the async effect preserves chat state and has no error");
     assert(slowLlm.calls.length === 1 && slowLlm.calls[0].headers.authorization === "Bearer live-byok-key", "the slow LLM effect reached the BYOK vendor");
+
+    const contractSource = join(repoRoot, "e2e", "fixtures", "contract-violation");
+    const contractDest = join(desktop.profile, "workspace", "goofs", "contract-violation");
+    mkdirSync(contractDest, { recursive: true });
+    cpSync(contractSource, contractDest, { recursive: true });
+    const contractValidation = await desktop.rpc("goofs.validate", { goofId: "contract-violation" });
+    assert(contractValidation.ok === true, "the contract-violation fixture validates");
+    await desktop.rpc("instances.create", { goofId: "contract-violation", id: "contract" });
+    await desktop.rpc("instances.start", { instanceId: "contract" });
+    const badState = await desktop.rpc("instances.event", {
+      instanceId: "contract",
+      event: { type: "custom", name: "bad", payload: {} },
+    }).then(() => null, (error) => error);
+    assert(badState && badState.code === "state_type", "a state publish outside the contract is rejected (got " + badState?.code + ")");
+    const afterBad = await desktop.rpc("instances.state", { instanceId: "contract" });
+    assert(afterBad.state.count === 0 && afterBad.state.gate === false, "the rejected state publish leaves the previous valid state intact");
+    const goodState = await desktop.rpc("instances.event", {
+      instanceId: "contract",
+      event: { type: "custom", name: "good", payload: {} },
+    });
+    assert(goodState.state.gate === true && goodState.state.count === 0, "a valid state publish still succeeds after a rejected one");
+
+    await desktop.rpc("instances.create", { goofId: "chat-chaos-meter", id: "controls-guard" });
+    await desktop.rpc("instances.start", { instanceId: "controls-guard" });
+    const badControl = await desktop.rpc("instances.controls.set", {
+      instanceId: "controls-guard", controlId: "threshold", value: 200,
+    }).then(() => null, (error) => error);
+    assert(badControl && badControl.code === "control_invalid", "an out-of-range slider control is rejected");
+    const unknownControl = await desktop.rpc("instances.controls.set", {
+      instanceId: "controls-guard", controlId: "not_declared", value: true,
+    }).then(() => null, (error) => error);
+    assert(unknownControl && unknownControl.code === "control_unknown", "an undeclared control is rejected");
+    const controlState = await desktop.rpc("instances.state", { instanceId: "controls-guard" });
+    assert(controlState.controls.threshold === 60, "rejected control updates leave the previous control value intact");
+    const okControl = await desktop.rpc("instances.controls.set", {
+      instanceId: "controls-guard", controlId: "threshold", value: 75,
+    });
+    assert(okControl.controls.threshold === 75 && okControl.state.threshold === 75, "a valid control update still succeeds");
+
+    await desktop.rpc("instances.stop", { instanceId: "contract" });
+    const viewPath = join(contractDest, "view.tsx");
+    const originalView = readFileSync(viewPath, "utf8");
+    writeFileSync(viewPath, originalView + "\n");
+    const blockedStart = await desktop.rpc("instances.start", { instanceId: "contract" }).then(() => null, (error) => error);
+    assert(blockedStart && blockedStart.code === "instance_not_ready" && blockedStart.message.includes("tree_changed"), "a stale goof manifest blocks instance start");
+    const readiness = await desktop.rpc("goofs.readiness", { instanceId: "contract" });
+    assert(readiness.status === "needs_regeneration" && readiness.reasons.includes("tree_changed"), "readiness reports the stale instance as needs_regeneration");
+    writeFileSync(viewPath, originalView);
+    const restoredStart = await desktop.rpc("instances.start", { instanceId: "contract" });
+    assert(restoredStart.status === "running", "restoring the goof files lets the instance start again");
+
+    const recoveryProfile = mkdtempSync(join(tmpdir(), "goofs-recover-"));
+    try {
+      const first = await startDesktop({ profile: recoveryProfile });
+      try {
+        await first.rpc("instances.create", { goofId: "chat-chaos-meter", id: "recovered" });
+        await first.rpc("instances.start", { instanceId: "recovered" });
+        const before = await first.rpc("instances.state", { instanceId: "recovered" });
+        assert(before.status === "running", "an instance is running before the restart");
+      } finally {
+        await first.close({ keepProfile: true });
+      }
+      const second = await startDesktop({ profile: recoveryProfile });
+      try {
+        const recovered = await second.rpc("instances.state", { instanceId: "recovered" });
+        assert(recovered.status === "running", "a running instance is recovered after app restart");
+        const event = await second.rpc("instances.event", {
+          instanceId: "recovered",
+          event: { type: "chat", user: "alice", text: "!hype" },
+        });
+        assert(event.state.meter === 10, "the recovered instance still processes events");
+      } finally {
+        await second.close({ keepProfile: true });
+      }
+    } finally {
+      rmSync(recoveryProfile, { recursive: true, force: true });
+    }
   } finally {
     await desktop.close();
     await obs.close();

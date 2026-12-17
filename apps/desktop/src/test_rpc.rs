@@ -189,6 +189,8 @@ pub fn default_registry(state: AppState) -> MethodRegistry {
             .get("confirm")
             .and_then(Value::as_bool)
             .unwrap_or(false);
+        let preview = reset_goofs.reset_preview(&instance_id).map_err(to_rpc)?;
+        let mutating = !preview.requires_confirmation || confirm;
         let was_running = reset_instances
             .get(&instance_id)
             .ok()
@@ -198,11 +200,11 @@ pub fn default_registry(state: AppState) -> MethodRegistry {
                     .map(|status| status == "running")
             })
             .unwrap_or(false);
-        if was_running {
+        if was_running && mutating {
             reset_instances.stop(&instance_id).map_err(to_rpc)?;
         }
         let outcome = reset_goofs.reset_state(&instance_id, confirm);
-        let restart = if was_running {
+        let restart = if was_running && mutating {
             Some(reset_instances.start(&instance_id))
         } else {
             None

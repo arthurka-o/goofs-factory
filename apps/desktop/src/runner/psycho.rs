@@ -1622,6 +1622,10 @@ impl GoofRunner for PsychoRunner {
         self.shared.lock().controls.clone()
     }
 
+    fn preset_host_state(&self, state: Value, controls: Value) {
+        PsychoRunner::preset_host_state(self, state, controls)
+    }
+
     fn drain_emitted(&mut self) -> Vec<HostEvent> {
         let mut inner = self.shared.lock();
         std::mem::take(&mut inner.emitted)

@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { ensureReleaseDesktopBuilt, repoRoot } from "../lib/desktop.mjs";
+import { cargoEnv, ensureReleaseDesktopBuilt, repoRoot } from "../lib/desktop.mjs";
 import { tempDir } from "../lib/util.mjs";
 import { assert } from "../lib/util.mjs";
 
@@ -81,6 +81,15 @@ export default async function run() {
   const cargo = read("apps/desktop/Cargo.toml");
   assert(/default\s*=\s*\["rune-ui"\]/.test(cargo), "default desktop features exclude test-tooling");
   assert(/test-tooling\s*=\s*\[\]/.test(cargo), "test-tooling is an opt-in feature");
+  assert(/tooling\s*=\s*\["dep:rune",\s*"rune\/tooling",\s*"rune\/devtools"\]/.test(cargo), "Rune tooling and devtools are opt-in desktop features");
+  const rootCargo = read("Cargo.toml");
+  const runeLine = rootCargo.split("\n").find((line) => line.startsWith("rune = ")) || "";
+  assert(!/"tooling"/.test(runeLine) && !/"devtools"/.test(runeLine), "workspace rune dependency excludes tooling and devtools");
+  const runeTree = spawnSync("cargo", ["tree", "-p", "goofs-desktop", "-e", "features", "-i", "rune"], {
+    cwd: repoRoot, env: cargoEnv(), encoding: "utf8", timeout: 120_000,
+  });
+  assert(runeTree.status === 0, "cargo tree inspects the default desktop feature graph");
+  assert(!runeTree.stdout.includes('rune feature "tooling"') && !runeTree.stdout.includes('rune feature "devtools"'), "default desktop build excludes Rune tooling and devtools");
   const libSource = read("apps/desktop/src/lib.rs");
   assert(/#\[cfg\(feature = "test-tooling"\)\]\s*pub mod test_rpc;/.test(libSource), "test RPC module is feature gated");
   assert(/#\[cfg\(feature = "test-tooling"\)\]\s*if cli\.test_rpc \{/.test(libSource), "test RPC runner is feature gated");

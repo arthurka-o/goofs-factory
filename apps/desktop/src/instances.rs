@@ -15,6 +15,7 @@ use crate::goofs::manifest::GoofRecord;
 use crate::goofs::runtime::block_on;
 use crate::goofs::service::GoofService;
 use crate::goofs::sidecar_job::{SidecarJob, SidecarLauncher};
+use crate::goofs::state;
 use crate::overlay::{AssetCatalog, OverlayBus};
 use crate::runner::sim::TestHost;
 use crate::runner::{
@@ -66,6 +67,8 @@ struct Active {
     rev: i64,
     state: Value,
     controls: Value,
+    state_schema: Value,
+    control_defs: Value,
     status: String,
     in_flight: HashSet<String>,
 }
@@ -263,6 +266,36 @@ impl InstanceManager {
         })
     }
 
+    /// Restarts instances that were running when the app last shut down.
+    pub fn recover_running(&self) {
+        let records = match self.core.storage().instances() {
+            Ok(records) => records,
+            Err(error) => {
+                tracing::warn!(error = %error, "could not list instances for recovery");
+                return;
+            }
+        };
+        for record in records
+            .into_iter()
+            .filter(|record| record.status == "running")
+        {
+            if let Err(error) = self.start(&record.id) {
+                tracing::warn!(instance = %record.id, error = %error, "running instance could not be recovered");
+                let status = self
+                    .goofs
+                    .evaluate_instance(&record.id)
+                    .map(|readiness| readiness.status)
+                    .unwrap_or_else(|_| "stopped".to_string());
+                if status == "ready" {
+                    let mut updated = record.clone();
+                    updated.status = "stopped".to_string();
+                    updated.updated_at = now_ms();
+                    let _ = self.core.storage().upsert_instance(&updated);
+                }
+            }
+        }
+    }
+
     /// Creates an instance record, capability and compiled overlay view.
     pub fn create(&self, params: &Value) -> GoofResult<Value> {
         let goof_id = param_str(params, &["goofId", "goof_id", "goof"]).ok_or_else(|| {
@@ -302,15 +335,17 @@ impl InstanceManager {
             .clone()
             .unwrap_or_else(|| json!({ "controls": [] }));
         let controls = controls_map(&defs);
+        if let Some(contract) = &report.report.state_contract {
+            state::validate_value(&contract.schema, &initial_state)?;
+        }
+        validate_controls(&defs, &controls)?;
         let name = param_str(params, &["name"]).unwrap_or_else(|| record.authoring.name.clone());
         let goof_dir = self.goofs.workspace().goof_dir(&goof_id)?;
 
         // Persist the generated manifest and accepted contract so readiness sees the checked goof.
         if let Some(manifest) = &report.manifest {
             let manifest_path = goof_dir.join(crate::goofs::manifest::GENERATED_FILE);
-            if !manifest_path.exists()
-                && let Ok(bytes) = serde_json::to_vec_pretty(manifest)
-            {
+            if let Ok(bytes) = serde_json::to_vec_pretty(manifest) {
                 let _ = std::fs::write(&manifest_path, bytes);
             }
         }
@@ -359,6 +394,7 @@ impl InstanceManager {
             updated_at: now,
         };
         self.core.storage().upsert_instance(&record_row)?;
+        let _ = self.goofs.pin_instance(&instance_id);
         let _ = capability;
         Ok(self.info(&record_row))
     }
@@ -380,6 +416,19 @@ impl InstanceManager {
         if self.lock().contains_key(instance_id) {
             return self.get(instance_id);
         }
+        let readiness = self.goofs.evaluate_instance(instance_id)?;
+        if readiness.status != "ready" {
+            return Err(GoofError::new(
+                "instance_not_ready",
+                format!(
+                    "instance is {}: {}",
+                    readiness.status,
+                    readiness.reasons.join(", ")
+                ),
+            )
+            .with_path(instance_id)
+            .with_expected("resolve readiness with goofs.readiness, resetState or regeneration"));
+        }
         let goof_record = self.goofs.record(&goof_id)?;
         let accepted = self.goofs.runtime_consent(&goof_id)?;
         let permissions = accepted.unwrap_or_else(|| goof_record.authoring.permissions.clone());
@@ -393,6 +442,10 @@ impl InstanceManager {
         runner
             .load(&logic, &config, &grants)
             .map_err(runner_error)?;
+        let state_schema =
+            crate::goofs::candidate::accepted_contract(self.core.storage(), &goof_id)?
+                .map(|accepted| accepted.contract.schema)
+                .unwrap_or_else(|| json!({ "type": "object", "additionalProperties": true }));
         let stored = self
             .core
             .storage()
@@ -400,6 +453,8 @@ impl InstanceManager {
             .map(|(state, _, _)| state);
         let state = stored.unwrap_or_else(|| boot.initial_state.clone());
         let controls = boot.controls.clone();
+        state::validate_value(&state_schema, &state)?;
+        validate_controls(&boot.control_defs, &controls)?;
         runner.preset_host_state(state.clone(), controls.clone());
         runner.start().map_err(runner_error)?;
         let rev = self
@@ -425,6 +480,8 @@ impl InstanceManager {
             rev,
             state: state.clone(),
             controls: controls.clone(),
+            state_schema,
+            control_defs: boot.control_defs.clone(),
             status: "running".to_string(),
             in_flight: HashSet::new(),
         };
@@ -563,6 +620,9 @@ impl InstanceManager {
             theme: default_theme(),
             audio_cues: Vec::new(),
         });
+        for (id, value) in &updates {
+            validate_control_update(&boot.control_defs, id, value)?;
+        }
         if let Some(controls) = boot.controls.as_object_mut() {
             for (id, value) in &updates {
                 controls.insert(id.clone(), value.clone());
@@ -600,12 +660,12 @@ impl InstanceManager {
             active.runner.push_event(event).map_err(runner_error)?;
             active.runner.tick(at_ms).map_err(runner_error)?;
             let effects = self.drain_effects(instance_id, active, at_ms)?;
-            finalize_active(active, effects)
+            finalize_active(active, effects)?
         };
         self.publish_output(instance_id, &record.name, output)
     }
 
-    fn finalize(active: &mut Active, effects: Vec<Value>) -> ActiveOutput {
+    fn finalize(active: &mut Active, effects: Vec<Value>) -> GoofResult<ActiveOutput> {
         finalize_active(active, effects)
     }
 
@@ -689,7 +749,10 @@ impl InstanceManager {
             let effects = self
                 .drain_effects(instance_id, active, now)
                 .unwrap_or_default();
-            Self::finalize(active, effects)
+            match Self::finalize(active, effects) {
+                Ok(output) => output,
+                Err(_) => return,
+            }
         };
         let _ = self.publish_output(instance_id, &record.name, output);
     }
@@ -1168,6 +1231,12 @@ impl InstanceManager {
         active.runner.restore(&bytes).map_err(runner_error)?;
         let state = active.runner.state();
         let controls = active.controls.clone();
+        validate_runtime(
+            &active.state_schema,
+            &active.control_defs,
+            &state,
+            &controls,
+        )?;
         active.state = state.clone();
         active.boot.initial_state = state.clone();
         active.boot.controls = controls.clone();
@@ -1203,6 +1272,12 @@ impl InstanceManager {
         let effects = self.drain_effects(&instance_id, active, at)?;
         let state = active.runner.state();
         let controls = active.controls.clone();
+        validate_runtime(
+            &active.state_schema,
+            &active.control_defs,
+            &state,
+            &controls,
+        )?;
         active.state = state.clone();
         active.boot.initial_state = state.clone();
         active.boot.controls = controls.clone();
@@ -1423,7 +1498,7 @@ fn controls_map(contract: &Value) -> Value {
     Value::Object(map.into_iter().collect())
 }
 
-fn finalize_active(active: &mut Active, effects: Vec<Value>) -> ActiveOutput {
+fn finalize_active(active: &mut Active, effects: Vec<Value>) -> GoofResult<ActiveOutput> {
     let emitted = active.runner.drain_emitted();
     let mut state = active.runner.state();
     let projected = active.runner.controls();
@@ -1438,12 +1513,23 @@ fn finalize_active(active: &mut Active, effects: Vec<Value>) -> ActiveOutput {
     if !state.is_object() {
         state = active.state.clone();
     }
+    if let Err(error) = validate_runtime(
+        &active.state_schema,
+        &active.control_defs,
+        &state,
+        &controls,
+    ) {
+        active
+            .runner
+            .preset_host_state(active.state.clone(), active.controls.clone());
+        return Err(error);
+    }
     active.state = state.clone();
     active.controls = controls.clone();
     active.boot.initial_state = state.clone();
     active.boot.controls = controls.clone();
     active.rev = active.rev.saturating_add(1);
-    ActiveOutput {
+    Ok(ActiveOutput {
         state,
         controls,
         rev: active.rev,
@@ -1451,6 +1537,90 @@ fn finalize_active(active: &mut Active, effects: Vec<Value>) -> ActiveOutput {
         theme: active.boot.theme.clone(),
         effects,
         emitted,
+    })
+}
+
+fn validate_runtime(
+    schema: &Value,
+    control_defs: &Value,
+    state: &Value,
+    controls: &Value,
+) -> GoofResult<()> {
+    state::validate_value(schema, state)?;
+    validate_controls(control_defs, controls)
+}
+
+fn validate_controls(control_defs: &Value, controls: &Value) -> GoofResult<()> {
+    let Some(map) = controls.as_object() else {
+        return Err(
+            GoofError::new("control_invalid", "controls must be an object").with_path("controls"),
+        );
+    };
+    for (id, value) in map {
+        validate_control_update(control_defs, id, value)?;
+    }
+    Ok(())
+}
+
+fn validate_control_update(control_defs: &Value, id: &str, value: &Value) -> GoofResult<()> {
+    let defs = control_defs
+        .get("controls")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    let Some(def) = defs
+        .iter()
+        .find(|def| def.get("id").and_then(Value::as_str) == Some(id))
+    else {
+        return Err(
+            GoofError::new("control_unknown", "control is not declared by the contract")
+                .with_path(format!("controls.{id}")),
+        );
+    };
+    let kind = def.get("kind").and_then(Value::as_str).unwrap_or_default();
+    let path = format!("controls.{id}");
+    let ok = match kind {
+        "slider" => {
+            let Some(number) = value.as_f64().filter(|number| number.is_finite()) else {
+                return Err(
+                    GoofError::new("control_invalid", "slider control must be a number")
+                        .with_path(path),
+                );
+            };
+            let min_ok = def
+                .get("min")
+                .and_then(Value::as_f64)
+                .is_none_or(|min| number >= min);
+            let max_ok = def
+                .get("max")
+                .and_then(Value::as_f64)
+                .is_none_or(|max| number <= max);
+            min_ok && max_ok
+        }
+        "toggle" => value.is_boolean(),
+        "select" => {
+            let Some(text) = value.as_str() else {
+                return Err(
+                    GoofError::new("control_invalid", "select control must be a string")
+                        .with_path(path),
+                );
+            };
+            def.get("options")
+                .and_then(Value::as_array)
+                .is_none_or(|options| options.iter().any(|option| option.as_str() == Some(text)))
+        }
+        "text" => value.is_string(),
+        "button" => value.is_boolean(),
+        _ => false,
+    };
+    if ok {
+        Ok(())
+    } else {
+        Err(GoofError::new(
+            "control_invalid",
+            format!("control value does not fit a {kind} control"),
+        )
+        .with_path(path))
     }
 }
 
