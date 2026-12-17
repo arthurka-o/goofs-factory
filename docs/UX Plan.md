@@ -32,70 +32,46 @@ Rules: live-operation actions never live at rung 5; destructive or rare actions 
 rung 5 with confirmation; one canonical home per action; navigation must not destroy active
 live or agent context.
 
-## Verified current state
+## Current state
 
-Confirmed in the current code:
+P0 is implemented and covered by `e2e/flows/rune-ui.mjs`:
 
-- **Live control is buried.** `screens/studio.rs::view` renders Details, Permissions,
-  State, Control panel, Candidates in that order. `app.rs::sidebar` lists only the first
-  8 goofs (from the name-sorted `Snapshot`), with no running/attention indicators and no
-  instances section.
-- **Dashboard instances are passive.** `screens/dashboard.rs::instances_card` sends
-  `Command::Focus` but does not navigate or offer Start/Stop/Open. The overlay URL is
-  read-only `.truncate()` text. No Rune preview surface exists; the candidate pipeline
-  captures browser previews in `goofs/preview.rs`, but `Snapshot` only carries
-  `CandidateRow::preview_status`, not captures or screenshots.
-- **Attention is scattered.** Approvals and codemode waits render only in
-  `screens/customize.rs::side_pane`, and `model.rs::build` filters `approvals` and
-  `snapshots` to the focused session. OBS pending confirmations appear only in
-  `screens/settings.rs::obs_card`; Dashboard only shows the count as a warning.
-- **Settings rail is fake.** `screens/settings.rs::rail` rows have no `on_press`;
-  "General" is hardcoded selected. Every card stacks in one scroll, including
-  `server_card` with library sync, updates, install and rollback inside it.
-- **Duplicated controls diverge.** Dashboard and Settings render different OBS/Twitch
-  cards (Dashboard has no OBS address/password/write mode, no Twitch device code and no
-  confirmations). Theme toggles exist in the titlebar, Dashboard workspace card and
-  Settings appearance card. Refresh exists in the titlebar and every page header, while
-  `bridge.rs::TICK` republishes snapshots every 1500 ms.
-- **Create/customize entry points diverge.** `+ New goof`, Dashboard "New session",
-  Customize "New session", Library "Create with AI" and palette "New session"/"New goof"
-  create blank sessions with inconsistent titles. `shortcuts.rs` labels `mod+n` "New
-  goof", but `mod.rs::on_key` creates a session titled "New session"; the palette gives
-  that shortcut to "New session" and has a second "New goof" entry. The session list has no
-  search, rename, archive or goof association. `Customize` uses fixed 240 px sessions and
-  320 px side pane columns; at a 1280 px window the transcript gets about 448 px.
-- **Palette is a small command list.** `app.rs::palette` replaces only the main panel (no
-  scrim/modal), has 10 static commands, no goofs/sessions/settings/integrations despite the
-  titlebar copy "Search goofs and commands", and defaults its placeholder to "Search the
-  commands". Rows are click-only; `mod.rs::on_key` handles only Escape (no arrows, Enter,
-  Home/End, selection or query reset). The titlebar "search" is a button.
-- **Library hides live actions.** `screens/library.rs::goof_card` offers Open, Export and
-  (for curated) "Edit a copy"; no Run/Control/Open overlay. Import is a raw path field;
-  metadata shows files/scenarios/permissions; there is no delete UI and fork appears only
-  as an import decision.
-- **Feedback and accessibility are thin.** `app.rs::toast_card` is one non-overlay card
-  appended at the bottom of the main panel. Buttons have no pending/disabled states, empty
-  states are text-only, and destructive actions (Replace import, panel withdraw/rollback,
-  rotate keys, sign out, update install/rollback) have no confirmation. No icon system;
-  `border_focus` is defined in `theme.rs` but unused; interactive rows lack explicit
-  roles/labels beyond what Rune provides.
-- **Validating curated goofs is broken in the Rune path.** Studio shows "Validate" for any
-  focused goof, but `bridge.rs::validate_goof` reads only
-  `workspace.goof_dir(goof_id)` with `GoofOrigin::Workspace`, so a curated goof that has
-  not been copied into the workspace reports "The goof did not load".
-- **Theme tokens already follow OpenCode v2.** `theme.rs` matches
-  `docs/OpenCode Design Reference.md` (blue accent `#3b5cf6`). The old web brand green in
-  `memory/projects/goofs-factory/brand-and-icon.md` is not in the native theme; choosing an
-  accent is an explicit design decision, not a missing token.
+- **Live-first sidebar.** The LIVE section lists instances with status dots, status badges,
+  attention marks and navigation to Studio. Every goof is rendered in a scrollable list
+  with running, stale, error and attention indicators.
+- **Control-first Studio and live actions.** Studio renders the Control panel before
+  diagnostics and exposes Start/Stop, Open overlay, Copy URL and Validate. Dashboard and
+  Library instance/goof rows expose Start/Stop and Open overlay; curated Validate resolves
+  the built-in source. Test mode reports the overlay URL without spawning a browser.
+- **Global attention.** `Snapshot.attention` collects pending approvals, codemode waits,
+  OBS confirmations, stale/failed workspace goofs and available updates across sessions.
+  The sidebar links to a Needs-attention page with badge count and in-place actions.
+  Dashboard OBS pending state links to it.
+- **Real Settings pages.** The settings rail navigates one page at a time through General,
+  Appearance, Shortcuts, Twitch, OBS, Models & Voice, Server & Updates, Extensions, Local
+  service and Workspace. Dashboard shows compact integration status rows with Manage jumps.
+- **One New goof flow.** Sidebar, Dashboard, Library, palette and `mod+n` all create a
+  session titled "New goof" and open Customize AI. Customize has session search, rename,
+  collapsible side pane, a goal composer empty state and candidate accept/reject status.
+- **Supporting fixes.** `Snapshot.focus` keeps the window focused on worker-created
+  sessions; OBS pending rows load globally; headless RPC exposes `ui.resize` and
+  `ui.setInput`; storage session timestamps read the right columns.
 
-### Corrections to the first brief
+Still open in the work breakdown:
 
-- "Customize AI" in the sidebar navigates to the screen; it does not create a session.
-  Only "+ New goof" creates one from the sidebar.
-- Library does expose a fork/copy path for curated goofs ("Edit a copy" -> `CreateGoof`)
-  and a Fork decision for imports; what is missing is Run/Control and delete.
-- Browser preview capture exists in the backend candidate pipeline; the missing piece is
-  the Rune snapshot/preview surface, not the capture code itself.
+- The command palette remains an inline static command list with no modal scrim, grouped
+  fuzzy results or arrow/Enter/Home/End selection (P1-1).
+- Buttons have no pending state; notices are one inline toast; destructive actions have no
+  confirmation (P1-2).
+- Library import is still a raw path field; delete and CTA empty states are missing
+  (P1-3).
+- Candidate preview captures and console reports are not in `Snapshot` yet (P1-4).
+- Icons, focus rings, explicit accessibility roles/labels and keyboard order are pending
+  (P1-5).
+- The chrome accent is still the OpenCode blue; the brand-green decision is open (P2-1).
+- Session archive and goof association are optional follow-ups.
+- Theme toggles remain in both the titlebar and Settings Appearance; refresh remains in
+  the titlebar and page headers.
 
 ## Work breakdown
 
@@ -136,8 +112,8 @@ Rust unit tests. Verify with `node scripts/check.mjs` and `node e2e/run.mjs rune
 - [x] Expose all pending approvals, codemode waits, OBS confirmations, stale/failed goofs
   and available updates in `Snapshot` (do not drop non-focused sessions in `model.rs`).
 - [x] Add one "Needs attention" list/strip reachable from the sidebar, with badge counts on
-  nav rows. Clicking an item focuses the session/instance/goof and reveals Allow/Deny,
-  Connect or Update actions in place.
+  nav rows. Each item offers its context jump and Allow/Deny, Connect or Update actions in
+  place.
 - [x] Make Dashboard's OBS pending warning actionable instead of display-only.
 - Files: `model.rs`, `app.rs`, `widgets.rs`, `screens/customize.rs`,
   `screens/settings.rs`, `screens/dashboard.rs`.
@@ -160,15 +136,16 @@ Rust unit tests. Verify with `node scripts/check.mjs` and `node e2e/run.mjs rune
 
 ### P0-5 One New goof and Customize AI flow
 
-- [x] Keep one "New goof" action that opens Customize with a goal composer/quick-start
-  input; make "Customize AI" session history/search. Remove duplicate blank "New session"
-  buttons from page headers.
+- [x] Keep one "New goof" action that opens Customize with a new session and goal
+  composer; make "Customize AI" session history/search. Remove duplicate blank "New
+  session" buttons from page headers.
 - [x] Make `mod+n`, palette labels, shortcut labels and command behavior agree ("New
   goof"); fix the duplicate palette entries.
 - [x] Add session search and rename, and make the side pane collapsible so the transcript is
   readable at 1280 px.
 - [ ] Optional follow-up: session archive and goof association.
-- [x] Move candidate review/preview/accept close to the session, not only in Studio.
+- [x] Move candidate review/status/accept close to the session, not only in Studio;
+  captures stay in P1-4.
 - Files: `app.rs`, `mod.rs`, `shortcuts.rs`, `screens/customize.rs`,
   `screens/dashboard.rs`, `screens/library.rs`, `bridge.rs`.
 - Acceptance: only one create path exists per surface; `mod+n` label matches created
