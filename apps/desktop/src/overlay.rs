@@ -742,8 +742,8 @@ async fn pair(
 
 async fn health() -> Response {
     let payload = HealthResponse {
-        version: env!("CARGO_PKG_VERSION").to_string(),
-        app_release: format!("goofs-factory/{}", env!("CARGO_PKG_VERSION")),
+        version: crate::build_info::VERSION.to_string(),
+        app_release: format!("goofs-factory/{}", crate::build_info::VERSION),
         ok: true,
     };
     (StatusCode::OK, axum::Json(payload)).into_response()

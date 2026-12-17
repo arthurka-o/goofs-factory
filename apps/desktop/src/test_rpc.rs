@@ -149,7 +149,7 @@ pub fn default_registry(state: AppState) -> MethodRegistry {
     registry.register("ping", move |_| {
         Ok(json!({
             "pong": true,
-            "version": env!("CARGO_PKG_VERSION"),
+            "version": crate::build_info::VERSION,
             "pid": std::process::id(),
         }))
     });
