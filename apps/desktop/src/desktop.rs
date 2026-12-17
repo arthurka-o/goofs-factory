@@ -1,14 +1,13 @@
 //! The desktop service layer: the goofs, agent, integrations and running instances.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex, RwLock};
 
 use base64::Engine as _;
 use serde_json::{Value, json};
 
 use crate::agent::AgentService;
-use crate::core::{AppCore, AppState};
+use crate::core::{AppCore, AppState, PairingRegistry};
 use crate::goofs::error::{GoofError, GoofResult};
 use crate::goofs::hooks::{
     GoofTestHost, Hooks, PreviewCapture, PreviewCaptureRequest, PreviewForkRequest, PreviewState,
@@ -37,7 +36,8 @@ use crate::integrations::twitch::{
     TwitchService, TwitchStatus, TwitchToken, all_scopes, scopes_for_binding,
 };
 use crate::integrations::usage::{
-    FileUsageSink, PersistedUsageCounter, UsageBudget, UsageLedger, UsageSink,
+    HttpVendorUsageClient, PersistedUsageCounter, StorageUsageSink, UsageBudget, UsageCredential,
+    UsageLedger, UsageSink, UsageWindow, VendorUsageClient, VendorUsageReader,
 };
 use crate::integrations::{DEFAULT_BYOK_ACCOUNT, DEFAULT_LLM_VENDOR, DEFAULT_TTS_VENDOR};
 use crate::overlay::{AssetCatalog, OverlayBus};
@@ -2351,7 +2351,24 @@ pub struct DesktopServices {
     pub server: ServerClient,
     pub server_auth: Mutex<Option<crate::integrations::server::ServerAuthorization>>,
     pub usage: UsageLedger,
-    pub usage_path: PathBuf,
+    pub pairing: Arc<Mutex<PairingRegistry>>,
+}
+
+/// Reads the optional local budgets stored by the settings screen.
+pub fn usage_budget_from_storage(storage: &crate::storage::Storage) -> UsageBudget {
+    let setting = |key: &str| {
+        storage
+            .setting(key)
+            .ok()
+            .flatten()
+            .and_then(|raw| raw.trim().parse::<f64>().ok())
+            .filter(|value| value.is_finite() && *value > 0.0)
+    };
+    UsageBudget {
+        llm_units: setting("integration.llm.budget"),
+        tts_units: setting("integration.tts.budget"),
+        ..UsageBudget::default()
+    }
 }
 
 impl DesktopServices {
@@ -2361,11 +2378,12 @@ impl DesktopServices {
             .unwrap_or_else(|| core.paths().resources.join("overlay"));
         let assets = Arc::new(RwLock::new(AssetCatalog::load(&dist)));
         let bus = OverlayBus::default();
-        let usage_path = core.paths().root.join("usage.jsonl");
-        let sink: Arc<dyn UsageSink> = Arc::new(FileUsageSink::open(usage_path.clone()));
+        let pairing = Arc::new(Mutex::new(PairingRegistry::default()));
+        let sink: Arc<dyn UsageSink> =
+            Arc::new(StorageUsageSink::new(Arc::new(core.storage().clone())));
         let usage = UsageLedger::new(
             Arc::new(PersistedUsageCounter::new(sink)),
-            UsageBudget::default(),
+            usage_budget_from_storage(core.storage()),
         );
         let test_mode = core.mode().test_mode;
         let goof_model: Option<Arc<dyn crate::goofs::hooks::ModelBroker>> = if test_mode {
@@ -2452,8 +2470,86 @@ impl DesktopServices {
             server,
             server_auth: Mutex::new(None),
             usage,
-            usage_path,
+            pairing,
         })
+    }
+
+    /// Reloads the local budgets after the settings screen stores a new value.
+    pub fn reload_usage_budget(&self) {
+        self.usage
+            .set_budget(usage_budget_from_storage(self.core.storage()));
+    }
+
+    /// Reads vendor usage through the HTTP adapters, falling back to the local ledger.
+    pub fn vendor_usage_report(&self, params: &Value) -> GoofResult<Value> {
+        let vendor = param_text(params, &["vendor"])
+            .unwrap_or_else(|| DEFAULT_LLM_VENDOR.to_string())
+            .to_ascii_lowercase();
+        let account = param_text(params, &["account", "byokAccount"])
+            .unwrap_or_else(|| DEFAULT_BYOK_ACCOUNT.to_string());
+        let hours = param_u64(params, &["hours", "windowHours", "window_hours"])
+            .unwrap_or(24)
+            .clamp(1, 24 * 31) as i64;
+        let base_url = param_text(params, &["baseUrl", "base_url", "endpoint"]).unwrap_or_else(
+            || match vendor.as_str() {
+                "anthropic" => "https://api.anthropic.com".to_string(),
+                "openrouter" => "https://openrouter.ai".to_string(),
+                _ => "https://api.openai.com".to_string(),
+            },
+        );
+        let credential = match param_text(params, &["credential", "credentialKind"]).as_deref() {
+            Some(raw) if raw.eq_ignore_ascii_case("admin") => UsageCredential::AdminKey,
+            _ => UsageCredential::LocalKey,
+        };
+        let secrets = self.core.secrets().clone();
+        let client: Arc<dyn VendorUsageClient> = match vendor.as_str() {
+            "openai" => Arc::new(
+                HttpVendorUsageClient::openai(
+                    account.clone(),
+                    base_url.clone(),
+                    credential,
+                    secrets,
+                )
+                .map_err(|error| GoofError::new("not_configured", error.to_string()))?
+                .allow_loopback(self.core.mode().test_mode),
+            ),
+            "anthropic" => Arc::new(
+                HttpVendorUsageClient::anthropic(
+                    account.clone(),
+                    base_url.clone(),
+                    credential,
+                    secrets,
+                )
+                .map_err(|error| GoofError::new("not_configured", error.to_string()))?
+                .allow_loopback(self.core.mode().test_mode),
+            ),
+            "openrouter" => Arc::new(
+                HttpVendorUsageClient::openrouter(
+                    account.clone(),
+                    base_url.clone(),
+                    credential,
+                    secrets,
+                )
+                .map_err(|error| GoofError::new("not_configured", error.to_string()))?
+                .allow_loopback(self.core.mode().test_mode),
+            ),
+            other => {
+                return Err(GoofError::new(
+                    "invalid_request",
+                    format!("unknown usage vendor: {other}"),
+                )
+                .with_path("vendor"));
+            }
+        };
+        let local: Arc<dyn UsageSink> =
+            Arc::new(StorageUsageSink::new(Arc::new(self.core.storage().clone())));
+        let reader = VendorUsageReader::new(client, local);
+        let report = reader.report(&vendor, &account, UsageWindow::last_hours(hours));
+        Ok(json!({
+            "report": report,
+            "totalUnits": report.total_units(),
+            "hours": hours,
+        }))
     }
 
     /// Starts the server PKCE authorization and stores the pending callback.
@@ -2671,9 +2767,13 @@ fn env_text(names: &[&str]) -> Option<String> {
 fn check_local_usage_limits(
     params: &Value,
     usage: &UsageLedger,
+    kind: &str,
+    vendor: &str,
+    account: &str,
     projected_units: f64,
 ) -> GoofResult<()> {
     let snapshot = usage.snapshot();
+    let budget = usage.budget();
     let max_calls = param_u64(
         params,
         &[
@@ -2688,14 +2788,13 @@ fn check_local_usage_limits(
     .or_else(|| {
         env_number(&["GOOFS_TEST_USAGE_MAX_CALLS", "GOOFS_TEST_MAX_CALLS_PER_RUN"])
             .map(|value| value.max(0.0).trunc() as u64)
-    });
-    if let Some(limit) = max_calls
-        && u64::from(snapshot.calls_this_run) >= limit
-    {
+    })
+    .unwrap_or(u64::from(budget.max_calls_per_run));
+    if u64::from(snapshot.calls_this_run) >= max_calls {
         return Err(GoofError::new(
             "run_limit_reached",
             format!(
-                "the local run limit of {limit} calls is reached ({} used)",
+                "the local run limit of {max_calls} calls is reached ({} used)",
                 snapshot.calls_this_run
             ),
         )
@@ -2718,9 +2817,12 @@ fn check_local_usage_limits(
             "GOOFS_TEST_LLM_BUDGET",
         ])
     })
-    .or(usage.budget().max_units);
+    .or_else(|| budget.max_units_for(kind));
     if let Some(limit) = max_units {
-        let used = snapshot.settled_units + snapshot.reserved_units;
+        let settled = usage
+            .settled_total(vendor, account)
+            .unwrap_or(snapshot.settled_units);
+        let used = settled.max(snapshot.settled_units) + snapshot.reserved_units;
         if limit < 0.0 || used + projected_units.max(0.0) > limit {
             return Err(GoofError::new(
                 "budget_exceeded",
@@ -2847,10 +2949,53 @@ pub(crate) fn complete_llm_with(
         .to_request()
         .estimate()
         .worst_case(max_output_tokens);
+    let managed =
+        integration_mode(core, "integration.llm.mode", params).eq_ignore_ascii_case("managed");
+    let (usage_vendor, usage_account, byok_vendor, byok_account): (
+        String,
+        String,
+        Option<LlmVendor>,
+        Option<String>,
+    ) = if managed {
+        ("managed".to_string(), "managed".to_string(), None, None)
+    } else {
+        let setting_vendor = core
+            .storage()
+            .setting("integration.llm.vendor")
+            .ok()
+            .flatten();
+        let vendor = parse_llm_vendor(
+            param_text(params, &["vendor", "provider"])
+                .as_deref()
+                .or(setting_vendor.as_deref())
+                .or(env_text(&["GOOFS_TEST_LLM_VENDOR"]).as_deref()),
+        )?;
+        let setting_account = core
+            .storage()
+            .setting("integration.llm.account")
+            .ok()
+            .flatten();
+        let account = param_text(params, &["account", "byokAccount"])
+            .or(setting_account)
+            .unwrap_or_else(|| DEFAULT_BYOK_ACCOUNT.to_string());
+        (
+            vendor.name().to_string(),
+            account.clone(),
+            Some(vendor),
+            Some(account),
+        )
+    };
     let usage = usage.clone();
-    check_local_usage_limits(params, &usage, projected)?;
+    check_local_usage_limits(
+        params,
+        &usage,
+        "llm",
+        &usage_vendor,
+        &usage_account,
+        projected,
+    )?;
 
-    if integration_mode(core, "integration.llm.mode", params).eq_ignore_ascii_case("managed") {
+    if managed {
         let server = server_client_for(core);
         let base_url = server.base_url().map_err(server_error)?;
         server.ensure_session().map_err(server_error)?;
@@ -2908,25 +3053,8 @@ pub(crate) fn complete_llm_with(
         }));
     }
 
-    let setting_vendor = core
-        .storage()
-        .setting("integration.llm.vendor")
-        .ok()
-        .flatten();
-    let vendor = parse_llm_vendor(
-        param_text(params, &["vendor", "provider"])
-            .as_deref()
-            .or(setting_vendor.as_deref())
-            .or(env_text(&["GOOFS_TEST_LLM_VENDOR"]).as_deref()),
-    )?;
-    let setting_account = core
-        .storage()
-        .setting("integration.llm.account")
-        .ok()
-        .flatten();
-    let account = param_text(params, &["account", "byokAccount"])
-        .or(setting_account)
-        .unwrap_or_else(|| DEFAULT_BYOK_ACCOUNT.to_string());
+    let vendor = byok_vendor.expect("the byok vendor was resolved before the budget check");
+    let account = byok_account.expect("the byok account was resolved before the budget check");
     let mut byok = ByokLlmConfig::new(vendor, account);
     let base_url = param_text(params, &["baseUrl", "base_url", "endpoint"])
         .or_else(|| env_text(&["GOOFS_TEST_LLM_BASE_URL", "GOOFS_BYOK_LLM_BASE_URL"]));
@@ -2985,10 +3113,46 @@ fn speak_tts_with(core: &AppCore, usage: &UsageLedger, params: &Value) -> GoofRe
         return Err(GoofError::new("invalid_request", "text must not be empty").with_path("text"));
     }
     let chars = text.chars().count() as f64;
+    let managed =
+        integration_mode(core, "integration.tts.mode", params).eq_ignore_ascii_case("managed");
+    let (usage_vendor, usage_account, vendor_kind, vendor_account): (
+        String,
+        String,
+        Option<TtsVendorKind>,
+        Option<String>,
+    ) = if managed {
+        ("managed".to_string(), "managed".to_string(), None, None)
+    } else {
+        let setting_vendor = core
+            .storage()
+            .setting("integration.tts.vendor")
+            .ok()
+            .flatten();
+        let kind = parse_tts_vendor_kind(
+            param_text(params, &["vendor", "vendorKind", "kind"])
+                .as_deref()
+                .or(setting_vendor.as_deref())
+                .or(env_text(&["GOOFS_TEST_TTS_VENDOR"]).as_deref()),
+        )?;
+        let setting_account = core
+            .storage()
+            .setting("integration.tts.account")
+            .ok()
+            .flatten();
+        let account = param_text(params, &["account", "byokAccount"])
+            .or(setting_account)
+            .unwrap_or_else(|| DEFAULT_BYOK_ACCOUNT.to_string());
+        (
+            kind.name().to_string(),
+            account.clone(),
+            Some(kind),
+            Some(account),
+        )
+    };
     let usage = usage.clone();
-    check_local_usage_limits(params, &usage, chars)?;
+    check_local_usage_limits(params, &usage, "tts", &usage_vendor, &usage_account, chars)?;
 
-    if integration_mode(core, "integration.tts.mode", params).eq_ignore_ascii_case("managed") {
+    if managed {
         let server = server_client_for(core);
         let base_url = server.base_url().map_err(server_error)?;
         server.ensure_session().map_err(server_error)?;
@@ -3041,25 +3205,8 @@ fn speak_tts_with(core: &AppCore, usage: &UsageLedger, params: &Value) -> GoofRe
         }));
     }
 
-    let setting_vendor = core
-        .storage()
-        .setting("integration.tts.vendor")
-        .ok()
-        .flatten();
-    let kind = parse_tts_vendor_kind(
-        param_text(params, &["vendor", "vendorKind", "kind"])
-            .as_deref()
-            .or(setting_vendor.as_deref())
-            .or(env_text(&["GOOFS_TEST_TTS_VENDOR"]).as_deref()),
-    )?;
-    let setting_account = core
-        .storage()
-        .setting("integration.tts.account")
-        .ok()
-        .flatten();
-    let account = param_text(params, &["account", "byokAccount"])
-        .or(setting_account)
-        .unwrap_or_else(|| DEFAULT_BYOK_ACCOUNT.to_string());
+    let kind = vendor_kind.expect("the tts vendor was resolved before the budget check");
+    let account = vendor_account.expect("the tts account was resolved before the budget check");
     let mut vendor = VendorTtsConfig::new(kind, account);
     let base_url = param_text(params, &["baseUrl", "base_url", "endpoint"])
         .or_else(|| env_text(&["GOOFS_TEST_TTS_BASE_URL", "GOOFS_BYOK_TTS_BASE_URL"]));
@@ -3474,25 +3621,90 @@ pub fn register_test_methods(registry: &mut crate::test_rpc::MethodRegistry, sta
         });
     }
     {
+        let rpc_state = state.clone();
+        registry.register("overlay.pair", move |params| {
+            let params = params.unwrap_or_else(|| json!({}));
+            let instance_id = param_text(&params, &["instanceId", "instance_id"]);
+            let pairing = rpc_state
+                .services()
+                .pairing
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .issue(instance_id.clone());
+            Ok(json!({
+                "code": pairing.code,
+                "instanceId": pairing.instance_id,
+                "expiresAt": pairing.expires_at_ms,
+            }))
+        });
+    }
+    {
+        let rpc_state = state.clone();
+        registry.register("overlay.rotate", move |params| {
+            let params = params.unwrap_or_else(|| json!({}));
+            let instance_id = param_text(&params, &["instanceId", "instance_id"]);
+            match instance_id {
+                Some(instance) => {
+                    let key = rpc_state
+                        .core()
+                        .rotate_instance_capability(&instance)
+                        .map_err(|error| RpcError::new("storage_error", error.to_string()))?;
+                    Ok(json!({ "key": key, "instanceId": instance, "install": false }))
+                }
+                None => {
+                    let key = rpc_state
+                        .core()
+                        .rotate_install_capability()
+                        .map_err(|error| RpcError::new("storage_error", error.to_string()))?;
+                    Ok(json!({ "key": key, "instanceId": null, "install": true }))
+                }
+            }
+        });
+    }
+    {
         let usage = services.usage.clone();
-        let usage_path = services.usage_path.clone();
+        let storage = services.core.storage().clone();
         registry.register("usage.read", move |params| {
             let _ = params;
             let snapshot = usage.snapshot();
-            let entries: Vec<Value> = std::fs::read_to_string(&usage_path)
-                .ok()
-                .map(|raw| {
-                    raw.lines()
-                        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-                        .collect()
-                })
-                .unwrap_or_default();
+            let entries: Vec<Value> = storage
+                .usage_entries()
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|record| serde_json::to_value(record).ok())
+                .collect();
             Ok(json!({
                 "snapshot": snapshot,
                 "budget": usage.budget(),
                 "remainingUnits": snapshot.remaining_units(),
                 "entries": entries,
             }))
+        });
+    }
+    {
+        let rpc_state = state.clone();
+        registry.register("settings.set", move |params| {
+            let params = params.unwrap_or_else(|| json!({}));
+            let key = param_text(&params, &["key"])
+                .ok_or_else(|| RpcError::new("invalid_request", "key is required"))?;
+            let value = param_text(&params, &["value"]).unwrap_or_default();
+            rpc_state
+                .core()
+                .storage()
+                .set_setting(&key, &value)
+                .map_err(|error| RpcError::new("storage_error", error.to_string()))?;
+            rpc_state.services().reload_usage_budget();
+            Ok(json!({ "key": key, "value": value }))
+        });
+    }
+    {
+        let rpc_state = state.clone();
+        registry.register("usage.vendor", move |params| {
+            let params = params.unwrap_or_else(|| json!({}));
+            rpc_state
+                .services()
+                .vendor_usage_report(&params)
+                .map_err(to_rpc)
         });
     }
     {

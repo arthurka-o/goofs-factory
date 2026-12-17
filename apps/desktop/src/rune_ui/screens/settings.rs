@@ -9,7 +9,7 @@ use crate::rune_ui::model::{
 };
 use crate::rune_ui::theme::{Pal, Tone, UI, UI_MED, UI_SMALL};
 use crate::rune_ui::widgets::{
-    badge, divider, key_value, nav_row, neutral_button, section, status_dot, titled_card,
+    badge, button, divider, key_value, nav_row, neutral_button, section, status_dot, titled_card,
 };
 use crate::rune_ui::{Command, Ui};
 
@@ -40,10 +40,12 @@ pub fn view(state: &Ui, pal: &Pal) -> El {
                     .child(appearance_card(state, pal))
                     .child(twitch_card(state, pal))
                     .child(server_card(state, pal))
+                    .child(service_card(state, pal))
                     .child(obs_card(state, pal))
                     .child(model_card(state, pal, "Language model", "llm"))
                     .child(model_card(state, pal, "Voice", "tts"))
                     .child(usage_card(state, pal))
+                    .child(extensions_card(state, pal))
                     .child(workspace_card(state, pal))
                     .scroll(rune::ScrollSpec::default())
                     .shrink()
@@ -303,6 +305,186 @@ fn server_card(state: &Ui, pal: &Pal) -> El {
                     .on_press(|s: &mut Ui| s.send(Command::UpdatesCheck)),
             ),
     );
+    if let Some(update) = state.snapshot.update.as_ref() {
+        if update.available {
+            out = out.child(key_value(
+                pal,
+                "Update",
+                &format!("{} · sequence {}", update.release_id, update.sequence),
+            ));
+            if let Some(path) = update.downloaded_path.as_ref() {
+                out = out.child(key_value(pal, "Downloaded", path));
+            } else {
+                out = out.child(
+                    neutral_button(pal, "Download update")
+                        .on_press(|s: &mut Ui| s.send(Command::UpdatesDownload)),
+                );
+            }
+        } else {
+            out = out.child(status_dot(
+                pal,
+                "No newer release on this channel",
+                Tone::Muted,
+            ));
+        }
+    }
+    out
+}
+
+fn extensions_card(state: &Ui, pal: &Pal) -> El {
+    let extensions = &state.snapshot.extensions;
+    let mut out = titled_card(
+        pal,
+        "Extensions",
+        Some("Extension packs contribute only after consent"),
+    );
+    out = out.child(
+        row()
+            .w_full()
+            .gap(8.0)
+            .items_center()
+            .child(
+                crate::rune_ui::widgets::field(
+                    pal,
+                    state.input("extensions.path"),
+                    "/path/to/extension-pack",
+                )
+                .grow(1.0)
+                .on_edit(|s: &mut Ui| s.input_mut("extensions.path")),
+            )
+            .child(neutral_button(pal, "Install pack").on_press(|s: &mut Ui| {
+                let path = s.input_text("extensions.path");
+                if !path.trim().is_empty() {
+                    s.send(Command::ExtensionInstall { path });
+                }
+            })),
+    );
+    if extensions.is_empty() {
+        out = out.child(status_dot(pal, "No extension is installed", Tone::Muted));
+        return out;
+    }
+    for extension in extensions {
+        out = out.child(divider(pal));
+        out = out.child(key_value(
+            pal,
+            "Pack",
+            &format!("{}@{}", extension.id, extension.version),
+        ));
+        out = out.child(key_value(pal, "Status", &extension.status));
+        out = out.child(key_value(pal, "Tree", &extension.tree_sha256));
+        if let Some(rejected) = extension.rejected.as_ref() {
+            out = out.child(status_dot(pal, rejected, Tone::Danger));
+        }
+        let mut actions = row().w_full().gap(8.0).wrap();
+        let id = extension.id.clone();
+        let version = extension.version.clone();
+        let tree = extension.tree_sha256.clone();
+        if extension.active {
+            let id = id.clone();
+            let version = version.clone();
+            let tree = tree.clone();
+            actions = actions.child(neutral_button(pal, "Withdraw").on_press(move |s: &mut Ui| {
+                s.send(Command::ExtensionConsent {
+                    id: id.clone(),
+                    version: version.clone(),
+                    tree_sha256: tree.clone(),
+                    granted: false,
+                })
+            }));
+        } else {
+            if extension.needs_consent {
+                let id = id.clone();
+                let version = version.clone();
+                let tree = tree.clone();
+                actions = actions.child(button(pal, "Allow").on_press(move |s: &mut Ui| {
+                    s.send(Command::ExtensionConsent {
+                        id: id.clone(),
+                        version: version.clone(),
+                        tree_sha256: tree.clone(),
+                        granted: true,
+                    })
+                }));
+            }
+            actions = actions.child(neutral_button(pal, "Reload").on_press(move |s: &mut Ui| {
+                s.send(Command::ExtensionReload {
+                    id: id.clone(),
+                    version: version.clone(),
+                })
+            }));
+        }
+        out = out.child(actions);
+    }
+    out
+}
+
+fn service_card(state: &Ui, pal: &Pal) -> El {
+    let service = &state.snapshot.integrations.service;
+    let mut out = titled_card(
+        pal,
+        "Local service",
+        Some("The loopback overlay server and its capabilities"),
+    );
+    out = out.child(key_value(pal, "URL", &service.url));
+    if service.re_pair_required {
+        out = out.child(status_dot(
+            pal,
+            "The preferred port was busy; update the browser sources to the new URL",
+            Tone::Warning,
+        ));
+        for url in &service.re_pair_urls {
+            out = out.child(key_value(pal, "Browser source", url));
+        }
+    } else {
+        out = out.child(status_dot(
+            pal,
+            "The server is on its stable port",
+            Tone::Muted,
+        ));
+    }
+    if let Some(code) = service.pairing_code.as_ref() {
+        let label = match service.pairing_instance.as_ref() {
+            Some(instance) => format!("{code} (instance {instance})"),
+            None => format!("{code} (install)"),
+        };
+        out = out.child(key_value(pal, "Pairing code", &label));
+    }
+    let pair_instance = state
+        .snapshot
+        .integrations
+        .obs
+        .instance_id
+        .clone()
+        .or_else(|| {
+            state
+                .snapshot
+                .instances
+                .first()
+                .map(|instance| instance.id.clone())
+        });
+    let rotate_instance = pair_instance.clone();
+    let mut buttons = row().w_full().gap(8.0).wrap();
+    buttons = buttons.child(neutral_button(pal, "Issue pairing code").on_press(
+        move |s: &mut Ui| {
+            s.send(Command::OverlayPair {
+                instance_id: pair_instance.clone(),
+            })
+        },
+    ));
+    if let Some(instance) = rotate_instance {
+        buttons = buttons.child(neutral_button(pal, "Rotate instance key").on_press(
+            move |s: &mut Ui| {
+                s.send(Command::OverlayRotate {
+                    instance_id: Some(instance.clone()),
+                })
+            },
+        ));
+    }
+    buttons = buttons.child(
+        neutral_button(pal, "Rotate install key").on_press(|s: &mut Ui| {
+            s.send(Command::OverlayRotate { instance_id: None });
+        }),
+    );
+    out = out.child(buttons);
     out
 }
 

@@ -1,4 +1,4 @@
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -22,7 +22,12 @@ export default async function run() {
           apiKeyHeader: req.headers["x-api-key"] || "",
           body,
         });
-        if ((req.url || "").endsWith("/chat/completions")) {
+        if ((req.url || "").startsWith("/v1/organization/usage/completions")) {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({
+            data: [{ results: [{ input_tokens: 21, output_tokens: 9, num_model_requests: 2 }] }],
+          }));
+        } else if ((req.url || "").endsWith("/chat/completions")) {
           res.writeHead(200, { "content-type": "application/json" });
           res.end(JSON.stringify({
             choices: [{ message: { content: "vendor says hello" } }],
@@ -259,6 +264,32 @@ export default async function run() {
     assert(usageAfterByok.entries.some((entry) => entry.operation === "llm.complete" && String(entry.kind).toLowerCase() === "settle"), "llm usage is settled in the local ledger");
     assert(usageAfterByok.entries.some((entry) => entry.operation === "tts.speak" && String(entry.kind).toLowerCase() === "settle"), "tts usage is settled in the local ledger");
     assert(!JSON.stringify(usageAfterByok.entries).includes(byokKey), "BYOK key never enters the usage ledger");
+    assert(!existsSync(join(desktop.profile, "usage.jsonl")), "the usage ledger is stored in usage_local, not a jsonl file");
+
+    const vendorOrigin = vendorUrl.replace(/\/v1$/, "");
+    const vendorReport = await desktop.rpc("usage.vendor", {
+      vendor: "openai", account: "local", baseUrl: vendorOrigin, hours: 1,
+    });
+    assert(vendorReport.report.source === "VendorApi" && vendorReport.report.input_units === 21 && vendorReport.report.output_units === 9 && vendorReport.report.requests === 2, "the vendor usage adapter reads the OpenAI usage api with the stored BYOK key");
+    const usageHit = vendorHits.find((hit) => hit.url.includes("/organization/usage/completions"));
+    assert(usageHit && usageHit.authorization === "Bearer " + byokKey, "the vendor usage call authenticates with the local BYOK key");
+    const fallbackReport = await desktop.rpc("usage.vendor", {
+      vendor: "openai", account: "local", baseUrl: vendorUrl + "/missing", hours: 1,
+    });
+    assert(fallbackReport.report.source === "LocalEstimate" && fallbackReport.report.output_units > 0, "the vendor usage reader falls back to the local settled count when the vendor api fails");
+
+    await desktop.rpc("settings.set", { key: "integration.llm.budget", value: "1" });
+    const budgetLoaded = await desktop.rpc("usage.read", {});
+    assert(budgetLoaded.budget.llm_units === 1, "the settings budget is loaded into the usage ledger");
+    const hitsAfterUI = vendorHits.length;
+    const uiBudgetDenied = await desktop.rpc("llm.complete", {
+      prompt: "over the configured budget", baseUrl: vendorUrl, apiKey: byokKey,
+    }).then(() => null, (error) => error);
+    assert(uiBudgetDenied && uiBudgetDenied.code === "budget_exceeded", "the saved UI budget denies a call over the configured limit");
+    assertEqual(vendorHits.length, hitsAfterUI, "a call denied by the saved UI budget never reaches the vendor");
+    await desktop.rpc("settings.set", { key: "integration.llm.budget", value: "0" });
+    const budgetCleared = await desktop.rpc("usage.read", {});
+    assert(budgetCleared.budget.llm_units == null, "clearing the budget removes the limit");
 
     const hitsAfterSuccess = vendorHits.length;
     const budgetDenied = await desktop.rpc("llm.complete", {

@@ -69,6 +69,8 @@ impl Ui {
             panel_inputs: HashMap::new(),
             inputs: HashMap::from([
                 ("library.search".to_string(), TextEdit::default()),
+                ("library.importPath".to_string(), TextEdit::default()),
+                ("extensions.path".to_string(), TextEdit::default()),
                 ("twitch.identity".to_string(), TextEdit::default()),
                 ("obs.url".to_string(), TextEdit::default()),
                 ("obs.password".to_string(), TextEdit::default()),
