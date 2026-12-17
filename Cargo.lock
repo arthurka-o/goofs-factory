@@ -2568,14 +2568,12 @@ dependencies = [
  "libc",
  "procwatch",
  "raw-window-handle",
- "rune-codecs",
  "rune-core",
  "rune-edit",
  "rune-el",
  "rune-gpu",
  "rune-image",
  "rune-layout",
- "rune-media",
  "rune-motion",
  "rune-objc",
  "rune-paint",
@@ -2606,14 +2604,6 @@ source = "git+https://github.com/anomalyco/rune?rev=ea3b36fa0ac1277c6a3573348139
 name = "rune-brotli"
 version = "0.1.0"
 source = "git+https://github.com/anomalyco/rune?rev=ea3b36fa0ac1277c6a35733481398c9e045311f8#ea3b36fa0ac1277c6a35733481398c9e045311f8"
-
-[[package]]
-name = "rune-codecs"
-version = "0.1.0"
-source = "git+https://github.com/anomalyco/rune?rev=ea3b36fa0ac1277c6a35733481398c9e045311f8#ea3b36fa0ac1277c6a35733481398c9e045311f8"
-dependencies = [
- "rune-deflate",
-]
 
 [[package]]
 name = "rune-core"
@@ -2695,11 +2685,9 @@ version = "0.0.1"
 source = "git+https://github.com/anomalyco/rune?rev=ea3b36fa0ac1277c6a35733481398c9e045311f8#ea3b36fa0ac1277c6a35733481398c9e045311f8"
 dependencies = [
  "procwatch",
- "rune-codecs",
  "rune-core",
  "rune-deflate",
  "rune-objc",
- "rune-svg",
  "rune-win32",
 ]
 
@@ -2717,21 +2705,6 @@ source = "git+https://github.com/anomalyco/rune?rev=ea3b36fa0ac1277c6a3573348139
 name = "rune-layout"
 version = "0.0.1"
 source = "git+https://github.com/anomalyco/rune?rev=ea3b36fa0ac1277c6a35733481398c9e045311f8#ea3b36fa0ac1277c6a35733481398c9e045311f8"
-
-[[package]]
-name = "rune-media"
-version = "0.0.1"
-source = "git+https://github.com/anomalyco/rune?rev=ea3b36fa0ac1277c6a35733481398c9e045311f8#ea3b36fa0ac1277c6a35733481398c9e045311f8"
-dependencies = [
- "bytemuck",
- "libc",
- "rune-core",
- "rune-gpu",
- "rune-image",
- "rune-objc",
- "rune-staging",
- "rune-win32",
-]
 
 [[package]]
 name = "rune-motion"
@@ -2785,7 +2758,6 @@ dependencies = [
  "rune-core",
  "rune-gpu",
  "rune-image",
- "rune-media",
  "rune-motion",
  "rune-objc",
  "rune-paint",
@@ -2809,7 +2781,6 @@ version = "0.0.1"
 source = "git+https://github.com/anomalyco/rune?rev=ea3b36fa0ac1277c6a35733481398c9e045311f8#ea3b36fa0ac1277c6a35733481398c9e045311f8"
 dependencies = [
  "rune-core",
- "rune-deflate",
 ]
 
 [[package]]
@@ -2848,7 +2819,6 @@ source = "git+https://github.com/anomalyco/rune?rev=ea3b36fa0ac1277c6a3573348139
 dependencies = [
  "js-sys",
  "libc",
- "rune-codecs",
  "rune-core",
  "rune-image",
  "rune-objc",
