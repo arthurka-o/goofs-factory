@@ -396,7 +396,7 @@ impl SidecarJob {
         if let Some(child) = guard.as_mut() {
             if let Some(pid) = self.pid {
                 #[cfg(unix)]
-                // The child owns its process group, so the signal reaches the whole job tree.
+                // SAFETY: the child is its own process-group leader, so killpg reaches only its tree.
                 unsafe {
                     libc::killpg(pid as i32, libc::SIGKILL);
                 }
@@ -413,7 +413,7 @@ impl SidecarJob {
         };
         if let Some(pid) = self.pid {
             #[cfg(unix)]
-            // The child owns its process group, so the signal reaches the whole job tree.
+            // SAFETY: the child is its own process-group leader, so killpg reaches only its tree.
             unsafe {
                 libc::killpg(pid as i32, libc::SIGKILL);
             }

@@ -14,10 +14,12 @@ pub mod locks;
 pub mod manifest;
 pub mod package;
 pub mod panel;
+#[allow(clippy::disallowed_types)]
 pub mod preview;
 pub mod records;
 pub mod runtime;
 pub mod service;
+#[allow(unsafe_code)]
 pub mod sidecar_job;
 pub mod state;
 pub mod workspace;

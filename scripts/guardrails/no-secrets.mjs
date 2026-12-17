@@ -7,10 +7,10 @@ function walk(dir) {
     if ([".git", "node_modules", "target", "dist", ".agent-tmp", "data"].includes(name)) continue;
     const p = join(dir, name); const st = statSync(p);
     if (st.isDirectory()) walk(p);
+    else if (name === ".env" || name === ".env.local") bad.push(relative(".", p));
     else if (st.size < 2_000_000 && /\.(ts|tsx|js|mjs|rs|json|toml|md|yml|yaml)$/.test(name)) {
       const s = readFileSync(p, "utf8");
       if (/(?:sk|rk)_live_[A-Za-z0-9]{12,}/.test(s) || /-----BEGIN (?:RSA |EC |OPENSSH |)PRIVATE KEY-----/.test(s)) bad.push(relative(".", p));
-      if (name === ".env" || name === ".env.local") bad.push(relative(".", p));
     }
   }
 }

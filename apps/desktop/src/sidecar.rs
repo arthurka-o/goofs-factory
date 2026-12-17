@@ -130,6 +130,7 @@ fn ensure_masked_parents(args: &mut Vec<OsString>, created: &mut HashSet<PathBuf
 #[cfg(unix)]
 fn apply_limits(command: &mut Command, timeout: Duration) {
     let cpu = timeout.as_secs().saturating_add(30);
+    // SAFETY: pre_exec runs between fork and exec; setrlimit is async-signal-safe.
     unsafe {
         command.pre_exec(move || {
             let set = |resource, value: u64| {
@@ -495,7 +496,7 @@ impl Sidecar {
         };
         if let Some(pid) = child.id() {
             #[cfg(unix)]
-            // The child owns its process group, so the signal reaches the whole job tree.
+            // SAFETY: the child is its own process-group leader, so killpg reaches only its tree.
             unsafe {
                 libc::killpg(pid as i32, libc::SIGKILL);
             }
@@ -518,7 +519,7 @@ impl Drop for Sidecar {
         if let Some(child) = guard.as_mut() {
             if let Some(pid) = child.id() {
                 #[cfg(unix)]
-                // The child owns its process group, so the signal reaches the whole job tree.
+                // SAFETY: the child is its own process-group leader, so killpg reaches only its tree.
                 unsafe {
                     libc::killpg(pid as i32, libc::SIGKILL);
                 }
