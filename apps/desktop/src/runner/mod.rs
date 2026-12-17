@@ -497,6 +497,13 @@ pub struct RunnerConfig {
     pub random_seed: u64,
     pub limits: RunnerLimits,
     pub test_mode: bool,
+    /// Bound on the concurrent event loops inside one VM.
+    #[serde(default = "default_concurrency")]
+    pub concurrency: u32,
+}
+
+fn default_concurrency() -> u32 {
+    1
 }
 
 impl RunnerConfig {
@@ -514,6 +521,7 @@ impl RunnerConfig {
             random_seed: 0,
             limits: RunnerLimits::default(),
             test_mode: false,
+            concurrency: 1,
         }
     }
 

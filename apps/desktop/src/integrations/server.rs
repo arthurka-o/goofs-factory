@@ -286,7 +286,7 @@ impl ServerClient {
         let address = listener
             .local_addr()
             .map_err(|error| ServerError::Transport(error.to_string()))?;
-        let redirect_uri = format!("http://localhost:{}/callback", address.port());
+        let redirect_uri = format!("http://127.0.0.1:{}/callback", address.port());
         let pkce = PkcePair::generate();
         let state_bytes: [u8; 16] = rand::random();
         let state = hex::encode(state_bytes);

@@ -377,6 +377,8 @@ export interface GoofDefinition<S extends JsonObject = JsonObject, C extends Jso
   readonly version?: string;
   readonly initialState: S;
   readonly controls?: ControlDefinitions;
+  /** Optional bound on concurrent event loops; defaults to the host limit. */
+  readonly concurrency?: number;
   run(ctx: GoofContext<S, C>): Promise<void> | void;
 }
 
