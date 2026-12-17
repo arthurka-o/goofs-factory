@@ -130,7 +130,8 @@ impl AgentService {
         goofs: Option<GoofService>,
     ) -> AgentResult<Self> {
         let paths = core.paths().clone();
-        let tools = WorkspaceTools::new(&paths.workspace, &paths.root)?;
+        let builtin = crate::goofs::workspace::resolve_builtin(None, &paths.resources);
+        let tools = WorkspaceTools::new(&paths.workspace, &paths.root, builtin)?;
         let snapshots = SnapshotStore::new(core.storage().clone());
         Ok(Self {
             inner: Arc::new(Inner {

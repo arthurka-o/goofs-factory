@@ -14,28 +14,8 @@ use crate::contract::{canonical_json, fingerprint, fingerprint_bytes};
 
 use super::error::{GoofError, GoofResult};
 
-/// Every host binding id of the v1 surface.
-pub const BINDING_IDS: [&str; 19] = [
-    "chat.send",
-    "twitch.chat.read",
-    "twitch.chat.send",
-    "twitch.stream.read",
-    "twitch.events.read",
-    "twitch.poll.manage",
-    "twitch.prediction.manage",
-    "twitch.points.manage",
-    "tts.speak",
-    "llm.complete",
-    "obs.state.read",
-    "obs.scene.switch",
-    "obs.input.write",
-    "obs.filter.write",
-    "scene.draw",
-    "audio.play",
-    "state.read",
-    "state.write",
-    "controls.update",
-];
+/// Every surface binding id of the v1 surface.
+pub const BINDING_IDS: &[&str] = goofs_protocol::HOST_SURFACE_BINDING_IDS;
 
 /// Strips an optional `sha256:` prefix and lowercases a digest.
 pub fn normalize_digest(value: &str) -> String {
@@ -344,8 +324,8 @@ pub fn resolve_surface(resources: &Path) -> Arc<dyn HostSurfaceSource> {
     }
 }
 
-fn integration_of(binding_id: &str) -> IntegrationId {
-    match binding_id.split('.').next().unwrap_or("host") {
+fn integration_of(name: &str) -> IntegrationId {
+    match name {
         "chat" => IntegrationId::Chat,
         "twitch" => IntegrationId::Twitch,
         "tts" => IntegrationId::Tts,
@@ -361,15 +341,20 @@ fn integration_of(binding_id: &str) -> IntegrationId {
 pub fn builtin_surface() -> HostSurfaceManifest {
     let mut bindings = Vec::new();
     let mut actions = Vec::new();
-    for id in BINDING_IDS {
-        let Ok(action) = serde_json::from_value::<PermissionAction>(Value::String(id.to_string()))
+    for binding in goofs_protocol::HOST_BINDINGS
+        .iter()
+        .filter(|binding| binding.surface)
+    {
+        let id = binding.id;
+        let Ok(action) =
+            serde_json::from_value::<PermissionAction>(Value::String(binding.action.to_string()))
         else {
             continue;
         };
         actions.push(action);
         bindings.push(HostBindingDescriptor {
             id: id.to_string(),
-            integration: integration_of(id),
+            integration: integration_of(binding.integration),
             action,
             resource_pattern: "*".to_string(),
             args_schema_ref: format!("goofs://host/{id}/args"),

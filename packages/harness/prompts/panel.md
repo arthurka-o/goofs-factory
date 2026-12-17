@@ -19,9 +19,9 @@ element must therefore be a literal `ui.*` element with literal props.
       );
     }
 
-Components: `ui.screen`, `ui.row`, `ui.column`, `ui.stack`, `ui.card`, `ui.text`,
-`ui.stat`, `ui.button`, `ui.toggle`, `ui.slider`, `ui.select`, `ui.input`, `ui.badge`,
-`ui.divider`, `ui.spacer`, `ui.scroll`, `ui.tabs`, `ui.list`.
+Components: `ui.screen`, `ui.row`, `ui.column`, `ui.stack`, `ui.card`, `ui.text`, `ui.stat`,
+`ui.button`, `ui.toggle`, `ui.slider`, `ui.select`, `ui.input`, `ui.badge`, `ui.divider`,
+`ui.spacer`, `ui.scroll`, `ui.tabs`, `ui.list`
 
 Props are literals. `bind="state.x"` reads state, `action="action.id"` fires a host action.
 No conditions, no loops, no computed props, no spread attributes. The panel may only import

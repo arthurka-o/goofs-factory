@@ -6,8 +6,8 @@ It never executes generated logic, never runs generated tests, and never touches
 ## Prompts
 
 `prompts/` holds the authoring prompts the desktop sends to the model: `manifest.md`,
-`state-controls.md`, `logic.md`, `view.md`, `panel.md`. Each one states the authoring contract
-the checks above enforce.
+`state-controls.md`, `logic.md`, `view.md`, `panel.md`. `view.md` and `panel.md` are
+generated from `packages/protocol/src/metadata.ts` by `pnpm generate`.
 
 ## Entry point
 

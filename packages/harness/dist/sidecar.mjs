@@ -1152,7 +1152,7 @@ async function bundleView(dir, options = {}, signal) {
       expected: "<= " + MAX_VIEW_BUNDLE_BYTES + " bytes"
     });
   }
-  const localInputs = outcome.inputs.filter((file) => !isNodeModulesPath(file) && !file.startsWith("goofs-harness:")).map((file) => isAbsolute2(file) ? file : resolve4(dir, file));
+  const localInputs = outcome.inputs.filter((file) => !isNodeModulesPath(file) && !file.includes("goofs-harness:")).map((file) => isAbsolute2(file) ? file : resolve4(dir, file));
   const usedPrimitives = /* @__PURE__ */ new Set();
   const usedStatePaths = /* @__PURE__ */ new Set();
   const usedAudioCues = /* @__PURE__ */ new Set();
@@ -1277,48 +1277,8 @@ function canonicalJson(value) {
   return "{" + parts.join(",") + "}";
 }
 
-// src/compilePanel.ts
-var PANEL_ALIASES = {
-  screen: "ui.screen",
-  row: "ui.row",
-  column: "ui.column",
-  stack: "ui.stack",
-  card: "ui.card",
-  text: "ui.text",
-  stat: "ui.stat",
-  button: "ui.button",
-  toggle: "ui.toggle",
-  slider: "ui.slider",
-  select: "ui.select",
-  input: "ui.input",
-  badge: "ui.badge",
-  divider: "ui.divider",
-  spacer: "ui.spacer",
-  scroll: "ui.scroll",
-  tabs: "ui.tabs",
-  list: "ui.list"
-};
-var PANEL_CAPITALIZED_ALIASES = {
-  Screen: "ui.screen",
-  Row: "ui.row",
-  Column: "ui.column",
-  Stack: "ui.stack",
-  Card: "ui.card",
-  Text: "ui.text",
-  Stat: "ui.stat",
-  Button: "ui.button",
-  Toggle: "ui.toggle",
-  Slider: "ui.slider",
-  Select: "ui.select",
-  Input: "ui.input",
-  Badge: "ui.badge",
-  Divider: "ui.divider",
-  Spacer: "ui.spacer",
-  Scroll: "ui.scroll",
-  Tabs: "ui.tabs",
-  List: "ui.list"
-};
-var ALLOWED_PROPS = {
+// src/metadata.generated.ts
+var PANEL_NODE_PROPS = {
   "ui.screen": ["id", "title", "padding"],
   "ui.row": ["id", "gap", "align", "justify", "wrap"],
   "ui.column": ["id", "gap", "align", "justify"],
@@ -1338,10 +1298,103 @@ var ALLOWED_PROPS = {
   "ui.tabs": ["id", "tabs", "bind"],
   "ui.list": ["id", "items", "label", "bind"]
 };
-var REQUIRED_PROPS = {
+var PANEL_REQUIRED_PROPS = {
+  "ui.screen": [],
+  "ui.row": [],
+  "ui.column": [],
+  "ui.stack": [],
+  "ui.card": [],
+  "ui.text": [],
   "ui.stat": ["label"],
-  "ui.button": ["label", "action"]
+  "ui.button": ["label", "action"],
+  "ui.toggle": [],
+  "ui.slider": [],
+  "ui.select": [],
+  "ui.input": [],
+  "ui.badge": [],
+  "ui.divider": [],
+  "ui.spacer": [],
+  "ui.scroll": [],
+  "ui.tabs": [],
+  "ui.list": []
 };
+var PANEL_ALIASES = {
+  "screen": "ui.screen",
+  "row": "ui.row",
+  "column": "ui.column",
+  "stack": "ui.stack",
+  "card": "ui.card",
+  "text": "ui.text",
+  "stat": "ui.stat",
+  "button": "ui.button",
+  "toggle": "ui.toggle",
+  "slider": "ui.slider",
+  "select": "ui.select",
+  "input": "ui.input",
+  "badge": "ui.badge",
+  "divider": "ui.divider",
+  "spacer": "ui.spacer",
+  "scroll": "ui.scroll",
+  "tabs": "ui.tabs",
+  "list": "ui.list"
+};
+var PANEL_CAPITALIZED_ALIASES = {
+  "Screen": "ui.screen",
+  "Row": "ui.row",
+  "Column": "ui.column",
+  "Stack": "ui.stack",
+  "Card": "ui.card",
+  "Text": "ui.text",
+  "Stat": "ui.stat",
+  "Button": "ui.button",
+  "Toggle": "ui.toggle",
+  "Slider": "ui.slider",
+  "Select": "ui.select",
+  "Input": "ui.input",
+  "Badge": "ui.badge",
+  "Divider": "ui.divider",
+  "Spacer": "ui.spacer",
+  "Scroll": "ui.scroll",
+  "Tabs": "ui.tabs",
+  "List": "ui.list"
+};
+var componentCatalog = [
+  { name: "Stage", category: "layout", props: ["width", "height", "fit", "background", "safeArea", "children"], description: "Root scaling box for the stream canvas." },
+  { name: "Layer", category: "layout", props: ["z", "style", "className", "children"], description: "Absolute full-bleed stacking layer." },
+  { name: "Anchor", category: "layout", props: ["to", "inset", "children"], description: "Positions children against one stage edge." },
+  { name: "Box", category: "layout", props: ["padding", "margin", "background", "radius", "border", "shadow", "width", "height", "children"], description: "Generic box primitive." },
+  { name: "Stack", category: "layout", props: ["direction", "gap", "align", "justify", "wrap", "children"], description: "Flex layout." },
+  { name: "Row", category: "layout", props: ["gap", "align", "justify", "wrap", "children"], description: "Row-oriented stack." },
+  { name: "Grid", category: "layout", props: ["columns", "rows", "gap", "align", "children"], description: "Grid layout." },
+  { name: "Spacer", category: "layout", props: ["size", "grow"], description: "Flexible gap." },
+  { name: "Divider", category: "layout", props: ["orientation", "inset", "color", "thickness"], description: "Hairline separator." },
+  { name: "Text", category: "typography", props: ["as", "size", "weight", "color", "align", "maxLines", "uppercase", "shadow", "tabular", "children"], description: "Text run." },
+  { name: "Icon", category: "typography", props: ["name", "size", "color", "strokeWidth"], description: "16x16 line glyph." },
+  { name: "Card", category: "content", props: ["padding", "radius", "background", "border", "shadow", "accentBar", "children"], description: "Raised surface." },
+  { name: "Badge", category: "content", props: ["tone", "size", "children"], description: "Small tag." },
+  { name: "Image", category: "content", props: ["asset", "alt", "fit", "width", "height", "radius", "children"], description: "Manifest asset image." },
+  { name: "Avatar", category: "content", props: ["asset", "name", "size", "speaking", "ringColor", "fallbackColor", "children"], description: "Circular identity." },
+  { name: "Stat", category: "data", props: ["label", "value", "delta", "suffix", "tone", "size", "children"], description: "Number with a label." },
+  { name: "ProgressBar", category: "data", props: ["value", "max", "min", "tone", "showValue", "label", "animated", "size"], description: "Bounded progress track." },
+  { name: "BarChart", category: "data", props: ["data", "max", "height", "showAxis", "children"], description: "DOM bar chart." },
+  { name: "Sparkline", category: "data", props: ["values", "width", "height", "stroke", "fill", "min", "max", "children"], description: "Compact trend line." },
+  { name: "Timer", category: "data", props: ["remainingMs", "totalMs", "label", "urgentBelowMs", "format", "paused"], description: "Logic-time countdown." },
+  { name: "Scoreboard", category: "data", props: ["rows", "maxRows", "highlightFirst", "children"], description: "Ranked list." },
+  { name: "KeyValue", category: "data", props: ["label", "value", "align", "children"], description: "Label and value pair." },
+  { name: "ChatList", category: "content", props: ["messages", "max", "dense", "empty", "children"], description: "Chat tail." },
+  { name: "List", category: "content", props: ["items", "dense", "empty", "maxItems", "children"], description: "Vertical list of rows." },
+  { name: "Table", category: "content", props: ["columns", "rows", "empty", "maxRows", "children"], description: "Tabular rows." },
+  { name: "SceneCanvas", category: "scene", props: ["sceneId", "fit", "z", "visible", "pointerEvents", "children"], description: "Placeholder rect for the privileged scene canvas." },
+  { name: "SpriteLayer", category: "scene", props: ["sceneId", "count", "atlas", "blend", "children"], description: "Declarative sprite batch hint." },
+  { name: "Confetti", category: "scene", props: ["preset", "count", "seed", "intensity", "children"], description: "Pure visual recipe." },
+  { name: "AudioPlayer", category: "media", props: ["cue", "volume", "loop", "autoplay", "fadeMs", "onEnd", "children"], description: "Proxy to the host audio engine." },
+  { name: "WebcamFrame", category: "media", props: ["source", "width", "height", "radius", "border", "mirror", "placeholder", "children"], description: "Camera feed behind a capability grant." }
+];
+var componentNames = componentCatalog.map((entry) => entry.name);
+
+// src/compilePanel.ts
+var ALLOWED_PROPS = PANEL_NODE_PROPS;
+var REQUIRED_PROPS = PANEL_REQUIRED_PROPS;
 var MAX_PANEL_NODES = 256;
 var MAX_PANEL_DEPTH = 16;
 var MAX_PANEL_CHILDREN = 64;

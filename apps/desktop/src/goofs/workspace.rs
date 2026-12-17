@@ -13,6 +13,7 @@ use super::manifest::{
     AuthoringManifest, GENERATED_FILE, LINEAGE_FILE, Lineage, is_goof_id, read_lineage,
     write_lineage,
 };
+use super::panel::PANEL_FILE;
 
 /// Environment variable that points at the curated goof sources.
 pub const CURATED_ENV: &str = "GOOFS_CURATED_GOOFS";
@@ -205,14 +206,36 @@ impl Workspace {
         if bytes.len() as u64 > fsutil::MAX_FILE_BYTES {
             return Err(GoofError::new("too_large", "file exceeds the size budget"));
         }
-        let path = fsutil::resolve_confined(&self.root, relative)?;
+        let normalized = fsutil::normalize_relative(relative)?;
+        self.materialize_for_path(&normalized)?;
+        let path = fsutil::resolve_confined(&self.root, &normalized)?;
         fsutil::write_atomic(&path, bytes)?;
         Ok(WorkspaceEntry {
-            path: fsutil::normalize_relative(relative)?,
+            path: normalized,
             kind: "file".to_string(),
             size: bytes.len() as u64,
             digest: Some(fingerprint_bytes(bytes)),
         })
+    }
+
+    /// Copies a curated built-in into the workspace when a write targets its files.
+    pub fn materialize_for_path(&self, relative: &str) -> GoofResult<Option<ForkOutcome>> {
+        let Some(id) = goof_id_of_path(relative) else {
+            return Ok(None);
+        };
+        self.materialize_goof(id)
+    }
+
+    /// Copies a curated built-in into the workspace under the same id; an existing copy is left alone.
+    pub fn materialize_goof(&self, id: &str) -> GoofResult<Option<ForkOutcome>> {
+        if !is_goof_id(id) || self.goof_dir(id)?.is_dir() || self.builtin_goof_dir(id).is_none() {
+            return Ok(None);
+        }
+        match self.import_builtin(id, None, "curated") {
+            Ok(outcome) => Ok(Some(outcome)),
+            Err(error) if error.tag == "conflict" => Ok(None),
+            Err(error) => Err(error),
+        }
     }
 
     /// The directory of a workspace goof.
@@ -320,22 +343,100 @@ impl Workspace {
         })
     }
 
-    /// Seeds the workspace with the built-in goofs it does not hold yet; nothing is overwritten.
-    pub fn seed_builtins(&self) -> GoofResult<Vec<String>> {
-        let mut seeded = Vec::new();
-        for id in self.builtin_ids() {
-            let target = self.goof_dir(&id)?;
-            if target.exists() {
+    /// Refreshes unmodified curated copies from their built-in source; edited copies are kept.
+    pub fn refresh_curated_copies(&self) -> GoofResult<Vec<String>> {
+        let mut refreshed = Vec::new();
+        for id in self.workspace_ids() {
+            let Ok(target) = self.goof_dir(&id) else {
+                continue;
+            };
+            let Some(lineage) = read_lineage(&target) else {
+                continue;
+            };
+            if lineage.kind != "curated" || lineage.parent_id != id {
                 continue;
             }
-            match self.import_builtin(&id, None, "curated") {
-                Ok(_) => seeded.push(id),
+            let Some(source) = self.builtin_goof_dir(&id) else {
+                continue;
+            };
+            let Ok((current, _)) = fsutil::tree_sha256_of(&target, super::manifest::tree_skip())
+            else {
+                continue;
+            };
+            let Some(parent) = lineage.parent_digest.as_deref() else {
+                continue;
+            };
+            if parent.to_ascii_lowercase() != current {
+                continue;
+            }
+            let Ok((builtin_digest, _)) =
+                fsutil::tree_sha256_of(&source, super::manifest::tree_skip())
+            else {
+                continue;
+            };
+            if builtin_digest == current {
+                continue;
+            }
+            let Ok(manifest) = AuthoringManifest::read(&source) else {
+                continue;
+            };
+            let token = uuid::Uuid::new_v4().to_string();
+            let staging = self.layout.goofs.join(format!(".{id}.{token}.new"));
+            let retired = self.layout.goofs.join(format!(".{id}.{token}.old"));
+            let prepared = (|| -> GoofResult<()> {
+                fsutil::copy_tree(
+                    &source,
+                    &staging,
+                    Skip::new(
+                        &[".git", "node_modules"],
+                        &[GENERATED_FILE, LINEAGE_FILE, PANEL_FILE],
+                    ),
+                )?;
+                write_lineage(
+                    &staging,
+                    &Lineage {
+                        kind: "curated".to_string(),
+                        parent_id: id.clone(),
+                        parent_version: Some(manifest.version_or_default()),
+                        parent_digest: Some(builtin_digest.clone()),
+                        created_at_ms: now_ms(),
+                    },
+                )?;
+                Ok(())
+            })();
+            if let Err(error) = prepared {
+                let _ = fsutil::remove_tree(&staging);
+                tracing::warn!(goof = %id, %error, "the curated copy was not refreshed");
+                continue;
+            }
+            let swapped = (|| -> GoofResult<()> {
+                fsutil::remove_tree(&retired)?;
+                if target.exists() {
+                    std::fs::rename(&target, &retired).map_err(|error| {
+                        GoofError::new("io_error", format!("retiring the curated copy: {error}"))
+                    })?;
+                }
+                if let Err(error) = std::fs::rename(&staging, &target) {
+                    if retired.exists() {
+                        let _ = std::fs::rename(&retired, &target);
+                    }
+                    return Err(GoofError::new(
+                        "io_error",
+                        format!("installing the curated copy: {error}"),
+                    ));
+                }
+                fsutil::remove_tree(&retired)?;
+                Ok(())
+            })();
+            match swapped {
+                Ok(()) => refreshed.push(id),
                 Err(error) => {
-                    tracing::warn!(goof = %id, %error, "the built-in goof was not seeded");
+                    let _ = fsutil::remove_tree(&staging);
+                    tracing::warn!(goof = %id, %error, "the curated copy was not refreshed");
                 }
             }
         }
-        Ok(seeded)
+        Ok(refreshed)
     }
 
     /// Removes a workspace goof; built-in sources are never touched.
@@ -358,6 +459,33 @@ impl Workspace {
         let dir = self.goof_dir(id).ok()?;
         read_lineage(&dir)
     }
+}
+
+/// The goof id a workspace relative path belongs to, when it targets a goof directory.
+pub fn goof_id_of_path(relative: &str) -> Option<&str> {
+    let rest = relative.strip_prefix("goofs/")?;
+    let id = rest.split('/').next()?;
+    is_goof_id(id).then_some(id)
+}
+
+/// Copies a curated built-in into a workspace root when a path edit targets it.
+pub fn materialize_builtin_for_path(
+    root: &Path,
+    builtin: Option<&Path>,
+    relative: &str,
+) -> GoofResult<Option<ForkOutcome>> {
+    let Some(builtin) = builtin else {
+        return Ok(None);
+    };
+    let Some(id) = goof_id_of_path(relative) else {
+        return Ok(None);
+    };
+    let workspace = Workspace {
+        root: root.to_path_buf(),
+        layout: WorkspaceLayout::of(root),
+        builtin: Some(builtin.to_path_buf()),
+    };
+    workspace.materialize_goof(id)
 }
 
 /// Resolves the read-only built-in sources: the option, the environment, or the profile resources.

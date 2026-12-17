@@ -2,6 +2,7 @@
 
 pub mod goof_artifacts;
 pub mod host_surface;
+pub mod metadata;
 pub mod wire_desktop;
 pub mod wire_package;
 pub mod wire_server;
@@ -9,6 +10,7 @@ pub mod wire_sidecar;
 
 pub use goof_artifacts::*;
 pub use host_surface::*;
+pub use metadata::*;
 pub use wire_desktop::*;
 pub use wire_package::*;
 pub use wire_server::*;

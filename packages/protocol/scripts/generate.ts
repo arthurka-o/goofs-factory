@@ -6,6 +6,13 @@ import { fileURLToPath } from "node:url"
 
 import { walkSchema } from "../src/bounded.ts"
 import { httpEndpoints } from "../src/http.ts"
+import {
+  COMPONENT_CATALOG,
+  HOST_ACTIONS,
+  HOST_BINDINGS,
+  PANEL_NODE_KINDS,
+  PANEL_NODE_SPECS,
+} from "../src/metadata.ts"
 import { contractFamilies, contractRegistry } from "../src/registry.ts"
 import {
   emitFamilyJsonSchema,
@@ -17,6 +24,12 @@ import {
   RUST_MODULE_NAMES,
   type ContractModel,
 } from "./emit.ts"
+import {
+  emitMetadataRust,
+  emitMetadataTypeScript,
+  emitPanelPrompt,
+  emitViewPrompt,
+} from "./emitMetadata.ts"
 import { buildIr, referencesOf, type IR } from "./ir.ts"
 
 interface AstNodeLike {
@@ -209,6 +222,21 @@ const buildArtifacts = (): Map<string, string> => {
     )
   }
   artifacts.set("rust/src/generated/mod.rs", rustfmt(emitRustModules([...contractFamilies])))
+  const metadata = emitMetadataTypeScript(
+    HOST_BINDINGS,
+    HOST_ACTIONS,
+    PANEL_NODE_KINDS,
+    PANEL_NODE_SPECS,
+    COMPONENT_CATALOG,
+  )
+  artifacts.set("../goof-sdk/src/metadata.generated.ts", metadata)
+  artifacts.set("../harness/src/metadata.generated.ts", metadata)
+  artifacts.set(
+    "rust/src/generated/metadata.rs",
+    rustfmt(emitMetadataRust(HOST_BINDINGS, HOST_ACTIONS, PANEL_NODE_SPECS)),
+  )
+  artifacts.set("../harness/prompts/view.md", emitViewPrompt(COMPONENT_CATALOG))
+  artifacts.set("../harness/prompts/panel.md", emitPanelPrompt(PANEL_NODE_KINDS))
 
   const manifest: Record<string, unknown> = {
     generator: "packages/protocol/scripts/generate.ts",

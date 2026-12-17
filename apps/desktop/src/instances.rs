@@ -355,7 +355,9 @@ impl InstanceManager {
         let goof_dir = self.goofs.workspace().goof_dir(&goof_id)?;
 
         // Persist the generated manifest and accepted contract so readiness sees the checked goof.
-        if let Some(manifest) = &report.manifest {
+        if !record.read_only
+            && let Some(manifest) = &report.manifest
+        {
             let manifest_path = goof_dir.join(crate::goofs::manifest::GENERATED_FILE);
             if let Ok(bytes) = serde_json::to_vec_pretty(manifest) {
                 let _ = std::fs::write(&manifest_path, bytes);
@@ -372,7 +374,7 @@ impl InstanceManager {
         }
 
         let (view_hash, boot_assets, audio_cues) =
-            if goof_dir.join(&record.authoring.files().view).is_file() {
+            if record.path.join(&record.authoring.files().view).is_file() {
                 let built = self.bundle_view(&instance_id, &record)?;
                 (Some(built.hash), built.assets, built.audio_cues)
             } else {

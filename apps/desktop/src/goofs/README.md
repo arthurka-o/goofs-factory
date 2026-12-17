@@ -8,7 +8,7 @@ channel calls the same service through `register_test_methods`.
 
 | Call | What it does |
 | --- | --- |
-| `GoofService::new(core)` | Opens the workspace, seeds the built-in goofs, opens the stores. |
+| `GoofService::new(core)` | Opens the workspace, refreshes unmodified curated copies, opens the stores. |
 | `GoofService::with_hooks(core, hooks)` | The same with the host implementations the layer calls out to. |
 | `goofs::service(core)` | `GoofService::new` under the module name. |
 
@@ -20,6 +20,7 @@ channel calls the same service through `register_test_methods`.
 | `record(goof_id)` | The manifest, the generated manifest, the lineage and the tree hash of one goof. |
 | `validate(goof_id)` | Runs the checks on a scratch copy and reports the outcome; nothing is touched. |
 | `fork_goof(goof_id, new_id)` | Copies a goof into the workspace under its own id with the lineage of the parent. |
+| `prepare_edit(goof_id)` | Copies a curated built-in into the workspace on its first edit. |
 | `export(goof_id, out)` | A deterministic `.goof` archive; `out` writes it to a file. |
 | `import(bytes, signature)` | Unpacks, checks and previews an untrusted package; returns the import session. |
 | `decide_import(request)` | Applies the decision: install disabled or enabled, replace with a backup, keep both or fork. |
@@ -49,6 +50,7 @@ values such as import decisions stay in their generated form.
 | `goofs.list` | none |
 | `goofs.validate` | `goofId` |
 | `goofs.fork` | `goofId`, `newId` (optional) |
+| `goofs.edit` | `goofId` |
 | `goofs.export` | `goofId`, `outPath` (optional) |
 | `goofs.import` | `bytesBase64` or `path`, `signature` (optional) |
 | `goofs.importDecide` | `sessionId`, `decision`, `consents`, `newId` (optional) |
@@ -93,7 +95,7 @@ and typecheck.
 
 | File | Owns |
 | --- | --- |
-| `workspace.rs` | The workspace layout, the built-in seed and the copy-on-write fork. |
+| `workspace.rs` | The workspace layout, curated copy materialization, refresh and copy-on-write fork. |
 | `manifest.rs` | `goof.json`, the generated manifest and the lineage file. |
 | `fingerprint.rs` | The tree hash, the used host surface and the check against the current surface. |
 | `state.rs` | The bounded state schema and the compatibility comparison. |

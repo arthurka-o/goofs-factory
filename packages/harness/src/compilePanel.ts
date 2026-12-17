@@ -5,96 +5,20 @@ import { isJsonObject, type JsonValue } from "./canonical";
 import { diagnostic, type Diagnostic } from "./diagnostics";
 import { normalizeText, readText } from "./paths";
 
-export const PANEL_NODE_KINDS = [
-  "ui.screen",
-  "ui.row",
-  "ui.column",
-  "ui.stack",
-  "ui.card",
-  "ui.text",
-  "ui.stat",
-  "ui.button",
-  "ui.toggle",
-  "ui.slider",
-  "ui.select",
-  "ui.input",
-  "ui.badge",
-  "ui.divider",
-  "ui.spacer",
-  "ui.scroll",
-  "ui.tabs",
-  "ui.list",
-] as const;
+import {
+  PANEL_ALIASES,
+  PANEL_CAPITALIZED_ALIASES,
+  PANEL_NODE_KINDS,
+  PANEL_NODE_PROPS,
+  PANEL_REQUIRED_PROPS,
+} from "./metadata.generated";
+
+export { PANEL_ALIASES, PANEL_CAPITALIZED_ALIASES, PANEL_NODE_KINDS };
 
 export type PanelKind = (typeof PANEL_NODE_KINDS)[number];
 
-export const PANEL_ALIASES: Record<string, PanelKind> = {
-  screen: "ui.screen",
-  row: "ui.row",
-  column: "ui.column",
-  stack: "ui.stack",
-  card: "ui.card",
-  text: "ui.text",
-  stat: "ui.stat",
-  button: "ui.button",
-  toggle: "ui.toggle",
-  slider: "ui.slider",
-  select: "ui.select",
-  input: "ui.input",
-  badge: "ui.badge",
-  divider: "ui.divider",
-  spacer: "ui.spacer",
-  scroll: "ui.scroll",
-  tabs: "ui.tabs",
-  list: "ui.list",
-};
-
-export const PANEL_CAPITALIZED_ALIASES: Record<string, PanelKind> = {
-  Screen: "ui.screen",
-  Row: "ui.row",
-  Column: "ui.column",
-  Stack: "ui.stack",
-  Card: "ui.card",
-  Text: "ui.text",
-  Stat: "ui.stat",
-  Button: "ui.button",
-  Toggle: "ui.toggle",
-  Slider: "ui.slider",
-  Select: "ui.select",
-  Input: "ui.input",
-  Badge: "ui.badge",
-  Divider: "ui.divider",
-  Spacer: "ui.spacer",
-  Scroll: "ui.scroll",
-  Tabs: "ui.tabs",
-  List: "ui.list",
-};
-
-const ALLOWED_PROPS: Record<PanelKind, string[]> = {
-  "ui.screen": ["id", "title", "padding"],
-  "ui.row": ["id", "gap", "align", "justify", "wrap"],
-  "ui.column": ["id", "gap", "align", "justify"],
-  "ui.stack": ["id", "gap", "align", "direction"],
-  "ui.card": ["id", "title", "subtitle", "tone"],
-  "ui.text": ["id", "value", "bind", "tone", "size"],
-  "ui.stat": ["id", "label", "value", "bind", "unit", "tone"],
-  "ui.button": ["id", "label", "action", "variant", "tone"],
-  "ui.toggle": ["id", "label", "bind", "value", "tone", "action"],
-  "ui.slider": ["id", "label", "bind", "min", "max", "step", "action"],
-  "ui.select": ["id", "label", "bind", "options", "action"],
-  "ui.input": ["id", "label", "bind", "placeholder", "value", "action"],
-  "ui.badge": ["id", "label", "value", "bind", "tone"],
-  "ui.divider": ["id", "orientation"],
-  "ui.spacer": ["id", "size"],
-  "ui.scroll": ["id", "height"],
-  "ui.tabs": ["id", "tabs", "bind"],
-  "ui.list": ["id", "items", "label", "bind"],
-};
-
-const REQUIRED_PROPS: Partial<Record<PanelKind, string[]>> = {
-  "ui.stat": ["label"],
-  "ui.button": ["label", "action"],
-};
+const ALLOWED_PROPS: Record<PanelKind, readonly string[]> = PANEL_NODE_PROPS;
+const REQUIRED_PROPS: Partial<Record<PanelKind, readonly string[]>> = PANEL_REQUIRED_PROPS;
 
 export const MAX_PANEL_NODES = 256;
 export const MAX_PANEL_DEPTH = 16;

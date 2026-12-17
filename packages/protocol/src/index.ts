@@ -1,3 +1,4 @@
+export * from "./metadata.ts"
 export * from "./bounded.ts"
 export * from "./common.ts"
 export * from "./host.ts"

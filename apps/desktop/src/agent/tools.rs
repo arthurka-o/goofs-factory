@@ -203,12 +203,13 @@ pub struct ToolContext<'a> {
 pub struct WorkspaceTools {
     root: PathBuf,
     profile_root: PathBuf,
+    builtin: Option<PathBuf>,
     max_file_bytes: u64,
 }
 
 impl WorkspaceTools {
     /// Opens the tools of a workspace root; the root is created when it does not exist.
-    pub fn new(root: &Path, profile_root: &Path) -> AgentResult<Self> {
+    pub fn new(root: &Path, profile_root: &Path, builtin: Option<PathBuf>) -> AgentResult<Self> {
         std::fs::create_dir_all(root)?;
         let root = std::fs::canonicalize(root)?;
         let profile_root =
@@ -216,8 +217,20 @@ impl WorkspaceTools {
         Ok(Self {
             root,
             profile_root,
+            builtin,
             max_file_bytes: MAX_TOOL_FILE_BYTES,
         })
+    }
+
+    /// Copies a curated built-in into the workspace when a tool mutates one of its paths.
+    fn materialize_builtin(&self, relative: &str) -> AgentResult<()> {
+        crate::goofs::workspace::materialize_builtin_for_path(
+            &self.root,
+            self.builtin.as_deref(),
+            relative,
+        )
+        .map_err(|error| AgentError::from(error).with_path(relative.to_string()))?;
+        Ok(())
     }
 
     /// The canonical workspace root.
@@ -294,6 +307,7 @@ impl WorkspaceTools {
             );
         }
         let path = self.resolve(relative)?;
+        self.materialize_builtin(relative)?;
         if let Some(parent) = path.parent() {
             fsutil::ensure_dir(parent)
                 .map_err(|error| AgentError::from(error).with_path(relative.to_string()))?;
@@ -380,6 +394,7 @@ impl WorkspaceTools {
     /// Deletes one file or directory of the workspace.
     pub fn delete(&self, relative: &str) -> AgentResult<()> {
         let path = self.resolve(relative)?;
+        self.materialize_builtin(relative)?;
         let meta = std::fs::symlink_metadata(&path)
             .map_err(|error| AgentError::from(error).with_path(relative.to_string()))?;
         if meta.is_dir() {
@@ -395,6 +410,7 @@ impl WorkspaceTools {
     pub fn move_path(&self, from: &str, to: &str) -> AgentResult<()> {
         let source = self.resolve(from)?;
         let target = self.resolve(to)?;
+        self.materialize_builtin(from)?;
         if target.exists() {
             return Err(
                 AgentError::new("conflict", "the target path already exists")

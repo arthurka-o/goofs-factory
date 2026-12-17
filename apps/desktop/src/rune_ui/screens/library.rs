@@ -256,13 +256,16 @@ fn goof_card(pal: &Pal, goof: &crate::rune_ui::model::GoofRow) -> El {
     }
     if goof.origin != "workspace" {
         let source = goof.id.clone();
-        out = out.child(row().w_full().gap(8.0).child(
-            button(pal, "Add to the workspace").on_press(move |s: &mut Ui| {
-                s.send(Command::CreateGoof {
-                    source_id: source.clone(),
-                })
-            }),
-        ));
+        out = out.child(
+            row()
+                .w_full()
+                .gap(8.0)
+                .child(button(pal, "Edit a copy").on_press(move |s: &mut Ui| {
+                    s.send(Command::CreateGoof {
+                        source_id: source.clone(),
+                    })
+                })),
+        );
     }
     out
 }

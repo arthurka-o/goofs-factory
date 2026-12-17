@@ -221,7 +221,7 @@ export async function bundleView(
   }
 
   const localInputs = outcome.inputs
-    .filter((file) => !isNodeModulesPath(file) && !file.startsWith("goofs-harness:"))
+    .filter((file) => !isNodeModulesPath(file) && !file.includes("goofs-harness:"))
     .map((file) => (isAbsolute(file) ? file : resolve(dir, file)));
   const usedPrimitives = new Set<string>();
   const usedStatePaths = new Set<string>();

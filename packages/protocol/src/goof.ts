@@ -1,4 +1,5 @@
 import { Schema } from "effect"
+import { PANEL_NODE_KINDS } from "./metadata.ts"
 import {
   BoundedArray,
   BoundedInt,
@@ -121,26 +122,7 @@ export const ControlSnapshot = Schema.Struct({
 }).annotate({ identifier: "ControlSnapshot" })
 
 /** One declarative panel node kind. */
-export const PanelNodeKind = Schema.Literals([
-  "ui.screen",
-  "ui.row",
-  "ui.column",
-  "ui.stack",
-  "ui.card",
-  "ui.text",
-  "ui.stat",
-  "ui.button",
-  "ui.toggle",
-  "ui.slider",
-  "ui.select",
-  "ui.input",
-  "ui.badge",
-  "ui.divider",
-  "ui.spacer",
-  "ui.scroll",
-  "ui.tabs",
-  "ui.list",
-]).annotate({ identifier: "PanelNodeKind" })
+export const PanelNodeKind = Schema.Literals(PANEL_NODE_KINDS).annotate({ identifier: "PanelNodeKind" })
 
 /** Property bound to a state path. */
 export const PanelPropBind = Schema.Struct({

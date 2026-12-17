@@ -4,8 +4,8 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
 use goofs_protocol::{
-    Effect, GoofConsentChange, PanelAction, PanelManifest, PanelNodeKind, PanelPropValue,
-    PanelTree, PermissionAction, PermissionGrant,
+    Effect, GoofConsentChange, PANEL_NODE_SPECS, PanelAction, PanelManifest, PanelNodeKind,
+    PanelNodeSpec, PanelPropValue, PanelTree, PermissionAction, PermissionGrant,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -33,126 +33,6 @@ pub const PANEL_ACTIVE_PREFIX: &str = "panel.active.";
 /// Settings key prefix of the panel consent.
 pub const PANEL_CONSENT_PREFIX: &str = "panel.consent.";
 
-/// The props one panel node kind accepts.
-pub struct PanelKindProps {
-    pub kind: &'static str,
-    pub allowed: &'static [&'static str],
-    pub required: &'static [&'static str],
-    pub leaf: bool,
-}
-
-/// The props every panel node kind accepts, mirroring the harness compiler.
-pub const PANEL_NODE_PROPS: &[PanelKindProps] = &[
-    PanelKindProps {
-        kind: "ui.screen",
-        allowed: &["id", "title", "padding"],
-        required: &[],
-        leaf: false,
-    },
-    PanelKindProps {
-        kind: "ui.row",
-        allowed: &["id", "gap", "align", "justify", "wrap"],
-        required: &[],
-        leaf: false,
-    },
-    PanelKindProps {
-        kind: "ui.column",
-        allowed: &["id", "gap", "align", "justify"],
-        required: &[],
-        leaf: false,
-    },
-    PanelKindProps {
-        kind: "ui.stack",
-        allowed: &["id", "gap", "align", "direction"],
-        required: &[],
-        leaf: false,
-    },
-    PanelKindProps {
-        kind: "ui.card",
-        allowed: &["id", "title", "subtitle", "tone"],
-        required: &[],
-        leaf: false,
-    },
-    PanelKindProps {
-        kind: "ui.text",
-        allowed: &["id", "value", "bind", "tone", "size"],
-        required: &[],
-        leaf: true,
-    },
-    PanelKindProps {
-        kind: "ui.stat",
-        allowed: &["id", "label", "value", "bind", "unit", "tone"],
-        required: &["label"],
-        leaf: true,
-    },
-    PanelKindProps {
-        kind: "ui.button",
-        allowed: &["id", "label", "action", "variant", "tone"],
-        required: &["label", "action"],
-        leaf: true,
-    },
-    PanelKindProps {
-        kind: "ui.toggle",
-        allowed: &["id", "label", "bind", "value", "tone", "action"],
-        required: &[],
-        leaf: true,
-    },
-    PanelKindProps {
-        kind: "ui.slider",
-        allowed: &["id", "label", "bind", "min", "max", "step", "action"],
-        required: &[],
-        leaf: true,
-    },
-    PanelKindProps {
-        kind: "ui.select",
-        allowed: &["id", "label", "bind", "options", "action"],
-        required: &[],
-        leaf: true,
-    },
-    PanelKindProps {
-        kind: "ui.input",
-        allowed: &["id", "label", "bind", "placeholder", "value", "action"],
-        required: &[],
-        leaf: true,
-    },
-    PanelKindProps {
-        kind: "ui.badge",
-        allowed: &["id", "label", "value", "bind", "tone"],
-        required: &[],
-        leaf: true,
-    },
-    PanelKindProps {
-        kind: "ui.divider",
-        allowed: &["id", "orientation"],
-        required: &[],
-        leaf: true,
-    },
-    PanelKindProps {
-        kind: "ui.spacer",
-        allowed: &["id", "size"],
-        required: &[],
-        leaf: true,
-    },
-    PanelKindProps {
-        kind: "ui.scroll",
-        allowed: &["id", "height"],
-        required: &[],
-        leaf: false,
-    },
-    PanelKindProps {
-        kind: "ui.tabs",
-        allowed: &["id", "tabs", "bind"],
-        required: &[],
-        leaf: false,
-    },
-    PanelKindProps {
-        kind: "ui.list",
-        allowed: &["id", "items", "label", "bind"],
-        required: &[],
-        leaf: false,
-    },
-];
-
 /// The wire name of a node kind.
 pub fn kind_name(kind: PanelNodeKind) -> &'static str {
     match kind {
@@ -177,9 +57,9 @@ pub fn kind_name(kind: PanelNodeKind) -> &'static str {
     }
 }
 
-fn props_for(kind: PanelNodeKind) -> GoofResult<&'static PanelKindProps> {
+fn props_for(kind: PanelNodeKind) -> GoofResult<&'static PanelNodeSpec> {
     let name = kind_name(kind);
-    PANEL_NODE_PROPS
+    PANEL_NODE_SPECS
         .iter()
         .find(|entry| entry.kind == name)
         .ok_or_else(|| GoofError::new("panel_kind", "unsupported panel node kind").with_path(name))
