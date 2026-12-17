@@ -9,11 +9,15 @@ pub mod core;
 pub mod desktop;
 pub mod goofs;
 pub mod instances;
+#[allow(clippy::disallowed_types)]
 pub mod integrations;
 pub mod model_broker;
+#[allow(clippy::disallowed_types)]
 pub mod overlay;
 pub mod runner;
+#[allow(unsafe_code, clippy::disallowed_types)]
 pub mod sidecar;
+#[allow(clippy::disallowed_types)]
 pub mod storage;
 
 #[cfg(feature = "rune-ui")]

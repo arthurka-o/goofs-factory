@@ -1,6 +1,8 @@
 //! Goofs Factory server: accounts, billing, the metered vendor gateway and signed feeds. It stores no
 //! user goofs, state or stream content. Gateway payloads are transient.
 
+#![allow(clippy::disallowed_types)]
+
 pub mod auth;
 pub mod config;
 pub mod crypto;

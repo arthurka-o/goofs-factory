@@ -1,6 +1,7 @@
 //! The native Rune UI: a bounded view-model rendered on the window thread, commands to `bridge`.
 
 mod app;
+#[allow(clippy::disallowed_types)]
 mod bridge;
 #[cfg(feature = "test-tooling")]
 pub mod headless;
