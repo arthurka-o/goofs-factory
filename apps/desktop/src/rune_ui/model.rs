@@ -43,6 +43,7 @@ pub const KEY_TTS_MODE: &str = "integration.tts.mode";
 pub const KEY_TTS_VENDOR: &str = "integration.tts.vendor";
 pub const KEY_TTS_ACCOUNT: &str = "integration.tts.account";
 pub const KEY_TTS_BUDGET: &str = "integration.tts.budget";
+pub const KEY_SERVER_URL: &str = "integration.server.url";
 
 /// The handles the background worker reads the core through.
 #[derive(Clone)]
@@ -276,11 +277,25 @@ pub struct UsageRow {
     pub units: f64,
 }
 
+/// The server account row of the integrations page.
+#[derive(Debug, Clone, Default)]
+pub struct ServerRow {
+    pub url: String,
+    pub configured: bool,
+    pub connected: bool,
+    pub account_id: String,
+    pub email: String,
+    pub plan: String,
+    pub subscription_status: String,
+    pub error: Option<String>,
+}
+
 /// Everything the integrations page shows.
 #[derive(Debug, Clone, Default)]
 pub struct Integrations {
     pub twitch: TwitchRow,
     pub obs: ObsRow,
+    pub server: ServerRow,
     pub llm: ModelRow,
     pub tts: ModelRow,
     pub usage: Vec<UsageRow>,
@@ -315,6 +330,7 @@ pub struct Probe {
     pub twitch_verification_uri: Option<String>,
     pub twitch_error: Option<String>,
     pub twitch_connected: bool,
+    pub server_error: Option<String>,
 }
 
 /// The label of one permission grant: action, resource and effect.
@@ -763,6 +779,22 @@ fn integrations(ctx: &CoreCtx, probe: &Probe, focus: &Focus) -> Integrations {
         error: probe.obs_error.clone(),
     };
 
+    let server = crate::integrations::ServerClient::new(
+        ctx.storage.clone(),
+        ctx.secrets.clone(),
+        ctx.paths.resources.clone(),
+    );
+    let server_status = server.status();
+    let server = ServerRow {
+        url: setting_or(ctx, KEY_SERVER_URL, &server_status.base_url.clone()),
+        configured: server_status.configured,
+        connected: server_status.connected,
+        account_id: server_status.account_id,
+        email: server_status.email.unwrap_or_default(),
+        plan: server_status.plan.unwrap_or_default(),
+        subscription_status: server_status.subscription_status.unwrap_or_default(),
+        error: probe.server_error.clone(),
+    };
     let llm_vendor = setting_or(ctx, KEY_LLM_VENDOR, crate::integrations::DEFAULT_LLM_VENDOR);
     let llm_account = setting_or(
         ctx,
@@ -798,6 +830,7 @@ fn integrations(ctx: &CoreCtx, probe: &Probe, focus: &Focus) -> Integrations {
     Integrations {
         twitch,
         obs,
+        server,
         llm: ModelRow {
             mode: setting_or(ctx, KEY_LLM_MODE, "byok"),
             key_set: key_set(&llm_vendor, &llm_account),

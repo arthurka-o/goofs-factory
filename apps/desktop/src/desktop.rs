@@ -20,13 +20,16 @@ use crate::instances::{InstanceManager, IntegrationCall, LiveIntegrations};
 use crate::integrations::keychain::secret_key;
 use crate::integrations::llm::{
     ByokLlmConfig, LlmConfig, LlmConversation, LlmError, LlmProvider, LlmService, LlmVendor,
+    ManagedLlmConfig,
 };
 use crate::integrations::obs::{
     FakeObsClient, ObsClient, ObsConfig, ObsError, ObsRequest, ObsResult, ObsRevertJournal,
     ObsWebSocketClient, ObsWriteMode,
 };
+use crate::integrations::server::ServerClient;
+use crate::integrations::support::is_loopback_url;
 use crate::integrations::tts::{
-    TtsConfig, TtsError, TtsService, TtsVendor, TtsVendorKind, VendorTtsConfig,
+    GatewayTtsConfig, TtsConfig, TtsError, TtsService, TtsVendor, TtsVendorKind, VendorTtsConfig,
 };
 use crate::integrations::twitch::{
     DEFAULT_TWITCH_CLIENT_ID, FakeTwitchClient, TWITCH_CLIENT_ID_ENV, TwitchClient, TwitchConfig,
@@ -1343,6 +1346,8 @@ pub struct DesktopServices {
     pub assets: Arc<RwLock<AssetCatalog>>,
     pub obs: Arc<ObsRuntime>,
     pub twitch: Arc<TwitchRuntime>,
+    pub server: ServerClient,
+    pub server_auth: Mutex<Option<crate::integrations::server::ServerAuthorization>>,
     pub usage: UsageLedger,
     pub usage_path: PathBuf,
 }
@@ -1381,6 +1386,11 @@ impl DesktopServices {
             }
         });
         let twitch = Arc::new(TwitchRuntime::new(&core, Some(twitch_sink), recent)?);
+        let server = ServerClient::new(
+            core.storage().clone(),
+            core.secrets().clone(),
+            core.paths().resources.clone(),
+        );
         let usage_path = core.paths().root.join("usage.jsonl");
         let sink: Arc<dyn UsageSink> = Arc::new(FileUsageSink::open(usage_path.clone()));
         let usage = UsageLedger::new(
@@ -1410,9 +1420,171 @@ impl DesktopServices {
             assets,
             obs,
             twitch,
+            server,
+            server_auth: Mutex::new(None),
             usage,
             usage_path,
         })
+    }
+
+    /// Starts the server PKCE authorization and stores the pending callback.
+    pub fn server_auth_begin(&self) -> GoofResult<Value> {
+        let authorization = self.server.begin_authorization().map_err(server_error)?;
+        let authorize_url = authorization.authorize_url.clone();
+        let redirect_uri = authorization.redirect_uri.clone();
+        *self
+            .server_auth
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(authorization);
+        Ok(json!({
+            "pending": true,
+            "authorizeUrl": authorize_url,
+            "redirectUri": redirect_uri,
+            "account": self.server.status(),
+        }))
+    }
+
+    /// Polls the pending server authorization once and finishes the token exchange.
+    pub fn server_auth_poll(&self) -> GoofResult<Value> {
+        let mut guard = self
+            .server_auth
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let Some(authorization) = guard.as_ref() else {
+            return Ok(json!({ "pending": false, "account": self.server.status() }));
+        };
+        let Some(result) = authorization.try_code() else {
+            return Ok(json!({
+                "pending": true,
+                "authorizeUrl": authorization.authorize_url,
+                "redirectUri": authorization.redirect_uri,
+                "account": self.server.status(),
+            }));
+        };
+        let Some(authorization) = guard.take() else {
+            return Ok(json!({ "pending": false, "account": self.server.status() }));
+        };
+        drop(guard);
+        let code = result.map_err(server_error)?;
+        let account = self
+            .server
+            .finish_authorization(&code, &authorization.verifier, &authorization.redirect_uri)
+            .map_err(server_error)?;
+        Ok(json!({ "pending": false, "account": account }))
+    }
+
+    /// Cancels a pending server authorization.
+    pub fn server_auth_cancel(&self) -> GoofResult<Value> {
+        *self
+            .server_auth
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+        Ok(json!({ "cancelled": true, "account": self.server.status() }))
+    }
+
+    /// Refreshes the account view from the server session.
+    pub fn server_account_sync(&self) -> GoofResult<Value> {
+        let account = self.server.sync_account().map_err(server_error)?;
+        Ok(json!({ "account": account }))
+    }
+
+    /// Signs out and clears stored tokens.
+    pub fn server_logout(&self) -> GoofResult<Value> {
+        let account = self.server.logout().map_err(server_error)?;
+        Ok(json!({ "account": account }))
+    }
+
+    /// The cached account view.
+    pub fn server_status(&self) -> Value {
+        json!({ "account": self.server.status() })
+    }
+
+    /// Fetches the curated library index and verifies each artifact into the local cache.
+    pub fn server_library_sync(&self) -> GoofResult<Value> {
+        let index = self.server.library_index().map_err(server_error)?;
+        let release = index
+            .get("releaseId")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let items = index
+            .get("items")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let mut cached = Vec::new();
+        let mut errors = Vec::new();
+        for item in items {
+            let Some(goof_id) = item.get("goofId").and_then(Value::as_str) else {
+                continue;
+            };
+            let version = item
+                .get("curatedVersion")
+                .and_then(Value::as_str)
+                .unwrap_or("1.0.0");
+            let Some(artifact) = item.get("artifact") else {
+                errors.push(json!({ "goofId": goof_id, "error": "missing artifact" }));
+                continue;
+            };
+            let url = artifact
+                .get("url")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let digest = artifact
+                .get("digest")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let signature = artifact
+                .get("signature")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let size = artifact
+                .get("sizeBytes")
+                .and_then(Value::as_u64)
+                .unwrap_or(64 * 1024 * 1024);
+            match self.server.download(url, size) {
+                Ok(bytes) => match self.goofs.library_cache(
+                    goof_id,
+                    "curated",
+                    version,
+                    digest,
+                    bytes,
+                    Some(signature),
+                ) {
+                    Ok(value) => cached.push(value),
+                    Err(error) => errors.push(json!({
+                        "goofId": goof_id,
+                        "code": error.tag,
+                        "error": error.to_string(),
+                    })),
+                },
+                Err(error) => errors.push(json!({
+                    "goofId": goof_id,
+                    "code": error.tag(),
+                    "error": error.to_string(),
+                })),
+            }
+        }
+        Ok(json!({
+            "releaseId": release,
+            "cached": cached,
+            "errors": errors,
+            "library": self.goofs.library_list()?,
+        }))
+    }
+
+    /// Checks for a signed update after the given sequence.
+    pub fn server_updates_check(&self, current_sequence: i64, channel: &str) -> GoofResult<Value> {
+        self.server
+            .check_updates(current_sequence, channel)
+            .map_err(server_error)
+    }
+
+    /// Downloads and verifies the platform artifact of a signed manifest.
+    pub fn server_updates_download(&self, manifest: &Value) -> GoofResult<Value> {
+        self.server
+            .download_update(manifest, None)
+            .map_err(server_error)
     }
 }
 
@@ -1599,6 +1771,24 @@ fn complete_llm_rpc(state: &AppState, params: &Value) -> GoofResult<Value> {
     complete_llm_with(state.core(), &state.services().usage, params)
 }
 
+fn integration_mode(core: &AppCore, key: &str, params: &Value) -> String {
+    param_text(params, &["mode", "source"])
+        .or_else(|| core.storage().setting(key).ok().flatten())
+        .unwrap_or_else(|| "byok".to_string())
+}
+
+fn server_client_for(core: &AppCore) -> ServerClient {
+    ServerClient::new(
+        core.storage().clone(),
+        core.secrets().clone(),
+        core.paths().resources.clone(),
+    )
+}
+
+fn server_error(error: crate::integrations::server::ServerError) -> GoofError {
+    GoofError::new(error.tag(), error.to_string())
+}
+
 fn complete_llm_with(core: &AppCore, usage: &UsageLedger, params: &Value) -> GoofResult<Value> {
     let prompt = param_text(params, &["prompt", "text", "message"]).ok_or_else(|| {
         GoofError::new("invalid_request", "prompt is required").with_path("prompt")
@@ -1626,6 +1816,64 @@ fn complete_llm_with(core: &AppCore, usage: &UsageLedger, params: &Value) -> Goo
         .worst_case(max_output_tokens);
     let usage = usage.clone();
     check_local_usage_limits(params, &usage, projected)?;
+
+    if integration_mode(core, "integration.llm.mode", params).eq_ignore_ascii_case("managed") {
+        let server = server_client_for(core);
+        let base_url = server.base_url().map_err(server_error)?;
+        server.ensure_session().map_err(server_error)?;
+        let model = param_text(params, &["model"])
+            .or_else(|| {
+                core.storage()
+                    .setting("integration.llm.model")
+                    .ok()
+                    .flatten()
+            })
+            .unwrap_or_else(|| "default".to_string());
+        let max_calls_per_run =
+            param_u64(params, &["maxCallsPerRun", "max_calls_per_run", "maxCalls"])
+                .unwrap_or(64)
+                .clamp(1, 65_535) as u32;
+        let config = LlmConfig {
+            provider: LlmProvider::Managed,
+            model: model.clone(),
+            max_output_tokens,
+            max_calls_per_run,
+        };
+        let allow = is_loopback_url(&base_url);
+        let build = || {
+            LlmService::managed(
+                config.clone(),
+                ManagedLlmConfig::new(base_url.clone()),
+                core.secrets().clone(),
+                Some(Arc::new(usage.clone())),
+            )
+            .map(|service| service.allow_loopback(allow))
+            .map_err(llm_error)
+        };
+        let service = build()?;
+        let response = match service.complete_conversation(&conversation) {
+            Ok(response) => response,
+            Err(LlmError::Unauthorized) | Err(LlmError::NotConfigured(_)) => {
+                let _ = server.refresh();
+                build()?
+                    .complete_conversation(&conversation)
+                    .map_err(llm_error)?
+            }
+            Err(error) => return Err(llm_error(error)),
+        };
+        return Ok(json!({
+            "model": response.model,
+            "text": response.text,
+            "chars": response.text.chars().count(),
+            "usage": response.usage,
+            "vendor": "managed",
+            "provider": "managed",
+            "mode": "managed",
+            "baseUrl": base_url,
+            "callsThisRun": service.calls_this_run(),
+            "snapshot": usage.snapshot(),
+        }));
+    }
 
     let setting_vendor = core
         .storage()
@@ -1706,6 +1954,58 @@ fn speak_tts_with(core: &AppCore, usage: &UsageLedger, params: &Value) -> GoofRe
     let chars = text.chars().count() as f64;
     let usage = usage.clone();
     check_local_usage_limits(params, &usage, chars)?;
+
+    if integration_mode(core, "integration.tts.mode", params).eq_ignore_ascii_case("managed") {
+        let server = server_client_for(core);
+        let base_url = server.base_url().map_err(server_error)?;
+        server.ensure_session().map_err(server_error)?;
+        let voice =
+            param_text(params, &["voice", "alias"]).unwrap_or_else(|| "default".to_string());
+        let rate_limit_per_minute =
+            param_u64(params, &["rateLimitPerMinute", "rate_limit_per_minute"])
+                .unwrap_or(30)
+                .clamp(1, 10_000) as u32;
+        let config = TtsConfig {
+            vendor: TtsVendor::External,
+            voice: voice.clone(),
+            rate_limit_per_minute,
+        };
+        let allow = is_loopback_url(&base_url);
+        let build = || {
+            TtsService::gateway(
+                config.clone(),
+                GatewayTtsConfig::new(base_url.clone()),
+                core.secrets().clone(),
+                Some(Arc::new(usage.clone())),
+            )
+            .map(|service| service.allow_loopback(allow))
+            .map_err(tts_error)
+        };
+        let service = build()?;
+        let audio = match service.speak_bytes(&text, Some(&voice)) {
+            Ok(audio) => audio,
+            Err(TtsError::NotConfigured(_)) => {
+                let _ = server.refresh();
+                build()?
+                    .speak_bytes(&text, Some(&voice))
+                    .map_err(tts_error)?
+            }
+            Err(error) => return Err(tts_error(error)),
+        };
+        return Ok(json!({
+            "vendor": "managed",
+            "mode": "managed",
+            "outcome": audio.outcome,
+            "voice": audio.outcome.voice,
+            "audioBytes": audio.outcome.audio_bytes,
+            "audio_bytes": audio.outcome.audio_bytes,
+            "audioBase64": base64::engine::general_purpose::STANDARD.encode(&audio.bytes),
+            "chars": text.chars().count(),
+            "textChars": text.chars().count(),
+            "baseUrl": base_url,
+            "snapshot": usage.snapshot(),
+        }));
+    }
 
     let setting_vendor = core
         .storage()
@@ -2023,6 +2323,70 @@ pub fn register_test_methods(registry: &mut crate::test_rpc::MethodRegistry, sta
         registry.register(method, move |params| {
             let params = params.unwrap_or_else(|| json!({}));
             speak_tts_rpc(&rpc_state, &params).map_err(to_rpc)
+        });
+    }
+    for method in ["account.status", "server.status"] {
+        let rpc_state = state.clone();
+        registry.register(method, move |_| Ok(rpc_state.services().server_status()));
+    }
+    {
+        let rpc_state = state.clone();
+        registry.register("account.authBegin", move |_| {
+            rpc_state.services().server_auth_begin().map_err(to_rpc)
+        });
+    }
+    {
+        let rpc_state = state.clone();
+        registry.register("account.authPoll", move |_| {
+            rpc_state.services().server_auth_poll().map_err(to_rpc)
+        });
+    }
+    {
+        let rpc_state = state.clone();
+        registry.register("account.authCancel", move |_| {
+            rpc_state.services().server_auth_cancel().map_err(to_rpc)
+        });
+    }
+    {
+        let rpc_state = state.clone();
+        registry.register("account.sync", move |_| {
+            rpc_state.services().server_account_sync().map_err(to_rpc)
+        });
+    }
+    {
+        let rpc_state = state.clone();
+        registry.register("account.logout", move |_| {
+            rpc_state.services().server_logout().map_err(to_rpc)
+        });
+    }
+    {
+        let rpc_state = state.clone();
+        registry.register("server.library.sync", move |_| {
+            rpc_state.services().server_library_sync().map_err(to_rpc)
+        });
+    }
+    {
+        let rpc_state = state.clone();
+        registry.register("server.updates.check", move |params| {
+            let params = params.unwrap_or_else(|| json!({}));
+            let current =
+                param_u64(&params, &["currentSequence", "current_sequence"]).unwrap_or(0) as i64;
+            let channel = param_text(&params, &["channel"]).unwrap_or_else(|| "stable".to_string());
+            rpc_state
+                .services()
+                .server_updates_check(current, &channel)
+                .map_err(to_rpc)
+        });
+    }
+    {
+        let rpc_state = state.clone();
+        registry.register("server.updates.download", move |params| {
+            let params = params.unwrap_or_else(|| json!({}));
+            let manifest = params.get("manifest").cloned().unwrap_or(Value::Null);
+            rpc_state
+                .services()
+                .server_updates_download(&manifest)
+                .map_err(to_rpc)
         });
     }
     {

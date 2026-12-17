@@ -72,6 +72,7 @@ impl Ui {
                 ("twitch.identity".to_string(), TextEdit::default()),
                 ("obs.url".to_string(), TextEdit::default()),
                 ("obs.password".to_string(), TextEdit::default()),
+                ("server.url".to_string(), TextEdit::default()),
                 ("budget.llm".to_string(), TextEdit::default()),
                 ("budget.tts".to_string(), TextEdit::default()),
                 ("llm.key".to_string(), TextEdit::default()),
@@ -212,6 +213,11 @@ fn seed_fields(state: &mut Ui) {
     }
     let integrations = &state.snapshot.integrations;
     seed(&mut state.inputs, "obs.url", integrations.obs.url.clone());
+    seed(
+        &mut state.inputs,
+        "server.url",
+        integrations.server.url.clone(),
+    );
     seed(
         &mut state.inputs,
         "twitch.identity",

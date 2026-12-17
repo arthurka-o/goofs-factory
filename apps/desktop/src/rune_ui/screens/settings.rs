@@ -4,7 +4,8 @@ use rune::{El, col, el, row, text};
 
 use crate::rune_ui::app::page_header;
 use crate::rune_ui::model::{
-    KEY_LLM_BUDGET, KEY_LLM_MODE, KEY_LLM_VENDOR, KEY_TTS_BUDGET, KEY_TTS_MODE, KEY_TTS_VENDOR,
+    KEY_LLM_BUDGET, KEY_LLM_MODE, KEY_LLM_VENDOR, KEY_SERVER_URL, KEY_TTS_BUDGET, KEY_TTS_MODE,
+    KEY_TTS_VENDOR,
 };
 use crate::rune_ui::theme::{Pal, Tone, UI, UI_MED, UI_SMALL};
 use crate::rune_ui::widgets::{
@@ -38,6 +39,7 @@ pub fn view(state: &Ui, pal: &Pal) -> El {
                     .min_h(0.0)
                     .child(appearance_card(state, pal))
                     .child(twitch_card(state, pal))
+                    .child(server_card(state, pal))
                     .child(obs_card(state, pal))
                     .child(model_card(state, pal, "Language model", "llm"))
                     .child(model_card(state, pal, "Voice", "tts"))
@@ -196,6 +198,109 @@ fn twitch_card(state: &Ui, pal: &Pal) -> El {
             .child(
                 neutral_button(pal, "Disconnect")
                     .on_press(|s: &mut Ui| s.send(Command::TwitchDisconnect)),
+            ),
+    );
+    out
+}
+
+fn server_card(state: &Ui, pal: &Pal) -> El {
+    let server = &state.snapshot.integrations.server;
+    let mut out = titled_card(
+        pal,
+        "Server account",
+        Some(if server.connected {
+            "uses the managed gateway and curated library"
+        } else {
+            "optional; connect to use managed keys and the curated library"
+        }),
+    );
+    out = out.child(
+        row()
+            .w_full()
+            .gap(8.0)
+            .items_center()
+            .child(text("Account").font(UI_MED).color(pal.text))
+            .child(el().grow(1.0))
+            .child(status_dot(
+                pal,
+                if server.connected {
+                    "signed in"
+                } else {
+                    "signed out"
+                },
+                if server.connected {
+                    Tone::Success
+                } else {
+                    Tone::Muted
+                },
+            )),
+    );
+    out = out.child(
+        col()
+            .w_full()
+            .gap(4.0)
+            .child(text("Server URL").font(UI_SMALL).color(pal.text_muted))
+            .child(
+                crate::rune_ui::widgets::field(
+                    pal,
+                    state.input("server.url"),
+                    "https://goofs.example or http://127.0.0.1:8787",
+                )
+                .on_edit(|s: &mut Ui| s.input_mut("server.url")),
+            ),
+    );
+    if server.connected {
+        if !server.email.is_empty() {
+            out = out.child(key_value(pal, "Email", &server.email));
+        }
+        let plan = match (server.plan.as_str(), server.subscription_status.as_str()) {
+            ("", _) | (_, "") => "—".to_string(),
+            (plan, status) => format!("{plan} · {status}"),
+        };
+        out = out.child(key_value(pal, "Plan", &plan));
+        if !server.account_id.is_empty() {
+            out = out.child(key_value(pal, "Account id", &server.account_id));
+        }
+    }
+    if let Some(error) = server.error.as_ref() {
+        out = out.child(status_dot(pal, error, Tone::Danger));
+    }
+    out = out.child(
+        row()
+            .w_full()
+            .gap(8.0)
+            .wrap()
+            .child(neutral_button(pal, "Save URL").on_press(|s: &mut Ui| {
+                let url = s.input_text("server.url");
+                s.send(Command::SetSetting {
+                    key: KEY_SERVER_URL.to_string(),
+                    value: url,
+                });
+            }))
+            .child(
+                neutral_button(pal, "Sign in").on_press(|s: &mut Ui| s.send(Command::ServerSignIn)),
+            )
+            .child(
+                neutral_button(pal, "Refresh")
+                    .on_press(|s: &mut Ui| s.send(Command::ServerRefresh)),
+            )
+            .child(
+                neutral_button(pal, "Sign out")
+                    .on_press(|s: &mut Ui| s.send(Command::ServerSignOut)),
+            ),
+    );
+    out = out.child(
+        row()
+            .w_full()
+            .gap(8.0)
+            .wrap()
+            .child(
+                neutral_button(pal, "Sync library")
+                    .on_press(|s: &mut Ui| s.send(Command::LibrarySync)),
+            )
+            .child(
+                neutral_button(pal, "Check updates")
+                    .on_press(|s: &mut Ui| s.send(Command::UpdatesCheck)),
             ),
     );
     out

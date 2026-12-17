@@ -6,6 +6,7 @@
 pub mod keychain;
 pub mod llm;
 pub mod obs;
+pub mod server;
 pub mod support;
 pub mod tts;
 pub mod twitch;
@@ -31,6 +32,11 @@ pub use obs::{
     DEFAULT_OBS_URL, FakeObsClient, ObsClient, ObsConfig, ObsConfirmHook, ObsError, ObsEvent,
     ObsEventHook, ObsJournalHook, ObsRequest, ObsResult, ObsRevertJournal, ObsState,
     ObsWebSocketClient, ObsWrite, ObsWriteMode, auth_string,
+};
+pub use server::{
+    ACCOUNT_SETTING, AccountMeta, AccountStatus, DEFAULT_SERVER_URL, SERVER_URL_ENV,
+    SERVER_URL_SETTING, ServerAuthorization, ServerClient, ServerError, UPDATE_MANIFEST_SETTING,
+    UPDATE_PUBKEY_ENV, UPDATE_PUBKEY_FILE, UPDATE_SEQUENCE_PREFIX, verify_update_manifest,
 };
 pub use support::{
     Background, RateLimiter, RecentIds, StopSignal, http_client, is_loopback_url, join_url, now_ms,
