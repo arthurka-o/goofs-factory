@@ -12,3 +12,4 @@ data/
 !packages/harness/dist/
 !packages/overlay-runtime/dist/
 !packages/overlay-primitives/dist/
+preview/
