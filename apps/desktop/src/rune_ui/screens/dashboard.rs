@@ -8,7 +8,7 @@ use crate::rune_ui::theme::{Pal, Tone, UI, UI_MED, UI_SMALL};
 use crate::rune_ui::widgets::{
     badge, divider, empty, key_value, list_row, neutral_button, stat, status_dot, titled_card,
 };
-use crate::rune_ui::{Command, Ui};
+use crate::rune_ui::{Command, Layout, Ui};
 
 /// The tone of a session or an instance status.
 fn status_tone(status: &str) -> Tone {
@@ -21,7 +21,7 @@ fn status_tone(status: &str) -> Tone {
 }
 
 /// The dashboard of the workspace.
-pub fn view(state: &Ui, pal: &Pal) -> El {
+pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
     let snapshot = &state.snapshot;
     let integrations = &snapshot.integrations;
     let live = snapshot
@@ -45,49 +45,67 @@ pub fn view(state: &Ui, pal: &Pal) -> El {
         ],
     );
 
-    let tiles = row()
-        .w_full()
-        .gap(8.0)
-        .child(stat(
-            pal,
-            "Goofs",
-            &snapshot.goofs.len().to_string(),
-            Tone::Default,
-        ))
-        .child(stat(
-            pal,
-            "Instances",
-            &format!("{live}/{}", snapshot.instances.len()),
-            if live > 0 { Tone::Success } else { Tone::Muted },
-        ))
-        .child(stat(
-            pal,
-            "Twitch",
-            if integrations.twitch.connected {
-                "Connected"
-            } else {
-                "Offline"
-            },
-            if integrations.twitch.connected {
-                Tone::Success
-            } else {
-                Tone::Muted
-            },
-        ))
-        .child(stat(
-            pal,
-            "OBS",
-            if integrations.obs.online {
-                "Online"
-            } else {
-                "Offline"
-            },
-            if integrations.obs.online {
-                Tone::Success
-            } else {
-                Tone::Muted
-            },
-        ));
+    let goofs_tile = stat(
+        pal,
+        "Goofs",
+        &snapshot.goofs.len().to_string(),
+        Tone::Default,
+    );
+    let instances_tile = stat(
+        pal,
+        "Instances",
+        &format!("{live}/{}", snapshot.instances.len()),
+        if live > 0 { Tone::Success } else { Tone::Muted },
+    );
+    let twitch_tile = stat(
+        pal,
+        "Twitch",
+        if integrations.twitch.connected {
+            "Connected"
+        } else {
+            "Offline"
+        },
+        if integrations.twitch.connected {
+            Tone::Success
+        } else {
+            Tone::Muted
+        },
+    );
+    let obs_tile = stat(
+        pal,
+        "OBS",
+        if integrations.obs.online {
+            "Online"
+        } else {
+            "Offline"
+        },
+        if integrations.obs.online {
+            Tone::Success
+        } else {
+            Tone::Muted
+        },
+    );
+    let tiles = if layout.width < 900.0 {
+        col()
+            .w_full()
+            .gap(8.0)
+            .child(
+                row()
+                    .w_full()
+                    .gap(8.0)
+                    .child(goofs_tile)
+                    .child(instances_tile),
+            )
+            .child(row().w_full().gap(8.0).child(twitch_tile).child(obs_tile))
+    } else {
+        row()
+            .w_full()
+            .gap(8.0)
+            .child(goofs_tile)
+            .child(instances_tile)
+            .child(twitch_tile)
+            .child(obs_tile)
+    };
 
     let obs_card = obs_card(state, pal);
     let twitch_card = twitch_card(state, pal);
@@ -178,7 +196,9 @@ fn obs_card(state: &Ui, pal: &Pal) -> El {
     out = out.child(
         row()
             .w_full()
+            .min_w(0.0)
             .gap(8.0)
+            .flex_wrap()
             .child(neutral_button(pal, "Reconnect").on_press(|s: &mut Ui| {
                 let url = s.snapshot.integrations.obs.url.clone();
                 let mode = s.snapshot.integrations.obs.write_mode.clone();
@@ -228,7 +248,9 @@ fn twitch_card(state: &Ui, pal: &Pal) -> El {
     out = out.child(
         row()
             .w_full()
+            .min_w(0.0)
             .gap(8.0)
+            .flex_wrap()
             .child(neutral_button(pal, "Connect").on_press(|s: &mut Ui| {
                 let identity = s.snapshot.integrations.twitch.identity.clone();
                 s.send(Command::TwitchConnect { identity });
@@ -253,15 +275,25 @@ fn instances_card(state: &Ui, pal: &Pal) -> El {
         out = out.child(
             row()
                 .w_full()
+                .min_w(0.0)
                 .gap(8.0)
                 .items_center()
-                .child(text(instance.name.clone()).font(UI_MED).color(pal.text))
+                .child(
+                    text(instance.name.clone())
+                        .font(UI_MED)
+                        .color(pal.text)
+                        .shrink()
+                        .min_w(0.0)
+                        .truncate(),
+                )
                 .child(badge(pal, &instance.status, status_tone(&instance.status)))
                 .child(el().grow(1.0))
                 .child(
                     text(instance.overlay_url.clone())
                         .font(UI_SMALL)
                         .color(pal.text_faint)
+                        .shrink()
+                        .min_w(0.0)
                         .truncate(),
                 )
                 .on_press(move |s: &mut Ui| {
@@ -326,12 +358,16 @@ fn workspace_card(state: &Ui, pal: &Pal) -> El {
     out = out.child(
         row()
             .w_full()
+            .min_w(0.0)
             .gap(8.0)
+            .items_center()
+            .flex_wrap()
             .child(text("Appearance").font(UI).color(pal.text))
             .child(el().grow(1.0))
             .child(
                 row()
                     .gap(4.0)
+                    .flex_wrap()
                     .child(appearance_button(state, pal, "dark"))
                     .child(appearance_button(state, pal, "light"))
                     .child(appearance_button(state, pal, "system")),

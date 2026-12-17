@@ -12,49 +12,61 @@ use crate::rune_ui::widgets::{
     badge, button, divider, field, key_value, nav_row, neutral_button, section, status_dot,
     titled_card,
 };
-use crate::rune_ui::{Command, Ui};
+use crate::rune_ui::{Command, Layout, Ui};
 
 /// The settings and the integrations.
-pub fn view(state: &Ui, pal: &Pal) -> El {
+pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
     let header = page_header(
         pal,
         "Settings",
         &state.snapshot.profile.url,
         vec![neutral_button(pal, "Refresh").on_press(|s: &mut Ui| s.send(Command::Refresh))],
     );
-
-    col().w_full().h_full().gap(8.0).child(header).child(
+    let cards = col()
+        .h_full()
+        .gap(8.0)
+        .grow(1.0)
+        .min_w(0.0)
+        .min_h(0.0)
+        .child(appearance_card(state, pal))
+        .child(shortcuts_card(state, pal))
+        .child(twitch_card(state, pal))
+        .child(server_card(state, pal))
+        .child(service_card(state, pal))
+        .child(obs_card(state, pal))
+        .child(model_card(state, pal, "Language model", "llm"))
+        .child(model_card(state, pal, "Voice", "tts"))
+        .child(usage_card(state, pal))
+        .child(extensions_card(state, pal))
+        .child(workspace_card(state, pal))
+        .scroll(rune::ScrollSpec::default())
+        .shrink()
+        .min_h(0.0);
+    let body = if layout.width >= 900.0 {
         row()
             .w_full()
             .h_full()
             .gap(8.0)
+            .min_w(0.0)
             .min_h(0.0)
             .grow(1.0)
-            .child(rail(pal).w(200.0).h_full())
             .child(
-                col()
-                    .w_full()
-                    .h_full()
-                    .gap(8.0)
-                    .grow(1.0)
-                    .min_h(0.0)
-                    .child(appearance_card(state, pal))
-                    .child(shortcuts_card(state, pal))
-                    .child(twitch_card(state, pal))
-                    .child(server_card(state, pal))
-                    .child(service_card(state, pal))
-                    .child(obs_card(state, pal))
-                    .child(model_card(state, pal, "Language model", "llm"))
-                    .child(model_card(state, pal, "Voice", "tts"))
-                    .child(usage_card(state, pal))
-                    .child(extensions_card(state, pal))
-                    .child(workspace_card(state, pal))
-                    .scroll(rune::ScrollSpec::default())
+                rail(pal)
                     .shrink()
-                    .min_h(0.0)
-                    .grow(1.0),
-            ),
-    )
+                    .w(if layout.compact() { 180.0 } else { 200.0 })
+                    .h_full(),
+            )
+            .child(cards.grow(1.0).min_w(0.0))
+    } else {
+        cards.w_full()
+    };
+    col()
+        .w_full()
+        .h_full()
+        .min_w(0.0)
+        .gap(8.0)
+        .child(header)
+        .child(body)
 }
 
 fn rail(pal: &Pal) -> El {
@@ -79,13 +91,16 @@ fn appearance_card(state: &Ui, pal: &Pal) -> El {
     out = out.child(
         row()
             .w_full()
+            .min_w(0.0)
             .gap(8.0)
             .items_center()
+            .flex_wrap()
             .child(text("Theme").font(UI).color(pal.text))
             .child(el().grow(1.0))
             .child(
                 row()
                     .gap(4.0)
+                    .flex_wrap()
                     .child(theme_chip(state, pal, "dark"))
                     .child(theme_chip(state, pal, "light"))
                     .child(theme_chip(state, pal, "system")),
@@ -111,12 +126,16 @@ fn shortcuts_card(state: &Ui, pal: &Pal) -> El {
         out = out.child(
             row()
                 .w_full()
+                .min_w(0.0)
                 .gap(8.0)
                 .items_center()
-                .child(text(item.label.clone()).font(UI).color(pal.text).w(140.0))
+                .flex_wrap()
+                .child(text(item.label.clone()).font(UI).color(pal.text).w(120.0))
                 .child(
                     field(pal, state.input(&input_key), &placeholder)
-                        .w(180.0)
+                        .grow(1.0)
+                        .min_w(120.0)
+                        .max_w(180.0)
                         .on_edit(move |s: &mut Ui| s.input_mut(&input_key)),
                 )
                 .child(neutral_button(pal, "Save").on_press(move |s: &mut Ui| {
@@ -130,7 +149,8 @@ fn shortcuts_card(state: &Ui, pal: &Pal) -> El {
                 .child(
                     text(item.display.clone())
                         .font(UI_SMALL)
-                        .color(pal.text_muted),
+                        .color(pal.text_muted)
+                        .truncate(),
                 ),
         );
     }
@@ -222,7 +242,9 @@ fn twitch_card(state: &Ui, pal: &Pal) -> El {
     out = out.child(
         row()
             .w_full()
+            .min_w(0.0)
             .gap(8.0)
+            .flex_wrap()
             .child(neutral_button(pal, "Connect").on_press(|s: &mut Ui| {
                 let mut identity = s.input_text("twitch.identity");
                 if identity.trim().is_empty() {
@@ -413,8 +435,10 @@ fn extensions_card(state: &Ui, pal: &Pal) -> El {
     out = out.child(
         row()
             .w_full()
+            .min_w(0.0)
             .gap(8.0)
             .items_center()
+            .flex_wrap()
             .child(
                 crate::rune_ui::widgets::field(
                     pal,
@@ -422,6 +446,7 @@ fn extensions_card(state: &Ui, pal: &Pal) -> El {
                     "/path/to/extension-pack",
                 )
                 .grow(1.0)
+                .min_w(0.0)
                 .on_edit(|s: &mut Ui| s.input_mut("extensions.path")),
             )
             .child(neutral_button(pal, "Install pack").on_press(|s: &mut Ui| {
@@ -447,7 +472,7 @@ fn extensions_card(state: &Ui, pal: &Pal) -> El {
         if let Some(rejected) = extension.rejected.as_ref() {
             out = out.child(status_dot(pal, rejected, Tone::Danger));
         }
-        let mut actions = row().w_full().gap(8.0).wrap();
+        let mut actions = row().w_full().min_w(0.0).gap(8.0).flex_wrap();
         let id = extension.id.clone();
         let version = extension.version.clone();
         let tree = extension.tree_sha256.clone();
@@ -534,7 +559,7 @@ fn service_card(state: &Ui, pal: &Pal) -> El {
                 .map(|instance| instance.id.clone())
         });
     let rotate_instance = pair_instance.clone();
-    let mut buttons = row().w_full().gap(8.0).wrap();
+    let mut buttons = row().w_full().min_w(0.0).gap(8.0).flex_wrap();
     buttons = buttons.child(neutral_button(pal, "Issue pairing code").on_press(
         move |s: &mut Ui| {
             s.send(Command::OverlayPair {
@@ -608,13 +633,16 @@ fn obs_card(state: &Ui, pal: &Pal) -> El {
     out = out.child(
         row()
             .w_full()
+            .min_w(0.0)
             .gap(8.0)
             .items_center()
+            .flex_wrap()
             .child(text("Write mode").font(UI).color(pal.text))
             .child(el().grow(1.0))
             .child(
                 row()
                     .gap(4.0)
+                    .flex_wrap()
                     .child(write_mode_chip(state, pal, "read_only"))
                     .child(write_mode_chip(state, pal, "confirm"))
                     .child(write_mode_chip(state, pal, "live")),
@@ -691,7 +719,9 @@ fn obs_card(state: &Ui, pal: &Pal) -> El {
     out = out.child(
         row()
             .w_full()
+            .min_w(0.0)
             .gap(8.0)
+            .flex_wrap()
             .child(neutral_button(pal, "Connect").on_press(|s: &mut Ui| {
                 let url = s.input_text("obs.url");
                 let password = s.input_text("obs.password");
@@ -799,26 +829,31 @@ fn model_card(state: &Ui, pal: &Pal, title: &str, kind: &str) -> El {
     out = out.child(
         row()
             .w_full()
+            .min_w(0.0)
             .gap(8.0)
             .items_center()
+            .flex_wrap()
             .child(text("Source").font(UI).color(pal.text))
             .child(el().grow(1.0))
             .child(
                 row()
                     .gap(4.0)
+                    .flex_wrap()
                     .child(mode_chip(pal, mode_key, &model.mode, "managed", "Managed"))
                     .child(mode_chip(pal, mode_key, &model.mode, "byok", "My key")),
             ),
     );
-    let mut vendor_row = row().gap(4.0);
+    let mut vendor_row = row().gap(4.0).flex_wrap();
     for (value, label) in vendors {
         vendor_row = vendor_row.child(vendor_chip(pal, vendor_key, &model.vendor, value, label));
     }
     out = out.child(
         row()
             .w_full()
+            .min_w(0.0)
             .gap(8.0)
             .items_center()
+            .flex_wrap()
             .child(text("Vendor").font(UI).color(pal.text))
             .child(el().grow(1.0))
             .child(vendor_row),
@@ -844,8 +879,10 @@ fn model_card(state: &Ui, pal: &Pal, title: &str, kind: &str) -> El {
     out = out.child(
         row()
             .w_full()
+            .min_w(0.0)
             .gap(8.0)
             .items_center()
+            .flex_wrap()
             .child(text("Budget").font(UI).color(pal.text))
             .child(el().grow(1.0))
             .child(
@@ -866,14 +903,18 @@ fn model_card(state: &Ui, pal: &Pal, title: &str, kind: &str) -> El {
     out = out.child(
         row()
             .w_full()
+            .min_w(0.0)
             .gap(8.0)
             .items_center()
+            .flex_wrap()
             .child(text("API key").font(UI).color(pal.text))
             .child(el().grow(1.0))
             .child(
                 crate::rune_ui::widgets::field(pal, state.input(key_field), "paste the vendor key")
                     .secure()
-                    .w(240.0)
+                    .grow(1.0)
+                    .min_w(140.0)
+                    .max_w(240.0)
                     .on_edit(move |s: &mut Ui| s.input_mut(key_field)),
             )
             .child(

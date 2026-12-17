@@ -27,6 +27,11 @@ enum Request {
         target: String,
         reply: Sender<Result<Value, String>>,
     },
+    Resize {
+        width: f32,
+        height: f32,
+        reply: Sender<Result<Value, String>>,
+    },
     Stop,
 }
 
@@ -67,6 +72,15 @@ impl HeadlessHandle {
     pub fn click(&self, target: &str) -> Result<Value, String> {
         self.request(|reply| Request::Click {
             target: target.to_string(),
+            reply,
+        })
+    }
+
+    /// Resizes the headless viewport and returns the settled snapshot.
+    pub fn resize(&self, width: f32, height: f32) -> Result<Value, String> {
+        self.request(|reply| Request::Resize {
+            width,
+            height,
             reply,
         })
     }
@@ -120,6 +134,14 @@ pub fn start(
                             click_target(&mut rt, &target).map(|()| snapshot(&mut rt, 10));
                         let _ = reply.send(outcome);
                     }
+                    Ok(Request::Resize {
+                        width,
+                        height,
+                        reply,
+                    }) => {
+                        let outcome = resize_viewport(&mut rt, width, height);
+                        let _ = reply.send(outcome);
+                    }
                     Ok(Request::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
                     Err(mpsc::RecvTimeoutError::Timeout) => {
                         rt.frame(1.0 / 60.0);
@@ -151,9 +173,17 @@ fn snapshot(rt: &mut Runtime<Ui>, wait_ms: u64) -> Value {
         thread::sleep(Duration::from_millis(5));
     }
     let shell = rt.take_shell_request().map(|shell| format!("{shell:?}"));
+    let (viewport_width, viewport_height) = rt.window_viewport();
+    let elements = rt.elements();
+    let max_right = elements
+        .iter()
+        .filter(|element| !element.exiting)
+        .filter(|element| element.rect[2] > 0.0 && element.rect[3] > 0.0)
+        .map(|element| element.rect[0] + element.rect[2])
+        .filter(|right| right.is_finite())
+        .fold(0.0_f32, f32::max);
     let ui = &rt.state;
-    let texts: Vec<String> = rt
-        .elements()
+    let texts: Vec<String> = elements
         .into_iter()
         .filter_map(|element| element.text.or(element.label))
         .filter(|text| !text.trim().is_empty())
@@ -164,6 +194,11 @@ fn snapshot(rt: &mut Runtime<Ui>, wait_ms: u64) -> Value {
         "palette": ui.palette,
         "quitted": rt.quitted(),
         "shell": shell,
+        "viewport": {
+            "width": viewport_width,
+            "height": viewport_height,
+            "right": max_right,
+        },
         "toast": ui.toast.as_ref().map(|toast| json!({
             "title": toast.title,
             "detail": toast.detail,
@@ -232,6 +267,17 @@ fn press_key(rt: &mut Runtime<Ui>, key: &str) -> Result<(), String> {
     rt.key(event);
     rt.frame(1.0 / 60.0);
     Ok(())
+}
+
+fn resize_viewport(rt: &mut Runtime<Ui>, width: f32, height: f32) -> Result<Value, String> {
+    if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
+        return Err("width and height must be positive numbers".to_string());
+    }
+    rt.set_viewport((width, height), 1.0);
+    rt.frame(1.0 / 60.0);
+    rt.settle_all();
+    rt.frame(1.0 / 60.0);
+    Ok(snapshot(rt, 20))
 }
 
 fn click_target(rt: &mut Runtime<Ui>, target: &str) -> Result<(), String> {
@@ -362,6 +408,28 @@ pub fn register_test_methods(registry: &mut crate::test_rpc::MethodRegistry, sta
                 .as_ref()
                 .ok_or_else(|| RpcError::new("not_configured", "start the headless UI first"))?;
             ui.click(target)
+                .map_err(|error| RpcError::new("ui_error", error))
+        });
+    }
+    {
+        let handle = handle.clone();
+        registry.register("ui.resize", move |params| {
+            let params = params.unwrap_or_else(|| json!({}));
+            let width = params
+                .get("width")
+                .and_then(Value::as_f64)
+                .ok_or_else(|| RpcError::new("invalid_request", "width is required"))?
+                as f32;
+            let height = params
+                .get("height")
+                .and_then(Value::as_f64)
+                .ok_or_else(|| RpcError::new("invalid_request", "height is required"))?
+                as f32;
+            let guard = handle.lock().expect("headless ui lock");
+            let ui = guard
+                .as_ref()
+                .ok_or_else(|| RpcError::new("not_configured", "start the headless UI first"))?;
+            ui.resize(width, height)
                 .map_err(|error| RpcError::new("ui_error", error))
         });
     }

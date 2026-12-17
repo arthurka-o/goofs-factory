@@ -90,17 +90,32 @@ pub fn field(pal: &Pal, edit: &TextEdit, placeholder: &str) -> El {
 pub fn key_value(pal: &Pal, key: &str, value: &str) -> El {
     row()
         .w_full()
+        .min_w(0.0)
         .gap(8.0)
         .items_start()
-        .child(text(key).font(UI_SMALL).color(pal.text_muted))
+        .child(
+            text(key)
+                .font(UI_SMALL)
+                .color(pal.text_muted)
+                .shrink()
+                .min_w(0.0),
+        )
         .child(el().grow(1.0))
-        .child(text(value).font(UI).color(pal.text).truncate())
+        .child(
+            text(value)
+                .font(UI)
+                .color(pal.text)
+                .shrink()
+                .min_w(0.0)
+                .truncate(),
+        )
 }
 
 /// A tile with a label and a value.
 pub fn stat(pal: &Pal, label: &str, value: &str, tone: Tone) -> El {
     col()
-        .w_full()
+        .grow(1.0)
+        .min_w(0.0)
         .gap(2.0)
         .padding(12.0)
         .radius(CARD_RADIUS)
@@ -129,6 +144,7 @@ pub fn divider(pal: &Pal) -> El {
 pub fn nav_row(pal: &Pal, label: &str, selected: bool, hint: Option<&str>) -> El {
     let mut out = row()
         .w_full()
+        .min_w(0.0)
         .h(ROW_H)
         .px(8.0)
         .gap(8.0)
@@ -137,7 +153,10 @@ pub fn nav_row(pal: &Pal, label: &str, selected: bool, hint: Option<&str>) -> El
         .child(
             text(label)
                 .font(if selected { UI_MED } else { UI })
-                .color(if selected { pal.text } else { pal.text_muted }),
+                .color(if selected { pal.text } else { pal.text_muted })
+                .shrink()
+                .min_w(0.0)
+                .truncate(),
         );
     if let Some(hint) = hint {
         out = out
@@ -154,13 +173,21 @@ pub fn nav_row(pal: &Pal, label: &str, selected: bool, hint: Option<&str>) -> El
 pub fn list_row(pal: &Pal, title: &str, note: Option<&str>, trailing: Option<&str>) -> El {
     let mut out = row()
         .w_full()
+        .min_w(0.0)
         .min_h(ROW_H)
         .px(8.0)
         .py(6.0)
         .gap(8.0)
         .items_center()
         .radius(ROW_RADIUS)
-        .child(text(title).font(UI_MED).color(pal.text).truncate());
+        .child(
+            text(title)
+                .font(UI_MED)
+                .color(pal.text)
+                .shrink()
+                .min_w(0.0)
+                .truncate(),
+        );
     if let Some(note) = note {
         out = out.child(text(note).font(UI_SMALL).color(pal.text_muted).truncate());
     }

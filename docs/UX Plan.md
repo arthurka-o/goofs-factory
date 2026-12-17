@@ -221,12 +221,18 @@ Rust unit tests. Verify with `node scripts/check.mjs` and `node e2e/run.mjs rune
 
 ### P1-5 Visual and accessibility polish
 
+- [x] Responsive shell and overflow fix: `Layout` breakpoints (`mod.rs`) collapse the
+  sidebar into a compact top navigation strip below 760 px, use a 200 px sidebar below
+  1040 px, stack Customize's side pane below the conversation (and show session chips below
+  760 px), hide the Settings rail below 900 px, wrap page headers/rows/cards, and cap the
+  palette/toast to the window. `e2e/flows/rune-ui.mjs` checks every screen at 480 and
+  900 px and the palette fits; `ui.resize` and viewport overflow metrics are in
+  `headless.rs`.
 - [ ] Add a minimal icon helper and use it for nav, actions and status; replace raw shortcut
   text with keycap chips in rows and palette.
 - [ ] Apply focus rings (`theme.rs::border_focus`), roles/labels/accessible names and
   keyboard focus order to interactive rows, fields and buttons.
-- [ ] Add 1024/768 narrow-window behavior (collapse side pane/settings rail); ensure the
-  sidebar list scrolls and all goofs are reachable.
+- [ ] Ensure the sidebar list scrolls and all goofs are reachable in wide windows.
 - Files: `theme.rs`, `widgets.rs`, `app.rs`, `mod.rs`, `screens/*`.
 - Acceptance: keyboard traversal reaches every control with visible focus; text does not
   overflow at 1024 px; rune-ui headless accessible-name click still works.

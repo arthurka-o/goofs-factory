@@ -9,10 +9,10 @@ use crate::rune_ui::theme::{Pal, Tone};
 use crate::rune_ui::widgets::{
     button, divider, empty, key_value, list_row, neutral_button, section, status_dot, titled_card,
 };
-use crate::rune_ui::{Command, Ui, panel_host};
+use crate::rune_ui::{Command, Layout, Ui, panel_host};
 
 /// The studio of the focused goof.
-pub fn view(state: &Ui, pal: &Pal) -> El {
+pub fn view(state: &Ui, pal: &Pal, _layout: Layout) -> El {
     let Some(goof) = focused_goof(state) else {
         return col()
             .w_full()
@@ -253,7 +253,7 @@ fn panel_card(state: &Ui, pal: &Pal, goof: &GoofRow) -> El {
             }
         }
 
-        let mut actions = row().w_full().gap(8.0);
+        let mut actions = row().w_full().min_w(0.0).gap(8.0).flex_wrap();
         if entry.status == panel_host::PanelHostStatus::PendingConsent && entry.candidate.is_some()
         {
             actions = actions.child(button(pal, "Apply candidate").on_press(move |s: &mut Ui| {
@@ -344,7 +344,7 @@ fn candidates_card(state: &Ui, pal: &Pal, goof: &GoofRow) -> El {
         for error in candidate.errors.iter().take(4) {
             out = out.child(status_dot(pal, error, Tone::Danger));
         }
-        let mut actions = row().w_full().gap(8.0);
+        let mut actions = row().w_full().min_w(0.0).gap(8.0).flex_wrap();
         if candidate.ready {
             let id = candidate.id.clone();
             let accept_tests = candidate.test_diff;

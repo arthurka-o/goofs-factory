@@ -29,6 +29,75 @@ pub use theme::Pal;
 /// The size of the window the app opens with.
 const WINDOW: (f32, f32) = (1280.0, 800.0);
 
+/// Breakpoint below which the sidebar collapses into a top navigation strip.
+pub const NARROW_WIDTH: f32 = 760.0;
+/// Breakpoint below which pages drop fixed side columns and stack their content.
+pub const COMPACT_WIDTH: f32 = 1040.0;
+/// Breakpoint at which the three-column Customize layout fits comfortably.
+pub const WIDE_WIDTH: f32 = 1240.0;
+
+/// The responsive layout class derived from the window width.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Layout {
+    pub width: f32,
+}
+
+impl Layout {
+    /// Builds the layout for one window width.
+    pub fn new(width: f32) -> Self {
+        Self { width }
+    }
+
+    /// Whether the sidebar is replaced by a top navigation strip.
+    pub fn narrow(self) -> bool {
+        self.width < NARROW_WIDTH
+    }
+
+    /// Whether fixed side columns should collapse.
+    pub fn compact(self) -> bool {
+        self.width < COMPACT_WIDTH
+    }
+
+    /// Whether the full three-column Customize layout fits.
+    pub fn wide(self) -> bool {
+        self.width >= WIDE_WIDTH
+    }
+
+    /// Whether the left sidebar is shown.
+    pub fn shows_sidebar(self) -> bool {
+        !self.narrow()
+    }
+
+    /// Width of the left sidebar at this breakpoint.
+    pub fn sidebar_width(self) -> f32 {
+        if self.compact() {
+            200.0
+        } else {
+            theme::SIDEBAR_W
+        }
+    }
+
+    /// Width of the session list column while it is shown.
+    pub fn sessions_width(self) -> f32 {
+        if self.wide() { 240.0 } else { 200.0 }
+    }
+
+    /// Whether the session list is a column rather than a chip strip.
+    pub fn shows_sessions_column(self) -> bool {
+        !self.narrow()
+    }
+
+    /// Whether the approvals side pane is a column rather than a footer sheet.
+    pub fn shows_side_pane(self) -> bool {
+        self.wide()
+    }
+
+    /// Width of the approvals side pane while it is a column.
+    pub fn side_pane_width(self) -> f32 {
+        320.0
+    }
+}
+
 /// A notice the window shows on top of the page.
 #[derive(Debug, Clone)]
 pub struct Toast {
