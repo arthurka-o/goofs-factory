@@ -52,6 +52,7 @@ export interface SceneRendererOptions {
   readonly onEvent?: (event: SceneEvent) => void;
   readonly onResync?: (sceneId: string) => void;
   readonly baseUrl?: string;
+  readonly pixiBackendUrl?: string;
   readonly preferredBackend?: SceneBackendKind | "auto";
   readonly initialTier?: QualityTier | "auto";
 }
@@ -388,6 +389,20 @@ export class SceneRenderer {
     this.#scenes.clear();
   }
 
+  #replaceCanvas(): void {
+    const previous = this.#canvas;
+    const replacement = previous.ownerDocument.createElement("canvas");
+    replacement.id = previous.id;
+    replacement.className = previous.className;
+    replacement.style.cssText = previous.style.cssText;
+    previous.removeEventListener("webglcontextlost", this.#onContextLost);
+    previous.removeEventListener("webglcontextrestored", this.#onContextRestored);
+    previous.replaceWith(replacement);
+    replacement.addEventListener("webglcontextlost", this.#onContextLost);
+    replacement.addEventListener("webglcontextrestored", this.#onContextRestored);
+    this.#canvas = replacement;
+  }
+
   #emit(event: SceneEvent): void {
     this.#options.onEvent?.(event);
   }
@@ -418,7 +433,7 @@ export class SceneRenderer {
     if (kind === "canvas2d") return new Canvas2dBackend();
     const base = this.#options.baseUrl ?? document.baseURI;
     try {
-      const url = new URL("pixi.backend.js", base).href;
+      const url = this.#options.pixiBackendUrl ?? new URL("pixi.backend.js", base).href;
       const module = (await import(/* @vite-ignore */ url)) as {
         createPixiBackend?: () => Promise<SceneBackend>;
       };
@@ -936,9 +951,11 @@ export class SceneRenderer {
 
   async #rebuild(): Promise<void> {
     const previous = this.#backendKind;
-    this.#backend?.dispose();
+    const oldBackend = this.#backend;
     this.#backend = null;
     this.#backendKind = null;
+    this.#replaceCanvas();
+    oldBackend?.dispose();
     this.#contextLost = false;
     const kind = await this.init();
     if (!kind) {

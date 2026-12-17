@@ -18,8 +18,10 @@ use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use base64::Engine as _;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use goofs_protocol::{HealthResponse, OverlayPageConfig, OverlayServerMessage};
+use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+use goofs_protocol::{
+    HealthResponse, OverlayPageConfig, OverlayServerMessage, SceneBatch, SceneBatchOp,
+};
 use hmac::{Hmac, KeyInit, Mac};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -112,17 +114,33 @@ fn scope_hash(scope: &str) -> [u8; 4] {
     hash
 }
 
+/// One scene batch ready for the wire: the raw GFSB frame and its routing header.
+#[derive(Clone, Debug)]
+pub struct OverlayBatch {
+    pub scene_id: String,
+    pub generation: u64,
+    pub seq: u64,
+    pub bytes: Vec<u8>,
+}
+
+/// One event on the host-owned instance bus.
+#[derive(Clone, Debug)]
+pub enum OverlayEvent {
+    Json(Value),
+    Batch(OverlayBatch),
+}
+
 /// The latest scene spec and frame of one scene, kept so a reconnect can replay it.
 #[derive(Clone, Debug, Default)]
 struct SceneArchiveEntry {
     spec: Option<Value>,
-    frame: Option<Value>,
+    frame: Option<OverlayBatch>,
 }
 
 /// The host-owned event bus: one channel per instance.
 #[derive(Clone, Default)]
 pub struct OverlayBus {
-    channels: Arc<Mutex<HashMap<String, broadcast::Sender<Value>>>>,
+    channels: Arc<Mutex<HashMap<String, broadcast::Sender<OverlayEvent>>>>,
     scenes: Arc<Mutex<HashMap<String, BTreeMap<String, SceneArchiveEntry>>>>,
 }
 
@@ -134,7 +152,7 @@ impl std::fmt::Debug for OverlayBus {
 
 impl OverlayBus {
     /// Subscribes to the events of one instance.
-    pub fn subscribe(&self, instance: &str) -> broadcast::Receiver<Value> {
+    pub fn subscribe(&self, instance: &str) -> broadcast::Receiver<OverlayEvent> {
         let mut channels = self.channels.lock().expect("overlay bus mutex poisoned");
         let sender = channels
             .entry(instance.to_string())
@@ -151,19 +169,26 @@ impl OverlayBus {
 
     /// Publishes a host event frame to the subscribers of one instance.
     pub fn publish_value(&self, instance: &str, message: Value) {
-        self.archive_scene(instance, &message);
+        if message.get("type").and_then(Value::as_str) == Some("scene.batch")
+            && let Some(batch) = batch_from_message(&message)
+        {
+            self.archive_batch(instance, &batch);
+            self.send(instance, OverlayEvent::Batch(batch));
+            return;
+        }
+        self.archive_spec(instance, &message);
+        self.send(instance, OverlayEvent::Json(message));
+    }
+
+    fn send(&self, instance: &str, message: OverlayEvent) {
         let channels = self.channels.lock().expect("overlay bus mutex poisoned");
         if let Some(sender) = channels.get(instance) {
             let _ = sender.send(message);
         }
     }
 
-    fn archive_scene(&self, instance: &str, message: &Value) {
-        let kind = match message.get("type").and_then(Value::as_str) {
-            Some(kind) => kind,
-            None => return,
-        };
-        if kind != "scene.spec" && kind != "scene.batch" {
+    fn archive_spec(&self, instance: &str, message: &Value) {
+        if message.get("type").and_then(Value::as_str) != Some("scene.spec") {
             return;
         }
         let Some(scene_id) = message.get("sceneId").and_then(Value::as_str) else {
@@ -178,48 +203,50 @@ impl OverlayBus {
             .or_default()
             .entry(scene_id.to_string())
             .or_default();
-        match kind {
-            "scene.spec" => {
-                let previous = entry
-                    .spec
-                    .as_ref()
-                    .and_then(|spec| spec.get("generation"))
-                    .and_then(Value::as_u64);
-                let next = message.get("generation").and_then(Value::as_u64);
-                if previous.is_some() && previous != next {
-                    entry.frame = None;
-                }
-                entry.spec = Some(message.clone());
-            }
-            "scene.batch" => {
-                let generation = message.get("generation").and_then(Value::as_u64);
-                let spec_generation = entry
-                    .spec
-                    .as_ref()
-                    .and_then(|spec| spec.get("generation"))
-                    .and_then(Value::as_u64);
-                if let (Some(spec_generation), Some(generation)) = (spec_generation, generation)
-                    && spec_generation != generation
-                {
-                    return;
-                }
-                let seq = message.get("seq").and_then(Value::as_u64).unwrap_or(0);
-                let previous_seq = entry
-                    .frame
-                    .as_ref()
-                    .and_then(|frame| frame.get("seq"))
-                    .and_then(Value::as_u64)
-                    .unwrap_or(0);
-                if entry.frame.is_none() || seq >= previous_seq {
-                    entry.frame = Some(message.clone());
-                }
-            }
-            _ => {}
+        let previous = entry
+            .spec
+            .as_ref()
+            .and_then(|spec| spec.get("generation"))
+            .and_then(Value::as_u64);
+        let next = message.get("generation").and_then(Value::as_u64);
+        if previous.is_some() && previous != next {
+            entry.frame = None;
+        }
+        entry.spec = Some(message.clone());
+    }
+
+    fn archive_batch(&self, instance: &str, batch: &OverlayBatch) {
+        if batch.scene_id.is_empty() {
+            return;
+        }
+        let mut scenes = self.scenes.lock().expect("overlay scene mutex poisoned");
+        let entry = scenes
+            .entry(instance.to_string())
+            .or_default()
+            .entry(batch.scene_id.clone())
+            .or_default();
+        let spec_generation = entry
+            .spec
+            .as_ref()
+            .and_then(|spec| spec.get("generation"))
+            .and_then(Value::as_u64);
+        if let Some(spec_generation) = spec_generation
+            && spec_generation != batch.generation
+        {
+            return;
+        }
+        if entry.frame.is_none()
+            || entry
+                .frame
+                .as_ref()
+                .is_none_or(|previous| batch.seq >= previous.seq)
+        {
+            entry.frame = Some(batch.clone());
         }
     }
 
     /// The latest scene specs and frames of one instance in replay order.
-    pub fn scene_replay(&self, instance: &str) -> Vec<Value> {
+    pub fn scene_replay(&self, instance: &str) -> Vec<OverlayEvent> {
         let scenes = self.scenes.lock().expect("overlay scene mutex poisoned");
         let Some(entries) = scenes.get(instance) else {
             return Vec::new();
@@ -227,27 +254,27 @@ impl OverlayBus {
         let mut out = Vec::new();
         for entry in entries.values() {
             if let Some(spec) = &entry.spec {
-                out.push(spec.clone());
+                out.push(OverlayEvent::Json(spec.clone()));
             }
             if let Some(frame) = &entry.frame {
-                out.push(frame.clone());
+                out.push(OverlayEvent::Batch(frame.clone()));
             }
         }
         out
     }
 
     /// The latest spec and frame of one scene.
-    pub fn scene_replay_for(&self, instance: &str, scene_id: &str) -> Vec<Value> {
+    pub fn scene_replay_for(&self, instance: &str, scene_id: &str) -> Vec<OverlayEvent> {
         let scenes = self.scenes.lock().expect("overlay scene mutex poisoned");
         let Some(entry) = scenes.get(instance).and_then(|map| map.get(scene_id)) else {
             return Vec::new();
         };
         let mut out = Vec::new();
         if let Some(spec) = &entry.spec {
-            out.push(spec.clone());
+            out.push(OverlayEvent::Json(spec.clone()));
         }
         if let Some(frame) = &entry.frame {
-            out.push(frame.clone());
+            out.push(OverlayEvent::Batch(frame.clone()));
         }
         out
     }
@@ -267,6 +294,26 @@ impl OverlayBus {
     }
 }
 
+fn batch_from_message(message: &Value) -> Option<OverlayBatch> {
+    let scene_id = message.get("sceneId")?.as_str()?.to_string();
+    let generation = message
+        .get("generation")
+        .and_then(Value::as_u64)
+        .unwrap_or(1);
+    let seq = message.get("seq").and_then(Value::as_u64).unwrap_or(1);
+    let encoded = message.get("bytes")?.as_str()?;
+    let bytes = STANDARD.decode(encoded).ok()?;
+    if bytes.len() > crate::runner::scene::MAX_BATCH_BYTES {
+        return None;
+    }
+    Some(OverlayBatch {
+        scene_id,
+        generation,
+        seq,
+        bytes,
+    })
+}
+
 /// One asset the overlay shell may load.
 #[derive(Clone, Debug)]
 pub struct AssetEntry {
@@ -279,6 +326,7 @@ pub struct AssetEntry {
 pub struct AssetCatalog {
     entries: BTreeMap<String, AssetEntry>,
     shell: Option<String>,
+    pixi: Option<String>,
 }
 
 impl AssetCatalog {
@@ -308,6 +356,8 @@ impl AssetCatalog {
                 if let Some(entry) = manifest_entry(dist_dir, path, hash) {
                     if path.ends_with("shell.js") {
                         catalog.shell = Some(hash.to_string());
+                    } else if path.ends_with("pixi.backend.js") {
+                        catalog.pixi = Some(hash.to_string());
                     }
                     catalog.entries.insert(hash.to_string(), entry);
                 }
@@ -325,6 +375,8 @@ impl AssetCatalog {
                 {
                     if section == "shell" {
                         catalog.shell = Some(hash.to_string());
+                    } else if section == "pixi" {
+                        catalog.pixi = Some(hash.to_string());
                     }
                     catalog.entries.insert(hash.to_string(), entry);
                 }
@@ -345,6 +397,8 @@ impl AssetCatalog {
                         };
                         if file.ends_with("shell.js") {
                             catalog.shell = Some(hash.clone());
+                        } else if file.ends_with("pixi.backend.js") {
+                            catalog.pixi = Some(hash.clone());
                         }
                         catalog.entries.insert(
                             hash,
@@ -371,6 +425,8 @@ impl AssetCatalog {
                         };
                         if file.ends_with("shell.js") {
                             catalog.shell = Some(hash.to_string());
+                        } else if file.ends_with("pixi.backend.js") {
+                            catalog.pixi = Some(hash.to_string());
                         }
                         catalog.entries.insert(
                             hash.to_string(),
@@ -410,6 +466,11 @@ impl AssetCatalog {
     /// The hash of the trusted shell script.
     pub fn shell(&self) -> Option<&str> {
         self.shell.as_deref()
+    }
+
+    /// The hash of the PixiJS WebGL2 backend module.
+    pub fn pixi(&self) -> Option<&str> {
+        self.pixi.as_deref()
     }
 
     /// One asset by hash.
@@ -743,22 +804,71 @@ enum ClientProtocol {
     Generated,
 }
 
-async fn send_frame(
+async fn send_json_frames(
     socket: &mut WebSocket,
     protocol: ClientProtocol,
-    frame: Value,
+    frame: &Value,
+    instance: &str,
+    snapshot: bool,
+) -> bool {
+    match protocol {
+        ClientProtocol::Runtime => {
+            let Ok(payload) = serde_json::to_string(frame) else {
+                return true;
+            };
+            socket.send(Message::Text(payload.into())).await.is_ok()
+        }
+        ClientProtocol::Generated => {
+            let frames = if snapshot {
+                generated_snapshot_frames(instance, frame)
+            } else {
+                generated_frame(instance, frame).into_iter().collect()
+            };
+            for value in frames {
+                let Ok(payload) = serde_json::to_string(&value) else {
+                    continue;
+                };
+                if socket.send(Message::Text(payload.into())).await.is_err() {
+                    return false;
+                }
+            }
+            true
+        }
+    }
+}
+
+async fn send_event(
+    socket: &mut WebSocket,
+    protocol: ClientProtocol,
+    event: OverlayEvent,
     instance: &str,
 ) -> bool {
-    let payload = match protocol {
-        ClientProtocol::Runtime => serde_json::to_string(&frame).ok(),
-        ClientProtocol::Generated => {
-            generated_frame(instance, &frame).and_then(|value| serde_json::to_string(&value).ok())
+    match event {
+        OverlayEvent::Json(frame) => {
+            send_json_frames(socket, protocol, &frame, instance, false).await
         }
-    };
-    let Some(payload) = payload else {
-        return true;
-    };
-    socket.send(Message::Text(payload.into())).await.is_ok()
+        OverlayEvent::Batch(batch) => {
+            if protocol == ClientProtocol::Runtime {
+                return socket
+                    .send(Message::Binary(batch.bytes.into()))
+                    .await
+                    .is_ok();
+            }
+            let Some(header) = generated_batch_frame(&batch) else {
+                return true;
+            };
+            let Ok(payload) = serde_json::to_string(&header) else {
+                return true;
+            };
+            if socket.send(Message::Text(payload.into())).await.is_err() {
+                return false;
+            }
+            socket
+                .send(Message::Binary(batch.bytes.into()))
+                .await
+                .is_ok()
+        }
+    }
 }
 
 async fn send_scene_replay(
@@ -773,58 +883,29 @@ async fn send_scene_replay(
         None => state.bus.scene_replay(instance),
     };
     for frame in frames {
-        if !send_frame(socket, protocol, frame, instance).await {
+        if !send_event(socket, protocol, frame, instance).await {
             return false;
         }
     }
     true
 }
 
+fn generated_snapshot_frames(instance: &str, frame: &Value) -> Vec<Value> {
+    let mut out = Vec::new();
+    if let Some(state) = generated_state_frame(instance, frame, true) {
+        out.push(state);
+    }
+    if let Some(controls) = generated_controls_frame(instance, frame) {
+        out.push(controls);
+    }
+    out
+}
+
 fn generated_frame(instance: &str, frame: &Value) -> Option<Value> {
     let kind = frame.get("type")?.as_str()?;
     match kind {
-        "state" => {
-            let state = frame.get("state").cloned().unwrap_or(Value::Null);
-            let rev = frame.get("rev").and_then(Value::as_u64).unwrap_or(0) as i64;
-            let encoded = serde_json::to_string(&state).unwrap_or_default();
-            let fingerprint = fingerprint_bytes(encoded.as_bytes());
-            Some(json!({
-                "_tag": "state.publish",
-                "publish": {
-                    "instanceId": instance,
-                    "seq": rev,
-                    "contractFingerprint": fingerprint,
-                    "state": state,
-                }
-            }))
-        }
-        "controls" => {
-            let rev = frame.get("rev").and_then(Value::as_u64).unwrap_or(0) as i64;
-            let controls = frame.get("controls").and_then(Value::as_object)?;
-            let mut values = serde_json::Map::new();
-            for (key, value) in controls {
-                let converted = match value {
-                    Value::Bool(flag) => json!({ "_tag": "boolean", "value": flag }),
-                    Value::Number(number) => {
-                        let Some(value) = number.as_f64() else {
-                            continue;
-                        };
-                        json!({ "_tag": "number", "value": value })
-                    }
-                    Value::String(text) => json!({ "_tag": "text", "value": text }),
-                    _ => continue,
-                };
-                values.insert(key.clone(), converted);
-            }
-            Some(json!({
-                "_tag": "controls.snapshot",
-                "snapshot": {
-                    "instanceId": instance,
-                    "seq": rev,
-                    "values": values,
-                }
-            }))
-        }
+        "state" => generated_state_frame(instance, frame, false),
+        "controls" => generated_controls_frame(instance, frame),
         "scene.spec" => Some(json!({
             "_tag": "scene.spec",
             "spec": frame.get("spec").cloned()?,
@@ -837,9 +918,104 @@ fn generated_frame(instance: &str, frame: &Value) -> Option<Value> {
     }
 }
 
+fn generated_state_frame(instance: &str, frame: &Value, snapshot: bool) -> Option<Value> {
+    let state = frame.get("state").cloned().unwrap_or(Value::Null);
+    let rev = frame.get("rev").and_then(Value::as_u64).unwrap_or(0) as i64;
+    let encoded = serde_json::to_string(&state).unwrap_or_default();
+    let fingerprint = fingerprint_bytes(encoded.as_bytes());
+    let publish = json!({
+        "instanceId": instance,
+        "seq": rev,
+        "contractFingerprint": fingerprint,
+        "state": state,
+    });
+    Some(if snapshot {
+        json!({ "_tag": "state.snapshot", "publish": publish })
+    } else {
+        json!({ "_tag": "state.publish", "publish": publish })
+    })
+}
+
+fn generated_controls_frame(instance: &str, frame: &Value) -> Option<Value> {
+    let controls = frame.get("controls")?.as_object()?;
+    let rev = frame.get("rev").and_then(Value::as_u64).unwrap_or(0) as i64;
+    let mut values = serde_json::Map::new();
+    for (key, value) in controls {
+        let converted = match value {
+            Value::Bool(flag) => json!({ "_tag": "boolean", "value": flag }),
+            Value::Number(number) => {
+                let Some(value) = number.as_f64() else {
+                    continue;
+                };
+                json!({ "_tag": "number", "value": value })
+            }
+            Value::String(text) => json!({ "_tag": "text", "value": text }),
+            _ => continue,
+        };
+        values.insert(key.clone(), converted);
+    }
+    Some(json!({
+        "_tag": "controls.snapshot",
+        "snapshot": {
+            "instanceId": instance,
+            "seq": rev,
+            "values": values,
+        }
+    }))
+}
+
+fn generated_batch_frame(batch: &OverlayBatch) -> Option<Value> {
+    let decoded = crate::runner::scene::decode_gfsb(&batch.bytes).ok()?;
+    let first = decoded.ops.first()?;
+    let op = match first.code {
+        crate::runner::scene::OP_UPSERT => SceneBatchOp::Upsert,
+        crate::runner::scene::OP_UPDATE => SceneBatchOp::Update,
+        crate::runner::scene::OP_REMOVE => SceneBatchOp::Remove,
+        _ => SceneBatchOp::Clear,
+    };
+    let count = decoded
+        .ops
+        .iter()
+        .map(|op| {
+            if op.code == crate::runner::scene::OP_CLEAR {
+                0
+            } else {
+                op.entities.len().max(op.ids.len())
+            }
+        })
+        .sum::<usize>()
+        .min(1_000_000) as i64;
+    let attributes: Vec<String> = [
+        (crate::runner::scene::COLUMN_X, "x"),
+        (crate::runner::scene::COLUMN_Y, "y"),
+        (crate::runner::scene::COLUMN_SCALE, "scale"),
+        (crate::runner::scene::COLUMN_ROTATION, "rotation"),
+        (crate::runner::scene::COLUMN_RGBA, "rgba"),
+        (crate::runner::scene::COLUMN_FRAME, "frame"),
+        (crate::runner::scene::COLUMN_DEPTH, "depth"),
+    ]
+    .into_iter()
+    .filter(|(bit, _)| decoded.header.column_mask & bit != 0)
+    .map(|(_, name)| name.to_string())
+    .collect();
+    let stride = (4 + crate::runner::scene::padded_column_bytes(decoded.header.column_mask))
+        .clamp(1, 64) as i64;
+    let contract = SceneBatch {
+        scene_id: batch.scene_id.clone(),
+        frame: i64::from(decoded.header.tick),
+        op,
+        count,
+        stride,
+        attributes,
+        byte_length: batch.bytes.len().min(268_435_456) as i64,
+    };
+    contract.validate().ok()?;
+    serde_json::to_value(OverlayServerMessage::SceneBatch { batch: contract }).ok()
+}
+
 async fn run_socket(
     mut socket: WebSocket,
-    mut receiver: broadcast::Receiver<Value>,
+    mut receiver: broadcast::Receiver<OverlayEvent>,
     instance: String,
     capability: Option<String>,
     state: OverlayState,
@@ -850,7 +1026,7 @@ async fn run_socket(
         tokio::select! {
             event = receiver.recv() => match event {
                 Ok(message) => {
-                    if !send_frame(&mut socket, protocol, message, &instance).await {
+                    if !send_event(&mut socket, protocol, message, &instance).await {
                         break;
                     }
                 }
@@ -894,6 +1070,30 @@ async fn run_socket(
                                 if socket.send(Message::Text(payload.into())).await.is_err() {
                                     break;
                                 }
+                                while receiver.try_recv().is_ok() {}
+                                if let Some(snapshot) = state.instances.overlay_snapshot(&instance)
+                                    && !send_json_frames(
+                                        &mut socket,
+                                        protocol,
+                                        &snapshot,
+                                        &instance,
+                                        true,
+                                    )
+                                    .await
+                                {
+                                    break;
+                                }
+                                if !send_scene_replay(
+                                    &mut socket,
+                                    protocol,
+                                    &state,
+                                    &instance,
+                                    None,
+                                )
+                                .await
+                                {
+                                    break;
+                                }
                             }
                             "ping" => {
                                 seq += 1;
@@ -923,7 +1123,14 @@ async fn run_socket(
                             protocol = ClientProtocol::Runtime;
                             while receiver.try_recv().is_ok() {}
                             if let Some(snapshot) = state.instances.overlay_snapshot(&instance)
-                                && !send_frame(&mut socket, protocol, snapshot, &instance).await
+                                && !send_json_frames(
+                                    &mut socket,
+                                    protocol,
+                                    &snapshot,
+                                    &instance,
+                                    true,
+                                )
+                                .await
                             {
                                 break;
                             }
@@ -1110,16 +1317,31 @@ fn shell_page(
     let csp = content_security_policy(port, Some(&nonce));
     let meta_csp = csp.replace("; frame-ancestors 'none';", "");
     let assets_ticket = state.tickets.issue(&format!("assets:{instance}"));
-    let shell_hash = {
+    let (shell_hash, pixi_hash) = {
         let assets = state
             .assets
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        assets.shell().map(str::to_string)
+        (
+            assets.shell().map(str::to_string),
+            assets.pixi().map(str::to_string),
+        )
     };
     let shell_url = shell_hash
         .as_ref()
         .map(|hash| format!("/obs/{instance}/assets/{hash}?ticket={assets_ticket}"))
+        .unwrap_or_default();
+    let pixi_tag = pixi_hash
+        .as_ref()
+        .and_then(|hash| {
+            serde_json::to_string(&format!(
+                "/obs/{instance}/assets/{hash}?ticket={assets_ticket}"
+            ))
+            .ok()
+        })
+        .map(|url| {
+            format!(r#"<script type="application/json" id="goofs-pixi-backend">{url}</script>"#)
+        })
         .unwrap_or_default();
     let view_url = boot
         .view_hash
@@ -1149,7 +1371,7 @@ fn shell_page(
         "audioEnabled": true,
         "audioCues": boot.audio_cues,
         "assets": assets_config,
-        "backend": "raw-webgl2",
+        "backend": "auto",
     });
     if let Some(scene_spec) = &boot.scene_spec
         && let Some(object) = config.as_object_mut()
@@ -1167,6 +1389,7 @@ fn shell_page(
 <title>Goofs overlay</title>
 <meta http-equiv="Content-Security-Policy" content="{meta_csp}">
 <script type="application/json" id="goofs-overlay-config">{config_json}</script>
+{pixi_tag}
 <style>html,body{{margin:0;padding:0;background:transparent;overflow:hidden}}#goofs-scene-canvas{{position:fixed;inset:0;width:100%;height:100%;pointer-events:none}}#goofs-view-root{{position:fixed;inset:0;width:100%;height:100%}}#goofs-view-frame{{position:fixed;inset:0;width:100%;height:100%;border:0;background:transparent}}</style>
 <script src="{shell_url}" defer></script>
 </head>

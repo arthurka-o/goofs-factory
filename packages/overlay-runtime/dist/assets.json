@@ -2,28 +2,28 @@
   "version": 1,
   "shell": {
     "path": "shell.js",
-    "bytes": 72451,
-    "sha256": "36ee2a2a0fb7ec13357153018d86d5ed3c3392e678d6e29c08c5f44f5907af49",
-    "id": "36ee2a2a0fb7ec13357153018d86d5ed3c3392e678d6e29c08c5f44f5907af49"
+    "bytes": 74473,
+    "sha256": "f5de28730efb1c935e73aa00f8cc4fa3a2712f5a0558089f38c48cb7c8b82ef9",
+    "id": "f5de28730efb1c935e73aa00f8cc4fa3a2712f5a0558089f38c48cb7c8b82ef9"
   },
   "pixi": {
     "path": "pixi.backend.js",
-    "bytes": 565179,
-    "sha256": "d3905360d7cf3788ca35caaa2d09f956c8a0bdd1bdad88b42ebe3fd9990cd701",
-    "id": "d3905360d7cf3788ca35caaa2d09f956c8a0bdd1bdad88b42ebe3fd9990cd701"
+    "bytes": 575236,
+    "sha256": "f78d8d356a4ba9802db34f7c658cfec00f528fbb1c3612612e92a9ea72a7e756",
+    "id": "f78d8d356a4ba9802db34f7c658cfec00f528fbb1c3612612e92a9ea72a7e756"
   },
   "files": [
     {
       "path": "shell.js",
-      "bytes": 72451,
-      "sha256": "36ee2a2a0fb7ec13357153018d86d5ed3c3392e678d6e29c08c5f44f5907af49",
-      "id": "36ee2a2a0fb7ec13357153018d86d5ed3c3392e678d6e29c08c5f44f5907af49"
+      "bytes": 74473,
+      "sha256": "f5de28730efb1c935e73aa00f8cc4fa3a2712f5a0558089f38c48cb7c8b82ef9",
+      "id": "f5de28730efb1c935e73aa00f8cc4fa3a2712f5a0558089f38c48cb7c8b82ef9"
     },
     {
       "path": "pixi.backend.js",
-      "bytes": 565179,
-      "sha256": "d3905360d7cf3788ca35caaa2d09f956c8a0bdd1bdad88b42ebe3fd9990cd701",
-      "id": "d3905360d7cf3788ca35caaa2d09f956c8a0bdd1bdad88b42ebe3fd9990cd701"
+      "bytes": 575236,
+      "sha256": "f78d8d356a4ba9802db34f7c658cfec00f528fbb1c3612612e92a9ea72a7e756",
+      "id": "f78d8d356a4ba9802db34f7c658cfec00f528fbb1c3612612e92a9ea72a7e756"
     }
   ]
 }

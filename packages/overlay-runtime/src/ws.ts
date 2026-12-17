@@ -155,6 +155,39 @@ export function parseHostEvent(raw: unknown): Valid<HostEvent> {
   }
 }
 
+/** Parses one raw GFSB batch frame received as a binary WebSocket message. */
+export function parseBinaryHostEvent(buffer: ArrayBuffer): Valid<HostEvent> {
+  if (!(buffer instanceof ArrayBuffer)) return fail("binary host event must be an ArrayBuffer");
+  if (buffer.byteLength < 64) return fail("batch frame is shorter than the header");
+  if (buffer.byteLength > 16 * 1024 * 1024) return fail("batch frame exceeds the byte limit");
+  const view = new DataView(buffer);
+  const bytes = new Uint8Array(buffer);
+  if (view.getUint32(0, true) !== 0x42465347) return fail("batch frame magic does not match GFSB");
+  if (view.getUint8(4) !== 1) return fail("unsupported batch frame version");
+  if (view.getUint8(5) !== 1) return fail("unsupported batch frame type");
+  const flags = view.getUint16(6, true);
+  if ((flags & ~1) !== 0) return fail("reserved batch flags are set");
+  let sceneId = "";
+  for (let index = 0; index < 32; index += 1) {
+    const code = bytes[8 + index]!;
+    if (code === 0) break;
+    if (code < 32 || code > 126) return fail("batch scene id is not printable ascii");
+    sceneId += String.fromCharCode(code);
+  }
+  if (sceneId.length === 0 || !isIdentifier(sceneId)) return fail("batch scene id is invalid");
+  const generation = view.getUint32(40, true);
+  const seq = view.getUint32(44, true);
+  const opCount = view.getUint8(52);
+  if (opCount === 0 || opCount > 64) return fail("batch frame operation count is out of range");
+  if ((view.getUint8(53) & ~0x7f) !== 0) return fail("unknown batch column bit");
+  if (view.getUint16(54, true) !== 0 || view.getUint32(60, true) !== 0) {
+    return fail("reserved batch header bytes are not zero");
+  }
+  const payloadBytes = view.getUint32(56, true);
+  if (payloadBytes !== buffer.byteLength - 64) return fail("batch payload length does not match the frame");
+  return ok({ type: "scene.batch", sceneId, generation, seq, bytes: buffer });
+}
+
 function decodeBase64(value: unknown): Valid<ArrayBuffer> {
   if (typeof value !== "string") return fail("batch bytes must be base64 text");
   if (value.length > 32 * 1024 * 1024) return fail("batch bytes exceed the budget");
@@ -201,12 +234,22 @@ export class OverlaySocket {
       return;
     }
     this.#socket = socket;
+    socket.binaryType = "arraybuffer";
     socket.onopen = () => {
       this.#attempt = 0;
       this.#setStatus("open");
       this.send({ type: "hello", instanceId: this.#options.instanceId });
     };
     socket.onmessage = (event: MessageEvent) => {
+      if (event.data instanceof ArrayBuffer) {
+        const parsed = parseBinaryHostEvent(event.data);
+        if (!parsed.ok) {
+          this.#options.onError?.("the host sent an invalid binary message: " + parsed.error);
+          return;
+        }
+        this.#options.onEvent(parsed.value);
+        return;
+      }
       if (typeof event.data !== "string") return;
       if (event.data.length > 32 * 1024 * 1024) return;
       let raw: unknown;
