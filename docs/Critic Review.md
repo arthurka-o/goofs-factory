@@ -1,0 +1,160 @@
+# Critic review and fix status — Goofs Factory desktop rewrite
+
+Branch: `overnight/desktop-rewrite`
+Critic pass date: 2026-12-17
+Critic verdict at review: ~50% of `docs/Desktop Plan.md` implemented.
+Fixed since critic pass: commits `c4acc83`, `93459bd`, `21fe522` (on top of `5992539`).
+
+Legend: **Fixed** / **Partial** / **Open**.
+
+---
+
+## 1. Status after fixes
+
+### Critical findings
+
+| ID | Finding | Status | What changed / what remains |
+|---|---|---|---|
+| C1 | Desktop never integrates with the server: no account auth, managed gateway, curated library download, or update client. | **Fixed** | `apps/desktop/src/integrations/server.rs` adds PKCE loopback account auth, token exchange/rotation, session sync/logout; `desktop.rs` routes managed LLM/TTS through `/v1/gateway/*`, syncs/verifies curated library artifacts, checks and downloads signed updates with monotonic sequence/rollback refusal; Settings has a Server account card; `e2e/flows/desktop-server.mjs` covers the flow. |
+| C2 | BYOK keys saved in the Rune Settings UI are not found by calls. | **Fixed** | Shared defaults in `integrations/mod.rs` (`DEFAULT_LLM_VENDOR`, `DEFAULT_TTS_VENDOR`, `DEFAULT_BYOK_ACCOUNT`) used by both `desktop.rs` and `rune_ui/model.rs`; integration mode setting is honored and defaults to `byok`. |
+| C3 | Mandatory preview gate is a stub. | **Fixed** | `goofs/preview.rs` captures real Chromium screenshots/console/errors per representative state; scenario step states fork preview states; `goofs.accept` requires a clean captured preview unless `skipPreview` is explicit; `goofs-sharing.mjs` asserts captured PNGs and no preview errors. |
+| C4 | Imported goofs installed disabled can be created/started without consent. | **Fixed** | `GoofService::runtime_consent` gates `validate`, `instances.create`, `instances.start`, readiness evaluation; runtime grants come from accepted install capabilities, not raw manifest; `goofs-sharing.mjs` asserts disabled import cannot create an instance. |
+| C5 | Effect concurrency model does not match the plan; slow effects block everything. | **Fixed (live path)** | Runner supports bounded concurrent event loops (`RunnerConfig::concurrency`, 4 live, overridable per goof via `concurrency`, scenario tests 1; RPS opts into 1); driver catches per-task failures; `InstanceManager` resolves live outward effects on background threads outside the instance mutex and settles asynchronously; `live-integrations.mjs` + `e2e/fixtures/slow-effect` prove chat flows while an LLM effect is pending. Remaining: test-mode stays synchronous (by design), VM tick still holds the shared map lock during slices. |
+
+### High findings
+
+| ID | Finding | Status | Notes / next work |
+|---|---|---|---|
+| H6 | Release builds include Rune `tooling`/`devtools`. | **Open** | Fix `Cargo.toml` feature wiring and add a release-binary rejection test. |
+| H7 | Generation and in-app AI are fake in release. | **Open** | Wire `ModelBroker`/`AgentModelBroker` over managed/BYOK broker, read `packages/harness/prompts`, replace fixed draft template. |
+| H8 | Goof control panels are not reachable in the Rune UI and panel actions do nothing. | **Open** | Compile/install `panel.json` during validation/acceptance, render panels in Studio, drain `panel.actions.<id>` into instance controls. |
+| H9 | Overlay audio/TTS/assets path is stubbed or unwired. | **Open** | Publish `audio.play` cues/data to overlay, populate boot assets/audio cues, make live TTS return usable audio. |
+| H10 | Scene transport and renderer defaults deviate from plan. | **Open** | Send binary WS batches instead of base64 JSON, default to Pixi WebGL2, finish generated protocol branch. |
+| H11 | OBS integration is partial and confirm/journal semantics are broken. | **Open** | Confirm hook UX, persisted revert journal, per-instance write mode, change subscriptions, `scene.item.enabled`. |
+| H12 | Twitch live surface has missing operations and untested PKCE. | **Open** | Implement chat history cache, channel-point management, poll/prediction end/update; test loopback PKCE/device code/EventSub reconnect. |
+| H13 | Sidecar confinement and resource shipping fall short. | **Open** | Pinned Node runtime in resources, OS confinement, heap/process limits, remove checkout fallbacks. |
+| H14 | No desktop update/library trust path; library accepts unsigned artifacts by default. | **Partial** | Fixed: library now fails closed without a pinned key; signatures/hashes verified; update client verifies manifest signature and monotonic sequence, downloads verified artifacts. Missing: bundled public key in resources/packaging, update installer/rollback/freeze policy, desktop e2e for library install (covered in desktop-server with fake server). |
+| H15 | Instance readiness/fingerprint gating not enforced on start; no restart recovery. | **Partial** | Consent gating is enforced and readiness reports consent blocks; stale-surface/fingerprint pause still only reachable via `goofs.readiness` RPC, not enforced in `start`; no boot recovery of running instances. |
+| H16 | Runtime state/control contracts are not validated on publish. | **Open** | Compile state/control schema into Rust validator and enforce on load/each publish/each control set. |
+
+### Medium / Low findings
+
+| ID | Finding | Status | Notes |
+|---|---|---|---|
+| M17 | Rune UI lacks most product workflows (import/export, generate, candidates, extensions, library install, updates, accounts). | **Partial** | Server account + library sync + update check added to Settings; import/export, candidate accept, extension/library install UI still missing. |
+| M18 | Built-in/curated goofs auto-copied into workspace. | **Open** | Keep curated read-only until edit; refresh curated copies. |
+| M19 | Host surface/component/panel metadata hand-duplicated. | **Open** | Single owner/generator for TS + Rust derivatives. |
+| M20 | Usage budgets/vendor adapters not wired. | **Open** | Load UI budgets into `UsageLedger`, wire vendor usage adapters, use `usage_local`. |
+| M21 | Loopback pairing/capability protections incomplete. | **Open** | Wire pairing codes/re-pair UI, capability rotation, gate file-secret env overrides. |
+| M22 | E2E/CI gates do not cover plan foundation gates. | **Partial** | Added `desktop-server.mjs` (suite now 9 flows); still missing Rune UI realtime e2e, perf/soak, cross-OS, CI typecheck, behavioral security checks. |
+| L23 | Documentation drift. | **Open** | Update `apps/desktop/ARCHITECTURE.md`, README/AGENTS statements, launcher hardcoded path. |
+| L24 | Comment-length violations and small consistency issues. | **Open** | Trim >2-line/200-char comments; fix scenario host over-granting and audio success stub. |
+
+### Current verification commands
+
+```bash
+node scripts/check.mjs
+export GOOFS_E2E_NO_BUILD=1 GOOFS_DESKTOP_BIN=/home/arthur/dev/goofs-factory/target/debug/goofs-factory
+node e2e/run.mjs desktop-server
+node e2e/run.mjs goofs-sharing
+node e2e/run.mjs live-integrations
+node e2e/run.mjs obs-twitch-usage
+node e2e/run.mjs overlay-scene
+node e2e/run.mjs security-guardrails
+```
+
+`server.mjs` needs embedded Postgres (`/target/audit/pg/package`), unavailable on the host at the last run.
+
+---
+
+## 2. Original critic review (verbatim record)
+
+# Critique — `overnight/desktop-rewrite` vs `docs/Desktop Plan.md`
+
+## 1. Verdict
+
+**Overall: ~50% of the plan implemented.** Strong foundation: a real Rust desktop core, Effect-Schema contract generator with drift checks, psychoscript runner boundary, checkpoint/fork/step machinery, SQLite schema, loopback overlay server with strict CSP/sandbox, Markdown-sparse Goof SDK/harness, and a fairly complete standalone Rust server. But several plan-defining product and safety paths are missing or inert: desktop↔server integration (account auth, managed gateway, library/update client), live AI generation/agent broker, mandatory preview gate, working goof control panels, runtime effect concurrency, imported-goof consent enforcement, sidecar confinement, release packaging/updates, and much of the user-facing UI surface. A large portion of working code is reachable only through test-only RPC or fabricated happy paths, and several e2e assertions pass because the implementation is a stub.
+
+## 2. Compliance matrix
+
+| Plan area | Status | Evidence | Notes |
+|---|---|---|---|
+| Desktop runtime (one Rust process, shared state, background work) | **Partial / Deviation** | `apps/desktop/src/lib.rs:27-68`, `apps/desktop/src/core.rs:340-410`, `apps/desktop/src/rune_ui/bridge.rs:1242-1326`, `apps/desktop/src/desktop.rs:1292-1370` | One process, `AppState` shared with Rune bridge; window thread offloads to `spawn_blocking`. No server client; instance readiness not enforced; effects run synchronously; no restart recovery of running instances. |
+| Rune native UI | **Partial** | `apps/desktop/src/rune_ui/app.rs`, `screens/{dashboard,library,studio,customize,settings}.rs`, `bridge.rs:39-145` | Dashboard/library/studio/customize/settings exist with tokens. Missing UI for import/export, generation, candidates/accept, extensions, curated library downloads, updates, account/auth. Studio “Validate” only validates manifest (`bridge.rs:581-603`), not the sidecar pipeline. |
+| Server (auth, billing, gateway, library, updates, Stripe) | **Implemented standalone / Missing desktop integration** | `apps/server/src/{auth,gateway,stripe,library,updates}.rs`, `e2e/flows/server.mjs` | Real Postgres-backed server with PKCE auth, reserve/settle/refund ledger, caps/kill switch, signed feeds, Stripe test path. Desktop never calls any of it. |
+| Goofs / psychoscript contract | **Partial** | `packages/goof-sdk/src/*`, `packages/harness/src/*`, `apps/desktop/src/runner/psycho.rs`, `apps/desktop/src/goofs/*`, `goofs/*` | TS authoring/typecheck/lint/bundle and psychoscript execution exist. Runtime state/control schema validation absent; no concurrent task model; panels not wired into UI; extension/component metadata hand-duplicated. |
+| GoofRunner boundary | **Partial / Deviation** | `runner/psycho.rs:789-832`, `runner/bindings.rs:52-210,584-608`, `instances.rs:574-846` | Pinned `psychoscript =0.10.0`, gate on every binding, snapshots/fork/step/replay. Single long-lived `run` with one event waiter; all effects resolved synchronously under instance lock; `max_steps` disabled in VM limits (`psycho.rs:753-770`). |
+| Generation harness & model generation | **Partial / Missing model path** | `packages/harness/src/{dispatch,sidecar,bundleLogic,bundleView,compilePanel,lint}.ts`, `apps/desktop/src/desktop.rs:1314`, `goofs/jobs.rs:440-457,650-660` | Sidecar checks/bundles/lowers panels correctly and is network-free. No model broker wired: release draft/regenerate fails `model_unavailable`; agent always uses `FakeModelBroker`; `packages/harness/prompts/*` are unused; `generateDraft.ts` is a deterministic template; no nested model/test RPCs. |
+| Overlay UI, iframe sandbox, GPU scenes | **Partial / Deviation** | `overlay.rs:614-1219`, `packages/overlay-runtime/src/{shell,sandbox,csp,scene,ws}.ts`, `e2e/flows/{desktop-smoke,overlay-scene}.mjs` | Real shell, opaque-origin `allow-scripts` iframe, strict CSP, scene renderer with Pixi/raw WebGL2/Canvas2D, context-loss handling, replay. Host forces `raw-webgl2` not Pixi default (`overlay.rs:1139`); batches sent as base64 JSON (`instances.rs:~677-700`, `ws.ts:83-94`); audio/TTS not wired; generated wire protocol incomplete (`overlay.rs:783-838`); page config has empty assets. |
+| Personalization & workspace | **Partial / Deviation** | `goofs/workspace.rs:107-145,230-345`, `goofs/service.rs:146-185`, `agent/{tools,snapshots,service}.rs` | Workspace layout, lineage forks, confined file tools, snapshots/diff/undo. But all builtins are auto-copied into workspace at first run rather than staying read-only until edit (`service.rs:168`, `workspace.rs:326`); prompts/skills/agents/commands dirs are created but never consumed; agent conversation is fake. |
+| Extensions & panel plugins | **Partial** | `goofs/extensions.rs`, `goofs/panel.rs`, `rune_ui/panel_host.rs`, `goofs/service.rs:1570-1730` | Packs validate tree SHA, reject native/secret/banned code, consent, reload/re-consent; overlay component staging exists. No Rune UI extension management/consent; goof panels never compiled to workspace `panel.json`; panel action journal never drained; `panel.logic.js` always rejected because `panel_script_validator: None` (`desktop.rs:1315`, `extensions.rs:477-489`). |
+| Integrations: Twitch / OBS / TTS / LLM | **Partial** | `integrations/{twitch,obs,tts,llm,usage}.rs`, `desktop.rs:128-1095,1553-1733`, `instances.rs:744-846` | BYOK LLM/TTS direct calls real; Twitch PKCE/device/EventSub/Helix real; OBS websocket auth/allowlist real. Managed mode and vendor usage adapters unwired; Twitch chat.read empty and points.manage unavailable; OBS confirm writes always reject and journal not persisted; budget ignored; UI key account/vendor mismatch. |
+| Local state / SQLite / keychain | **Partial** | `storage.rs:1-460,1100-1155`, `core.rs:210-250`, `desktop.rs:1340-1343` | Bundled SQLite, WAL, one writer mutex, fresh schema; keychain with file fallback. `obs_revert_journal` and `usage_local` tables unused; runtime state/control contract not enforced; release accepts `GOOFS_FILE_SECRETS=1`. |
+| Security & permissions | **Partial / Critical gaps** | `runner/mod.rs:166-216`, `overlay.rs:977-1070`, `instances.rs:1327-1349`, `Cargo.toml:48`, `sidecar_job.rs:309-333`, `agent/tools.rs` | Binding gate, fail-closed default, iframe/CSP, loopback Host/Origin/Sec-Fetch-Site, 0600 service file, HMAC tickets work. Disabled imported goofs can still start (`service.rs:908-954` + `instances.rs:355`); sidecar lacks OS confinement/heap limits/pinned Node; release includes Rune `tooling`/`devtools`; pairing/rotation dead code. |
+| Packaging / release / updates | **Missing** | `packaging/goofs-factory.desktop`, `assets/goofs-factory.svg`, `.github/workflows/check.yml` | Only a `.desktop` file with hardcoded `/home/arthur/dev/...`; no resource staging, code signing, cross-OS builds, release workflows, updater client/signature/rollback. Release includes Rune tooling. |
+| e2e / tests / quality gates | **Partial** | `e2e/flows/*` (8 flows), `scripts/check.mjs`, `.github/workflows/check.yml`, `docs/Implementation Contracts.md` “Goofs and e2e” | Real desktop test binary + server + Playwright + fake vendors; no fixed sleeps guardrail; good coverage of sharing, codemode pause/restart, basic overlay/security. Missing Rune UI realtime e2e, real PKCE/device flow, EventSub reconnect, desktop managed/account/library/update, preview acceptance, performance/soak, cross-OS CI; some guardrails are source-regex assertions. |
+| Docs / contracts / generator | **Partial / Drift** | `packages/protocol/scripts/generate.ts`, `generated/*`, `packages/protocol/src/host.ts`, `runner/bindings.rs`, `apps/desktop/ARCHITECTURE.md`, `packages/harness/src/compilePanel.ts:85` vs `goof-sdk/src/panel.ts:64` vs `goofs/panel.rs:106` | Protocol generator + drift check real and bounded. Host surface is canonical in TS schema, duplicated in Rust binding lists and fingerprint IDs; goof-sdk declarations/panel props/prompt docs/component catalog hand-maintained; `ARCHITECTURE.md` stale. |
+
+## 3. Prioritized findings
+
+### Critical
+
+1. **Desktop never integrates with the server: no account auth, managed gateway, curated library download, or update client.** Evidence: `desktop.rs:1623` always builds `LlmProvider::Byok`; `desktop.rs:1706` always `TtsVendor::External`; no auth/library/update HTTP client; Settings defaults managed while cosmetic; budget saved never loaded.
+2. **BYOK keys saved in the Rune Settings UI are not found by calls.** UI defaults account `"local"` and stores `goofs/byok/<vendor>/local/key`; call path defaults account `"default"`; TTS UI defaults `elevenlabs` vs runtime `openai-speech`.
+3. **Mandatory preview gate is a stub.** `fork_preview_states` returned empty, `capture_preview` returned `ok: true` with `screenshot: None`, accept only rejected `unavailable`; e2e passed with `skipPreview: false`.
+4. **Imported goofs installed disabled can be created/started without consent.** `enabled = false` install state never consulted; grants derived from manifest.
+5. **Effect concurrency model does not match the plan; slow effects block everything.** One VM loop/one waiter; `drain_effects/resolve_effect` performed LLM/TTS/Twitch/OBS calls synchronously under the global instance mutex.
+
+### High
+
+6. **Release builds include Rune `tooling`/`devtools`** (`Cargo.toml:48`).
+7. **Generation and in-app AI are fake in release** (`model_broker: None`, `FakeModelBroker`, unused prompts, fixed draft template).
+8. **Goof control panels are not reachable in the Rune UI, and panel actions do nothing.**
+9. **Overlay audio/TTS/assets path is stubbed or unwired.**
+10. **Scene transport and renderer defaults deviate from the plan** (raw-webgl2 forced, base64 JSON batches, incomplete generated protocol).
+11. **OBS integration is partial; confirm/journal semantics broken** (no confirm hook, in-memory journal, per-instance mode missing).
+12. **Twitch live surface has missing operations and untested PKCE** (`chat.read` empty, `points.manage` unavailable, e2e injects token).
+13. **Sidecar confinement and resource shipping fall short** (system node/PATH retained, no OS confinement/heap limits/pinned Node/resources).
+14. **No desktop update/library trust path; library accepts unsigned artifacts by default.**
+15. **Instance readiness/fingerprint gating not enforced on start; no recovery on restart.**
+16. **Runtime state/control contracts are not validated (only JSON bounds).**
+
+### Medium
+
+17. **Rune UI lacks most product workflows; many capabilities only exist behind test RPC.**
+18. **Built-in/curated goofs are auto-copied into the workspace.**
+19. **Host surface/component/panel metadata are hand-duplicated rather than generated.**
+20. **Usage budgets/vendor adapters are not wired.**
+21. **Loopback capability/pairing protections are incomplete** (dead pairing registry, no rotation UI, file secrets override honored in release).
+22. **E2E and CI gates do not cover the plan’s required foundation gates** (no Rune UI e2e, perf/soak, cross-OS, CI typecheck; source-regex guardrails).
+
+### Low
+
+23. **Documentation drift** (`ARCHITECTURE.md`, agent README, harness AGENTS, launcher path).
+24. **Comment-length rule violations and small consistency issues** (multi-line module docs; `ScenarioRunner` grants `*`; audio success stub).
+
+## 4. Overstated claims / mismatches between docs/commits and code
+
+- “Wire live twitch obs and native ui” / “live Twitch PKCE”: PKCE code existed but only token injection was e2e-tested; `twitch.chat.read` empty; `points.manage` unavailable; OBS Confirm rejects writes; EventSub reconnect untested.
+- Settings “Managed” mode and default managed chip were cosmetic; UI BYOK keys stored under different account/vendor than calls read.
+- Preview capture/acceptance passed against a stub.
+- “PixiJS v8 WebGL2 default” false (host forced `raw-webgl2`); “compact binary typed-array batches” false (base64 JSON).
+- “Managed keys, one bill…” server existed, desktop had no account/gateway path.
+- “Desktop release excludes Rune tooling” false (`Cargo.toml:48`).
+- “Sidecar confinement with stripped env, heap limits, pinned Node” false.
+- “e2e covers performance/soak” false; README said `pnpm check` runs TS lint, `scripts/check.mjs` runs tsc only/no lint; CI did not run tsc; `check:changed` stub.
+- `goofs/README.md` readiness claims not wired into start/boot.
+- Preview/forked representative states claim false (empty fork).
+
+## 5. What the critic could not verify
+
+- Real Rune window behavior/rendering (read-only pass; no GUI launch/rebuild; no Rune inspect/script e2e).
+- Real Twitch OAuth with the embedded public client ID.
+- Real OBS 33 / obs-websocket behavior (only fake server).
+- Real Postgres/server e2e execution (read-only pass; server flow correctness based on reading code/fixtures).
+- Release packaging/signing/updates/cross-OS (absent).
+- Performance/soak budgets (absent).
+- Vendor usage APIs / real LLM/TTS providers.
+- Keychain on real OSes (abstraction read only; e2e forced FileSecretStore).
+- Generated artifacts hand-edit history (generator/drift check exist; not executed by critic).
+- Pixel/token-by-token OpenCode design fidelity.
