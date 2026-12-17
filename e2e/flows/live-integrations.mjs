@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { repoRoot, startDesktop } from "../lib/desktop.mjs";
 import { startFakeObs, startFakeTwitch } from "../lib/fake-services.mjs";
 import { assert, assertEqual, waitFor } from "../lib/util.mjs";
+import { WsClient } from "../lib/ws.mjs";
 
 async function freePort() {
   const server = createServer();
@@ -18,12 +19,37 @@ async function freePort() {
   return port;
 }
 
+function makeToneWav(freq = 440, seconds = 0.1, rate = 8000) {
+  const frames = Math.floor(seconds * rate);
+  const bytes = Buffer.alloc(44 + frames * 2);
+  bytes.write("RIFF", 0);
+  bytes.writeUInt32LE(36 + frames * 2, 4);
+  bytes.write("WAVE", 8);
+  bytes.write("fmt ", 12);
+  bytes.writeUInt32LE(16, 16);
+  bytes.writeUInt16LE(1, 20);
+  bytes.writeUInt16LE(1, 22);
+  bytes.writeUInt32LE(rate, 24);
+  bytes.writeUInt32LE(rate * 2, 28);
+  bytes.writeUInt16LE(2, 32);
+  bytes.writeUInt16LE(16, 34);
+  bytes.write("data", 36);
+  bytes.writeUInt32LE(frames * 2, 40);
+  for (let index = 0; index < frames; index += 1) {
+    const value = Math.round(8000 * Math.sin((2 * Math.PI * freq * index) / rate));
+    bytes.writeInt16LE(value, 44 + index * 2);
+  }
+  return bytes;
+}
+
 async function startSlowLlm() {
   const port = await freePort();
   let release = () => {};
   const gate = new Promise((resolve) => { release = resolve; });
   let started = false;
   const calls = [];
+  const ttsCalls = [];
+  const ttsAudioBytes = makeToneWav();
   const fixtureDir = join(repoRoot, "e2e", "fixtures", "contract-violation");
   const fixtureFiles = Object.fromEntries(
     ["goof.json", "state.ts", "controls.ts", "logic.ts", "view.tsx", "panel.tsx", "logic.test.ts"]
@@ -33,13 +59,20 @@ async function startSlowLlm() {
     const chunks = [];
     req.on("data", (chunk) => chunks.push(chunk));
     req.on("end", async () => {
+      const rawBody = Buffer.concat(chunks).toString("utf8");
+      if (req.method === "POST" && req.url === "/audio/speech") {
+        ttsCalls.push({ headers: req.headers, body: rawBody });
+        res.writeHead(200, { "content-type": "audio/wav" });
+        res.end(ttsAudioBytes);
+        return;
+      }
       if (req.method !== "POST" || req.url !== "/chat/completions") {
         res.statusCode = 404;
         res.end();
         return;
       }
       started = true;
-      const body = Buffer.concat(chunks).toString("utf8");
+      const body = rawBody;
       calls.push({ headers: req.headers, body });
       let content = "slow completion";
       if (body.includes("Goofs Factory goof generator")) {
@@ -70,6 +103,8 @@ async function startSlowLlm() {
   return {
     url: "http://127.0.0.1:" + port,
     calls,
+    ttsCalls,
+    ttsAudioBytes,
     isStarted: () => started,
     release: () => release(),
     close: () => new Promise((resolve) => server.close(resolve)),
@@ -96,6 +131,8 @@ export default async function run() {
       GOOFS_BYOK_LLM_BASE_URL: slowLlm.url,
       GOOFS_TEST_BYOK_KEY: "live-byok-key",
       GOOFS_TEST_LLM_VENDOR: "openai",
+      GOOFS_TEST_TTS_VENDOR: "openai-speech",
+      GOOFS_TEST_TTS_BASE_URL: slowLlm.url,
     },
   });
   try {
@@ -214,6 +251,36 @@ export default async function run() {
     const slowFinal = await desktop.rpc("instances.state", { instanceId: "slow" });
     assert(slowFinal.state.chatCount === 1 && slowFinal.state.lastChat === "during slow" && slowFinal.state.error === "", "the async effect preserves chat state and has no error");
     assert(slowLlm.calls.length === 1 && slowLlm.calls[0].headers.authorization === "Bearer live-byok-key", "the slow LLM effect reached the BYOK vendor");
+
+    const ttsSource = join(repoRoot, "e2e", "fixtures", "tts-audio");
+    const ttsDest = join(desktop.profile, "workspace", "goofs", "tts-audio");
+    mkdirSync(ttsDest, { recursive: true });
+    cpSync(ttsSource, ttsDest, { recursive: true });
+    const ttsValidation = await desktop.rpc("goofs.validate", { goofId: "tts-audio" });
+    assert(ttsValidation.ok === true, "the tts-audio fixture validates");
+    const ttsInstance = await desktop.rpc("instances.create", { goofId: "tts-audio", id: "tts-goof" });
+    await desktop.rpc("instances.start", { instanceId: "tts-goof" });
+    const ttsWs = await WsClient.connect(desktop.ready.url.replace(/^http/, "ws") + "/ws/obs/tts-goof?key=" + ttsInstance.capability);
+    try {
+      ttsWs.send({ type: "hello", instanceId: "tts-goof" });
+      await ttsWs.next((message) => message && message.type === "state", 5000, "tts initial state");
+      await desktop.rpc("instances.event", {
+        instanceId: "tts-goof",
+        event: { type: "custom", name: "speak", payload: {} },
+      });
+      const ttsAudioFrame = await ttsWs.next((message) => message && message.type === "audio", 8000, "tts audio event");
+      assert(ttsAudioFrame.op === "play" && typeof ttsAudioFrame.cue === "string" && ttsAudioFrame.cue.startsWith("tts-"), "the live TTS effect publishes an audio clip cue to the overlay");
+      assertEqual(ttsAudioFrame.mime, "audio/mpeg", "the live TTS clip carries its audio mime");
+      assert(Buffer.from(ttsAudioFrame.bytes, "base64").equals(slowLlm.ttsAudioBytes), "the live TTS audio event carries the vendor audio bytes");
+      await waitFor(async () => {
+        const state = await desktop.rpc("instances.state", { instanceId: "tts-goof" });
+        return state.state.spoken === true && state.state.error === "" ? state : null;
+      }, { timeout: 8000, label: "live TTS effect completes" });
+      assert(slowLlm.ttsCalls.length === 1 && slowLlm.ttsCalls[0].body.includes("hello tts"), "the live TTS effect sent the phrase to the BYOK vendor");
+      assert(slowLlm.ttsCalls[0].headers.authorization === "Bearer live-byok-key", "the live TTS effect authenticates with the BYOK key");
+    } finally {
+      ttsWs.close();
+    }
 
     const modelGeneration = await desktop.rpc("goofs.generate", {
       goal: "a broker generated counter",

@@ -70,6 +70,24 @@ pub struct BundleArtifact {
     /// The asset list of a view bundle; the shell serves only these files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub assets: Option<Value>,
+    /// The audio cues the view bundle uses, from the sidecar manifest.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub audio_cues: Vec<String>,
+}
+
+fn audio_cues_of(value: &Value) -> Vec<String> {
+    value
+        .get("manifest")
+        .and_then(|manifest| manifest.get("usedAudioCues"))
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// Where the harness resolves the authoring packages from.
@@ -633,6 +651,7 @@ impl SidecarJob {
                 byte_length: code.len() as u64,
                 warnings: string_list(value.get("warnings")),
                 assets: value.get("assets").cloned(),
+                audio_cues: audio_cues_of(&value),
             });
         }
         let out_file = value
@@ -661,6 +680,7 @@ impl SidecarJob {
             byte_length: bytes.len() as u64,
             warnings: string_list(value.get("warnings")),
             assets: value.get("assets").cloned(),
+            audio_cues: audio_cues_of(&value),
         })
     }
 

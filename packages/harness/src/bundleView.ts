@@ -1,4 +1,4 @@
-import { readdirSync, statSync } from "node:fs";
+import { readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import ts from "typescript";
 
@@ -17,6 +17,7 @@ export interface BundleViewOptions {
 }
 
 export const MAX_VIEW_BUNDLE_BYTES = 512 * 1024;
+const MAX_VIEW_ASSET_BYTES = 8 * 1024 * 1024;
 
 export interface ViewAsset {
   path: string;
@@ -243,7 +244,10 @@ export async function bundleView(
     for (const match of text.matchAll(/\bstate\.([A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)*)/g)) {
       if (match[1]) usedStatePaths.add("state." + match[1]);
     }
-    for (const match of text.matchAll(/\b(?:playCue|audioCue|cue)\s*[:(]\s*["'`]([A-Za-z0-9_-]{1,64})["'`]/g)) {
+    for (const match of text.matchAll(/\b(?:playCue|audioCue|cue)\s*[:(=]\s*["'`]([A-Za-z0-9_-]{1,64})["'`]/g)) {
+      if (match[1]) usedAudioCues.add(match[1]);
+    }
+    for (const match of text.matchAll(/\.play\s*\(\s*["'`]([A-Za-z0-9_-]{1,64})["'`]/g)) {
       if (match[1]) usedAudioCues.add(match[1]);
     }
   }
@@ -261,14 +265,23 @@ export async function bundleView(
   }
 
   const assets: ViewAsset[] = [];
+  const readAsset = (file: string): Buffer => {
+    const bytes = readFileSync(file);
+    if (bytes.byteLength > MAX_VIEW_ASSET_BYTES) {
+      throw new SidecarError("bundle_failed", "view asset exceeds the 8 MiB budget", {
+        path: file,
+      });
+    }
+    return bytes;
+  };
   const assetsDir = resolve(dir, "assets");
   for (const file of collectLocalFiles(assetsDir)) {
     const extension = extensionOf(file);
     if (!ASSET_EXTENSIONS.has(extension)) continue;
-    const contents = readText(file);
+    const contents = readAsset(file);
     assets.push({
       path: relative(dir, file).split("\\").join("/"),
-      bytes: Buffer.byteLength(contents, "utf8"),
+      bytes: contents.byteLength,
       sha256: sha256(contents),
       mediaType: MEDIA_TYPES[extension] ?? "application/octet-stream",
     });
@@ -279,10 +292,10 @@ export async function bundleView(
     if (!ASSET_EXTENSIONS.has(extension)) continue;
     const path = relative(dir, candidate).split("\\").join("/");
     if (assets.some((asset) => asset.path === path)) continue;
-    const contents = readText(candidate);
+    const contents = readAsset(candidate);
     assets.push({
       path,
-      bytes: Buffer.byteLength(contents, "utf8"),
+      bytes: contents.byteLength,
       sha256: sha256(contents),
       mediaType: MEDIA_TYPES[extension] ?? "application/octet-stream",
     });

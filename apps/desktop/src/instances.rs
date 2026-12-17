@@ -1,9 +1,9 @@
 //! Instance lifecycle and the local control loop for running goofs.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 
+use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -24,6 +24,16 @@ use crate::runner::{
 };
 use crate::storage::{CheckpointRecord, InstanceRecord, now_ms};
 
+/// One manifest-listed view asset served to a running instance.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BootAsset {
+    pub mime: String,
+    pub bytes: u64,
+    pub sha256: String,
+    pub hash: String,
+}
+
 /// The boot metadata of one instance, persisted so the server can render its page.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -42,6 +52,8 @@ pub struct BootInfo {
     pub theme: Value,
     #[serde(default)]
     pub audio_cues: Vec<String>,
+    #[serde(default)]
+    pub assets: BTreeMap<String, BootAsset>,
 }
 
 /// One live integration call: JSON params in, JSON value out.
@@ -359,12 +371,13 @@ impl InstanceManager {
             let _ = record_accepted_contract(self.core.storage(), &goof_id, &accepted);
         }
 
-        let view_hash = if goof_dir.join(&record.authoring.files().view).is_file() {
-            let (hash, _) = self.bundle_view(&instance_id, &record)?;
-            Some(hash)
-        } else {
-            None
-        };
+        let (view_hash, boot_assets, audio_cues) =
+            if goof_dir.join(&record.authoring.files().view).is_file() {
+                let built = self.bundle_view(&instance_id, &record)?;
+                (Some(built.hash), built.assets, built.audio_cues)
+            } else {
+                (None, BTreeMap::new(), Vec::new())
+            };
         let boot = BootInfo {
             instance_id: instance_id.clone(),
             goof_id: goof_id.clone(),
@@ -375,7 +388,8 @@ impl InstanceManager {
             control_defs: defs,
             scene_spec: None,
             theme: default_theme(),
-            audio_cues: Vec::new(),
+            audio_cues,
+            assets: boot_assets,
         };
         self.store_boot(&boot)?;
         let capability = self
@@ -679,6 +693,7 @@ impl InstanceManager {
             scene_spec: None,
             theme: default_theme(),
             audio_cues: Vec::new(),
+            assets: BTreeMap::new(),
         });
         for (id, value) in &updates {
             validate_control_update(&boot.control_defs, id, value)?;
@@ -944,14 +959,41 @@ impl InstanceManager {
                     })),
                 )
             }
-            HostEffect::AudioPlay { asset, .. } => (
-                EffectOutcome::ok(json!({
-                    "played": true,
-                    "code": "played",
+            HostEffect::AudioPlay {
+                asset,
+                volume,
+                looped,
+                fade_ms,
+            } => {
+                let mut message = json!({
+                    "type": "audio",
+                    "op": "play",
                     "cue": asset,
-                })),
-                None,
-            ),
+                });
+                if let Some(volume) = volume.filter(|value| value.is_finite()) {
+                    message["volume"] = json!(volume.clamp(0.0, 1.0));
+                }
+                if *looped == Some(true) {
+                    message["loop"] = json!(true);
+                }
+                if let Some(fade) = fade_ms.filter(|value| *value >= 0) {
+                    message["fadeMs"] = json!(fade);
+                }
+                (
+                    EffectOutcome::ok(json!({
+                        "played": true,
+                        "code": "played",
+                        "cue": asset,
+                    })),
+                    Some(message),
+                )
+            }
+            HostEffect::TtsSpeak { text, voice, .. } if !self.test_mode => {
+                match self.resolve_live_tts(text, voice.as_deref()) {
+                    Ok((value, message)) => (EffectOutcome::ok(value), Some(message)),
+                    Err(error) => (EffectOutcome::failed(error.tag, error.message), None),
+                }
+            }
             other if self.test_mode => match self.sim.simulate(other, at_ms) {
                 Ok(value) => (EffectOutcome::ok(value), None),
                 Err(error) => (EffectOutcome::failed(error.tag, error.message), None),
@@ -961,6 +1003,73 @@ impl InstanceManager {
                 Err(error) => (EffectOutcome::failed(error.tag, error.message), None),
             },
         }
+    }
+
+    fn resolve_live_tts(&self, text: &str, voice: Option<&str>) -> GoofResult<(Value, Value)> {
+        let live = self
+            .live
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+            .ok_or_else(|| {
+                GoofError::new(
+                    "integration_unavailable",
+                    "no live integration is wired for this binding",
+                )
+            })?;
+        let mut params = json!({ "text": text });
+        if let Some(voice) = voice {
+            params["voice"] = json!(voice);
+        }
+        let response = (live.tts)(&params)?;
+        let audio_base64 = response
+            .get("audioBase64")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(audio_base64)
+            .map_err(|error| {
+                GoofError::new(
+                    "tts_invalid_audio",
+                    format!("the TTS response is not base64 audio: {error}"),
+                )
+            })?;
+        if bytes.is_empty() {
+            return Err(GoofError::new(
+                "tts_invalid_audio",
+                "the TTS response carried no audio",
+            ));
+        }
+        if bytes.len() as u64 > MAX_GOOF_ASSET_BYTES {
+            return Err(GoofError::new(
+                "tts_invalid_audio",
+                "the TTS response exceeds the audio size budget",
+            ));
+        }
+        let chars = response
+            .get("chars")
+            .and_then(Value::as_i64)
+            .unwrap_or(text.chars().count() as i64);
+        let clip_id = format!("tts-{}", uuid::Uuid::new_v4());
+        let mime = response
+            .get("mime")
+            .and_then(Value::as_str)
+            .unwrap_or("audio/mpeg")
+            .to_string();
+        let outcome = json!({
+            "spoken": true,
+            "clipId": clip_id,
+            "durationMs": chars * 60,
+            "audioBytes": bytes.len(),
+        });
+        let message = json!({
+            "type": "audio",
+            "op": "play",
+            "cue": clip_id,
+            "bytes": audio_base64,
+            "mime": mime,
+        });
+        Ok((outcome, message))
     }
 
     fn resolve_live(&self, effect: &HostEffect) -> GoofResult<Value> {
@@ -1037,22 +1146,6 @@ impl InstanceManager {
                         "promptTokens": prompt_tokens as i64,
                         "completionTokens": completion_tokens as i64,
                     }
-                }))
-            }
-            HostEffect::TtsSpeak { text, voice, .. } => {
-                let mut params = json!({ "text": text });
-                if let Some(voice) = voice {
-                    params["voice"] = json!(voice);
-                }
-                let response = (live.tts)(&params)?;
-                let chars = response
-                    .get("chars")
-                    .and_then(Value::as_i64)
-                    .unwrap_or(text.chars().count() as i64);
-                Ok(json!({
-                    "spoken": true,
-                    "clipId": format!("tts-{}", uuid::Uuid::new_v4()),
-                    "durationMs": chars * 60,
                 }))
             }
             _ => Err(GoofError::new(
@@ -1447,7 +1540,7 @@ impl InstanceManager {
         Ok(LogicBundle::new(record.id.clone(), build_id, source))
     }
 
-    fn bundle_view(&self, instance_id: &str, record: &GoofRecord) -> GoofResult<(String, PathBuf)> {
+    fn bundle_view(&self, instance_id: &str, record: &GoofRecord) -> GoofResult<BundledView> {
         let launcher = SidecarLauncher::resolve(&self.core.paths().resources);
         let dir = record.path.clone();
         let entry = record.authoring.files().view;
@@ -1495,10 +1588,111 @@ impl InstanceManager {
                 ));
             }
         }
-        let _ = dir;
-        Ok((hash, path))
+        let mut boot_assets = BTreeMap::new();
+        let mut cues: std::collections::BTreeSet<String> =
+            artifact.audio_cues.iter().cloned().collect();
+        if let Some(list) = artifact.assets.as_ref().and_then(Value::as_array) {
+            for item in list {
+                let Some(relative) = item.get("path").and_then(Value::as_str) else {
+                    continue;
+                };
+                let file = crate::goofs::fsutil::resolve_confined(&dir, relative)?;
+                let contents = std::fs::read(&file).map_err(|error| {
+                    GoofError::new("invalid_asset", error.to_string()).with_path(relative)
+                })?;
+                if contents.len() as u64 > MAX_GOOF_ASSET_BYTES {
+                    return Err(GoofError::new(
+                        "invalid_asset",
+                        "the view asset exceeds the size budget",
+                    )
+                    .with_path(relative));
+                }
+                let digest = fingerprint_bytes(&contents);
+                if let Some(declared) = item.get("sha256").and_then(Value::as_str) {
+                    let declared = declared.strip_prefix("sha256:").unwrap_or(declared);
+                    if declared != digest {
+                        return Err(GoofError::new(
+                            "invalid_asset",
+                            "the view asset digest does not match its bytes",
+                        )
+                        .with_path(relative));
+                    }
+                }
+                let mime = item
+                    .get("mediaType")
+                    .or_else(|| item.get("media_type"))
+                    .or_else(|| item.get("mime"))
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+                    .unwrap_or_else(|| crate::overlay::content_type_for(relative));
+                {
+                    let mut catalog = self
+                        .assets
+                        .write()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    if !catalog.insert_file(&digest, file.clone(), &mime) {
+                        return Err(GoofError::new(
+                            "invalid_asset",
+                            "the view asset hash is not safe",
+                        )
+                        .with_path(relative));
+                    }
+                }
+                let entry = BootAsset {
+                    mime: mime.clone(),
+                    bytes: contents.len() as u64,
+                    sha256: digest.clone(),
+                    hash: digest,
+                };
+                let aliases = asset_aliases(relative);
+                if mime.starts_with("audio/") {
+                    cues.extend(aliases.iter().cloned());
+                }
+                for alias in aliases {
+                    boot_assets.entry(alias).or_insert_with(|| entry.clone());
+                }
+            }
+        }
+        let audio_cues: Vec<String> = cues
+            .into_iter()
+            .filter(|cue| !cue.is_empty() && cue.len() <= 256)
+            .take(256)
+            .collect();
+        let _ = scratch;
+        Ok(BundledView {
+            hash,
+            assets: boot_assets,
+            audio_cues,
+        })
     }
 }
+
+/// A built view bundle and the manifest-listed assets and audio cues it reaches.
+struct BundledView {
+    hash: String,
+    assets: BTreeMap<String, BootAsset>,
+    audio_cues: Vec<String>,
+}
+
+/// The lookup keys an asset's relative path answers to.
+fn asset_aliases(relative: &str) -> Vec<String> {
+    let mut aliases = vec![relative.to_string()];
+    if let Some(name) = relative.rsplit('/').next()
+        && name != relative
+    {
+        aliases.push(name.to_string());
+    }
+    if let Some(name) = aliases.last().cloned()
+        && let Some((stem, _)) = name.rsplit_once('.')
+        && !stem.is_empty()
+        && !aliases.iter().any(|alias| alias == stem)
+    {
+        aliases.push(stem.to_string());
+    }
+    aliases
+}
+
+const MAX_GOOF_ASSET_BYTES: u64 = 8 * 1024 * 1024;
 
 fn active_boot_placeholder(instance_id: &str, goof_id: &str, name: &str) -> BootInfo {
     BootInfo {
@@ -1512,6 +1706,7 @@ fn active_boot_placeholder(instance_id: &str, goof_id: &str, name: &str) -> Boot
         scene_spec: None,
         theme: default_theme(),
         audio_cues: Vec::new(),
+        assets: BTreeMap::new(),
     }
 }
 

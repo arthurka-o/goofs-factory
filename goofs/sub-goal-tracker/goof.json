@@ -12,8 +12,9 @@
   "view": "view.tsx",
   "panel": "panel.tsx",
   "permissions": [
-    { "action": "twitch.events.read", "resource": "twitch/events", "effect": "allow" }
+    { "action": "twitch.events.read", "resource": "twitch/events", "effect": "allow" },
+    { "action": "audio.play", "resource": "audio/celebration", "effect": "allow" }
   ],
-  "integrations": ["twitch"],
+  "integrations": ["twitch", "audio"],
   "scenarios": ["logic.test.ts"]
 }

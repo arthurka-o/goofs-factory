@@ -1,4 +1,6 @@
-import { startDesktop } from "../lib/desktop.mjs";
+import { cpSync, mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { repoRoot, startDesktop } from "../lib/desktop.mjs";
 import { launchBrowser } from "../lib/browser.mjs";
 import { assert, assertEqual, waitFor } from "../lib/util.mjs";
 import { WsClient } from "../lib/ws.mjs";
@@ -264,8 +266,52 @@ export default async function run() {
     assert(sgText.includes("Points 2"), "sub goal view re-renders after a second event");
     const sgParticles = await sgFrame.evaluate(() => document.querySelectorAll(".gf-confetti .gf-particle").length);
     assert(sgParticles === 240, "Confetti stays deterministic across state updates");
+    const sgConfig = await sgPage.evaluate(() => JSON.parse(document.getElementById("goofs-overlay-config")?.textContent ?? "{}"));
+    assert(Array.isArray(sgConfig.audioCues) && sgConfig.audioCues.includes("celebration"), "the overlay boot config lists the goof audio cue");
+    assert(sgConfig.assets && sgConfig.assets.celebration && sgConfig.assets.celebration.mime === "audio/wav", "the overlay boot config lists the manifest audio asset");
+    assert(sgConfig.assets.celebration.sha256 && sgConfig.assets.celebration.url.includes(sgConfig.assets.celebration.sha256), "the audio asset URL carries its content hash");
+    const sgAssetResponse = await fetch(desktop.ready.url + sgConfig.assets.celebration.url);
+    assertEqual(sgAssetResponse.status, 200, "the overlay asset URL serves the goof asset");
+    assert((sgAssetResponse.headers.get("content-type") || "").startsWith("audio/wav"), "the served audio asset has its media type");
+    const sgAssetBytes = Buffer.from(await sgAssetResponse.arrayBuffer());
+    assert(sgAssetBytes.length > 44 && sgAssetBytes.subarray(0, 4).toString("utf8") === "RIFF", "the served audio asset is the WAV file from the goof");
+    const hostAudioBefore = await sgPage.evaluate(() => window.__GOOFS_OVERLAY__.getAudioEvents().filter((event) => event.type === "play" && event.cue === "celebration" && event.ok === true).length);
+    await desktop.rpc("instances.controls.set", { instanceId: "sg", controlId: "goal", value: 1 });
+    const hostAudioEvent = await desktop.rpc("twitch.emit", { kind: "subscription", user: "dee" });
+    assert(hostAudioEvent.instances.includes("sg"), "the twitch event reaches the audio cue instance");
+    const hostAudioAfter = await waitFor(async () => {
+      const count = await sgPage.evaluate(() => window.__GOOFS_OVERLAY__.getAudioEvents().filter((event) => event.type === "play" && event.cue === "celebration" && event.ok === true).length);
+      return count > hostAudioBefore ? count : null;
+    }, { timeout: 8000, label: "the logic audio.play effect to play on the overlay" });
+    assert(hostAudioAfter > hostAudioBefore, "a logic audio.play cue plays through the overlay shell");
     assert(sgErrors.length === 0, "sub-goal overlay produced no page or console errors: " + sgErrors.join("; "));
     assert(sg.id === "sg" && sg.status === "stopped", "sub-goal instance record is stable");
+
+    const audioSource = join(repoRoot, "e2e", "fixtures", "audio-cue");
+    const audioDest = join(desktop.profile, "workspace", "goofs", "audio-cue");
+    mkdirSync(audioDest, { recursive: true });
+    cpSync(audioSource, audioDest, { recursive: true });
+    const audioValidation = await desktop.rpc("goofs.validate", { goofId: "audio-cue" });
+    assert(audioValidation.ok === true, "the audio-cue fixture validates");
+    const audioInstance = await desktop.rpc("instances.create", { goofId: "audio-cue", id: "ac" });
+    await desktop.rpc("instances.start", { instanceId: "ac" });
+    const { page: acPage, frame: acFrame, errors: acErrors } = await openOverlay(browser, desktop.ready.url + "/obs/ac?key=" + audioInstance.capability);
+    const acConfig = await acPage.evaluate(() => JSON.parse(document.getElementById("goofs-overlay-config")?.textContent ?? "{}"));
+    assert(Array.isArray(acConfig.audioCues) && acConfig.audioCues.includes("chime"), "a view audio cue is allowlisted from its assets");
+    assert(acConfig.assets && acConfig.assets.chime && acConfig.assets.chime.mime === "audio/wav", "a view audio asset is staged in the boot config");
+    const acAssetResponse = await fetch(desktop.ready.url + acConfig.assets.chime.url);
+    assertEqual(acAssetResponse.status, 200, "the fixture audio asset URL serves bytes");
+    const acAssetBytes = Buffer.from(await acAssetResponse.arrayBuffer());
+    assert(acAssetBytes.length > 44 && acAssetBytes.subarray(0, 4).toString("utf8") === "RIFF", "the fixture audio asset is served as WAV");
+    const acCue = await waitFor(() => acPage.evaluate(() => {
+      const events = window.__GOOFS_OVERLAY__ && window.__GOOFS_OVERLAY__.getAudioEvents();
+      return Array.isArray(events) ? events.find((event) => event.type === "play" && event.cue === "chime" && event.ok === true) ?? null : null;
+    }), { timeout: 8000, label: "the fixture view cue to play" });
+    assertEqual(acCue.code, "played", "a view audio request plays the asset from the host catalog");
+    const acText = await acFrame.evaluate(() => document.getElementById("root")?.innerText ?? "");
+    assert(acText.includes("Audio cue 0"), "the audio-cue view renders its state");
+    assert(acErrors.length === 0, "the audio-cue overlay produced no page or console errors: " + acErrors.join("; "));
+    await acPage.close();
 
     await reopened.page.close();
     await sgPage.close();

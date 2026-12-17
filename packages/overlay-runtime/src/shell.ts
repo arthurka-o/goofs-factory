@@ -1,4 +1,4 @@
-import { AudioBridge } from "./audio.js";
+import { AudioBridge, type AudioEvent } from "./audio.js";
 import { generateNonce, parseBootConfig, readBootConfig, type OverlayBootConfig } from "./config.js";
 import {
   SHELL_CONFIG_ELEMENT_ID,
@@ -35,6 +35,7 @@ export interface OverlayShellApi {
   getSummary(sceneId: string): SceneSummary | null;
   getBackend(): SceneBackendKind | null;
   getAudioCalls(): { cue: string; at: number }[];
+  getAudioEvents(): AudioEvent[];
   getRev(): number;
   isReady(): boolean;
   setState(state: JsonValue, rev?: number): void;
@@ -100,6 +101,7 @@ export async function bootShell(options: ShellOptions = {}): Promise<OverlayShel
   let frame = 0;
   const summarySent = new Map<string, number>();
 
+  const audioEvents: AudioEvent[] = [];
   const audio = new AudioBridge({
     enabled: config.audioEnabled,
     cues: config.audioCues ?? [],
@@ -115,6 +117,8 @@ export async function bootShell(options: ShellOptions = {}): Promise<OverlayShel
       }
     },
     onEvent: (event) => {
+      audioEvents.push(event);
+      if (audioEvents.length > 50) audioEvents.shift();
       socket?.send({ type: "audio.event", event });
     },
   });
@@ -280,6 +284,28 @@ export async function bootShell(options: ShellOptions = {}): Promise<OverlayShel
     }
   }
 
+  const handleHostAudio = async (event: Extract<HostEvent, { type: "audio" }>): Promise<void> => {
+    let result;
+    if (event.op === "play") {
+      const options = {
+        volume: event.volume,
+        loop: event.loop,
+        fadeMs: event.fadeMs,
+        mime: event.mime,
+      };
+      result = event.bytes
+        ? await audio.playClip(event.cue, event.bytes, options)
+        : await audio.play(event.cue, options);
+    } else if (event.op === "stop") {
+      result = audio.stop(event.cue);
+    } else {
+      result = audio.setVolume(event.cue, event.volume ?? 1);
+    }
+    if (!result.ok) {
+      record("audio", "the host audio " + event.cue + " was refused: " + (result.code ?? "unknown"));
+    }
+  };
+
   const handleHostEvent = (event: HostEvent): void => {
     switch (event.type) {
       case "state": {
@@ -315,6 +341,10 @@ export async function bootShell(options: ShellOptions = {}): Promise<OverlayShel
       }
       case "scene.command": {
         renderer.emit(event.sceneId, event.command);
+        return;
+      }
+      case "audio": {
+        void handleHostAudio(event);
         return;
       }
       case "error": {
@@ -420,6 +450,7 @@ export async function bootShell(options: ShellOptions = {}): Promise<OverlayShel
     getSummary: (sceneId: string) => renderer.summary(sceneId),
     getBackend: () => renderer.backend,
     getAudioCalls: () => audio.calls.slice(),
+    getAudioEvents: () => audioEvents.slice(),
     getRev: () => rev,
     isReady: () => ready,
     setState: (next: JsonValue, nextRev?: number) => publishState(next, nextRev ?? rev + 1),

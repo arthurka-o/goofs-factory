@@ -8,6 +8,13 @@ export interface AudioEvent {
   readonly code?: AudioCode;
 }
 
+export interface AudioPlayOptions {
+  readonly volume?: number;
+  readonly loop?: boolean;
+  readonly fadeMs?: number;
+  readonly mime?: string;
+}
+
 export interface AudioEngineOptions {
   readonly enabled: boolean;
   readonly cues: readonly string[];
@@ -48,7 +55,24 @@ export class AudioBridge {
 
   async play(
     cue: string,
-    options: { volume?: number; loop?: boolean; fadeMs?: number } = {},
+    options: AudioPlayOptions = {},
+  ): Promise<AudioResult> {
+    return this.#play(cue, options, null);
+  }
+
+  /** Plays host-supplied audio bytes (a TTS clip) without a manifest cue lookup. */
+  async playClip(
+    cue: string,
+    bytes: ArrayBuffer,
+    options: AudioPlayOptions = {},
+  ): Promise<AudioResult> {
+    return this.#play(cue, options, bytes);
+  }
+
+  async #play(
+    cue: string,
+    options: AudioPlayOptions,
+    supplied: ArrayBuffer | null,
   ): Promise<AudioResult> {
     const at = Date.now();
     if (!this.#options.enabled) {
@@ -59,7 +83,7 @@ export class AudioBridge {
       this.#record(cue, at, false, "bad_cue");
       return { ok: false, code: "bad_cue" };
     }
-    if (!this.#options.cues.includes(cue)) {
+    if (!supplied && !this.#options.cues.includes(cue)) {
       this.#record(cue, at, false, "denied");
       return { ok: false, code: "denied" };
     }
@@ -72,7 +96,7 @@ export class AudioBridge {
     }
     this.#starts.push(at);
 
-    const bytes = await this.#options.fetchCue(cue);
+    const bytes = supplied ?? (await this.#options.fetchCue(cue));
     if (!bytes) {
       this.#record(cue, at, false, "not_found");
       return { ok: false, code: "not_found" };
@@ -80,7 +104,7 @@ export class AudioBridge {
     const volume = options.volume ?? this.#volumes.get(cue) ?? 1;
     const fadeMs = options.fadeMs ?? 0;
     try {
-      await this.#start(cue, bytes, volume, options.loop === true, fadeMs, at);
+      await this.#start(cue, bytes, volume, options.loop === true, fadeMs, options.mime);
     } catch (error) {
       this.#record(cue, at, false, "unsupported");
       this.#options.onEvent?.({ type: "play", cue, at, ok: false, code: "unsupported" });
@@ -151,7 +175,7 @@ export class AudioBridge {
     volume: number,
     loop: boolean,
     fadeMs: number,
-    at: number,
+    mime?: string,
   ): Promise<void> {
     const context = this.#audioContext();
     if (context && context.state === "running") {
@@ -190,7 +214,7 @@ export class AudioBridge {
       return;
     }
 
-    const blob = new Blob([bytes], { type: "audio/mpeg" });
+    const blob = new Blob([bytes], { type: mime ?? "audio/mpeg" });
     const url = URL.createObjectURL(blob);
     const element = new Audio(url);
     element.volume = volume;
