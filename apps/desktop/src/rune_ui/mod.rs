@@ -7,6 +7,7 @@ pub mod headless;
 mod model;
 mod panel_host;
 mod screens;
+pub(crate) mod shortcuts;
 mod theme;
 mod widgets;
 
@@ -146,6 +147,11 @@ impl Ui {
         self.panel_inputs.get(key)
     }
 
+    /// The display label of one configured shortcut.
+    pub fn shortcut_label(&self, key: &str) -> String {
+        shortcuts::label_for(&self.snapshot.profile.shortcuts, key)
+    }
+
     /// The input of one panel node, created on first use.
     pub fn panel_input_mut(&mut self, key: &str) -> &mut TextEdit {
         self.panel_inputs.entry(key.to_string()).or_default()
@@ -241,6 +247,10 @@ fn seed_fields(state: &mut Ui) {
             format!("{:.2}", integrations.tts.budget),
         );
     }
+    let shortcuts = state.snapshot.profile.shortcuts.clone();
+    for row in &shortcuts {
+        seed(&mut state.inputs, &row.key, row.value.clone());
+    }
 }
 
 /// Hands the worker the waker that wakes the window when new data arrives.
@@ -250,7 +260,7 @@ fn setup(state: &mut Ui, waker: Waker) {
 }
 
 /// The shortcuts of the window.
-fn on_key(state: &mut Ui, event: &KeyEvent, _tx: &mut Tx) -> bool {
+fn on_key(state: &mut Ui, event: &KeyEvent, tx: &mut Tx) -> bool {
     if event.key == Key::Escape {
         if state.palette {
             state.palette = false;
@@ -262,26 +272,28 @@ fn on_key(state: &mut Ui, event: &KeyEvent, _tx: &mut Tx) -> bool {
         }
         return false;
     }
-    if !event.mods.cmd {
-        return false;
-    }
-    if event.is_command('k') {
+    let rows = state.snapshot.profile.shortcuts.clone();
+    if shortcuts::matches(&rows, shortcuts::KEY_SHORTCUT_PALETTE, event, tx) {
         state.palette = !state.palette;
         return true;
     }
-    if event.is_command('n') {
+    if shortcuts::matches(&rows, shortcuts::KEY_SHORTCUT_NEW_GOOF, event, tx) {
         state.goto(Screen::Customize);
         state.send(Command::SessionCreate {
             title: "New session".to_string(),
         });
         return true;
     }
-    if event.is_command('/') {
+    if shortcuts::matches(&rows, shortcuts::KEY_SHORTCUT_CUSTOMIZE, event, tx) {
         state.goto(Screen::Customize);
         return true;
     }
-    if event.is_command(',') {
+    if shortcuts::matches(&rows, shortcuts::KEY_SHORTCUT_SETTINGS, event, tx) {
         state.goto(Screen::Settings);
+        return true;
+    }
+    if shortcuts::matches(&rows, shortcuts::KEY_SHORTCUT_QUIT, event, tx) {
+        tx.quit();
         return true;
     }
     false

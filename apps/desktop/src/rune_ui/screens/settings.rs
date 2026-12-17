@@ -9,7 +9,8 @@ use crate::rune_ui::model::{
 };
 use crate::rune_ui::theme::{Pal, Tone, UI, UI_MED, UI_SMALL};
 use crate::rune_ui::widgets::{
-    badge, button, divider, key_value, nav_row, neutral_button, section, status_dot, titled_card,
+    badge, button, divider, field, key_value, nav_row, neutral_button, section, status_dot,
+    titled_card,
 };
 use crate::rune_ui::{Command, Ui};
 
@@ -38,6 +39,7 @@ pub fn view(state: &Ui, pal: &Pal) -> El {
                     .grow(1.0)
                     .min_h(0.0)
                     .child(appearance_card(state, pal))
+                    .child(shortcuts_card(state, pal))
                     .child(twitch_card(state, pal))
                     .child(server_card(state, pal))
                     .child(service_card(state, pal))
@@ -89,6 +91,49 @@ fn appearance_card(state: &Ui, pal: &Pal) -> El {
                     .child(theme_chip(state, pal, "system")),
             ),
     );
+    out
+}
+
+fn shortcuts_card(state: &Ui, pal: &Pal) -> El {
+    let mut out = titled_card(
+        pal,
+        "Shortcuts",
+        Some("mod is Ctrl on Linux and Windows, Cmd on macOS; separate alternatives with commas"),
+    );
+    for item in &state.snapshot.profile.shortcuts {
+        let key = item.key.clone();
+        let input_key = item.key.clone();
+        let placeholder = if item.valid {
+            item.default_value.clone()
+        } else {
+            format!("invalid: {}", item.value)
+        };
+        out = out.child(
+            row()
+                .w_full()
+                .gap(8.0)
+                .items_center()
+                .child(text(item.label.clone()).font(UI).color(pal.text).w(140.0))
+                .child(
+                    field(pal, state.input(&input_key), &placeholder)
+                        .w(180.0)
+                        .on_edit(move |s: &mut Ui| s.input_mut(&input_key)),
+                )
+                .child(neutral_button(pal, "Save").on_press(move |s: &mut Ui| {
+                    let value = s.input_text(&key);
+                    s.send(Command::SetSetting {
+                        key: key.clone(),
+                        value,
+                    });
+                }))
+                .child(el().grow(1.0))
+                .child(
+                    text(item.display.clone())
+                        .font(UI_SMALL)
+                        .color(pal.text_muted),
+                ),
+        );
+    }
     out
 }
 

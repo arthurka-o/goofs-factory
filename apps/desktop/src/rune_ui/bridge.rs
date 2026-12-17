@@ -574,6 +574,14 @@ impl Worker {
     }
 
     fn set_setting(&mut self, key: &str, value: &str) -> Vec<Notice> {
+        if crate::rune_ui::shortcuts::is_shortcut_key(key)
+            && !crate::rune_ui::shortcuts::valid(value)
+        {
+            return vec![Notice::error(
+                "The shortcut is invalid",
+                "Use a chord like mod+q or ctrl+alt+k".to_string(),
+            )];
+        }
         match self.ctx.storage.set_setting(key, value) {
             Ok(()) => {
                 if key == KEY_LLM_BUDGET || key == KEY_TTS_BUDGET {

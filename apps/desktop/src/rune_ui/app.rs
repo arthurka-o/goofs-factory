@@ -3,6 +3,9 @@
 use rune::{Cx, El, col, el, row, text};
 
 use super::screens::Screen;
+use super::shortcuts::{
+    KEY_SHORTCUT_CUSTOMIZE, KEY_SHORTCUT_NEW_GOOF, KEY_SHORTCUT_PALETTE, KEY_SHORTCUT_SETTINGS,
+};
 use super::theme::{
     CODE, H3, HEADER_H, PANEL_INSET, Pal, ROW_RADIUS, SIDEBAR_W, TITLEBAR_H, Tone, UI, UI_MED,
     UI_SMALL,
@@ -53,7 +56,7 @@ fn titlebar(state: &Ui, pal: &Pal) -> El {
                 .color(pal.text_muted),
         )
         .child(el().grow(1.0))
-        .child(keycap(pal, "\u{2318}K"))
+        .child(keycap(pal, &state.shortcut_label(KEY_SHORTCUT_PALETTE)))
         .hover(pal.hover)
         .press(pal.pressed)
         .on_press(|s: &mut Ui| s.palette = true);
@@ -99,8 +102,11 @@ fn sidebar(state: &Ui, pal: &Pal) -> El {
             .on_press(|s: &mut Ui| s.goto(Screen::Library)),
     );
     out = out.child(section(pal, "WORKSPACE"));
+    let new_goof_hint = state.shortcut_label(KEY_SHORTCUT_NEW_GOOF);
+    let customize_hint = state.shortcut_label(KEY_SHORTCUT_CUSTOMIZE);
+    let settings_hint = state.shortcut_label(KEY_SHORTCUT_SETTINGS);
     out = out.child(
-        nav_row(pal, "+ New goof", false, Some("\u{2318}N")).on_press(|s: &mut Ui| {
+        nav_row(pal, "+ New goof", false, Some(new_goof_hint.as_str())).on_press(|s: &mut Ui| {
             s.goto(Screen::Customize);
             s.send(Command::SessionCreate {
                 title: "New goof".to_string(),
@@ -112,7 +118,7 @@ fn sidebar(state: &Ui, pal: &Pal) -> El {
             pal,
             "Customize AI",
             state.screen == Screen::Customize,
-            Some("\u{2318}/"),
+            Some(customize_hint.as_str()),
         )
         .on_press(|s: &mut Ui| s.goto(Screen::Customize)),
     );
@@ -121,7 +127,7 @@ fn sidebar(state: &Ui, pal: &Pal) -> El {
             pal,
             "Settings",
             state.screen == Screen::Settings,
-            Some("\u{2318},"),
+            Some(settings_hint.as_str()),
         )
         .on_press(|s: &mut Ui| s.goto(Screen::Settings)),
     );
@@ -236,7 +242,7 @@ fn toast_card(state: &Ui, pal: &Pal) -> El {
 /// The commands the palette offers.
 struct PaletteCommand {
     label: &'static str,
-    hint: &'static str,
+    shortcut: Option<&'static str>,
     apply: fn(&mut Ui),
 }
 
@@ -244,32 +250,32 @@ fn palette_commands() -> Vec<PaletteCommand> {
     vec![
         PaletteCommand {
             label: "Go to Dashboard",
-            hint: "",
+            shortcut: None,
             apply: |s: &mut Ui| s.goto(Screen::Dashboard),
         },
         PaletteCommand {
             label: "Go to Library",
-            hint: "",
+            shortcut: None,
             apply: |s: &mut Ui| s.goto(Screen::Library),
         },
         PaletteCommand {
             label: "Go to Goof Studio",
-            hint: "",
+            shortcut: None,
             apply: |s: &mut Ui| s.goto(Screen::Studio),
         },
         PaletteCommand {
             label: "Go to Customize AI",
-            hint: "\u{2318}/",
+            shortcut: Some(KEY_SHORTCUT_CUSTOMIZE),
             apply: |s: &mut Ui| s.goto(Screen::Customize),
         },
         PaletteCommand {
             label: "Go to Settings",
-            hint: "\u{2318},",
+            shortcut: Some(KEY_SHORTCUT_SETTINGS),
             apply: |s: &mut Ui| s.goto(Screen::Settings),
         },
         PaletteCommand {
             label: "New session",
-            hint: "\u{2318}N",
+            shortcut: Some(KEY_SHORTCUT_NEW_GOOF),
             apply: |s: &mut Ui| {
                 s.goto(Screen::Customize);
                 s.send(Command::SessionCreate {
@@ -279,7 +285,7 @@ fn palette_commands() -> Vec<PaletteCommand> {
         },
         PaletteCommand {
             label: "New goof",
-            hint: "",
+            shortcut: None,
             apply: |s: &mut Ui| {
                 s.goto(Screen::Customize);
                 s.send(Command::SessionCreate {
@@ -289,17 +295,17 @@ fn palette_commands() -> Vec<PaletteCommand> {
         },
         PaletteCommand {
             label: "Reload the panels",
-            hint: "",
+            shortcut: None,
             apply: |s: &mut Ui| s.send(Command::PanelReload),
         },
         PaletteCommand {
             label: "Refresh the window",
-            hint: "",
+            shortcut: None,
             apply: |s: &mut Ui| s.send(Command::Refresh),
         },
         PaletteCommand {
             label: "Toggle the appearance",
-            hint: "",
+            shortcut: None,
             apply: |s: &mut Ui| s.toggle_theme(),
         },
     ]
@@ -315,6 +321,10 @@ fn palette(state: &Ui, pal: &Pal) -> El {
         }
         matches += 1;
         let apply = command.apply;
+        let hint = command
+            .shortcut
+            .map(|key| state.shortcut_label(key))
+            .unwrap_or_default();
         list = list.child(
             row()
                 .w_full()
@@ -327,7 +337,7 @@ fn palette(state: &Ui, pal: &Pal) -> El {
                 .press(pal.pressed)
                 .child(text(command.label).font(UI).color(pal.text))
                 .child(el().grow(1.0))
-                .child(text(command.hint).font(UI_SMALL).color(pal.text_faint))
+                .child(text(hint).font(UI_SMALL).color(pal.text_faint))
                 .on_press(move |s: &mut Ui| apply(s)),
         );
     }

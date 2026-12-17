@@ -135,6 +135,17 @@ pub struct Focus {
     pub instance_id: Option<String>,
 }
 
+/// One configurable keyboard shortcut.
+#[derive(Debug, Clone, Default)]
+pub struct ShortcutRow {
+    pub key: String,
+    pub label: String,
+    pub value: String,
+    pub display: String,
+    pub default_value: String,
+    pub valid: bool,
+}
+
 /// The profile row of the settings screen.
 #[derive(Debug, Clone, Default)]
 pub struct ProfileRow {
@@ -146,6 +157,7 @@ pub struct ProfileRow {
     pub live: bool,
     pub version: String,
     pub theme: String,
+    pub shortcuts: Vec<ShortcutRow>,
 }
 
 /// One goof of the library.
@@ -532,6 +544,7 @@ fn profile_row(ctx: &CoreCtx) -> ProfileRow {
         live: ctx.live,
         version: crate::build_info::VERSION.to_string(),
         theme: setting_or(ctx, KEY_THEME, "system"),
+        shortcuts: crate::rune_ui::shortcuts::rows(ctx),
     }
 }
 
