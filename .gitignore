@@ -13,3 +13,4 @@ data/
 !packages/overlay-runtime/dist/
 !packages/overlay-primitives/dist/
 preview/
+bin/
