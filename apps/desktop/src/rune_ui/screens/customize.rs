@@ -8,10 +8,10 @@ use crate::rune_ui::widgets::{
     badge, button, card, code, empty, key_value, list_row, neutral_button, prose, section,
     status_dot, titled_card,
 };
-use crate::rune_ui::{Command, Ui};
+use crate::rune_ui::{Command, Layout, Ui};
 
 /// The session of the agent.
-pub fn view(state: &Ui, pal: &Pal) -> El {
+pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
     let header = page_header(
         pal,
         "Customize AI",
@@ -26,23 +26,140 @@ pub fn view(state: &Ui, pal: &Pal) -> El {
         ],
     );
 
-    col().w_full().h_full().gap(8.0).child(header).child(
+    let main = if layout.shows_sessions_column() {
+        row()
+            .h_full()
+            .gap(8.0)
+            .min_w(0.0)
+            .min_h(0.0)
+            .child(
+                sessions_column(state, pal)
+                    .shrink()
+                    .w(layout.sessions_width())
+                    .h_full(),
+            )
+            .child(conversation(state, pal).grow(1.0).min_w(0.0).min_h(0.0))
+    } else {
+        col()
+            .h_full()
+            .gap(8.0)
+            .min_w(0.0)
+            .min_h(0.0)
+            .child(session_chips(state, pal))
+            .child(
+                conversation(state, pal)
+                    .w_full()
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .min_h(0.0),
+            )
+    };
+    let body = if layout.shows_side_pane() {
         row()
             .w_full()
             .h_full()
             .gap(8.0)
-            .child(sessions_column(state, pal).w(240.0).h_full())
+            .grow(1.0)
+            .min_w(0.0)
+            .min_h(0.0)
+            .child(main.grow(1.0).min_w(0.0).min_h(0.0))
             .child(
-                col()
-                    .w_full()
+                side_cards(state, pal)
+                    .shrink()
+                    .w(layout.side_pane_width())
                     .h_full()
-                    .gap(8.0)
-                    .grow(1.0)
-                    .child(transcript(state, pal))
-                    .child(composer(state, pal)),
+                    .scroll(rune::ScrollSpec::default())
+                    .min_h(0.0),
             )
-            .child(side_pane(state, pal).w(320.0).h_full()),
-    )
+    } else {
+        col()
+            .w_full()
+            .h_full()
+            .gap(8.0)
+            .grow(1.0)
+            .min_w(0.0)
+            .min_h(0.0)
+            .child(main.w_full().grow(1.0).min_w(0.0).min_h(0.0))
+            .child(
+                side_cards(state, pal)
+                    .w_full()
+                    .max_h(190.0)
+                    .min_h(0.0)
+                    .shrink()
+                    .scroll(rune::ScrollSpec::default()),
+            )
+    };
+
+    col()
+        .w_full()
+        .h_full()
+        .min_w(0.0)
+        .gap(8.0)
+        .child(header)
+        .child(body)
+}
+
+fn conversation(state: &Ui, pal: &Pal) -> El {
+    col()
+        .h_full()
+        .gap(8.0)
+        .min_w(0.0)
+        .min_h(0.0)
+        .child(transcript(state, pal))
+        .child(composer(state, pal))
+}
+
+fn session_chips(state: &Ui, pal: &Pal) -> El {
+    if state.snapshot.sessions.is_empty() {
+        return el();
+    }
+    let mut out = row()
+        .w_full()
+        .min_w(0.0)
+        .gap(4.0)
+        .items_center()
+        .flex_wrap()
+        .child(section(pal, "SESSIONS"));
+    for session in state.snapshot.sessions.iter().take(12) {
+        let selected = Some(session.id.as_str()) == state.focus.session_id.as_deref();
+        let id = session.id.clone();
+        out = out.child(
+            row()
+                .h(26.0)
+                .max_w(170.0)
+                .px(8.0)
+                .items_center()
+                .radius(ROW_RADIUS)
+                .fill(if selected { pal.layer2 } else { pal.layer1 })
+                .border(
+                    1.0,
+                    if selected {
+                        pal.border_base
+                    } else {
+                        pal.border_muted
+                    },
+                )
+                .hover(pal.hover)
+                .press(pal.pressed)
+                .child(
+                    text(session.title.clone())
+                        .font(UI_SMALL)
+                        .color(if selected { pal.text } else { pal.text_muted })
+                        .shrink()
+                        .min_w(0.0)
+                        .truncate(),
+                )
+                .on_press(move |s: &mut Ui| {
+                    s.focus.session_id = Some(id.clone());
+                    s.send(Command::Focus {
+                        session_id: Some(id.clone()),
+                        goof_id: s.focus.goof_id.clone(),
+                        instance_id: s.focus.instance_id.clone(),
+                    });
+                }),
+        );
+    }
+    out
 }
 
 fn session_title(state: &Ui) -> String {
@@ -120,6 +237,8 @@ fn transcript(state: &Ui, pal: &Pal) -> El {
                 col().w_full().items_end().child(
                     row()
                         .max_w(570.0)
+                        .min_w(0.0)
+                        .shrink()
                         .px(10.0)
                         .py(6.0)
                         .radius(10.0)
@@ -184,8 +303,10 @@ fn composer(state: &Ui, pal: &Pal) -> El {
         .child(
             row()
                 .w_full()
+                .min_w(0.0)
                 .gap(8.0)
                 .items_center()
+                .flex_wrap()
                 .child(model_selector(state, pal))
                 .child(el().grow(1.0))
                 .child(neutral_button(pal, "Steer").on_press(move |s: &mut Ui| {
@@ -253,7 +374,7 @@ fn model_selector(state: &Ui, pal: &Pal) -> El {
     {
         vendors.push(current);
     }
-    let mut out = row().gap(4.0);
+    let mut out = row().gap(4.0).flex_wrap();
     for vendor in vendors {
         let selected = current.as_deref() == Some(vendor.as_str());
         let model = vendor.clone();
@@ -289,17 +410,13 @@ fn model_selector(state: &Ui, pal: &Pal) -> El {
     out
 }
 
-fn side_pane(state: &Ui, pal: &Pal) -> El {
+fn side_cards(state: &Ui, pal: &Pal) -> El {
     col()
         .w_full()
-        .h_full()
+        .min_w(0.0)
         .gap(8.0)
         .child(approvals_card(state, pal))
         .child(waiting_card(state, pal))
-        .scroll(rune::ScrollSpec::default())
-        .shrink()
-        .min_h(0.0)
-        .grow(1.0)
 }
 
 fn approvals_card(state: &Ui, pal: &Pal) -> El {
@@ -341,7 +458,9 @@ fn approvals_card(state: &Ui, pal: &Pal) -> El {
         out = out.child(
             row()
                 .w_full()
+                .min_w(0.0)
                 .gap(8.0)
+                .flex_wrap()
                 .child(neutral_button(pal, "Allow").on_press(move |s: &mut Ui| {
                     s.send(Command::ApprovalDecide {
                         id: allow_id.clone(),

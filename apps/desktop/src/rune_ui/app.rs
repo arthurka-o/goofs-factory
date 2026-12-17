@@ -2,16 +2,17 @@
 
 use rune::{Cx, El, col, el, row, text};
 
+use super::COMPACT_WIDTH;
 use super::screens::Screen;
 use super::shortcuts::{
     KEY_SHORTCUT_CUSTOMIZE, KEY_SHORTCUT_NEW_GOOF, KEY_SHORTCUT_PALETTE, KEY_SHORTCUT_SETTINGS,
 };
 use super::theme::{
-    CODE, H3, HEADER_H, PANEL_INSET, Pal, ROW_RADIUS, SIDEBAR_W, TITLEBAR_H, Tone, UI, UI_MED,
-    UI_SMALL,
+    CODE, H3, HEADER_H, PALETTE_H, PALETTE_W, PANEL_INSET, Pal, ROW_RADIUS, TITLEBAR_H, Tone, UI,
+    UI_MED, UI_SMALL,
 };
 use super::widgets::{badge, divider, empty, keycap, nav_row, neutral_button, section, status_dot};
-use super::{Command, Ui};
+use super::{Command, Layout, Ui};
 
 /// The height of the titlebar: 48 points on macOS, 44 on the other platforms.
 pub fn titlebar_height() -> f32 {
@@ -24,66 +25,153 @@ pub fn titlebar_height() -> f32 {
 
 /// The view of the window.
 pub fn view(state: &Ui, cx: &mut Cx<Ui>) -> El {
+    let layout = Layout::new(cx.window_width());
     let pal = Pal::new(state.dark(cx.system_dark()));
-    col()
+    let mut root = col()
         .w_full()
         .h_full()
+        .min_w(0.0)
         .fill(pal.bg_base)
-        .child(titlebar(state, &pal))
-        .child(
+        .child(titlebar(state, &pal, layout));
+    if layout.shows_sidebar() {
+        root = root.child(
             row()
                 .w_full()
                 .h_full()
                 .grow(1.0)
-                .child(sidebar(state, &pal).w(SIDEBAR_W).h_full())
-                .child(main_panel(state, &pal).grow(1.0).h_full()),
-        )
+                .min_w(0.0)
+                .child(
+                    sidebar(state, &pal, layout)
+                        .w(layout.sidebar_width())
+                        .h_full(),
+                )
+                .child(
+                    main_panel(state, &pal, layout)
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .h_full(),
+                ),
+        );
+    } else {
+        root = root.child(compact_nav(state, &pal)).child(
+            main_panel(state, &pal, layout)
+                .w_full()
+                .min_w(0.0)
+                .h_full()
+                .grow(1.0),
+        );
+    }
+    root
 }
 
-fn titlebar(state: &Ui, pal: &Pal) -> El {
-    let search = row()
-        .w(280.0)
+fn titlebar(state: &Ui, pal: &Pal, layout: Layout) -> El {
+    let search_text = if layout.narrow() {
+        "\u{2315} Search"
+    } else {
+        "\u{2315} Search goofs and commands"
+    };
+    let mut search = row()
         .h(28.0)
+        .min_w(0.0)
         .px(8.0)
         .gap(6.0)
         .items_center()
         .radius(ROW_RADIUS)
         .fill(pal.layer1)
         .border(1.0, pal.border_base)
-        .child(
-            text("\u{2315} Search goofs and commands")
-                .font(UI)
-                .color(pal.text_muted),
-        )
+        .child(text(search_text).font(UI).color(pal.text_muted).truncate())
         .child(el().grow(1.0))
         .child(keycap(pal, &state.shortcut_label(KEY_SHORTCUT_PALETTE)))
         .hover(pal.hover)
         .press(pal.pressed)
         .on_press(|s: &mut Ui| s.palette = true);
+    search = if layout.narrow() {
+        search.grow(1.0).max_w(280.0)
+    } else {
+        search.w(280.0)
+    };
 
     let theme_label = if pal.dark { "Light" } else { "Dark" };
     let toggle = neutral_button(pal, theme_label).on_press(|s: &mut Ui| s.toggle_theme());
 
-    row()
+    let mut out = row()
         .w_full()
+        .min_w(0.0)
         .h(titlebar_height())
         .px(12.0)
         .gap(8.0)
         .items_center()
         .fill(pal.bg_deep)
-        .child(text("Goofs Factory").font(H3).color(pal.text))
-        .child(search)
-        .child(el().grow(1.0))
         .child(
+            text("Goofs Factory")
+                .font(H3)
+                .color(pal.text)
+                .shrink()
+                .min_w(0.0)
+                .truncate(),
+        )
+        .child(search);
+    if layout.width >= COMPACT_WIDTH {
+        out = out.child(
             text(state.screen.label())
                 .font(UI_MED)
                 .color(pal.text_muted),
-        )
-        .child(toggle)
-        .child(neutral_button(pal, "Refresh").on_press(|s: &mut Ui| s.send(Command::Refresh)))
+        );
+    }
+    out = out.child(el().grow(1.0)).child(toggle);
+    if !layout.narrow() {
+        out = out
+            .child(neutral_button(pal, "Refresh").on_press(|s: &mut Ui| s.send(Command::Refresh)));
+    }
+    out
 }
 
-fn sidebar(state: &Ui, pal: &Pal) -> El {
+fn compact_nav(state: &Ui, pal: &Pal) -> El {
+    let mut out = row()
+        .w_full()
+        .min_w(0.0)
+        .gap(4.0)
+        .px(8.0)
+        .py(6.0)
+        .fill(pal.bg_deep)
+        .flex_wrap();
+    for (screen, label) in [
+        (Screen::Dashboard, "Dashboard"),
+        (Screen::Library, "Library"),
+        (Screen::Studio, "Studio"),
+        (Screen::Customize, "Customize"),
+        (Screen::Settings, "Settings"),
+    ] {
+        let selected = state.screen == screen;
+        out = out.child(
+            row()
+                .h(26.0)
+                .px(9.0)
+                .items_center()
+                .radius(ROW_RADIUS)
+                .fill(if selected { pal.layer2 } else { pal.bg_deep })
+                .border(
+                    1.0,
+                    if selected {
+                        pal.border_base
+                    } else {
+                        pal.bg_deep
+                    },
+                )
+                .hover(pal.hover)
+                .press(pal.pressed)
+                .child(
+                    text(label)
+                        .font(if selected { UI_MED } else { UI })
+                        .color(if selected { pal.text } else { pal.text_muted }),
+                )
+                .on_press(move |s: &mut Ui| s.goto(screen)),
+        );
+    }
+    out
+}
+
+fn sidebar(state: &Ui, pal: &Pal, _layout: Layout) -> El {
     let mut out = col()
         .w_full()
         .h_full()
@@ -181,18 +269,19 @@ fn sidebar(state: &Ui, pal: &Pal) -> El {
     out
 }
 
-fn main_panel(state: &Ui, pal: &Pal) -> El {
+fn main_panel(state: &Ui, pal: &Pal, layout: Layout) -> El {
     let mut panel = col()
         .w_full()
         .h_full()
+        .min_w(0.0)
         .gap(8.0)
         .padding(PANEL_INSET)
         .radius(10.0)
         .fill(pal.bg_base);
     if state.palette {
-        panel = panel.child(palette(state, pal));
+        panel = panel.child(palette(state, pal, layout).key("palette"));
     } else {
-        panel = panel.child(super::screens::view(state, pal));
+        panel = panel.child(super::screens::view(state, pal, layout).key("screen"));
     }
     if state.toast.is_some() {
         panel = panel.child(toast_card(state, pal));
@@ -211,7 +300,8 @@ fn toast_card(state: &Ui, pal: &Pal) -> El {
         super::Level::Error => Tone::Danger,
     };
     col()
-        .w(320.0)
+        .w_full()
+        .max_w(320.0)
         .gap(4.0)
         .padding(12.0)
         .radius(8.0)
@@ -311,7 +401,7 @@ fn palette_commands() -> Vec<PaletteCommand> {
     ]
 }
 
-fn palette(state: &Ui, pal: &Pal) -> El {
+fn palette(state: &Ui, pal: &Pal, _layout: Layout) -> El {
     let query = state.palette_query.text.to_lowercase();
     let mut list = col().w_full().gap(2.0);
     let mut matches = 0usize;
@@ -346,8 +436,11 @@ fn palette(state: &Ui, pal: &Pal) -> El {
     }
 
     col()
-        .w(680.0)
-        .h(600.0)
+        .w_full()
+        .max_w(PALETTE_W)
+        .h_full()
+        .max_h(PALETTE_H)
+        .min_w(0.0)
         .gap(0.0)
         .radius(12.0)
         .fill(pal.bg_base)
@@ -355,6 +448,7 @@ fn palette(state: &Ui, pal: &Pal) -> El {
         .child(
             row()
                 .w_full()
+                .min_w(0.0)
                 .h(43.0)
                 .px(6.0)
                 .gap(6.0)
@@ -363,6 +457,7 @@ fn palette(state: &Ui, pal: &Pal) -> El {
                     rune::text_input(&state.palette_query, UI)
                         .single_line()
                         .w_full()
+                        .min_w(0.0)
                         .h(28.0)
                         .px(6.0)
                         .radius(ROW_RADIUS)
@@ -383,18 +478,35 @@ fn palette(state: &Ui, pal: &Pal) -> El {
 
 /// The header of a page: a title, a note and the actions of the page.
 pub fn page_header(pal: &Pal, title: &str, note: &str, actions: Vec<El>) -> El {
-    let mut out = row()
+    let mut top = row()
         .w_full()
-        .h(HEADER_H)
+        .min_w(0.0)
+        .min_h(HEADER_H)
         .gap(8.0)
         .items_center()
-        .child(text(title).font(H3).color(pal.text))
+        .flex_wrap()
+        .child(
+            text(title)
+                .font(H3)
+                .color(pal.text)
+                .shrink()
+                .min_w(0.0)
+                .truncate(),
+        )
         .child(el().grow(1.0));
-    if !note.is_empty() {
-        out = out.child(text(note).font(UI_SMALL).color(pal.text_muted).truncate());
-    }
     for action in actions {
-        out = out.child(action);
+        top = top.child(action);
+    }
+    let mut out = col().w_full().min_w(0.0).gap(2.0).child(top);
+    if !note.is_empty() {
+        out = out.child(
+            text(note)
+                .font(UI_SMALL)
+                .color(pal.text_muted)
+                .w_full()
+                .min_w(0.0)
+                .truncate(),
+        );
     }
     out
 }

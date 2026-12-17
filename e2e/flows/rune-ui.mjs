@@ -41,6 +41,55 @@ export default async function run() {
     const shortcut = await desktop.rpc("ui.key", { key: "cmd+," });
     assert(shortcut.screen === "Settings", "the Rune Settings shortcut works through the input path");
 
+    await desktop.rpc("agent.session.create", { kind: "app", title: "narrow layout session" });
+
+    const settledViewport = async (label) => waitFor(async () => {
+      const snapshot = await desktop.rpc("ui.snapshot", { waitMs: 120 });
+      return snapshot.viewport && snapshot.viewport.right <= snapshot.viewport.width + 0.5 ? snapshot : null;
+    }, { timeout: 5000, interval: 100, label });
+
+    const showAtWidth = async (label, expected) => {
+      await desktop.rpc("ui.key", { key: "cmd+p" });
+      await desktop.rpc("ui.click", { target: label });
+      return waitFor(async () => {
+        const snapshot = await desktop.rpc("ui.snapshot", { waitMs: 120 });
+        return snapshot.screen === expected && snapshot.palette === false && snapshot.viewport.right <= snapshot.viewport.width + 0.5 ? snapshot : null;
+      }, { timeout: 5000, interval: 100, label: label + " at narrow width" });
+    };
+
+    const screens = [
+      ["Go to Dashboard", "Dashboard"],
+      ["Go to Library", "Library"],
+      ["Go to Goof Studio", "Goof Studio"],
+      ["Go to Customize AI", "Customize AI"],
+      ["Go to Settings", "Settings"],
+    ];
+    for (const width of [480, 900]) {
+      await desktop.rpc("ui.resize", { width, height: 700 });
+      const narrow = await settledViewport("Rune UI layout settles at " + width);
+      assert(narrow.viewport.width === width, "the headless window resizes to " + width);
+      if (width < 760) {
+        assert(narrow.texts.join("\n").includes("Customize") && narrow.texts.join("\n").includes("Settings"), "the compact top navigation is shown in a narrow window");
+      }
+      for (const [label, expected] of screens) {
+        const view = await showAtWidth(label, expected);
+        assert(view.screen === expected && view.viewport.right <= view.viewport.width + 0.5, expected + " fits the " + width + " px window");
+      }
+      await desktop.rpc("ui.key", { key: "cmd+p" });
+      const palette = await waitFor(async () => {
+        const snapshot = await desktop.rpc("ui.snapshot", { waitMs: 120 });
+        return snapshot.palette === true && snapshot.viewport.right <= snapshot.viewport.width + 0.5 ? snapshot : null;
+      }, { timeout: 5000, interval: 100, label: "narrow palette fits " + width });
+      assert(palette.palette === true && palette.viewport.right <= width + 0.5, "the command palette fits the " + width + " px window");
+      await desktop.rpc("ui.key", { key: "Escape" });
+      const settled = await settledViewport("Rune UI closes the narrow palette at " + width);
+      assert(settled.palette === false, "Escape closes the narrow palette");
+    }
+
+    await desktop.rpc("ui.resize", { width: 1280, height: 800 });
+    const restored = await settledViewport("Rune UI restores the wide layout");
+    assert(restored.viewport.right <= 1280.5 && restored.texts.join("\n").includes("Dashboard"), "resizing back restores the sidebar layout");
+
     const oldQuit = await desktop.rpc("ui.key", { key: "cmd+q" });
     assert(oldQuit.shell === null, "the replaced quit shortcut does not close the window");
     const quit = await desktop.rpc("ui.key", { key: "cmd+x" });

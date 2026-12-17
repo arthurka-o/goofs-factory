@@ -8,7 +8,7 @@ mod studio;
 
 use rune::El;
 
-use super::{Pal, Ui};
+use super::{Layout, Pal, Ui};
 
 /// The page the window shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,12 +45,13 @@ impl Screen {
 }
 
 /// The page under the current route.
-pub fn view(state: &Ui, pal: &Pal) -> El {
-    match state.screen {
-        Screen::Dashboard => dashboard::view(state, pal),
-        Screen::Library => library::view(state, pal),
-        Screen::Studio => studio::view(state, pal),
-        Screen::Customize => customize::view(state, pal),
-        Screen::Settings => settings::view(state, pal),
-    }
+pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
+    let page = match state.screen {
+        Screen::Dashboard => dashboard::view(state, pal, layout),
+        Screen::Library => library::view(state, pal, layout),
+        Screen::Studio => studio::view(state, pal, layout),
+        Screen::Customize => customize::view(state, pal, layout),
+        Screen::Settings => settings::view(state, pal, layout),
+    };
+    page.key(state.screen.label())
 }

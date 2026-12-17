@@ -8,10 +8,10 @@ use crate::rune_ui::theme::{Pal, Tone, UI, UI_MED, UI_SMALL};
 use crate::rune_ui::widgets::{
     badge, button, card, empty, key_value, neutral_button, section, status_dot, titled_card,
 };
-use crate::rune_ui::{Command, Ui};
+use crate::rune_ui::{Command, Layout, Ui};
 
 /// The library of the workspace.
-pub fn view(state: &Ui, pal: &Pal) -> El {
+pub fn view(state: &Ui, pal: &Pal, _layout: Layout) -> El {
     let query = state.input("library.search").text.to_lowercase();
     let mut rows = col().w_full().gap(8.0);
     let mut shown = 0usize;
@@ -56,8 +56,10 @@ pub fn view(state: &Ui, pal: &Pal) -> El {
     body = body.child(
         row()
             .w_full()
+            .min_w(0.0)
             .gap(8.0)
             .items_center()
+            .flex_wrap()
             .child(
                 crate::rune_ui::widgets::field(
                     pal,
@@ -65,6 +67,7 @@ pub fn view(state: &Ui, pal: &Pal) -> El {
                     "/path/to/file.goof",
                 )
                 .grow(1.0)
+                .min_w(0.0)
                 .on_edit(|s: &mut Ui| s.input_mut("library.importPath")),
             )
             .child(neutral_button(pal, "Import goof").on_press(|s: &mut Ui| {
@@ -88,12 +91,17 @@ pub fn view(state: &Ui, pal: &Pal) -> El {
             curated = curated.child(
                 row()
                     .w_full()
+                    .min_w(0.0)
                     .gap(8.0)
                     .items_center()
+                    .flex_wrap()
                     .child(
                         text(format!("{} · {}", item.id, item.version))
                             .font(UI)
-                            .color(pal.text),
+                            .color(pal.text)
+                            .shrink()
+                            .min_w(0.0)
+                            .truncate(),
                     )
                     .child(badge(pal, &item.channel, Tone::Muted))
                     .child(section(pal, &format!("{} bytes", item.bytes)))
@@ -155,7 +163,7 @@ fn import_card(pal: &Pal, pending: &crate::rune_ui::model::ImportRow) -> El {
         }
     }
     let session = pending.session_id.clone();
-    let mut buttons = row().w_full().gap(8.0).wrap();
+    let mut buttons = row().w_full().min_w(0.0).gap(8.0).flex_wrap();
     for (decision, label) in [
         ("install_disabled", "Install disabled"),
         ("keep_both", "Keep both"),
@@ -186,9 +194,18 @@ fn goof_card(pal: &Pal, goof: &crate::rune_ui::model::GoofRow) -> El {
     out = out.child(
         row()
             .w_full()
+            .min_w(0.0)
             .gap(8.0)
             .items_center()
-            .child(text(goof.name.clone()).font(UI_MED).color(pal.text))
+            .flex_wrap()
+            .child(
+                text(goof.name.clone())
+                    .font(UI_MED)
+                    .color(pal.text)
+                    .shrink()
+                    .min_w(0.0)
+                    .truncate(),
+            )
             .child(badge(pal, origin, Tone::Muted))
             .child(badge(pal, &goof.version, Tone::Muted))
             .child(el().grow(1.0))
@@ -218,8 +235,10 @@ fn goof_card(pal: &Pal, goof: &crate::rune_ui::model::GoofRow) -> El {
     out = out.child(
         row()
             .w_full()
+            .min_w(0.0)
             .gap(8.0)
             .items_center()
+            .flex_wrap()
             .child(section(
                 pal,
                 &format!("{} permissions", goof.permissions.len()),
