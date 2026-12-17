@@ -234,7 +234,7 @@ class StandaloneBridge implements Bridge {
         op: message.op,
         requestId,
         cue: message.cue,
-        result: { ok: true, code: "played" },
+        result: { ok: false, code: "unsupported" },
       });
       return;
     }

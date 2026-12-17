@@ -1,7 +1,5 @@
-//! Outward integrations: Twitch, OBS, text to speech, models, usage accounting and secrets.
-//!
-//! Every integration talks to its vendor from Rust. The host capability gate decides whether a
-//! binding may run; the types here describe the calls and their results.
+//! Outward integrations: Twitch, OBS, text to speech, models, usage accounting and
+//! secrets. Every integration talks to its vendor from Rust.
 
 pub mod keychain;
 pub mod llm;

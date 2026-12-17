@@ -1,8 +1,4 @@
 //! The local overlay server.
-//!
-//! The server binds the loopback interface on a stable per-install port and serves the trusted
-//! overlay shell, its manifest-listed assets and one event socket per instance. The wire shapes
-//! come from the generated protocol crate.
 
 use std::collections::{BTreeMap, HashMap};
 use std::net::SocketAddr;
@@ -62,9 +58,8 @@ impl TicketSigner {
         }
     }
 
-    /// Issues a ticket for one scope.
-    ///
-    /// The ticket is short enough for the generated contracts: the scope is bound by its hash.
+    /// Issues a ticket for one scope. The ticket is short enough for the generated
+    /// contracts: the scope is bound by its hash.
     pub fn issue(&self, scope: &str) -> String {
         let expires_at = crate::storage::now_ms() / 60_000 + TICKET_TTL_MINUTES;
         let nonce: [u8; 4] = rand::random();

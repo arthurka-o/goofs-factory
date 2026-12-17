@@ -9,6 +9,7 @@ billing, the managed vendor-key gateway, signed curated library assets, and upda
     pnpm install
     pnpm build:harness
     pnpm build:overlay
+    pnpm build:resources  # staged node, sidecar, harness packages, prompts and curated goofs
     pnpm dev            # headless local service (work anywhere)
     pnpm dev:desktop    # native Rune window (needs a display/GPU and a larger build host)
 
@@ -25,7 +26,8 @@ billing, the managed vendor-key gateway, signed curated library assets, and upda
 - `apps/server`: Rust server (axum, Postgres, managed gateway, library, updates, Stripe).
 - `packages/protocol`: Effect Schema contracts and generated TS/Rust/JSON Schema/OpenAPI artifacts.
 - `packages/goof-sdk`, `packages/harness`, `packages/overlay-primitives`, `packages/overlay-runtime`.
-- `goofs/`: curated goof library source. `e2e/`: end-to-end flows.
+- `goofs/`: curated goof library source. `e2e/`: end-to-end flows. `scripts/stage-resources.mjs`
+  builds the read-only profile resources the desktop ships and runs from.
 
 Architecture: `docs/Desktop Plan.md`. Contracts: `docs/Implementation Contracts.md`. Design
 tokens: `docs/OpenCode Design Reference.md`.

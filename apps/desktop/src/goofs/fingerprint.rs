@@ -84,9 +84,8 @@ pub struct SurfaceCheck {
     pub malformed: bool,
 }
 
-/// Checks that every binding a goof used still exists with the same fingerprint.
-///
-/// Additive bindings the goof never used do not change the result.
+/// Checks that every binding a goof used still exists with the same fingerprint. Additive
+/// bindings the goof never used do not change the result.
 pub fn check_used_surface(
     used: &UsedSurfaceFingerprint,
     surface: &HostSurfaceManifest,
@@ -117,10 +116,8 @@ pub fn check_used_surface(
     }
 }
 
-/// The host bindings a source uses, found by a static scan of member chains.
-///
-/// The scan is early feedback for staleness detection; the runtime capability gate stays
-/// authoritative for every call.
+/// The host bindings a source uses, found by a static scan of member chains. The scan is early feedback for
+/// staleness detection; the runtime capability gate stays authoritative for every call.
 pub fn scan_used_bindings(source: &str) -> BTreeSet<String> {
     let mut used = BTreeSet::new();
     for chain in member_chains(source) {
@@ -154,9 +151,8 @@ enum Token {
     Space,
 }
 
-/// The member chains of a source: `ctx.llm.complete` and the like.
-///
-/// Whitespace is transparent, so a chain may span a line break; punctuation ends it.
+/// The member chains of a source: `ctx.llm.complete` and the like. Whitespace is transparent,
+/// so a chain may span a line break; punctuation ends it.
 fn member_chains(source: &str) -> Vec<String> {
     let mut chains: Vec<String> = Vec::new();
     let mut pending: Option<String> = None;

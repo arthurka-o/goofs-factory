@@ -758,9 +758,6 @@ impl ExtensionStore {
     }
 
     /// The panel the accepted copy of a pack contributes.
-    ///
-    /// The compiled tree is kept with the install record: a pack whose panel is a `.tsx` file
-    /// cannot be compiled again from the accepted copy without the sidecar.
     fn accepted_panel(
         &self,
         id: &str,
@@ -875,9 +872,6 @@ impl ExtensionStore {
     }
 
     /// Reloads one version after its files were edited.
-    ///
-    /// A candidate that fails validation never replaces the accepted copy; changed bytes or
-    /// capabilities wait for a new consent while the accepted copy keeps contributing.
     pub fn reload(
         &self,
         id: &str,

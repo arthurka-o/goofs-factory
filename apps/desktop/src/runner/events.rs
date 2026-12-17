@@ -1,7 +1,4 @@
 //! Host-owned event queues, tasks, timers and the seeded clock and random source.
-//!
-//! Every structure here is ordered, bounded and serializable so a checkpoint can carry it and a
-//! replay can rebuild the same sequence.
 
 use std::collections::{BTreeMap, VecDeque};
 

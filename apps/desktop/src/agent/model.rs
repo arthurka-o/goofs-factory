@@ -65,9 +65,6 @@ impl FakeModelBroker {
     }
 
     /// Reads the directives of a prompt.
-    ///
-    /// A tool directive asks for one tool call, a codemode directive asks for a codemode batch and
-    /// a say directive sets the answer; anything else is the plain prompt.
     fn parse(&self, prompt: &str) -> AgentModelResponse {
         let mut response = AgentModelResponse::default();
         let mut program = String::new();

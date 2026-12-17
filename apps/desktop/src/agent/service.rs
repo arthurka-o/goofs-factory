@@ -1,7 +1,5 @@
-//! The public face of the agent: one service the UI, the core and the test channel call.
-//!
-//! Sessions are durable: the transcript, the pending decisions, the queued messages and the codemode
-//! snapshots live in SQLite, so a session survives a restart of the app.
+//! The public face of the agent: one service the UI, the core
+//! and the test channel call.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
@@ -832,9 +830,8 @@ impl AgentService {
         self.run_turn(&pending.session_id, String::new(), batch, index)
     }
 
-    /// The decision a session already took for a call.
-    ///
-    /// A grant requires the exact pending tool, the current workspace digest and its consent.
+    /// The decision a session already took for a call. A grant requires the exact pending
+    /// tool, the current workspace digest and its consent.
     fn saved_decision(
         &self,
         session_id: &str,
@@ -1070,10 +1067,8 @@ impl AgentService {
         self.inner.snapshots.undo(&self.inner.tools, path)
     }
 
-    /// Runs one tool through the gate.
-    ///
-    /// Without a session the call runs as the user asked for it; with one the call waits for a
-    /// decision when the rules ask for it.
+    /// Runs one tool through the gate. Without a session the call runs as the user asked for it; with
+    /// one the call waits for a decision when the rules ask for it.
     pub fn workspace_apply(
         &self,
         session_id: Option<&str>,

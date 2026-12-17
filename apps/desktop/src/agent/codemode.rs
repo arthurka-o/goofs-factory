@@ -1,8 +1,5 @@
-//! Resumable codemode: a model authored Psychoscript program that batches the workspace tools.
-//!
-//! The program runs in a confined VM with no ambient file, network or timer access: every tool is
-//! a host function the Rust gate checks. A call that needs a decision suspends the run to bytes,
-//! the bytes and the pending call go to SQLite, and the session waits.
+//! Resumable codemode: a model authored Psychoscript program that
+//! batches the workspace tools.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};

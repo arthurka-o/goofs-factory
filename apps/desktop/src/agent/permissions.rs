@@ -1,7 +1,5 @@
-//! The permission rules of the agent: ordered action/resource rules, deny over ask over allow.
-//!
-//! The gate is the runner's `CapabilityGate`: the agent never widens it, and a decision is always
-//! taken again when a call is about to run.
+//! The permission rules of the agent: ordered action/resource
+//! rules, deny over ask over allow.
 
 use crate::runner::{CapabilityGate, GateDecision, GrantSet, PermissionEffect, PermissionRule};
 

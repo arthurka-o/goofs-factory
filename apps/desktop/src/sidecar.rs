@@ -1,8 +1,5 @@
-//! The generation sidecar: a Node process per job, spoken to over newline-delimited JSON.
-//!
-//! The sidecar never sees credentials: it runs with a stripped environment and a scratch
-//! directory, and the host kills its whole process group when the job ends. The wire shapes
-//! come from the generated protocol crate.
+//! The generation sidecar: a Node process per job, spoken to over
+//! newline-delimited JSON.
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;

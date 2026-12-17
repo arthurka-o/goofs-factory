@@ -23,10 +23,8 @@ pub const GENERATED_FILE: &str = "manifest.json";
 /// The lineage file of a workspace goof.
 pub const LINEAGE_FILE: &str = "lineage.json";
 
-/// The files a goof tree hash never covers.
-///
-/// The generated manifest names the hash of the rest, and the lineage describes the copy of a
-/// goof rather than its behavior.
+/// The files a goof tree hash never covers. The generated manifest names the hash of the rest, and the
+/// lineage describes the copy of a goof rather than its behavior.
 pub fn tree_skip() -> Skip<'static> {
     Skip::new(
         &[".git", "node_modules"],

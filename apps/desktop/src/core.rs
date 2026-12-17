@@ -34,9 +34,8 @@ pub struct ProfilePaths {
 }
 
 impl ProfilePaths {
-    /// Resolves the paths of a profile.
-    ///
-    /// The workspace lives outside the profile unless the app runs in test mode.
+    /// Resolves the paths of a profile. The workspace lives outside the
+    /// profile unless the app runs in test mode.
     pub fn resolve(profile: Option<&Path>, test_mode: bool) -> Result<Self> {
         let root = match profile {
             Some(path) => path.to_path_buf(),

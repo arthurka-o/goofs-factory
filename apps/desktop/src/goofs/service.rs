@@ -346,9 +346,6 @@ impl GoofService {
     }
 
     /// Checks that an installed goof is enabled with every required permission consented.
-    ///
-    /// Returns the accepted permissions for imported goofs, or None when the goof was not installed
-    /// from a package (built-ins and plain workspace edits).
     pub fn runtime_consent(&self, goof_id: &str) -> GoofResult<Option<Vec<PermissionGrant>>> {
         let record = self.record(goof_id)?;
         let Some(state) = self.inner.records.install_state(goof_id)? else {
@@ -434,9 +431,8 @@ impl GoofService {
         build_generated(&authoring, inputs)
     }
 
-    /// Copies a goof into the workspace under its own id and records the lineage of the copy.
-    ///
-    /// The source keeps its bytes and its pin; the copy starts from the same tree.
+    /// Copies a goof into the workspace under its own id and records the lineage of the copy. The source
+    /// keeps its bytes and its pin; the copy starts from the same tree.
     pub fn fork_goof(&self, goof_id: &str, new_id: Option<&str>) -> GoofResult<ForkOutcome> {
         let record = self.record(goof_id)?;
         let target_id = match new_id {
@@ -1340,9 +1336,6 @@ impl GoofService {
     }
 
     /// Resets the durable state of an instance to the initial state of its contract.
-    ///
-    /// A compatible contract only fills additive optional fields; anything else needs an explicit
-    /// confirmation, keeps a backup and is separate from deleting the instance.
     pub fn reset_state(&self, instance_id: &str, confirm: bool) -> GoofResult<ResetOutcome> {
         let check = self.reset_check(instance_id)?;
         let instance = check.instance;
@@ -1661,9 +1654,6 @@ impl GoofService {
     }
 
     /// Compiles the panel of an extension pack with the sidecar.
-    ///
-    /// The harness loads a pack through a goof manifest, so the staged copy gets one that names
-    /// the panel file; the pack itself keeps its own manifest.
     fn compile_pack_panel(&self, source: &Path, id: &str) -> GoofResult<Option<PanelTree>> {
         let Some(relative) = self.pack_panel_file(source)? else {
             return Ok(None);
@@ -1829,9 +1819,8 @@ impl GoofService {
         panel::panel_manifest(&record.id, tree, &derived)
     }
 
-    /// Compiles the panel of a goof and offers it to the plugin host.
-    ///
-    /// A failed compile never replaces the panel that currently contributes.
+    /// Compiles the panel of a goof and offers it to the plugin host. A failed compile
+    /// never replaces the panel that currently contributes.
     pub fn panel_compile(&self, goof_id: &str) -> GoofResult<PanelOffer> {
         let record = self.record(goof_id)?;
         let manifest = self.compile_goof_panel(&record)?;
@@ -1894,9 +1883,8 @@ impl GoofService {
         self.import(&artifact.record.body, artifact.signature)
     }
 
-    /// The consent a package needs compared with what was accepted before.
-    ///
-    /// A disabled install always needs the user, even when its bytes did not change.
+    /// The consent a package needs compared with what was accepted before. A disabled install
+    /// always needs the user, even when its bytes did not change.
     pub fn consent_check(&self, goof_id: &str) -> GoofResult<GoofConsentCheck> {
         let state = self.inner.records.install_state(goof_id)?;
         let record = self.record(goof_id)?;

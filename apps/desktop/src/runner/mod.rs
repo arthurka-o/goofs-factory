@@ -1,7 +1,5 @@
-//! The goof runner boundary.
-//!
-//! A runner owns one compiled logic bundle, the host bindings it may call and the durable state
-//! it keeps. The host checks grants at every outward binding invocation.
+//! The goof runner boundary. A runner owns one compiled logic bundle, the host bindings it may call and the durable
+//! state it keeps. The host checks grants at every outward binding invocation.
 
 use std::sync::Arc;
 

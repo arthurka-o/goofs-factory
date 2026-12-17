@@ -1,8 +1,4 @@
 //! Checkpoints: the suspend/restore envelope, the replay log and the same-build checks.
-//!
-//! A checkpoint carries the VM bytes psychoscript produced plus every piece of host state the run
-//! depends on, so a restore or a fork rebuilds the same sequence. Checkpoints never leave the
-//! profile directory and never travel in a `.goof` package.
 
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};

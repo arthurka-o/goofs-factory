@@ -1,6 +1,5 @@
-//! Goofs Factory server: accounts, billing, the metered vendor gateway and signed feeds.
-//!
-//! It stores no user goofs, state or stream content. Gateway payloads are transient.
+//! Goofs Factory server: accounts, billing, the metered vendor gateway and signed feeds. It stores no
+//! user goofs, state or stream content. Gateway payloads are transient.
 
 pub mod auth;
 pub mod config;

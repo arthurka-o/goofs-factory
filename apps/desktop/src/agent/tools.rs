@@ -1,6 +1,5 @@
-//! The workspace tools of the agent: typed calls the host checks before they touch anything.
-//!
-//! Every path is confined to the workspace root: no traversal, no symlink, no internal app path.
+//! The workspace tools of the agent: typed calls the host checks before they touch anything. Every path is
+//! confined to the workspace root: no traversal, no symlink, no internal app path.
 
 use std::path::{Path, PathBuf};
 
@@ -231,9 +230,8 @@ impl WorkspaceTools {
         self.max_file_bytes
     }
 
-    /// Resolves a relative path inside the workspace.
-    ///
-    /// The path may not traverse, cross a symlink or name an internal app path.
+    /// Resolves a relative path inside the workspace. The path may not traverse,
+    /// cross a symlink or name an internal app path.
     pub fn resolve(&self, relative: &str) -> AgentResult<PathBuf> {
         let normalized = fsutil::normalize_relative(relative)
             .map_err(|error| AgentError::from(error).with_path(relative.to_string()))?;

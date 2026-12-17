@@ -5,8 +5,8 @@ Open-source desktop app for streamer goofs. Read `docs/Desktop Plan.md` for the 
 
 ## Working here
 
-- Run `pnpm check` before pushing; it runs generated-contract drift, TypeScript typecheck/lint,
-  structural guardrails, and Rust fmt/clippy/check. A failure exits non-zero.
+- Run `pnpm check` before pushing; it runs generated-contract drift, structural guardrails,
+  TypeScript typecheck, and Rust fmt/clippy/check. A failure exits non-zero.
 - Run `pnpm e2e` for the end-to-end flows; add or extend a flow in `e2e/` when behavior changes.
 - Run `pnpm generate` after changing a schema in `packages/protocol/src`; commit the generated
   artifacts. `pnpm generate:check` fails when they drift.

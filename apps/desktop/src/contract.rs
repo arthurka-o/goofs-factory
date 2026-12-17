@@ -1,7 +1,4 @@
 //! Cross-boundary contract helpers.
-//!
-//! The generated contract types live in `goofs-protocol`; this module re-exports them and
-//! adds the stable error envelope, canonical JSON and fingerprint helpers the host uses.
 
 use goofs_protocol::ContractError;
 use serde::{Deserialize, Serialize};

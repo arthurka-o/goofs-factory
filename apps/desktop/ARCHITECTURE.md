@@ -7,7 +7,7 @@ agent sessions. The native window is an optional layer on top of the same core.
 
 - Package `goofs-desktop`, library `goofs_desktop`, binary `goofs-factory`.
 - Features: `rune-ui` (default, native window), `headless` (core only), `test-tooling`
-  (the stdin/stdout control channel), `protocol` (re-export of the generated contract crate).
+  (the stdin/stdout control channel), `tooling` (Rune inspect/devtools; release leaves it off).
 
 ## Command line
 
@@ -25,16 +25,16 @@ The `tooling` feature turns on the Rune inspect tooling; release builds leave it
 
 | Module | Owns | Public API the next workers extend |
 | --- | --- | --- |
-| `core` | profile paths, persisted config, storage handle, secret store, shutdown | `AppCore::initialize`, `AppCore::service_status`, `AppCore::instance_capability`, `AppState::{request_shutdown,wait_for_shutdown}` |
+| `core` | profile paths, persisted config, pairings, capabilities, secret store, shutdown | `AppCore::initialize`, `AppCore::service_status`, `AppCore::{instance_capability,rotate_install_capability,rotate_instance_capability}`, `AppState::{request_shutdown,wait_for_shutdown}` |
 | `storage` | one bundled SQLite file, WAL, one writer mutex, fresh schema | `Storage::open`, record structs, one method per table |
 | `contract` | stable error envelope, canonical JSON, fingerprints, bounded JSON | `ErrorEnvelope`, `canonical_json`, `fingerprint`, `validate_json_bounds`, `constant_time_eq` |
-| `overlay` | axum loopback server, CSP, capability checks, event bus | `OverlayServer::bind`, `OverlayState`, `OverlayBus::publish`, `AssetCatalog::load`, `TicketSigner` |
-| `runner` | runner boundary, host events and effects, permission gate | `GoofRunner`, `HostEvent`, `HostEffect`, `PendingEffect`, `CapabilityGate::authorize`, `SimulationHost` |
-| `sidecar` | Node sidecar process, stripped env, scratch dir, JSON-RPC | `Sidecar::spawn`, `Sidecar::request`, `Sidecar::kill_tree`, `resolve_script` |
-| `integrations` | Twitch, OBS, TTS, LLM, usage, secrets | `TwitchClient`, `ObsClient`, `TtsClient`, `LlmClient`, `UsageAdapter`, `SecretStore` |
+| `overlay` | axum loopback server, CSP, capability checks, pairing exchange, event bus | `OverlayServer::bind`, `OverlayState`, `OverlayBus::publish`, `AssetCatalog::load`, `TicketSigner` |
+| `runner` | runner boundary, host events and effects, permission gate | `GoofRunner`, `HostEvent`, `HostEffect`, `PendingEffect`, `CapabilityGate`, `SimulationHost` |
+| `sidecar` | bwrap-confined Node sidecar process, rlimits, scratch dir | `Sidecar::spawn`, `Sidecar::request`, `Sidecar::kill_tree` |
+| `integrations` | Twitch, OBS, TTS, LLM, server account, usage, secrets | `ServerClient`, `TwitchService`, `ObsClient`, `TtsService`, `LlmService`, `UsageLedger`, `SecretStore` |
 | `agent` | sessions, approvals, codemode batches, workspace tools | `Session`, `ApprovalRequest`, `CodeModeBatch`, `WorkspaceTool` |
-| `goofs` | manifest, workspace layout, packages, extension consent | `GoofManifest`, `WorkspaceLoader`, `ExportPackage`, `ImportPackage`, `ExtensionConsent` |
-| `rune_ui` | native window | `run_native` |
+| `goofs` | manifest, workspace layout, packages, candidates, extensions, panels | `GoofService`, `GoofRecord`, `Workspace`, `ImportSession`, `ExtensionVersion` |
+| `rune_ui` | native window and command bridge | `run_native`, `Command`, `Bridge` |
 | `test_rpc` | the test control channel | `MethodRegistry::register`, `default_registry` |
 
 ## Profile layout
@@ -42,8 +42,8 @@ The `tooling` feature turns on the Rune inspect tooling; release builds leave it
 ```
 <profile>/goofs.db        SQLite database, WAL
 <profile>/service.json    port, capabilities, ticket secret; mode 0600
-<profile>/secrets.json    file secret store, test mode only; mode 0600
-<profile>/resources/      bundled sidecar and overlay runtime
+<profile>/secrets.json    file secret store: test/debug or no OS keychain; mode 0600
+<profile>/resources/      staged node, sidecar, harness packages, prompts, curated goofs and overlay runtime
 <profile>/scratch/        one scratch directory per sidecar job
 <profile>/workspace/      the user workspace in test mode
 ```
@@ -56,6 +56,7 @@ Outside test mode the workspace is `~/Goofs` and the profile is
 | Route | Purpose |
 | --- | --- |
 | `GET /health` | liveness, no capability needed |
+| `POST /pair` | exchanges a single-use pairing code for an instance or install capability |
 | `GET /obs/{instance}` | the trusted overlay shell of one instance |
 | `GET /obs/{instance}/assets/{hash}` | one manifest-listed asset |
 | `GET /ws/obs/{instance}` | the event socket of one instance |
@@ -67,10 +68,12 @@ short-lived HMAC ticket in the `ticket` query parameter. A ticket is scoped to
 `obs:{instance}`, `assets:{instance}` or `ws:{instance}`, lives for five minutes and
 stays short enough for the generated contracts: the scope is bound by its hash.
 Assets are served only when their hash is listed in the overlay runtime manifest; the hash may
-not contain a path separator. No route changes state and no CORS header is sent.
+not contain a path separator. No GET route changes state and no CORS header is sent.
 
 The port is the persisted per-install port. When the port is taken the server binds the next
-free port and marks the install as needing a new pairing.
+free port and marks the install as needing a new pairing; Rune Settings shows the new browser-source URLs.
+Install and instance capabilities rotate through Settings or `overlay.rotate`, and `overlay.pair`
+issues one-minute single-use codes for `POST /pair`.
 
 ## Wire shapes
 
@@ -78,7 +81,7 @@ The desktop speaks the generated contracts; `goofs-protocol` is a required depen
 
 - `GET /health` answers the generated `HealthResponse`: `{ version, appRelease, ok }`.
 - The overlay page carries the generated `OverlayPageConfig` as JSON in the
-  `goofs-config` script element: `{ instanceId, capabilityId, assets, wsUrl }`.
+  `goofs-config` script element, including its `wsUrl`, manifest-listed assets and audio cues.
 - The socket speaks the generated `OverlayClientMessage` and `OverlayServerMessage`: the
   client sends `hello` with the capability, the server answers `hello.ok`, and `ping` is
   answered with `pong`. The bus carries `OverlayServerMessage` values.
@@ -100,15 +103,13 @@ the database: the table `twitch_tokens` holds metadata only.
 
 `goofs-factory --headless --test-mode --test-rpc --profile DIR --port 0` reads
 newline-delimited JSON-RPC on stdin and writes `{ id, ok, value }` or
-`{ id, ok, error }` on stdout. `ping`, `service.status` and `shutdown` are implemented;
-every other method answers with the `not_implemented` error tag. The next workers register
-their methods in `test_rpc::default_registry`.
+`{ id, ok, error }` on stdout. Methods are registered by `desktop.rs` and `goofs/service.rs`
+and listed in `docs/Implementation Contracts.md`; release builds reject the test flags.
 
-## What is still open
+## Build artifacts
 
-- The native window: `rune_ui::run_native` reports that the UI is not built.
-- The runner compiles no bundle yet: `LogicBundle` and the runner boundary are types only.
-- The overlay shell comes from `packages/overlay-runtime/dist`; without it the server serves
-  a placeholder page.
-- The sidecar script, pinned node runtime and harness packages come from the profile resources
-  staged by `scripts/stage-resources.mjs`.
+- `packages/overlay-runtime/dist` is built by `packages/overlay-runtime/scripts/build.mjs`;
+  without it the server serves a placeholder page.
+- `scripts/stage-resources.mjs` stages the pinned node runtime, sidecar bundle, esbuild,
+  typescript, harness packages, prompts and curated goofs under `apps/desktop/resources`.
+- `e2e/run.mjs` runs the end-to-end flows against the test-tooling binary and a headless browser.

@@ -13,9 +13,6 @@ const CALL_THREAD: &str = "goofs-integration-call";
 const LOOP_THREAD: &str = "goofs-integration-loop";
 
 /// Runs one future on a private runtime thread and returns its output.
-///
-/// The integration traits are synchronous, so every network call owns a thread and a reactor;
-/// a caller that already sits on a Tokio runtime never blocks the shared one.
 pub fn run_blocking<F, T>(future: F) -> Result<T, String>
 where
     F: Future<Output = T> + Send + 'static,
