@@ -226,6 +226,8 @@ pub fn default_registry(state: AppState) -> MethodRegistry {
     let agent = state.services().agent.clone();
     crate::agent::service::register_test_methods(&mut registry, agent);
     crate::desktop::register_test_methods(&mut registry, state.clone());
+    #[cfg(feature = "rune-ui")]
+    crate::rune_ui::headless::register_test_methods(&mut registry, state.clone());
     registry
 }
 

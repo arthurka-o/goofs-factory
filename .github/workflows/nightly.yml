@@ -1,0 +1,29 @@
+name: nightly
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+    inputs:
+      soak_seconds:
+        description: "Duration of the perf-soak flow"
+        required: false
+        default: "3600"
+permissions:
+  contents: read
+jobs:
+  perf-soak:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    env:
+      GOOFS_SOAK_SECONDS: ${{ github.event.inputs.soak_seconds || '3600' }}
+      GOOFS_E2E_NO_BUILD: "1"
+      GOOFS_DESKTOP_BIN: ${{ github.workspace }}/target/debug/goofs-factory
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+      - run: corepack enable && pnpm install --frozen-lockfile
+      - run: pnpm build:harness && pnpm build:overlay
+      - run: cargo build -p goofs-desktop --no-default-features --features headless,test-tooling,rune-ui
+      - run: node e2e/run.mjs perf-soak

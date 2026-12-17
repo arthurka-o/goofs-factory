@@ -18,7 +18,7 @@ const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const args = process.argv.slice(2);
 const outIndex = args.indexOf("--out");
 const out = resolve(outIndex >= 0 ? args[outIndex + 1] : join(repoRoot, "apps", "desktop", "resources"));
-const stageVersion = 4;
+const stageVersion = 5;
 
 function newestMtime(path) {
   if (!existsSync(path)) return 0;
@@ -49,6 +49,8 @@ const sources = [
   join(repoRoot, "packages", "overlay-primitives"),
   join(repoRoot, "packages", "harness", "prompts"),
   join(repoRoot, "goofs"),
+  join(repoRoot, "packaging", "keys", "library.pub"),
+  join(repoRoot, "packaging", "keys", "update.pub"),
 ];
 const sourceMtime = Math.max(...sources.map(newestMtime));
 const nodeVersion = process.version;
@@ -56,12 +58,26 @@ let marker = null;
 try {
   marker = JSON.parse(readFileSync(markerPath, "utf8"));
 } catch {}
+const platformPackage = "@esbuild/" + process.platform + "-" + process.arch;
+const platformPackageName = platformPackage.split("/")[1];
+const esbuildBinary = process.platform === "win32" ? "esbuild.exe" : "esbuild";
+const nodeTarget = process.platform === "win32" ? join("node", "node.exe") : join("node", "bin", "node");
+const esbuildRoot = dirname(realpathSync(join(repoRoot, "node_modules", "esbuild")));
+if (!existsSync(join(esbuildRoot, "@esbuild", platformPackageName, "bin", esbuildBinary))) {
+  throw new Error("missing esbuild binary for " + platformPackage + "; run pnpm install on this platform");
+}
+for (const keyName of ["library.pub", "update.pub"]) {
+  const value = readFileSync(join(repoRoot, "packaging", "keys", keyName), "utf8").trim();
+  if (!/^[0-9a-fA-F]{64}$/.test(value)) throw new Error("packaging/keys/" + keyName + " must hold one 32-byte hex public key");
+}
 const required = [
   "sidecar.mjs",
-  join("node", "bin", "node"),
+  "library.pub",
+  "update.pub",
+  nodeTarget,
   join("node_modules", "esbuild", "package.json"),
   join("node_modules", "typescript", "package.json"),
-  join("node_modules", "@esbuild", "linux-x64", "bin", "esbuild"),
+  join("node_modules", platformPackage, "bin", process.platform === "win32" ? "esbuild.exe" : "esbuild"),
   join("harness", "goof-sdk", "src"),
   join("harness", "overlay-primitives", "src"),
   join("harness", "node_modules", "react", "package.json"),
@@ -86,19 +102,26 @@ rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
 copyFile(join(repoRoot, "packages", "harness", "dist", "sidecar.mjs"), join(out, "sidecar.mjs"));
 
-mkdirSync(join(out, "node", "bin"), { recursive: true });
-copyFile(process.execPath, join(out, "node", "bin", "node"));
-chmodSync(join(out, "node", "bin", "node"), 0o755);
+for (const keyName of ["library.pub", "update.pub"]) {
+  copyFile(join(repoRoot, "packaging", "keys", keyName), join(out, keyName));
+}
+if (process.platform === "win32") {
+  mkdirSync(join(out, "node"), { recursive: true });
+  copyFile(process.execPath, join(out, "node", "node.exe"));
+} else {
+  mkdirSync(join(out, "node", "bin"), { recursive: true });
+  copyFile(process.execPath, join(out, "node", "bin", "node"));
+  chmodSync(join(out, "node", "bin", "node"), 0o755);
+}
 
 copyDir(
   join(repoRoot, "node_modules", "esbuild"),
   join(out, "node_modules", "esbuild"),
   (source) => !source.includes(join("esbuild", "node_modules")),
 );
-const esbuildRoot = dirname(realpathSync(join(repoRoot, "node_modules", "esbuild")));
 copyDir(
-  join(esbuildRoot, "@esbuild", "linux-x64"),
-  join(out, "node_modules", "@esbuild", "linux-x64"),
+  join(esbuildRoot, "@esbuild", platformPackageName),
+  join(out, "node_modules", "@esbuild", platformPackageName),
 );
 copyDir(
   join(repoRoot, "node_modules", "typescript"),

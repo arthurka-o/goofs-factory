@@ -1,0 +1,53 @@
+name: cross-os
+on:
+  push:
+    branches: [main, overnight/desktop-rewrite]
+  pull_request:
+    branches: [main]
+concurrency:
+  group: cross-os-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  build:
+    if: github.event.pull_request.draft != true
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+      - run: corepack enable && pnpm install --frozen-lockfile
+      - run: pnpm generate:check
+      - run: node scripts/guardrails/run.mjs
+      - run: node node_modules/typescript/bin/tsc -p packages/protocol/tsconfig.json --noEmit
+      - run: node node_modules/typescript/bin/tsc -p packages/goof-sdk/tsconfig.json --noEmit
+      - run: node node_modules/typescript/bin/tsc -p packages/harness/tsconfig.json --noEmit
+      - run: node node_modules/typescript/bin/tsc -p packages/overlay-primitives/tsconfig.json --noEmit
+      - run: node node_modules/typescript/bin/tsc -p packages/overlay-runtime/tsconfig.json --noEmit
+      - run: node node_modules/typescript/bin/tsc -p e2e/tsconfig.json --noEmit
+      - run: pnpm build:harness && pnpm build:overlay
+      - run: node scripts/stage-resources.mjs
+      - run: cargo check -p goofs-protocol --all-targets
+      - run: cargo check -p goofs-server --all-targets
+      - run: cargo check -p goofs-desktop --no-default-features --features headless,test-tooling
+      - name: Cross-OS smoke
+        shell: bash
+        run: |
+          cargo build -p goofs-desktop --no-default-features --features headless,test-tooling
+          export GOOFS_E2E_NO_BUILD=1
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            export GOOFS_DESKTOP_BIN="$PWD/target/debug/goofs-factory.exe"
+          else
+            export GOOFS_DESKTOP_BIN="$PWD/target/debug/goofs-factory"
+          fi
+          node e2e/run.mjs curated-refresh
+          node scripts/package-desktop.mjs --out dist/package
+          test -f dist/package/resources/library.pub
+          test -f dist/package/resources/update.pub

@@ -2,6 +2,8 @@
 
 mod app;
 mod bridge;
+#[cfg(feature = "test-tooling")]
+pub mod headless;
 mod model;
 mod panel_host;
 mod screens;

@@ -314,6 +314,10 @@ fn server_card(state: &Ui, pal: &Pal) -> El {
             ));
             if let Some(path) = update.downloaded_path.as_ref() {
                 out = out.child(key_value(pal, "Downloaded", path));
+                out = out.child(
+                    neutral_button(pal, "Install update")
+                        .on_press(|s: &mut Ui| s.send(Command::UpdatesInstall)),
+                );
             } else {
                 out = out.child(
                     neutral_button(pal, "Download update")
@@ -328,7 +332,30 @@ fn server_card(state: &Ui, pal: &Pal) -> El {
             ));
         }
     }
+    if let Some(release) = update_installed_label(state) {
+        out = out.child(key_value(pal, "Installed", &release));
+    }
+    let rollback_available = state
+        .snapshot
+        .update
+        .as_ref()
+        .is_some_and(|update| update.rollback_available);
+    if rollback_available {
+        out = out.child(
+            neutral_button(pal, "Roll back update")
+                .on_press(|s: &mut Ui| s.send(Command::UpdatesRollback)),
+        );
+    }
     out
+}
+
+fn update_installed_label(state: &Ui) -> Option<String> {
+    let update = state.snapshot.update.as_ref()?;
+    let release = update.installed_release_id.as_ref()?;
+    Some(format!(
+        "{} · sequence {}",
+        release, update.installed_sequence
+    ))
 }
 
 fn extensions_card(state: &Ui, pal: &Pal) -> El {

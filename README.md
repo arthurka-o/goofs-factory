@@ -9,7 +9,7 @@ billing, the managed vendor-key gateway, signed curated library assets, and upda
     pnpm install
     pnpm build:harness
     pnpm build:overlay
-    pnpm build:resources  # staged node, sidecar, harness packages, prompts and curated goofs
+    pnpm build:resources  # staged node, sidecar, harness packages, prompts, curated goofs and trust keys
     pnpm dev            # headless local service (work anywhere)
     pnpm dev:desktop    # native Rune window (needs a display/GPU and a larger build host)
 

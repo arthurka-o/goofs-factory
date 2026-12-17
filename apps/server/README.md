@@ -90,7 +90,8 @@ optionally followed by the public key, so 128 hex characters:
     goofs-server --signing-key signing-key.hex
 
 A file that starts with `ed25519:` is read as hex after that prefix. The seed is the private
-half: keep it out of the repository and out of the build jobs. The server prints the public key
+half: keep it out of the repository and out of the build jobs. The matching public key is
+committed under `packaging/keys/` and staged into desktop resources. The server prints the public key
 hex on startup. The signature of a feed covers the canonical JSON of the payload: object keys
 sorted, no whitespace. A library artifact is signed over its bytes, an update manifest over the
 manifest object without its `signature` field.
