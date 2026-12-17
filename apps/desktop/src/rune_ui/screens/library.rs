@@ -3,7 +3,6 @@
 use rune::{El, col, el, row, text};
 
 use crate::rune_ui::app::page_header;
-use crate::rune_ui::screens::Screen;
 use crate::rune_ui::theme::{Pal, Tone, UI, UI_MED, UI_SMALL};
 use crate::rune_ui::widgets::{
     badge, button, card, empty, key_value, neutral_button, section, status_dot, titled_card,
@@ -23,7 +22,7 @@ pub fn view(state: &Ui, pal: &Pal, _layout: Layout) -> El {
             continue;
         }
         shown += 1;
-        rows = rows.child(goof_card(pal, goof));
+        rows = rows.child(goof_card(state, pal, goof));
     }
     if shown == 0 {
         rows = rows.child(empty(pal, "No goof matches the search"));
@@ -38,12 +37,7 @@ pub fn view(state: &Ui, pal: &Pal, _layout: Layout) -> El {
             state.snapshot.profile.workspace
         ),
         vec![
-            neutral_button(pal, "Create with AI").on_press(|s: &mut Ui| {
-                s.goto(Screen::Customize);
-                s.send(Command::SessionCreate {
-                    title: "New goof".to_string(),
-                });
-            }),
+            neutral_button(pal, "New goof").on_press(|s: &mut Ui| s.new_goof()),
             neutral_button(pal, "Refresh").on_press(|s: &mut Ui| s.send(Command::Refresh)),
         ],
     );
@@ -182,48 +176,86 @@ fn import_card(pal: &Pal, pending: &crate::rune_ui::model::ImportRow) -> El {
     out.child(buttons)
 }
 
-fn goof_card(pal: &Pal, goof: &crate::rune_ui::model::GoofRow) -> El {
+fn goof_card(state: &Ui, pal: &Pal, goof: &crate::rune_ui::model::GoofRow) -> El {
     let id = goof.id.clone();
     let export_id = goof.id.clone();
+    let start_id = goof.id.clone();
+    let instance = state
+        .snapshot
+        .instances
+        .iter()
+        .find(|instance| instance.goof_id == goof.id)
+        .cloned();
+    let running = instance
+        .as_ref()
+        .map(|instance| instance.status == "running")
+        .unwrap_or(false);
     let origin = if goof.origin == "workspace" {
         "workspace"
     } else {
         "curated"
     };
     let mut out = card(pal);
-    out = out.child(
-        row()
-            .w_full()
-            .min_w(0.0)
-            .gap(8.0)
-            .items_center()
-            .flex_wrap()
-            .child(
-                text(goof.name.clone())
-                    .font(UI_MED)
-                    .color(pal.text)
-                    .shrink()
-                    .min_w(0.0)
-                    .truncate(),
-            )
-            .child(badge(pal, origin, Tone::Muted))
-            .child(badge(pal, &goof.version, Tone::Muted))
-            .child(el().grow(1.0))
-            .child(neutral_button(pal, "Open").on_press(move |s: &mut Ui| {
-                s.focus.goof_id = Some(id.clone());
-                s.send(Command::Focus {
-                    session_id: s.focus.session_id.clone(),
-                    goof_id: Some(id.clone()),
-                    instance_id: s.focus.instance_id.clone(),
-                });
-                s.goto(Screen::Studio);
-            }))
-            .child(neutral_button(pal, "Export").on_press(move |s: &mut Ui| {
-                s.send(Command::GoofExport {
-                    goof_id: export_id.clone(),
-                });
-            })),
-    );
+    let mut heading = row()
+        .w_full()
+        .min_w(0.0)
+        .gap(8.0)
+        .items_center()
+        .flex_wrap()
+        .child(
+            text(goof.name.clone())
+                .font(UI_MED)
+                .color(pal.text)
+                .shrink()
+                .min_w(0.0)
+                .truncate(),
+        )
+        .child(badge(pal, origin, Tone::Muted))
+        .child(badge(pal, &goof.version, Tone::Muted));
+    if running {
+        heading = heading.child(badge(pal, "running", Tone::Success));
+    }
+    if goof.stale {
+        heading = heading.child(badge(pal, "stale", Tone::Warning));
+    }
+    if goof.generated_error.is_some() {
+        heading = heading.child(badge(pal, "error", Tone::Danger));
+    }
+    heading = heading
+        .child(el().grow(1.0))
+        .child(neutral_button(pal, "Open").on_press(move |s: &mut Ui| s.open_goof(&id)));
+    if running {
+        if let Some(instance) = instance.as_ref() {
+            let stop_id = instance.id.clone();
+            heading = heading.child(neutral_button(pal, "Stop").on_press(move |s: &mut Ui| {
+                s.send(Command::InstanceStop {
+                    instance_id: stop_id.clone(),
+                })
+            }));
+        }
+    } else {
+        heading = heading.child(neutral_button(pal, "Run").on_press(move |s: &mut Ui| {
+            s.send(Command::InstanceStart {
+                goof_id: start_id.clone(),
+            })
+        }));
+    }
+    if let Some(instance) = instance.as_ref() {
+        let overlay_id = instance.id.clone();
+        heading = heading.child(
+            neutral_button(pal, "Open overlay").on_press(move |s: &mut Ui| {
+                s.send(Command::OpenOverlay {
+                    instance_id: overlay_id.clone(),
+                })
+            }),
+        );
+    }
+    heading = heading.child(neutral_button(pal, "Export").on_press(move |s: &mut Ui| {
+        s.send(Command::GoofExport {
+            goof_id: export_id.clone(),
+        });
+    }));
+    out = out.child(heading);
     if !goof.description.is_empty() {
         out = out.child(
             text(goof.description.clone())

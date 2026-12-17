@@ -32,6 +32,11 @@ enum Request {
         height: f32,
         reply: Sender<Result<Value, String>>,
     },
+    SetInput {
+        key: String,
+        value: String,
+        reply: Sender<Result<Value, String>>,
+    },
     Stop,
 }
 
@@ -81,6 +86,15 @@ impl HeadlessHandle {
         self.request(|reply| Request::Resize {
             width,
             height,
+            reply,
+        })
+    }
+
+    /// Sets one UI input field and returns the settled snapshot.
+    pub fn set_input(&self, key: &str, value: &str) -> Result<Value, String> {
+        self.request(|reply| Request::SetInput {
+            key: key.to_string(),
+            value: value.to_string(),
             reply,
         })
     }
@@ -142,6 +156,19 @@ pub fn start(
                         let outcome = resize_viewport(&mut rt, width, height);
                         let _ = reply.send(outcome);
                     }
+                    Ok(Request::SetInput { key, value, reply }) => {
+                        rt.update(|state, _| {
+                            if key == "composer" {
+                                state.composer.text = value;
+                            } else if key == "customize.rename" {
+                                state.rename_title.text = value;
+                            } else {
+                                state.input_mut(&key).text = value;
+                            }
+                        });
+                        rt.frame(1.0 / 60.0);
+                        let _ = reply.send(Ok(snapshot(&mut rt, 20)));
+                    }
                     Ok(Request::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
                     Err(mpsc::RecvTimeoutError::Timeout) => {
                         rt.frame(1.0 / 60.0);
@@ -192,6 +219,15 @@ fn snapshot(rt: &mut Runtime<Ui>, wait_ms: u64) -> Value {
     json!({
         "screen": ui.screen.label(),
         "palette": ui.palette,
+        "settingsPage": ui.settings_page.label(),
+        "sidePane": ui.side_pane,
+        "sessionSearch": ui.input_text("customize.sessionSearch"),
+        "renameTitle": ui.rename_title.text,
+        "focus": {
+            "sessionId": ui.focus.session_id,
+            "goofId": ui.focus.goof_id,
+            "instanceId": ui.focus.instance_id,
+        },
         "quitted": rt.quitted(),
         "shell": shell,
         "viewport": {
@@ -218,6 +254,21 @@ fn snapshot(rt: &mut Runtime<Ui>, wait_ms: u64) -> Value {
         "curated": ui.snapshot.curated.iter().map(|row| row.id.clone()).collect::<Vec<_>>(),
         "candidates": ui.snapshot.candidates.len(),
         "extensions": ui.snapshot.extensions.len(),
+        "attention": ui.snapshot.attention.iter().map(|row| json!({
+            "kind": row.kind,
+            "id": row.id,
+            "title": row.title,
+            "detail": row.detail,
+            "sessionId": row.session_id,
+            "goofId": row.goof_id,
+            "instanceId": row.instance_id,
+        })).collect::<Vec<_>>(),
+        "sessions": ui.snapshot.sessions.iter().map(|session| json!({
+            "id": session.id,
+            "title": session.title,
+            "kind": session.kind,
+            "status": session.status,
+        })).collect::<Vec<_>>(),
         "account": {
             "connected": ui.snapshot.integrations.server.connected,
             "email": ui.snapshot.integrations.server.email,
@@ -430,6 +481,26 @@ pub fn register_test_methods(registry: &mut crate::test_rpc::MethodRegistry, sta
                 .as_ref()
                 .ok_or_else(|| RpcError::new("not_configured", "start the headless UI first"))?;
             ui.resize(width, height)
+                .map_err(|error| RpcError::new("ui_error", error))
+        });
+    }
+    {
+        let handle = handle.clone();
+        registry.register("ui.setInput", move |params| {
+            let params = params.unwrap_or_else(|| json!({}));
+            let key = params
+                .get("key")
+                .and_then(Value::as_str)
+                .ok_or_else(|| RpcError::new("invalid_request", "key is required"))?;
+            let value = params
+                .get("value")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let guard = handle.lock().expect("headless ui lock");
+            let ui = guard
+                .as_ref()
+                .ok_or_else(|| RpcError::new("not_configured", "start the headless UI first"))?;
+            ui.set_input(key, value)
                 .map_err(|error| RpcError::new("ui_error", error))
         });
     }

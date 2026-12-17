@@ -24,26 +24,20 @@ pub fn view(state: &Ui, pal: &Pal, _layout: Layout) -> El {
 
     let validate_id = goof.id.clone();
     let start_id = goof.id.clone();
-    let running = state
+    let instance = state
         .snapshot
         .instances
         .iter()
         .find(|instance| instance.goof_id == goof.id)
+        .cloned();
+    let running = instance
+        .as_ref()
         .map(|instance| instance.status == "running")
         .unwrap_or(false);
-    let stop_id = state
-        .snapshot
-        .instances
-        .iter()
-        .find(|instance| instance.goof_id == goof.id)
-        .map(|instance| instance.id.clone());
-    let mut actions = vec![neutral_button(pal, "Validate").on_press(move |s: &mut Ui| {
-        s.send(Command::GoofValidate {
-            goof_id: validate_id.clone(),
-        })
-    })];
+    let mut actions = Vec::new();
     if running {
-        if let Some(stop_id) = stop_id {
+        if let Some(instance) = instance.as_ref() {
+            let stop_id = instance.id.clone();
             actions.push(neutral_button(pal, "Stop").on_press(move |s: &mut Ui| {
                 s.send(Command::InstanceStop {
                     instance_id: stop_id.clone(),
@@ -57,6 +51,27 @@ pub fn view(state: &Ui, pal: &Pal, _layout: Layout) -> El {
             })
         }));
     }
+    if let Some(instance) = instance.as_ref() {
+        let overlay_id = instance.id.clone();
+        let overlay_url = instance.overlay_url.clone();
+        actions.push(
+            neutral_button(pal, "Open overlay").on_press(move |s: &mut Ui| {
+                s.send(Command::OpenOverlay {
+                    instance_id: overlay_id.clone(),
+                })
+            }),
+        );
+        actions.push(neutral_button(pal, "Copy URL").on_press(
+            move |_s: &mut Ui, tx: &mut rune::Tx| {
+                tx.copy(overlay_url.clone());
+            },
+        ));
+    }
+    actions.push(neutral_button(pal, "Validate").on_press(move |s: &mut Ui| {
+        s.send(Command::GoofValidate {
+            goof_id: validate_id.clone(),
+        })
+    }));
     let header = page_header(pal, &goof.name, &goof.version, {
         actions.push(
             neutral_button(pal, "Reload the panels")
@@ -68,10 +83,10 @@ pub fn view(state: &Ui, pal: &Pal, _layout: Layout) -> El {
     });
 
     let mut body = col().w_full().gap(8.0);
+    body = body.child(panel_card(state, pal, goof));
     body = body.child(details_card(state, pal, goof));
     body = body.child(permissions_card(pal, goof));
     body = body.child(state_card(state, pal, goof));
-    body = body.child(panel_card(state, pal, goof));
     body = body.child(candidates_card(state, pal, goof));
 
     col().w_full().h_full().gap(8.0).child(header).child(

@@ -370,10 +370,15 @@ export default async function run() {
     assert(blockedByVirtualCamera === true, "the restart refusal names every active output");
 
     await obsDesktop.rpc("ui.start");
+    await waitFor(async () => {
+      const snapshot = await obsDesktop.rpc("ui.snapshot", { waitMs: 150 });
+      return snapshot.texts.includes("Manage OBS") ? snapshot : null;
+    }, { timeout: 8000, interval: 120, label: "Dashboard OBS manage jump" });
+    await obsDesktop.rpc("ui.click", { target: "Manage OBS" });
     const activeSnap = await waitFor(async () => {
       const snapshot = await obsDesktop.rpc("ui.snapshot", { waitMs: 150 });
       const text = snapshot.texts.join("\n");
-      return text.includes("The OBS WebSocket server is off") && text.includes("Tools > WebSocket Server Settings") ? snapshot : null;
+      return snapshot.settingsPage === "OBS" && text.includes("The OBS WebSocket server is off") && text.includes("Tools > WebSocket Server Settings") ? snapshot : null;
     }, { timeout: 8000, interval: 120, label: "OBS setup help in Rune UI" });
     const activeText = activeSnap.texts.join("\n");
     assert(activeText.includes("OBS is streaming, recording, virtual camera right now"), "the OBS help warns about the active output");
@@ -399,7 +404,7 @@ export default async function run() {
       const text = snapshot.texts.join("\n");
       return text.includes("online") && text.includes("Scene") && !snapshot.texts.includes("Restart OBS") ? snapshot : null;
     }, { timeout: 10000, interval: 150, label: "OBS online after restart" });
-    assert(onlineSnap.texts.includes("OBS"), "the dashboard still shows the OBS card");
+    assert(onlineSnap.texts.includes("OBS") && onlineSnap.settingsPage === "OBS", "the Settings OBS page shows the online card");
     const enabledConfig = JSON.parse(readFileSync(obsConfigPath, "utf8"));
     assert(enabledConfig.server_enabled === true && enabledConfig.auth_required === true, "restarting OBS enables the WebSocket server in its config");
     assertEqual(enabledConfig.server_password, "existing-obs-password", "enabling the WebSocket server keeps the existing OBS password");
@@ -438,9 +443,14 @@ export default async function run() {
     const missing = await freshDesktop.rpc("obs.detect", {});
     assert(missing.configFound === false && missing.configEnabled === false && missing.running === false, "obs.detect reports a missing OBS config");
     await freshDesktop.rpc("ui.start");
+    await waitFor(async () => {
+      const snapshot = await freshDesktop.rpc("ui.snapshot", { waitMs: 150 });
+      return snapshot.texts.includes("Manage OBS") ? snapshot : null;
+    }, { timeout: 8000, interval: 120, label: "Fresh Dashboard OBS manage jump" });
+    await freshDesktop.rpc("ui.click", { target: "Manage OBS" });
     const setupSnap = await waitFor(async () => {
       const snapshot = await freshDesktop.rpc("ui.snapshot", { waitMs: 150 });
-      return snapshot.texts.includes("Enable WebSocket & Open OBS") ? snapshot : null;
+      return snapshot.settingsPage === "OBS" && snapshot.texts.includes("Enable WebSocket & Open OBS") ? snapshot : null;
     }, { timeout: 8000, interval: 120, label: "Enable WebSocket action with OBS closed" });
     assert(setupSnap.texts.join("\n").includes("No OBS WebSocket config was found"), "the setup explains the missing OBS config");
     await freshDesktop.rpc("ui.click", { target: "Enable WebSocket & Open OBS" });

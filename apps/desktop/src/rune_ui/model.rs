@@ -371,6 +371,19 @@ pub struct CandidateRow {
     pub errors: Vec<String>,
 }
 
+/// One thing that waits for the user's attention across every screen.
+#[derive(Debug, Clone, Default)]
+pub struct AttentionRow {
+    /// "approval", "codemode", "obs", "goof" or "update".
+    pub kind: String,
+    pub id: String,
+    pub title: String,
+    pub detail: String,
+    pub session_id: Option<String>,
+    pub goof_id: Option<String>,
+    pub instance_id: Option<String>,
+}
+
 /// One installed extension pack version.
 #[derive(Debug, Clone, Default)]
 pub struct ExtensionRow {
@@ -411,6 +424,7 @@ pub struct Integrations {
 #[derive(Debug, Clone, Default)]
 pub struct Snapshot {
     pub generated_at: i64,
+    pub focus: Focus,
     pub profile: ProfileRow,
     pub goofs: Vec<GoofRow>,
     pub instances: Vec<InstanceRow>,
@@ -425,6 +439,7 @@ pub struct Snapshot {
     pub candidates: Vec<CandidateRow>,
     pub extensions: Vec<ExtensionRow>,
     pub update: Option<UpdateRow>,
+    pub attention: Vec<AttentionRow>,
 }
 
 /// The probe results the worker keeps between refreshes.
@@ -486,7 +501,10 @@ fn goof_row(record: &GoofRecord) -> GoofRow {
             GoofOrigin::Builtin => "curated".to_string(),
         },
         read_only: record.read_only,
-        stale: record.stale(),
+        stale: record.stale()
+            && !(record.origin == GoofOrigin::Builtin
+                && record.generated.is_none()
+                && record.generated_error.is_none()),
         tree_sha256: record.tree_sha256.clone(),
         path: record.path.to_string_lossy().to_string(),
         permissions: record
@@ -1044,6 +1062,118 @@ fn integrations(ctx: &CoreCtx, probe: &Probe, focus: &Focus) -> Integrations {
     }
 }
 
+/// Collects every pending decision and problem across sessions, instances and goofs.
+fn attention_rows(ctx: &CoreCtx, probe: &Probe, goofs: &[GoofRow]) -> Vec<AttentionRow> {
+    let mut rows = Vec::new();
+    let sessions = session_rows(ctx);
+    let session_title = |id: Option<&str>| -> Option<String> {
+        let id = id?;
+        sessions
+            .iter()
+            .find(|session| session.id == id)
+            .map(|session| session.title.clone())
+    };
+    for approval in approval_rows(ctx, None)
+        .into_iter()
+        .filter(|approval| approval.decision == "pending" && approval.codemode_id.is_none())
+    {
+        let detail = match approval.reason.as_ref() {
+            Some(reason) if !reason.is_empty() => {
+                format!("{} · {}", approval.resource, reason)
+            }
+            _ => approval.resource.clone(),
+        };
+        let detail = match session_title(approval.session_id.as_deref()) {
+            Some(title) => format!("{title} · {detail}"),
+            None => detail,
+        };
+        rows.push(AttentionRow {
+            kind: "approval".to_string(),
+            id: approval.id,
+            title: format!("{} {}", approval.action, approval.resource),
+            detail,
+            session_id: approval.session_id,
+            goof_id: None,
+            instance_id: None,
+        });
+    }
+    for session in &sessions {
+        for snapshot in snapshot_rows(ctx, Some(&session.id)) {
+            if snapshot.status != "awaiting_approval" {
+                continue;
+            }
+            let Some(codemode_id) = snapshot.codemode_id.clone() else {
+                continue;
+            };
+            let waiting = match (
+                snapshot.pending_action.as_deref(),
+                snapshot.pending_resource.as_deref(),
+            ) {
+                (Some(action), Some(resource)) => format!("{action} · {resource}"),
+                (Some(action), None) => action.to_string(),
+                _ => snapshot.label.clone(),
+            };
+            rows.push(AttentionRow {
+                kind: "codemode".to_string(),
+                id: codemode_id,
+                title: format!("Codemode waits · {}", snapshot.label),
+                detail: format!("{} · {waiting}", session.title),
+                session_id: Some(session.id.clone()),
+                goof_id: None,
+                instance_id: None,
+            });
+        }
+    }
+    for pending in &probe.obs_pending {
+        rows.push(AttentionRow {
+            kind: "obs".to_string(),
+            id: pending.id.clone(),
+            title: format!("OBS {} {}", pending.operation, pending.target),
+            detail: format!("{} → {}", pending.before, pending.after),
+            session_id: None,
+            goof_id: None,
+            instance_id: (pending.instance_id != "host").then(|| pending.instance_id.clone()),
+        });
+    }
+    for goof in goofs {
+        if let Some(error) = goof.generated_error.as_ref() {
+            rows.push(AttentionRow {
+                kind: "goof".to_string(),
+                id: goof.id.clone(),
+                title: format!("{} failed", goof.name),
+                detail: error.clone(),
+                session_id: None,
+                goof_id: Some(goof.id.clone()),
+                instance_id: None,
+            });
+        } else if goof.stale {
+            rows.push(AttentionRow {
+                kind: "goof".to_string(),
+                id: goof.id.clone(),
+                title: format!("{} is stale", goof.name),
+                detail: "The sources changed after the last build".to_string(),
+                session_id: None,
+                goof_id: Some(goof.id.clone()),
+                instance_id: None,
+            });
+        }
+    }
+    if let Some(update) = probe.update.as_ref()
+        && update.available
+    {
+        rows.push(AttentionRow {
+            kind: "update".to_string(),
+            id: update.release_id.clone(),
+            title: "Update available".to_string(),
+            detail: format!("{} · sequence {}", update.release_id, update.sequence),
+            session_id: None,
+            goof_id: None,
+            instance_id: None,
+        });
+    }
+    rows
+}
+
 /// Builds the snapshot the window renders; the library and the panels come from the caches.
 pub fn build(
     ctx: &CoreCtx,
@@ -1052,8 +1182,10 @@ pub fn build(
     goofs: Vec<GoofRow>,
     panels: Vec<PanelEntry>,
 ) -> Snapshot {
+    let attention = attention_rows(ctx, probe, &goofs);
     Snapshot {
         generated_at: now_ms(),
+        focus: focus.clone(),
         profile: profile_row(ctx),
         instances: instance_rows(ctx),
         sessions: session_rows(ctx),
@@ -1066,6 +1198,7 @@ pub fn build(
         candidates: probe.candidates.clone(),
         extensions: probe.extensions.clone(),
         update: probe.update.clone(),
+        attention,
         goofs,
         panels,
     }

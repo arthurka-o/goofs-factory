@@ -63,7 +63,14 @@ pub enum Command {
     InstanceStop {
         instance_id: String,
     },
+    OpenOverlay {
+        instance_id: String,
+    },
     SessionCreate {
+        title: String,
+    },
+    SessionRename {
+        session_id: String,
         title: String,
     },
     SessionSend {
@@ -416,7 +423,11 @@ impl Worker {
             Command::GoofValidate { goof_id } => self.validate_goof(&goof_id),
             Command::InstanceStart { goof_id } => self.start_instance(&goof_id),
             Command::InstanceStop { instance_id } => self.stop_instance(&instance_id),
+            Command::OpenOverlay { instance_id } => self.open_overlay(&instance_id),
             Command::SessionCreate { title } => self.create_session(&title),
+            Command::SessionRename { session_id, title } => {
+                self.rename_session(&session_id, &title)
+            }
             Command::SessionSend {
                 session_id,
                 text,
@@ -677,6 +688,37 @@ impl Worker {
         }
     }
 
+    fn open_overlay(&mut self, instance_id: &str) -> Vec<Notice> {
+        let url = crate::rune_ui::model::overlay_url(&self.ctx, instance_id);
+        if self.ctx.test_mode {
+            return vec![Notice::info("Overlay ready", url)];
+        }
+        if open_browser(&url) {
+            vec![Notice::success("Overlay opened", url)]
+        } else {
+            vec![Notice::warning("The browser did not open", url)]
+        }
+    }
+
+    fn rename_session(&mut self, session_id: &str, title: &str) -> Vec<Notice> {
+        let title = title.trim();
+        if title.is_empty() {
+            return vec![Notice::error("The session title is empty", String::new())];
+        }
+        let Some(mut record) = self.session_record(session_id) else {
+            return vec![Notice::error("The session is gone", session_id.to_string())];
+        };
+        record.title = Some(title.to_string());
+        record.updated_at = now_ms();
+        match self.ctx.storage.upsert_session(&record) {
+            Ok(()) => vec![Notice::success("Session renamed", title.to_string())],
+            Err(error) => vec![Notice::error(
+                "The session was not renamed",
+                error.to_string(),
+            )],
+        }
+    }
+
     fn create_session(&mut self, title: &str) -> Vec<Notice> {
         let agent = match self.ensure_agent() {
             Ok(agent) => agent,
@@ -790,10 +832,17 @@ impl Worker {
             Ok(workspace) => workspace,
             Err(error) => return vec![Notice::error("The workspace is unavailable", error)],
         };
-        let Ok(dir) = workspace.goof_dir(goof_id) else {
-            return vec![Notice::error("The goof is gone", goof_id.to_string())];
+        let workspace_dir = workspace.goof_dir(goof_id).ok();
+        let (dir, origin) = match workspace_dir {
+            Some(dir) if dir.join("goof.json").is_file() => (dir, GoofOrigin::Workspace),
+            _ => match workspace.builtin_goof_dir(goof_id) {
+                Some(dir) => (dir, GoofOrigin::Builtin),
+                None => {
+                    return vec![Notice::error("The goof is gone", goof_id.to_string())];
+                }
+            },
         };
-        let record = match GoofRecord::load(&dir, GoofOrigin::Workspace) {
+        let record = match GoofRecord::load(&dir, origin) {
             Ok(record) => record,
             Err(error) => {
                 return vec![Notice::error("The goof did not load", error.to_string())];
@@ -1036,16 +1085,7 @@ impl Worker {
     }
 
     fn refresh_obs_pending(&mut self) {
-        let instance = self
-            .focus
-            .instance_id
-            .clone()
-            .unwrap_or_else(|| "host".to_string());
-        let value = self
-            .state
-            .services()
-            .obs
-            .pending(&serde_json::json!({ "instanceId": instance }));
+        let value = self.state.services().obs.pending(&serde_json::json!({}));
         self.probe.obs_pending = obs_pending_rows(&value);
     }
 

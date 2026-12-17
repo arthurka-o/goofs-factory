@@ -1,5 +1,6 @@
 //! The pages of the window.
 
+mod attention;
 mod customize;
 mod dashboard;
 mod library;
@@ -10,6 +11,7 @@ mod studio;
 use rune::El;
 
 use super::{Layout, Pal, Ui};
+pub use settings::SettingsPage;
 
 /// The page the window shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,6 +20,7 @@ pub enum Screen {
     Library,
     Studio,
     Customize,
+    Attention,
     Settings,
 }
 
@@ -29,6 +32,7 @@ impl Screen {
             Screen::Library => "Library",
             Screen::Studio => "Goof Studio",
             Screen::Customize => "Customize AI",
+            Screen::Attention => "Needs attention",
             Screen::Settings => "Settings",
         }
     }
@@ -40,6 +44,7 @@ impl Screen {
             Screen::Library => "",
             Screen::Studio => "",
             Screen::Customize => "\u{2318}/",
+            Screen::Attention => "",
             Screen::Settings => "\u{2318},",
         }
     }
@@ -52,6 +57,7 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
         Screen::Library => library::view(state, pal, layout),
         Screen::Studio => studio::view(state, pal, layout),
         Screen::Customize => customize::view(state, pal, layout),
+        Screen::Attention => attention::view(state, pal, layout),
         Screen::Settings => settings::view(state, pal, layout),
     };
     page.key(state.screen.label())

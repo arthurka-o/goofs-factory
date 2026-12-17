@@ -14,34 +14,76 @@ use crate::rune_ui::widgets::{
 };
 use crate::rune_ui::{Command, Layout, Ui};
 
+impl SettingsPage {
+    /// The name of the page in the settings rail.
+    pub fn label(self) -> &'static str {
+        match self {
+            SettingsPage::General => "General",
+            SettingsPage::Appearance => "Appearance",
+            SettingsPage::Shortcuts => "Shortcuts",
+            SettingsPage::Twitch => "Twitch",
+            SettingsPage::Obs => "OBS",
+            SettingsPage::Models => "Models & Voice",
+            SettingsPage::Updates => "Server & Updates",
+            SettingsPage::Extensions => "Extensions",
+            SettingsPage::Service => "Local service",
+            SettingsPage::Workspace => "Workspace",
+        }
+    }
+}
+
+/// The pages of the settings rail.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettingsPage {
+    General,
+    Appearance,
+    Shortcuts,
+    Twitch,
+    Obs,
+    Models,
+    Updates,
+    Extensions,
+    Service,
+    Workspace,
+}
+
 /// The settings and the integrations.
 pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
+    let page = state.settings_page;
     let header = page_header(
         pal,
         "Settings",
-        &state.snapshot.profile.url,
+        &format!("{} · {}", page.label(), state.snapshot.profile.url),
         vec![neutral_button(pal, "Refresh").on_press(|s: &mut Ui| s.send(Command::Refresh))],
     );
-    let cards = col()
-        .h_full()
-        .gap(8.0)
-        .grow(1.0)
-        .min_w(0.0)
-        .min_h(0.0)
-        .child(appearance_card(state, pal))
-        .child(shortcuts_card(state, pal))
-        .child(twitch_card(state, pal))
-        .child(server_card(state, pal))
-        .child(service_card(state, pal))
-        .child(obs_card(state, pal))
-        .child(model_card(state, pal, "Language model", "llm"))
-        .child(model_card(state, pal, "Voice", "tts"))
-        .child(usage_card(state, pal))
-        .child(extensions_card(state, pal))
-        .child(workspace_card(state, pal))
+    let mut cards = col().h_full().gap(8.0).min_w(0.0).min_h(0.0);
+    match page {
+        SettingsPage::General => cards = cards.child(general_card(state, pal)),
+        SettingsPage::Appearance => cards = cards.child(appearance_card(state, pal)),
+        SettingsPage::Shortcuts => cards = cards.child(shortcuts_card(state, pal)),
+        SettingsPage::Twitch => cards = cards.child(twitch_card(state, pal)),
+        SettingsPage::Obs => cards = cards.child(obs_card(state, pal)),
+        SettingsPage::Models => {
+            cards = cards
+                .child(model_card(state, pal, "Language model", "llm"))
+                .child(model_card(state, pal, "Voice", "tts"))
+                .child(usage_card(state, pal));
+        }
+        SettingsPage::Updates => {
+            cards = cards
+                .child(server_account_card(state, pal))
+                .child(library_sync_card(state, pal))
+                .child(updates_card(state, pal));
+        }
+        SettingsPage::Extensions => cards = cards.child(extensions_card(state, pal)),
+        SettingsPage::Service => cards = cards.child(service_card(state, pal)),
+        SettingsPage::Workspace => cards = cards.child(workspace_card(state, pal)),
+    }
+    let cards = cards
         .scroll(rune::ScrollSpec::default())
         .shrink()
-        .min_h(0.0);
+        .min_h(0.0)
+        .grow(1.0);
     let body = if layout.width >= 900.0 {
         row()
             .w_full()
@@ -51,38 +93,143 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
             .min_h(0.0)
             .grow(1.0)
             .child(
-                rail(pal)
+                rail(state, pal)
                     .shrink()
                     .w(if layout.compact() { 180.0 } else { 200.0 })
                     .h_full(),
             )
             .child(cards.grow(1.0).min_w(0.0))
     } else {
-        cards.w_full()
+        col()
+            .w_full()
+            .h_full()
+            .min_w(0.0)
+            .min_h(0.0)
+            .gap(8.0)
+            .child(settings_tabs(state, pal).shrink())
+            .child(cards.w_full())
     };
     col()
         .w_full()
         .h_full()
         .min_w(0.0)
+        .min_h(0.0)
         .gap(8.0)
         .child(header)
         .child(body)
 }
 
-fn rail(pal: &Pal) -> El {
+fn rail(state: &Ui, pal: &Pal) -> El {
     let mut out = col().w_full().h_full().gap(2.0);
     out = out.child(section(pal, "CLIENT"));
-    out = out.child(nav_row(pal, "General", true, None));
-    out = out.child(nav_row(pal, "Appearance", false, None));
-    out = out.child(nav_row(pal, "Notifications", false, None));
-    out = out.child(nav_row(pal, "Shortcuts", false, None));
+    for page in [
+        SettingsPage::General,
+        SettingsPage::Appearance,
+        SettingsPage::Shortcuts,
+    ] {
+        out = out.child(
+            nav_row(pal, page.label(), state.settings_page == page, None, None)
+                .on_press(move |s: &mut Ui| s.settings_page = page),
+        );
+    }
     out = out.child(section(pal, "INTEGRATIONS"));
-    out = out.child(nav_row(pal, "Twitch", false, None));
-    out = out.child(nav_row(pal, "OBS", false, None));
-    out = out.child(nav_row(pal, "Models", false, None));
+    for page in [
+        SettingsPage::Twitch,
+        SettingsPage::Obs,
+        SettingsPage::Models,
+    ] {
+        out = out.child(
+            nav_row(pal, page.label(), state.settings_page == page, None, None)
+                .on_press(move |s: &mut Ui| s.settings_page = page),
+        );
+    }
+    out = out.child(section(pal, "ACCOUNT"));
+    let page = SettingsPage::Updates;
+    out = out.child(
+        nav_row(pal, page.label(), state.settings_page == page, None, None)
+            .on_press(move |s: &mut Ui| s.settings_page = page),
+    );
+    out = out.child(section(pal, "ADVANCED"));
+    for page in [
+        SettingsPage::Extensions,
+        SettingsPage::Service,
+        SettingsPage::Workspace,
+    ] {
+        out = out.child(
+            nav_row(pal, page.label(), state.settings_page == page, None, None)
+                .on_press(move |s: &mut Ui| s.settings_page = page),
+        );
+    }
     out = out.child(el().grow(1.0));
     out = out.child(divider(pal));
     out = out.child(text("Goofs Factory").font(UI_SMALL).color(pal.text_faint));
+    out
+}
+
+fn settings_tabs(state: &Ui, pal: &Pal) -> El {
+    let mut out = row().w_full().min_w(0.0).gap(4.0).flex_wrap();
+    for page in [
+        SettingsPage::General,
+        SettingsPage::Appearance,
+        SettingsPage::Shortcuts,
+        SettingsPage::Twitch,
+        SettingsPage::Obs,
+        SettingsPage::Models,
+        SettingsPage::Updates,
+        SettingsPage::Extensions,
+        SettingsPage::Service,
+        SettingsPage::Workspace,
+    ] {
+        let selected = state.settings_page == page;
+        out = out.child(
+            row()
+                .h(26.0)
+                .px(9.0)
+                .items_center()
+                .radius(6.0)
+                .fill(if selected { pal.layer2 } else { pal.bg_base })
+                .border(
+                    1.0,
+                    if selected {
+                        pal.border_base
+                    } else {
+                        pal.border_muted
+                    },
+                )
+                .hover(pal.hover)
+                .press(pal.pressed)
+                .child(
+                    text(page.label())
+                        .font(if selected { UI_MED } else { UI_SMALL })
+                        .color(if selected { pal.text } else { pal.text_muted }),
+                )
+                .on_press(move |s: &mut Ui| s.settings_page = page),
+        );
+    }
+    out
+}
+
+fn general_card(state: &Ui, pal: &Pal) -> El {
+    let profile = &state.snapshot.profile;
+    let mut out = titled_card(
+        pal,
+        "General",
+        Some("The running app, profile and local service"),
+    );
+    out = out.child(key_value(pal, "Version", &profile.version));
+    out = out.child(key_value(pal, "Profile", &profile.root));
+    out = out.child(key_value(pal, "Server", &profile.url));
+    out = out.child(key_value(
+        pal,
+        "Mode",
+        if profile.test_mode {
+            "test"
+        } else if profile.live {
+            "live"
+        } else {
+            "offline"
+        },
+    ));
     out
 }
 
@@ -272,7 +419,7 @@ fn twitch_card(state: &Ui, pal: &Pal) -> El {
     out
 }
 
-fn server_card(state: &Ui, pal: &Pal) -> El {
+fn server_account_card(state: &Ui, pal: &Pal) -> El {
     let server = &state.snapshot.integrations.server;
     let mut out = titled_card(
         pal,
@@ -337,8 +484,9 @@ fn server_card(state: &Ui, pal: &Pal) -> El {
     out = out.child(
         row()
             .w_full()
+            .min_w(0.0)
             .gap(8.0)
-            .wrap()
+            .flex_wrap()
             .child(neutral_button(pal, "Save URL").on_press(|s: &mut Ui| {
                 let url = s.input_text("server.url");
                 s.send(Command::SetSetting {
@@ -358,20 +506,45 @@ fn server_card(state: &Ui, pal: &Pal) -> El {
                     .on_press(|s: &mut Ui| s.send(Command::ServerSignOut)),
             ),
     );
-    out = out.child(
-        row()
-            .w_full()
-            .gap(8.0)
-            .wrap()
-            .child(
-                neutral_button(pal, "Sync library")
-                    .on_press(|s: &mut Ui| s.send(Command::LibrarySync)),
-            )
-            .child(
-                neutral_button(pal, "Check updates")
-                    .on_press(|s: &mut Ui| s.send(Command::UpdatesCheck)),
-            ),
+    out
+}
+
+fn library_sync_card(state: &Ui, pal: &Pal) -> El {
+    let mut out = titled_card(
+        pal,
+        "Library sync",
+        Some("Signed curated artifacts cached from the server"),
     );
+    out = out.child(row().w_full().min_w(0.0).gap(8.0).flex_wrap().child(
+        neutral_button(pal, "Sync library").on_press(|s: &mut Ui| s.send(Command::LibrarySync)),
+    ));
+    if state.snapshot.curated.is_empty() {
+        out = out.child(status_dot(
+            pal,
+            "No curated artifact is cached",
+            Tone::Muted,
+        ));
+        return out;
+    }
+    for item in &state.snapshot.curated {
+        out = out.child(key_value(
+            pal,
+            &item.id,
+            &format!("{} · {} · {} bytes", item.version, item.channel, item.bytes),
+        ));
+    }
+    out
+}
+
+fn updates_card(state: &Ui, pal: &Pal) -> El {
+    let mut out = titled_card(
+        pal,
+        "Updates",
+        Some("The signed release channel of the app"),
+    );
+    out = out.child(row().w_full().min_w(0.0).gap(8.0).flex_wrap().child(
+        neutral_button(pal, "Check updates").on_press(|s: &mut Ui| s.send(Command::UpdatesCheck)),
+    ));
     if let Some(update) = state.snapshot.update.as_ref() {
         if update.available {
             out = out.child(key_value(
