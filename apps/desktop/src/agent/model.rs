@@ -1,0 +1,194 @@
+//! The model broker of the agent sessions: the desktop calls the vendor, the agent never sees a key.
+
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+
+use super::error::{AgentError, AgentResult};
+use super::tools::WorkspaceTool;
+
+/// One turn of the transcript handed to the model.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentModelTurn {
+    pub role: String,
+    pub content: String,
+}
+
+/// What the agent asks the model for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentModelRequest {
+    pub session_id: String,
+    pub prompt: String,
+    pub history: Vec<AgentModelTurn>,
+    /// The tools the model may call.
+    pub tools: Vec<String>,
+}
+
+/// What the model answered.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentModelResponse {
+    /// The text the assistant says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    /// The tools the model wants to run, in order.
+    #[serde(default)]
+    pub tool_calls: Vec<WorkspaceTool>,
+    /// A codemode program the model wants to run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codemode: Option<String>,
+}
+
+/// The model seam of the agent: the managed gateway and the BYOK path both sit behind it.
+pub trait AgentModelBroker: Send + Sync {
+    /// Completes one request.
+    fn complete(&self, request: &AgentModelRequest) -> AgentResult<AgentModelResponse>;
+}
+
+/// A broker that answers without a vendor: the deterministic model of the test build.
+#[derive(Debug, Clone, Default)]
+pub struct FakeModelBroker {
+    /// The answer every prompt gets when it carries no directive.
+    pub fallback: Option<String>,
+}
+
+impl FakeModelBroker {
+    /// A broker that answers every prompt with a fixed text.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// A broker that answers with the given text.
+    pub fn with_fallback(fallback: impl Into<String>) -> Self {
+        Self {
+            fallback: Some(fallback.into()),
+        }
+    }
+
+    /// Reads the directives of a prompt.
+    ///
+    /// A tool directive asks for one tool call, a codemode directive asks for a codemode batch and
+    /// a say directive sets the answer; anything else is the plain prompt.
+    fn parse(&self, prompt: &str) -> AgentModelResponse {
+        let mut response = AgentModelResponse::default();
+        let mut program = String::new();
+        let mut in_program = false;
+        let mut in_codemode = false;
+        for line in prompt.lines() {
+            let trimmed = line.trim();
+            if trimmed.starts_with("```") {
+                in_program = !in_program;
+                if !in_program {
+                    in_codemode = false;
+                }
+                continue;
+            }
+            if in_program {
+                program.push_str(line);
+                program.push('\n');
+                continue;
+            }
+            if in_codemode {
+                if trimmed.is_empty() {
+                    in_codemode = false;
+                    continue;
+                }
+                if trimmed.starts_with("say ") || trimmed.starts_with("tool ") {
+                    in_codemode = false;
+                } else {
+                    program.push_str(line);
+                    program.push('\n');
+                    continue;
+                }
+            }
+            if let Some(rest) = trimmed.strip_prefix("tool ") {
+                match serde_json::from_str::<WorkspaceTool>(rest.trim()) {
+                    Ok(tool) => response.tool_calls.push(tool),
+                    Err(error) => {
+                        response.tool_calls.push(WorkspaceTool::ModelComplete {
+                            prompt: format!("invalid tool directive: {error}"),
+                        });
+                    }
+                }
+                continue;
+            }
+            if let Some(rest) = trimmed.strip_prefix("codemode") {
+                let rest = rest.trim_start();
+                if rest.is_empty() {
+                    in_codemode = true;
+                } else {
+                    program.push_str(rest);
+                    program.push('\n');
+                }
+                continue;
+            }
+            if let Some(rest) = trimmed.strip_prefix("say ") {
+                response.message = Some(rest.to_string());
+            }
+        }
+        if !program.trim().is_empty() {
+            response.codemode = Some(program);
+        }
+        if response.message.is_none()
+            && response.tool_calls.is_empty()
+            && response.codemode.is_none()
+        {
+            response.message = Some(
+                self.fallback
+                    .clone()
+                    .unwrap_or_else(|| format!("ack: {}", prompt.trim())),
+            );
+        }
+        response
+    }
+}
+
+impl AgentModelBroker for FakeModelBroker {
+    fn complete(&self, request: &AgentModelRequest) -> AgentResult<AgentModelResponse> {
+        Ok(self.parse(&request.prompt))
+    }
+}
+
+/// The broker of the goof layer, used as the agent model broker.
+pub struct GoofBrokerAdapter {
+    inner: Arc<dyn crate::goofs::hooks::ModelBroker>,
+}
+
+impl GoofBrokerAdapter {
+    /// Wraps the desktop broker of the goof layer.
+    pub fn new(inner: Arc<dyn crate::goofs::hooks::ModelBroker>) -> Self {
+        Self { inner }
+    }
+}
+
+impl AgentModelBroker for GoofBrokerAdapter {
+    fn complete(&self, request: &AgentModelRequest) -> AgentResult<AgentModelResponse> {
+        let mut files = std::collections::BTreeMap::new();
+        files.insert("prompt.md".to_string(), request.prompt.clone());
+        let goof_request = crate::goofs::hooks::ModelRequest {
+            id: request.session_id.clone(),
+            kind: crate::goofs::hooks::ModelTaskKind::Draft,
+            goal: request.prompt.clone(),
+            hints: Vec::new(),
+            files,
+        };
+        let response = self.inner.complete(&goof_request)?;
+        Ok(AgentModelResponse {
+            message: response.files.get("prompt.md").cloned(),
+            tool_calls: Vec::new(),
+            codemode: None,
+        })
+    }
+}
+
+/// A broker that never answers; the release build without a configured vendor.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct UnavailableModelBroker;
+
+impl AgentModelBroker for UnavailableModelBroker {
+    fn complete(&self, _request: &AgentModelRequest) -> AgentResult<AgentModelResponse> {
+        Err(AgentError::new(
+            "model_unavailable",
+            "no model broker is configured for this profile",
+        ))
+    }
+}

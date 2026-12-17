@@ -8,3 +8,7 @@ dist/
 data/
 .DS_Store
 *.tsbuildinfo
+.pnpm-store/
+!packages/harness/dist/
+!packages/overlay-runtime/dist/
+!packages/overlay-primitives/dist/

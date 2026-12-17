@@ -1,0 +1,1525 @@
+//! Instance lifecycle and the local control loop for running goofs.
+
+use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard, RwLock};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::contract::{fingerprint, fingerprint_bytes};
+use crate::core::AppCore;
+use crate::goofs::candidate::{AcceptedContract, record_accepted_contract};
+use crate::goofs::error::{GoofError, GoofResult};
+use crate::goofs::manifest::GoofRecord;
+use crate::goofs::runtime::block_on;
+use crate::goofs::service::GoofService;
+use crate::goofs::sidecar_job::{SidecarJob, SidecarLauncher};
+use crate::overlay::{AssetCatalog, OverlayBus};
+use crate::runner::sim::TestHost;
+use crate::runner::{
+    CommandEvent, EffectOutcome, GoofRunner, GrantSet, HostEffect, HostEvent, LogicBundle,
+    PendingEffect, PsychoRunner, RunnerConfig, RunnerError, SimulationHost, StepResult,
+};
+use crate::storage::{CheckpointRecord, InstanceRecord, now_ms};
+
+/// The boot metadata of one instance, persisted so the server can render its page.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BootInfo {
+    pub instance_id: String,
+    pub goof_id: String,
+    pub name: String,
+    #[serde(default)]
+    pub view_hash: Option<String>,
+    pub initial_state: Value,
+    pub controls: Value,
+    #[serde(default)]
+    pub control_defs: Value,
+    #[serde(default)]
+    pub scene_spec: Option<Value>,
+    pub theme: Value,
+    #[serde(default)]
+    pub audio_cues: Vec<String>,
+}
+
+struct Active {
+    runner: Box<dyn GoofRunner>,
+    config: RunnerConfig,
+    grants: GrantSet,
+    bundle: LogicBundle,
+    goof_id: String,
+    build_id: String,
+    boot: BootInfo,
+    rev: i64,
+    state: Value,
+    controls: Value,
+    status: String,
+}
+
+/// The lifecycle and control loop of the running instances.
+#[derive(Clone)]
+pub struct InstanceManager {
+    core: AppCore,
+    goofs: GoofService,
+    bus: OverlayBus,
+    assets: Arc<RwLock<AssetCatalog>>,
+    active: Arc<Mutex<HashMap<String, Active>>>,
+    sim: Arc<TestHost>,
+    test_mode: bool,
+}
+
+impl std::fmt::Debug for InstanceManager {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let active = self.active.lock().map(|map| map.len()).unwrap_or(0);
+        f.debug_struct("InstanceManager")
+            .field("active", &active)
+            .field("test_mode", &self.test_mode)
+            .finish()
+    }
+}
+
+impl InstanceManager {
+    /// Builds the manager around the core services.
+    pub fn new(
+        core: AppCore,
+        goofs: GoofService,
+        bus: OverlayBus,
+        assets: Arc<RwLock<AssetCatalog>>,
+    ) -> Self {
+        let test_mode = core.mode().test_mode;
+        Self {
+            core,
+            goofs,
+            bus,
+            assets,
+            active: Arc::new(Mutex::new(HashMap::new())),
+            sim: Arc::new(TestHost::new(1)),
+            test_mode,
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, HashMap<String, Active>> {
+        self.active
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn boot_key(instance_id: &str) -> String {
+        format!("instance.boot.{instance_id}")
+    }
+
+    fn load_boot(&self, instance_id: &str) -> GoofResult<Option<BootInfo>> {
+        let Some(raw) = self.core.storage().setting(&Self::boot_key(instance_id))? else {
+            return Ok(None);
+        };
+        if raw.trim().is_empty() {
+            return Ok(None);
+        }
+        let boot: BootInfo = serde_json::from_str(&raw)
+            .map_err(|error| GoofError::new("invalid_instance", error.to_string()))?;
+        Ok(Some(boot))
+    }
+
+    fn store_boot(&self, boot: &BootInfo) -> GoofResult<()> {
+        self.core.storage().set_setting(
+            &Self::boot_key(&boot.instance_id),
+            &serde_json::to_string(boot)?,
+        )?;
+        Ok(())
+    }
+
+    /// Returns the boot metadata of one instance.
+    pub fn boot_info(&self, instance_id: &str) -> Option<BootInfo> {
+        if let Some(active) = self.lock().get(instance_id) {
+            return Some(active.boot.clone());
+        }
+        self.load_boot(instance_id).ok().flatten()
+    }
+
+    /// The current state/controls/theme snapshot of one instance for the overlay socket.
+    pub fn overlay_snapshot(&self, instance_id: &str) -> Option<Value> {
+        let map = self.lock();
+        let active = map.get(instance_id)?;
+        Some(json!({
+            "type": "state",
+            "rev": active.rev.max(0) as u64,
+            "state": active.state,
+            "controls": active.controls,
+            "theme": active.boot.theme,
+        }))
+    }
+
+    /// The current record of one instance as the test channel sees it.
+    fn info(&self, record: &InstanceRecord) -> Value {
+        let capability = self.core.known_instance_capability(&record.id);
+        let (state, controls, rev, status, boot) = {
+            let map = self.lock();
+            match map.get(&record.id) {
+                Some(active) => (
+                    active.state.clone(),
+                    active.controls.clone(),
+                    active.rev,
+                    active.status.clone(),
+                    Some(active.boot.clone()),
+                ),
+                None => {
+                    let stored = self.core.storage().durable_state(&record.id).ok().flatten();
+                    let boot = self.load_boot(&record.id).ok().flatten();
+                    let state = stored
+                        .as_ref()
+                        .map(|(state, _, _)| state.clone())
+                        .or_else(|| boot.as_ref().map(|boot| boot.initial_state.clone()))
+                        .or_else(|| serde_json::from_str(&record.state_json).ok())
+                        .unwrap_or_else(|| json!({}));
+                    let controls = boot
+                        .as_ref()
+                        .map(|boot| boot.controls.clone())
+                        .unwrap_or_else(|| json!({}));
+                    let rev = stored.as_ref().map(|(_, _, rev)| *rev).unwrap_or(0);
+                    let status = record.status.clone();
+                    (state, controls, rev, status, boot)
+                }
+            }
+        };
+        let goof_id = boot
+            .as_ref()
+            .map(|boot| boot.goof_id.clone())
+            .unwrap_or_else(|| record.goof_id.clone());
+        let name = boot
+            .as_ref()
+            .map(|boot| boot.name.clone())
+            .unwrap_or_else(|| record.name.clone());
+        json!({
+            "id": record.id,
+            "instanceId": record.id,
+            "goofId": goof_id,
+            "name": name,
+            "status": status,
+            "state": state,
+            "controls": controls,
+            "rev": rev,
+            "capability": capability,
+            "key": capability,
+            "createdAt": record.created_at,
+            "updatedAt": record.updated_at,
+        })
+    }
+
+    /// Lists every instance of the profile.
+    pub fn list(&self) -> GoofResult<Value> {
+        let records = self.core.storage().instances()?;
+        let instances: Vec<Value> = records.iter().map(|record| self.info(record)).collect();
+        Ok(json!({ "instances": instances }))
+    }
+
+    /// Returns one instance.
+    pub fn get(&self, instance_id: &str) -> GoofResult<Value> {
+        let record = self.record(instance_id)?;
+        Ok(self.info(&record))
+    }
+
+    /// The persisted state of one instance.
+    pub fn state(&self, instance_id: &str) -> GoofResult<Value> {
+        self.get(instance_id)
+    }
+
+    fn record(&self, instance_id: &str) -> GoofResult<InstanceRecord> {
+        self.core.storage().instance(instance_id)?.ok_or_else(|| {
+            GoofError::new("not_found", "instance is missing").with_path(instance_id)
+        })
+    }
+
+    /// Creates an instance record, capability and compiled overlay view.
+    pub fn create(&self, params: &Value) -> GoofResult<Value> {
+        let goof_id = param_str(params, &["goofId", "goof_id", "goof"]).ok_or_else(|| {
+            GoofError::new("invalid_request", "goofId is required").with_path("goofId")
+        })?;
+        let record = self.goofs.record(&goof_id)?;
+        let instance_id = param_str(params, &["id", "instanceId", "instance_id"])
+            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+        if instance_id.trim().is_empty() || instance_id.len() > 64 {
+            return Err(
+                GoofError::new("invalid_request", "instance id must be 1..=64 characters")
+                    .with_path("id"),
+            );
+        }
+        if self.core.storage().instance(&instance_id)?.is_some() {
+            return Err(
+                GoofError::new("conflict", "instance id already exists").with_path(instance_id)
+            );
+        }
+        let report = self.goofs.validate(&goof_id)?;
+        if !report.ok {
+            return Err(GoofError::new(
+                "validation_failed",
+                format!("the goof did not pass validation ({:?})", report.status),
+            )
+            .with_path(goof_id));
+        }
+        let initial_state = report
+            .report
+            .initial_state
+            .clone()
+            .unwrap_or_else(|| json!({}));
+        let defs = report
+            .report
+            .controls_contract
+            .clone()
+            .unwrap_or_else(|| json!({ "controls": [] }));
+        let controls = controls_map(&defs);
+        let name = param_str(params, &["name"]).unwrap_or_else(|| record.authoring.name.clone());
+        let goof_dir = self.goofs.workspace().goof_dir(&goof_id)?;
+
+        // Persist the generated manifest and accepted contract so readiness sees the checked goof.
+        if let Some(manifest) = &report.manifest {
+            let manifest_path = goof_dir.join(crate::goofs::manifest::GENERATED_FILE);
+            if !manifest_path.exists()
+                && let Ok(bytes) = serde_json::to_vec_pretty(manifest)
+            {
+                let _ = std::fs::write(&manifest_path, bytes);
+            }
+        }
+        if let Some(contract) = &report.report.state_contract {
+            let accepted = AcceptedContract {
+                contract: contract.clone(),
+                initial_state: initial_state.clone(),
+                tree_sha256: report.tree_sha256.clone(),
+                accepted_at: now_ms(),
+            };
+            let _ = record_accepted_contract(self.core.storage(), &goof_id, &accepted);
+        }
+
+        let view_hash = if goof_dir.join(&record.authoring.files().view).is_file() {
+            let (hash, _) = self.bundle_view(&instance_id, &record)?;
+            Some(hash)
+        } else {
+            None
+        };
+        let boot = BootInfo {
+            instance_id: instance_id.clone(),
+            goof_id: goof_id.clone(),
+            name: name.clone(),
+            view_hash,
+            initial_state: initial_state.clone(),
+            controls: controls.clone(),
+            control_defs: defs,
+            scene_spec: None,
+            theme: default_theme(),
+            audio_cues: Vec::new(),
+        };
+        self.store_boot(&boot)?;
+        let capability = self
+            .core
+            .instance_capability(&instance_id)
+            .map_err(|error| GoofError::new("io_error", error.to_string()))?;
+        let now = now_ms();
+        let record_row = InstanceRecord {
+            id: instance_id.clone(),
+            goof_id,
+            name,
+            status: "stopped".to_string(),
+            state_json: serde_json::to_string(&initial_state)?,
+            state_fingerprint: fingerprint(&initial_state),
+            created_at: now,
+            updated_at: now,
+        };
+        self.core.storage().upsert_instance(&record_row)?;
+        let _ = capability;
+        Ok(self.info(&record_row))
+    }
+
+    /// Starts the runner of an instance.
+    pub fn start(&self, instance_id: &str) -> GoofResult<Value> {
+        let record = self.record(instance_id)?;
+        let goof_id = record.goof_id.clone();
+        let boot = match self.load_boot(instance_id)? {
+            Some(boot) => boot,
+            None => {
+                return Err(GoofError::new(
+                    "invalid_instance",
+                    "the instance has no boot metadata",
+                )
+                .with_path(instance_id));
+            }
+        };
+        if self.lock().contains_key(instance_id) {
+            return self.get(instance_id);
+        }
+        let goof_record = self.goofs.record(&goof_id)?;
+        let build_id = goof_record.tree_sha256.clone();
+        let logic = self.bundle_logic(instance_id, &goof_record, &build_id)?;
+        let grants = grants_for(&goof_record)?;
+        let mut config = RunnerConfig::new(instance_id, &goof_id, &build_id);
+        config.test_mode = self.test_mode;
+        let mut runner = PsychoRunner::new();
+        runner
+            .load(&logic, &config, &grants)
+            .map_err(runner_error)?;
+        let stored = self
+            .core
+            .storage()
+            .durable_state(instance_id)?
+            .map(|(state, _, _)| state);
+        let state = stored.unwrap_or_else(|| boot.initial_state.clone());
+        let controls = boot.controls.clone();
+        runner.preset_host_state(state.clone(), controls.clone());
+        runner.start().map_err(runner_error)?;
+        let rev = self
+            .core
+            .storage()
+            .durable_state(instance_id)?
+            .map(|(_, _, rev)| rev)
+            .unwrap_or(1)
+            .max(1);
+        let mut boot = boot;
+        boot.initial_state = state.clone();
+        boot.controls = controls.clone();
+        boot.scene_spec = None;
+        self.store_boot(&boot)?;
+        let active = Active {
+            runner: Box::new(runner),
+            config,
+            grants,
+            bundle: logic,
+            goof_id: goof_id.clone(),
+            build_id: build_id.clone(),
+            boot: boot.clone(),
+            rev,
+            state: state.clone(),
+            controls: controls.clone(),
+            status: "running".to_string(),
+        };
+        {
+            let mut map = self.lock();
+            map.insert(instance_id.to_string(), active);
+        }
+        self.bus.clear_scenes(instance_id);
+        self.persist_state(instance_id, &goof_id, &state, &controls)?;
+        let mut updated = record;
+        updated.status = "running".to_string();
+        updated.state_json = serde_json::to_string(&state)?;
+        updated.state_fingerprint = fingerprint(&state);
+        updated.updated_at = now_ms();
+        self.core.storage().upsert_instance(&updated)?;
+        self.broadcast_state(instance_id, rev, &state, &controls, &boot.theme);
+        self.broadcast_controls(instance_id, rev, &controls);
+        self.get(instance_id)
+    }
+
+    /// Stops the runner of an instance.
+    pub fn stop(&self, instance_id: &str) -> GoofResult<Value> {
+        let mut record = self.record(instance_id)?;
+        let active = self.lock().remove(instance_id);
+        self.bus.clear_scenes(instance_id);
+        if let Some(mut active) = active {
+            let _ = active.runner.stop();
+            if let Ok(()) = self.persist_state(
+                instance_id,
+                &active.goof_id,
+                &active.state,
+                &active.controls,
+            ) {
+                record.state_json = serde_json::to_string(&active.state)?;
+                record.state_fingerprint = fingerprint(&active.state);
+            }
+        }
+        record.status = "stopped".to_string();
+        record.updated_at = now_ms();
+        self.core.storage().upsert_instance(&record)?;
+        self.get(instance_id)
+    }
+
+    /// Deletes an instance and its private state.
+    pub fn delete(&self, instance_id: &str) -> GoofResult<Value> {
+        let _ = self.record(instance_id)?;
+        if let Some(mut active) = self.lock().remove(instance_id) {
+            let _ = active.runner.stop();
+        }
+        self.bus.clear_scenes(instance_id);
+        self.core.storage().delete_instance(instance_id)?;
+        let boot_key = Self::boot_key(instance_id);
+        self.core.storage().with_writer(|conn| {
+            conn.execute(
+                "DELETE FROM durable_state WHERE instance_id = ?1",
+                rusqlite::params![instance_id],
+            )?;
+            conn.execute(
+                "DELETE FROM checkpoints WHERE instance_id = ?1",
+                rusqlite::params![instance_id],
+            )?;
+            conn.execute(
+                "DELETE FROM settings WHERE key = ?1",
+                rusqlite::params![boot_key],
+            )?;
+            Ok(())
+        })?;
+        {
+            let mut config = self.core.config_mut();
+            config.instances.remove(instance_id);
+            config.updated_at = now_ms();
+        }
+        self.core
+            .save_config()
+            .map_err(|error| GoofError::new("io_error", error.to_string()))?;
+        Ok(json!({ "deleted": true, "id": instance_id }))
+    }
+
+    /// Pushes a host event into an instance and drains its effects.
+    pub fn event(&self, params: &Value) -> GoofResult<Value> {
+        let instance_id =
+            param_str(params, &["instanceId", "instance_id", "id"]).ok_or_else(|| {
+                GoofError::new("invalid_request", "instanceId is required").with_path("instanceId")
+            })?;
+        let event_value = params
+            .get("event")
+            .cloned()
+            .unwrap_or_else(|| params.clone());
+        let at = param_i64(params, &["atMs", "at_ms", "nowMs", "now_ms"]).unwrap_or_else(now_ms);
+        let event = host_event_from_value(&event_value, at)?;
+        self.apply_event(&instance_id, event, at)
+    }
+
+    /// Sets one or more controls and pushes control events into the runner.
+    pub fn set_controls(&self, params: &Value) -> GoofResult<Value> {
+        let instance_id =
+            param_str(params, &["instanceId", "instance_id", "id"]).ok_or_else(|| {
+                GoofError::new("invalid_request", "instanceId is required").with_path("instanceId")
+            })?;
+        let mut updates: Vec<(String, Value)> = Vec::new();
+        if let Some(map) = params.get("controls").and_then(Value::as_object) {
+            for (key, value) in map {
+                updates.push((key.clone(), value.clone()));
+            }
+        } else {
+            let id =
+                param_str(params, &["controlId", "control_id", "id", "name"]).ok_or_else(|| {
+                    GoofError::new("invalid_request", "controlId is required")
+                        .with_path("controlId")
+                })?;
+            let value = params
+                .get("value")
+                .cloned()
+                .or_else(|| params.get("enabled").cloned())
+                .unwrap_or(Value::Bool(true));
+            updates.push((id, value));
+        }
+        if updates.is_empty() {
+            return Err(GoofError::new(
+                "invalid_request",
+                "no controls were supplied",
+            ));
+        }
+        let now = param_i64(params, &["atMs", "at_ms", "nowMs", "now_ms"]).unwrap_or_else(now_ms);
+        // Validate the instance exists before mutating the active runner.
+        let record = self.record(&instance_id)?;
+        let mut boot = self.load_boot(&instance_id)?.unwrap_or(BootInfo {
+            instance_id: instance_id.clone(),
+            goof_id: record.goof_id.clone(),
+            name: record.name.clone(),
+            view_hash: None,
+            initial_state: json!({}),
+            controls: json!({}),
+            control_defs: json!({ "controls": [] }),
+            scene_spec: None,
+            theme: default_theme(),
+            audio_cues: Vec::new(),
+        });
+        if let Some(controls) = boot.controls.as_object_mut() {
+            for (id, value) in &updates {
+                controls.insert(id.clone(), value.clone());
+            }
+        }
+        self.store_boot(&boot)?;
+        {
+            let mut map = self.lock();
+            if let Some(active) = map.get_mut(&instance_id) {
+                if let Some(controls) = active.controls.as_object_mut() {
+                    for (id, value) in &updates {
+                        controls.insert(id.clone(), value.clone());
+                    }
+                }
+                active.boot.controls = boot.controls.clone();
+            }
+        }
+        let mut last = json!({});
+        for (id, value) in updates {
+            last = self.apply_event(&instance_id, HostEvent::Control { id, value }, now)?;
+        }
+        Ok(last)
+    }
+
+    fn apply_event(&self, instance_id: &str, event: HostEvent, at_ms: i64) -> GoofResult<Value> {
+        let record = self.record(instance_id)?;
+        let mut map = self.lock();
+        let Some(active) = map.get_mut(instance_id) else {
+            return Err(
+                GoofError::new("instance_not_running", "the instance is not running")
+                    .with_path(instance_id),
+            );
+        };
+        active.runner.push_event(event).map_err(runner_error)?;
+        active.runner.tick(at_ms).map_err(runner_error)?;
+        let effects = self.drain_effects(instance_id, active, at_ms)?;
+        let emitted = active.runner.drain_emitted();
+        let mut state = active.runner.state();
+        // Preserve host controls alongside the runner control projection.
+        let projected = active.runner.controls();
+        let mut controls = active.controls.clone();
+        if let (Some(target), Some(source)) = (controls.as_object_mut(), projected.as_object()) {
+            for (key, value) in source {
+                target.entry(key.clone()).or_insert_with(|| value.clone());
+            }
+        } else if projected.is_object() {
+            controls = projected;
+        }
+        if !state.is_object() {
+            state = active.state.clone();
+        }
+        active.state = state.clone();
+        active.controls = controls.clone();
+        active.boot.initial_state = state.clone();
+        active.boot.controls = controls.clone();
+        active.rev = active.rev.saturating_add(1);
+        let rev = active.rev;
+        let goof_id = active.goof_id.clone();
+        let theme = active.boot.theme.clone();
+        drop(map);
+        self.persist_state(instance_id, &goof_id, &state, &controls)?;
+        let mut boot = self
+            .load_boot(instance_id)?
+            .unwrap_or_else(|| active_boot_placeholder(instance_id, &goof_id, &record.name));
+        boot.initial_state = state.clone();
+        boot.controls = controls.clone();
+        let _ = self.store_boot(&boot);
+        self.broadcast_state(instance_id, rev, &state, &controls, &theme);
+        self.broadcast_controls(instance_id, rev, &controls);
+        Ok(json!({
+            "instanceId": instance_id,
+            "goofId": goof_id,
+            "state": state,
+            "controls": controls,
+            "rev": rev,
+            "effects": effects,
+            "emitted": emitted,
+            "status": "running",
+        }))
+    }
+
+    fn drain_effects(
+        &self,
+        instance_id: &str,
+        active: &mut Active,
+        at_ms: i64,
+    ) -> GoofResult<Vec<Value>> {
+        let mut seen: Vec<Value> = Vec::new();
+        for _ in 0..32 {
+            let pending = active.runner.pending_effects();
+            if pending.is_empty() {
+                break;
+            }
+            for PendingEffect { id, effect } in pending {
+                let (outcome, overlay) = self.resolve_effect(&effect, at_ms);
+                if let Some(message) = overlay {
+                    if message.get("type").and_then(Value::as_str) == Some("scene.spec") {
+                        active.boot.scene_spec = message.get("spec").cloned();
+                        let _ = self.store_boot(&active.boot);
+                    }
+                    self.bus.publish_value(instance_id, message);
+                }
+                seen.push(json!({ "id": id, "effect": effect }));
+                let _ = active.runner.settle_effect(&id, outcome);
+            }
+        }
+        Ok(seen)
+    }
+
+    fn resolve_effect(&self, effect: &HostEffect, at_ms: i64) -> (EffectOutcome, Option<Value>) {
+        match effect {
+            HostEffect::SceneDraw {
+                scene_id,
+                spec,
+                generation,
+            } => {
+                let generation = generation.unwrap_or(1).max(0) as u64;
+                (
+                    EffectOutcome::ok(json!({
+                        "accepted": true,
+                        "sceneId": scene_id,
+                        "generation": generation,
+                    })),
+                    Some(json!({
+                        "type": "scene.spec",
+                        "sceneId": scene_id,
+                        "generation": generation,
+                        "spec": spec,
+                    })),
+                )
+            }
+            HostEffect::SceneBatch {
+                scene_id,
+                summary,
+                bytes_b64,
+            } => {
+                let generation = summary
+                    .get("generation")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(1);
+                let seq = summary.get("seq").and_then(Value::as_u64).unwrap_or(1);
+                (
+                    EffectOutcome::ok(json!({ "accepted": true })),
+                    Some(json!({
+                        "type": "scene.batch",
+                        "sceneId": scene_id,
+                        "generation": generation,
+                        "seq": seq,
+                        "bytes": bytes_b64,
+                    })),
+                )
+            }
+            HostEffect::SceneCommand { command } => {
+                let scene_id = command
+                    .get("sceneId")
+                    .and_then(Value::as_str)
+                    .unwrap_or("scene-0")
+                    .to_string();
+                let command = match command.as_object() {
+                    Some(object) => {
+                        let mut copy = object.clone();
+                        copy.remove("sceneId");
+                        Value::Object(copy)
+                    }
+                    None => command.clone(),
+                };
+                (
+                    EffectOutcome::ok(json!({ "accepted": true })),
+                    Some(json!({
+                        "type": "scene.command",
+                        "sceneId": scene_id,
+                        "command": command,
+                    })),
+                )
+            }
+            HostEffect::AudioPlay { asset, .. } => (
+                EffectOutcome::ok(json!({
+                    "played": true,
+                    "code": "played",
+                    "cue": asset,
+                })),
+                None,
+            ),
+            other if self.test_mode => match self.sim.simulate(other, at_ms) {
+                Ok(value) => (EffectOutcome::ok(value), None),
+                Err(error) => (EffectOutcome::failed(error.tag, error.message), None),
+            },
+            _ => (
+                EffectOutcome::failed(
+                    "integration_unavailable",
+                    "no live integration is wired for this binding",
+                ),
+                None,
+            ),
+        }
+    }
+
+    fn persist_state(
+        &self,
+        instance_id: &str,
+        goof_id: &str,
+        state: &Value,
+        controls: &Value,
+    ) -> GoofResult<()> {
+        let fp = fingerprint(state);
+        self.core
+            .storage()
+            .save_durable_state(instance_id, goof_id, state, &fp)?;
+        let mut record = self.record(instance_id)?;
+        record.state_json = serde_json::to_string(state)?;
+        record.state_fingerprint = fp;
+        record.updated_at = now_ms();
+        self.core.storage().upsert_instance(&record)?;
+        if let Ok(Some(mut boot)) = self.load_boot(instance_id)
+            && (boot.controls != *controls || boot.initial_state != *state)
+        {
+            boot.controls = controls.clone();
+            boot.initial_state = state.clone();
+            let _ = self.store_boot(&boot);
+        }
+        Ok(())
+    }
+
+    fn broadcast_state(
+        &self,
+        instance_id: &str,
+        rev: i64,
+        state: &Value,
+        controls: &Value,
+        theme: &Value,
+    ) {
+        self.bus.publish_value(
+            instance_id,
+            json!({
+                "type": "state",
+                "rev": rev.max(0) as u64,
+                "state": state,
+                "controls": controls,
+                "theme": theme,
+            }),
+        );
+    }
+
+    fn broadcast_controls(&self, instance_id: &str, rev: i64, controls: &Value) {
+        self.bus.publish_value(
+            instance_id,
+            json!({
+                "type": "controls",
+                "rev": rev.max(0) as u64,
+                "controls": controls,
+            }),
+        );
+    }
+
+    /// The overlay page metadata for one instance.
+    pub fn preview(&self, params: &Value) -> GoofResult<Value> {
+        let instance_id = param_str(params, &["instanceId", "instance_id", "id"]);
+        if let Some(instance_id) = instance_id {
+            let record = self.record(&instance_id)?;
+            let info = self.info(&record);
+            let boot = self.boot_info(&instance_id);
+            let capability = self.core.known_instance_capability(&instance_id);
+            return Ok(json!({
+                "instance": info,
+                "boot": boot,
+                "capability": capability,
+                "url": capability.as_ref().map(|key| format!("/obs/{instance_id}?key={key}")),
+            }));
+        }
+        let goof_id = param_str(params, &["goofId", "goof_id", "goof"])
+            .ok_or_else(|| GoofError::new("invalid_request", "instanceId or goofId is required"))?;
+        let report = self.goofs.validate(&goof_id)?;
+        let defs = report
+            .report
+            .controls_contract
+            .clone()
+            .unwrap_or_else(|| json!({"controls":[]}));
+        let controls = controls_map(&defs);
+        Ok(json!({
+            "goofId": goof_id,
+            "state": report.report.initial_state.unwrap_or_else(|| json!({})),
+            "controls": controls,
+            "theme": default_theme(),
+            "ok": report.ok,
+        }))
+    }
+
+    /// Pushes a Twitch event into every running instance.
+    pub fn deliver_twitch_event(&self, kind: &str, payload: Value) -> Value {
+        let ids: Vec<String> = {
+            let map = self.lock();
+            map.iter()
+                .filter(|(_, active)| active.status == "running")
+                .map(|(id, _)| id.clone())
+                .collect()
+        };
+        let mut updated = Vec::new();
+        for id in ids {
+            let event = HostEvent::Twitch {
+                kind: kind.to_string(),
+                payload: payload.clone(),
+            };
+            if self.apply_event(&id, event, now_ms()).is_ok() {
+                updated.push(id);
+            }
+        }
+        Value::Array(updated.into_iter().map(Value::String).collect())
+    }
+
+    /// Runs the approved scenarios of a goof through the Rust runner.
+    pub fn run_scenarios(&self, params: &Value) -> GoofResult<Value> {
+        let goof_id = if let Some(id) = param_str(params, &["instanceId", "instance_id"]) {
+            self.record(&id)?.goof_id
+        } else {
+            param_str(params, &["goofId", "goof_id", "goof"]).ok_or_else(|| {
+                GoofError::new("invalid_request", "goofId or instanceId is required")
+            })?
+        };
+        let record = self.goofs.record(&goof_id)?;
+        let build_id = record.tree_sha256.clone();
+        let logic = self.bundle_logic_for_record("scenario", &record, &build_id)?;
+        let dir = record.path.clone();
+        let test_file = record
+            .authoring
+            .files()
+            .test
+            .ok_or_else(|| GoofError::new("not_found", "the goof declares no scenario file"))?;
+        let source = std::fs::read_to_string(dir.join(&test_file)).map_err(|error| {
+            GoofError::new("not_found", format!("scenario file is missing: {error}"))
+                .with_path(test_file)
+        })?;
+        let config = RunnerConfig::for_test(&goof_id, &goof_id, &build_id, 1);
+        let mut grants = GrantSet::for_digest(build_id);
+        for binding in crate::runner::BINDINGS {
+            grants.allow(binding.action, "*");
+        }
+        let runner = crate::runner::ScenarioRunner::new(config).with_grants(grants);
+        let mut reports = runner
+            .run_source(&logic, &source)
+            .map_err(|error| GoofError::new(error.tag, error.message))?;
+        if let Some(scenario_id) = param_str(params, &["scenarioId", "scenario_id"]) {
+            reports.retain(|report| report.scenario_id == scenario_id);
+        }
+        let ok = reports.iter().all(|report| report.ok);
+        let results: Vec<Value> = reports
+            .iter()
+            .map(|report| {
+                json!({
+                    "id": report.scenario_id,
+                    "scenarioId": report.scenario_id,
+                    "ok": report.ok,
+                    "failures": report.failures,
+                    "calls": report.calls,
+                    "finalState": report.final_state,
+                })
+            })
+            .collect();
+        Ok(json!({ "goofId": goof_id, "ok": ok, "results": results }))
+    }
+
+    /// Takes a same-build snapshot of an active runner.
+    pub fn snapshot(&self, params: &Value) -> GoofResult<Value> {
+        let instance_id =
+            param_str(params, &["instanceId", "instance_id", "id"]).ok_or_else(|| {
+                GoofError::new("invalid_request", "instanceId is required").with_path("instanceId")
+            })?;
+        let map = self.lock();
+        let active = map.get(&instance_id).ok_or_else(|| {
+            GoofError::new("instance_not_running", "the instance is not running")
+                .with_path(instance_id.clone())
+        })?;
+        let bytes = active.runner.snapshot().map_err(runner_error)?;
+        let record = CheckpointRecord {
+            id: format!("cp-{}", uuid::Uuid::new_v4()),
+            instance_id: instance_id.clone(),
+            goof_id: active.goof_id.clone(),
+            build_id: active.build_id.clone(),
+            parent_id: None,
+            snapshot: bytes.clone(),
+            fingerprint: fingerprint(&active.state),
+            created_at: now_ms(),
+        };
+        self.core.storage().insert_checkpoint(&record)?;
+        Ok(json!({
+            "instanceId": instance_id,
+            "checkpointId": record.id,
+            "bytesBase64": crate::runner::checkpoint::encode_vm(&bytes),
+            "fingerprint": record.fingerprint,
+            "state": active.state,
+            "controls": active.controls,
+        }))
+    }
+
+    /// Restores an active runner from a snapshot or checkpoint.
+    pub fn restore(&self, params: &Value) -> GoofResult<Value> {
+        let instance_id =
+            param_str(params, &["instanceId", "instance_id", "id"]).ok_or_else(|| {
+                GoofError::new("invalid_request", "instanceId is required").with_path("instanceId")
+            })?;
+        let bytes = if let Some(encoded) =
+            param_str(params, &["bytesBase64", "bytes_base64", "snapshot"])
+        {
+            crate::runner::checkpoint::decode_vm(&encoded)
+                .map_err(|error| GoofError::new("invalid_request", error.to_string()))?
+        } else if let Some(checkpoint_id) = param_str(params, &["checkpointId", "checkpoint_id"]) {
+            self.core
+                .storage()
+                .checkpoint(&checkpoint_id)?
+                .ok_or_else(|| {
+                    GoofError::new("not_found", "checkpoint is missing").with_path(checkpoint_id)
+                })?
+                .snapshot
+        } else {
+            return Err(GoofError::new(
+                "invalid_request",
+                "bytesBase64 or checkpointId is required",
+            ));
+        };
+        let mut map = self.lock();
+        let active = map.get_mut(&instance_id).ok_or_else(|| {
+            GoofError::new("instance_not_running", "the instance is not running")
+                .with_path(instance_id.clone())
+        })?;
+        active.runner.restore(&bytes).map_err(runner_error)?;
+        let state = active.runner.state();
+        let controls = active.controls.clone();
+        active.state = state.clone();
+        active.boot.initial_state = state.clone();
+        active.boot.controls = controls.clone();
+        active.rev = active.rev.saturating_add(1);
+        let rev = active.rev;
+        let goof_id = active.goof_id.clone();
+        let theme = active.boot.theme.clone();
+        drop(map);
+        self.persist_state(&instance_id, &goof_id, &state, &controls)?;
+        self.broadcast_state(&instance_id, rev, &state, &controls, &theme);
+        self.broadcast_controls(&instance_id, rev, &controls);
+        Ok(json!({
+            "instanceId": instance_id,
+            "state": state,
+            "controls": controls,
+            "rev": rev,
+        }))
+    }
+
+    /// Runs one step of an active runner.
+    pub fn step(&self, params: &Value) -> GoofResult<Value> {
+        let instance_id =
+            param_str(params, &["instanceId", "instance_id", "id"]).ok_or_else(|| {
+                GoofError::new("invalid_request", "instanceId is required").with_path("instanceId")
+            })?;
+        let at = param_i64(params, &["atMs", "at_ms", "nowMs", "now_ms"]).unwrap_or_else(now_ms);
+        let mut map = self.lock();
+        let active = map.get_mut(&instance_id).ok_or_else(|| {
+            GoofError::new("instance_not_running", "the instance is not running")
+                .with_path(instance_id.clone())
+        })?;
+        let result: StepResult = active.runner.step().map_err(runner_error)?;
+        let effects = self.drain_effects(&instance_id, active, at)?;
+        let state = active.runner.state();
+        let controls = active.controls.clone();
+        active.state = state.clone();
+        active.boot.initial_state = state.clone();
+        active.boot.controls = controls.clone();
+        active.rev = active.rev.saturating_add(1);
+        let rev = active.rev;
+        let goof_id = active.goof_id.clone();
+        let theme = active.boot.theme.clone();
+        drop(map);
+        self.persist_state(&instance_id, &goof_id, &state, &controls)?;
+        self.broadcast_state(&instance_id, rev, &state, &controls, &theme);
+        self.broadcast_controls(&instance_id, rev, &controls);
+        Ok(json!({
+            "instanceId": instance_id,
+            "state": state,
+            "controls": controls,
+            "rev": rev,
+            "done": result.done,
+            "delivered": result.delivered,
+            "quiescent": result.quiescent,
+            "taskErrors": result.task_errors,
+            "effects": effects,
+        }))
+    }
+
+    /// Forks a branch of an active instance at its current checkpoint.
+    pub fn fork(&self, params: &Value) -> GoofResult<Value> {
+        let instance_id =
+            param_str(params, &["instanceId", "instance_id", "id"]).ok_or_else(|| {
+                GoofError::new("invalid_request", "instanceId is required").with_path("instanceId")
+            })?;
+        let label = param_str(params, &["label", "name"]).unwrap_or_else(|| "fork".to_string());
+        let map = self.lock();
+        let active = map.get(&instance_id).ok_or_else(|| {
+            GoofError::new("instance_not_running", "the instance is not running")
+                .with_path(instance_id.clone())
+        })?;
+        let bytes = active.runner.snapshot().map_err(runner_error)?;
+        let mut config = active.config.clone();
+        config.instance_id = format!("{}-{}", instance_id, label);
+        let mut branch = PsychoRunner::new();
+        branch
+            .load(&active.bundle, &config, &active.grants)
+            .map_err(runner_error)?;
+        branch.restore(&bytes).map_err(runner_error)?;
+        let state = branch.state();
+        let controls = branch.controls();
+        Ok(json!({
+            "instanceId": instance_id,
+            "label": label,
+            "state": state,
+            "controls": controls,
+        }))
+    }
+
+    fn bundle_logic(
+        &self,
+        instance_id: &str,
+        record: &GoofRecord,
+        build_id: &str,
+    ) -> GoofResult<LogicBundle> {
+        self.bundle_logic_for_record(instance_id, record, build_id)
+    }
+
+    fn bundle_logic_for_record(
+        &self,
+        instance_id: &str,
+        record: &GoofRecord,
+        build_id: &str,
+    ) -> GoofResult<LogicBundle> {
+        let launcher = SidecarLauncher::resolve(&self.core.paths().resources);
+        let dir = record.path.clone();
+        let entry = record.authoring.files().logic;
+        let out_dir = self.core.paths().root.join("instances").join(instance_id);
+        std::fs::create_dir_all(&out_dir)?;
+        let out = out_dir.join("logic.js");
+        let scratch = crate::sidecar::create_scratch_dir(
+            &self.core.paths().scratch,
+            &format!(
+                "bundle-logic-{}-{}",
+                safe_name(instance_id),
+                uuid::Uuid::new_v4().simple()
+            ),
+        )
+        .map_err(|error| GoofError::new("io_error", error.to_string()))?;
+        let dir_for_job = dir.clone();
+        let out_for_job = out.clone();
+        let scratch_for_job = scratch.clone();
+        block_on(async move {
+            let mut job = SidecarJob::spawn(
+                &launcher,
+                &scratch_for_job,
+                Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            )
+            .await?;
+            let mut progress = |_: &str, _: &str, _: u8| {};
+            let result = job
+                .bundle_logic(&dir_for_job, &entry, &out_for_job, &mut progress)
+                .await;
+            job.shutdown().await;
+            result
+        })?;
+        let bytes = std::fs::read(&out)?;
+        let source = String::from_utf8(bytes)
+            .map_err(|error| GoofError::new("bundle_failed", error.to_string()))?;
+        let _ = dir;
+        let _ = scratch;
+        Ok(LogicBundle::new(record.id.clone(), build_id, source))
+    }
+
+    fn bundle_view(&self, instance_id: &str, record: &GoofRecord) -> GoofResult<(String, PathBuf)> {
+        let launcher = SidecarLauncher::resolve(&self.core.paths().resources);
+        let dir = record.path.clone();
+        let entry = record.authoring.files().view;
+        let out_dir = self.core.paths().root.join("instances").join(instance_id);
+        std::fs::create_dir_all(&out_dir)?;
+        let out = out_dir.join("view.js");
+        let scratch = crate::sidecar::create_scratch_dir(
+            &self.core.paths().scratch,
+            &format!(
+                "bundle-view-{}-{}",
+                safe_name(instance_id),
+                uuid::Uuid::new_v4().simple()
+            ),
+        )
+        .map_err(|error| GoofError::new("io_error", error.to_string()))?;
+        let dir_for_job = dir.clone();
+        let out_for_job = out.clone();
+        let scratch_for_job = scratch.clone();
+        let artifact = block_on(async move {
+            let mut job = SidecarJob::spawn(
+                &launcher,
+                &scratch_for_job,
+                Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            )
+            .await?;
+            let mut progress = |_: &str, _: &str, _: u8| {};
+            let result = job
+                .bundle_view(&dir_for_job, &entry, &out_for_job, &mut progress)
+                .await;
+            job.shutdown().await;
+            result
+        })?;
+        let path = artifact.out_file;
+        let bytes = std::fs::read(&path)?;
+        let hash = fingerprint_bytes(&bytes);
+        {
+            let mut assets = self
+                .assets
+                .write()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if !assets.insert_file(&hash, path.clone(), "text/javascript; charset=utf-8") {
+                return Err(GoofError::new(
+                    "invalid_asset",
+                    "the view bundle hash is not safe",
+                ));
+            }
+        }
+        let _ = dir;
+        Ok((hash, path))
+    }
+}
+
+fn active_boot_placeholder(instance_id: &str, goof_id: &str, name: &str) -> BootInfo {
+    BootInfo {
+        instance_id: instance_id.to_string(),
+        goof_id: goof_id.to_string(),
+        name: name.to_string(),
+        view_hash: None,
+        initial_state: json!({}),
+        controls: json!({}),
+        control_defs: json!({ "controls": [] }),
+        scene_spec: None,
+        theme: default_theme(),
+        audio_cues: Vec::new(),
+    }
+}
+
+fn safe_name(value: &str) -> String {
+    value
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' {
+                ch
+            } else {
+                '-'
+            }
+        })
+        .take(48)
+        .collect()
+}
+
+fn controls_map(contract: &Value) -> Value {
+    let mut map = BTreeMap::new();
+    if let Some(list) = contract.get("controls").and_then(Value::as_array) {
+        for control in list {
+            let Some(id) = control.get("id").and_then(Value::as_str) else {
+                continue;
+            };
+            let value = if let Some(default) = control.get("default") {
+                default.clone()
+            } else {
+                match control.get("kind").and_then(Value::as_str) {
+                    Some("slider") => control.get("min").cloned().unwrap_or(json!(0)),
+                    Some("toggle") => json!(false),
+                    Some("select") => control
+                        .get("options")
+                        .and_then(Value::as_array)
+                        .and_then(|options| options.first())
+                        .cloned()
+                        .unwrap_or_else(|| json!("")),
+                    Some("text") => json!(""),
+                    _ => json!(true),
+                }
+            };
+            map.insert(id.to_string(), value);
+        }
+    }
+    Value::Object(map.into_iter().collect())
+}
+
+fn grants_for(record: &GoofRecord) -> GoofResult<GrantSet> {
+    let mut grants = GrantSet::for_digest(record.tree_sha256.clone());
+    grants.allow("state.read", "*");
+    grants.allow("state.write", "*");
+    grants.allow("controls.update", "*");
+    for permission in &record.authoring.permissions {
+        let value = serde_json::to_value(permission)?;
+        let action = value
+            .get("action")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let effect = value
+            .get("effect")
+            .and_then(Value::as_str)
+            .unwrap_or("allow");
+        if effect == "allow" && !action.is_empty() {
+            grants.allow(action, permission.resource.clone());
+        }
+    }
+    Ok(grants)
+}
+
+fn runner_error(error: RunnerError) -> GoofError {
+    let tag = error.tag().to_string();
+    let retryable = error.retryable();
+    let mut out = GoofError::new(tag, error.to_string());
+    if retryable {
+        out = out.retryable();
+    }
+    out
+}
+
+fn param_lookup<'a>(params: &'a Value, keys: &[&str]) -> Option<&'a Value> {
+    let map = params.as_object()?;
+    for key in keys {
+        if let Some(value) = map.get(*key) {
+            return Some(value);
+        }
+        let snake: String = key
+            .chars()
+            .enumerate()
+            .flat_map(|(index, ch)| {
+                if ch.is_ascii_uppercase() {
+                    let mut out = Vec::new();
+                    if index > 0 {
+                        out.push('_');
+                    }
+                    out.push(ch.to_ascii_lowercase());
+                    out
+                } else {
+                    vec![ch]
+                }
+            })
+            .collect();
+        if let Some(value) = map.get(&snake) {
+            return Some(value);
+        }
+    }
+    None
+}
+
+fn param_str(params: &Value, keys: &[&str]) -> Option<String> {
+    param_lookup(params, keys)
+        .and_then(Value::as_str)
+        .map(str::to_string)
+}
+
+fn param_i64(params: &Value, keys: &[&str]) -> Option<i64> {
+    param_lookup(params, keys).and_then(|value| {
+        value
+            .as_i64()
+            .or_else(|| value.as_f64().map(|number| number as i64))
+    })
+}
+
+fn host_event_from_value(value: &Value, at_ms: i64) -> GoofResult<HostEvent> {
+    let kind = value
+        .get("type")
+        .or_else(|| value.get("eventType"))
+        .and_then(Value::as_str)
+        .unwrap_or("chat");
+    match kind {
+        "chat" | "message" => {
+            let message = value.get("message");
+            let channel = value
+                .get("channel")
+                .or_else(|| message.and_then(|m| m.get("channel")))
+                .and_then(Value::as_str)
+                .unwrap_or("twitch")
+                .to_string();
+            let user = value
+                .get("user")
+                .or_else(|| value.get("author"))
+                .or_else(|| message.and_then(|m| m.get("author")))
+                .or_else(|| message.and_then(|m| m.get("user")))
+                .and_then(Value::as_str)
+                .unwrap_or("viewer")
+                .to_string();
+            let text = value
+                .get("text")
+                .or_else(|| value.get("body"))
+                .or_else(|| message.and_then(|m| m.get("body")))
+                .or_else(|| message.and_then(|m| m.get("text")))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let id = value
+                .get("id")
+                .or_else(|| message.and_then(|m| m.get("id")))
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            let badges = value
+                .get("badges")
+                .or_else(|| message.and_then(|m| m.get("badges")))
+                .and_then(Value::as_array)
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default();
+            let is_mod = value
+                .get("isMod")
+                .or_else(|| value.get("is_mod"))
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let is_subscriber = value
+                .get("isSubscriber")
+                .or_else(|| value.get("is_subscriber"))
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            Ok(HostEvent::Chat {
+                channel,
+                user,
+                text,
+                id,
+                badges,
+                is_mod,
+                is_subscriber,
+            })
+        }
+        "command" => {
+            let command_value = value.get("command").cloned().unwrap_or(Value::Null);
+            let command: CommandEvent = if command_value.is_object() {
+                serde_json::from_value(command_value)
+                    .map_err(|error| GoofError::new("invalid_request", error.to_string()))?
+            } else {
+                let name = command_value
+                    .as_str()
+                    .or_else(|| value.get("name").and_then(Value::as_str))
+                    .unwrap_or("command")
+                    .trim_start_matches('!')
+                    .to_string();
+                let raw = value
+                    .get("raw")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+                    .unwrap_or_else(|| format!("!{name}"));
+                CommandEvent {
+                    name,
+                    alias: None,
+                    args: value
+                        .get("args")
+                        .and_then(Value::as_object)
+                        .map(|map| {
+                            map.iter()
+                                .map(|(key, value)| (key.clone(), value.clone()))
+                                .collect()
+                        })
+                        .unwrap_or_default(),
+                    raw,
+                    channel: value
+                        .get("channel")
+                        .and_then(Value::as_str)
+                        .unwrap_or("twitch")
+                        .to_string(),
+                    user: value
+                        .get("user")
+                        .or_else(|| value.get("author"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("viewer")
+                        .to_string(),
+                    at_ms,
+                }
+            };
+            let channel = value
+                .get("channel")
+                .and_then(Value::as_str)
+                .unwrap_or(&command.channel)
+                .to_string();
+            let user = value
+                .get("user")
+                .and_then(Value::as_str)
+                .unwrap_or(&command.user)
+                .to_string();
+            Ok(HostEvent::Command {
+                channel,
+                user,
+                command,
+            })
+        }
+        "twitch" => {
+            let twitch_kind = value
+                .get("kind")
+                .or_else(|| value.get("name"))
+                .and_then(Value::as_str)
+                .unwrap_or("event")
+                .to_string();
+            let payload = value
+                .get("payload")
+                .cloned()
+                .unwrap_or_else(|| value.clone());
+            Ok(HostEvent::Twitch {
+                kind: twitch_kind,
+                payload,
+            })
+        }
+        "custom" => Ok(HostEvent::Custom {
+            name: value
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("event")
+                .to_string(),
+            payload: value
+                .get("payload")
+                .cloned()
+                .unwrap_or_else(|| value.clone()),
+        }),
+        "control" => Ok(HostEvent::Control {
+            id: value
+                .get("id")
+                .or_else(|| value.get("controlId"))
+                .and_then(Value::as_str)
+                .unwrap_or("control")
+                .to_string(),
+            value: value.get("value").cloned().unwrap_or(Value::Bool(true)),
+        }),
+        "tick" => Ok(HostEvent::Tick {
+            now_ms: param_i64(value, &["nowMs", "now_ms", "atMs"]).unwrap_or(at_ms),
+        }),
+        "timer" => Ok(HostEvent::Timer {
+            now_ms: param_i64(value, &["nowMs", "now_ms", "atMs"]).unwrap_or(at_ms),
+            id: value.get("id").and_then(Value::as_str).map(str::to_string),
+        }),
+        "scene" => Ok(HostEvent::Scene {
+            spec: value.get("spec").cloned().unwrap_or_else(|| value.clone()),
+        }),
+        "cancel" | "cancelled" => Ok(HostEvent::Cancelled {
+            task_id: value
+                .get("taskId")
+                .or_else(|| value.get("task_id"))
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+        }),
+        other if other.starts_with("twitch.") => Ok(HostEvent::Twitch {
+            kind: other.trim_start_matches("twitch.").to_string(),
+            payload: value
+                .get("payload")
+                .cloned()
+                .unwrap_or_else(|| value.clone()),
+        }),
+        other => Err(GoofError::new(
+            "invalid_request",
+            format!("unknown host event type: {other}"),
+        )
+        .with_path("type")),
+    }
+}
+
+/// The default dark token set the overlay shell expects.
+pub fn default_theme() -> Value {
+    json!({
+        "color": {
+            "bg": "#161616",
+            "bgDeep": "#080808",
+            "surface": "#242424",
+            "surfaceAlt": "#2e2e2e",
+            "overlay": "#3a3a3a",
+            "text": "#fafafa",
+            "textMuted": "#aeaeae",
+            "textFaint": "#808080",
+            "textInverse": "#161616",
+            "accent": "#3b5cf6",
+            "accentText": "#a2bcff",
+            "accentHover": "#c3d4fd",
+            "border": "#ffffff1a",
+            "borderMuted": "#ffffff14",
+            "borderStrong": "#ffffff33",
+            "focus": "#a2bcff",
+            "ok": "#6bd586",
+            "warn": "#f2cf76",
+            "danger": "#f17471",
+            "info": "#7698fd",
+            "track": "#ffffff14"
+        },
+        "font": {
+            "family": "\"InterVariable\", \"Inter\", ui-sans-serif, system-ui, sans-serif",
+            "mono": "\"OpenMono-Regular\", ui-monospace, \"DejaVu Sans Mono\", monospace",
+            "size": { "xs": 13, "sm": 16, "md": 20, "lg": 28, "xl": 40, "xxl": 64, "xxxl": 96, "display": 144 },
+            "weight": { "regular": 440, "medium": 530, "bold": 670 },
+            "lineHeight": { "tight": 1.05, "normal": 1.3, "relaxed": 1.5 }
+        },
+        "space": { "none": 0, "xxs": 2, "xs": 4, "sm": 8, "md": 12, "lg": 16, "xl": 24, "xxl": 32, "xxxl": 64 },
+        "radius": { "none": 0, "xs": 2, "sm": 4, "md": 6, "lg": 8, "xl": 10, "pill": 999 },
+        "shadow": {
+            "none": "none",
+            "sm": "0 0 0 0.5px #ffffff29, 0 1px 2px -1px #0000004d, 0 2px 4px #0000001a",
+            "lg": "0 0 0 0.5px #ffffff29, 0 8px 16px #00000029, 0 16px 32px #0000001a"
+        },
+        "motion": { "instantMs": 0, "fastMs": 120, "standardMs": 200, "slowMs": 300, "easing": "cubic-bezier(0.22, 1, 0.36, 1)" },
+        "z": { "scene": 0, "content": 10, "overlay": 20, "veil": 30, "debug": 40 },
+        "safeArea": { "inset": 48 }
+    })
+}

@@ -1,0 +1,30 @@
+{
+  "name": "@goofs/protocol",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Canonical Goofs Factory wire contracts (Effect Schema v4) with generated TypeScript, JSON Schema, OpenAPI and Rust artifacts.",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./generated": "./generated/ts/index.ts"
+  },
+  "files": [
+    "src",
+    "generated",
+    "rust"
+  ],
+  "scripts": {
+    "generate": "node scripts/generate.mjs",
+    "generate:check": "node scripts/generate.mjs --check",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "effect": "4.2.1"
+  },
+  "devDependencies": {
+    "@types/node": "24.10.1",
+    "typescript": "5.9.3"
+  }
+}

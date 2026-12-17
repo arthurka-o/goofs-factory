@@ -1,0 +1,31 @@
+{
+  "name": "goofs-factory",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.5.1",
+  "scripts": {
+    "dev": "cargo run -p goofs-desktop --no-default-features --features headless -- --live",
+    "dev:desktop": "cargo run -p goofs-desktop",
+    "dev:server": "cargo run -p goofs-server",
+    "generate": "node scripts/generate.mjs",
+    "generate:check": "node scripts/generate.mjs --check",
+    "check": "node scripts/check.mjs",
+    "check:changed": "node scripts/check.mjs --changed",
+    "check:rust": "bash scripts/check-rust.sh",
+    "build:harness": "node packages/harness/scripts/build.mjs",
+    "build:overlay": "node packages/overlay-runtime/scripts/build.mjs",
+    "e2e": "node e2e/run.mjs",
+    "preview": "node scripts/preview.mjs",
+    "test": "echo 'No generated unit tests. Run pnpm e2e instead.' && exit 1"
+  },
+  "devDependencies": {
+    "@types/node": "24.10.1",
+    "esbuild": "0.25.12",
+    "playwright": "1.62.1",
+    "typescript": "5.9.3",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0"
+  }
+}

@@ -1,0 +1,1505 @@
+//! The desktop service layer: the goofs, agent, integrations and running instances.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::{Arc, RwLock};
+
+use base64::Engine as _;
+use serde_json::{Value, json};
+
+use crate::agent::AgentService;
+use crate::core::{AppCore, AppState};
+use crate::goofs::error::{GoofError, GoofResult};
+use crate::goofs::hooks::{
+    GoofTestHost, Hooks, PreviewCapture, PreviewCaptureRequest, PreviewForkRequest, PreviewState,
+    PreviewStateReport, ScenarioResult, ScenarioRunReport, ScenarioRunRequest,
+};
+use crate::goofs::manifest::AuthoringManifest;
+use crate::goofs::service::GoofService;
+use crate::instances::InstanceManager;
+use crate::integrations::llm::{
+    ByokLlmConfig, LlmConfig, LlmConversation, LlmError, LlmProvider, LlmService, LlmVendor,
+};
+use crate::integrations::obs::{
+    FakeObsClient, ObsClient, ObsConfig, ObsError, ObsRequest, ObsResult, ObsRevertJournal,
+    ObsWebSocketClient, ObsWriteMode,
+};
+use crate::integrations::tts::{
+    TtsConfig, TtsError, TtsService, TtsVendor, TtsVendorKind, VendorTtsConfig,
+};
+use crate::integrations::twitch::{
+    FakeTwitchClient, TwitchClient, TwitchConfig, TwitchError, TwitchEvent, TwitchEventKind,
+    TwitchService, TwitchStatus, TwitchToken, all_scopes, deterministic_event, scopes_for_binding,
+};
+use crate::integrations::usage::{
+    FileUsageSink, PersistedUsageCounter, UsageBudget, UsageLedger, UsageSink,
+};
+use crate::overlay::{AssetCatalog, OverlayBus};
+use crate::runner::{LogicBundle, RunnerConfig, ScenarioRunner};
+use crate::storage::now_ms;
+
+/// The Rust test host: scenarios run through the runner, preview capture is explicit.
+#[derive(Debug, Default)]
+pub struct RunnerTestHost;
+
+impl GoofTestHost for RunnerTestHost {
+    fn run_scenarios(&self, request: &ScenarioRunRequest) -> GoofResult<ScenarioRunReport> {
+        let bundle_path = request.logic_bundle.as_ref().ok_or_else(|| {
+            GoofError::new("missing_bundle", "the scenario run has no logic bundle")
+        })?;
+        let source = std::fs::read_to_string(bundle_path)
+            .map_err(|error| GoofError::new("io_error", error.to_string()))?;
+        let bundle = LogicBundle::new(
+            request.goof_id.clone(),
+            request.candidate_id.clone(),
+            source,
+        );
+        let authoring = AuthoringManifest::read(&request.dir)?;
+        let test_file = authoring.files().test;
+        let mut results = Vec::new();
+        let mut checkpoints = Vec::new();
+        if let Some(test_file) = test_file {
+            let test_path = request.dir.join(&test_file);
+            if test_path.is_file() {
+                let test_source = std::fs::read_to_string(&test_path)
+                    .map_err(|error| GoofError::new("io_error", error.to_string()))?;
+                let config = RunnerConfig::for_test(
+                    request.candidate_id.clone(),
+                    request.goof_id.clone(),
+                    request.candidate_id.clone(),
+                    request.seed,
+                );
+                let runner = ScenarioRunner::new(config);
+                let reports = runner
+                    .run_source(&bundle, &test_source)
+                    .map_err(|error| GoofError::new(error.tag, error.message))?;
+                for report in reports {
+                    let message = if report.failures.is_empty() {
+                        None
+                    } else {
+                        Some(report.failures.join("; "))
+                    };
+                    checkpoints.push(report.scenario_id.clone());
+                    results.push(ScenarioResult {
+                        id: report.scenario_id,
+                        status: if report.ok { "passed" } else { "failed" }.to_string(),
+                        message,
+                    });
+                }
+            }
+        }
+        if results.is_empty() {
+            for scenario in &request.scenarios {
+                results.push(ScenarioResult {
+                    id: scenario.id.clone(),
+                    status: "skipped".to_string(),
+                    message: Some("no scenario source was found".to_string()),
+                });
+            }
+        }
+        Ok(ScenarioRunReport {
+            results,
+            checkpoints,
+        })
+    }
+
+    fn fork_preview_states(&self, _request: &PreviewForkRequest) -> GoofResult<Vec<PreviewState>> {
+        Ok(Vec::new())
+    }
+
+    fn capture_preview(&self, request: &PreviewCaptureRequest) -> GoofResult<PreviewCapture> {
+        let states = request
+            .states
+            .iter()
+            .map(|state| PreviewStateReport {
+                label: state.label.clone(),
+                screenshot: None,
+                console: Vec::new(),
+                errors: Vec::new(),
+            })
+            .collect();
+        Ok(PreviewCapture { ok: true, states })
+    }
+}
+
+enum ObsBackend {
+    Fake(Arc<FakeObsClient>),
+    Live(Arc<ObsWebSocketClient>),
+}
+
+/// The OBS integration of one desktop process.
+pub struct ObsRuntime {
+    config: RwLock<ObsConfig>,
+    backend: ObsBackend,
+}
+
+impl std::fmt::Debug for ObsRuntime {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ObsRuntime")
+            .field("config", &self.config)
+            .finish()
+    }
+}
+
+impl ObsRuntime {
+    fn new(core: &AppCore) -> Self {
+        let config = ObsConfig::default();
+        let backend = if core.mode().test_mode {
+            ObsBackend::Fake(Arc::new(FakeObsClient::new(config.clone())))
+        } else {
+            ObsBackend::Live(Arc::new(ObsWebSocketClient::from_secrets(
+                config.clone(),
+                core.secrets().clone(),
+                "default",
+            )))
+        };
+        Self {
+            config: RwLock::new(config),
+            backend,
+        }
+    }
+
+    fn config(&self) -> ObsConfig {
+        self.config
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+
+    fn write_mode(&self) -> ObsWriteMode {
+        self.config
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .write_mode
+    }
+
+    fn apply_write_mode(&self, params: &Value) -> GoofResult<ObsWriteMode> {
+        let raw = match params.get("writeMode").or_else(|| params.get("write_mode")) {
+            Some(value) => Some(value.as_str().ok_or_else(|| {
+                GoofError::new("invalid_request", "writeMode must be a string")
+                    .with_path("writeMode")
+            })?),
+            None => None,
+        };
+        let Some(raw) = raw else {
+            return Ok(self.write_mode());
+        };
+        let normalized: String = raw
+            .chars()
+            .filter(|ch| ch.is_ascii_alphanumeric())
+            .flat_map(char::to_lowercase)
+            .collect();
+        let mode = match normalized.as_str() {
+            "readonly" => ObsWriteMode::ReadOnly,
+            "confirm" | "confirmation" => ObsWriteMode::Confirm,
+            "live" => ObsWriteMode::Live,
+            _ => {
+                return Err(GoofError::new(
+                    "invalid_request",
+                    format!("unknown OBS write mode: {raw}"),
+                )
+                .with_path("writeMode"));
+            }
+        };
+        self.config
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .write_mode = mode;
+        Ok(mode)
+    }
+
+    fn set_write_mode(&self, params: &Value) -> GoofResult<Value> {
+        self.apply_write_mode(params)?;
+        self.status(params)
+    }
+
+    fn journal(&self) -> Arc<ObsRevertJournal> {
+        match &self.backend {
+            ObsBackend::Fake(client) => client.journal().clone(),
+            ObsBackend::Live(client) => client.journal().clone(),
+        }
+    }
+
+    fn connect(&self, params: &Value) -> GoofResult<Value> {
+        self.apply_write_mode(params)?;
+        if let Some(offline) = params.get("offline").and_then(Value::as_bool)
+            && let ObsBackend::Fake(client) = &self.backend
+        {
+            client.set_offline(offline);
+        }
+        let state = match &self.backend {
+            ObsBackend::Fake(client) => client.connect(),
+            ObsBackend::Live(client) => client.connect(),
+        }
+        .map_err(obs_error)?;
+        let config = self.config();
+        Ok(json!({
+            "connected": true,
+            "online": true,
+            "url": config.url,
+            "state": state,
+            "writeMode": config.write_mode,
+        }))
+    }
+
+    fn read(&self, params: &Value) -> GoofResult<Value> {
+        let request_name = params
+            .get("request")
+            .or_else(|| params.get("type"))
+            .or_else(|| params.get("operation"))
+            .and_then(Value::as_str);
+        if let Some(name) = request_name {
+            if let Some(request) = ObsRequest::from_wire(name) {
+                let data = params.get("data").cloned().unwrap_or_else(|| json!({}));
+                let value = match &self.backend {
+                    ObsBackend::Live(client) => client.request(request, data).map_err(obs_error)?,
+                    ObsBackend::Fake(client) => fake_obs_request(client, request, &data)?,
+                };
+                return Ok(json!({ "request": request.wire_name(), "value": value }));
+            }
+            if name == "state" || name == "status" {
+                return self.status(params);
+            }
+        }
+        let state = match &self.backend {
+            ObsBackend::Fake(client) => client.state(),
+            ObsBackend::Live(client) => client.state(),
+        }
+        .map_err(obs_error)?;
+        Ok(json!({ "state": state }))
+    }
+
+    fn write(&self, params: &Value) -> GoofResult<Value> {
+        let operation = params
+            .get("operation")
+            .or_else(|| params.get("op"))
+            .or_else(|| params.get("type"))
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let target = params
+            .get("target")
+            .or_else(|| params.get("scene"))
+            .or_else(|| params.get("input"))
+            .or_else(|| params.get("filter"))
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let known_operation = matches!(
+            operation,
+            "scene.switch"
+                | "switchScene"
+                | "switch_scene"
+                | "SetCurrentProgramScene"
+                | "input.mute"
+                | "setInputMuted"
+                | "set_input_muted"
+                | "SetInputMute"
+                | "input.volume"
+                | "setInputVolume"
+                | "set_input_volume"
+                | "SetInputVolume"
+                | "filter.enabled"
+                | "setFilterEnabled"
+                | "set_filter_enabled"
+                | "SetSourceFilterEnabled"
+        );
+        if !known_operation {
+            return Err(GoofError::new(
+                "invalid_request",
+                format!("unknown OBS operation: {operation}"),
+            )
+            .with_path("operation"));
+        }
+        if self.write_mode() == ObsWriteMode::ReadOnly {
+            return Ok(json!({
+                "result": ObsResult::Rejected {
+                    reason: "the instance is read only".to_string(),
+                },
+                "journal": self.journal().entries(),
+                "writeMode": ObsWriteMode::ReadOnly,
+            }));
+        }
+        let result = match operation {
+            "scene.switch" | "switchScene" | "switch_scene" | "SetCurrentProgramScene" => {
+                match &self.backend {
+                    ObsBackend::Fake(client) => client.switch_scene(&target),
+                    ObsBackend::Live(client) => client.switch_scene(&target),
+                }
+            }
+            "input.mute" | "setInputMuted" | "set_input_muted" | "SetInputMute" => {
+                let muted = params
+                    .get("muted")
+                    .or_else(|| params.get("value"))
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                match &self.backend {
+                    ObsBackend::Fake(client) => client.set_input_muted(&target, muted),
+                    ObsBackend::Live(client) => client.set_input_muted(&target, muted),
+                }
+            }
+            "input.volume" | "setInputVolume" | "set_input_volume" | "SetInputVolume" => {
+                let volume = params
+                    .get("volume")
+                    .or_else(|| params.get("value"))
+                    .and_then(Value::as_f64)
+                    .unwrap_or(1.0) as f32;
+                match &self.backend {
+                    ObsBackend::Fake(client) => client.set_input_volume(&target, volume),
+                    ObsBackend::Live(client) => client.set_input_volume(&target, volume),
+                }
+            }
+            "filter.enabled"
+            | "setFilterEnabled"
+            | "set_filter_enabled"
+            | "SetSourceFilterEnabled" => {
+                let enabled = params
+                    .get("enabled")
+                    .or_else(|| params.get("value"))
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                match &self.backend {
+                    ObsBackend::Fake(client) => client.set_filter_enabled(&target, enabled),
+                    ObsBackend::Live(client) => client.set_filter_enabled(&target, enabled),
+                }
+            }
+            other => {
+                return Err(GoofError::new(
+                    "invalid_request",
+                    format!("unknown OBS operation: {other}"),
+                )
+                .with_path("operation"));
+            }
+        }
+        .map_err(obs_error)?;
+        Ok(json!({
+            "result": result,
+            "journal": self.journal().entries(),
+            "writeMode": self.write_mode(),
+        }))
+    }
+
+    fn revert(&self, params: &Value) -> GoofResult<Value> {
+        let index = params
+            .get("index")
+            .and_then(Value::as_u64)
+            .map(|n| n as usize);
+        let entries = self.journal().entries();
+        let Some(position) = index.or_else(|| entries.len().checked_sub(1)) else {
+            return Err(GoofError::new(
+                "obs_nothing_to_revert",
+                "the OBS revert journal is empty",
+            ));
+        };
+        let Some(entry) = entries.get(position).cloned() else {
+            return Err(
+                GoofError::new("not_found", "the OBS journal index is missing").with_path("index"),
+            );
+        };
+        if self.write_mode() == ObsWriteMode::ReadOnly {
+            return Ok(json!({
+                "reverted": false,
+                "index": position,
+                "entry": entry,
+                "result": ObsResult::Rejected {
+                    reason: "the instance is read only".to_string(),
+                },
+                "writeMode": ObsWriteMode::ReadOnly,
+            }));
+        }
+        let result = match &self.backend {
+            ObsBackend::Live(client) => {
+                if index.is_some() {
+                    client.revert(position)
+                } else {
+                    client.revert_last()
+                }
+            }
+            ObsBackend::Fake(client) => fake_obs_revert(client, &entry),
+        }
+        .map_err(obs_error)?;
+        Ok(json!({
+            "reverted": true,
+            "index": position,
+            "entry": entry,
+            "result": result,
+        }))
+    }
+
+    fn status(&self, _params: &Value) -> GoofResult<Value> {
+        let (online, state) = match &self.backend {
+            ObsBackend::Fake(client) => (
+                client
+                    .state()
+                    .map(|_| !is_fake_offline(client))
+                    .unwrap_or(false),
+                client.state().unwrap_or_default(),
+            ),
+            ObsBackend::Live(client) => (client.is_online(), client.state().unwrap_or_default()),
+        };
+        let config = self.config();
+        Ok(json!({
+            "online": online,
+            "url": config.url,
+            "writeMode": config.write_mode,
+            "state": state,
+            "journal": self.journal().entries(),
+        }))
+    }
+}
+
+fn is_fake_offline(client: &FakeObsClient) -> bool {
+    // The fake returns an empty studio when offline; a live studio always has scenes.
+    client
+        .state()
+        .map(|state| state.scenes.is_empty())
+        .unwrap_or(true)
+}
+
+fn fake_obs_request(
+    client: &FakeObsClient,
+    request: ObsRequest,
+    _data: &Value,
+) -> GoofResult<Value> {
+    let state = client.state().map_err(obs_error)?;
+    let value = match request {
+        ObsRequest::GetSceneList => json!({
+            "currentProgramSceneName": state.current_scene,
+            "scenes": state.scenes.iter().map(|name| json!({"sceneName": name})).collect::<Vec<_>>(),
+        }),
+        ObsRequest::GetCurrentProgramScene => json!({
+            "currentProgramSceneName": state.current_scene,
+            "sceneName": state.current_scene,
+        }),
+        ObsRequest::GetInputList => json!({
+            "inputs": state.inputs.iter().map(|name| json!({"inputName": name})).collect::<Vec<_>>(),
+        }),
+        ObsRequest::GetInputMute => json!({
+            "inputMuted": state.inputs.iter().map(|name| (name.clone(), client.input_muted(name))).collect::<BTreeMap<_, _>>(),
+        }),
+        ObsRequest::GetInputVolume => json!({
+            "inputVolumeMul": state.inputs.iter().map(|name| (name.clone(), client.input_volume(name))).collect::<BTreeMap<_, _>>(),
+        }),
+        ObsRequest::GetStreamStatus => json!({ "outputActive": state.streaming }),
+        ObsRequest::GetRecordStatus => json!({ "outputActive": state.recording }),
+        _ => serde_json::to_value(&state)?,
+    };
+    Ok(value)
+}
+
+fn fake_obs_revert(
+    client: &FakeObsClient,
+    entry: &crate::integrations::obs::ObsWrite,
+) -> Result<ObsResult, ObsError> {
+    match entry.operation.as_str() {
+        "scene.switch" => client.switch_scene(&entry.before),
+        "input.mute" => client.set_input_muted(&entry.target, entry.before == "true"),
+        "input.volume" => {
+            let volume = entry.before.parse::<f32>().unwrap_or(1.0);
+            client.set_input_volume(&entry.target, volume)
+        }
+        "filter.enabled" | "input.write" => {
+            client.set_filter_enabled(&entry.target, entry.before == "true")
+        }
+        _ => Ok(ObsResult::Rejected {
+            reason: format!("cannot revert operation {}", entry.operation),
+        }),
+    }
+}
+
+fn obs_error(error: ObsError) -> GoofError {
+    let tag = match &error {
+        ObsError::Offline => "obs_offline",
+        ObsError::Rejected(_) => "obs_rejected",
+        ObsError::WriteNotAllowed => "obs_write_not_allowed",
+        ObsError::Transport(_) => "obs_transport",
+    };
+    GoofError::new(tag, error.to_string())
+}
+
+enum TwitchBackend {
+    Fake(Arc<FakeTwitchClient>),
+    Live(Arc<TwitchService>),
+}
+
+/// The Twitch integration of one desktop process.
+pub struct TwitchRuntime {
+    backend: TwitchBackend,
+}
+
+impl std::fmt::Debug for TwitchRuntime {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TwitchRuntime").finish()
+    }
+}
+
+impl TwitchRuntime {
+    fn new(core: &AppCore) -> GoofResult<Self> {
+        if core.mode().test_mode {
+            return Ok(Self {
+                backend: TwitchBackend::Fake(Arc::new(FakeTwitchClient::new("test"))),
+            });
+        }
+        let config = TwitchConfig::default();
+        let service =
+            TwitchService::new(config, core.secrets().clone(), None).map_err(twitch_error)?;
+        Ok(Self {
+            backend: TwitchBackend::Live(Arc::new(service)),
+        })
+    }
+
+    fn status_json(&self) -> Value {
+        let status = match &self.backend {
+            TwitchBackend::Fake(client) => client.status(),
+            TwitchBackend::Live(client) => client.status(),
+        };
+        let connected = matches!(status, TwitchStatus::Connected { .. });
+        json!({
+            "connected": connected,
+            "status": status,
+            "scopes": twitch_scopes_json(),
+        })
+    }
+
+    fn scopes(&self) -> Value {
+        twitch_scopes_json()
+    }
+
+    fn connect(&self, params: &Value) -> GoofResult<Value> {
+        match &self.backend {
+            TwitchBackend::Fake(_) => Ok(self.status_json()),
+            TwitchBackend::Live(service) => {
+                if let Some(code) = params.get("code").and_then(Value::as_str) {
+                    let verifier = params
+                        .get("verifier")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default();
+                    let redirect = params
+                        .get("redirectUri")
+                        .and_then(Value::as_str)
+                        .unwrap_or("http://127.0.0.1/oauth");
+                    service
+                        .connect_with_code(code, verifier, redirect)
+                        .map_err(twitch_error)?;
+                } else if let Some(token) = params.get("token") {
+                    let token: TwitchToken = if token.is_string() {
+                        TwitchToken {
+                            access_token: token.as_str().unwrap_or_default().to_string(),
+                            refresh_token: params
+                                .get("refreshToken")
+                                .and_then(Value::as_str)
+                                .unwrap_or_default()
+                                .to_string(),
+                            scopes: params
+                                .get("scopes")
+                                .and_then(Value::as_array)
+                                .map(|items| {
+                                    items
+                                        .iter()
+                                        .filter_map(Value::as_str)
+                                        .map(str::to_string)
+                                        .collect()
+                                })
+                                .unwrap_or_default(),
+                            expires_at: now_ms() + 3_600_000,
+                        }
+                    } else {
+                        serde_json::from_value(token.clone())
+                            .map_err(|error| GoofError::new("invalid_request", error.to_string()))?
+                    };
+                    service.connect_with_token(token).map_err(twitch_error)?;
+                }
+                Ok(self.status_json())
+            }
+        }
+    }
+
+    fn status(&self) -> Value {
+        self.status_json()
+    }
+
+    fn emit(&self, params: &Value) -> GoofResult<(String, TwitchEvent, Value)> {
+        let raw_kind = params
+            .get("kind")
+            .or_else(|| params.get("type"))
+            .and_then(Value::as_str)
+            .unwrap_or("follow");
+        let kind = parse_twitch_kind(raw_kind)?;
+        let mut event = match &self.backend {
+            TwitchBackend::Fake(client) => client.emit(kind),
+            TwitchBackend::Live(_) => deterministic_event(kind),
+        };
+        let mut extra = serde_json::Map::new();
+        let user = params
+            .get("user")
+            .or_else(|| params.get("userName"))
+            .and_then(Value::as_str);
+        if raw_twitch_kind_is_points(raw_kind) {
+            let points = params
+                .get("points")
+                .or_else(|| params.get("amount"))
+                .and_then(Value::as_i64)
+                .unwrap_or(100);
+            extra.insert("points".to_string(), json!(points.max(0)));
+            if let Some(reward) = params
+                .get("reward")
+                .or_else(|| params.get("title"))
+                .and_then(Value::as_str)
+            {
+                extra.insert("reward".to_string(), json!(reward));
+            }
+            if let Some(user) = user {
+                extra.insert("user".to_string(), json!(user));
+                extra.insert("userName".to_string(), json!(user));
+            }
+        }
+        match &mut event {
+            TwitchEvent::ChatMessage { user: name, .. }
+            | TwitchEvent::Subscription { user: name, .. }
+            | TwitchEvent::Cheer { user: name, .. }
+            | TwitchEvent::Redemption { user: name, .. }
+            | TwitchEvent::Follow { user: name, .. }
+            | TwitchEvent::Gift { user: name, .. } => {
+                if let Some(value) = user {
+                    *name = value.to_string();
+                }
+            }
+            TwitchEvent::Raid { from, .. } => {
+                if let Some(value) = user {
+                    *from = value.to_string();
+                }
+            }
+            TwitchEvent::Poll {
+                title,
+                status,
+                choices,
+                ..
+            } => {
+                if let Some(value) = params.get("title").and_then(Value::as_str) {
+                    *title = value.to_string();
+                }
+                if let Some(value) = params.get("status").and_then(Value::as_str) {
+                    *status = value.to_string();
+                }
+                if let Some(values) = params.get("choices").and_then(Value::as_array) {
+                    *choices = values
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string)
+                        .collect();
+                }
+            }
+            TwitchEvent::Prediction {
+                title,
+                status,
+                outcomes,
+                ..
+            } => {
+                if let Some(value) = params.get("title").and_then(Value::as_str) {
+                    *title = value.to_string();
+                }
+                if let Some(value) = params.get("status").and_then(Value::as_str) {
+                    *status = value.to_string();
+                }
+                if let Some(values) = params.get("outcomes").and_then(Value::as_array) {
+                    *outcomes = values
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string)
+                        .collect();
+                }
+            }
+            TwitchEvent::StreamOnline { .. } | TwitchEvent::StreamOffline { .. } => {}
+        }
+        if let TwitchEvent::Redemption { reward, .. } = &mut event
+            && let Some(value) = params
+                .get("reward")
+                .or_else(|| params.get("title"))
+                .and_then(Value::as_str)
+        {
+            *reward = value.to_string();
+        }
+        Ok((format!("{kind:?}"), event, Value::Object(extra)))
+    }
+}
+
+fn twitch_scopes_json() -> Value {
+    let events = scopes_for_binding("twitch.events.read");
+    json!({
+        "chat": ["user:read:chat", "user:write:chat"],
+        "viewers": [],
+        "stream": [],
+        "events": events,
+        "polls": ["channel:read:polls", "channel:manage:polls"],
+        "predictions": ["channel:read:predictions", "channel:manage:predictions"],
+        "points": ["channel:read:redemptions", "channel:manage:redemptions"],
+        "channelPoints": ["channel:read:redemptions", "channel:manage:redemptions"],
+        "operations": {
+            "chat.read": scopes_for_binding("twitch.chat.read"),
+            "chat.send": scopes_for_binding("twitch.chat.send"),
+            "viewers": [],
+            "stream.read": scopes_for_binding("twitch.stream.read"),
+            "events.read": events,
+            "polls.read": ["channel:read:polls"],
+            "polls.manage": scopes_for_binding("twitch.poll.manage"),
+            "predictions.read": ["channel:read:predictions"],
+            "predictions.manage": scopes_for_binding("twitch.prediction.manage"),
+            "points.read": ["channel:read:redemptions"],
+            "points.manage": scopes_for_binding("twitch.points.manage"),
+        },
+        "bindings": {
+            "twitch.chat.send": scopes_for_binding("twitch.chat.send"),
+            "twitch.chat.read": scopes_for_binding("twitch.chat.read"),
+            "twitch.stream.read": scopes_for_binding("twitch.stream.read"),
+            "twitch.events.read": scopes_for_binding("twitch.events.read"),
+            "twitch.poll.manage": scopes_for_binding("twitch.poll.manage"),
+            "twitch.prediction.manage": scopes_for_binding("twitch.prediction.manage"),
+            "twitch.points.manage": scopes_for_binding("twitch.points.manage"),
+        },
+        "all": all_scopes(),
+    })
+}
+
+fn twitch_error(error: TwitchError) -> GoofError {
+    let tag = match &error {
+        TwitchError::NotConnected => "twitch_not_connected",
+        TwitchError::ScopeMissing(_) => "twitch_scope_missing",
+        TwitchError::RateLimited => "twitch_rate_limited",
+        TwitchError::Rejected(_) => "twitch_rejected",
+        TwitchError::Pending => "twitch_pending",
+        TwitchError::Invalid(_) => "twitch_invalid",
+        TwitchError::Transport(_) => "twitch_transport",
+    };
+    GoofError::new(tag, error.to_string())
+}
+
+fn normalized_twitch_kind(raw: &str) -> String {
+    raw.chars()
+        .filter(|ch| ch.is_ascii_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+fn raw_twitch_kind_is_points(raw: &str) -> bool {
+    matches!(
+        normalized_twitch_kind(raw).as_str(),
+        "points" | "point" | "channelpoints" | "channelpoint" | "channelpointredemption" | "reward"
+    )
+}
+
+fn parse_twitch_kind(raw: &str) -> GoofResult<TwitchEventKind> {
+    let normalized = normalized_twitch_kind(raw);
+    let kind = match normalized.as_str() {
+        "chat" | "chatmessage" | "message" => TwitchEventKind::ChatMessage,
+        "subscription" | "subscribe" | "sub" | "resubscription" => TwitchEventKind::Subscription,
+        "raid" => TwitchEventKind::Raid,
+        "cheer" | "bits" => TwitchEventKind::Cheer,
+        "redemption"
+        | "points"
+        | "point"
+        | "channelpoints"
+        | "channelpoint"
+        | "channelpointredemption"
+        | "reward" => TwitchEventKind::Redemption,
+        "streamonline" | "stream" | "online" => TwitchEventKind::StreamOnline,
+        "streamoffline" | "offline" => TwitchEventKind::StreamOffline,
+        "follow" => TwitchEventKind::Follow,
+        "gift" | "giftsub" => TwitchEventKind::Gift,
+        "poll" => TwitchEventKind::Poll,
+        "prediction" => TwitchEventKind::Prediction,
+        _ => {
+            return Err(GoofError::new(
+                "invalid_request",
+                format!("unknown Twitch event kind: {raw}"),
+            )
+            .with_path("kind"));
+        }
+    };
+    Ok(kind)
+}
+
+/// All services of the desktop core, instantiated before the UI or servers start.
+pub struct DesktopServices {
+    pub core: AppCore,
+    pub goofs: GoofService,
+    pub agent: AgentService,
+    pub instances: InstanceManager,
+    pub bus: OverlayBus,
+    pub assets: Arc<RwLock<AssetCatalog>>,
+    pub obs: Arc<ObsRuntime>,
+    pub twitch: Arc<TwitchRuntime>,
+    pub usage: UsageLedger,
+    pub usage_path: PathBuf,
+}
+
+impl DesktopServices {
+    /// Builds the services for an initialized core.
+    pub fn new(core: AppCore) -> GoofResult<Self> {
+        let dist = crate::overlay::find_overlay_dist()
+            .unwrap_or_else(|| core.paths().resources.join("overlay"));
+        let assets = Arc::new(RwLock::new(AssetCatalog::load(&dist)));
+        let bus = OverlayBus::default();
+        let hooks = Hooks {
+            test_host: Some(Arc::new(RunnerTestHost)),
+            model_broker: None,
+            panel_script_validator: None,
+        };
+        let goofs = GoofService::with_hooks(&core, hooks)?;
+        let agent = AgentService::with_goofs(&core, goofs.clone())
+            .map_err(|error| GoofError::new(error.tag, error.message.to_string()))?;
+        let instances =
+            InstanceManager::new(core.clone(), goofs.clone(), bus.clone(), assets.clone());
+        let obs = Arc::new(ObsRuntime::new(&core));
+        let twitch = Arc::new(TwitchRuntime::new(&core)?);
+        let usage_path = core.paths().root.join("usage.jsonl");
+        let sink: Arc<dyn UsageSink> = Arc::new(FileUsageSink::open(usage_path.clone()));
+        let usage = UsageLedger::new(
+            Arc::new(PersistedUsageCounter::new(sink)),
+            UsageBudget::default(),
+        );
+        Ok(Self {
+            core,
+            goofs,
+            agent,
+            instances,
+            bus,
+            assets,
+            obs,
+            twitch,
+            usage,
+            usage_path,
+        })
+    }
+}
+
+fn param_text(params: &Value, keys: &[&str]) -> Option<String> {
+    for key in keys {
+        if let Some(value) = params.get(*key) {
+            if let Some(text) = value.as_str() {
+                return Some(text.to_string());
+            }
+            if let Some(number) = value.as_u64() {
+                return Some(number.to_string());
+            }
+        }
+    }
+    None
+}
+
+fn param_number(params: &Value, keys: &[&str]) -> Option<f64> {
+    for key in keys {
+        let Some(value) = params.get(*key) else {
+            continue;
+        };
+        if let Some(number) = value.as_f64() {
+            return Some(number);
+        }
+        if let Some(text) = value.as_str()
+            && let Ok(number) = text.parse::<f64>()
+        {
+            return Some(number);
+        }
+    }
+    None
+}
+
+fn param_u64(params: &Value, keys: &[&str]) -> Option<u64> {
+    param_number(params, keys)
+        .filter(|value| value.is_finite() && *value >= 0.0)
+        .map(|value| value.trunc() as u64)
+}
+
+fn env_number(names: &[&str]) -> Option<f64> {
+    names
+        .iter()
+        .find_map(|name| std::env::var(name).ok())
+        .and_then(|raw| raw.parse::<f64>().ok())
+}
+
+fn env_text(names: &[&str]) -> Option<String> {
+    names
+        .iter()
+        .find_map(|name| std::env::var(name).ok())
+        .filter(|value| !value.is_empty())
+}
+
+fn check_local_usage_limits(
+    params: &Value,
+    usage: &UsageLedger,
+    projected_units: f64,
+) -> GoofResult<()> {
+    let snapshot = usage.snapshot();
+    let max_calls = param_u64(
+        params,
+        &[
+            "maxCallsPerRun",
+            "max_calls_per_run",
+            "maxCalls",
+            "max_calls",
+            "runLimit",
+            "run_limit",
+        ],
+    )
+    .or_else(|| {
+        env_number(&["GOOFS_TEST_USAGE_MAX_CALLS", "GOOFS_TEST_MAX_CALLS_PER_RUN"])
+            .map(|value| value.max(0.0).trunc() as u64)
+    });
+    if let Some(limit) = max_calls
+        && u64::from(snapshot.calls_this_run) >= limit
+    {
+        return Err(GoofError::new(
+            "run_limit_reached",
+            format!(
+                "the local run limit of {limit} calls is reached ({} used)",
+                snapshot.calls_this_run
+            ),
+        )
+        .with_path("maxCallsPerRun"));
+    }
+    let max_units = param_number(
+        params,
+        &[
+            "maxUnits",
+            "max_units",
+            "budgetUnits",
+            "budget_units",
+            "budget",
+        ],
+    )
+    .or_else(|| {
+        env_number(&[
+            "GOOFS_TEST_USAGE_MAX_UNITS",
+            "GOOFS_TEST_BUDGET_UNITS",
+            "GOOFS_TEST_LLM_BUDGET",
+        ])
+    })
+    .or(usage.budget().max_units);
+    if let Some(limit) = max_units {
+        let used = snapshot.settled_units + snapshot.reserved_units;
+        if limit < 0.0 || used + projected_units.max(0.0) > limit {
+            return Err(GoofError::new(
+                "budget_exceeded",
+                format!(
+                    "the local budget of {limit} units is exhausted ({used} used, {} requested)",
+                    projected_units.max(0.0)
+                ),
+            )
+            .with_path("maxUnits"));
+        }
+    }
+    Ok(())
+}
+
+fn llm_error(error: LlmError) -> GoofError {
+    let tag = match &error {
+        LlmError::NoProvider | LlmError::NotConfigured(_) => "not_configured",
+        LlmError::Denied => "denied",
+        LlmError::Unauthorized => "unauthorized",
+        LlmError::Vendor(_) => "vendor_error",
+        LlmError::BudgetExceeded => "budget_exceeded",
+        LlmError::RunLimitReached => "run_limit_reached",
+        LlmError::Invalid(_) => "invalid_request",
+        LlmError::Transport(_) => "transport_error",
+    };
+    GoofError::new(tag, error.to_string())
+}
+
+fn tts_error(error: TtsError) -> GoofError {
+    let tag = match &error {
+        TtsError::NoVendor | TtsError::NotConfigured(_) => "not_configured",
+        TtsError::Vendor(_) => "vendor_error",
+        TtsError::RateLimited => "rate_limited",
+        TtsError::BudgetExceeded => "budget_exceeded",
+        TtsError::QueueFull => "queue_full",
+        TtsError::Transport(_) => "transport_error",
+    };
+    GoofError::new(tag, error.to_string())
+}
+
+fn parse_llm_vendor(raw: Option<&str>) -> GoofResult<LlmVendor> {
+    let normalized: String = raw
+        .unwrap_or("openai")
+        .chars()
+        .filter(|ch| ch.is_ascii_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect();
+    match normalized.as_str() {
+        "openai" | "openaicompatible" => Ok(LlmVendor::OpenAi),
+        "anthropic" => Ok(LlmVendor::Anthropic),
+        "openrouter" => Ok(LlmVendor::OpenRouter),
+        other => Err(
+            GoofError::new("invalid_request", format!("unknown LLM vendor: {other}"))
+                .with_path("vendor"),
+        ),
+    }
+}
+
+fn parse_tts_vendor_kind(raw: Option<&str>) -> GoofResult<TtsVendorKind> {
+    let normalized: String = raw
+        .unwrap_or("openai-speech")
+        .chars()
+        .filter(|ch| ch.is_ascii_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect();
+    match normalized.as_str() {
+        "openai" | "openaispeech" | "speech" => Ok(TtsVendorKind::OpenAiSpeech),
+        "elevenlabs" => Ok(TtsVendorKind::ElevenLabs),
+        other => Err(
+            GoofError::new("invalid_request", format!("unknown TTS vendor: {other}"))
+                .with_path("vendor"),
+        ),
+    }
+}
+
+fn complete_llm_rpc(state: &AppState, params: &Value) -> GoofResult<Value> {
+    let prompt = param_text(params, &["prompt", "text", "message"]).ok_or_else(|| {
+        GoofError::new("invalid_request", "prompt is required").with_path("prompt")
+    })?;
+    let system = param_text(params, &["system", "systemPrompt", "system_prompt"]);
+    let max_output_tokens = param_u64(
+        params,
+        &[
+            "maxOutputTokens",
+            "max_output_tokens",
+            "maxTokens",
+            "max_tokens",
+        ],
+    )
+    .unwrap_or(256)
+    .clamp(1, 32_768) as u32;
+    let mut conversation = LlmConversation::new(prompt.clone());
+    if let Some(system) = &system {
+        conversation = conversation.with_system(system.clone());
+    }
+    conversation = conversation.with_max_output_tokens(max_output_tokens);
+    let projected = conversation
+        .to_request()
+        .estimate()
+        .worst_case(max_output_tokens);
+    let services = state.services();
+    let usage = services.usage.clone();
+    check_local_usage_limits(params, &usage, projected)?;
+
+    let vendor = parse_llm_vendor(
+        param_text(params, &["vendor", "provider"])
+            .as_deref()
+            .or(env_text(&["GOOFS_TEST_LLM_VENDOR"]).as_deref()),
+    )?;
+    let account =
+        param_text(params, &["account", "byokAccount"]).unwrap_or_else(|| "default".to_string());
+    let mut byok = ByokLlmConfig::new(vendor, account);
+    let base_url = param_text(params, &["baseUrl", "base_url", "endpoint"])
+        .or_else(|| env_text(&["GOOFS_TEST_LLM_BASE_URL", "GOOFS_BYOK_LLM_BASE_URL"]));
+    if let Some(base_url) = &base_url {
+        byok = byok.with_base_url(base_url.clone());
+    }
+    let secret_key = byok.secret_key.clone();
+    let api_key = param_text(params, &["apiKey", "api_key", "key", "token"])
+        .or_else(|| env_text(&["GOOFS_TEST_BYOK_KEY", "GOOFS_TEST_LLM_API_KEY"]));
+    if let Some(api_key) = &api_key {
+        services
+            .core
+            .secrets()
+            .set(&secret_key, api_key)
+            .map_err(|error| GoofError::new("not_configured", error.to_string()))?;
+    }
+    let model = param_text(params, &["model"]).unwrap_or_else(|| "test-model".to_string());
+    let max_calls_per_run = param_u64(params, &["maxCallsPerRun", "max_calls_per_run", "maxCalls"])
+        .unwrap_or(64)
+        .clamp(1, 65_535) as u32;
+    let config = LlmConfig {
+        provider: LlmProvider::Byok,
+        model: model.clone(),
+        max_output_tokens,
+        max_calls_per_run,
+    };
+    let service = LlmService::byok(
+        config,
+        byok,
+        services.core.secrets().clone(),
+        Some(Arc::new(usage.clone())),
+    )
+    .map_err(llm_error)?
+    .allow_loopback(true);
+    let response = service
+        .complete_conversation(&conversation)
+        .map_err(llm_error)?;
+    Ok(json!({
+        "model": response.model,
+        "text": response.text,
+        "chars": response.text.chars().count(),
+        "usage": response.usage,
+        "vendor": vendor.name(),
+        "baseUrl": base_url,
+        "callsThisRun": service.calls_this_run(),
+        "snapshot": usage.snapshot(),
+    }))
+}
+
+fn speak_tts_rpc(state: &AppState, params: &Value) -> GoofResult<Value> {
+    let text = param_text(params, &["text", "prompt", "phrase"])
+        .ok_or_else(|| GoofError::new("invalid_request", "text is required").with_path("text"))?;
+    if text.trim().is_empty() {
+        return Err(GoofError::new("invalid_request", "text must not be empty").with_path("text"));
+    }
+    let chars = text.chars().count() as f64;
+    let services = state.services();
+    let usage = services.usage.clone();
+    check_local_usage_limits(params, &usage, chars)?;
+
+    let kind = parse_tts_vendor_kind(
+        param_text(params, &["vendor", "vendorKind", "kind"])
+            .as_deref()
+            .or(env_text(&["GOOFS_TEST_TTS_VENDOR"]).as_deref()),
+    )?;
+    let account =
+        param_text(params, &["account", "byokAccount"]).unwrap_or_else(|| "default".to_string());
+    let mut vendor = VendorTtsConfig::new(kind, account);
+    let base_url = param_text(params, &["baseUrl", "base_url", "endpoint"])
+        .or_else(|| env_text(&["GOOFS_TEST_TTS_BASE_URL", "GOOFS_BYOK_TTS_BASE_URL"]));
+    if let Some(base_url) = &base_url {
+        vendor = vendor.with_base_url(base_url.clone());
+    }
+    if let Some(model) = param_text(params, &["model"]) {
+        vendor.model = model;
+    }
+    let secret_key = vendor.secret_key.clone();
+    let api_key = param_text(params, &["apiKey", "api_key", "key", "token"])
+        .or_else(|| env_text(&["GOOFS_TEST_BYOK_KEY", "GOOFS_TEST_TTS_API_KEY"]));
+    if let Some(api_key) = &api_key {
+        services
+            .core
+            .secrets()
+            .set(&secret_key, api_key)
+            .map_err(|error| GoofError::new("not_configured", error.to_string()))?;
+    }
+    let voice = param_text(params, &["voice", "alias"]).unwrap_or_else(|| "default".to_string());
+    let rate_limit_per_minute = param_u64(params, &["rateLimitPerMinute", "rate_limit_per_minute"])
+        .unwrap_or(30)
+        .clamp(1, 10_000) as u32;
+    let config = TtsConfig {
+        vendor: TtsVendor::External,
+        voice: voice.clone(),
+        rate_limit_per_minute,
+    };
+    let service = TtsService::vendor(
+        config,
+        vendor,
+        services.core.secrets().clone(),
+        Some(Arc::new(usage.clone())),
+    )
+    .map_err(tts_error)?
+    .allow_loopback(true);
+    let audio = service
+        .speak_bytes(&text, Some(&voice))
+        .map_err(tts_error)?;
+    Ok(json!({
+        "vendor": kind.name(),
+        "outcome": audio.outcome,
+        "voice": audio.outcome.voice,
+        "audioBytes": audio.outcome.audio_bytes,
+        "audio_bytes": audio.outcome.audio_bytes,
+        "audioBase64": base64::engine::general_purpose::STANDARD.encode(&audio.bytes),
+        "chars": text.chars().count(),
+        "textChars": text.chars().count(),
+        "baseUrl": base_url,
+        "snapshot": usage.snapshot(),
+    }))
+}
+
+/// Registers the desktop integration and instance methods on the test channel.
+#[cfg(feature = "test-tooling")]
+pub fn register_test_methods(registry: &mut crate::test_rpc::MethodRegistry, state: AppState) {
+    use crate::test_rpc::RpcError;
+
+    fn to_rpc(error: GoofError) -> RpcError {
+        RpcError {
+            tag: error.tag,
+            message: error.message.to_string(),
+            path: error.path.map(|path| path.to_string()),
+            retryable: error.retryable,
+        }
+    }
+
+    fn instance_id(params: &Option<Value>) -> Result<String, RpcError> {
+        let value = params.clone().unwrap_or_else(|| json!({}));
+        for key in ["instanceId", "instance_id", "id"] {
+            if let Some(id) = value.get(key).and_then(Value::as_str) {
+                return Ok(id.to_string());
+            }
+        }
+        let mut error = RpcError::new("invalid_request", "instanceId is required");
+        error.path = Some("instanceId".to_string());
+        Err(error)
+    }
+
+    let services = state.services();
+
+    {
+        let instances = services.instances.clone();
+        registry.register("instances.create", move |params| {
+            instances
+                .create(&params.unwrap_or_else(|| json!({})))
+                .map_err(to_rpc)
+        });
+    }
+    {
+        let instances = services.instances.clone();
+        registry.register("instances.list", move |_| instances.list().map_err(to_rpc));
+    }
+    {
+        let instances = services.instances.clone();
+        registry.register("instances.get", move |params| {
+            instances.get(&instance_id(&params)?).map_err(to_rpc)
+        });
+    }
+    {
+        let instances = services.instances.clone();
+        registry.register("instances.start", move |params| {
+            instances.start(&instance_id(&params)?).map_err(to_rpc)
+        });
+    }
+    {
+        let instances = services.instances.clone();
+        registry.register("instances.stop", move |params| {
+            instances.stop(&instance_id(&params)?).map_err(to_rpc)
+        });
+    }
+    {
+        let instances = services.instances.clone();
+        registry.register("instances.delete", move |params| {
+            instances.delete(&instance_id(&params)?).map_err(to_rpc)
+        });
+    }
+    {
+        let instances = services.instances.clone();
+        registry.register("instances.state", move |params| {
+            instances.state(&instance_id(&params)?).map_err(to_rpc)
+        });
+    }
+    {
+        let instances = services.instances.clone();
+        registry.register("instances.controls", move |params| {
+            instances
+                .set_controls(&params.unwrap_or_else(|| json!({})))
+                .map_err(to_rpc)
+        });
+    }
+    {
+        let instances = services.instances.clone();
+        registry.register("instances.controls.set", move |params| {
+            instances
+                .set_controls(&params.unwrap_or_else(|| json!({})))
+                .map_err(to_rpc)
+        });
+    }
+    {
+        let instances = services.instances.clone();
+        registry.register("instances.event", move |params| {
+            instances
+                .event(&params.unwrap_or_else(|| json!({})))
+                .map_err(to_rpc)
+        });
+    }
+    {
+        let instances = services.instances.clone();
+        registry.register("instances.preview", move |params| {
+            instances
+                .preview(&params.unwrap_or_else(|| json!({})))
+                .map_err(to_rpc)
+        });
+    }
+    {
+        let instances = services.instances.clone();
+        registry.register("runner.scenario", move |params| {
+            instances
+                .run_scenarios(&params.unwrap_or_else(|| json!({})))
+                .map_err(to_rpc)
+        });
+    }
+    {
+        let instances = services.instances.clone();
+        registry.register("runner.fork", move |params| {
+            instances
+                .fork(&params.unwrap_or_else(|| json!({})))
+                .map_err(to_rpc)
+        });
+    }
+    {
+        let instances = services.instances.clone();
+        registry.register("runner.step", move |params| {
+            instances
+                .step(&params.unwrap_or_else(|| json!({})))
+                .map_err(to_rpc)
+        });
+    }
+    {
+        let instances = services.instances.clone();
+        registry.register("runner.snapshot", move |params| {
+            instances
+                .snapshot(&params.unwrap_or_else(|| json!({})))
+                .map_err(to_rpc)
+        });
+    }
+    {
+        let instances = services.instances.clone();
+        registry.register("runner.restore", move |params| {
+            instances
+                .restore(&params.unwrap_or_else(|| json!({})))
+                .map_err(to_rpc)
+        });
+    }
+
+    {
+        let obs = services.obs.clone();
+        registry.register("obs.connect", move |params| {
+            obs.connect(&params.unwrap_or_else(|| json!({})))
+                .map_err(to_rpc)
+        });
+    }
+    {
+        let obs = services.obs.clone();
+        registry.register("obs.read", move |params| {
+            obs.read(&params.unwrap_or_else(|| json!({})))
+                .map_err(to_rpc)
+        });
+    }
+    {
+        let obs = services.obs.clone();
+        registry.register("obs.write", move |params| {
+            obs.write(&params.unwrap_or_else(|| json!({})))
+                .map_err(to_rpc)
+        });
+    }
+    {
+        let obs = services.obs.clone();
+        registry.register("obs.revert", move |params| {
+            obs.revert(&params.unwrap_or_else(|| json!({})))
+                .map_err(to_rpc)
+        });
+    }
+    {
+        let obs = services.obs.clone();
+        registry.register("obs.status", move |params| {
+            obs.status(&params.unwrap_or_else(|| json!({})))
+                .map_err(to_rpc)
+        });
+    }
+    {
+        let obs = services.obs.clone();
+        registry.register("obs.setWriteMode", move |params| {
+            obs.set_write_mode(&params.unwrap_or_else(|| json!({})))
+                .map_err(to_rpc)
+        });
+    }
+
+    {
+        let twitch = services.twitch.clone();
+        registry.register("twitch.connect", move |params| {
+            twitch
+                .connect(&params.unwrap_or_else(|| json!({})))
+                .map_err(to_rpc)
+        });
+    }
+    {
+        let twitch = services.twitch.clone();
+        registry.register("twitch.status", move |_| Ok(twitch.status()));
+    }
+    {
+        let twitch = services.twitch.clone();
+        registry.register("twitch.scopes", move |_| Ok(twitch.scopes()));
+    }
+    {
+        let twitch = services.twitch.clone();
+        let instances = services.instances.clone();
+        registry.register("twitch.emit", move |params| {
+            let params = params.unwrap_or_else(|| json!({}));
+            let (kind, event, extra) = twitch.emit(&params).map_err(to_rpc)?;
+            let short = short_kind(&kind);
+            let mut event_value = serde_json::to_value(&event)
+                .map_err(|error| RpcError::new("invalid_request", error.to_string()))?;
+            if let (Some(object), Some(extra)) = (event_value.as_object_mut(), extra.as_object()) {
+                for (key, value) in extra {
+                    object.insert(key.clone(), value.clone());
+                }
+            }
+            let mut payload = event_value.clone();
+            if let Some(object) = payload.as_object_mut() {
+                let user_name = object.get("user").cloned().unwrap_or(Value::Null);
+                object.entry("userName".to_string()).or_insert(user_name);
+                object
+                    .entry("kind".to_string())
+                    .or_insert_with(|| Value::String(short.clone()));
+            }
+            let delivered = instances.deliver_twitch_event(&short, payload.clone());
+            Ok(json!({
+                "kind": kind,
+                "event": event_value,
+                "payload": payload,
+                "instances": delivered,
+                "status": twitch.status(),
+            }))
+        });
+    }
+    for method in ["integrations.llm.complete", "llm.complete"] {
+        let rpc_state = state.clone();
+        registry.register(method, move |params| {
+            let params = params.unwrap_or_else(|| json!({}));
+            complete_llm_rpc(&rpc_state, &params).map_err(to_rpc)
+        });
+    }
+    for method in ["integrations.tts.speak", "tts.speak"] {
+        let rpc_state = state.clone();
+        registry.register(method, move |params| {
+            let params = params.unwrap_or_else(|| json!({}));
+            speak_tts_rpc(&rpc_state, &params).map_err(to_rpc)
+        });
+    }
+    {
+        let usage = services.usage.clone();
+        let usage_path = services.usage_path.clone();
+        registry.register("usage.read", move |params| {
+            let _ = params;
+            let snapshot = usage.snapshot();
+            let entries: Vec<Value> = std::fs::read_to_string(&usage_path)
+                .ok()
+                .map(|raw| {
+                    raw.lines()
+                        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+                        .collect()
+                })
+                .unwrap_or_default();
+            Ok(json!({
+                "snapshot": snapshot,
+                "budget": usage.budget(),
+                "remainingUnits": snapshot.remaining_units(),
+                "entries": entries,
+            }))
+        });
+    }
+    {
+        let shutdown_state = state.clone();
+        registry.register("service.shutdown", move |_| {
+            shutdown_state.request_shutdown();
+            Ok(json!({ "shutdown": true }))
+        });
+    }
+}
+
+#[cfg(feature = "test-tooling")]
+fn short_kind(kind: &str) -> String {
+    match kind {
+        "ChatMessage" => "chat",
+        "Subscription" => "subscription",
+        "Raid" => "raid",
+        "Cheer" => "cheer",
+        "Redemption" => "redemption",
+        "StreamOnline" => "stream.online",
+        "StreamOffline" => "stream.offline",
+        "Follow" => "follow",
+        "Gift" => "gift",
+        "Poll" => "poll",
+        "Prediction" => "prediction",
+        other => other,
+    }
+    .to_string()
+}

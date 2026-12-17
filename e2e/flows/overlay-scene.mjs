@@ -1,0 +1,276 @@
+import { startDesktop } from "../lib/desktop.mjs";
+import { launchBrowser } from "../lib/browser.mjs";
+import { assert, assertEqual, waitFor } from "../lib/util.mjs";
+import { WsClient } from "../lib/ws.mjs";
+
+const SCENE_ID = "rps-battle-royale";
+const SCENE_ERROR_PATTERN = /invalid message|unknown scene spec field|generation mismatch|batch frame was rejected|built an invalid message/i;
+
+async function openOverlay(browser, url) {
+  const page = await browser.newPage();
+  const errors = [];
+  page.on("pageerror", (error) => errors.push("pageerror: " + error.message));
+  page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
+  const response = await page.goto(url, { waitUntil: "load" });
+  assertEqual(response.status(), 200, "overlay page loads");
+  await page.waitForFunction(() => window.__GOOFS_OVERLAY__ && window.__GOOFS_OVERLAY__.isReady(), null, { timeout: 15_000 });
+  const frame = page.frames().find((candidate) => candidate !== page.mainFrame());
+  assert(frame, "overlay view iframe exists");
+  return { page, frame, errors };
+}
+
+function sceneHealthErrors(health) {
+  return health.filter((event) => SCENE_ERROR_PATTERN.test(event.message));
+}
+
+function decodeBatchHeader(base64) {
+  const bytes = Buffer.from(base64, "base64");
+  assert(bytes.length >= 64, "batch frame has a full GFSB header");
+  return {
+    magic: bytes.readUInt32LE(0),
+    version: bytes.readUInt8(4),
+    frameType: bytes.readUInt8(5),
+    flags: bytes.readUInt16LE(6),
+    generation: bytes.readUInt32LE(40),
+    seq: bytes.readUInt32LE(44),
+    tick: bytes.readUInt32LE(48),
+    opCount: bytes.readUInt8(52),
+    payload: bytes.readUInt32LE(56),
+    byteLength: bytes.length,
+  };
+}
+
+export default async function run() {
+  const desktop = await startDesktop();
+  let browser;
+  try {
+    browser = await launchBrowser();
+
+    const rps = await desktop.rpc("instances.create", { goofId: "rps-battle-royale", id: "rps" });
+    const rpsStarted = await desktop.rpc("instances.start", { instanceId: "rps" });
+    assert(rps.status === "stopped" && rpsStarted.status === "running", "rps instance starts");
+    const rpsUrl = desktop.ready.url + "/obs/rps?key=" + rps.capability;
+    const { page: rpsPage, frame: rpsFrame, errors: rpsErrors } = await openOverlay(browser, rpsUrl);
+
+    const backend = await rpsPage.evaluate(() => window.__GOOFS_OVERLAY__.getBackend());
+    assert(backend === "raw-webgl2" || backend === "pixi-webgl2", "scene renderer uses a WebGL2 backend, got " + backend);
+    const webgl = await rpsPage.evaluate(() => {
+      const canvas = document.getElementById("goofs-scene-canvas");
+      const context = canvas?.getContext("webgl2");
+      return {
+        hasCanvas: !!canvas,
+        webgl2: typeof WebGL2RenderingContext !== "undefined" && context instanceof WebGL2RenderingContext,
+        health: window.__GOOFS_OVERLAY__.getHealth(),
+      };
+    });
+    assert(webgl.hasCanvas && webgl.webgl2, "the privileged scene canvas holds a WebGL2 context");
+    assert(webgl.health.some((event) => event.kind === "scene" && event.message.includes("scene backend is " + backend)), "health records the chosen scene backend");
+
+    const summaryA = await rpsPage.evaluate(() => window.__GOOFS_OVERLAY__.getSummary("rps-battle-royale"));
+    assert(summaryA && summaryA.sceneId === "rps-battle-royale", "scene renderer exposes a summary for the rps scene");
+    assert(typeof summaryA.specHash === "string" && typeof summaryA.entityHash === "string" && summaryA.layers.some((layer) => layer.sceneId === "rps-battle-royale"), "summary carries deterministic hashes and layer order");
+    assert(summaryA.backend === backend, "summary backend matches the shell backend");
+    assert(["high", "medium", "low", "potato"].includes(summaryA.qualityTier), "summary reports a valid quality tier");
+    const summaryB = await rpsPage.evaluate(() => window.__GOOFS_OVERLAY__.getSummary("rps-battle-royale"));
+    assertEqual(summaryB.entityHash, summaryA.entityHash, "an unchanged scene keeps the same deterministic entity hash");
+    assertEqual(summaryB.specHash, summaryA.specHash, "an unchanged scene keeps the same deterministic spec hash");
+    assert((await rpsPage.evaluate(() => window.__GOOFS_OVERLAY__.getSummaries().length)) === 1, "summaries lists exactly one scene before extra mounts");
+
+    const frameMarkup = await rpsFrame.evaluate(() => ({
+      sceneCanvas: document.querySelectorAll(".gf-scene-canvas[data-fit='cover']").length,
+      text: document.getElementById("root")?.innerText ?? "",
+    }));
+    assert(frameMarkup.sceneCanvas >= 1, "the view mounts SceneCanvas inside the sandboxed frame");
+    assert(frameMarkup.text.includes("RPS BATTLE ROYALE") && frameMarkup.text.includes("waiting for joins"), "rps view renders the initial state");
+
+    await desktop.rpc("instances.event", { instanceId: "rps", event: { type: "chat", user: "rocky", text: "!join rock 50 50" } });
+    await desktop.rpc("instances.event", {
+      instanceId: "rps",
+      event: {
+        type: "command",
+        command: "join",
+        user: "papery",
+        raw: "!join paper 60 50",
+        args: { kind: "paper", x: 60, y: 50 },
+      },
+    });
+    const liveText = await waitFor(async () => {
+      const text = await rpsFrame.evaluate(() => document.getElementById("root")?.innerText ?? "");
+      return text.includes("battle live") && text.includes("Rock 1") && text.includes("Paper 1") ? text : null;
+    }, { timeout: 6000, label: "rps view to render live state" });
+    assert(liveText.includes("Round") && liveText.includes("2\nAlive"), "rps view updates from chat and command state");
+    const revAfterJoin = await rpsPage.evaluate(() => window.__GOOFS_OVERLAY__.getRev());
+    assert(revAfterJoin >= 3, "overlay shell received the state revisions");
+
+    const joinedSummary = await waitFor(() => rpsPage.evaluate(() => {
+      const summary = window.__GOOFS_OVERLAY__.getSummary("rps-battle-royale");
+      if (!summary || summary.generation < 1 || summary.seq < 2 || summary.drawnCount < 2) return null;
+      return summary;
+    }), { timeout: 6000, label: "scene spec and batches to render joined units" });
+    assertEqual(joinedSummary.sceneId, SCENE_ID, "the rendered scene carries the rps scene id");
+    assert(joinedSummary.generation >= 1 && joinedSummary.seq >= 2, "the rendered scene received the host spec generation and batch sequence");
+    assertEqual(joinedSummary.requestedCount, 2, "the scene summary reports both joined units");
+    assertEqual(joinedSummary.visibleCount, 2, "the scene summary reports both visible units");
+    assertEqual(joinedSummary.drawnCount, 2, "the scene summary draws both units");
+    const joinedRepeat = await rpsPage.evaluate(() => window.__GOOFS_OVERLAY__.getSummary("rps-battle-royale"));
+    assertEqual(joinedRepeat.entityHash, joinedSummary.entityHash, "the joined scene entity hash is deterministic");
+    assertEqual(joinedRepeat.specHash, joinedSummary.specHash, "the joined scene spec hash is deterministic");
+    assertEqual(joinedRepeat.drawnCount, joinedSummary.drawnCount, "the joined scene draw count is stable");
+
+    const healthAfterJoin = await rpsPage.evaluate(() => window.__GOOFS_OVERLAY__.getHealth());
+    const joinSceneErrors = sceneHealthErrors(healthAfterJoin);
+    assertEqual(joinSceneErrors, [], "the overlay accepted the host scene spec and batches without contract errors");
+
+    const tickBase = Date.now() + 1000;
+    for (let step = 0; step < 3; step += 1) {
+      await desktop.rpc("instances.event", {
+        instanceId: "rps",
+        atMs: tickBase + step * 100,
+        event: { type: "tick" },
+      });
+    }
+    const advancedSummary = await waitFor(() => rpsPage.evaluate(() => {
+      const summary = window.__GOOFS_OVERLAY__.getSummary("rps-battle-royale");
+      if (!summary || summary.seq <= 2 || summary.drawnCount !== 1) return null;
+      return summary;
+    }), { timeout: 6000, label: "scene batch updates to reflect the elimination" });
+    assertEqual(advancedSummary.requestedCount, 1, "the scene summary drops the eliminated unit");
+    assertEqual(advancedSummary.visibleCount, 1, "the visible count follows the elimination");
+    assertEqual(advancedSummary.drawnCount, 1, "the drawn count follows the elimination");
+    assert(advancedSummary.entityHash !== joinedSummary.entityHash, "the entity hash changes when the arena changes");
+    assertEqual(advancedSummary.specHash, joinedSummary.specHash, "the scene spec hash is stable across batches");
+    const advancedRepeat = await rpsPage.evaluate(() => window.__GOOFS_OVERLAY__.getSummary("rps-battle-royale"));
+    assertEqual(advancedRepeat.entityHash, advancedSummary.entityHash, "the advanced scene entity hash is deterministic");
+    assertEqual(advancedRepeat.seq, advancedSummary.seq, "the advanced scene sequence is stable");
+    assertEqual(sceneHealthErrors(await rpsPage.evaluate(() => window.__GOOFS_OVERLAY__.getHealth())), [], "scene batch updates produced no contract errors");
+
+    await rpsPage.evaluate(() => window.__GOOFS_OVERLAY__.setQuality("low"));
+    const fallbackSummary = await waitFor(() => rpsPage.evaluate(() => {
+      const summary = window.__GOOFS_OVERLAY__.getSummary("rps-battle-royale");
+      return summary && summary.qualityTier === "low" ? summary : null;
+    }), { timeout: 4000, label: "quality fallback tier to apply" });
+    assertEqual(fallbackSummary.drawnCount, 1, "the low quality fallback keeps drawing the remaining unit");
+    assertEqual(fallbackSummary.entityHash, advancedSummary.entityHash, "the quality fallback leaves the rendered entities stable");
+
+    const contextLoss = await rpsPage.evaluate(() => {
+      const canvas = document.getElementById("goofs-scene-canvas");
+      const event = new Event("webglcontextlost", { cancelable: true });
+      canvas.dispatchEvent(event);
+      return {
+        prevented: event.defaultPrevented,
+        summary: window.__GOOFS_OVERLAY__.getSummary("rps-battle-royale"),
+        health: window.__GOOFS_OVERLAY__.getHealth(),
+      };
+    });
+    assert(contextLoss.prevented === true, "the renderer claims the context-loss event");
+    assert(contextLoss.summary.contextLosses >= 1, "context loss increments the summary counter");
+    assert(contextLoss.health.some((event) => event.message.includes("context was lost")), "context loss is recorded in health");
+    await rpsPage.evaluate(() => {
+      const canvas = document.getElementById("goofs-scene-canvas");
+      canvas.dispatchEvent(new Event("webglcontextrestored"));
+    });
+    const recovered = await waitFor(() => rpsPage.evaluate(() => {
+      const summary = window.__GOOFS_OVERLAY__.getSummary("rps-battle-royale");
+      if (!summary || summary.recoveries < 1) return null;
+      return { summary, backend: window.__GOOFS_OVERLAY__.getBackend(), health: window.__GOOFS_OVERLAY__.getHealth() };
+    }), { timeout: 8000, label: "scene renderer context recovery" });
+    assert(recovered.summary.contextLosses >= 1 && recovered.summary.recoveries >= 1, "context restore records a recovery");
+    assert(recovered.backend === "raw-webgl2" || recovered.backend === "pixi-webgl2" || recovered.backend === "canvas2d", "context restore recreates a backend");
+    assertEqual(recovered.summary.drawnCount, 1, "context restore redraws the current logic state");
+    assertEqual(recovered.summary.entityHash, advancedSummary.entityHash, "context restore keeps the deterministic entity hash");
+    assertEqual(recovered.summary.qualityTier, "low", "context restore keeps the fallback quality tier");
+    assertEqual(sceneHealthErrors(recovered.health), [], "context restore produced no scene contract errors");
+
+    const beforeReload = await rpsPage.evaluate(() => window.__GOOFS_OVERLAY__.getSummary("rps-battle-royale"));
+    assert(rpsErrors.length === 0, "rps overlay produced no page or console errors: " + rpsErrors.join("; "));
+
+    await rpsPage.close();
+    const reopened = await openOverlay(browser, rpsUrl);
+    const replayedSummary = await waitFor(() => reopened.page.evaluate(() => {
+      const summary = window.__GOOFS_OVERLAY__.getSummary("rps-battle-royale");
+      if (!summary || summary.drawnCount !== 1 || summary.generation < 1 || summary.seq < 1) return null;
+      return summary;
+    }), { timeout: 8000, label: "scene replay after overlay reload" });
+    assertEqual(replayedSummary.generation, beforeReload.generation, "reload replays the host scene generation");
+    assertEqual(replayedSummary.seq, beforeReload.seq, "reload replays the latest host batch sequence");
+    assertEqual(replayedSummary.requestedCount, 1, "reload replays the current requested entity count");
+    assertEqual(replayedSummary.drawnCount, 1, "reload redraws the current logic state");
+    assertEqual(replayedSummary.entityHash, beforeReload.entityHash, "reload replays the same deterministic entities");
+    assertEqual(replayedSummary.specHash, beforeReload.specHash, "reload replays the same scene spec hash");
+    const replayedText = await waitFor(async () => {
+      const text = await reopened.frame.evaluate(() => document.getElementById("root")?.innerText ?? "");
+      return text.includes("round over") && text.includes("Round") ? text : null;
+    }, { timeout: 6000, label: "rps view state after reload" });
+    assert(replayedText.includes("Paper 1"), "the reloaded view renders the replayed durable state");
+    const reopenedHealth = await reopened.page.evaluate(() => window.__GOOFS_OVERLAY__.getHealth());
+    assertEqual(sceneHealthErrors(reopenedHealth), [], "reload replay produced no scene contract errors");
+    assert(reopenedHealth.some((event) => event.kind === "scene" && event.message.includes("scene backend is ")), "the reloaded shell initialises a scene backend");
+    assert(reopened.errors.length === 0, "the reloaded rps overlay produced no page or console errors: " + reopened.errors.join("; "));
+
+    const wsUrl = desktop.ready.url.replace(/^http/, "ws") + "/ws/obs/rps?key=" + rps.capability;
+    const ws = await WsClient.connect(wsUrl);
+    try {
+      ws.send({ type: "hello", instanceId: "rps" });
+      const stateFrame = await ws.next((message) => message && message.type === "state", 5000, "replayed state snapshot");
+      assert(stateFrame.state && stateFrame.state.phase === "round-over", "the socket replay starts from the current durable state");
+      const specFrame = await ws.next((message) => message && message.type === "scene.spec" && message.sceneId === SCENE_ID, 5000, "replayed scene spec");
+      assertEqual(specFrame.generation, beforeReload.generation, "the replayed scene spec carries the host generation");
+      assertEqual(specFrame.spec.sceneId, SCENE_ID, "the replayed scene spec uses the host contract shape");
+      assert(typeof specFrame.spec.fingerprint === "string" && specFrame.spec.fingerprint.length > 0, "the replayed scene spec carries its fingerprint");
+      assert(Array.isArray(specFrame.spec.qualityTiers) && Array.isArray(specFrame.spec.initial), "the replayed scene spec carries tiers and initial commands");
+      const batchFrame = await ws.next((message) => message && message.type === "scene.batch" && message.sceneId === SCENE_ID, 5000, "replayed scene batch");
+      const header = decodeBatchHeader(batchFrame.bytes);
+      assertEqual(header.magic, 0x42465347, "the replayed batch carries the GFSB magic");
+      assertEqual(header.generation, batchFrame.generation, "the replayed batch generation matches its envelope");
+      assertEqual(header.seq, batchFrame.seq, "the replayed batch sequence matches its envelope");
+      assertEqual(batchFrame.generation, beforeReload.generation, "the replayed batch uses the host scene generation");
+      assertEqual(batchFrame.seq, beforeReload.seq, "the replayed batch carries the latest frame sequence");
+      assertEqual(header.flags & 1, 1, "the replayed batch is a full snapshot");
+      assertEqual(header.opCount, 1, "the replayed batch carries one upsert operation");
+
+      ws.send({ type: "scene.resync.request", sceneId: SCENE_ID });
+      const resyncSpec = await ws.next((message) => message && message.type === "scene.spec" && message.sceneId === SCENE_ID, 5000, "resynced scene spec");
+      const resyncBatch = await ws.next((message) => message && message.type === "scene.batch" && message.sceneId === SCENE_ID, 5000, "resynced scene batch");
+      assertEqual(resyncSpec.generation, specFrame.generation, "the resync reports the current scene generation");
+      assertEqual(resyncSpec.spec.fingerprint, specFrame.spec.fingerprint, "the resync reports the current scene spec");
+      assertEqual(resyncBatch.seq, batchFrame.seq, "the resync reports the current full snapshot batch");
+      const resyncHeader = decodeBatchHeader(resyncBatch.bytes);
+      assertEqual(resyncHeader.payload, header.payload, "the resynchronised batch is the current full state frame");
+    } finally {
+      ws.close();
+    }
+
+    const sg = await desktop.rpc("instances.create", { goofId: "sub-goal-tracker", id: "sg" });
+    await desktop.rpc("instances.start", { instanceId: "sg" });
+    await desktop.rpc("instances.controls.set", { instanceId: "sg", controlId: "goal", value: 1 });
+    const emitted = await desktop.rpc("twitch.emit", { kind: "subscription", user: "ana" });
+    assert(emitted.instances.includes("sg"), "twitch subscription reaches the sub-goal instance");
+    const sgState = await desktop.rpc("instances.state", { instanceId: "sg" });
+    assert(sgState.state.celebration === 1 && sgState.state.milestones === 1, "the goal clears and triggers the celebration state");
+    const { page: sgPage, frame: sgFrame, errors: sgErrors } = await openOverlay(browser, desktop.ready.url + "/obs/sg?key=" + sg.capability);
+    const sgView = await sgFrame.evaluate(() => ({
+      text: document.getElementById("root")?.innerText ?? "",
+      particles: document.querySelectorAll(".gf-confetti .gf-particle").length,
+      preset: document.querySelector(".gf-confetti")?.getAttribute("data-preset") ?? "",
+    }));
+    assert(sgView.text.includes("SUB GOAL") && sgView.text.includes("1"), "sub goal view renders updated state");
+    assert(sgView.particles === 240 && sgView.preset === "confetti", "Confetti visual effect renders its seeded particle count");
+    await desktop.rpc("instances.controls.set", { instanceId: "sg", controlId: "goal", value: 100 });
+    await desktop.rpc("twitch.emit", { kind: "cheer", user: "bo" });
+    const sgText = await waitFor(async () => {
+      const text = await sgFrame.evaluate(() => document.getElementById("root")?.innerText ?? "");
+      return text.includes("Points 2") ? text : null;
+    }, { timeout: 6000, label: "sub goal view update" });
+    assert(sgText.includes("Points 2"), "sub goal view re-renders after a second event");
+    const sgParticles = await sgFrame.evaluate(() => document.querySelectorAll(".gf-confetti .gf-particle").length);
+    assert(sgParticles === 240, "Confetti stays deterministic across state updates");
+    assert(sgErrors.length === 0, "sub-goal overlay produced no page or console errors: " + sgErrors.join("; "));
+    assert(sg.id === "sg" && sg.status === "stopped", "sub-goal instance record is stable");
+
+    await reopened.page.close();
+    await sgPage.close();
+  } finally {
+    if (browser) await browser.close();
+    await desktop.close();
+  }
+}

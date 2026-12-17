@@ -1,0 +1,34 @@
+{
+  "name": "@goofs/goof-sdk",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./catalog": "./src/catalog.ts",
+    "./json": "./src/json.ts",
+    "./logic": "./src/logic.ts",
+    "./panel": "./src/panel.ts",
+    "./props": "./src/props.ts",
+    "./scene": "./src/scene.ts",
+    "./testing": "./src/testing.ts",
+    "./tokens": "./src/tokens.ts",
+    "./view": "./src/view.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.4",
+    "typescript": "5.9.3"
+  },
+  "peerDependencies": {
+    "react": "19.3.1"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    }
+  }
+}

@@ -1,0 +1,125 @@
+import { spawnSync } from "node:child_process";
+import { readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { ensureReleaseDesktopBuilt, repoRoot } from "../lib/desktop.mjs";
+import { tempDir } from "../lib/util.mjs";
+import { assert } from "../lib/util.mjs";
+
+function walk(dir, predicate, out = []) {
+  for (const name of readdirSync(dir)) {
+    if (name === "node_modules" || name === "dist" || name === ".git") continue;
+    const path = join(dir, name);
+    const stat = statSync(path);
+    if (stat.isDirectory()) walk(path, predicate, out);
+    else if (predicate(path)) out.push(path);
+  }
+  return out;
+}
+
+function read(path) {
+  return readFileSync(join(repoRoot, path), "utf8");
+}
+
+function runNode(script, args = []) {
+  const result = spawnSync(process.execPath, [script, ...args], {
+    cwd: repoRoot, encoding: "utf8", timeout: 120_000,
+  });
+  assert(result.status === 0, script + " exited " + result.status + ": " + (result.stderr || result.stdout).slice(-1200));
+  return result;
+}
+
+export default async function run() {
+  runNode("scripts/guardrails/run.mjs");
+  runNode("scripts/generate.mjs", ["--check"]);
+
+  const goofSources = walk(join(repoRoot, "goofs"), (path) => /\.(ts|tsx)$/.test(path));
+  assert(goofSources.length >= 15, "curated goofs include TypeScript sources");
+  const forbidden = [
+    [/\beval\s*\(/, "eval"],
+    [/new\s+Function\b/, "new Function"],
+    [/XMLHttpRequest/, "XMLHttpRequest"],
+    [/document\.cookie/, "document.cookie"],
+    [/localStorage|sessionStorage/, "web storage"],
+    [/dangerouslySetInnerHTML/, "dangerouslySetInnerHTML"],
+    [/\bfetch\s*\(/, "fetch"],
+    [/https?:\/\/(?!127\.0\.0\.1|localhost)/, "remote URL"],
+  ];
+  for (const path of goofSources) {
+    const source = readFileSync(path, "utf8");
+    for (const [pattern, label] of forbidden) {
+      assert(!pattern.test(source), "curated goof " + path.slice(join(repoRoot, "goofs").length + 1) + " uses forbidden " + label);
+    }
+  }
+
+  const trustedRuntime = ["shell.ts", "sandbox.ts", "scene.ts", "protocol.ts", "validate.ts", "csp.ts"].map((name) => "packages/overlay-runtime/src/" + name);
+  for (const path of trustedRuntime) {
+    const source = read(path);
+    assert(!/\beval\s*\(|new\s+Function\s*\(/.test(source), path + " does not use dynamic code execution");
+    assert(!/from\s+["']node:/.test(source), path + " has no Node builtin import");
+  }
+  const sandboxSource = read("packages/overlay-runtime/src/sandbox.ts");
+  const sandboxMatch = sandboxSource.match(/setAttribute\(["']sandbox["'],\s*["']([^"']+)["']\)/);
+  assert(sandboxMatch && sandboxMatch[1] === "allow-scripts", "view iframe sandbox is exactly allow-scripts");
+  assert(!/allow-same-origin/.test(sandboxMatch?.[1] ?? ""), "iframe sandbox never grants same-origin");
+  const cspSource = read("packages/overlay-runtime/src/csp.ts");
+  assert(cspSource.includes("default-src 'none';") && cspSource.includes("connect-src 'none';") && cspSource.includes("frame-src 'none';") && cspSource.includes("worker-src 'none';"), "view CSP defaults to none and blocks network, frames and workers");
+  assert(cspSource.includes("script-src 'nonce-") && cspSource.includes("frame-ancestors 'none';"), "view and shell CSP bind scripts to a nonce and refuse framing");
+  const overlaySource = read("apps/desktop/src/overlay.rs");
+  assert(overlaySource.includes("default-src 'none';") && overlaySource.includes("connect-src 'self' ws://127.0.0.1:") && overlaySource.includes("frame-ancestors 'none';"), "desktop overlay server sends a strict CSP");
+  assert(overlaySource.includes("host_is_allowed") && overlaySource.includes("origin_is_allowed") && overlaySource.includes("fetch_site_is_allowed"), "loopback server checks Host, Origin and Sec-Fetch-Site");
+
+  const permissions = read("apps/desktop/src/agent/permissions.rs");
+  assert(/policy\.push\(ACTION_SHELL,\s*"\*",\s*PermissionEffect::Deny\)/.test(permissions), "standard agent policy denies the shell");
+  assert(/policy\.push\(ACTION_WRITE,\s*"\*",\s*PermissionEffect::Ask\)/.test(permissions), "standard agent policy asks for writes");
+  assert(/policy\.push\(ACTION_DELETE,\s*"\*",\s*PermissionEffect::Ask\)/.test(permissions), "standard agent policy asks for deletes");
+  assert(/policy\.push\(ACTION_READ,\s*"\*",\s*PermissionEffect::Allow\)/.test(permissions), "standard agent policy allows workspace reads");
+  assert(/policy\.rules\.retain\(\|rule\| rule\.action != ACTION_SHELL\)/.test(permissions) && /policy\.push\(ACTION_SHELL,\s*"\*",\s*PermissionEffect::Ask\)/.test(permissions), "developer mode asks for shell instead of denying");
+  const runnerMod = read("apps/desktop/src/runner/mod.rs");
+  assert(/let mut effect = PermissionEffect::Deny;/.test(runnerMod) && /_ => GateDecision::Deny/.test(runnerMod), "capability gate fails closed for unmatched actions");
+  assert(/denied \|= rule\.effect == PermissionEffect::Deny/.test(runnerMod) && /PermissionEffect::Deny => 2/.test(runnerMod) && /PermissionEffect::Ask => 1/.test(runnerMod), "capability gate implements deny over ask over allow");
+
+  const cargo = read("apps/desktop/Cargo.toml");
+  assert(/default\s*=\s*\["rune-ui"\]/.test(cargo), "default desktop features exclude test-tooling");
+  assert(/test-tooling\s*=\s*\[\]/.test(cargo), "test-tooling is an opt-in feature");
+  const libSource = read("apps/desktop/src/lib.rs");
+  assert(/#\[cfg\(feature = "test-tooling"\)\]\s*pub mod test_rpc;/.test(libSource), "test RPC module is feature gated");
+  assert(/#\[cfg\(feature = "test-tooling"\)\]\s*if cli\.test_rpc \{/.test(libSource), "test RPC runner is feature gated");
+  const cliSource = read("apps/desktop/src/cli.rs");
+  assert(/#\[cfg\(not\(feature = "test-tooling"\)\)\][\s\S]*?TestToolingMissing/.test(cliSource), "CLI rejects test flags without test-tooling");
+  const testRpcSource = read("apps/desktop/src/test_rpc.rs");
+  assert(testRpcSource.includes("not_implemented") || testRpcSource.includes("default_registry"), "test RPC registry is isolated to the test channel");
+  const desktopSource = read("apps/desktop/src/desktop.rs");
+  assert(/#\[cfg\(feature = "test-tooling"\)\]\s*pub fn register_test_methods/.test(desktopSource), "desktop test methods are feature gated");
+
+  const releaseBin = ensureReleaseDesktopBuilt();
+  for (const flag of ["--test-mode", "--test-rpc"]) {
+    const profile = tempDir("goofs-e2e-security-");
+    try {
+      const args = ["--headless", flag, "--profile", profile];
+      if (flag === "--test-mode") args.push("--port", "0");
+      const result = spawnSync(releaseBin, args, { encoding: "utf8", timeout: 10_000 });
+      assert(result.status === 2, "release desktop rejects " + flag + " with exit 2");
+      assert(!result.stdout.includes('"event":"ready"'), "release desktop does not start with " + flag);
+      assert(/test-tooling/.test(result.stderr), "release desktop reports the missing test-tooling feature");
+    } finally {
+      rmSync(profile, { recursive: true, force: true });
+    }
+  }
+
+  const flowDir = join(repoRoot, "e2e", "flows");
+  const flowFiles = readdirSync(flowDir).filter((name) => name.endsWith(".mjs")).sort();
+  const expectedFlows = ["agent-codemode.mjs", "desktop-smoke.mjs", "goofs-sharing.mjs", "obs-twitch-usage.mjs", "overlay-scene.mjs", "security-guardrails.mjs", "server.mjs"];
+  assert(JSON.stringify(flowFiles) === JSON.stringify(expectedFlows), "the e2e suite holds the seven expected flows");
+  for (const file of flowFiles) {
+    const source = readFileSync(join(flowDir, file), "utf8");
+    assert(/export\s+default\s+async\s+function/.test(source), file + " exports a default async flow");
+  }
+  const e2eSources = walk(join(repoRoot, "e2e"), (path) => path.endsWith(".mjs") && !path.includes("node_modules"));
+  for (const path of e2eSources) {
+    const source = readFileSync(path, "utf8");
+    assert(!/waitForTimeout\s*\(/.test(source), path + " has no fixed playwright waitForTimeout");
+    assert(!/\bsleep\s*\(/.test(source), path + " has no fixed sleep helper");
+  }
+  const runSource = read("e2e/run.mjs");
+  assert(runSource.includes("flows") && runSource.includes("filter"), "run.mjs discovers flows and supports a filter");
+}

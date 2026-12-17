@@ -1,0 +1,56 @@
+//! The pages of the window.
+
+mod customize;
+mod dashboard;
+mod library;
+mod settings;
+mod studio;
+
+use rune::El;
+
+use super::{Pal, Ui};
+
+/// The page the window shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Screen {
+    Dashboard,
+    Library,
+    Studio,
+    Customize,
+    Settings,
+}
+
+impl Screen {
+    /// The name of the page in the sidebar.
+    pub fn label(self) -> &'static str {
+        match self {
+            Screen::Dashboard => "Dashboard",
+            Screen::Library => "Library",
+            Screen::Studio => "Goof Studio",
+            Screen::Customize => "Customize AI",
+            Screen::Settings => "Settings",
+        }
+    }
+
+    /// The shortcut the page answers to.
+    pub fn hint(self) -> &'static str {
+        match self {
+            Screen::Dashboard => "",
+            Screen::Library => "",
+            Screen::Studio => "",
+            Screen::Customize => "\u{2318}/",
+            Screen::Settings => "\u{2318},",
+        }
+    }
+}
+
+/// The page under the current route.
+pub fn view(state: &Ui, pal: &Pal) -> El {
+    match state.screen {
+        Screen::Dashboard => dashboard::view(state, pal),
+        Screen::Library => library::view(state, pal),
+        Screen::Studio => studio::view(state, pal),
+        Screen::Customize => customize::view(state, pal),
+        Screen::Settings => settings::view(state, pal),
+    }
+}

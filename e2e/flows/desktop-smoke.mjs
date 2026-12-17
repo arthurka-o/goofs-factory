@@ -1,0 +1,208 @@
+import { createServer } from "node:http";
+import { spawnSync } from "node:child_process";
+import { rmSync } from "node:fs";
+import http from "node:http";
+import { startDesktop, ensureReleaseDesktopBuilt, waitForHealth } from "../lib/desktop.mjs";
+import { launchBrowser } from "../lib/browser.mjs";
+import { WsClient } from "../lib/ws.mjs";
+import { assert, assertEqual, freePort, tempDir, waitFor } from "../lib/util.mjs";
+
+function rawRequest(port, path, headers = {}) {
+  return new Promise((resolve, reject) => {
+    const req = http.request({
+      host: "127.0.0.1",
+      port,
+      path,
+      method: "GET",
+      headers,
+    }, (res) => {
+      const chunks = [];
+      res.on("data", (chunk) => chunks.push(chunk));
+      res.on("end", () => resolve({
+        status: res.statusCode,
+        headers: res.headers,
+        text: Buffer.concat(chunks).toString("utf8"),
+      }));
+    });
+    req.on("error", reject);
+    req.end();
+  });
+}
+
+export default async function run() {
+  const desktop = await startDesktop();
+  let browser;
+  try {
+    const ping = await desktop.rpc("ping");
+    assert(ping.pong === true && typeof ping.version === "string" && Number.isInteger(ping.pid), "ping returns pong, version and pid");
+
+    const listed = await desktop.rpc("goofs.list");
+    const ids = listed.goofs.map((goof) => goof.id).sort();
+    assertEqual(ids, ["chat-chaos-meter", "rps-battle-royale", "sub-goal-tracker"], "the three curated goofs are listed");
+    for (const goof of listed.goofs) {
+      assert(goof.lineage?.kind === "curated", "goof " + goof.id + " carries curated lineage");
+    }
+    for (const id of ids) {
+      const validation = await desktop.rpc("goofs.validate", { goofId: id });
+      assert(validation.ok === true && validation.status === "ready", "goof " + id + " validates ready");
+      assert(validation.report && typeof validation.report.initialState === "object", "validation reports initial state for " + id);
+      assert(validation.report.controlsContract?.controls?.length > 0, "validation reports controls for " + id);
+    }
+
+    const health = await waitForHealth(desktop.ready.url);
+    assert(health.ok === true && typeof health.appRelease === "string", "/health reports ok and a release");
+    const healthResponse = await fetch(desktop.ready.url + "/health");
+    assertEqual(healthResponse.status, 200, "/health returns 200");
+    assert(!healthResponse.headers.get("access-control-allow-origin"), "/health has no CORS wildcard");
+
+    const created = await desktop.rpc("instances.create", { goofId: "chat-chaos-meter", id: "ccm" });
+    assert(created.status === "stopped" && created.state.meter === 0 && created.capability, "chat-chaos-meter instance is created stopped with a capability");
+    const started = await desktop.rpc("instances.start", { instanceId: "ccm" });
+    assert(started.status === "running", "chat-chaos-meter starts running");
+    for (const [goofId, instanceId] of [["rps-battle-royale", "rps"], ["sub-goal-tracker", "sg"]]) {
+      const instance = await desktop.rpc("instances.create", { goofId, id: instanceId });
+      const running = await desktop.rpc("instances.start", { instanceId });
+      assert(instance.status === "stopped" && running.status === "running", goofId + " instance starts");
+    }
+
+    const port = desktop.ready.port;
+    const base = desktop.ready.url;
+    const key = created.capability;
+    const pagePath = "/obs/ccm?key=" + key;
+    const missing = await fetch(base + "/obs/ccm");
+    assertEqual(missing.status, 403, "overlay page without a key is forbidden");
+    const wrong = await fetch(base + "/obs/ccm?key=" + "0".repeat(48));
+    assertEqual(wrong.status, 403, "overlay page with a wrong key is forbidden");
+    const badOrigin = await fetch(base + pagePath, { headers: { Origin: "http://evil.example" } });
+    assertEqual(badOrigin.status, 403, "cross-site Origin is forbidden");
+    const crossSite = await fetch(base + pagePath, { headers: { "Sec-Fetch-Site": "cross-site" } });
+    assertEqual(crossSite.status, 403, "Sec-Fetch-Site cross-site is forbidden");
+    const badHost = await rawRequest(port, pagePath, { Host: "evil.example:" + port });
+    assertEqual(badHost.status, 403, "a non-loopback Host header is forbidden");
+    const assetTraversal = await rawRequest(port, "/obs/ccm/assets/..?key=" + encodeURIComponent(key));
+    assert(assetTraversal.status >= 400 && assetTraversal.status !== 200, "asset traversal is rejected");
+    const encodedTraversal = await rawRequest(port, "/obs/ccm/assets/..%2F..%2Fservice.json?key=" + encodeURIComponent(key));
+    assert(encodedTraversal.status >= 400 && encodedTraversal.status !== 200, "encoded asset traversal is rejected");
+    assert(!assetTraversal.text.includes("ticket_secret") && !encodedTraversal.text.includes("ticket_secret"), "traversal does not leak service secrets");
+    const unknownAsset = await fetch(base + "/obs/ccm/assets/" + "a".repeat(64) + "?key=" + key);
+    assertEqual(unknownAsset.status, 404, "an unlisted asset hash is not served");
+
+    const probePort = await freePort();
+    let probeHits = 0;
+    const probeServer = createServer((req, res) => { probeHits += 1; res.end("probe"); });
+    await new Promise((resolve, reject) => {
+      probeServer.once("error", reject);
+      probeServer.listen(probePort, "127.0.0.1", resolve);
+    });
+    browser = await launchBrowser();
+    const page = await browser.newPage();
+    const pageErrors = [];
+    const consoleErrors = [];
+    const requests = [];
+    page.on("pageerror", (error) => pageErrors.push(error.message));
+    page.on("console", (message) => { if (message.type() === "error") consoleErrors.push(message.text()); });
+    page.on("request", (request) => requests.push(request.method() + " " + request.url()));
+    const response = await page.goto(base + pagePath, { waitUntil: "load" });
+    assertEqual(response.status(), 200, "overlay page loads");
+    const cspHeader = response.headers()["content-security-policy"];
+    assert(cspHeader && cspHeader.includes("default-src 'none'") && cspHeader.includes("frame-ancestors 'none'"), "shell CSP is strict");
+    assert(cspHeader.includes("connect-src 'self' ws://127.0.0.1:" + port), "shell CSP allows only the loopback socket");
+    await page.waitForFunction(() => window.__GOOFS_OVERLAY__ && window.__GOOFS_OVERLAY__.isReady() && window.__GOOFS_OVERLAY__.phase === "ready", null, { timeout: 15_000 });
+    assert(await page.evaluate(() => window.__GOOFS_OVERLAY__.instanceId === "ccm"), "shell exposes the instance id");
+
+    assertEqual(await page.locator("iframe").getAttribute("sandbox"), "allow-scripts", "view iframe is sandboxed to allow-scripts only");
+    const frame = page.frames().find((candidate) => candidate !== page.mainFrame());
+    assert(frame, "view iframe exists");
+    const frameInfo = await frame.evaluate(async (probeUrl) => {
+      const meta = document.querySelector('meta[http-equiv="Content-Security-Policy"]');
+      let parentAccess = "allowed";
+      try { void window.parent.document; } catch (error) { parentAccess = error.name; }
+      let fetchResult = "allowed";
+      try { await fetch(probeUrl, { mode: "cors" }); } catch (error) { fetchResult = error.name; }
+      return {
+        origin: window.origin,
+        csp: meta?.getAttribute("content") ?? "",
+        parentAccess,
+        fetchResult,
+        text: document.getElementById("root")?.innerText ?? "",
+      };
+    }, "http://127.0.0.1:" + probePort + "/escape");
+    assertEqual(frameInfo.origin, "null", "iframe has an opaque origin");
+    assert(frameInfo.csp.includes("connect-src 'none'"), "iframe CSP forbids all network connections");
+    assert(frameInfo.csp.includes("default-src 'none'"), "iframe CSP defaults to none");
+    assert(frameInfo.parentAccess === "SecurityError", "iframe cannot reach the parent document");
+    assert(frameInfo.fetchResult !== "allowed", "iframe network fetch is blocked by CSP");
+    assertEqual(probeHits, 0, "blocked iframe fetch never reached the probe server");
+    assert(frameInfo.text.toLowerCase().includes("chat chaos") && frameInfo.text.includes("Threshold 60"), "view renders initial state and controls");
+    assert(!requests.some((entry) => entry.includes(String(probePort))), "the overlay page made no request to the probe server");
+
+    const wsUrl = base.replace(/^http/, "ws") + "/ws/obs/ccm?key=" + key;
+    const ws = await WsClient.connect(wsUrl);
+    ws.send({ type: "hello", instanceId: "ccm" });
+    const initial = await ws.next((message) => message.type === "state", 4000, "initial state snapshot");
+    assert(initial.state && initial.state.meter === 0 && initial.rev >= 1, "overlay socket sends the initial state");
+    const controlsResult = await desktop.rpc("instances.controls.set", { instanceId: "ccm", controlId: "threshold", value: 75 });
+    assert(controlsResult.state.threshold === 75 && controlsResult.controls.threshold === 75, "controls.set updates state and controls");
+    const eventResult = await desktop.rpc("instances.event", { instanceId: "ccm", event: { type: "chat", user: "alice", text: "!chaos 50" } });
+    assert(eventResult.state.meter === 50 && eventResult.state.commands === 1, "a chat command updates the meter");
+    const wsState = await ws.next((message) => message.type === "state" && message.state?.meter === 50 && message.controls?.threshold === 75, 5000, "updated overlay state");
+    assert(wsState.rev >= 3, "overlay state revision advances");
+    const wsControls = await ws.next((message) => message.type === "controls" && message.controls?.threshold === 75, 5000, "updated overlay controls");
+    assert(wsControls.controls.threshold === 75, "overlay socket carries controls");
+    await page.waitForFunction(() => window.__GOOFS_OVERLAY__ && window.__GOOFS_OVERLAY__.getRev() >= 3, null, { timeout: 5000 });
+    const updatedText = await waitFor(() => frame.evaluate(() => document.getElementById("root")?.innerText ?? "").then((text) => (
+      text.includes("50%") && text.includes("Threshold 75") ? text : null
+    )), { timeout: 5000, label: "view to render updated state" });
+    assert(updatedText.includes("50%") && updatedText.includes("Threshold 75"), "view renders the chat update and control change");
+    ws.close();
+
+    const snapshot = await desktop.rpc("runner.snapshot", { instanceId: "ccm" });
+    assert(snapshot.checkpointId && snapshot.bytesBase64 && snapshot.state.meter === 50, "snapshot captures state and checkpoint");
+    const raised = await desktop.rpc("instances.event", { instanceId: "ccm", event: { type: "chat", user: "alice", text: "!hype" } });
+    assert(raised.state.meter === 60, "a second chat event advances the meter");
+    const restored = await desktop.rpc("runner.restore", { instanceId: "ccm", checkpointId: snapshot.checkpointId });
+    assert(restored.state.meter === 50, "restore returns to the snapshot state");
+    const stepped = await desktop.rpc("runner.step", { instanceId: "ccm" });
+    assert(stepped.instanceId === "ccm" && typeof stepped.done === "boolean" && stepped.state.meter === 50, "runner.step reports its result");
+    const forked = await desktop.rpc("runner.fork", { instanceId: "ccm", label: "branch" });
+    assert(forked.label === "branch" && forked.state.meter === 50, "runner.fork returns an independent branch state");
+
+    await desktop.rpc("instances.event", { instanceId: "ccm", event: { type: "chat", user: "alice", text: "!hype" } });
+    const stopped = await desktop.rpc("instances.stop", { instanceId: "ccm" });
+    assert(stopped.status === "stopped" && stopped.state.meter === 60, "stop persists the durable state");
+    const restarted = await desktop.rpc("instances.start", { instanceId: "ccm" });
+    assert(restarted.status === "running" && restarted.state.meter === 60 && restarted.controls.threshold === 75, "restart restores durable state and controls");
+
+    const deleted = await desktop.rpc("instances.delete", { instanceId: "ccm" });
+    assert(deleted.deleted === true, "instance delete succeeds");
+    let missingInstance = null;
+    try { await desktop.rpc("instances.get", { instanceId: "ccm" }); } catch (error) { missingInstance = error; }
+    assert(missingInstance && missingInstance.code === "not_found", "deleted instance is missing");
+
+    assertEqual(await fetch(base + "/obs/ccm?key=" + key).then((r) => r.status), 404, "deleted instance overlay is gone");
+    assert(pageErrors.length === 0, "zero page errors: " + pageErrors.join("; "));
+    const unexpectedConsole = consoleErrors.filter((message) => !message.includes(String(probePort)));
+    assert(unexpectedConsole.length === 0, "zero unexpected console errors: " + unexpectedConsole.join("; "));
+
+    await new Promise((resolve) => probeServer.close(resolve));
+  } finally {
+    if (browser) await browser.close();
+    await desktop.close();
+  }
+
+  const releaseBin = ensureReleaseDesktopBuilt();
+  for (const flags of [["--test-mode"], ["--test-rpc"]]) {
+    const profile = tempDir("goofs-e2e-release-");
+    try {
+      const args = ["--headless", ...flags, "--profile", profile];
+      if (flags.includes("--test-mode")) args.push("--port", "0");
+      const result = spawnSync(releaseBin, args, { encoding: "utf8", timeout: 10_000 });
+      assert(result.status !== 0, "release build rejects " + flags.join(" ") + " with a nonzero exit");
+      assert(result.status === 2, "release build exits with CLI error code 2 for " + flags.join(" "));
+      assert(!result.stdout.includes('"event":"ready"'), "release build does not start a server for " + flags.join(" "));
+      assert(/test-tooling/.test(result.stderr), "release build explains the missing test-tooling feature");
+    } finally {
+      rmSync(profile, { recursive: true, force: true });
+    }
+  }
+}

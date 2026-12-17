@@ -1,0 +1,454 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://goofs.factory/schemas/HostSurface.schema.json",
+  "title": "HostSurface",
+  "description": "Goofs Factory HostSurface contracts.",
+  "x-goofs-family": "HostSurface",
+  "x-goofs-generated": true,
+  "$defs": {
+    "Effect": {
+      "type": "string",
+      "enum": [
+        "allow",
+        "ask",
+        "deny"
+      ]
+    },
+    "HostBindingDescriptor": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "integration": {
+          "$ref": "#/$defs/IntegrationId"
+        },
+        "action": {
+          "$ref": "#/$defs/PermissionAction"
+        },
+        "resourcePattern": {
+          "$ref": "#/$defs/PermissionResource"
+        },
+        "argsSchemaRef": {
+          "type": "string",
+          "maxLength": 256,
+          "minLength": 1
+        },
+        "resultSchemaRef": {
+          "type": "string",
+          "maxLength": 256,
+          "minLength": 1
+        },
+        "limits": {
+          "$ref": "#/$defs/HostBindingLimits"
+        },
+        "cancellable": {
+          "type": "boolean"
+        },
+        "retryPolicy": {
+          "$ref": "#/$defs/HostBindingRetryPolicy"
+        },
+        "fingerprintInputs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/HostBindingFingerprintInput"
+          },
+          "maxItems": 32
+        }
+      },
+      "required": [
+        "id",
+        "integration",
+        "action",
+        "resourcePattern",
+        "argsSchemaRef",
+        "resultSchemaRef",
+        "limits",
+        "cancellable",
+        "retryPolicy",
+        "fingerprintInputs"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 10
+    },
+    "HostBindingFingerprintInput": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "maxLength": 256,
+          "minLength": 1
+        },
+        "value": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1
+        }
+      },
+      "required": [
+        "name",
+        "value"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 2
+    },
+    "HostBindingLimits": {
+      "type": "object",
+      "properties": {
+        "maxBytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 67108864
+        },
+        "maxItems": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000
+        },
+        "timeoutMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 600000
+        },
+        "ratePerMinute": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000
+        }
+      },
+      "required": [
+        "maxBytes",
+        "maxItems",
+        "timeoutMs",
+        "ratePerMinute"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 4
+    },
+    "HostBindingRetryPolicy": {
+      "type": "object",
+      "properties": {
+        "maxAttempts": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10
+        },
+        "backoffMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 60000
+        },
+        "retryableTags": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 1
+          },
+          "maxItems": 16
+        }
+      },
+      "required": [
+        "maxAttempts",
+        "backoffMs",
+        "retryableTags"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 3
+    },
+    "HostSurfaceManifest": {
+      "type": "object",
+      "properties": {
+        "bindings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/HostBindingDescriptor"
+          },
+          "maxItems": 256
+        },
+        "permissionActions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PermissionAction"
+          },
+          "maxItems": 64
+        },
+        "fingerprint": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        }
+      },
+      "required": [
+        "bindings",
+        "permissionActions",
+        "fingerprint"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 3
+    },
+    "IdempotencyKey": {
+      "type": "string",
+      "maxLength": 128,
+      "minLength": 8
+    },
+    "IntegrationId": {
+      "type": "string",
+      "enum": [
+        "chat",
+        "twitch",
+        "tts",
+        "llm",
+        "obs",
+        "host",
+        "audio",
+        "scene",
+        "workspace"
+      ]
+    },
+    "PermissionAction": {
+      "type": "string",
+      "enum": [
+        "chat.send",
+        "twitch.chat.read",
+        "twitch.chat.send",
+        "twitch.stream.read",
+        "twitch.events.read",
+        "twitch.poll.manage",
+        "twitch.prediction.manage",
+        "twitch.points.manage",
+        "tts.speak",
+        "llm.complete",
+        "obs.state.read",
+        "obs.scene.switch",
+        "obs.input.write",
+        "obs.filter.write",
+        "scene.draw",
+        "audio.play",
+        "state.read",
+        "state.write",
+        "controls.update"
+      ]
+    },
+    "PermissionConsent": {
+      "type": "object",
+      "properties": {
+        "packageDigest": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "treeSha256": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PermissionGrant"
+          },
+          "maxItems": 64
+        },
+        "acceptedAtMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4102444800000
+        }
+      },
+      "required": [
+        "packageDigest",
+        "treeSha256",
+        "capabilities",
+        "acceptedAtMs"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 4
+    },
+    "PermissionDecision": {
+      "type": "object",
+      "properties": {
+        "decision": {
+          "$ref": "#/$defs/Effect"
+        },
+        "matchedRule": {
+          "$ref": "#/$defs/PermissionRule"
+        },
+        "requiresApproval": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "decision",
+        "requiresApproval"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 3
+    },
+    "PermissionGrant": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/PermissionAction"
+        },
+        "resource": {
+          "$ref": "#/$defs/PermissionResource"
+        },
+        "effect": {
+          "$ref": "#/$defs/Effect"
+        }
+      },
+      "required": [
+        "action",
+        "resource",
+        "effect"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 3
+    },
+    "PermissionResource": {
+      "type": "string",
+      "maxLength": 128,
+      "minLength": 1
+    },
+    "PermissionRule": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/PermissionAction"
+        },
+        "resource": {
+          "$ref": "#/$defs/PermissionResource"
+        },
+        "effect": {
+          "$ref": "#/$defs/Effect"
+        }
+      },
+      "required": [
+        "action",
+        "resource",
+        "effect"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 3
+    },
+    "ProtocolError": {
+      "type": "object",
+      "properties": {
+        "tag": {
+          "$ref": "#/$defs/ProtocolErrorTag"
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1
+        },
+        "fieldPath": {
+          "type": "string",
+          "maxLength": 256,
+          "minLength": 1
+        },
+        "expected": {
+          "type": "string",
+          "maxLength": 256,
+          "minLength": 1
+        },
+        "retryable": {
+          "type": "boolean"
+        },
+        "logRef": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "requestId": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        }
+      },
+      "required": [
+        "tag",
+        "message",
+        "retryable"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 7
+    },
+    "ProtocolErrorTag": {
+      "type": "string",
+      "enum": [
+        "invalid_request",
+        "unauthorized",
+        "forbidden",
+        "not_found",
+        "conflict",
+        "payload_too_large",
+        "quota_exceeded",
+        "rate_limited",
+        "cancelled",
+        "unavailable",
+        "internal"
+      ]
+    },
+    "RequestId": {
+      "type": "string",
+      "maxLength": 64,
+      "minLength": 1
+    },
+    "SignatureStatus": {
+      "type": "string",
+      "enum": [
+        "curated",
+        "unsigned",
+        "invalid"
+      ]
+    },
+    "UsedSurfaceFingerprint": {
+      "type": "object",
+      "properties": {
+        "tokens": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/UsedSurfaceToken"
+          },
+          "maxItems": 256
+        },
+        "sha256": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        }
+      },
+      "required": [
+        "tokens",
+        "sha256"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 2
+    },
+    "UsedSurfaceToken": {
+      "type": "object",
+      "properties": {
+        "bindingId": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "schemaFingerprint": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        }
+      },
+      "required": [
+        "bindingId",
+        "schemaFingerprint"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 2
+    }
+  }
+}
