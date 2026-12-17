@@ -890,8 +890,8 @@ impl Storage {
                     title: row.get(2)?,
                     status: row.get(3)?,
                     model: row.get(4)?,
-                    created_at: row.get(6)?,
-                    updated_at: row.get(7)?,
+                    created_at: row.get(5)?,
+                    updated_at: row.get(6)?,
                 })
             })?;
             rows.collect::<rusqlite::Result<Vec<_>>>()

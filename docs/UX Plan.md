@@ -106,24 +106,24 @@ Rust unit tests. Verify with `node scripts/check.mjs` and `node e2e/run.mjs rune
 
 ### P0-1 Live-first sidebar
 
-- [ ] Add a LIVE section listing `Snapshot.instances` with status dots, running state and
+- [x] Add a LIVE section listing `Snapshot.instances` with status dots, running state and
   attention marks; clicking focuses the instance and opens its control surface.
-- [ ] Show every goof in a scrollable sidebar list (remove `take(8)`), with running, stale
+- [x] Show every goof in a scrollable sidebar list (remove `take(8)`), with running, stale
   and error indicators. Add badge/status trailing support to `widgets.rs::nav_row`.
-- [ ] Keep Dashboard's tiles as summary only; sidebar is the live working set.
+- [x] Keep Dashboard's tiles as summary only; sidebar is the live working set.
 - Files: `app.rs`, `widgets.rs`, `model.rs` (only if snapshot fields need widening).
 - Acceptance: rune-ui headless test creates/starts an instance and sees it in the LIVE
   section; clicking navigates to the control surface; more than 8 goofs are reachable.
 
 ### P0-2 Control-first Studio and instance actions
 
-- [ ] Reorder Studio so Start/Stop, Open overlay, Copy URL and the Control panel come
+- [x] Reorder Studio so Start/Stop, Open overlay, Copy URL and the Control panel come
   before Details, Permissions, State and Candidates (or move diagnostics behind tabs).
-- [ ] Add a bridge command to open the overlay URL in the browser (reuse
+- [x] Add a bridge command to open the overlay URL in the browser (reuse
   `bridge.rs::open_browser`; copy-to-clipboard only if Rune exposes it). Add Start/Stop and
   Open overlay actions to each Dashboard instance row and navigate on click.
-- [ ] Add Run/Open controls and a running badge to Library goof cards.
-- [ ] Fix Validate for curated goofs: resolve built-in paths/origin in
+- [x] Add Run/Open controls and a running badge to Library goof cards.
+- [x] Fix Validate for curated goofs: resolve built-in paths/origin in
   `bridge.rs::validate_goof` or only show the action where it can succeed.
 - Files: `screens/studio.rs`, `screens/dashboard.rs`, `screens/library.rs`,
   `bridge.rs`, `mod.rs` if a new command needs wiring.
@@ -133,12 +133,12 @@ Rust unit tests. Verify with `node scripts/check.mjs` and `node e2e/run.mjs rune
 
 ### P0-3 Global Needs-attention surface
 
-- [ ] Expose all pending approvals, codemode waits, OBS confirmations, stale/failed goofs
+- [x] Expose all pending approvals, codemode waits, OBS confirmations, stale/failed goofs
   and available updates in `Snapshot` (do not drop non-focused sessions in `model.rs`).
-- [ ] Add one "Needs attention" list/strip reachable from the sidebar, with badge counts on
+- [x] Add one "Needs attention" list/strip reachable from the sidebar, with badge counts on
   nav rows. Clicking an item focuses the session/instance/goof and reveals Allow/Deny,
   Connect or Update actions in place.
-- [ ] Make Dashboard's OBS pending warning actionable instead of display-only.
+- [x] Make Dashboard's OBS pending warning actionable instead of display-only.
 - Files: `model.rs`, `app.rs`, `widgets.rs`, `screens/customize.rs`,
   `screens/settings.rs`, `screens/dashboard.rs`.
 - Acceptance: rune-ui e2e creates a pending approval or OBS confirmation for a non-focused
@@ -146,12 +146,12 @@ Rust unit tests. Verify with `node scripts/check.mjs` and `node e2e/run.mjs rune
 
 ### P0-4 Real Settings pages
 
-- [ ] Give `Ui` a selected settings page; make rail rows clickable and render one page at
+- [x] Give `Ui` a selected settings page; make rail rows clickable and render one page at
   a time (General, Appearance, Shortcuts, Twitch, OBS, Models/Voice, Server & Updates,
   Extensions, Local service, Workspace).
-- [ ] Move Library sync and Updates/rollback out of `server_card` into their own page;
+- [x] Move Library sync and Updates/rollback out of `server_card` into their own page;
   move Extensions and Local service to Diagnostics/Advanced.
-- [ ] Replace Dashboard's duplicate OBS/Twitch cards with compact status rows and a
+- [x] Replace Dashboard's duplicate OBS/Twitch cards with compact status rows and a
   "Manage" jump; keep one canonical card per integration.
 - [ ] Optional follow-up (P1): settings search that jumps to and highlights a row.
 - Files: `screens/settings.rs`, `mod.rs`, `app.rs`, `screens/dashboard.rs`.
@@ -160,14 +160,15 @@ Rust unit tests. Verify with `node scripts/check.mjs` and `node e2e/run.mjs rune
 
 ### P0-5 One New goof and Customize AI flow
 
-- [ ] Keep one "New goof" action that opens Customize with a goal composer/quick-start
+- [x] Keep one "New goof" action that opens Customize with a goal composer/quick-start
   input; make "Customize AI" session history/search. Remove duplicate blank "New session"
   buttons from page headers.
-- [ ] Make `mod+n`, palette labels, shortcut labels and command behavior agree ("New
+- [x] Make `mod+n`, palette labels, shortcut labels and command behavior agree ("New
   goof"); fix the duplicate palette entries.
-- [ ] Add session search, optional rename/archive, and goof association; make the side pane
-  collapsible so the transcript is readable at 1280 px.
-- [ ] Move candidate review/preview/accept close to the session, not only in Studio.
+- [x] Add session search and rename, and make the side pane collapsible so the transcript is
+  readable at 1280 px.
+- [ ] Optional follow-up: session archive and goof association.
+- [x] Move candidate review/preview/accept close to the session, not only in Studio.
 - Files: `app.rs`, `mod.rs`, `shortcuts.rs`, `screens/customize.rs`,
   `screens/dashboard.rs`, `screens/library.rs`, `bridge.rs`.
 - Acceptance: only one create path exists per surface; `mod+n` label matches created
@@ -200,7 +201,7 @@ Rust unit tests. Verify with `node scripts/check.mjs` and `node e2e/run.mjs rune
 
 ### P1-3 Library and import UX
 
-- [ ] Add Run/Control/Open overlay actions and running/stale badges to goof cards; keep
+- [x] Add Run/Control/Open overlay actions and running/stale badges to goof cards; keep
   Open/Export; compact metadata.
 - [ ] Replace raw-path import with a clearer import surface if Rune exposes a file picker;
   otherwise keep path input with validation and drag-style instructions.
@@ -232,7 +233,7 @@ Rust unit tests. Verify with `node scripts/check.mjs` and `node e2e/run.mjs rune
   text with keycap chips in rows and palette.
 - [ ] Apply focus rings (`theme.rs::border_focus`), roles/labels/accessible names and
   keyboard focus order to interactive rows, fields and buttons.
-- [ ] Ensure the sidebar list scrolls and all goofs are reachable in wide windows.
+- [x] Ensure the sidebar list scrolls and all goofs are reachable in wide windows.
 - Files: `theme.rs`, `widgets.rs`, `app.rs`, `mod.rs`, `screens/*`.
 - Acceptance: keyboard traversal reaches every control with visible focus; text does not
   overflow at 1024 px; rune-ui headless accessible-name click still works.

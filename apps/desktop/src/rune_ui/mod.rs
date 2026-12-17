@@ -23,7 +23,7 @@ use crate::core::AppState;
 pub use bridge::{Bridge, Command, Event, Level};
 pub use model::{CoreCtx, Focus, Snapshot};
 pub use panel_host::{PanelEntry, PanelHostStatus};
-pub use screens::Screen;
+pub use screens::{Screen, SettingsPage};
 pub use theme::Pal;
 
 /// The size of the window the app opens with.
@@ -126,6 +126,14 @@ pub struct Ui {
     pub toast: Option<Toast>,
     /// What the window looks at.
     pub focus: Focus,
+    /// The selected Settings page.
+    pub settings_page: SettingsPage,
+    /// Whether the Customize approvals side pane is shown.
+    pub side_pane: bool,
+    /// The title field of the focused session.
+    pub rename_title: TextEdit,
+    /// The session the title field was seeded from.
+    pub rename_for: Option<String>,
 }
 
 impl Ui {
@@ -155,6 +163,10 @@ impl Ui {
             ]),
             toast: None,
             focus: Focus::default(),
+            settings_page: SettingsPage::General,
+            side_pane: true,
+            rename_title: TextEdit::default(),
+            rename_for: None,
         }
     }
 
@@ -186,6 +198,54 @@ impl Ui {
     pub fn goto(&mut self, screen: Screen) {
         self.screen = screen;
         self.palette = false;
+    }
+
+    /// Opens one page of the settings.
+    pub fn goto_settings(&mut self, page: SettingsPage) {
+        self.settings_page = page;
+        self.goto(Screen::Settings);
+    }
+
+    /// Opens Customize AI and creates one new goof session.
+    pub fn new_goof(&mut self) {
+        self.goto(Screen::Customize);
+        self.send(Command::SessionCreate {
+            title: "New goof".to_string(),
+        });
+    }
+
+    /// Focuses one goof and opens its studio.
+    pub fn open_goof(&mut self, goof_id: &str) {
+        self.focus.goof_id = Some(goof_id.to_string());
+        self.send(Command::Focus {
+            session_id: self.focus.session_id.clone(),
+            goof_id: Some(goof_id.to_string()),
+            instance_id: self.focus.instance_id.clone(),
+        });
+        self.goto(Screen::Studio);
+    }
+
+    /// Focuses one instance through its goof and opens its studio.
+    pub fn open_instance(&mut self, instance_id: &str, goof_id: &str) {
+        self.focus.instance_id = Some(instance_id.to_string());
+        self.focus.goof_id = Some(goof_id.to_string());
+        self.send(Command::Focus {
+            session_id: self.focus.session_id.clone(),
+            goof_id: Some(goof_id.to_string()),
+            instance_id: Some(instance_id.to_string()),
+        });
+        self.goto(Screen::Studio);
+    }
+
+    /// Focuses one session and opens Customize AI.
+    pub fn open_session(&mut self, session_id: &str) {
+        self.focus.session_id = Some(session_id.to_string());
+        self.send(Command::Focus {
+            session_id: Some(session_id.to_string()),
+            goof_id: self.focus.goof_id.clone(),
+            instance_id: self.focus.instance_id.clone(),
+        });
+        self.goto(Screen::Customize);
     }
 
     /// Stores the appearance and tells the worker to persist it.
@@ -257,6 +317,8 @@ fn poll(state: &mut Ui, _now: f64, _tx: &mut Tx) -> bool {
         match event {
             Event::Snapshot(snapshot) => {
                 state.snapshot = *snapshot;
+                state.focus = state.snapshot.focus.clone();
+                sync_rename_field(state);
                 seed_fields(state);
                 changed = true;
             }
@@ -275,6 +337,26 @@ fn poll(state: &mut Ui, _now: f64, _tx: &mut Tx) -> bool {
         }
     }
     changed
+}
+
+/// Keeps the rename field in step with the focused session.
+fn sync_rename_field(state: &mut Ui) {
+    let focused = state.focus.session_id.as_deref().and_then(|id| {
+        state
+            .snapshot
+            .sessions
+            .iter()
+            .find(|session| session.id == id)
+    });
+    let Some(session) = focused else {
+        state.rename_for = None;
+        state.rename_title = TextEdit::default();
+        return;
+    };
+    if state.rename_for.as_deref() != Some(session.id.as_str()) {
+        state.rename_title = TextEdit::new(session.title.clone());
+        state.rename_for = Some(session.id.clone());
+    }
 }
 
 /// Fills the fields of the pages the first time the worker reports their values.
@@ -334,6 +416,7 @@ fn on_key(state: &mut Ui, event: &KeyEvent, tx: &mut Tx) -> bool {
     if event.key == Key::Escape {
         if state.palette {
             state.palette = false;
+            state.palette_query = TextEdit::default();
             return true;
         }
         if state.toast.is_some() {
@@ -345,13 +428,11 @@ fn on_key(state: &mut Ui, event: &KeyEvent, tx: &mut Tx) -> bool {
     let rows = state.snapshot.profile.shortcuts.clone();
     if shortcuts::matches(&rows, shortcuts::KEY_SHORTCUT_PALETTE, event, tx) {
         state.palette = !state.palette;
+        state.palette_query = TextEdit::default();
         return true;
     }
     if shortcuts::matches(&rows, shortcuts::KEY_SHORTCUT_NEW_GOOF, event, tx) {
-        state.goto(Screen::Customize);
-        state.send(Command::SessionCreate {
-            title: "New session".to_string(),
-        });
+        state.new_goof();
         return true;
     }
     if shortcuts::matches(&rows, shortcuts::KEY_SHORTCUT_CUSTOMIZE, event, tx) {

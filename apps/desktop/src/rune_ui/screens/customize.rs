@@ -5,23 +5,24 @@ use rune::{El, col, el, row, text};
 use crate::rune_ui::app::page_header;
 use crate::rune_ui::theme::{BUBBLE, MD, Pal, ROW_RADIUS, Tone, UI, UI_MED, UI_SMALL};
 use crate::rune_ui::widgets::{
-    badge, button, card, code, empty, key_value, list_row, neutral_button, prose, section,
+    badge, button, card, code, divider, empty, key_value, list_row, neutral_button, prose, section,
     status_dot, titled_card,
 };
 use crate::rune_ui::{Command, Layout, Ui};
 
 /// The session of the agent.
 pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
+    let pane_label = if state.side_pane {
+        "Hide side pane"
+    } else {
+        "Show side pane"
+    };
     let header = page_header(
         pal,
         "Customize AI",
         &session_title(state),
         vec![
-            neutral_button(pal, "New session").on_press(|s: &mut Ui| {
-                s.send(Command::SessionCreate {
-                    title: "New session".to_string(),
-                })
-            }),
+            neutral_button(pal, pane_label).on_press(|s: &mut Ui| s.side_pane = !s.side_pane),
             neutral_button(pal, "Refresh").on_press(|s: &mut Ui| s.send(Command::Refresh)),
         ],
     );
@@ -54,7 +55,7 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
                     .min_h(0.0),
             )
     };
-    let body = if layout.shows_side_pane() {
+    let body = if layout.shows_side_pane() && state.side_pane {
         row()
             .w_full()
             .h_full()
@@ -71,6 +72,14 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
                     .scroll(rune::ScrollSpec::default())
                     .min_h(0.0),
             )
+    } else if layout.shows_side_pane() {
+        row()
+            .w_full()
+            .h_full()
+            .grow(1.0)
+            .min_w(0.0)
+            .min_h(0.0)
+            .child(main.grow(1.0).min_w(0.0).min_h(0.0))
     } else {
         col()
             .w_full()
@@ -100,13 +109,48 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
 }
 
 fn conversation(state: &Ui, pal: &Pal) -> El {
-    col()
-        .h_full()
-        .gap(8.0)
-        .min_w(0.0)
-        .min_h(0.0)
-        .child(transcript(state, pal))
+    let mut out = col().h_full().gap(8.0).min_w(0.0).min_h(0.0);
+    if let Some(session_id) = state.focus.session_id.clone() {
+        out = out.child(
+            row()
+                .w_full()
+                .min_w(0.0)
+                .gap(8.0)
+                .items_center()
+                .flex_wrap()
+                .child(
+                    crate::rune_ui::widgets::field(pal, &state.rename_title, "Session title")
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .max_w(340.0)
+                        .on_edit(|s: &mut Ui| &mut s.rename_title),
+                )
+                .child(neutral_button(pal, "Rename").on_press(move |s: &mut Ui| {
+                    let title = s.rename_title.text.clone();
+                    s.send(Command::SessionRename {
+                        session_id: session_id.clone(),
+                        title,
+                    });
+                })),
+        );
+    }
+    out.child(transcript(state, pal))
         .child(composer(state, pal))
+}
+
+fn filtered_sessions(state: &Ui) -> Vec<&crate::rune_ui::model::SessionRow> {
+    let query = state.input("customize.sessionSearch").text.to_lowercase();
+    state
+        .snapshot
+        .sessions
+        .iter()
+        .filter(|session| {
+            query.is_empty()
+                || session.title.to_lowercase().contains(&query)
+                || session.kind.to_lowercase().contains(&query)
+                || session.id.to_lowercase().contains(&query)
+        })
+        .collect()
 }
 
 fn session_chips(state: &Ui, pal: &Pal) -> El {
@@ -120,7 +164,7 @@ fn session_chips(state: &Ui, pal: &Pal) -> El {
         .items_center()
         .flex_wrap()
         .child(section(pal, "SESSIONS"));
-    for session in state.snapshot.sessions.iter().take(12) {
+    for session in filtered_sessions(state).into_iter().take(12) {
         let selected = Some(session.id.as_str()) == state.focus.session_id.as_deref();
         let id = session.id.clone();
         out = out.child(
@@ -173,13 +217,27 @@ fn session_title(state: &Ui) -> String {
 }
 
 fn sessions_column(state: &Ui, pal: &Pal) -> El {
-    let mut out = col().w_full().h_full().gap(2.0);
+    let mut out = col().w_full().h_full().gap(4.0);
     out = out.child(section(pal, "SESSIONS"));
+    out = out.child(
+        crate::rune_ui::widgets::field(
+            pal,
+            state.input("customize.sessionSearch"),
+            "Search sessions",
+        )
+        .h(28.0)
+        .on_edit(|s: &mut Ui| s.input_mut("customize.sessionSearch")),
+    );
     if state.snapshot.sessions.is_empty() {
         out = out.child(empty(pal, "No session yet"));
         return out;
     }
-    for session in &state.snapshot.sessions {
+    let sessions = filtered_sessions(state);
+    if sessions.is_empty() {
+        out = out.child(empty(pal, "No session matches the search"));
+        return out;
+    }
+    for session in sessions {
         let selected = Some(session.id.as_str()) == state.focus.session_id.as_deref();
         let id = session.id.clone();
         out = out.child(
@@ -227,7 +285,17 @@ fn session_tone(status: &str) -> Tone {
 fn transcript(state: &Ui, pal: &Pal) -> El {
     let mut out = col().w_full().h_full().gap(8.0);
     if state.snapshot.messages.is_empty() {
-        out = out.child(empty(pal, "The session holds no message"));
+        out = out.child(
+            card(pal)
+                .child(text("Start a new goof").font(UI_MED).color(pal.text))
+                .child(
+                    text("Describe the goal in the composer below, or ask the agent to fix an existing goof.")
+                        .font(UI_SMALL)
+                        .color(pal.text_muted)
+                        .wrap(),
+                )
+                .child(status_dot(pal, "The quick-start goal goes to the agent", Tone::Muted)),
+        );
         return out;
     }
     for message in &state.snapshot.messages {
@@ -296,7 +364,14 @@ fn composer(state: &Ui, pal: &Pal) -> El {
                         .radius(ROW_RADIUS)
                         .fill(pal.bg_base)
                         .border(1.0, pal.border_base)
-                        .placeholder("Ask anything…", pal.text_faint)
+                        .placeholder(
+                            if state.snapshot.messages.is_empty() {
+                                "Describe the goof you want to build…"
+                            } else {
+                                "Ask anything…"
+                            },
+                            pal.text_faint,
+                        )
                         .on_edit(|s: &mut Ui| &mut s.composer),
                 ),
         )
@@ -417,6 +492,56 @@ fn side_cards(state: &Ui, pal: &Pal) -> El {
         .gap(8.0)
         .child(approvals_card(state, pal))
         .child(waiting_card(state, pal))
+        .child(candidates_card(state, pal))
+}
+
+fn candidates_card(state: &Ui, pal: &Pal) -> El {
+    let mut out = titled_card(
+        pal,
+        "Candidates",
+        Some("Review and accept a staged draft near this session"),
+    );
+    let rows: Vec<_> = state.snapshot.candidates.iter().collect();
+    if rows.is_empty() {
+        out = out.child(status_dot(pal, "No staged candidate", Tone::Muted));
+        return out;
+    }
+    for candidate in rows {
+        out = out.child(divider(pal));
+        out = out.child(key_value(pal, "Candidate", &candidate.id));
+        out = out.child(key_value(
+            pal,
+            "Goof",
+            &format!("{} · {}", candidate.goof_id, candidate.status),
+        ));
+        out = out.child(key_value(pal, "Preview", &candidate.preview_status));
+        for error in candidate.errors.iter().take(3) {
+            out = out.child(status_dot(pal, error, Tone::Danger));
+        }
+        let mut actions = row().w_full().min_w(0.0).gap(8.0).flex_wrap();
+        if candidate.ready {
+            let id = candidate.id.clone();
+            let accept_tests = candidate.test_diff;
+            let accept_view = candidate.view_changed;
+            let reset_state = candidate.requires_reset;
+            actions = actions.child(button(pal, "Accept").on_press(move |s: &mut Ui| {
+                s.send(Command::GoofAccept {
+                    candidate_id: id.clone(),
+                    accept_test_changes: accept_tests,
+                    accept_view_change: accept_view,
+                    reset_state,
+                })
+            }));
+        }
+        let reject_id = candidate.id.clone();
+        actions = actions.child(neutral_button(pal, "Reject").on_press(move |s: &mut Ui| {
+            s.send(Command::GoofReject {
+                candidate_id: reject_id.clone(),
+            })
+        }));
+        out = out.child(actions);
+    }
+    out
 }
 
 fn approvals_card(state: &Ui, pal: &Pal) -> El {

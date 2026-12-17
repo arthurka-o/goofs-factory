@@ -141,7 +141,13 @@ pub fn divider(pal: &Pal) -> El {
 }
 
 /// A row of the navigation: 28 points high, radius 6.
-pub fn nav_row(pal: &Pal, label: &str, selected: bool, hint: Option<&str>) -> El {
+pub fn nav_row(
+    pal: &Pal,
+    label: &str,
+    selected: bool,
+    hint: Option<&str>,
+    trailing: Option<(&str, Tone)>,
+) -> El {
     let mut out = row()
         .w_full()
         .min_w(0.0)
@@ -157,11 +163,13 @@ pub fn nav_row(pal: &Pal, label: &str, selected: bool, hint: Option<&str>) -> El
                 .shrink()
                 .min_w(0.0)
                 .truncate(),
-        );
+        )
+        .child(el().grow(1.0));
+    if let Some((label, tone)) = trailing {
+        out = out.child(badge(pal, label, tone));
+    }
     if let Some(hint) = hint {
-        out = out
-            .child(el().grow(1.0))
-            .child(text(hint).font(UI_SMALL).color(pal.text_faint));
+        out = out.child(text(hint).font(UI_SMALL).color(pal.text_faint));
     }
     if selected {
         out = out.fill(pal.layer2);

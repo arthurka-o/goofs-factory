@@ -84,7 +84,10 @@ fn titlebar(state: &Ui, pal: &Pal, layout: Layout) -> El {
         .child(keycap(pal, &state.shortcut_label(KEY_SHORTCUT_PALETTE)))
         .hover(pal.hover)
         .press(pal.pressed)
-        .on_press(|s: &mut Ui| s.palette = true);
+        .on_press(|s: &mut Ui| {
+            s.palette = true;
+            s.palette_query = Default::default();
+        });
     search = if layout.narrow() {
         search.grow(1.0).max_w(280.0)
     } else {
@@ -140,6 +143,7 @@ fn compact_nav(state: &Ui, pal: &Pal) -> El {
         (Screen::Library, "Library"),
         (Screen::Studio, "Studio"),
         (Screen::Customize, "Customize"),
+        (Screen::Attention, "Attention"),
         (Screen::Settings, "Settings"),
     ] {
         let selected = state.screen == screen;
@@ -171,6 +175,27 @@ fn compact_nav(state: &Ui, pal: &Pal) -> El {
     out
 }
 
+fn instance_tone(status: &str) -> Tone {
+    match status {
+        "running" | "live" | "ready" => Tone::Success,
+        "failed" | "error" => Tone::Danger,
+        "pending" | "starting" => Tone::Warning,
+        _ => Tone::Muted,
+    }
+}
+
+fn attention_for(state: &Ui, goof_id: &str, instance_id: Option<&str>) -> usize {
+    state
+        .snapshot
+        .attention
+        .iter()
+        .filter(|row| {
+            row.goof_id.as_deref() == Some(goof_id)
+                || (instance_id.is_some() && row.instance_id.as_deref() == instance_id)
+        })
+        .count()
+}
+
 fn sidebar(state: &Ui, pal: &Pal, _layout: Layout) -> El {
     let mut out = col()
         .w_full()
@@ -178,15 +203,23 @@ fn sidebar(state: &Ui, pal: &Pal, _layout: Layout) -> El {
         .gap(2.0)
         .py(8.0)
         .px(8.0)
+        .min_w(0.0)
+        .min_h(0.0)
         .fill(pal.bg_deep);
     out = out.child(text("Goofs Factory").font(H3).color(pal.text).px(4.0));
     out = out.child(section(pal, "LIBRARY"));
     out = out.child(
-        nav_row(pal, "Dashboard", state.screen == Screen::Dashboard, None)
-            .on_press(|s: &mut Ui| s.goto(Screen::Dashboard)),
+        nav_row(
+            pal,
+            "Dashboard",
+            state.screen == Screen::Dashboard,
+            None,
+            None,
+        )
+        .on_press(|s: &mut Ui| s.goto(Screen::Dashboard)),
     );
     out = out.child(
-        nav_row(pal, "Library", state.screen == Screen::Library, None)
+        nav_row(pal, "Library", state.screen == Screen::Library, None, None)
             .on_press(|s: &mut Ui| s.goto(Screen::Library)),
     );
     out = out.child(section(pal, "WORKSPACE"));
@@ -194,12 +227,8 @@ fn sidebar(state: &Ui, pal: &Pal, _layout: Layout) -> El {
     let customize_hint = state.shortcut_label(KEY_SHORTCUT_CUSTOMIZE);
     let settings_hint = state.shortcut_label(KEY_SHORTCUT_SETTINGS);
     out = out.child(
-        nav_row(pal, "+ New goof", false, Some(new_goof_hint.as_str())).on_press(|s: &mut Ui| {
-            s.goto(Screen::Customize);
-            s.send(Command::SessionCreate {
-                title: "New goof".to_string(),
-            });
-        }),
+        nav_row(pal, "+ New goof", false, Some(new_goof_hint.as_str()), None)
+            .on_press(|s: &mut Ui| s.new_goof()),
     );
     out = out.child(
         nav_row(
@@ -207,8 +236,25 @@ fn sidebar(state: &Ui, pal: &Pal, _layout: Layout) -> El {
             "Customize AI",
             state.screen == Screen::Customize,
             Some(customize_hint.as_str()),
+            None,
         )
         .on_press(|s: &mut Ui| s.goto(Screen::Customize)),
+    );
+    let attention_count = state.snapshot.attention.len();
+    let attention_badge =
+        (attention_count > 0).then(|| (attention_count.to_string(), Tone::Warning));
+    let attention_label = "Needs attention";
+    out = out.child(
+        nav_row(
+            pal,
+            attention_label,
+            state.screen == Screen::Attention,
+            None,
+            attention_badge
+                .as_ref()
+                .map(|(label, tone)| (label.as_str(), *tone)),
+        )
+        .on_press(|s: &mut Ui| s.goto(Screen::Attention)),
     );
     out = out.child(
         nav_row(
@@ -216,36 +262,104 @@ fn sidebar(state: &Ui, pal: &Pal, _layout: Layout) -> El {
             "Settings",
             state.screen == Screen::Settings,
             Some(settings_hint.as_str()),
+            None,
         )
         .on_press(|s: &mut Ui| s.goto(Screen::Settings)),
     );
 
+    let mut lists = col().w_full().min_w(0.0).min_h(0.0).gap(2.0);
+    let instances = &state.snapshot.instances;
+    if !instances.is_empty() {
+        lists = lists.child(section(pal, "LIVE"));
+        for instance in instances {
+            let id = instance.id.clone();
+            let goof_id = instance.goof_id.clone();
+            let attention = attention_for(state, &instance.goof_id, Some(&instance.id));
+            let selected = state.focus.instance_id.as_deref() == Some(instance.id.as_str());
+            let mut item = row()
+                .w_full()
+                .min_w(0.0)
+                .h(28.0)
+                .px(8.0)
+                .gap(6.0)
+                .items_center()
+                .radius(ROW_RADIUS)
+                .child(
+                    el().size(7.0, 7.0)
+                        .shrink()
+                        .radius(999.0)
+                        .fill(instance_tone(&instance.status).fg(pal)),
+                )
+                .child(
+                    text(instance.name.clone())
+                        .font(if selected { UI_MED } else { UI })
+                        .color(if selected { pal.text } else { pal.text_muted })
+                        .shrink()
+                        .min_w(0.0)
+                        .truncate(),
+                )
+                .child(el().grow(1.0));
+            if attention > 0 {
+                item = item.child(badge(pal, &attention.to_string(), Tone::Warning));
+            }
+            item = item.child(badge(
+                pal,
+                &instance.status,
+                instance_tone(&instance.status),
+            ));
+            if selected {
+                item = item.fill(pal.layer2);
+            }
+            lists = lists.child(
+                item.hover(pal.hover)
+                    .press(pal.pressed)
+                    .on_press(move |s: &mut Ui| s.open_instance(&id, &goof_id)),
+            );
+        }
+    }
+
     let goofs = &state.snapshot.goofs;
     if !goofs.is_empty() {
-        out = out.child(section(pal, "GOOFS"));
-        for goof in goofs.iter().take(8) {
+        lists = lists.child(section(pal, "GOOFS"));
+        for goof in goofs {
             let id = goof.id.clone();
-            out = out.child(
+            let running = state
+                .snapshot
+                .instances
+                .iter()
+                .any(|instance| instance.goof_id == goof.id && instance.status == "running");
+            let trailing = if let Some(error) = goof.generated_error.as_ref() {
+                let _ = error;
+                Some(("error", Tone::Danger))
+            } else if running {
+                Some(("running", Tone::Success))
+            } else if goof.stale {
+                Some(("stale", Tone::Warning))
+            } else if attention_for(state, &goof.id, None) > 0 {
+                Some(("attention", Tone::Warning))
+            } else {
+                None
+            };
+            lists = lists.child(
                 nav_row(
                     pal,
                     &goof.name,
                     state.focus.goof_id.as_deref() == Some(id.as_str()),
                     None,
+                    trailing,
                 )
-                .on_press(move |s: &mut Ui| {
-                    s.focus.goof_id = Some(id.clone());
-                    s.send(Command::Focus {
-                        session_id: s.focus.session_id.clone(),
-                        goof_id: Some(id.clone()),
-                        instance_id: s.focus.instance_id.clone(),
-                    });
-                    s.goto(Screen::Studio);
-                }),
+                .on_press(move |s: &mut Ui| s.open_goof(&id)),
             );
         }
     }
+    out = out.child(
+        lists
+            .scroll(rune::ScrollSpec::default())
+            .shrink()
+            .min_h(0.0)
+            .grow(1.0),
+    );
 
-    out = out.child(el().grow(1.0));
     out = out.child(divider(pal));
     let twitch = &state.snapshot.integrations.twitch;
     out = out.child(status_dot(
@@ -359,29 +473,19 @@ fn palette_commands() -> Vec<PaletteCommand> {
             apply: |s: &mut Ui| s.goto(Screen::Customize),
         },
         PaletteCommand {
+            label: "Go to Needs attention",
+            shortcut: None,
+            apply: |s: &mut Ui| s.goto(Screen::Attention),
+        },
+        PaletteCommand {
             label: "Go to Settings",
             shortcut: Some(KEY_SHORTCUT_SETTINGS),
             apply: |s: &mut Ui| s.goto(Screen::Settings),
         },
         PaletteCommand {
-            label: "New session",
-            shortcut: Some(KEY_SHORTCUT_NEW_GOOF),
-            apply: |s: &mut Ui| {
-                s.goto(Screen::Customize);
-                s.send(Command::SessionCreate {
-                    title: "New session".to_string(),
-                });
-            },
-        },
-        PaletteCommand {
             label: "New goof",
-            shortcut: None,
-            apply: |s: &mut Ui| {
-                s.goto(Screen::Customize);
-                s.send(Command::SessionCreate {
-                    title: "New goof".to_string(),
-                });
-            },
+            shortcut: Some(KEY_SHORTCUT_NEW_GOOF),
+            apply: |s: &mut Ui| s.new_goof(),
         },
         PaletteCommand {
             label: "Reload the panels",
