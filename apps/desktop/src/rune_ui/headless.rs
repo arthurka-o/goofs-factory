@@ -150,6 +150,7 @@ fn snapshot(rt: &mut Runtime<Ui>, wait_ms: u64) -> Value {
         }
         thread::sleep(Duration::from_millis(5));
     }
+    let shell = rt.take_shell_request().map(|shell| format!("{shell:?}"));
     let ui = &rt.state;
     let texts: Vec<String> = rt
         .elements()
@@ -161,6 +162,8 @@ fn snapshot(rt: &mut Runtime<Ui>, wait_ms: u64) -> Value {
     json!({
         "screen": ui.screen.label(),
         "palette": ui.palette,
+        "quitted": rt.quitted(),
+        "shell": shell,
         "toast": ui.toast.as_ref().map(|toast| json!({
             "title": toast.title,
             "detail": toast.detail,
