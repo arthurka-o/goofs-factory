@@ -14,6 +14,7 @@ export class WsClient {
     const client = new WsClient(url);
     await new Promise((resolve, reject) => {
       const socket = new WebSocket(url);
+      socket.binaryType = "arraybuffer";
       client.socket = socket;
       const timer = setTimeout(() => reject(new Error("websocket open timeout " + url)), timeout);
       socket.addEventListener("open", () => {
@@ -26,7 +27,11 @@ export class WsClient {
       });
       socket.addEventListener("message", (event) => {
         let value = event.data;
-        if (typeof value === "string") {
+        if (value instanceof ArrayBuffer) {
+          value = { __binary: true, bytes: Buffer.from(value) };
+        } else if (ArrayBuffer.isView(value)) {
+          value = { __binary: true, bytes: Buffer.from(value.buffer, value.byteOffset, value.byteLength) };
+        } else if (typeof value === "string") {
           try { value = JSON.parse(value); } catch {}
         }
         client.push(value);

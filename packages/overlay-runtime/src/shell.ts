@@ -82,6 +82,7 @@ export async function bootShell(options: ShellOptions = {}): Promise<OverlayShel
   const renderer = new SceneRenderer({
     canvas,
     baseUrl: scriptBase(scope),
+    pixiBackendUrl: readPixiBackendUrl(documentRef),
     preferredBackend: config.backend ?? "auto",
     initialTier: config.quality ?? "auto",
     onEvent: (event: SceneEvent) => onSceneEvent(event),
@@ -497,6 +498,19 @@ function scriptBase(scope: Window): string {
   const current = scope.document?.currentScript as HTMLScriptElement | null;
   if (current?.src) return new URL(".", current.src).href;
   return scope.document?.baseURI ?? scope.location?.href ?? ".";
+}
+
+function readPixiBackendUrl(documentRef: Document): string | undefined {
+  const element = documentRef.getElementById(SHELL_PIXI_ELEMENT_ID);
+  const text = element?.textContent?.trim();
+  if (!text) return undefined;
+  try {
+    const value: unknown = JSON.parse(text);
+    if (typeof value !== "string" || value.length === 0) return undefined;
+    return new URL(value, documentRef.baseURI).href;
+  } catch {
+    return undefined;
+  }
 }
 
 function describe(error: unknown): string {

@@ -25,14 +25,15 @@ function sceneHealthErrors(health) {
   return health.filter((event) => SCENE_ERROR_PATTERN.test(event.message));
 }
 
-function decodeBatchHeader(base64) {
-  const bytes = Buffer.from(base64, "base64");
+function decodeBatchHeader(input) {
+  const bytes = Buffer.isBuffer(input) ? input : Buffer.from(input, "base64");
   assert(bytes.length >= 64, "batch frame has a full GFSB header");
   return {
     magic: bytes.readUInt32LE(0),
     version: bytes.readUInt8(4),
     frameType: bytes.readUInt8(5),
     flags: bytes.readUInt16LE(6),
+    sceneId: bytes.subarray(8, 40).toString("utf8").replace(/\0.*$/, ""),
     generation: bytes.readUInt32LE(40),
     seq: bytes.readUInt32LE(44),
     tick: bytes.readUInt32LE(48),
@@ -55,7 +56,7 @@ export default async function run() {
     const { page: rpsPage, frame: rpsFrame, errors: rpsErrors } = await openOverlay(browser, rpsUrl);
 
     const backend = await rpsPage.evaluate(() => window.__GOOFS_OVERLAY__.getBackend());
-    assert(backend === "raw-webgl2" || backend === "pixi-webgl2", "scene renderer uses a WebGL2 backend, got " + backend);
+    assertEqual(backend, "pixi-webgl2", "the scene renderer defaults to the PixiJS WebGL2 backend");
     const webgl = await rpsPage.evaluate(() => {
       const canvas = document.getElementById("goofs-scene-canvas");
       const context = canvas?.getContext("webgl2");
@@ -177,7 +178,7 @@ export default async function run() {
       return { summary, backend: window.__GOOFS_OVERLAY__.getBackend(), health: window.__GOOFS_OVERLAY__.getHealth() };
     }), { timeout: 8000, label: "scene renderer context recovery" });
     assert(recovered.summary.contextLosses >= 1 && recovered.summary.recoveries >= 1, "context restore records a recovery");
-    assert(recovered.backend === "raw-webgl2" || recovered.backend === "pixi-webgl2" || recovered.backend === "canvas2d", "context restore recreates a backend");
+    assertEqual(recovered.backend, "pixi-webgl2", "context restore recreates the PixiJS WebGL2 backend");
     assertEqual(recovered.summary.drawnCount, 1, "context restore redraws the current logic state");
     assertEqual(recovered.summary.entityHash, advancedSummary.entityHash, "context restore keeps the deterministic entity hash");
     assertEqual(recovered.summary.qualityTier, "low", "context restore keeps the fallback quality tier");
@@ -211,6 +212,7 @@ export default async function run() {
 
     const wsUrl = desktop.ready.url.replace(/^http/, "ws") + "/ws/obs/rps?key=" + rps.capability;
     const ws = await WsClient.connect(wsUrl);
+    let runtimeSpecFingerprint = "";
     try {
       ws.send({ type: "hello", instanceId: "rps" });
       const stateFrame = await ws.next((message) => message && message.type === "state", 5000, "replayed state snapshot");
@@ -219,27 +221,54 @@ export default async function run() {
       assertEqual(specFrame.generation, beforeReload.generation, "the replayed scene spec carries the host generation");
       assertEqual(specFrame.spec.sceneId, SCENE_ID, "the replayed scene spec uses the host contract shape");
       assert(typeof specFrame.spec.fingerprint === "string" && specFrame.spec.fingerprint.length > 0, "the replayed scene spec carries its fingerprint");
+      runtimeSpecFingerprint = specFrame.spec.fingerprint;
       assert(Array.isArray(specFrame.spec.qualityTiers) && Array.isArray(specFrame.spec.initial), "the replayed scene spec carries tiers and initial commands");
-      const batchFrame = await ws.next((message) => message && message.type === "scene.batch" && message.sceneId === SCENE_ID, 5000, "replayed scene batch");
+      const batchFrame = await ws.next((message) => message && message.__binary === true && decodeBatchHeader(message.bytes).sceneId === SCENE_ID, 5000, "replayed scene batch");
+      assert(batchFrame.bytes && !batchFrame.type, "a runtime scene batch arrives as a binary WebSocket frame");
       const header = decodeBatchHeader(batchFrame.bytes);
       assertEqual(header.magic, 0x42465347, "the replayed batch carries the GFSB magic");
-      assertEqual(header.generation, batchFrame.generation, "the replayed batch generation matches its envelope");
-      assertEqual(header.seq, batchFrame.seq, "the replayed batch sequence matches its envelope");
-      assertEqual(batchFrame.generation, beforeReload.generation, "the replayed batch uses the host scene generation");
-      assertEqual(batchFrame.seq, beforeReload.seq, "the replayed batch carries the latest frame sequence");
+      assertEqual(header.sceneId, SCENE_ID, "the binary batch carries its scene id in the GFSB header");
+      assertEqual(header.generation, beforeReload.generation, "the replayed batch uses the host scene generation");
+      assertEqual(header.seq, beforeReload.seq, "the replayed batch carries the latest frame sequence");
       assertEqual(header.flags & 1, 1, "the replayed batch is a full snapshot");
       assertEqual(header.opCount, 1, "the replayed batch carries one upsert operation");
 
       ws.send({ type: "scene.resync.request", sceneId: SCENE_ID });
       const resyncSpec = await ws.next((message) => message && message.type === "scene.spec" && message.sceneId === SCENE_ID, 5000, "resynced scene spec");
-      const resyncBatch = await ws.next((message) => message && message.type === "scene.batch" && message.sceneId === SCENE_ID, 5000, "resynced scene batch");
+      const resyncBatch = await ws.next((message) => message && message.__binary === true && decodeBatchHeader(message.bytes).sceneId === SCENE_ID, 5000, "resynced scene batch");
       assertEqual(resyncSpec.generation, specFrame.generation, "the resync reports the current scene generation");
       assertEqual(resyncSpec.spec.fingerprint, specFrame.spec.fingerprint, "the resync reports the current scene spec");
-      assertEqual(resyncBatch.seq, batchFrame.seq, "the resync reports the current full snapshot batch");
       const resyncHeader = decodeBatchHeader(resyncBatch.bytes);
+      assertEqual(resyncHeader.seq, header.seq, "the resync reports the current full snapshot batch");
       assertEqual(resyncHeader.payload, header.payload, "the resynchronised batch is the current full state frame");
     } finally {
       ws.close();
+    }
+
+    const genWs = await WsClient.connect(wsUrl);
+    try {
+      genWs.send({ _tag: "hello", ticket: rps.capability });
+      const helloOk = await genWs.next((message) => message && message._tag === "hello.ok", 5000, "generated protocol hello");
+      assertEqual(helloOk.instanceId, "rps", "the generated protocol hello names the instance");
+      const genState = await genWs.next((message) => message && message._tag === "state.snapshot", 5000, "generated state snapshot");
+      assertEqual(genState.publish.instanceId, "rps", "the generated state snapshot names the instance");
+      assert(genState.publish.state && genState.publish.state.phase === "round-over", "the generated state snapshot replays durable state");
+      const genSpec = await genWs.next((message) => message && message._tag === "scene.spec" && message.spec.sceneId === SCENE_ID, 5000, "generated scene spec");
+      assertEqual(genSpec.spec.fingerprint, runtimeSpecFingerprint, "the generated scene spec replays the current spec");
+      const genBatch = await genWs.next((message) => message && message._tag === "scene.batch" && message.batch.sceneId === SCENE_ID, 5000, "generated scene batch header");
+      assertEqual(genBatch.batch.op, "upsert", "the generated scene batch header names the first operation");
+      assertEqual(genBatch.batch.count, 1, "the generated scene batch header carries the entity count");
+      assert(genBatch.batch.stride >= 8 && genBatch.batch.stride <= 64, "the generated scene batch header carries a bounded row stride");
+      assert(Array.isArray(genBatch.batch.attributes) && genBatch.batch.attributes.includes("x") && genBatch.batch.attributes.includes("rgba"), "the generated scene batch header lists the column attributes");
+      assert(genBatch.batch.byteLength > 64 && genBatch.batch.frame >= 0, "the generated scene batch header carries its byte length and frame");
+      const genPayload = await genWs.next((message) => message && message.__binary === true, 5000, "generated scene batch payload");
+      assertEqual(genPayload.bytes.length, genBatch.batch.byteLength, "the generated binary payload matches its header byte length");
+      const genHeader = decodeBatchHeader(genPayload.bytes);
+      assertEqual(genHeader.sceneId, SCENE_ID, "the generated binary payload is the GFSB scene batch");
+      assertEqual(genHeader.generation, beforeReload.generation, "the generated binary payload keeps the host scene generation");
+      assertEqual(genHeader.seq, beforeReload.seq, "the generated binary payload keeps the latest frame sequence");
+    } finally {
+      genWs.close();
     }
 
     const sg = await desktop.rpc("instances.create", { goofId: "sub-goal-tracker", id: "sg" });

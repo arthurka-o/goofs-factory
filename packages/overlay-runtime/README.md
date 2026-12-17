@@ -89,7 +89,8 @@ frame-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'; frame-
 ```
 
 The shell script is the only script the page loads, and the pixi backend is a second module it
-imports on demand. Both are served from `dist/assets.json`, whose `id` is the sha256 of the file.
+imports on demand from the hashed URL in `#goofs-pixi-backend`. Both are served from
+`dist/assets.json`, whose `id` is the sha256 of the file.
 
 ## The view document
 
@@ -194,11 +195,11 @@ otherwise. The answer carries `{ ok, code }` with the codes `played`, `blocked`,
 
 ## The socket
 
-The shell connects to `wsUrl` and reconnects with a bounded backoff. The messages it understands
-are `state`, `controls`, `theme`, `resize`, `scene.spec`, `scene.batch` (base64 bytes),
-`scene.command`, `error` and `pong`. It sends `hello`, `overlay.ready`, `overlay.failed`,
-`view.error`, `scene.backend`, `scene.status`, `scene.quality`, `scene.context`,
-`scene.resync.request` and `audio.event`.
+The shell connects to `wsUrl` and reconnects with a bounded backoff. Text messages carry `state`,
+`controls`, `theme`, `resize`, `scene.spec`, `scene.command`, `error`, `audio` and `pong`; scene
+batches arrive as binary WebSocket messages carrying the raw `GFSB` frame. It sends `hello`,
+`overlay.ready`, `overlay.failed`, `view.error`, `scene.backend`, `scene.status`,
+`scene.quality`, `scene.context`, `scene.resync.request` and `audio.event`.
 
 ## Build and run
 
