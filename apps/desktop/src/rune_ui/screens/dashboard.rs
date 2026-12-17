@@ -143,9 +143,17 @@ fn obs_card(state: &Ui, pal: &Pal) -> El {
     let mut out = titled_card(pal, "OBS", Some("The websocket of the local studio"));
     out = out.child(row().w_full().gap(8.0).items_center().child(status_dot(
         pal,
-        if obs.online { "online" } else { "offline" },
+        if obs.online {
+            "online"
+        } else if obs.waiting {
+            "opening OBS"
+        } else {
+            "offline"
+        },
         if obs.online {
             Tone::Success
+        } else if obs.waiting {
+            Tone::Warning
         } else {
             Tone::Muted
         },
@@ -193,23 +201,32 @@ fn obs_card(state: &Ui, pal: &Pal) -> El {
     if let Some(error) = obs.error.as_ref() {
         out = out.child(status_dot(pal, error, Tone::Danger));
     }
-    out = out.child(
-        row()
-            .w_full()
-            .min_w(0.0)
-            .gap(8.0)
-            .flex_wrap()
-            .child(neutral_button(pal, "Reconnect").on_press(|s: &mut Ui| {
-                let url = s.snapshot.integrations.obs.url.clone();
-                let mode = s.snapshot.integrations.obs.write_mode.clone();
-                s.send(Command::ObsConnect {
-                    url,
-                    password: None,
-                    write_mode: mode,
-                });
-            }))
-            .child(neutral_button(pal, "Probe").on_press(|s: &mut Ui| s.send(Command::ObsRefresh))),
-    );
+    if obs.online {
+        out = out.child(
+            row()
+                .w_full()
+                .min_w(0.0)
+                .gap(8.0)
+                .flex_wrap()
+                .child(neutral_button(pal, "Reconnect").on_press(|s: &mut Ui| {
+                    let url = s.snapshot.integrations.obs.url.clone();
+                    let mode = s.snapshot.integrations.obs.write_mode.clone();
+                    s.send(Command::ObsConnect {
+                        url,
+                        password: None,
+                        write_mode: mode,
+                    });
+                }))
+                .child(
+                    neutral_button(pal, "Probe").on_press(|s: &mut Ui| s.send(Command::ObsRefresh)),
+                ),
+        );
+    } else {
+        out = out.child(super::obs::setup(state, pal));
+    }
+    out = out.child(row().w_full().min_w(0.0).gap(8.0).flex_wrap().child(
+        neutral_button(pal, "Reset OBS state").on_press(|s: &mut Ui| s.send(Command::ObsReset)),
+    ));
     out
 }
 

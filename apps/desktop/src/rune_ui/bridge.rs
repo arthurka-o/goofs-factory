@@ -118,6 +118,11 @@ pub enum Command {
         password: Option<String>,
         write_mode: String,
     },
+    ObsDetect,
+    ObsEnable,
+    ObsLaunch,
+    ObsRestart,
+    ObsReset,
     ObsRefresh,
     ObsConfirm {
         id: String,
@@ -288,6 +293,7 @@ struct Worker {
     panels_at: i64,
     pending: Option<PendingTwitch>,
     probed_obs: bool,
+    obs_retry_until: Option<i64>,
     server_pending: bool,
     update_manifest: Option<Value>,
 }
@@ -305,6 +311,7 @@ impl Worker {
             panels_at: 0,
             pending: None,
             probed_obs: false,
+            obs_retry_until: None,
             server_pending: false,
             update_manifest: None,
         }
@@ -329,7 +336,7 @@ impl Worker {
             .unwrap_or(false);
         if !self.probed_obs {
             self.probed_obs = true;
-            self.probe_obs();
+            let _ = self.obs_detect();
         }
         if now - self.goofs_at > LIBRARY_TTL_MS {
             self.goofs = model::load_library(&self.ctx);
@@ -441,6 +448,11 @@ impl Worker {
                 password,
                 write_mode,
             } => self.obs_connect(&url, password, &write_mode),
+            Command::ObsDetect => self.obs_detect(),
+            Command::ObsEnable => self.obs_enable(),
+            Command::ObsLaunch => self.obs_launch(),
+            Command::ObsRestart => self.obs_restart(),
+            Command::ObsReset => self.obs_reset(),
             Command::ObsRefresh => {
                 self.probe_obs();
                 Vec::new()
@@ -1037,6 +1049,354 @@ impl Worker {
         self.probe.obs_pending = obs_pending_rows(&value);
     }
 
+    fn set_obs_retry(&mut self, until: Option<i64>) {
+        self.obs_retry_until = until;
+        self.probe.obs_waiting = until.is_some();
+    }
+
+    fn adopt_obs_state(&mut self, state: &Value) {
+        self.probe.obs_scenes = state
+            .get("scenes")
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        self.probe.obs_current_scene = state
+            .get("current_scene")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        self.probe.obs_inputs = state
+            .get("inputs")
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        self.probe.obs_streaming = state
+            .get("streaming")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        self.probe.obs_recording = state
+            .get("recording")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+    }
+
+    fn record_obs_detection(&mut self, value: &Value) {
+        self.probe.obs_detected = true;
+        self.probe.obs_config_found = value
+            .get("configFound")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        self.probe.obs_config_enabled = value
+            .get("configEnabled")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        self.probe.obs_config_path = value
+            .get("configPath")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        self.probe.obs_running = value
+            .get("running")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        self.probe.obs_outputs_known = value
+            .get("outputsKnown")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        self.probe.obs_replay_buffer = value
+            .get("replayBuffer")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        self.probe.obs_virtual_camera = value
+            .get("virtualCamera")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let connected = value
+            .get("connected")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        if connected {
+            self.probe.obs_online = value.get("online").and_then(Value::as_bool).unwrap_or(true);
+            let state = value
+                .get("state")
+                .cloned()
+                .unwrap_or_else(|| serde_json::json!({}));
+            self.adopt_obs_state(&state);
+        } else {
+            self.probe.obs_online = false;
+            self.probe.obs_scenes.clear();
+            self.probe.obs_current_scene = None;
+            self.probe.obs_inputs.clear();
+        }
+        self.probe.obs_streaming = value
+            .get("streaming")
+            .and_then(Value::as_bool)
+            .unwrap_or(self.probe.obs_streaming);
+        self.probe.obs_recording = value
+            .get("recording")
+            .and_then(Value::as_bool)
+            .unwrap_or(self.probe.obs_recording);
+        self.probe.obs_error = value
+            .get("error")
+            .and_then(Value::as_str)
+            .filter(|message| !message.is_empty())
+            .map(str::to_string);
+        self.refresh_obs_pending();
+    }
+
+    fn obs_detect(&mut self) -> Vec<Notice> {
+        let obs = self.state.services().obs.clone();
+        match obs.detect() {
+            Ok(value) => {
+                self.set_obs_retry(None);
+                let connected = value
+                    .get("connected")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let error = value
+                    .get("error")
+                    .and_then(Value::as_str)
+                    .filter(|message| !message.is_empty())
+                    .map(str::to_string);
+                self.record_obs_detection(&value);
+                if connected {
+                    let url = value
+                        .get("url")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string();
+                    vec![Notice::success("OBS connected", url)]
+                } else if let Some(error) = error {
+                    vec![Notice::warning(
+                        "OBS was found, but connecting failed",
+                        error,
+                    )]
+                } else {
+                    Vec::new()
+                }
+            }
+            Err(error) => {
+                self.probe.obs_detected = true;
+                self.probe.obs_online = false;
+                self.probe.obs_error = Some(error.message.to_string());
+                vec![Notice::error(
+                    "OBS detection failed",
+                    error.message.to_string(),
+                )]
+            }
+        }
+    }
+
+    fn obs_enable(&mut self) -> Vec<Notice> {
+        let obs = self.state.services().obs.clone();
+        match obs.enable_obs() {
+            Ok(value) => {
+                let connected = value
+                    .get("connected")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let launched = value
+                    .get("launched")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let launch_error = value
+                    .get("launchError")
+                    .and_then(Value::as_str)
+                    .filter(|message| !message.is_empty())
+                    .map(str::to_string);
+                self.record_obs_detection(&value);
+                if connected {
+                    self.set_obs_retry(None);
+                    vec![Notice::success(
+                        "OBS connected",
+                        "The WebSocket server is ready",
+                    )]
+                } else if launched {
+                    self.set_obs_retry(Some(now_ms() + 20_000));
+                    vec![Notice::info(
+                        "OBS is starting",
+                        "WebSocket server enabled; reconnecting when OBS is ready",
+                    )]
+                } else if let Some(error) = launch_error {
+                    self.set_obs_retry(None);
+                    vec![Notice::warning(
+                        "WebSocket enabled, but OBS did not open",
+                        error,
+                    )]
+                } else {
+                    self.set_obs_retry(None);
+                    vec![Notice::success(
+                        "WebSocket server enabled in OBS",
+                        "Start OBS, then click Check again",
+                    )]
+                }
+            }
+            Err(error) => {
+                self.probe.obs_error = Some(error.message.to_string());
+                vec![Notice::error(
+                    "Enabling the OBS WebSocket server failed",
+                    error.message.to_string(),
+                )]
+            }
+        }
+    }
+
+    fn obs_launch(&mut self) -> Vec<Notice> {
+        let obs = self.state.services().obs.clone();
+        match obs.launch_obs() {
+            Ok(value) => {
+                let connected = value
+                    .get("connected")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                self.record_obs_detection(&value);
+                if connected {
+                    self.set_obs_retry(None);
+                    vec![Notice::success(
+                        "OBS connected",
+                        "The WebSocket server is ready",
+                    )]
+                } else {
+                    self.set_obs_retry(Some(now_ms() + 20_000));
+                    vec![Notice::info(
+                        "OBS is starting",
+                        "Reconnecting when OBS is ready",
+                    )]
+                }
+            }
+            Err(error) => {
+                self.probe.obs_error = Some(error.message.to_string());
+                vec![Notice::error(
+                    "OBS was not opened",
+                    error.message.to_string(),
+                )]
+            }
+        }
+    }
+
+    fn obs_restart(&mut self) -> Vec<Notice> {
+        let obs = self.state.services().obs.clone();
+        match obs.restart_obs() {
+            Ok(value) => {
+                let connected = value
+                    .get("connected")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let launched = value
+                    .get("launched")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(true);
+                let note = value
+                    .get("note")
+                    .and_then(Value::as_str)
+                    .filter(|message| !message.is_empty())
+                    .map(str::to_string);
+                self.record_obs_detection(&value);
+                let mut notices = Vec::new();
+                if let Some(note) = note {
+                    notices.push(Notice::warning("OBS could not be reopened", note));
+                }
+                if connected {
+                    self.set_obs_retry(None);
+                    notices.push(Notice::success("OBS connected", "WebSocket server enabled"));
+                } else {
+                    self.set_obs_retry(Some(now_ms() + 20_000));
+                    notices.push(Notice::info(
+                        "OBS is restarting",
+                        if launched {
+                            "Reconnecting when OBS is ready"
+                        } else {
+                            "Open OBS to reconnect"
+                        },
+                    ));
+                }
+                notices
+            }
+            Err(error) => {
+                self.probe.obs_error = Some(error.message.to_string());
+                vec![Notice::error(
+                    "OBS was not restarted",
+                    error.message.to_string(),
+                )]
+            }
+        }
+    }
+
+    fn obs_reset(&mut self) -> Vec<Notice> {
+        let obs = self.state.services().obs.clone();
+        match obs.reset_obs() {
+            Ok(_) => {
+                self.probe.obs_online = false;
+                self.probe.obs_scenes.clear();
+                self.probe.obs_current_scene = None;
+                self.probe.obs_inputs.clear();
+                self.probe.obs_streaming = false;
+                self.probe.obs_recording = false;
+                self.probe.obs_detected = false;
+                self.probe.obs_config_found = false;
+                self.probe.obs_config_enabled = false;
+                self.probe.obs_config_path.clear();
+                self.probe.obs_running = false;
+                self.probe.obs_outputs_known = false;
+                self.probe.obs_replay_buffer = false;
+                self.probe.obs_virtual_camera = false;
+                self.probe.obs_pending.clear();
+                self.probe.obs_error = None;
+                self.set_obs_retry(None);
+                vec![Notice::success(
+                    "OBS state reset",
+                    "Stored connection and detection cleared",
+                )]
+            }
+            Err(error) => vec![Notice::error(
+                "The OBS state was not reset",
+                error.message.to_string(),
+            )],
+        }
+    }
+
+    fn poll_obs_retry(&mut self) -> Vec<Notice> {
+        let Some(until) = self.obs_retry_until else {
+            return Vec::new();
+        };
+        if now_ms() > until {
+            self.set_obs_retry(None);
+            return Vec::new();
+        }
+        let obs = self.state.services().obs.clone();
+        match obs.detect() {
+            Ok(value) => {
+                let connected = value
+                    .get("connected")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                self.record_obs_detection(&value);
+                if connected {
+                    self.set_obs_retry(None);
+                    return vec![Notice::success(
+                        "OBS connected",
+                        "The WebSocket server is ready",
+                    )];
+                }
+            }
+            Err(error) => {
+                self.probe.obs_error = Some(error.message.to_string());
+            }
+        }
+        Vec::new()
+    }
+
     fn probe_obs(&mut self) {
         let url = self
             .ctx
@@ -1061,40 +1421,7 @@ impl Worker {
                     .get("connected")
                     .and_then(Value::as_bool)
                     .unwrap_or(true);
-                self.probe.obs_scenes = state
-                    .get("scenes")
-                    .and_then(Value::as_array)
-                    .map(|items| {
-                        items
-                            .iter()
-                            .filter_map(Value::as_str)
-                            .map(str::to_string)
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                self.probe.obs_current_scene = state
-                    .get("current_scene")
-                    .and_then(Value::as_str)
-                    .map(str::to_string);
-                self.probe.obs_inputs = state
-                    .get("inputs")
-                    .and_then(Value::as_array)
-                    .map(|items| {
-                        items
-                            .iter()
-                            .filter_map(Value::as_str)
-                            .map(str::to_string)
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                self.probe.obs_streaming = state
-                    .get("streaming")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false);
-                self.probe.obs_recording = state
-                    .get("recording")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false);
+                self.adopt_obs_state(&state);
                 self.probe.obs_error = None;
             }
             Err(error) => {
@@ -1283,6 +1610,7 @@ impl Worker {
 
     fn poll_pending(&mut self) -> Vec<Notice> {
         let mut notices = self.poll_server_auth();
+        notices.extend(self.poll_obs_retry());
         let result = match &self.pending {
             Some(PendingTwitch::Loopback { authorization, .. }) => authorization.try_code(),
             _ => return notices,
