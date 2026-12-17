@@ -8,5 +8,5 @@ TryExec=/home/arthur/dev/goofs-factory/bin/goofs-factory
 Icon=goofs-factory
 Path=/home/arthur/dev/goofs-factory
 Terminal=false
-Categories=AudioVideo;Video;Development;
+Categories=AudioVideo;
 StartupWMClass=goofs-factory
