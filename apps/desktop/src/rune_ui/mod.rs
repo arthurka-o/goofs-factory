@@ -6,6 +6,7 @@ mod bridge;
 #[cfg(feature = "test-tooling")]
 pub mod headless;
 mod model;
+mod palette;
 mod panel_host;
 mod screens;
 pub(crate) mod shortcuts;
@@ -13,6 +14,7 @@ mod theme;
 mod widgets;
 
 use std::collections::HashMap;
+use std::time::Duration;
 
 use anyhow::{Context, Result};
 use rune::{App, AppSpec, ColorScheme, Cx, El, Key, KeyEvent, TextEdit, Tx, Waker};
@@ -98,22 +100,69 @@ impl Layout {
     }
 }
 
-/// A notice the window shows on top of the page.
+/// The action a toast can offer beside its dismiss control.
+#[derive(Debug, Clone)]
+pub enum ToastActionKind {
+    Command(Command),
+    Goto(Screen),
+    GotoSettings(SettingsPage),
+}
+
+/// One optional action of a toast.
+#[derive(Debug, Clone)]
+pub struct ToastAction {
+    pub label: String,
+    pub kind: ToastActionKind,
+}
+
+/// A notice the window shows in the bottom-right stack.
 #[derive(Debug, Clone)]
 pub struct Toast {
+    pub id: u64,
     pub level: Level,
     pub title: String,
     pub detail: String,
+    pub created_at: f64,
+    pub action: Option<ToastAction>,
 }
+
+/// A destructive action that waits for the user to confirm it.
+#[derive(Debug, Clone)]
+pub struct Confirm {
+    pub title: String,
+    pub body: String,
+    pub confirm_label: String,
+    pub action_key: String,
+    pub command: Command,
+}
+
+/// One command that is in flight or briefly locked against a double click.
+#[derive(Debug, Clone)]
+pub struct PendingAction {
+    pub started_at: f64,
+    pub settled: bool,
+}
+
+/// How long a completed command stays locked against a repeated click.
+const PENDING_HOLD: f64 = 0.45;
+/// How long an unanswered command stays pending before the timeout clears it.
+const PENDING_TIMEOUT: f64 = 15.0;
+/// How long a toast stays before it expires.
+const TOAST_TTL: f64 = 10.0;
+/// Most toasts the stack keeps at once.
+const TOAST_LIMIT: usize = 4;
 
 /// The state of the window: the view-model, the route and the text fields.
 pub struct Ui {
     pub bridge: Bridge,
     pub snapshot: Snapshot,
     pub screen: Screen,
-    /// The palette the command palette searches.
+    /// Whether the command palette is open.
     pub palette: bool,
+    /// The query of the command palette.
     pub palette_query: TextEdit,
+    /// The selected row of the command palette.
+    pub palette_selected: usize,
     /// The composer of the agent session.
     pub composer: TextEdit,
     /// The input of a panel node the tree did not declare.
@@ -122,8 +171,18 @@ pub struct Ui {
     pub panel_inputs: HashMap<String, TextEdit>,
     /// The inputs of the pages, keyed by field name.
     pub inputs: HashMap<String, TextEdit>,
-    /// What the worker asks the window to show.
-    pub toast: Option<Toast>,
+    /// The notices the window shows, oldest first.
+    pub toasts: Vec<Toast>,
+    /// The confirmation the window waits on.
+    pub confirm: Option<Confirm>,
+    /// The commands in flight or briefly locked against a repeated click.
+    pub pending: HashMap<String, PendingAction>,
+    /// The clock of the last poll, in seconds.
+    pub now: f64,
+    /// The next toast id.
+    next_toast_id: u64,
+    /// The validation error of the library import path.
+    pub import_error: Option<String>,
     /// What the window looks at.
     pub focus: Focus,
     /// The selected Settings page.
@@ -145,6 +204,7 @@ impl Ui {
             screen: Screen::Dashboard,
             palette: false,
             palette_query: TextEdit::default(),
+            palette_selected: 0,
             composer: TextEdit::default(),
             panel_blank: TextEdit::default(),
             panel_inputs: HashMap::new(),
@@ -161,7 +221,12 @@ impl Ui {
                 ("llm.key".to_string(), TextEdit::default()),
                 ("tts.key".to_string(), TextEdit::default()),
             ]),
-            toast: None,
+            toasts: Vec::new(),
+            confirm: None,
+            pending: HashMap::new(),
+            now: 0.0,
+            next_toast_id: 1,
+            import_error: None,
             focus: Focus::default(),
             settings_page: SettingsPage::General,
             side_pane: true,
@@ -194,10 +259,115 @@ impl Ui {
         self.set_theme(next);
     }
 
+    /// Opens the command palette with a clean query and its first row selected.
+    pub fn open_palette(&mut self) {
+        self.palette = true;
+        self.palette_query = TextEdit::default();
+        self.palette_selected = 0;
+    }
+
+    /// Closes the command palette and clears its transient query.
+    pub fn close_palette(&mut self) {
+        self.palette = false;
+        self.palette_query = TextEdit::default();
+        self.palette_selected = 0;
+    }
+
     /// Opens a page and closes the palette.
     pub fn goto(&mut self, screen: Screen) {
         self.screen = screen;
-        self.palette = false;
+        self.close_palette();
+    }
+
+    /// Records a command as pending; returns false while the same action is locked.
+    pub fn begin_action(&mut self, key: impl Into<String>) -> bool {
+        let key = key.into();
+        if let Some(entry) = self.pending.get(&key) {
+            let age = self.now - entry.started_at;
+            let locked = age <= PENDING_TIMEOUT && (!entry.settled || age < PENDING_HOLD);
+            if locked {
+                return false;
+            }
+        }
+        self.pending.insert(
+            key,
+            PendingAction {
+                started_at: self.now,
+                settled: false,
+            },
+        );
+        true
+    }
+
+    /// Whether one action key is still pending or locked.
+    pub fn is_pending(&self, key: &str) -> bool {
+        self.pending.get(key).is_some_and(|entry| {
+            let age = self.now - entry.started_at;
+            age <= PENDING_TIMEOUT && (!entry.settled || age < PENDING_HOLD)
+        })
+    }
+
+    /// Sends one command once and locks its action key while it is pending.
+    pub fn dispatch(&mut self, key: impl Into<String>, command: Command) -> bool {
+        if !self.begin_action(key) {
+            return false;
+        }
+        self.send(command);
+        true
+    }
+
+    /// Shows a confirmation for a destructive command.
+    pub fn open_confirm(
+        &mut self,
+        title: impl Into<String>,
+        body: impl Into<String>,
+        confirm_label: impl Into<String>,
+        action_key: impl Into<String>,
+        command: Command,
+    ) {
+        self.confirm = Some(Confirm {
+            title: title.into(),
+            body: body.into(),
+            confirm_label: confirm_label.into(),
+            action_key: action_key.into(),
+            command,
+        });
+    }
+
+    /// Dismisses the open confirmation without sending its command.
+    pub fn cancel_confirm(&mut self) {
+        self.confirm = None;
+    }
+
+    /// Sends the confirmed command once and closes the confirmation.
+    pub fn accept_confirm(&mut self) {
+        if let Some(confirm) = self.confirm.take() {
+            self.dispatch(confirm.action_key, confirm.command);
+        }
+    }
+
+    /// Adds a toast to the stack, keeping the newest bounded set.
+    pub fn push_toast(
+        &mut self,
+        level: Level,
+        title: String,
+        detail: String,
+        action: Option<ToastAction>,
+    ) {
+        let id = self.next_toast_id;
+        self.next_toast_id = self.next_toast_id.wrapping_add(1);
+        self.toasts.push(Toast {
+            id,
+            level,
+            title,
+            detail,
+            created_at: self.now,
+            action,
+        });
+        if self.toasts.len() > TOAST_LIMIT {
+            let excess = self.toasts.len() - TOAST_LIMIT;
+            self.toasts.drain(..excess);
+        }
     }
 
     /// Opens one page of the settings.
@@ -208,6 +378,9 @@ impl Ui {
 
     /// Opens Customize AI and creates one new goof session.
     pub fn new_goof(&mut self) {
+        if !self.begin_action("session-create") {
+            return;
+        }
         self.goto(Screen::Customize);
         self.send(Command::SessionCreate {
             title: "New goof".to_string(),
@@ -310,9 +483,22 @@ impl Ui {
     }
 }
 
-/// Drains the worker events into the window state.
-fn poll(state: &mut Ui, _now: f64, _tx: &mut Tx) -> bool {
+/// The action a toast offers for one notice.
+fn notice_action(title: &str) -> Option<ToastAction> {
+    match title {
+        "Update available" => Some(ToastAction {
+            label: "Open updates".to_string(),
+            kind: ToastActionKind::GotoSettings(SettingsPage::Updates),
+        }),
+        _ => None,
+    }
+}
+
+/// Drains the worker events into the window state and expires old notices and locks.
+fn poll(state: &mut Ui, now: f64, tx: &mut Tx) -> bool {
+    state.now = now;
     let mut changed = false;
+    let pending_before = state.pending.len();
     for event in state.bridge.drain() {
         match event {
             Event::Snapshot(snapshot) => {
@@ -327,13 +513,49 @@ fn poll(state: &mut Ui, _now: f64, _tx: &mut Tx) -> bool {
                 title,
                 detail,
             } => {
-                state.toast = Some(Toast {
-                    level,
-                    title,
-                    detail,
-                });
+                let action = notice_action(&title);
+                state.push_toast(level, title, detail, action);
                 changed = true;
             }
+            Event::Settled => {
+                for entry in state.pending.values_mut() {
+                    entry.settled = true;
+                }
+            }
+        }
+    }
+    let toasts_before = state.toasts.len();
+    state
+        .toasts
+        .retain(|toast| now - toast.created_at <= TOAST_TTL);
+    if state.toasts.len() != toasts_before {
+        changed = true;
+    }
+    state.pending.retain(|_, entry| {
+        let age = now - entry.started_at;
+        age <= PENDING_TIMEOUT && (!entry.settled || age < PENDING_HOLD)
+    });
+    if state.pending.len() != pending_before {
+        changed = true;
+    }
+    let mut next: Option<f64> = None;
+    let mut consider = |at: f64| {
+        next = Some(next.map_or(at, |current| current.min(at)));
+    };
+    for toast in &state.toasts {
+        consider(toast.created_at + TOAST_TTL);
+    }
+    for entry in state.pending.values() {
+        consider(if entry.settled {
+            entry.started_at + PENDING_HOLD
+        } else {
+            entry.started_at + PENDING_TIMEOUT
+        });
+    }
+    if let Some(at) = next {
+        let delay = (at - now).max(0.0);
+        if delay > 0.0 {
+            tx.wake_after(Duration::from_secs_f64(delay.min(1.0)));
         }
     }
     changed
@@ -411,24 +633,39 @@ fn setup(state: &mut Ui, waker: Waker) {
     state.send(Command::Refresh);
 }
 
-/// The shortcuts of the window.
+/// The shortcuts and modal keys of the window.
 fn on_key(state: &mut Ui, event: &KeyEvent, tx: &mut Tx) -> bool {
-    if event.key == Key::Escape {
-        if state.palette {
-            state.palette = false;
-            state.palette_query = TextEdit::default();
+    if state.confirm.is_some() {
+        if event.key == Key::Escape {
+            state.cancel_confirm();
             return true;
         }
-        if state.toast.is_some() {
-            state.toast = None;
+        return false;
+    }
+    if state.palette && palette::on_key(state, event, tx) {
+        return true;
+    }
+    if event.key == Key::Escape {
+        if state.palette {
+            state.close_palette();
+            return true;
+        }
+        if !state.toasts.is_empty() {
+            state.toasts.clear();
             return true;
         }
         return false;
     }
     let rows = state.snapshot.profile.shortcuts.clone();
     if shortcuts::matches(&rows, shortcuts::KEY_SHORTCUT_PALETTE, event, tx) {
-        state.palette = !state.palette;
-        state.palette_query = TextEdit::default();
+        if state.palette {
+            state.close_palette();
+        } else {
+            state.open_palette();
+        }
+        return true;
+    }
+    if state.palette {
         return true;
     }
     if shortcuts::matches(&rows, shortcuts::KEY_SHORTCUT_NEW_GOOF, event, tx) {

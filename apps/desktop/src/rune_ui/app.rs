@@ -8,11 +8,13 @@ use super::shortcuts::{
     KEY_SHORTCUT_CUSTOMIZE, KEY_SHORTCUT_NEW_GOOF, KEY_SHORTCUT_PALETTE, KEY_SHORTCUT_SETTINGS,
 };
 use super::theme::{
-    CODE, H3, HEADER_H, PALETTE_H, PALETTE_W, PANEL_INSET, Pal, ROW_RADIUS, TITLEBAR_H, Tone, UI,
-    UI_MED, UI_SMALL,
+    CODE, H3, HEADER_H, PANEL_INSET, Pal, ROW_RADIUS, TITLEBAR_H, TOAST_W, Tone, UI, UI_MED,
+    UI_SMALL,
 };
-use super::widgets::{badge, divider, empty, keycap, nav_row, neutral_button, section, status_dot};
-use super::{Command, Layout, Ui};
+use super::widgets::{
+    badge, button, divider, keycap, nav_row, neutral_button, section, status_dot,
+};
+use super::{Command, Layout, ToastActionKind, Ui};
 
 /// The height of the titlebar: 48 points on macOS, 44 on the other platforms.
 pub fn titlebar_height() -> f32 {
@@ -25,7 +27,9 @@ pub fn titlebar_height() -> f32 {
 
 /// The view of the window.
 pub fn view(state: &Ui, cx: &mut Cx<Ui>) -> El {
-    let layout = Layout::new(cx.window_width());
+    let win_w = cx.window_width();
+    let win_h = cx.window_height();
+    let layout = Layout::new(win_w);
     let pal = Pal::new(state.dark(cx.system_dark()));
     let mut root = col()
         .w_full()
@@ -61,6 +65,17 @@ pub fn view(state: &Ui, cx: &mut Cx<Ui>) -> El {
                 .grow(1.0),
         );
     }
+    if !state.toasts.is_empty() {
+        root = root.child(toast_stack(state, &pal, win_w));
+    }
+    if let Some(confirm) = state.confirm.as_ref() {
+        let (scrim, dialog) = confirm_view(confirm, &pal, win_w, win_h);
+        root = root.child(scrim).child(dialog);
+    }
+    if state.palette {
+        let (scrim, dialog) = super::palette::view(state, &pal, win_w, win_h);
+        root = root.child(scrim).child(dialog);
+    }
     root
 }
 
@@ -84,10 +99,7 @@ fn titlebar(state: &Ui, pal: &Pal, layout: Layout) -> El {
         .child(keycap(pal, &state.shortcut_label(KEY_SHORTCUT_PALETTE)))
         .hover(pal.hover)
         .press(pal.pressed)
-        .on_press(|s: &mut Ui| {
-            s.palette = true;
-            s.palette_query = Default::default();
-        });
+        .on_press(|s: &mut Ui| s.open_palette());
     search = if layout.narrow() {
         search.grow(1.0).max_w(280.0)
     } else {
@@ -392,192 +404,176 @@ fn main_panel(state: &Ui, pal: &Pal, layout: Layout) -> El {
         .padding(PANEL_INSET)
         .radius(10.0)
         .fill(pal.bg_base);
-    if state.palette {
-        panel = panel.child(palette(state, pal, layout).key("palette"));
-    } else {
-        panel = panel.child(super::screens::view(state, pal, layout).key("screen"));
-    }
-    if state.toast.is_some() {
-        panel = panel.child(toast_card(state, pal));
-    }
+    panel = panel.child(super::screens::view(state, pal, layout).key("screen"));
     panel
 }
 
-fn toast_card(state: &Ui, pal: &Pal) -> El {
-    let Some(toast) = state.toast.as_ref() else {
-        return el();
-    };
-    let tone = match toast.level {
+fn toast_tone(level: super::Level) -> Tone {
+    match level {
         super::Level::Info => Tone::Info,
         super::Level::Success => Tone::Success,
         super::Level::Warning => Tone::Warning,
         super::Level::Error => Tone::Danger,
-    };
-    col()
-        .w_full()
-        .max_w(320.0)
-        .gap(4.0)
-        .padding(12.0)
-        .radius(8.0)
-        .fill(pal.layer1)
-        .border(1.0, tone.border(pal))
-        .child(
+    }
+}
+
+fn toast_stack(state: &Ui, pal: &Pal, win_w: f32) -> El {
+    let width = (win_w - 24.0).clamp(0.0, TOAST_W);
+    let mut stack = col()
+        .key("toast-stack")
+        .pin(None, None, Some(12.0), Some(12.0))
+        .w(width)
+        .gap(8.0);
+    for toast in state.toasts.iter().rev() {
+        let tone = toast_tone(toast.level);
+        let id = toast.id;
+        let mut header = row()
+            .w_full()
+            .min_w(0.0)
+            .gap(8.0)
+            .items_center()
+            .child(
+                text(toast.title.clone())
+                    .font(UI_MED)
+                    .color(pal.text)
+                    .shrink()
+                    .min_w(0.0)
+                    .wrap(),
+            )
+            .child(el().grow(1.0));
+        if let Some(action) = toast.action.as_ref() {
+            let label = action.label.clone();
+            let kind = action.kind.clone();
+            let kind_text = kind.clone();
+            header = header.child(
+                row()
+                    .h(20.0)
+                    .px(6.0)
+                    .items_center()
+                    .radius(4.0)
+                    .hover(pal.hover)
+                    .press(pal.pressed)
+                    .child(
+                        text(label)
+                            .font(UI_SMALL)
+                            .color(pal.text_accent)
+                            .shrink()
+                            .on_press(move |s: &mut Ui| {
+                                s.toasts.retain(|toast| toast.id != id);
+                                match &kind_text {
+                                    ToastActionKind::Command(command) => s.send(command.clone()),
+                                    ToastActionKind::Goto(screen) => s.goto(*screen),
+                                    ToastActionKind::GotoSettings(page) => s.goto_settings(*page),
+                                }
+                            }),
+                    )
+                    .on_press(move |s: &mut Ui| {
+                        s.toasts.retain(|toast| toast.id != id);
+                        match &kind {
+                            ToastActionKind::Command(command) => s.send(command.clone()),
+                            ToastActionKind::Goto(screen) => s.goto(*screen),
+                            ToastActionKind::GotoSettings(page) => s.goto_settings(*page),
+                        }
+                    }),
+            );
+        }
+        header = header.child(
             row()
-                .w_full()
-                .gap(8.0)
+                .h(20.0)
+                .px(6.0)
                 .items_center()
-                .child(text(toast.title.clone()).font(UI_MED).color(pal.text))
-                .child(el().grow(1.0))
+                .radius(4.0)
+                .hover(pal.hover)
+                .press(pal.pressed)
                 .child(
                     text("Dismiss")
                         .font(UI_SMALL)
                         .color(pal.text_accent)
-                        .on_press(|s: &mut Ui| s.toast = None),
-                ),
-        )
-        .child(
-            text(toast.detail.clone())
-                .font(UI_SMALL)
-                .color(pal.text_muted)
-                .wrap(),
-        )
-}
-
-/// The commands the palette offers.
-struct PaletteCommand {
-    label: &'static str,
-    shortcut: Option<&'static str>,
-    apply: fn(&mut Ui),
-}
-
-fn palette_commands() -> Vec<PaletteCommand> {
-    vec![
-        PaletteCommand {
-            label: "Go to Dashboard",
-            shortcut: None,
-            apply: |s: &mut Ui| s.goto(Screen::Dashboard),
-        },
-        PaletteCommand {
-            label: "Go to Library",
-            shortcut: None,
-            apply: |s: &mut Ui| s.goto(Screen::Library),
-        },
-        PaletteCommand {
-            label: "Go to Goof Studio",
-            shortcut: None,
-            apply: |s: &mut Ui| s.goto(Screen::Studio),
-        },
-        PaletteCommand {
-            label: "Go to Customize AI",
-            shortcut: Some(KEY_SHORTCUT_CUSTOMIZE),
-            apply: |s: &mut Ui| s.goto(Screen::Customize),
-        },
-        PaletteCommand {
-            label: "Go to Needs attention",
-            shortcut: None,
-            apply: |s: &mut Ui| s.goto(Screen::Attention),
-        },
-        PaletteCommand {
-            label: "Go to Settings",
-            shortcut: Some(KEY_SHORTCUT_SETTINGS),
-            apply: |s: &mut Ui| s.goto(Screen::Settings),
-        },
-        PaletteCommand {
-            label: "New goof",
-            shortcut: Some(KEY_SHORTCUT_NEW_GOOF),
-            apply: |s: &mut Ui| s.new_goof(),
-        },
-        PaletteCommand {
-            label: "Reload the panels",
-            shortcut: None,
-            apply: |s: &mut Ui| s.send(Command::PanelReload),
-        },
-        PaletteCommand {
-            label: "Refresh the window",
-            shortcut: None,
-            apply: |s: &mut Ui| s.send(Command::Refresh),
-        },
-        PaletteCommand {
-            label: "Toggle the appearance",
-            shortcut: None,
-            apply: |s: &mut Ui| s.toggle_theme(),
-        },
-    ]
-}
-
-fn palette(state: &Ui, pal: &Pal, _layout: Layout) -> El {
-    let query = state.palette_query.text.to_lowercase();
-    let mut list = col().w_full().gap(2.0);
-    let mut matches = 0usize;
-    for command in palette_commands() {
-        if !query.is_empty() && !command.label.to_lowercase().contains(&query) {
-            continue;
-        }
-        matches += 1;
-        let apply = command.apply;
-        let hint = command
-            .shortcut
-            .map(|key| state.shortcut_label(key))
-            .unwrap_or_default();
-        list = list.child(
-            row()
+                        .shrink()
+                        .on_press(move |s: &mut Ui| {
+                            s.toasts.retain(|toast| toast.id != id);
+                        }),
+                )
+                .on_press(move |s: &mut Ui| {
+                    s.toasts.retain(|toast| toast.id != id);
+                }),
+        );
+        stack = stack.child(
+            col()
                 .w_full()
-                .h(32.0)
-                .px(6.0)
-                .gap(8.0)
-                .items_center()
-                .radius(ROW_RADIUS)
-                .hover(pal.hover)
-                .press(pal.pressed)
-                .child(text(command.label).font(UI).color(pal.text))
-                .child(el().grow(1.0))
-                .child(text(hint).font(UI_SMALL).color(pal.text_faint))
-                .on_press(move |s: &mut Ui| apply(s)),
+                .min_w(0.0)
+                .gap(4.0)
+                .padding(12.0)
+                .radius(8.0)
+                .fill(pal.layer1)
+                .border(1.0, tone.border(pal))
+                .child(header)
+                .child(
+                    text(toast.detail.clone())
+                        .font(UI_SMALL)
+                        .color(pal.text_muted)
+                        .w_full()
+                        .min_w(0.0)
+                        .wrap(),
+                ),
         );
     }
-    if matches == 0 {
-        list = list.child(empty(pal, "No command matches"));
-    }
+    stack
+}
 
-    col()
+fn confirm_view(confirm: &super::Confirm, pal: &Pal, win_w: f32, win_h: f32) -> (El, El) {
+    let width = (win_w - 32.0).clamp(0.0, 480.0);
+    let left = ((win_w - width) / 2.0).max(0.0);
+    let top = ((win_h - 200.0) / 2.0).max(16.0);
+    let scrim = el()
+        .key("confirm-scrim")
+        .absolute(0.0, 0.0)
         .w_full()
-        .max_w(PALETTE_W)
         .h_full()
-        .max_h(PALETTE_H)
+        .fill(pal.scrim);
+    let dialog = col()
+        .key("confirm-dialog")
+        .role("alertdialog")
+        .label(confirm.title.clone())
+        .absolute(left, top)
+        .w(width)
         .min_w(0.0)
-        .gap(0.0)
+        .gap(10.0)
+        .padding(16.0)
         .radius(12.0)
-        .fill(pal.bg_base)
+        .fill(pal.layer1)
         .border(1.0, pal.border_base)
+        .modal_tx(true, |s: &mut Ui, _| s.cancel_confirm())
+        .child(
+            text(confirm.title.clone())
+                .font(H3)
+                .color(pal.text)
+                .w_full()
+                .min_w(0.0)
+                .wrap(),
+        )
+        .child(
+            text(confirm.body.clone())
+                .font(UI_SMALL)
+                .color(pal.text_muted)
+                .w_full()
+                .min_w(0.0)
+                .wrap(),
+        )
         .child(
             row()
                 .w_full()
                 .min_w(0.0)
-                .h(43.0)
-                .px(6.0)
-                .gap(6.0)
+                .gap(8.0)
                 .items_center()
+                .flex_wrap()
+                .child(el().grow(1.0))
+                .child(neutral_button(pal, "Cancel").on_press(|s: &mut Ui| s.cancel_confirm()))
                 .child(
-                    rune::text_input(&state.palette_query, UI)
-                        .single_line()
-                        .w_full()
-                        .min_w(0.0)
-                        .h(28.0)
-                        .px(6.0)
-                        .radius(ROW_RADIUS)
-                        .fill(pal.layer1)
-                        .border(1.0, pal.border_base)
-                        .placeholder("Search the commands", pal.text_faint)
-                        .on_edit(|s: &mut Ui| &mut s.palette_query),
+                    button(pal, &confirm.confirm_label).on_press(|s: &mut Ui| s.accept_confirm()),
                 ),
-        )
-        .child(divider(pal))
-        .child(
-            list.scroll(rune::ScrollSpec::default())
-                .shrink()
-                .min_h(0.0)
-                .grow(1.0),
-        )
+        );
+    (scrim, dialog)
 }
 
 /// The header of a page: a title, a note and the actions of the page.

@@ -5,7 +5,7 @@ use rune::{El, col, row, text};
 use crate::rune_ui::bridge::Command;
 use crate::rune_ui::model::ObsRow;
 use crate::rune_ui::theme::{Tone, UI, UI_SMALL};
-use crate::rune_ui::widgets::{button, neutral_button, status_dot};
+use crate::rune_ui::widgets::{button_state, neutral_button_state, status_dot};
 use crate::rune_ui::{Pal, Ui};
 
 fn active_outputs(obs: &ObsRow) -> Vec<&'static str> {
@@ -33,8 +33,11 @@ pub(super) fn setup(state: &Ui, pal: &Pal) -> El {
     }
     let mut actions = row().w_full().gap(8.0).items_center().flex_wrap();
     if !obs.detected {
-        actions = actions
-            .child(button(pal, "Find OBS").on_press(|s: &mut Ui| s.send(Command::ObsDetect)));
+        actions = actions.child(
+            button_state(pal, "Find OBS", state.is_pending("obs-detect")).on_press(|s: &mut Ui| {
+                s.dispatch("obs-detect", Command::ObsDetect);
+            }),
+        );
         out = out.child(actions);
         out = out.child(
             text("Reads the local OBS WebSocket config.")
@@ -60,10 +63,17 @@ pub(super) fn setup(state: &Ui, pal: &Pal) -> El {
             "The OBS WebSocket server is enabled, but OBS is not reachable.",
             Tone::Warning,
         ));
-        actions = actions
-            .child(button(pal, "Open OBS").on_press(|s: &mut Ui| s.send(Command::ObsLaunch)));
         actions = actions.child(
-            neutral_button(pal, "Check again").on_press(|s: &mut Ui| s.send(Command::ObsDetect)),
+            button_state(pal, "Open OBS", state.is_pending("obs-launch")).on_press(|s: &mut Ui| {
+                s.dispatch("obs-launch", Command::ObsLaunch);
+            }),
+        );
+        actions = actions.child(
+            neutral_button_state(pal, "Check again", state.is_pending("obs-detect")).on_press(
+                |s: &mut Ui| {
+                    s.dispatch("obs-detect", Command::ObsDetect);
+                },
+            ),
         );
         out = out.child(actions);
         out = out.child(
@@ -105,7 +115,11 @@ pub(super) fn setup(state: &Ui, pal: &Pal) -> El {
                     .wrap(),
             );
             actions = actions.child(
-                button(pal, "Restart OBS").on_press(|s: &mut Ui| s.send(Command::ObsRestart)),
+                button_state(pal, "Restart OBS", state.is_pending("obs-restart")).on_press(
+                    |s: &mut Ui| {
+                        s.dispatch("obs-restart", Command::ObsRestart);
+                    },
+                ),
             );
         }
     } else {
@@ -116,8 +130,14 @@ pub(super) fn setup(state: &Ui, pal: &Pal) -> El {
                 .wrap(),
         );
         actions = actions.child(
-            button(pal, "Enable WebSocket & Open OBS")
-                .on_press(|s: &mut Ui| s.send(Command::ObsEnable)),
+            button_state(
+                pal,
+                "Enable WebSocket & Open OBS",
+                state.is_pending("obs-enable"),
+            )
+            .on_press(|s: &mut Ui| {
+                s.dispatch("obs-enable", Command::ObsEnable);
+            }),
         );
     }
     out = out.child(
@@ -127,7 +147,11 @@ pub(super) fn setup(state: &Ui, pal: &Pal) -> El {
             .wrap(),
     );
     actions = actions.child(
-        neutral_button(pal, "Check again").on_press(|s: &mut Ui| s.send(Command::ObsDetect)),
+        neutral_button_state(pal, "Check again", state.is_pending("obs-detect")).on_press(
+            |s: &mut Ui| {
+                s.dispatch("obs-detect", Command::ObsDetect);
+            },
+        ),
     );
     out = out.child(actions);
     out

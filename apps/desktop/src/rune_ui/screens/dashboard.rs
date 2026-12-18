@@ -6,7 +6,8 @@ use crate::rune_ui::app::page_header;
 use crate::rune_ui::screens::Screen;
 use crate::rune_ui::theme::{Pal, Tone, UI, UI_MED, UI_SMALL};
 use crate::rune_ui::widgets::{
-    badge, card, divider, empty, key_value, list_row, neutral_button, stat, status_dot, titled_card,
+    badge, card, divider, empty, key_value, list_row, neutral_button, neutral_button_state, stat,
+    status_dot, titled_card,
 };
 use crate::rune_ui::{Command, Layout, SettingsPage, Ui};
 
@@ -35,8 +36,13 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
         "Dashboard",
         &format!("{} · {}", snapshot.profile.url, snapshot.profile.workspace),
         vec![
-            neutral_button(pal, "New goof").on_press(|s: &mut Ui| s.new_goof()),
-            neutral_button(pal, "Refresh").on_press(|s: &mut Ui| s.send(Command::Refresh)),
+            neutral_button_state(pal, "New goof", state.is_pending("session-create"))
+                .on_press(|s: &mut Ui| s.new_goof()),
+            neutral_button_state(pal, "Refresh", state.is_pending("refresh")).on_press(
+                |s: &mut Ui| {
+                    s.dispatch("refresh", Command::Refresh);
+                },
+            ),
         ],
     );
 
@@ -324,6 +330,9 @@ fn instances_card(state: &Ui, pal: &Pal) -> El {
         let toggle_id = instance.id.clone();
         let start_goof = instance.goof_id.clone();
         let overlay_id = instance.id.clone();
+        let overlay_key = format!("overlay:{}", instance.id);
+        let stop_key = format!("stop:{}", instance.id);
+        let start_key = format!("start:{}", instance.goof_id);
         let mut row_out = row()
             .w_full()
             .min_w(0.0)
@@ -345,24 +354,43 @@ fn instances_card(state: &Ui, pal: &Pal) -> El {
                     .on_press(move |s: &mut Ui| s.open_instance(&open_id, &open_goof)),
             )
             .child(
-                neutral_button(pal, "Open overlay").on_press(move |s: &mut Ui| {
-                    s.send(Command::OpenOverlay {
-                        instance_id: overlay_id.clone(),
-                    })
-                }),
+                neutral_button_state(pal, "Open overlay", state.is_pending(&overlay_key)).on_press(
+                    move |s: &mut Ui| {
+                        s.dispatch(
+                            format!("overlay:{}", overlay_id),
+                            Command::OpenOverlay {
+                                instance_id: overlay_id.clone(),
+                            },
+                        );
+                    },
+                ),
             );
         if running {
-            row_out = row_out.child(neutral_button(pal, "Stop").on_press(move |s: &mut Ui| {
-                s.send(Command::InstanceStop {
-                    instance_id: toggle_id.clone(),
-                })
-            }));
+            row_out = row_out.child(
+                neutral_button_state(pal, "Stop", state.is_pending(&stop_key)).on_press(
+                    move |s: &mut Ui| {
+                        s.dispatch(
+                            format!("stop:{}", toggle_id),
+                            Command::InstanceStop {
+                                instance_id: toggle_id.clone(),
+                            },
+                        );
+                    },
+                ),
+            );
         } else {
-            row_out = row_out.child(neutral_button(pal, "Start").on_press(move |s: &mut Ui| {
-                s.send(Command::InstanceStart {
-                    goof_id: start_goof.clone(),
-                })
-            }));
+            row_out = row_out.child(
+                neutral_button_state(pal, "Start", state.is_pending(&start_key)).on_press(
+                    move |s: &mut Ui| {
+                        s.dispatch(
+                            format!("start:{}", start_goof),
+                            Command::InstanceStart {
+                                goof_id: start_goof.clone(),
+                            },
+                        );
+                    },
+                ),
+            );
         }
         row_out = row_out.on_press(move |s: &mut Ui| s.open_instance(&row_id, &row_goof));
         out = out.child(row_out);

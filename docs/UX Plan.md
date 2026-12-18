@@ -57,14 +57,19 @@ P0 is implemented and covered by `e2e/flows/rune-ui.mjs`:
   sessions; OBS pending rows load globally; headless RPC exposes `ui.resize` and
   `ui.setInput`; storage session timestamps read the right columns.
 
+P1-1 to P1-3 are implemented and covered by `e2e/flows/rune-ui.mjs`:
+
+- The command palette is a modal scrim-backed dialog with autofocus, query reset on open
+  and close, grouped fuzzy results (Commands, Goofs, Instances, Sessions, Settings,
+  Integrations), arrow/Home/End/Enter/Escape selection and keycap hints.
+- Commands lock against repeated clicks while pending, notices stack bottom-right with
+  per-toast dismiss, optional action and expiry, destructive actions confirm first, and
+  empty states offer a primary CTA.
+- Library import has path validation and instructions, staged package decisions with a
+  Replace confirmation, workspace goof fork/delete actions and card pending states.
+
 Still open in the work breakdown:
 
-- The command palette remains an inline static command list with no modal scrim, grouped
-  fuzzy results or arrow/Enter/Home/End selection (P1-1).
-- Buttons have no pending state; notices are one inline toast; destructive actions have no
-  confirmation (P1-2).
-- Library import is still a raw path field; delete and CTA empty states are missing
-  (P1-3).
 - Candidate preview captures and console reports are not in `Snapshot` yet (P1-4).
 - Icons, focus rings, explicit accessibility roles/labels and keyboard order are pending
   (P1-5).
@@ -153,12 +158,12 @@ Rust unit tests. Verify with `node scripts/check.mjs` and `node e2e/run.mjs rune
 
 ### P1-1 Real modal command palette
 
-- [ ] Build a full-window modal palette with scrim, autofocus and query reset on open/close,
+- [x] Build a full-window modal palette with scrim, autofocus and query reset on open/close,
   and focus restore on close.
-- [ ] Group fuzzy results for Goofs, Instances (Start/Stop/Open overlay), Sessions,
+- [x] Group fuzzy results for Goofs, Instances (Start/Stop/Open overlay), Sessions,
   Commands, Settings rows and Integrations; add Up/Down/Enter/Home/End/Escape selection and
   keycap hints.
-- [ ] Wire palette keys in `mod.rs::on_key` and stop rendering the palette inside the main
+- [x] Wire palette keys in `mod.rs::on_key` and stop rendering the palette inside the main
   panel column.
 - Files: new `rune_ui/palette.rs` (or `app.rs`), `mod.rs`, `widgets.rs`.
 - Acceptance: rune-ui e2e opens with the configured shortcut, filters, navigates with
@@ -166,11 +171,11 @@ Rust unit tests. Verify with `node scripts/check.mjs` and `node e2e/run.mjs rune
 
 ### P1-2 Action states, feedback and safety
 
-- [ ] Track in-flight commands in `Ui` and disable repeated clicks on buttons while a
+- [x] Track in-flight commands in `Ui` and disable repeated clicks on buttons while a
   command is pending.
-- [ ] Turn the single toast into a fixed bottom-right stack with dismiss, optional action
+- [x] Turn the single toast into a fixed bottom-right stack with dismiss, optional action
   and auto-expire; give empty states a primary CTA.
-- [ ] Add confirmations for destructive actions: Replace import, panel/extension withdraw
+- [x] Add confirmations for destructive actions: Replace import, panel/extension withdraw
   or rollback, rotate keys, sign out, update install/rollback.
 - Files: `app.rs`, `mod.rs`, `bridge.rs`, `widgets.rs`, `screens/*`.
 - Acceptance: e2e asserts confirmation is required before a destructive command is sent;
@@ -180,9 +185,9 @@ Rust unit tests. Verify with `node scripts/check.mjs` and `node e2e/run.mjs rune
 
 - [x] Add Run/Control/Open overlay actions and running/stale badges to goof cards; keep
   Open/Export; compact metadata.
-- [ ] Replace raw-path import with a clearer import surface if Rune exposes a file picker;
+- [x] Replace raw-path import with a clearer import surface if Rune exposes a file picker;
   otherwise keep path input with validation and drag-style instructions.
-- [ ] Show CTA empty states and surface delete/fork actions where backend commands exist.
+- [x] Show CTA empty states and surface delete/fork actions where backend commands exist.
 - Files: `screens/library.rs`, `bridge.rs`, `app.rs`.
 - Acceptance: library e2e starts a goof from its card and shows imported package decisions
   with required confirmations.

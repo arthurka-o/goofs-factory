@@ -672,6 +672,17 @@ impl Storage {
         })
     }
 
+    /// Removes the workspace pin of a goof.
+    pub fn delete_goof_workspace(&self, goof_id: &str) -> StorageResult<()> {
+        self.with_writer(|conn| {
+            conn.execute(
+                "DELETE FROM goof_workspace WHERE goof_id = ?1",
+                params![goof_id],
+            )?;
+            Ok(())
+        })
+    }
+
     /// Inserts or updates a generation job.
     pub fn upsert_job(&self, record: &JobRecord) -> StorageResult<()> {
         self.with_writer(|conn| {

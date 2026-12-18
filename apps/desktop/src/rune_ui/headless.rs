@@ -162,6 +162,9 @@ pub fn start(
                                 state.composer.text = value;
                             } else if key == "customize.rename" {
                                 state.rename_title.text = value;
+                            } else if key == "palette" || key == "palette.query" {
+                                state.palette_query.text = value;
+                                state.palette_selected = 0;
                             } else {
                                 state.input_mut(&key).text = value;
                             }
@@ -209,7 +212,19 @@ fn snapshot(rt: &mut Runtime<Ui>, wait_ms: u64) -> Value {
         .map(|element| element.rect[0] + element.rect[2])
         .filter(|right| right.is_finite())
         .fold(0.0_f32, f32::max);
+    let focused_key = elements
+        .iter()
+        .find(|element| element.focused && !element.exiting)
+        .and_then(|element| element.key.clone());
     let ui = &rt.state;
+    let (palette_selected, palette_label, palette_results) = super::palette::selection(ui);
+    let mut pending: Vec<String> = ui
+        .pending
+        .keys()
+        .filter(|key| ui.is_pending(key))
+        .cloned()
+        .collect();
+    pending.sort();
     let texts: Vec<String> = elements
         .into_iter()
         .filter_map(|element| element.text.or(element.label))
@@ -219,6 +234,11 @@ fn snapshot(rt: &mut Runtime<Ui>, wait_ms: u64) -> Value {
     json!({
         "screen": ui.screen.label(),
         "palette": ui.palette,
+        "paletteQuery": ui.palette_query.text,
+        "paletteSelected": palette_selected,
+        "paletteLabel": palette_label,
+        "paletteResults": palette_results,
+        "focusedKey": focused_key,
         "settingsPage": ui.settings_page.label(),
         "sidePane": ui.side_pane,
         "sessionSearch": ui.input_text("customize.sessionSearch"),
@@ -235,10 +255,30 @@ fn snapshot(rt: &mut Runtime<Ui>, wait_ms: u64) -> Value {
             "height": viewport_height,
             "right": max_right,
         },
-        "toast": ui.toast.as_ref().map(|toast| json!({
+        "toast": ui.toasts.last().map(|toast| json!({
             "title": toast.title,
             "detail": toast.detail,
         })),
+        "toasts": ui.toasts.iter().map(|toast| json!({
+            "id": toast.id,
+            "level": level_name(toast.level),
+            "title": toast.title,
+            "detail": toast.detail,
+            "action": toast.action.as_ref().map(|action| action.label.clone()),
+        })).collect::<Vec<_>>(),
+        "pending": pending,
+        "confirm": ui.confirm.as_ref().map(|confirm| json!({
+            "title": confirm.title,
+            "body": confirm.body,
+            "label": confirm.confirm_label,
+        })),
+        "pendingImport": ui.snapshot.pending_import.as_ref().map(|import| json!({
+            "sessionId": import.session_id,
+            "goofId": import.goof_id,
+            "name": import.name,
+            "ok": import.ok,
+        })),
+        "importError": ui.import_error,
         "goofs": ui.snapshot.goofs.iter().map(|goof| json!({
             "id": goof.id,
             "name": goof.name,
@@ -287,6 +327,15 @@ fn snapshot(rt: &mut Runtime<Ui>, wait_ms: u64) -> Value {
     })
 }
 
+fn level_name(level: super::Level) -> &'static str {
+    match level {
+        super::Level::Info => "info",
+        super::Level::Success => "success",
+        super::Level::Warning => "warning",
+        super::Level::Error => "error",
+    }
+}
+
 fn parse_key(key: &str) -> Result<KeyEvent, String> {
     let normalized = key.trim().to_ascii_lowercase();
     match normalized.as_str() {
@@ -296,6 +345,30 @@ fn parse_key(key: &str) -> Result<KeyEvent, String> {
         }),
         "enter" => Ok(KeyEvent {
             key: Key::Enter,
+            mods: Default::default(),
+        }),
+        "arrowup" | "up" => Ok(KeyEvent {
+            key: Key::Up,
+            mods: Default::default(),
+        }),
+        "arrowdown" | "down" => Ok(KeyEvent {
+            key: Key::Down,
+            mods: Default::default(),
+        }),
+        "arrowleft" | "left" => Ok(KeyEvent {
+            key: Key::Left,
+            mods: Default::default(),
+        }),
+        "arrowright" | "right" => Ok(KeyEvent {
+            key: Key::Right,
+            mods: Default::default(),
+        }),
+        "home" => Ok(KeyEvent {
+            key: Key::Home,
+            mods: Default::default(),
+        }),
+        "end" => Ok(KeyEvent {
+            key: Key::End,
             mods: Default::default(),
         }),
         _ => {
