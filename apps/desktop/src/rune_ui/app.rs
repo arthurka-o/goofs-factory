@@ -3,9 +3,7 @@
 use rune::{Cx, El, col, el, row, text};
 
 use super::screens::{Screen, SettingsPage};
-use super::shortcuts::{
-    KEY_SHORTCUT_CUSTOMIZE, KEY_SHORTCUT_NEW_GOOF, KEY_SHORTCUT_PALETTE, KEY_SHORTCUT_SETTINGS,
-};
+use super::shortcuts::{KEY_SHORTCUT_PALETTE, KEY_SHORTCUT_SETTINGS};
 use super::theme::{
     CODE, H3, HEADER_H, PANEL_INSET, Pal, ROW_RADIUS, TITLEBAR_H, TOAST_W, Tone, UI, UI_MED,
     UI_SMALL,
@@ -146,8 +144,6 @@ fn compact_nav(state: &Ui, pal: &Pal) -> El {
     for (screen, label, icon) in [
         (Screen::Dashboard, "Dashboard", IconName::Dashboard),
         (Screen::Library, "Library", IconName::Library),
-        (Screen::Studio, "Studio", IconName::Studio),
-        (Screen::Customize, "Customize", IconName::Customize),
         (Screen::Attention, "Attention", IconName::Attention),
         (Screen::Settings, "Settings", IconName::Settings),
     ] {
@@ -245,31 +241,7 @@ fn sidebar(state: &Ui, pal: &Pal, _layout: Layout) -> El {
         .on_press(|s: &mut Ui| s.goto(Screen::Library)),
     );
     out = out.child(section(pal, "WORKSPACE"));
-    let new_goof_hint = state.shortcut_label(KEY_SHORTCUT_NEW_GOOF);
-    let customize_hint = state.shortcut_label(KEY_SHORTCUT_CUSTOMIZE);
     let settings_hint = state.shortcut_label(KEY_SHORTCUT_SETTINGS);
-    out = out.child(
-        nav_row_icon(
-            pal,
-            IconName::Plus,
-            "+ New goof",
-            false,
-            Some(new_goof_hint.as_str()),
-            None,
-        )
-        .on_press(|s: &mut Ui| s.new_goof()),
-    );
-    out = out.child(
-        nav_row_icon(
-            pal,
-            IconName::Customize,
-            "Customize AI",
-            state.screen == Screen::Customize,
-            Some(customize_hint.as_str()),
-            None,
-        )
-        .on_press(|s: &mut Ui| s.goto(Screen::Customize)),
-    );
     let attention_count = state.snapshot.attention.len();
     let attention_badge =
         (attention_count > 0).then(|| (attention_count.to_string(), Tone::Warning));
