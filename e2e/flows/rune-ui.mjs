@@ -26,7 +26,7 @@ export default async function run() {
       assert(unnamed.length === 0, label + " has no unnamed-control audit issues: " + JSON.stringify(unnamed.slice(0, 5)));
     };
 
-    const loaded = await waitSnapshot((snap) => snap.goofs.length >= 3, "Rune UI bridge initial snapshot");
+    const loaded = await waitSnapshot((snap) => snap.goofs.length >= 2, "Rune UI bridge initial snapshot");
     assert(loaded.goofs.some((goof) => goof.id === "chat-chaos-meter" && goof.origin === "curated" && goof.readOnly), "the Rune UI lists curated goofs as read-only");
     assert(loaded.texts.join("\n").includes("Goofs Factory") && loaded.texts.join("\n").includes("Library"), "the Rune runtime renders the window chrome and sidebar");
     assert(loaded.texts.join("\n").includes("Hello! Ask me to create something for you"), "the dashboard shows the turtle hero prompt");

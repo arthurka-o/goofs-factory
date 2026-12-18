@@ -6,6 +6,7 @@ export default defineGoof<State>({
   initialState: {
     chatCount: 0,
     lastChat: "",
+    lastChatAt: 0,
     llmStarted: false,
     llmDone: false,
     llmReply: "",
@@ -26,7 +27,11 @@ export default defineGoof<State>({
         }
       } else if (event.type === "chat") {
         const next = (ctx.state.chatCount ?? 0) + 1;
-        await ctx.setState({ chatCount: next, lastChat: event.message.body.slice(0, 200) });
+        await ctx.setState({
+          chatCount: next,
+          lastChat: event.message.body.slice(0, 200),
+          lastChatAt: typeof event.atMs === "number" ? event.atMs : 0,
+        });
       }
     }
   },

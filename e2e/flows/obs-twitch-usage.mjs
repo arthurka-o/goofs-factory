@@ -215,6 +215,14 @@ export default async function run() {
     }
     const chatState = await desktop.rpc("instances.state", { instanceId: "chat-listener" });
     assert(chatState.state.chatCount === 1 && chatState.state.lastChat === "!goof", "Twitch chat is delivered as a chat event with author and body");
+    const afterFirstChat = Date.now();
+    await waitFor(() => (Date.now() > afterFirstChat + 30 ? true : null), { timeout: 2000, interval: 5, label: "the wall clock to advance" });
+    await desktop.rpc("twitch.emit", { kind: "chat", user: "viewer" });
+    const freshChatState = await waitFor(async () => {
+      const state = (await desktop.rpc("instances.state", { instanceId: "chat-listener" })).state;
+      return state.chatCount === 2 ? state : null;
+    }, { timeout: 3000, interval: 40, label: "the second chat event" });
+    assert(freshChatState.lastChatAt >= afterFirstChat + 30, "a chat event is stamped when it arrives, not at the previous event time");
     const pointsEvent = await desktop.rpc("twitch.emit", { kind: "points", user: "viewer", reward: "Hydrate", points: 250 });
     assert(pointsEvent.kind === "Redemption" && pointsEvent.event.kind === "Redemption" && pointsEvent.event.reward === "Hydrate" && pointsEvent.event.points === 250, "twitch.emit points maps to a redemption event with reward and points");
     assert(pointsEvent.payload.kind.toLowerCase() === "redemption" && pointsEvent.payload.points === 250 && pointsEvent.payload.reward === "Hydrate", "twitch.emit points payload carries the reward and points");

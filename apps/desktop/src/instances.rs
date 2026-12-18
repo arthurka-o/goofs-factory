@@ -185,6 +185,54 @@ impl InstanceManager {
         self.load_boot(instance_id).ok().flatten()
     }
 
+    /// Boot metadata for an overlay page, re-registering the view bundle after a restart.
+    pub fn overlay_boot(&self, instance_id: &str) -> Option<BootInfo> {
+        let mut boot = self.boot_info(instance_id)?;
+        if let Err(error) = self.ensure_view_asset(instance_id, &mut boot) {
+            tracing::warn!(instance = %instance_id, error = %error, "overlay view asset could not be restored");
+        }
+        Some(boot)
+    }
+
+    fn ensure_view_asset(&self, instance_id: &str, boot: &mut BootInfo) -> GoofResult<()> {
+        let Some(hash) = boot.view_hash.clone() else {
+            return Ok(());
+        };
+        {
+            let assets = self
+                .assets
+                .read()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if assets.get(&hash).is_some() {
+                return Ok(());
+            }
+        }
+        let staged = self
+            .core
+            .paths()
+            .root
+            .join("instances")
+            .join(instance_id)
+            .join("view.js");
+        if let Ok(bytes) = std::fs::read(&staged)
+            && fingerprint_bytes(&bytes) == hash
+        {
+            let mut assets = self
+                .assets
+                .write()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            assets.insert_file(&hash, staged, "text/javascript; charset=utf-8");
+            return Ok(());
+        }
+        let record = self.goofs.record(&boot.goof_id)?;
+        let built = self.bundle_view(instance_id, &record)?;
+        boot.view_hash = Some(built.hash);
+        boot.assets = built.assets;
+        boot.audio_cues = built.audio_cues;
+        self.store_boot(boot)?;
+        Ok(())
+    }
+
     /// The current state/controls/theme snapshot of one instance for the overlay socket.
     pub fn overlay_snapshot(&self, instance_id: &str) -> Option<Value> {
         let map = self.lock();
@@ -481,6 +529,7 @@ impl InstanceManager {
             .unwrap_or(1)
             .max(1);
         let mut boot = boot;
+        self.ensure_view_asset(instance_id, &mut boot)?;
         boot.initial_state = state.clone();
         boot.controls = controls.clone();
         boot.scene_spec = None;
@@ -734,6 +783,7 @@ impl InstanceManager {
                         .with_path(instance_id),
                 );
             };
+            active.runner.tick(at_ms).map_err(runner_error)?;
             active.runner.push_event(event).map_err(runner_error)?;
             active.runner.tick(at_ms).map_err(runner_error)?;
             let effects = self.drain_effects(instance_id, active, at_ms)?;
