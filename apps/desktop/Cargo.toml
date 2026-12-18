@@ -20,6 +20,7 @@ default = ["rune-ui"]
 headless = []
 test-tooling = []
 tooling = ["dep:rune", "rune/tooling", "rune/devtools"]
+hot = ["rune/hot"]
 rune-ui = ["dep:rune"]
 
 [dependencies]
