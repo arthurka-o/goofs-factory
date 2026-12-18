@@ -296,7 +296,7 @@ impl ScenarioRunner {
         let seed = scenario.seed.unwrap_or(self.config.random_seed);
         let mut config = self.config.clone();
         config.instance_id = format!("{}-{}", self.config.instance_id, scenario.id);
-        config.clock_seed = seed;
+        config.clock_seed = 0;
         config.random_seed = seed;
         config.test_mode = true;
 
