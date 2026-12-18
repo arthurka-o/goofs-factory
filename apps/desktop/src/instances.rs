@@ -1252,7 +1252,7 @@ impl InstanceManager {
         }))
     }
 
-    /// Pushes a Twitch event into every running instance.
+    /// Pushes a Twitch event into every running instance; chat reaches both chat and event listeners.
     pub fn deliver_twitch_event(&self, kind: &str, payload: Value) -> Value {
         let ids: Vec<String> = {
             let map = self.lock();
@@ -1261,13 +1261,27 @@ impl InstanceManager {
                 .map(|(id, _)| id.clone())
                 .collect()
         };
+        let chat_kind = matches!(
+            kind.to_ascii_lowercase().as_str(),
+            "chat" | "chatmessage" | "message"
+        );
         let mut updated = Vec::new();
         for id in ids {
+            let mut delivered = false;
+            if chat_kind {
+                let chat = chat_event_from_twitch_payload(&payload);
+                if self.apply_event(&id, chat, now_ms()).is_ok() {
+                    delivered = true;
+                }
+            }
             let event = HostEvent::Twitch {
                 kind: kind.to_string(),
                 payload: payload.clone(),
             };
             if self.apply_event(&id, event, now_ms()).is_ok() {
+                delivered = true;
+            }
+            if delivered {
                 updated.push(id);
             }
         }
@@ -1940,6 +1954,54 @@ pub(crate) fn grants_for_digest(
         }
     }
     Ok(grants)
+}
+
+fn chat_event_from_twitch_payload(payload: &Value) -> HostEvent {
+    let channel = payload
+        .get("channel")
+        .and_then(Value::as_str)
+        .unwrap_or("twitch")
+        .to_string();
+    let user = payload
+        .get("user")
+        .and_then(Value::as_str)
+        .unwrap_or("viewer")
+        .to_string();
+    let text = payload
+        .get("text")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let id = payload
+        .get("id")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let badges: Vec<String> = payload
+        .get("badges")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    let is_mod = badges
+        .iter()
+        .any(|badge| badge == "moderator" || badge == "broadcaster");
+    let is_subscriber = badges
+        .iter()
+        .any(|badge| badge == "subscriber" || badge == "founder");
+    HostEvent::Chat {
+        channel,
+        user,
+        text,
+        id,
+        badges,
+        is_mod,
+        is_subscriber,
+    }
 }
 
 fn runner_error(error: RunnerError) -> GoofError {

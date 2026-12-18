@@ -163,6 +163,14 @@ export default async function run() {
 
     const sg = await desktop.rpc("instances.create", { goofId: "sub-goal-tracker", id: "sg" });
     await desktop.rpc("instances.start", { instanceId: "sg" });
+    const chatSource = join(repoRoot, "e2e", "fixtures", "slow-effect");
+    const chatDest = join(desktop.profile, "workspace", "goofs", "slow-effect");
+    mkdirSync(chatDest, { recursive: true });
+    cpSync(chatSource, chatDest, { recursive: true });
+    const chatValidation = await desktop.rpc("goofs.validate", { goofId: "slow-effect" });
+    assert(chatValidation.ok === true && chatValidation.status === "ready", "the chat event fixture validates");
+    await desktop.rpc("instances.create", { goofId: "slow-effect", id: "chat-listener" });
+    await desktop.rpc("instances.start", { instanceId: "chat-listener" });
     const twitchConnected = await desktop.rpc("twitch.connect", {});
     assert(twitchConnected.connected === true && JSON.stringify(twitchConnected.status).includes("test"), "fake Twitch connects with the test identity");
     const twitchStatus = await desktop.rpc("twitch.status", {});
@@ -199,6 +207,8 @@ export default async function run() {
       assert(emitted.event && emitted.payload && emitted.payload.kind, "twitch.emit returns a normalized event and payload");
       assert(emitted.instances.includes("sg"), "twitch.emit " + kind + " reaches the sub-goal instance");
     }
+    const chatState = await desktop.rpc("instances.state", { instanceId: "chat-listener" });
+    assert(chatState.state.chatCount === 1 && chatState.state.lastChat === "!goof", "Twitch chat is delivered as a chat event with author and body");
     const pointsEvent = await desktop.rpc("twitch.emit", { kind: "points", user: "viewer", reward: "Hydrate", points: 250 });
     assert(pointsEvent.kind === "Redemption" && pointsEvent.event.kind === "Redemption" && pointsEvent.event.reward === "Hydrate" && pointsEvent.event.points === 250, "twitch.emit points maps to a redemption event with reward and points");
     assert(pointsEvent.payload.kind.toLowerCase() === "redemption" && pointsEvent.payload.points === 250 && pointsEvent.payload.reward === "Hydrate", "twitch.emit points payload carries the reward and points");
