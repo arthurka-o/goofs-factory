@@ -238,6 +238,11 @@ export default async function run() {
       sessions.clear();
       return sendJson(res, 200, { expired: true });
     }
+    if (req.method === "POST" && url.pathname === "/test/expire-refresh") {
+      sessions.clear();
+      refreshTokens.clear();
+      return sendJson(res, 200, { expired: true });
+    }
     return sendJson(res, 404, { tag: "not_found", message: "unknown route" });
   });
   await new Promise((resolve, reject) => {
@@ -382,6 +387,12 @@ export default async function run() {
       "invalid_response",
     );
     assert(unknownChannel && unknownChannel.code === "invalid_response", "unknown update channels are refused before any request");
+
+    await fetch(base + "/test/expire-refresh", { method: "POST" });
+    const rejectedRefresh = await expectRpcError(desktop.rpc("account.sync"), "unauthorized");
+    assert(rejectedRefresh && rejectedRefresh.code === "unauthorized", "a rejected refresh token fails account sync");
+    const afterRejectedRefresh = await desktop.rpc("account.status");
+    assert(afterRejectedRefresh.account.connected === false, "a rejected refresh token clears the stored session");
 
     const loggedOut = await desktop.rpc("account.logout");
     assert(loggedOut.account.connected === false, "logout clears the stored session");

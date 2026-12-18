@@ -3286,7 +3286,7 @@ pub(crate) fn complete_llm_with(
         let response = match service.complete_conversation(&conversation) {
             Ok(response) => response,
             Err(LlmError::Unauthorized) | Err(LlmError::NotConfigured(_)) => {
-                let _ = server.refresh();
+                server.refresh().map_err(server_error)?;
                 build()?
                     .complete_conversation(&conversation)
                     .map_err(llm_error)?
@@ -3443,7 +3443,7 @@ fn speak_tts_with(core: &AppCore, usage: &UsageLedger, params: &Value) -> GoofRe
         let audio = match service.speak_bytes(&text, Some(&voice)) {
             Ok(audio) => audio,
             Err(TtsError::NotConfigured(_)) => {
-                let _ = server.refresh();
+                server.refresh().map_err(server_error)?;
                 build()?
                     .speak_bytes(&text, Some(&voice))
                     .map_err(tts_error)?
