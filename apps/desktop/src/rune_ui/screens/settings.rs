@@ -1237,7 +1237,7 @@ fn model_card(state: &Ui, pal: &Pal, title: &str, kind: &str) -> El {
                 .child(text("Model").font(UI).color(pal.text))
                 .child(el().grow(1.0))
                 .child(
-                    crate::rune_ui::widgets::field(pal, state.input(model_field), "MiniMax-M4")
+                    crate::rune_ui::widgets::field(pal, state.input(model_field), "DeepSeek-Flash")
                         .grow(1.0)
                         .min_w(140.0)
                         .max_w(240.0)

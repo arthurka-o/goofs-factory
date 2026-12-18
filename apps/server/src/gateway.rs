@@ -1698,7 +1698,7 @@ async fn call_llm(
         .max_tokens
         .unwrap_or(state.config.llm_max_output_tokens)
         .clamp(1, state.config.llm_max_output_tokens);
-    let body = serde_json::json!({
+    let mut body = serde_json::json!({
         "model": request.model,
         "messages": messages
             .iter()
@@ -1707,6 +1707,9 @@ async fn call_llm(
         "max_tokens": max_tokens,
         "stream": false,
     });
+    if let Some(effort) = &state.config.llm_reasoning_effort {
+        body["reasoning_effort"] = serde_json::Value::String(effort.clone());
+    }
     let mut call = state.http.post(url).json(&body);
     if let Some(key) = &vendor.api_key {
         call = call.bearer_auth(key);
