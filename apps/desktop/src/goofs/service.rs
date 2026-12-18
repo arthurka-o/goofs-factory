@@ -1188,6 +1188,27 @@ impl GoofService {
         Ok(candidate)
     }
 
+    /// Copies a workspace goof into a staged revision candidate.
+    pub fn create_revision_candidate(&self, goof_id: &str) -> GoofResult<Candidate> {
+        let dir = self.inner.workspace.goof_dir(goof_id)?;
+        if !dir.is_dir() {
+            return Err(GoofError::new("not_found", "workspace goof is missing").with_path(goof_id));
+        }
+        let record = GoofRecord::load(&dir, GoofOrigin::Workspace)?;
+        let mut candidate = self
+            .inner
+            .candidates
+            .create(goof_id, CandidateKind::Regeneration)?;
+        candidate.base_tree_sha256 = Some(record.tree_sha256.clone());
+        candidate.base_version = Some(record.version());
+        fsutil::copy_tree(&record.path, &candidate.source, tree_skip())?;
+        if let Some(lineage) = read_lineage(&record.path) {
+            write_lineage(&candidate.source, &lineage)?;
+        }
+        self.inner.candidates.save(&candidate)?;
+        Ok(candidate)
+    }
+
     /// Overwrites one file in the staged source of a candidate.
     pub fn write_candidate_file(
         &self,

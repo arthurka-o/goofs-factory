@@ -20,6 +20,13 @@ The test file is frozen after you write it; the builder will see it but cannot c
   Cover the item's normal path and the failure/edge cases the contract sentence promises.
 - Keep scenario ids within 64 characters. Ids are contract item ids such as `item-1`.
 
+## Revision mode
+
+When revising an existing goof, the prompt includes the current accepted `logic.test.ts` and the
+ids whose scenarios changed or are new. Return the full source. Copy every scenario object whose
+id is listed as unchanged verbatim (whitespace aside); only write or update scenarios for the
+changed or new ids, and drop scenarios for removed ids.
+
 ## Output
 
 Reply with ONLY one JSON object:

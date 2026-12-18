@@ -30,13 +30,18 @@ pub const BUILD_TOOLS: &[&str] = &[
 ];
 
 /// The build system prompt with the authoring reference and tool grammar.
-pub fn system_prompt(core: &crate::core::AppCore) -> String {
+pub fn system_prompt(core: &crate::core::AppCore, revision: bool) -> String {
     let mut prompt = model::system_prompt(
         core,
         "build.md",
         include_str!("../../../../packages/harness/prompts/creation/build.md"),
         "You are the Goofs Factory goof builder.",
     );
+    if revision {
+        prompt.push_str(
+            "\n\n# Revision rules\n\nYou are revising an existing goof. The workspace starts from its current source. Keep unchanged behaviour and unrelated files working. You may change logic.test.ts only for changed or new contract item ids; scenario objects for unchanged ids must stay verbatim, and removed ids must leave the test file. Every active contract item needs its scenario to pass.",
+        );
+    }
     let tools: Vec<String> = BUILD_TOOLS.iter().map(|tool| (*tool).to_string()).collect();
     prompt.push_str("\n\n# Tool grammar\n");
     prompt.push_str(&crate::agent::tool_schema_reference(&tools));
@@ -59,6 +64,49 @@ pub fn user_prompt(contract: &Contract, goof_id: &str, acceptance_source: &str) 
     format!(
         "Implement the goof \"{goof_id}\" in the workspace.\n\nApproved contract items:\n{}\n\nFrozen logic.test.ts (read-only; every scenario must pass):\n\n{acceptance_source}\n\nWhen the source is ready, call finish with a short summary and caveats.",
         serde_json::to_string_pretty(&items).unwrap_or_default()
+    )
+}
+
+/// The build user prompt of a target-goof revision.
+pub fn revision_user_prompt(
+    contract: &Contract,
+    base_contract: &Contract,
+    goof_id: &str,
+    acceptance_source: &str,
+) -> String {
+    let plan = super::acceptance::revision_plan(base_contract, contract);
+    let items = contract
+        .active_items()
+        .into_iter()
+        .map(|item| {
+            let kind = if plan.added_ids.contains(&item.id) {
+                "new"
+            } else if plan.changed_ids.contains(&item.id) {
+                "changed"
+            } else {
+                "unchanged"
+            };
+            serde_json::json!({
+                "id": item.id,
+                "text": item.text,
+                "outward": item.outward,
+                "change": kind,
+            })
+        })
+        .collect::<Vec<_>>();
+    format!(
+        "Revise the goof \"{goof_id}\" in the workspace. The workspace starts from the current accepted goof.\n\nApproved contract items:\n{}\n\nChanged or new scenario ids (editable): {}\nUnchanged scenario ids (keep their scenario objects verbatim): {}\nRemoved scenario ids: {}\n\nlogic.test.ts (every active scenario must pass):\n\n{acceptance_source}\n\nWhen the source is ready, call finish with a short summary and caveats.",
+        serde_json::to_string_pretty(&items).unwrap_or_default(),
+        serde_json::to_string(
+            &plan
+                .changed_ids
+                .iter()
+                .chain(plan.added_ids.iter())
+                .collect::<Vec<_>>()
+        )
+        .unwrap_or_default(),
+        serde_json::to_string(&plan.unchanged_ids).unwrap_or_default(),
+        serde_json::to_string(&plan.removed_ids).unwrap_or_default()
     )
 }
 
@@ -114,15 +162,61 @@ pub fn verify_candidate(
     candidate_id: &str,
     contract: &Contract,
 ) -> GoofResult<VerifyReport> {
+    verify_candidate_for(goofs, candidate_id, contract, None)
+}
+
+/// Verifies a candidate, guarding unchanged scenarios when revising a target goof.
+pub fn verify_candidate_for(
+    goofs: &GoofService,
+    candidate_id: &str,
+    contract: &Contract,
+    base_contract: Option<&Contract>,
+) -> GoofResult<VerifyReport> {
     let candidate = goofs.candidate(candidate_id)?;
     let source = read_acceptance(&candidate.source)?;
-    let digest_matches = super::acceptance::matches_frozen(contract, &source);
     let mut failures = Vec::new();
-    if !digest_matches {
-        failures.push(format!(
-            "{ACCEPTANCE_TEST_FILE} no longer matches the frozen acceptance digest"
-        ));
-    }
+    let digest_matches = match base_contract {
+        None => {
+            let matches = super::acceptance::matches_frozen(contract, &source);
+            if !matches {
+                failures.push(format!(
+                    "{ACCEPTANCE_TEST_FILE} no longer matches the frozen acceptance digest"
+                ));
+            }
+            matches
+        }
+        Some(base) => {
+            let mut source_ok = true;
+            if let Err(error) = super::acceptance::validate_detailed(contract, &source) {
+                failures.push(format!("acceptance: {}", error.message));
+                source_ok = false;
+            }
+            let plan = super::acceptance::revision_plan(base, contract);
+            let base_source = base.acceptance_source.as_deref().ok_or_else(|| {
+                GoofError::new(
+                    "invalid_acceptance",
+                    "the base contract has no frozen acceptance source",
+                )
+            })?;
+            match super::acceptance::unchanged_scenario_changes(
+                base_source,
+                &source,
+                &plan.unchanged_ids,
+            ) {
+                Ok(changes) => {
+                    for change in changes {
+                        failures.push(change);
+                        source_ok = false;
+                    }
+                }
+                Err(error) => {
+                    failures.push(format!("acceptance: {}", error.message));
+                    source_ok = false;
+                }
+            }
+            source_ok
+        }
+    };
     let mut checks_ok = false;
     let mut tests_ok = false;
     let mut missing = Vec::new();

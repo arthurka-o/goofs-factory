@@ -20,13 +20,16 @@ use crate::goofs::jobs::{slugify, starter_files_for};
 use crate::goofs::service::{AcceptOptions, GoofService};
 use crate::storage::{GoofContractRecord, now_ms};
 
-use super::acceptance;
+use super::acceptance::{self, RevisionPlan};
 use super::build;
 use super::contract::{
     Contract, ContractEdit, ContractItemInput, apply_edit, validate_description,
 };
-use super::interpret::{InterpretAnswer, InterpretOutcome, normalize, normalize_delta};
-use super::jobs::{CreationEvent, CreationJob, CreationRequest, JobStage};
+use super::interpret::{
+    InterpretAnswer, InterpretOutcome, RevisionAnswer, RevisionOutcome, normalize, normalize_delta,
+    normalize_revision,
+};
+use super::jobs::{CreationEvent, CreationJob, CreationMode, CreationRequest, JobStage};
 use super::model::{self, CreationModelKind, CreationModelRequest, SharedCreationModel};
 
 /// The most background creation jobs the local app runs at once.
@@ -39,6 +42,14 @@ const MAX_JOB_CALLS: u32 = 64;
 const MAX_JOB_UNITS: f64 = 500_000.0;
 /// The settings prefix of one job model meter.
 const METER_PREFIX: &str = "creation.meter.";
+/// The retryable model failures one call may retry.
+const MODEL_MAX_RETRIES: u32 = 2;
+/// The pauses between model retries, multiplied by the attempt.
+const MODEL_RETRY_DELAY_MS: u64 = 50;
+/// The most length-stop continuations one model call may use.
+const MODEL_LENGTH_CONTINUATIONS: u32 = 2;
+/// The guidance appended after a response cut off by the output limit.
+const CONTINUE_AFTER_OUTPUT_LIMIT: &str = "Your last response hit the output token limit (stop reason: length). Do not apologize, recap, or repeat yourself. Break the remaining work into smaller pieces. Return a complete, concise answer.";
 
 /// A request to start a new creation job.
 #[derive(Debug, Clone, Deserialize)]
@@ -47,6 +58,15 @@ pub struct StartCreationRequest {
     pub description: String,
     #[serde(default)]
     pub platforms: Vec<String>,
+}
+
+/// A request to revise an existing goof with one message.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartRevisionRequest {
+    pub goof_id: String,
+    #[serde(alias = "description", alias = "text")]
+    pub message: String,
 }
 
 /// The model meter of one creation job.
@@ -193,6 +213,27 @@ impl CreationService {
         Ok(count)
     }
 
+    fn active_job_for_target(&self, target_id: &str) -> GoofResult<Option<CreationJob>> {
+        for record in self.storage().creation_jobs()? {
+            let job = CreationJob::from_record(record)?;
+            if job.target_id() == target_id && job.stage.holds_target_lock() {
+                return Ok(Some(job));
+            }
+        }
+        Ok(None)
+    }
+
+    fn ensure_target_free(&self, target_id: &str) -> GoofResult<()> {
+        if self.active_job_for_target(target_id)?.is_some() {
+            return Err(GoofError::new(
+                "conflict",
+                format!("a creation job is already active for {target_id}"),
+            )
+            .with_path(target_id.to_string()));
+        }
+        Ok(())
+    }
+
     /// Creates a creation job in the interpreting stage without starting the worker.
     pub fn create_job(&self, request: StartCreationRequest) -> GoofResult<CreationJob> {
         let description = validate_description(&request.description)?;
@@ -205,11 +246,14 @@ impl CreationService {
             ));
         }
         let draft_id = format!("draft-{}", uuid::Uuid::new_v4());
+        self.ensure_target_free(&draft_id)?;
         let job = CreationJob::new(
             draft_id,
             CreationRequest {
                 description,
                 platforms,
+                mode: CreationMode::Create,
+                base_contract: None,
             },
         );
         self.save_job(&job)?;
@@ -228,6 +272,176 @@ impl CreationService {
         Ok(job)
     }
 
+    /// Creates a target-goof revision job in the interpreting stage without a worker.
+    pub fn create_revision_job(&self, request: StartRevisionRequest) -> GoofResult<CreationJob> {
+        let goof_id = request.goof_id.trim().to_string();
+        if goof_id.is_empty() {
+            return Err(GoofError::new("invalid_request", "goofId is required").with_path("goofId"));
+        }
+        let message = validate_description(&request.message)?;
+        let _guard = self.lock();
+        self.ensure_target_free(&goof_id)?;
+        if self.active_background_jobs()? >= MAX_CONCURRENT_JOBS {
+            return Err(GoofError::new(
+                "busy",
+                "too many creation jobs are running; wait for one to finish",
+            ));
+        }
+        if !self.goofs.workspace().goof_dir(&goof_id)?.is_dir() {
+            return Err(GoofError::new("not_found", "goof is missing").with_path(goof_id.clone()));
+        }
+        let base = self.latest_contract_for_goof(&goof_id)?.ok_or_else(|| {
+            GoofError::new(
+                "no_contract",
+                "this goof has no approved contract to revise",
+            )
+            .with_path(goof_id.clone())
+        })?;
+        if !base.is_approved() {
+            return Err(
+                GoofError::new("invalid_contract", "the goof contract is not approved")
+                    .with_path(goof_id.clone()),
+            );
+        }
+        if base
+            .acceptance_source
+            .as_deref()
+            .map(str::trim)
+            .unwrap_or_default()
+            .is_empty()
+        {
+            return Err(GoofError::new(
+                "invalid_contract",
+                "the goof contract has no frozen acceptance tests",
+            )
+            .with_path(goof_id.clone()));
+        }
+        let draft_id = format!("revision-{}", uuid::Uuid::new_v4());
+        let mut job = CreationJob::new(
+            draft_id,
+            CreationRequest {
+                description: message,
+                platforms: base.platforms.clone(),
+                mode: CreationMode::Revise,
+                base_contract: Some(base.clone()),
+            },
+        );
+        job.goof_id = Some(goof_id.clone());
+        job.contract = Some(base.clone());
+        job.contract_revision = base.revision;
+        self.save_job(&job)?;
+        self.add_event(
+            &job.id,
+            "job_created",
+            json!({
+                "stage": job.stage.as_str(),
+                "mode": "revise",
+                "goofId": goof_id,
+            }),
+        )?;
+        Ok(job)
+    }
+
+    /// Starts a revision job and its interpret worker when a model is configured.
+    pub fn start_revision(&self, request: StartRevisionRequest) -> GoofResult<CreationJob> {
+        let job = self.create_revision_job(request)?;
+        self.spawn_interpret(&job.id);
+        Ok(job)
+    }
+
+    /// Applies a target-goof interpret answer to a revision job.
+    pub fn apply_revision_interpret(
+        &self,
+        job_id: &str,
+        answer: RevisionAnswer,
+    ) -> GoofResult<CreationJob> {
+        let _guard = self.lock();
+        let mut job = self.load_job(job_id)?;
+        if job.stage != JobStage::Interpreting || job.mode != CreationMode::Revise {
+            return Err(GoofError::new(
+                "invalid_state",
+                "revision interpret can only apply to an interpreting revision job",
+            )
+            .with_path("stage"));
+        }
+        let base = job.base_contract.clone().ok_or_else(|| {
+            GoofError::new("invalid_job", "the revision job has no base contract").with_path(job_id)
+        })?;
+        let outcome = normalize_revision(&base, answer)?;
+        let now = now_ms();
+        match outcome {
+            RevisionOutcome::Answer { reply } => {
+                let length = reply.chars().count();
+                job.result = Some(json!({ "outcome": "answer", "reply": reply }));
+                job.error = None;
+                job.transition(JobStage::Answered, now)?;
+                job.updated_at = now;
+                self.save_job(&job)?;
+                self.add_event(job_id, "answered", json!({ "length": length }))?;
+            }
+            RevisionOutcome::Delta {
+                contract,
+                changed_ids,
+                added_ids,
+                removed_ids,
+            } => {
+                job.contract_revision = contract.revision;
+                job.contract = Some(contract);
+                job.result = Some(json!({
+                    "outcome": "delta",
+                    "changedIds": changed_ids.clone(),
+                    "addedIds": added_ids.clone(),
+                    "removedIds": removed_ids.clone(),
+                }));
+                job.error = None;
+                job.transition(JobStage::AwaitingContract, now)?;
+                job.updated_at = now;
+                self.save_job(&job)?;
+                self.add_event(
+                    job_id,
+                    "contract_ready",
+                    json!({
+                        "revision": job.contract_revision,
+                        "changedIds": changed_ids,
+                        "addedIds": added_ids,
+                        "removedIds": removed_ids,
+                        "mode": "revise",
+                    }),
+                )?;
+            }
+            RevisionOutcome::Narrow {
+                reason,
+                dropped,
+                buildable,
+            } => {
+                job.result = Some(json!({
+                    "outcome": "narrow",
+                    "reason": reason,
+                    "dropped": dropped,
+                    "buildable": buildable,
+                }));
+                job.error = None;
+                job.transition(JobStage::Blocked, now)?;
+                job.updated_at = now;
+                self.save_job(&job)?;
+                self.add_event(&job.id, "interpreted", json!({ "outcome": "narrow" }))?;
+            }
+            RevisionOutcome::Blocked { reason, missing } => {
+                job.result = Some(json!({
+                    "outcome": "blocked",
+                    "reason": reason,
+                    "missing": missing,
+                }));
+                job.error = None;
+                job.transition(JobStage::Blocked, now)?;
+                job.updated_at = now;
+                self.save_job(&job)?;
+                self.add_event(&job.id, "interpreted", json!({ "outcome": "blocked" }))?;
+            }
+        }
+        Ok(job)
+    }
+
     /// Applies the model's interpret answer to a job in the interpreting stage.
     pub fn apply_interpret(
         &self,
@@ -236,11 +450,11 @@ impl CreationService {
     ) -> GoofResult<CreationJob> {
         let _guard = self.lock();
         let mut job = self.load_job(job_id)?;
-        if job.stage != JobStage::Interpreting {
+        if job.stage != JobStage::Interpreting || job.mode != CreationMode::Create {
             return Err(GoofError::new(
                 "invalid_state",
                 format!(
-                    "interpret can only apply in the interpreting stage, not {}",
+                    "creation interpret can only apply in the interpreting stage, not {}",
                     job.stage.as_str()
                 ),
             )
@@ -489,8 +703,15 @@ impl CreationService {
             let description = validate_description(buildable)?;
             let now = now_ms();
             job.description = description;
-            job.contract = None;
-            job.contract_revision = 0;
+            if job.mode == CreationMode::Revise {
+                if let Some(base) = job.base_contract.clone() {
+                    job.contract_revision = base.revision;
+                    job.contract = Some(base);
+                }
+            } else {
+                job.contract = None;
+                job.contract_revision = 0;
+            }
             job.result = None;
             job.error = None;
             job.transition(JobStage::Interpreting, now)?;
@@ -705,32 +926,62 @@ impl CreationService {
                 "no creation model is configured for this profile",
             ));
         };
-        let meter = self.load_meter(job_id)?;
-        if meter.calls >= MAX_JOB_CALLS || meter.units >= MAX_JOB_UNITS {
-            return Err(GoofError::new(
-                "budget_exceeded",
-                "the creation job reached its model budget",
-            ));
+        let mut retries = 0u32;
+        let mut continuations = 0u32;
+        let mut current_prompt = prompt;
+        loop {
+            let meter = self.load_meter(job_id)?;
+            if meter.calls >= MAX_JOB_CALLS || meter.units >= MAX_JOB_UNITS {
+                return Err(GoofError::new(
+                    "budget_exceeded",
+                    "the creation job reached its model budget",
+                ));
+            }
+            let reply = match model.complete(&CreationModelRequest {
+                job_id: job_id.to_string(),
+                kind,
+                system: system.clone(),
+                prompt: current_prompt.clone(),
+                max_output_tokens,
+            }) {
+                Ok(reply) => reply,
+                Err(error) if error.retryable && retries < MODEL_MAX_RETRIES => {
+                    retries += 1;
+                    std::thread::sleep(std::time::Duration::from_millis(
+                        MODEL_RETRY_DELAY_MS * u64::from(retries),
+                    ));
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
+            let mut units = reply.input_units + reply.output_units;
+            if units <= 0.0 {
+                units =
+                    ((system.len() + current_prompt.len() + reply.text.len()) as f64 / 4.0).ceil();
+            }
+            self.save_meter(
+                job_id,
+                &JobMeter {
+                    calls: meter.calls.saturating_add(1),
+                    units: meter.units + units,
+                },
+            )?;
+            if reply.finish_reason.eq_ignore_ascii_case("length") {
+                if continuations >= MODEL_LENGTH_CONTINUATIONS {
+                    return Err(GoofError::new(
+                        "model_output",
+                        format!(
+                            "the model response was still cut off after {MODEL_LENGTH_CONTINUATIONS} continuations"
+                        ),
+                    ));
+                }
+                continuations += 1;
+                current_prompt.push_str("\n\n");
+                current_prompt.push_str(CONTINUE_AFTER_OUTPUT_LIMIT);
+                continue;
+            }
+            return Ok(reply.text);
         }
-        let reply = model.complete(&CreationModelRequest {
-            job_id: job_id.to_string(),
-            kind,
-            system: system.clone(),
-            prompt: prompt.clone(),
-            max_output_tokens,
-        })?;
-        let mut units = reply.input_units + reply.output_units;
-        if units <= 0.0 {
-            units = ((system.len() + prompt.len() + reply.text.len()) as f64 / 4.0).ceil();
-        }
-        self.save_meter(
-            job_id,
-            &JobMeter {
-                calls: meter.calls.saturating_add(1),
-                units: meter.units + units,
-            },
-        )?;
-        Ok(reply.text)
     }
 
     fn interpret_system(&self) -> String {
@@ -803,6 +1054,7 @@ impl CreationService {
         if matches!(
             job.stage,
             JobStage::Done
+                | JobStage::Answered
                 | JobStage::Failed
                 | JobStage::Cancelled
                 | JobStage::Interrupted
@@ -831,6 +1083,18 @@ impl CreationService {
             return Ok(());
         }
         let system = self.interpret_system();
+        if job.mode == CreationMode::Revise {
+            let base = job.base_contract.clone().ok_or_else(|| {
+                GoofError::new("invalid_job", "the revision job has no base contract")
+                    .with_path(job_id)
+            })?;
+            let prompt = revision_interpret_prompt(&job, &base);
+            let text =
+                self.call_model(job_id, CreationModelKind::Interpret, system, prompt, 16_384)?;
+            let answer = parse_revision_answer(&text)?;
+            self.apply_revision_interpret(job_id, answer)?;
+            return Ok(());
+        }
         let prompt = interpret_prompt(&job);
         let text = self.call_model(job_id, CreationModelKind::Interpret, system, prompt, 16_384)?;
         let answer = parse_interpret_answer(&text)?;
@@ -849,9 +1113,19 @@ impl CreationService {
         let contract = job.contract.clone().ok_or_else(|| {
             GoofError::new("invalid_job", "the job has no approved contract").with_path(job_id)
         })?;
+        let revision = job.mode == CreationMode::Revise;
+        let base_contract = if revision {
+            Some(job.base_contract.clone().ok_or_else(|| {
+                GoofError::new("invalid_job", "the revision job has no base contract")
+                    .with_path(job_id)
+            })?)
+        } else {
+            None
+        };
         let mut last_errors = String::new();
         let mut candidate_id: Option<String> = None;
         let mut allocated_goof_id: Option<String> = job.goof_id.clone();
+        let mut revision_plan: Option<RevisionPlan> = None;
         for attempt in 0..2 {
             let correction = if attempt == 0 || last_errors.is_empty() {
                 None
@@ -859,7 +1133,10 @@ impl CreationService {
                 Some(last_errors.as_str())
             };
             let system = self.acceptance_system();
-            let prompt = acceptance_prompt(&contract, &job, correction);
+            let prompt = match &base_contract {
+                Some(base) => revision_acceptance_prompt(&contract, base, &job, correction),
+                None => acceptance_prompt(&contract, &job, correction),
+            };
             let text = self.call_model(
                 job_id,
                 CreationModelKind::Acceptance,
@@ -867,11 +1144,36 @@ impl CreationService {
                 prompt,
                 32_768,
             )?;
-            let source = model::extract_acceptance_source(&text);
-            if let Err(error) = acceptance::validate_detailed(&contract, &source) {
-                last_errors = error.message.to_string();
-                continue;
-            }
+            let proposed = model::extract_acceptance_source(&text);
+            let source = match &base_contract {
+                Some(base) => {
+                    let base_source = base.acceptance_source.as_deref().ok_or_else(|| {
+                        GoofError::new(
+                            "invalid_job",
+                            "the base contract has no frozen acceptance tests",
+                        )
+                        .with_path(job_id)
+                    })?;
+                    match acceptance::merge_revision_source(base, &contract, base_source, &proposed)
+                    {
+                        Ok((merged, plan)) => {
+                            revision_plan = Some(plan);
+                            merged
+                        }
+                        Err(error) => {
+                            last_errors = error.message.to_string();
+                            continue;
+                        }
+                    }
+                }
+                None => match acceptance::validate_detailed(&contract, &proposed) {
+                    Ok(_) => proposed,
+                    Err(error) => {
+                        last_errors = error.message.to_string();
+                        continue;
+                    }
+                },
+            };
             let goof_id = match &allocated_goof_id {
                 Some(id) => id.clone(),
                 None => {
@@ -887,6 +1189,16 @@ impl CreationService {
                         .write_candidate_file(id, build::ACCEPTANCE_TEST_FILE, &source)?;
                     id.clone()
                 }
+                None if revision => {
+                    let candidate = self.goofs.create_revision_candidate(&goof_id)?;
+                    candidate_id = Some(candidate.id.clone());
+                    self.goofs.write_candidate_file(
+                        &candidate.id,
+                        build::ACCEPTANCE_TEST_FILE,
+                        &source,
+                    )?;
+                    candidate.id
+                }
                 None => {
                     let name = goof_title(&job.description);
                     let goal: String = job.description.chars().take(512).collect();
@@ -899,13 +1211,16 @@ impl CreationService {
             };
             let errors = self.goofs.check_candidate_static(&candidate_id)?;
             if !errors.is_empty() {
-                last_errors = errors.join(
-                    "
-",
-                );
+                last_errors = errors.join("\n");
                 continue;
             }
-            self.finish_acceptance(job_id, &candidate_id, &goof_id, &source)?;
+            self.finish_acceptance(
+                job_id,
+                &candidate_id,
+                &goof_id,
+                &source,
+                revision_plan.clone(),
+            )?;
             return Ok(());
         }
         if let Some(id) = &candidate_id {
@@ -923,6 +1238,7 @@ impl CreationService {
         candidate_id: &str,
         goof_id: &str,
         source: &str,
+        revision_plan: Option<RevisionPlan>,
     ) -> GoofResult<()> {
         let _guard = self.lock();
         let mut job = self.load_job(job_id)?;
@@ -937,10 +1253,14 @@ impl CreationService {
         job.goof_id = Some(goof_id.to_string());
         job.contract_revision = frozen.revision;
         job.contract = Some(frozen);
-        job.result = Some(json!({
+        let mut update = json!({
             "candidateId": candidate_id,
             "goofId": goof_id,
-        }));
+        });
+        if let Some(plan) = revision_plan {
+            update["revisionDelta"] = serde_json::to_value(plan)?;
+        }
+        merge_result_value(&mut job.result, update);
         job.error = None;
         job.transition(JobStage::Building, now)?;
         job.updated_at = now;
@@ -972,6 +1292,15 @@ impl CreationService {
         let contract = job.contract.clone().ok_or_else(|| {
             GoofError::new("invalid_job", "the job has no frozen contract").with_path(job_id)
         })?;
+        let revision = job.mode == CreationMode::Revise;
+        let base_contract = if revision {
+            Some(job.base_contract.clone().ok_or_else(|| {
+                GoofError::new("invalid_job", "the revision job has no base contract")
+                    .with_path(job_id)
+            })?)
+        } else {
+            None
+        };
         let result = job.result.clone().unwrap_or_else(|| json!({}));
         let goof_id = job
             .goof_id
@@ -993,7 +1322,12 @@ impl CreationService {
                 GoofError::new("invalid_job", "the job has no staged candidate").with_path(job_id)
             })?;
         let candidate = self.goofs.candidate(&candidate_id)?;
-        let locked = vec![build::ACCEPTANCE_TEST_FILE.to_string()];
+        let locked = if revision {
+            Vec::new()
+        } else {
+            vec![build::ACCEPTANCE_TEST_FILE.to_string()]
+        };
+        let system_prompt = Some(build::system_prompt(&self.core, revision));
         let allowed_tools: Vec<String> = build::BUILD_TOOLS
             .iter()
             .map(|tool| (*tool).to_string())
@@ -1015,6 +1349,7 @@ impl CreationService {
                     max_steps: build::BUILD_MAX_STEPS,
                     max_output_tokens: build::BUILD_MAX_OUTPUT_TOKENS,
                 },
+                system_prompt,
             },
         )
         .map_err(agent_error)?;
@@ -1058,7 +1393,10 @@ impl CreationService {
         let mut turn_stopped: Option<String> = None;
         if fresh {
             let source = build::read_acceptance(&candidate.source)?;
-            let prompt = build::user_prompt(&contract, &goof_id, &source);
+            let prompt = match &base_contract {
+                Some(base) => build::revision_user_prompt(&contract, base, &goof_id, &source),
+                None => build::user_prompt(&contract, &goof_id, &source),
+            };
             let turn = agent
                 .send_message(&session_id, &prompt)
                 .map_err(agent_error)?;
@@ -1085,7 +1423,12 @@ impl CreationService {
                     return Ok(());
                 }
             }
-            let report = build::verify_candidate(&self.goofs, &candidate_id, &contract)?;
+            let report = build::verify_candidate_for(
+                &self.goofs,
+                &candidate_id,
+                &contract,
+                base_contract.as_ref(),
+            )?;
             if report.ok {
                 return self.deliver_build(
                     job_id,
@@ -1170,6 +1513,11 @@ impl CreationService {
         )?;
         let mut stored = contract.clone();
         stored.goof_id = Some(outcome.goof_id.clone());
+        let candidate_source = self.goofs.candidate(candidate_id)?.source;
+        if let Ok(source) = build::read_acceptance(&candidate_source) {
+            stored.acceptance_digest = Some(acceptance::digest(&source));
+            stored.acceptance_source = Some(source);
+        }
         self.store_contract_for_goof(&outcome.goof_id, &outcome.version, &stored)?;
         let _guard = self.lock();
         let mut job = self.load_job(job_id)?;
@@ -1182,6 +1530,7 @@ impl CreationService {
         }
         job.transition(JobStage::Done, now)?;
         job.goof_id = Some(goof_id.to_string());
+        job.contract = Some(stored);
         merge_result_value(
             &mut job.result,
             json!({
@@ -1283,6 +1632,23 @@ fn parse_interpret_answer(text: &str) -> GoofResult<InterpretAnswer> {
     })
 }
 
+fn parse_revision_answer(text: &str) -> GoofResult<RevisionAnswer> {
+    let value = parse_model_json(text)?;
+    let value = if let Some(inner) = value.get("answer") {
+        inner.clone()
+    } else if let Some(inner) = value.get("result") {
+        inner.clone()
+    } else {
+        value
+    };
+    serde_json::from_value(value).map_err(|error| {
+        GoofError::new(
+            "invalid_interpret",
+            format!("invalid revision answer: {error}"),
+        )
+    })
+}
+
 fn bindings_metadata() -> Value {
     Value::Array(
         HOST_BINDINGS
@@ -1305,6 +1671,32 @@ fn interpret_prompt(job: &CreationJob) -> String {
         job.description,
         serde_json::to_string(&job.platforms).unwrap_or_else(|_| "[]".to_string()),
         serde_json::to_string_pretty(&bindings_metadata()).unwrap_or_default()
+    )
+}
+
+fn revision_interpret_prompt(job: &CreationJob, base: &Contract) -> String {
+    let items = base
+        .active_items()
+        .into_iter()
+        .map(|item| {
+            json!({
+                "id": item.id,
+                "text": item.text,
+                "outward": item.outward,
+            })
+        })
+        .collect::<Vec<_>>();
+    format!(
+        "Target-goof mode. The goof \"{}\" exists with this approved contract and acceptance tests.\n\nContract description: {}\nPlatforms: {}\n\nApproved contract items:\n{}\n\nAcceptance logic.test.ts:\n\n{}\n\nAvailable host bindings:\n{}\n\nStreamer message:\n{}\n\nClassify the message as answer-only (outcome \"answer\" with a reply and no version) or as a contract delta (outcome \"delta\" with changes, removals and additions). Use blocked or narrow when the request cannot be built. Return only the JSON object.",
+        base.goof_id
+            .clone()
+            .unwrap_or_else(|| job.goof_id.clone().unwrap_or_default()),
+        base.description,
+        serde_json::to_string(&base.platforms).unwrap_or_else(|_| "[]".to_string()),
+        serde_json::to_string_pretty(&items).unwrap_or_default(),
+        base.acceptance_source.as_deref().unwrap_or_default(),
+        serde_json::to_string_pretty(&bindings_metadata()).unwrap_or_default(),
+        job.description
     )
 }
 
@@ -1346,6 +1738,55 @@ fn acceptance_prompt(contract: &Contract, job: &CreationJob, correction: Option<
         job.description,
         serde_json::to_string(&job.platforms).unwrap_or_else(|_| "[]".to_string()),
         serde_json::to_string_pretty(&items).unwrap_or_default()
+    );
+    if let Some(errors) = correction {
+        prompt.push_str("\n\nYour previous acceptance source was rejected:\n");
+        prompt.push_str(errors);
+        prompt.push_str("\nReturn a corrected JSON object with the full source.");
+    }
+    prompt
+}
+
+fn revision_acceptance_prompt(
+    contract: &Contract,
+    base: &Contract,
+    job: &CreationJob,
+    correction: Option<&str>,
+) -> String {
+    let plan = acceptance::revision_plan(base, contract);
+    let items = contract
+        .active_items()
+        .into_iter()
+        .map(|item| {
+            let change = if plan.added_ids.contains(&item.id) {
+                "new"
+            } else if plan.changed_ids.contains(&item.id) {
+                "changed"
+            } else {
+                "unchanged"
+            };
+            json!({
+                "id": item.id,
+                "text": item.text,
+                "outward": item.outward,
+                "change": change,
+            })
+        })
+        .collect::<Vec<_>>();
+    let editable: Vec<&String> = plan
+        .changed_ids
+        .iter()
+        .chain(plan.added_ids.iter())
+        .collect();
+    let mut prompt = format!(
+        "Revision acceptance mode. Goof revision request: {}\nPlatforms: {}\n\nApproved contract items (scenario id must equal item id):\n{}\n\nCurrent accepted logic.test.ts:\n\n{}\n\nScenario ids that changed or are new (write or update these): {}\nScenario ids that are unchanged (copy these scenario objects verbatim; whitespace aside, do not change them): {}\nScenario ids that were removed (drop them): {}\n\nWrite the full logic.test.ts covering every active item id exactly once. Keep unchanged scenario objects exactly as they appear in the current accepted file. Return a JSON object with the full source.",
+        job.description,
+        serde_json::to_string(&job.platforms).unwrap_or_else(|_| "[]".to_string()),
+        serde_json::to_string_pretty(&items).unwrap_or_default(),
+        base.acceptance_source.as_deref().unwrap_or_default(),
+        serde_json::to_string(&editable).unwrap_or_default(),
+        serde_json::to_string(&plan.unchanged_ids).unwrap_or_default(),
+        serde_json::to_string(&plan.removed_ids).unwrap_or_default()
     );
     if let Some(errors) = correction {
         prompt.push_str("\n\nYour previous acceptance source was rejected:\n");
@@ -1423,6 +1864,38 @@ pub fn register_test_methods(
             .map_err(to_rpc)?;
             serde_json::to_value(job)
                 .map_err(|error| RpcError::new("invalid_json", error.to_string()))
+        });
+    }
+    for (method, manual) in [("creation.revise", false), ("creation.reviseCreate", true)] {
+        let service = service.clone();
+        registry.register(method, move |params| {
+            let request: StartRevisionRequest = parse(params.unwrap_or_else(|| json!({})))?;
+            let job = if manual {
+                service.create_revision_job(request)
+            } else {
+                service.start_revision(request)
+            }
+            .map_err(to_rpc)?;
+            serde_json::to_value(job)
+                .map_err(|error| RpcError::new("invalid_json", error.to_string()))
+        });
+    }
+    {
+        let service = service.clone();
+        registry.register("creation.applyRevision", move |params| {
+            let job_id = param_str(&params, "jobId")?;
+            let value = params
+                .as_ref()
+                .and_then(|params| params.get("answer").or_else(|| params.get("result")))
+                .cloned()
+                .ok_or_else(|| RpcError::new("invalid_request", "answer is required"))?;
+            let answer: RevisionAnswer = parse(value)?;
+            serde_json::to_value(
+                service
+                    .apply_revision_interpret(&job_id, answer)
+                    .map_err(to_rpc)?,
+            )
+            .map_err(|error| RpcError::new("invalid_json", error.to_string()))
         });
     }
     {

@@ -672,6 +672,7 @@ impl WorkspaceTools {
                     prompt: prompt.clone(),
                     history: Vec::new(),
                     tools: Vec::new(),
+                    system: None,
                 };
                 let response = ctx.model.complete(&request)?;
                 Ok(ToolOutcome::ok(serde_json::to_value(response)?))

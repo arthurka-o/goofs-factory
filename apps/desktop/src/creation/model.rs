@@ -49,6 +49,8 @@ pub struct CreationModelReply {
     pub input_units: f64,
     #[serde(default)]
     pub output_units: f64,
+    #[serde(default)]
+    pub finish_reason: String,
 }
 
 /// The model seam of the creation workers.
@@ -83,6 +85,12 @@ impl CreationModelBroker for DesktopCreationModelBroker {
             .and_then(Value::as_str)
             .ok_or_else(|| GoofError::new("model_output", "the model returned no text"))?;
         let usage = response.get("usage").cloned().unwrap_or(Value::Null);
+        let finish_reason = response
+            .get("finishReason")
+            .or_else(|| response.get("finish_reason"))
+            .and_then(Value::as_str)
+            .unwrap_or("stop")
+            .to_string();
         Ok(CreationModelReply {
             text: text.to_string(),
             input_units: usage
@@ -95,6 +103,7 @@ impl CreationModelBroker for DesktopCreationModelBroker {
                 .or_else(|| usage.get("outputUnits"))
                 .and_then(Value::as_f64)
                 .unwrap_or(0.0),
+            finish_reason,
         })
     }
 }
@@ -177,10 +186,17 @@ impl CreationModelBroker for ScriptedCreationModelBroker {
                 .to_string(),
             other => serde_json::to_string(other)?,
         };
+        let finish_reason = entry
+            .get("finishReason")
+            .or_else(|| entry.get("finish_reason"))
+            .and_then(Value::as_str)
+            .unwrap_or("stop")
+            .to_string();
         Ok(CreationModelReply {
             text,
             input_units: 100.0,
             output_units: 200.0,
+            finish_reason,
         })
     }
 }
