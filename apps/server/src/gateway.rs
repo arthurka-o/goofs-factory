@@ -1677,6 +1677,12 @@ fn vendor_url(
         (None, true) => format!("{}{fake_path}", state.origin),
         (None, false) => return Err(UpstreamError::not_configured()),
     };
+    let base = base.trim_end_matches('/');
+    if base.ends_with("/v1")
+        && let Some(rest) = path.strip_prefix("/v1")
+    {
+        return Ok(format!("{base}{rest}"));
+    }
     Ok(format!("{base}{path}"))
 }
 
