@@ -252,6 +252,8 @@ struct Notice {
     level: Level,
     title: String,
     detail: String,
+    file: &'static str,
+    line: u32,
 }
 
 impl Notice {
@@ -260,6 +262,8 @@ impl Notice {
             level: Level::Info,
             title: title.into(),
             detail: detail.into(),
+            file: "",
+            line: 0,
         }
     }
 
@@ -268,14 +272,20 @@ impl Notice {
             level: Level::Success,
             title: title.into(),
             detail: detail.into(),
+            file: "",
+            line: 0,
         }
     }
 
+    #[track_caller]
     fn error(title: impl Into<String>, detail: impl Into<String>) -> Self {
+        let location = std::panic::Location::caller();
         Self {
             level: Level::Error,
             title: title.into(),
             detail: detail.into(),
+            file: location.file(),
+            line: location.line(),
         }
     }
 
@@ -284,7 +294,27 @@ impl Notice {
             level: Level::Warning,
             title: title.into(),
             detail: detail.into(),
+            file: "",
+            line: 0,
         }
+    }
+}
+
+fn emit_notices(events: &Sender<Event>, notices: Vec<Notice>) {
+    for notice in notices {
+        if notice.level == Level::Error {
+            crate::opencode_session::report(
+                notice.file,
+                notice.line,
+                &notice.title,
+                &notice.detail,
+            );
+        }
+        let _ = events.send(Event::Notice {
+            level: notice.level,
+            title: notice.title,
+            detail: notice.detail,
+        });
     }
 }
 
@@ -371,6 +401,17 @@ impl Worker {
             self.goofs = model::load_library(&self.ctx);
             self.recommended = model::load_recommended(&self.ctx);
             self.goofs_at = now;
+            for goof in &self.goofs {
+                if let Some(error) = goof.generated_error.as_deref() {
+                    let manifest = format!("{}/goof.json", goof.path.trim_end_matches('/'));
+                    crate::opencode_session::report(
+                        &manifest,
+                        0,
+                        &format!("Goof failed: {}", goof.name),
+                        error,
+                    );
+                }
+            }
         }
         if now - self.panels_at > PANEL_TTL_MS {
             self.panels = model::load_panels(&self.ctx);
@@ -2763,13 +2804,7 @@ async fn run(
                 let waker = waker.clone();
                 let done = tokio::task::spawn_blocking(move || {
                     let notices = worker.lock().expect("worker lock").apply(command);
-                    for notice in notices {
-                        let _ = events.send(Event::Notice {
-                            level: notice.level,
-                            title: notice.title,
-                            detail: notice.detail,
-                        });
-                    }
+                    emit_notices(&events, notices);
                     let _ = events.send(Event::Settled);
                     publish(&worker, &events, &waker);
                 })
@@ -2784,13 +2819,7 @@ async fn run(
                 let waker = waker.clone();
                 let _ = tokio::task::spawn_blocking(move || {
                     let notices = worker.lock().expect("worker lock").poll_pending();
-                    for notice in notices {
-                        let _ = events.send(Event::Notice {
-                            level: notice.level,
-                            title: notice.title,
-                            detail: notice.detail,
-                        });
-                    }
+                    emit_notices(&events, notices);
                     publish(&worker, &events, &waker);
                 })
                 .await;
