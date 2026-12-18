@@ -11,6 +11,7 @@ use rune::Waker;
 use serde_json::Value;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
+use crate::agent::AgentError;
 use crate::agent::service::AgentService;
 use crate::agent::session::SessionKind;
 use crate::core::AppState;
@@ -26,6 +27,7 @@ use crate::integrations::twitch::{
 };
 use crate::storage::{SessionRecord, TwitchTokenMeta, now_ms};
 
+use super::SIGN_IN_TITLE;
 use super::model::{
     self, CandidatePreviewStateRow, CandidateRow, CoreCtx, CuratedRow, ExtensionRow, Focus,
     GoofRow, ImportRow, KEY_LLM_BUDGET, KEY_OBS_MODE, KEY_OBS_URL, KEY_THEME, KEY_TTS_BUDGET,
@@ -254,6 +256,7 @@ struct Notice {
     detail: String,
     file: &'static str,
     line: u32,
+    report: bool,
 }
 
 impl Notice {
@@ -264,6 +267,7 @@ impl Notice {
             detail: detail.into(),
             file: "",
             line: 0,
+            report: false,
         }
     }
 
@@ -274,6 +278,7 @@ impl Notice {
             detail: detail.into(),
             file: "",
             line: 0,
+            report: false,
         }
     }
 
@@ -286,6 +291,18 @@ impl Notice {
             detail: detail.into(),
             file: location.file(),
             line: location.line(),
+            report: true,
+        }
+    }
+
+    fn expected_error(title: impl Into<String>, detail: impl Into<String>) -> Self {
+        Self {
+            level: Level::Error,
+            title: title.into(),
+            detail: detail.into(),
+            file: "",
+            line: 0,
+            report: false,
         }
     }
 
@@ -296,13 +313,38 @@ impl Notice {
             detail: detail.into(),
             file: "",
             line: 0,
+            report: false,
         }
+    }
+}
+
+fn sign_in_notice() -> Notice {
+    Notice::expected_error(
+        SIGN_IN_TITLE,
+        "Your session expired or you are signed out. Open AI service to sign in again.",
+    )
+}
+
+fn is_sign_in_error(error: &AgentError) -> bool {
+    error.tag == "unauthorized"
+        || (error.tag == "not_configured"
+            && error
+                .message
+                .to_ascii_lowercase()
+                .contains("sign in to the server"))
+}
+
+fn agent_error_notice(title: &str, error: AgentError) -> Notice {
+    if is_sign_in_error(&error) {
+        sign_in_notice()
+    } else {
+        Notice::error(title, error.to_string())
     }
 }
 
 fn emit_notices(events: &Sender<Event>, notices: Vec<Notice>) {
     for notice in notices {
-        if notice.level == Level::Error {
+        if notice.level == Level::Error && notice.report {
             crate::opencode_session::report(
                 notice.file,
                 notice.line,
@@ -827,9 +869,7 @@ impl Worker {
                     format!("{} approval(s) pending", turn.pending.len()),
                 )),
                 Ok(_) => {}
-                Err(error) => {
-                    notices.push(Notice::error("The message was not sent", error.to_string()))
-                }
+                Err(error) => notices.push(agent_error_notice("The message was not sent", error)),
             }
         }
         self.invalidate();
@@ -875,7 +915,7 @@ impl Worker {
                     Vec::new()
                 }
             }
-            Err(error) => vec![Notice::error("The message was not sent", error.to_string())],
+            Err(error) => vec![agent_error_notice("The message was not sent", error)],
         }
     }
 
@@ -889,10 +929,7 @@ impl Worker {
         };
         match agent.queue_message(session_id, text) {
             Ok(_) => vec![Notice::info("Message queued", text.to_string())],
-            Err(error) => vec![Notice::error(
-                "The message was not queued",
-                error.to_string(),
-            )],
+            Err(error) => vec![agent_error_notice("The message was not queued", error)],
         }
     }
 
@@ -906,7 +943,7 @@ impl Worker {
         };
         match agent.steer_session(session_id, text) {
             Ok(()) => vec![Notice::info("Steering note queued", text.to_string())],
-            Err(error) => vec![Notice::error("The steer was not queued", error.to_string())],
+            Err(error) => vec![agent_error_notice("The steer was not queued", error)],
         }
     }
 
