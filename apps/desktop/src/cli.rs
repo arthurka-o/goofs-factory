@@ -31,6 +31,8 @@ pub struct Cli {
     pub print_url: bool,
     pub version: bool,
     pub help: bool,
+    /// Rune tooling arguments passed after `--` (for example `--snap`, `--tree`, `--script`).
+    pub ui_args: Vec<String>,
 }
 
 impl Cli {
@@ -40,6 +42,10 @@ impl Cli {
         let mut args = args.into_iter();
         while let Some(arg) = args.next() {
             match arg.as_str() {
+                "--" => {
+                    cli.ui_args = args.collect();
+                    break;
+                }
                 "--headless" => cli.headless = true,
                 "--live" => cli.live = true,
                 "--test-mode" => cli.test_mode = true,
