@@ -43,11 +43,6 @@ pub fn view(state: &Ui, pal: &Pal, _layout: Layout) -> El {
                 .on_press(|s: &mut Ui| s.new_goof()),
         );
     }
-    actions.push(
-        neutral_button_state(pal, "Refresh", state.is_pending("refresh")).on_press(|s: &mut Ui| {
-            s.dispatch("refresh", Command::Refresh);
-        }),
-    );
     let header = page_header(
         pal,
         "Library",

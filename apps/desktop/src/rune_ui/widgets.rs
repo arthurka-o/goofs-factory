@@ -3,7 +3,7 @@
 use rune::{Color, El, Icon, TextEdit, col, el, hairline, row, text, text_input};
 
 use super::theme::{
-    BADGE, CARD_RADIUS, CODE, GROUP, H1, H3, MD, Pal, ROW_H, ROW_RADIUS, Tone, UI, UI_MED, UI_SMALL,
+    BADGE, CARD_RADIUS, CODE, GROUP, H3, MD, Pal, ROW_H, ROW_RADIUS, Tone, UI, UI_MED, UI_SMALL,
 };
 
 /// The minimal line icons of the app chrome, drawn on OpenCode's 16 px grid.
@@ -22,6 +22,7 @@ pub enum IconName {
     Stop,
     Eye,
     External,
+    ArrowUp,
     Copy,
     Check,
     Close,
@@ -31,7 +32,6 @@ pub enum IconName {
     Search,
     Sun,
     Moon,
-    Warning,
     Reload,
 }
 
@@ -95,6 +95,10 @@ static ICON_EXTERNAL: Icon = icon16(
     "external",
     r##"<g fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M9 2.5h4.5V7"/><path d="M13.5 2.5L7.5 8.5"/><path d="M6.5 3.5H3.8a1.3 1.3 0 0 0-1.3 1.3v7.4a1.3 1.3 0 0 0 1.3 1.3h7.4a1.3 1.3 0 0 0 1.3-1.3V9.5"/></g>"##,
 );
+static ICON_ARROW_UP: Icon = icon16(
+    "arrow-up",
+    r##"<g fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M8 13V3M3.5 7.5L8 3l4.5 4.5"/></g>"##,
+);
 static ICON_COPY: Icon = icon16(
     "copy",
     r##"<g fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><rect x="5.5" y="5.5" width="8" height="8" rx="1.3"/><path d="M10.5 5.5V3.8a1.3 1.3 0 0 0-1.3-1.3H3.8a1.3 1.3 0 0 0-1.3 1.3v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/></g>"##,
@@ -131,10 +135,6 @@ static ICON_MOON: Icon = icon16(
     "moon",
     r##"<g fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 10.2A5.5 5.5 0 0 1 5.8 3.5a5.5 5.5 0 1 0 6.7 6.7Z"/></g>"##,
 );
-static ICON_WARNING: Icon = icon16(
-    "warning",
-    r##"<g fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.2l6 10.6H2L8 2.2Z"/><path d="M8 6.2v3.2"/><circle cx="8" cy="11.2" r=".6" fill="currentColor" stroke="none"/></g>"##,
-);
 
 impl IconName {
     /// The static glyph of one icon.
@@ -153,6 +153,7 @@ impl IconName {
             IconName::Stop => &ICON_STOP,
             IconName::Eye => &ICON_EYE,
             IconName::External => &ICON_EXTERNAL,
+            IconName::ArrowUp => &ICON_ARROW_UP,
             IconName::Copy => &ICON_COPY,
             IconName::Check => &ICON_CHECK,
             IconName::Close => &ICON_CLOSE,
@@ -162,7 +163,6 @@ impl IconName {
             IconName::Search => &ICON_SEARCH,
             IconName::Sun => &ICON_SUN,
             IconName::Moon => &ICON_MOON,
-            IconName::Warning => &ICON_WARNING,
         }
     }
 
@@ -183,6 +183,7 @@ impl IconName {
             "stop" => IconName::Stop,
             "open overlay" => IconName::External,
             "open preview" => IconName::Eye,
+            "build it" => IconName::ArrowUp,
             "copy url" => IconName::Copy,
             "edit a copy" => IconName::Copy,
             "validate" => IconName::Check,
@@ -205,11 +206,6 @@ impl IconName {
 /// A decorative line icon tinted with a colour; assistive technology skips it.
 pub fn icon_color(name: IconName, size: f32, color: Color) -> El {
     rune::icon(name.glyph(), size).color(color).a11y_hidden()
-}
-
-/// A decorative line icon in one semantic tone.
-pub fn icon(pal: &Pal, name: IconName, tone: Tone) -> El {
-    icon_color(name, 16.0, tone.fg(pal))
 }
 
 /// Adds the button role, accessible name, Tab focus and focus ring to a clickable element.
@@ -375,20 +371,6 @@ pub fn key_value(pal: &Pal, key: &str, value: &str) -> El {
                 .min_w(0.0)
                 .truncate(),
         )
-}
-
-/// A tile with a label and a value.
-pub fn stat(pal: &Pal, label: &str, value: &str, tone: Tone) -> El {
-    col()
-        .grow(1.0)
-        .min_w(0.0)
-        .gap(2.0)
-        .padding(12.0)
-        .radius(CARD_RADIUS)
-        .fill(pal.layer1)
-        .border(1.0, pal.border_muted)
-        .child(text(label).font(UI_SMALL).color(pal.text_muted))
-        .child(text(value).font(H1).color(tone.fg(pal)))
 }
 
 /// The empty state of a list.

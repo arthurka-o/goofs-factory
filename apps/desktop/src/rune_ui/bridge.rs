@@ -71,6 +71,7 @@ pub enum Command {
     },
     SessionCreate {
         title: String,
+        prompt: Option<String>,
     },
     SessionRename {
         session_id: String,
@@ -442,7 +443,9 @@ impl Worker {
             Command::InstanceStart { goof_id } => self.start_instance(&goof_id),
             Command::InstanceStop { instance_id } => self.stop_instance(&instance_id),
             Command::OpenOverlay { instance_id } => self.open_overlay(&instance_id),
-            Command::SessionCreate { title } => self.create_session(&title),
+            Command::SessionCreate { title, prompt } => {
+                self.create_session(&title, prompt.as_deref())
+            }
             Command::SessionRename { session_id, title } => {
                 self.rename_session(&session_id, &title)
             }
@@ -744,22 +747,37 @@ impl Worker {
         }
     }
 
-    fn create_session(&mut self, title: &str) -> Vec<Notice> {
+    fn create_session(&mut self, title: &str, prompt: Option<&str>) -> Vec<Notice> {
         let agent = match self.ensure_agent() {
             Ok(agent) => agent,
             Err(error) => return vec![Notice::error("The session was not created", error)],
         };
-        match agent.create_session(SessionKind::App, Some(title.to_string()), None) {
-            Ok(session) => {
-                self.focus.session_id = Some(session.id.clone());
-                self.invalidate();
-                vec![Notice::success("Session created", title.to_string())]
+        let session = match agent.create_session(SessionKind::App, Some(title.to_string()), None) {
+            Ok(session) => session,
+            Err(error) => {
+                return vec![Notice::error(
+                    "The session was not created",
+                    error.to_string(),
+                )];
             }
-            Err(error) => vec![Notice::error(
-                "The session was not created",
-                error.to_string(),
-            )],
+        };
+        self.focus.session_id = Some(session.id.clone());
+        let mut notices = Vec::new();
+        if let Some(prompt) = prompt.filter(|text| !text.trim().is_empty()) {
+            match agent.send_message(&session.id, prompt) {
+                Ok(turn) if !turn.pending.is_empty() => notices.push(Notice::info(
+                    "The turn waits for a decision",
+                    format!("{} approval(s) pending", turn.pending.len()),
+                )),
+                Ok(_) => {}
+                Err(error) => {
+                    notices.push(Notice::error("The message was not sent", error.to_string()))
+                }
+            }
         }
+        self.invalidate();
+        notices.push(Notice::success("Session created", title.to_string()));
+        notices
     }
 
     fn session_record(&self, session_id: &str) -> Option<SessionRecord> {
