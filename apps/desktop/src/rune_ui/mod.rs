@@ -167,6 +167,8 @@ pub struct Ui {
     pub palette_selected: usize,
     /// The composer of the agent session.
     pub composer: TextEdit,
+    /// The create-a-goof prompt of the Dashboard.
+    pub dashboard_prompt: TextEdit,
     /// The input of a panel node the tree did not declare.
     pub panel_blank: TextEdit,
     /// The inputs of the panel nodes, keyed by panel and node.
@@ -189,6 +191,8 @@ pub struct Ui {
     pub focus: Focus,
     /// The selected Settings page.
     pub settings_page: SettingsPage,
+    /// Whether the sidebar integrations popup is open.
+    pub integrations_open: bool,
     /// Whether the Customize approvals side pane is shown.
     pub side_pane: bool,
     /// The title field of the focused session.
@@ -212,6 +216,7 @@ impl Ui {
             palette_query: TextEdit::default(),
             palette_selected: 0,
             composer: TextEdit::default(),
+            dashboard_prompt: TextEdit::default(),
             panel_blank: TextEdit::default(),
             panel_inputs: HashMap::new(),
             inputs: HashMap::from([
@@ -235,6 +240,7 @@ impl Ui {
             import_error: None,
             focus: Focus::default(),
             settings_page: SettingsPage::General,
+            integrations_open: false,
             side_pane: true,
             rename_title: TextEdit::default(),
             rename_for: None,
@@ -289,6 +295,7 @@ impl Ui {
     /// Opens a page and closes the palette.
     pub fn goto(&mut self, screen: Screen) {
         self.screen = screen;
+        self.integrations_open = false;
         self.close_palette();
     }
 
@@ -397,6 +404,22 @@ impl Ui {
         self.goto(Screen::Customize);
         self.send(Command::SessionCreate {
             title: "New goof".to_string(),
+            prompt: None,
+        });
+    }
+
+    /// Starts a new agent session from the Dashboard prompt.
+    pub fn build_goof(&mut self) {
+        let prompt = self.dashboard_prompt.text.trim().to_string();
+        if prompt.is_empty() || !self.begin_action("session-create") {
+            return;
+        }
+        self.dashboard_prompt = TextEdit::default();
+        let title = prompt_title(&prompt);
+        self.goto(Screen::Customize);
+        self.send(Command::SessionCreate {
+            title,
+            prompt: Some(prompt),
         });
     }
 
@@ -573,6 +596,20 @@ fn poll(state: &mut Ui, now: f64, tx: &mut Tx) -> bool {
         }
     }
     changed
+}
+
+/// The session title derived from a create-a-goof prompt.
+fn prompt_title(prompt: &str) -> String {
+    let line = prompt.lines().next().unwrap_or("").trim();
+    let mut title: String = line.chars().take(48).collect();
+    if line.chars().count() > 48 {
+        title.push('…');
+    }
+    if title.is_empty() {
+        "New goof".to_string()
+    } else {
+        title
+    }
 }
 
 /// Keeps the rename field in step with the focused session.

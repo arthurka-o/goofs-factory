@@ -54,13 +54,7 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
         pal,
         "Settings",
         &format!("{} · {}", page.label(), state.snapshot.profile.url),
-        vec![
-            neutral_button_state(pal, "Refresh", state.is_pending("refresh")).on_press(
-                |s: &mut Ui| {
-                    s.dispatch("refresh", Command::Refresh);
-                },
-            ),
-        ],
+        vec![],
     );
     let mut cards = col().h_full().gap(8.0).min_w(0.0).min_h(0.0);
     match page {

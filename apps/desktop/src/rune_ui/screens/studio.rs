@@ -110,13 +110,6 @@ pub fn view(state: &Ui, pal: &Pal, _layout: Layout) -> El {
                     s.dispatch("panel-reload", Command::PanelReload);
                 }),
         );
-        actions.push(
-            neutral_button_state(pal, "Refresh", state.is_pending("refresh")).on_press(
-                |s: &mut Ui| {
-                    s.dispatch("refresh", Command::Refresh);
-                },
-            ),
-        );
         actions
     });
 

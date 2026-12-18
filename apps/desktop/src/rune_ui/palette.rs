@@ -122,11 +122,6 @@ fn all_entries(state: &Ui) -> Vec<Entry> {
             None,
             Action::Command(Command::PanelReload),
         ),
-        (
-            "Refresh the window",
-            None,
-            Action::Command(Command::Refresh),
-        ),
         ("Toggle the appearance", None, Action::ToggleTheme),
     ] {
         let mut entry = Entry::new("Commands", label, action).keywords("command action");

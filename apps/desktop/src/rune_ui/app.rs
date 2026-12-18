@@ -2,8 +2,7 @@
 
 use rune::{Cx, El, col, el, row, text};
 
-use super::COMPACT_WIDTH;
-use super::screens::Screen;
+use super::screens::{Screen, SettingsPage};
 use super::shortcuts::{
     KEY_SHORTCUT_CUSTOMIZE, KEY_SHORTCUT_NEW_GOOF, KEY_SHORTCUT_PALETTE, KEY_SHORTCUT_SETTINGS,
 };
@@ -13,9 +12,9 @@ use super::theme::{
 };
 use super::widgets::{
     Clickable, IconName, badge, button, divider, icon_color, keycap, nav_row_icon, neutral_button,
-    neutral_button_state, section, status_dot,
+    section,
 };
-use super::{Command, Layout, ToastActionKind, Ui};
+use super::{Layout, ToastActionKind, Ui};
 
 /// The height of the titlebar: 48 points on macOS, 44 on the other platforms.
 pub fn titlebar_height() -> f32 {
@@ -129,23 +128,7 @@ fn titlebar(state: &Ui, pal: &Pal, layout: Layout) -> El {
                 .truncate(),
         )
         .child(search);
-    if layout.width >= COMPACT_WIDTH {
-        out = out.child(
-            text(state.screen.label())
-                .font(UI_MED)
-                .color(pal.text_muted),
-        );
-    }
     out = out.child(el().grow(1.0)).child(toggle);
-    if !layout.narrow() {
-        out = out.child(
-            neutral_button_state(pal, "Refresh", state.is_pending("refresh")).on_press(
-                |s: &mut Ui| {
-                    s.dispatch("refresh", Command::Refresh);
-                },
-            ),
-        );
-    }
     out
 }
 
@@ -238,7 +221,6 @@ fn sidebar(state: &Ui, pal: &Pal, _layout: Layout) -> El {
         .fill(pal.bg_deep)
         .role("navigation")
         .label("Main navigation");
-    out = out.child(text("Goofs Factory").font(H3).color(pal.text).px(4.0));
     out = out.child(section(pal, "LIBRARY"));
     out = out.child(
         nav_row_icon(
@@ -414,26 +396,142 @@ fn sidebar(state: &Ui, pal: &Pal, _layout: Layout) -> El {
     );
 
     out = out.child(divider(pal));
-    let twitch = &state.snapshot.integrations.twitch;
-    out = out.child(status_dot(
-        pal,
-        if twitch.connected {
-            "Twitch connected"
-        } else {
-            "Twitch not connected"
-        },
-        if twitch.connected {
-            Tone::Success
-        } else {
-            Tone::Muted
-        },
-    ));
-    out = out.child(
-        text(format!("v{}", state.snapshot.profile.version))
-            .font(UI_SMALL)
-            .color(pal.text_faint),
-    );
+    out = out.child(sidebar_footer(state, pal));
     out
+}
+
+fn integration_rows(state: &Ui) -> Vec<(&'static str, bool, SettingsPage)> {
+    let integrations = &state.snapshot.integrations;
+    vec![
+        ("OBS", integrations.obs.online, SettingsPage::Obs),
+        (
+            "Twitch",
+            integrations.twitch.connected,
+            SettingsPage::Twitch,
+        ),
+        (
+            "Server",
+            integrations.server.connected,
+            SettingsPage::Updates,
+        ),
+        (
+            "Language model",
+            integrations.llm.key_set || !integrations.llm.account.is_empty(),
+            SettingsPage::Models,
+        ),
+        (
+            "Voice",
+            integrations.tts.key_set || !integrations.tts.account.is_empty(),
+            SettingsPage::Models,
+        ),
+        ("Local service", true, SettingsPage::Service),
+    ]
+}
+
+fn sidebar_footer(state: &Ui, pal: &Pal) -> El {
+    let items = integration_rows(state);
+    let connected = items.iter().filter(|(_, ok, _)| *ok).count();
+    let mut footer = col().w_full().min_w(0.0).gap(6.0);
+    if state.integrations_open {
+        let mut list = col()
+            .key("integrations-popup")
+            .w_full()
+            .min_w(0.0)
+            .gap(2.0)
+            .padding(8.0)
+            .radius(8.0)
+            .fill(pal.layer1)
+            .border(1.0, pal.border_muted)
+            .child(section(pal, "INTEGRATIONS"));
+        for (name, ok, page) in &items {
+            let name = *name;
+            let ok = *ok;
+            let page = *page;
+            let accessible = format!("{name} settings");
+            list = list.child(
+                row()
+                    .w_full()
+                    .min_w(0.0)
+                    .h(26.0)
+                    .px(4.0)
+                    .gap(6.0)
+                    .items_center()
+                    .radius(ROW_RADIUS)
+                    .hover(pal.hover)
+                    .press(pal.pressed)
+                    .clickable(pal, accessible)
+                    .child(el().size(7.0, 7.0).shrink().radius(999.0).fill(if ok {
+                        Tone::Success.fg(pal)
+                    } else {
+                        Tone::Muted.fg(pal)
+                    }))
+                    .child(
+                        text(name)
+                            .font(UI)
+                            .color(pal.text)
+                            .shrink()
+                            .min_w(0.0)
+                            .truncate(),
+                    )
+                    .child(el().grow(1.0))
+                    .child(
+                        text(if ok { "Connected" } else { "Not connected" })
+                            .font(UI_SMALL)
+                            .color(if ok { pal.text_muted } else { pal.text_faint })
+                            .shrink(),
+                    )
+                    .on_press(move |s: &mut Ui| {
+                        s.integrations_open = false;
+                        s.goto_settings(page);
+                    }),
+            );
+        }
+        footer = footer.child(list);
+    }
+    let label = format!("{connected} of {} connected", items.len());
+    let tone = if connected == items.len() {
+        Tone::Success
+    } else {
+        Tone::Muted
+    };
+    footer = footer
+        .child(
+            row()
+                .key("integrations-toggle")
+                .w_full()
+                .min_w(0.0)
+                .h(28.0)
+                .px(4.0)
+                .gap(6.0)
+                .items_center()
+                .radius(ROW_RADIUS)
+                .hover(pal.hover)
+                .press(pal.pressed)
+                .checked(state.integrations_open)
+                .clickable(pal, label.clone())
+                .child(
+                    el().size(7.0, 7.0)
+                        .shrink()
+                        .radius(999.0)
+                        .fill(tone.fg(pal)),
+                )
+                .child(
+                    text(label)
+                        .font(UI_SMALL)
+                        .color(pal.text_muted)
+                        .shrink()
+                        .min_w(0.0)
+                        .truncate(),
+                )
+                .on_press(|s: &mut Ui| s.integrations_open = !s.integrations_open),
+        )
+        .child(
+            text(format!("v{}", state.snapshot.profile.version))
+                .font(UI_SMALL)
+                .color(pal.text_faint)
+                .px(4.0),
+        );
+    footer
 }
 
 fn main_panel(state: &Ui, pal: &Pal, layout: Layout) -> El {

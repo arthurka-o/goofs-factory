@@ -18,13 +18,7 @@ pub fn view(state: &Ui, pal: &Pal, _layout: Layout) -> El {
             "{} item(s) across sessions, instances and goofs",
             rows.len()
         ),
-        vec![
-            neutral_button_state(pal, "Refresh", state.is_pending("refresh")).on_press(
-                |s: &mut Ui| {
-                    s.dispatch("refresh", Command::Refresh);
-                },
-            ),
-        ],
+        vec![],
     );
     let mut body = col().w_full().h_full().min_w(0.0).gap(8.0).child(header);
     if rows.is_empty() {

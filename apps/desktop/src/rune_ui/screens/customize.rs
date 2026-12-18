@@ -21,14 +21,7 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
         pal,
         "Customize AI",
         &session_title(state),
-        vec![
-            neutral_button(pal, pane_label).on_press(|s: &mut Ui| s.side_pane = !s.side_pane),
-            neutral_button_state(pal, "Refresh", state.is_pending("refresh")).on_press(
-                |s: &mut Ui| {
-                    s.dispatch("refresh", Command::Refresh);
-                },
-            ),
-        ],
+        vec![neutral_button(pal, pane_label).on_press(|s: &mut Ui| s.side_pane = !s.side_pane)],
     );
 
     let main = if layout.shows_sessions_column() {
