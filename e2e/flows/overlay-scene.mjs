@@ -44,7 +44,7 @@ function decodeBatchHeader(input) {
 }
 
 export default async function run() {
-  const desktop = await startDesktop();
+  let desktop = await startDesktop();
   let browser;
   try {
     browser = await launchBrowser();
@@ -350,6 +350,19 @@ export default async function run() {
 
     await reopened.page.close();
     await sgPage.close();
+
+    const profile = desktop.profile;
+    await browser.close();
+    browser = null;
+    await desktop.close({ keepProfile: true });
+    desktop = await startDesktop({ profile });
+    browser = await launchBrowser();
+    const restarted = await desktop.rpc("instances.get", { instanceId: "ac" });
+    const { page: restartPage, frame: restartFrame, errors: restartErrors } = await openOverlay(browser, desktop.ready.url + "/obs/ac?key=" + restarted.capability);
+    const restartText = await restartFrame.evaluate(() => document.getElementById("root")?.innerText ?? "");
+    assert(restartText.includes("Audio cue"), "a running overlay view still mounts after an app restart");
+    assert(restartErrors.length === 0, "the restarted overlay produced no page or console errors: " + restartErrors.join("; "));
+    await restartPage.close();
   } finally {
     if (browser) await browser.close();
     await desktop.close();

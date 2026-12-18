@@ -777,7 +777,7 @@ async fn obs_page(
             "default-src 'none'; style-src 'unsafe-inline'",
         );
     }
-    let Some(boot) = state.instances.boot_info(&instance) else {
+    let Some(boot) = state.instances.overlay_boot(&instance) else {
         return html_response(
             placeholder_html("the instance has no compiled view"),
             "default-src 'none'; style-src 'unsafe-inline'",
