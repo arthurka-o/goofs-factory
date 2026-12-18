@@ -42,3 +42,4 @@ node scripts/ui-shot.mjs --out /tmp/opencode/ui-shots/<unique-step> --screens da
 - The script builds with `headless,test-tooling,rune-ui,tooling`. Run `cargo build -p goofs-desktop` afterwards if the default launcher binary should be ready.
 - To show a screenshot in OpenCode's browser, copy it under the ignored `.agent-tmp/ui-shots/` folder and open it with `browser.tabs.open({ path })`.
 - `node scripts/check.mjs` must pass before commits.
+- Runtime errors are forwarded to an OpenCode session by `apps/desktop/src/opencode_session.rs` (error toasts, generated-goof errors and panics). `node scripts/link-opencode-session.mjs` writes the target to `~/.config/goofs-factory/opencode.json`; `GOOFS_OPENCODE_SESSION` overrides it.

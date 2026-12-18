@@ -12,6 +12,7 @@ pub mod instances;
 #[allow(clippy::disallowed_types)]
 pub mod integrations;
 pub mod model_broker;
+pub mod opencode_session;
 #[allow(clippy::disallowed_types)]
 pub mod overlay;
 pub mod runner;

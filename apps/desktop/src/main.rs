@@ -21,6 +21,7 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     init_tracing();
+    goofs_desktop::opencode_session::install_panic_hook();
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -35,6 +36,12 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("goofs-factory: {error:#}");
+            goofs_desktop::opencode_session::report(
+                file!(),
+                line!(),
+                "Goofs Factory exited with an error",
+                &format!("{error:#}"),
+            );
             ExitCode::from(1)
         }
     }
