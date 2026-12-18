@@ -440,6 +440,8 @@ pub struct Snapshot {
     pub focus: Focus,
     pub profile: ProfileRow,
     pub goofs: Vec<GoofRow>,
+    /// Built-in and curated goofs recommended on the dashboard, including the ones copied into the workspace.
+    pub recommended: Vec<GoofRow>,
     pub instances: Vec<InstanceRow>,
     pub sessions: Vec<SessionRow>,
     pub messages: Vec<MessageRow>,
@@ -560,6 +562,25 @@ pub fn load_library(ctx: &CoreCtx) -> Vec<GoofRow> {
         if rows.iter().any(|row| row.id == id) {
             continue;
         }
+        let Some(dir) = workspace.builtin_goof_dir(&id) else {
+            continue;
+        };
+        if let Ok(record) = GoofRecord::load(&dir, GoofOrigin::Builtin) {
+            rows.push(goof_row(&record));
+        }
+    }
+    rows.sort_by(|left, right| left.name.cmp(&right.name));
+    rows.truncate(MAX_GOOFS);
+    rows
+}
+
+/// Reads the built-in and curated goofs for the dashboard feed, even when a workspace copy shadows them.
+pub fn load_recommended(ctx: &CoreCtx) -> Vec<GoofRow> {
+    let Ok(workspace) = Workspace::open(&ctx.paths.workspace, ctx.builtin.clone()) else {
+        return Vec::new();
+    };
+    let mut rows: Vec<GoofRow> = Vec::new();
+    for id in workspace.builtin_ids() {
         let Some(dir) = workspace.builtin_goof_dir(&id) else {
             continue;
         };
@@ -1193,6 +1214,7 @@ pub fn build(
     focus: &Focus,
     probe: &Probe,
     goofs: Vec<GoofRow>,
+    recommended: Vec<GoofRow>,
     panels: Vec<PanelEntry>,
 ) -> Snapshot {
     let attention = attention_rows(ctx, probe, &goofs);
@@ -1213,6 +1235,7 @@ pub fn build(
         update: probe.update.clone(),
         attention,
         goofs,
+        recommended,
         panels,
     }
 }
