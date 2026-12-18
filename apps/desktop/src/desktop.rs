@@ -3134,6 +3134,7 @@ fn parse_llm_vendor(raw: Option<&str>) -> GoofResult<LlmVendor> {
         "openai" | "openaicompatible" => Ok(LlmVendor::OpenAi),
         "anthropic" => Ok(LlmVendor::Anthropic),
         "openrouter" => Ok(LlmVendor::OpenRouter),
+        "minimax" => Ok(LlmVendor::MiniMax),
         other => Err(
             GoofError::new("invalid_request", format!("unknown LLM vendor: {other}"))
                 .with_path("vendor"),
@@ -3329,7 +3330,14 @@ pub(crate) fn complete_llm_with(
             .set(&secret_key, api_key)
             .map_err(|error| GoofError::new("not_configured", error.to_string()))?;
     }
-    let model = param_text(params, &["model"]).unwrap_or_else(|| "gpt-4o-mini".to_string());
+    let model = param_text(params, &["model"])
+        .or_else(|| {
+            core.storage()
+                .setting("integration.llm.model")
+                .ok()
+                .flatten()
+        })
+        .unwrap_or_else(|| vendor.default_model().to_string());
     let max_calls_per_run = param_u64(params, &["maxCallsPerRun", "max_calls_per_run", "maxCalls"])
         .unwrap_or(64)
         .clamp(1, 65_535) as u32;

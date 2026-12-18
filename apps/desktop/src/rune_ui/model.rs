@@ -39,6 +39,7 @@ pub const KEY_OBS_MODE: &str = "integration.obs.write_mode";
 pub const KEY_LLM_MODE: &str = "integration.llm.mode";
 pub const KEY_LLM_VENDOR: &str = "integration.llm.vendor";
 pub const KEY_LLM_ACCOUNT: &str = "integration.llm.account";
+pub const KEY_LLM_MODEL: &str = "integration.llm.model";
 pub const KEY_LLM_BUDGET: &str = "integration.llm.budget";
 pub const KEY_TTS_MODE: &str = "integration.tts.mode";
 pub const KEY_TTS_VENDOR: &str = "integration.tts.vendor";
@@ -299,6 +300,7 @@ pub struct ObsRow {
 pub struct ModelRow {
     pub mode: String,
     pub vendor: String,
+    pub model: String,
     pub account: String,
     pub budget: f64,
     pub spent: f64,
@@ -999,6 +1001,11 @@ fn integrations(ctx: &CoreCtx, probe: &Probe, focus: &Focus) -> Integrations {
         KEY_LLM_ACCOUNT,
         crate::integrations::DEFAULT_BYOK_ACCOUNT,
     );
+    let llm_model = setting_or(
+        ctx,
+        KEY_LLM_MODEL,
+        crate::integrations::default_model_for(&llm_vendor),
+    );
     let tts_vendor = setting_or(ctx, KEY_TTS_VENDOR, crate::integrations::DEFAULT_TTS_VENDOR);
     let tts_account = setting_or(
         ctx,
@@ -1059,6 +1066,7 @@ fn integrations(ctx: &CoreCtx, probe: &Probe, focus: &Focus) -> Integrations {
             mode: setting_or(ctx, KEY_LLM_MODE, "byok"),
             key_set: key_set(&llm_vendor, &llm_account),
             vendor: llm_vendor.clone(),
+            model: llm_model,
             account: llm_account.clone(),
             budget: setting_f64(ctx, KEY_LLM_BUDGET, 0.0),
             spent: llm_spent,
@@ -1067,6 +1075,7 @@ fn integrations(ctx: &CoreCtx, probe: &Probe, focus: &Focus) -> Integrations {
             mode: setting_or(ctx, KEY_TTS_MODE, "byok"),
             key_set: key_set(&tts_vendor, &tts_account),
             vendor: tts_vendor.clone(),
+            model: String::new(),
             account: tts_account.clone(),
             budget: setting_f64(ctx, KEY_TTS_BUDGET, 0.0),
             spent: tts_spent,

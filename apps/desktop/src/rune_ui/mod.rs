@@ -233,6 +233,8 @@ impl Ui {
                 ("server.url".to_string(), TextEdit::default()),
                 ("budget.llm".to_string(), TextEdit::default()),
                 ("budget.tts".to_string(), TextEdit::default()),
+                ("model.llm".to_string(), TextEdit::default()),
+                ("model.tts".to_string(), TextEdit::default()),
                 ("llm.key".to_string(), TextEdit::default()),
                 ("tts.key".to_string(), TextEdit::default()),
             ]),
@@ -754,6 +756,16 @@ fn seed_fields(state: &mut Ui) {
             format!("{:.2}", integrations.tts.budget),
         );
     }
+    seed(
+        &mut state.inputs,
+        "model.llm",
+        integrations.llm.model.clone(),
+    );
+    seed(
+        &mut state.inputs,
+        "model.tts",
+        integrations.tts.model.clone(),
+    );
     let shortcuts = state.snapshot.profile.shortcuts.clone();
     for row in &shortcuts {
         seed(&mut state.inputs, &row.key, row.value.clone());
