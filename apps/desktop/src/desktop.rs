@@ -2632,17 +2632,8 @@ impl DesktopServices {
             usage_budget_from_storage(core.storage()),
         );
         let test_mode = core.mode().test_mode;
-        let goof_model: Option<Arc<dyn crate::goofs::hooks::ModelBroker>> = if test_mode {
-            None
-        } else {
-            Some(Arc::new(crate::model_broker::DesktopModelBroker::new(
-                core.clone(),
-                usage.clone(),
-            )))
-        };
         let hooks = Hooks {
             test_host: Some(Arc::new(RunnerTestHost)),
-            model_broker: goof_model,
             panel_script_validator: None,
         };
         let goofs = GoofService::with_hooks(&core, hooks)?;

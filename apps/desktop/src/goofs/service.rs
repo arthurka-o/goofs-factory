@@ -29,7 +29,7 @@ use super::extensions::{ExtensionStore, ExtensionVersion};
 use super::fingerprint::{self, resolve_surface};
 use super::fsutil::{self, Skip};
 use super::hooks::Hooks;
-use super::jobs::{GenerateRequest, JobRequest, JobRunner, JobStatus, RegenerateRequest};
+
 use super::library::LibraryStore;
 use super::locks::Locks;
 use super::manifest::{
@@ -134,7 +134,6 @@ struct Inner {
     extensions: ExtensionStore,
     panels: PanelStore,
     records: Records,
-    jobs: JobRunner,
     locks: Locks,
     hooks: Hooks,
     library: LibraryStore,
@@ -175,15 +174,6 @@ impl GoofService {
             test_host: hooks.test_host.clone(),
             extensions: extensions.clone(),
         });
-        let jobs = JobRunner::new(
-            storage.clone(),
-            pipeline.clone(),
-            candidates.clone(),
-            workspace.clone(),
-            locks.clone(),
-            hooks.clone(),
-            core.mode().test_mode,
-        );
         let service = Self {
             inner: Arc::new(Inner {
                 workspace,
@@ -192,7 +182,6 @@ impl GoofService {
                 extensions,
                 panels,
                 records: Records::new(storage.clone()),
-                jobs,
                 locks,
                 hooks,
                 library: LibraryStore::new(storage, &paths.resources),
@@ -258,11 +247,6 @@ impl GoofService {
     /// The extension store of the workspace.
     pub fn extensions(&self) -> &ExtensionStore {
         &self.inner.extensions
-    }
-
-    /// The job runner.
-    pub fn jobs(&self) -> &JobRunner {
-        &self.inner.jobs
     }
 
     /// Loads a goof from the workspace, or from the built-in sources when it is not there.
@@ -1112,27 +1096,6 @@ impl GoofService {
         self.inner.records.set_install_state(&state)?;
         self.record_consents(goof_id, package_digest, &accepted)?;
         Ok(state)
-    }
-
-    /// Queues a draft; the files are staged and checked before anything is installed.
-    pub fn generate(&self, request: GenerateRequest) -> GoofResult<JobStatus> {
-        self.inner.jobs.start(JobRequest::Draft(request))
-    }
-
-    /// Queues a staged regeneration of a workspace goof; a curated goof is copied first.
-    pub fn regenerate(&self, request: RegenerateRequest) -> GoofResult<JobStatus> {
-        self.prepare_edit(&request.goof_id)?;
-        self.inner.jobs.start(JobRequest::Regenerate(request))
-    }
-
-    /// The state of one job.
-    pub fn job(&self, id: &str) -> GoofResult<JobStatus> {
-        self.inner.jobs.status(id)
-    }
-
-    /// Cancels a queued or running job.
-    pub fn cancel(&self, id: &str) -> GoofResult<JobStatus> {
-        self.inner.jobs.cancel(id)
     }
 
     /// The candidates of one goof, or of every goof.
@@ -2377,28 +2340,6 @@ pub fn register_test_methods(registry: &mut crate::test_rpc::MethodRegistry, ser
             .unwrap_or_default();
         Ok(serde_json::to_value(
             service.consent_install(&id, &digest, &consents)?,
-        )?)
-    });
-    register(registry, &service, "goofs.generate", |service, params| {
-        let request: GenerateRequest =
-            serde_json::from_value(params.clone().unwrap_or(Value::Null))
-                .map_err(|error| GoofError::new("invalid_request", error.to_string()))?;
-        Ok(serde_json::to_value(service.generate(request)?)?)
-    });
-    register(registry, &service, "goofs.regenerate", |service, params| {
-        let request: RegenerateRequest =
-            serde_json::from_value(params.clone().unwrap_or(Value::Null))
-                .map_err(|error| GoofError::new("invalid_request", error.to_string()))?;
-        Ok(serde_json::to_value(service.regenerate(request)?)?)
-    });
-    register(registry, &service, "goofs.job", |service, params| {
-        Ok(serde_json::to_value(
-            service.job(&param_str(&params, "jobId")?)?,
-        )?)
-    });
-    register(registry, &service, "goofs.cancel", |service, params| {
-        Ok(serde_json::to_value(
-            service.cancel(&param_str(&params, "jobId")?)?,
         )?)
     });
     register(registry, &service, "goofs.candidates", |service, params| {

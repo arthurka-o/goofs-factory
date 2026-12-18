@@ -1,7 +1,5 @@
 //! The model broker of the agent sessions: the desktop calls the vendor, the agent never sees a key.
 
-use std::sync::Arc;
-
 use serde::{Deserialize, Serialize};
 
 use super::error::{AgentError, AgentResult};
@@ -155,41 +153,6 @@ impl FakeModelBroker {
 impl AgentModelBroker for FakeModelBroker {
     fn complete(&self, request: &AgentModelRequest) -> AgentResult<AgentModelResponse> {
         Ok(self.parse(&request.prompt))
-    }
-}
-
-/// The broker of the goof layer, used as the agent model broker.
-pub struct GoofBrokerAdapter {
-    inner: Arc<dyn crate::goofs::hooks::ModelBroker>,
-}
-
-impl GoofBrokerAdapter {
-    /// Wraps the desktop broker of the goof layer.
-    pub fn new(inner: Arc<dyn crate::goofs::hooks::ModelBroker>) -> Self {
-        Self { inner }
-    }
-}
-
-impl AgentModelBroker for GoofBrokerAdapter {
-    fn complete(&self, request: &AgentModelRequest) -> AgentResult<AgentModelResponse> {
-        let mut files = std::collections::BTreeMap::new();
-        files.insert("prompt.md".to_string(), request.prompt.clone());
-        let goof_request = crate::goofs::hooks::ModelRequest {
-            id: request.session_id.clone(),
-            goof_id: request.session_id.clone(),
-            kind: crate::goofs::hooks::ModelTaskKind::Draft,
-            goal: request.prompt.clone(),
-            hints: Vec::new(),
-            files,
-        };
-        let response = self.inner.complete(&goof_request)?;
-        Ok(AgentModelResponse {
-            message: response.files.get("prompt.md").cloned(),
-            tool_calls: Vec::new(),
-            codemode: None,
-            output_tokens: 0,
-            finish_reason: None,
-        })
     }
 }
 

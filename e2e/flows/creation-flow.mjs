@@ -177,6 +177,41 @@ export default defineGoof<State>({
 });
 `;
 
+
+const REVISION_UI_TEST = `export const scenarios = [
+  {
+    id: "item-1",
+    description: "Each chat raises the score by two.",
+    seed: 1,
+    steps: [
+      {
+        atMs: 0,
+        event: { type: "chat", message: { id: "m1", author: "alice", body: "hello" } },
+        expect: [{ path: "score", equals: 2 }],
+      },
+    ],
+  },
+];
+`;
+
+const REVISION_UI_LOGIC = `import { defineGoof } from "@goofs/goof-sdk";
+import type { State } from "./state";
+
+export default defineGoof<State>({
+  name: "chat-score",
+  initialState: { score: 0, label: "idle", active: false },
+  async run(ctx) {
+    for (;;) {
+      const event = await ctx.nextEvent();
+      if (!event) break;
+      if (event.type === "chat") {
+        await ctx.setState({ score: ctx.state.score + 2, label: "counting", active: true });
+      }
+    }
+  },
+});
+`;
+
 function contractAnswer(items = [{ text: PROMPT_ITEM, outward: false }]) {
   return { outcome: "contract", reason: "", items };
 }
@@ -704,6 +739,134 @@ async function caseNonRetryableFailure() {
   );
 }
 
+
+async function caseCreationUi() {
+  await withDesktop(
+    {
+      interpret: [
+        contractAnswer(),
+        {
+          outcome: "delta",
+          changes: [
+            {
+              id: "item-1",
+              text: "When a viewer chats, the goof raises its score by two.",
+              outward: false,
+            },
+          ],
+          removals: [],
+          additions: [],
+        },
+        { outcome: "answer", reply: "Each chat adds two to the score." },
+      ],
+      delta: [
+        {
+          outcome: "contract",
+          items: [
+            {
+              id: "item-1",
+              text: "When someone chats, the goof adds one point.",
+              outward: false,
+              problem: "",
+            },
+          ],
+        },
+      ],
+      acceptance: [{ source: TWO_CHAT_TEST }, { source: REVISION_UI_TEST }],
+    },
+    [
+      {
+        tool_calls: [
+          { tool: "write_file", path: "logic.ts", content: FIXED_LOGIC },
+          { tool: "finish", summary: "built the counter", caveats: [] },
+        ],
+      },
+      {
+        tool_calls: [
+          { tool: "write_file", path: "logic.ts", content: REVISION_UI_LOGIC },
+          { tool: "finish", summary: "changed the counter", caveats: [] },
+        ],
+      },
+    ],
+    async (desktop) => {
+      const initial = await desktop.rpc("ui.start");
+      assert(initial.screen === "Dashboard", "the headless UI starts on the Dashboard");
+      const snapshot = async () => desktop.rpc("ui.snapshot", { waitMs: 80 });
+      const waitUi = (predicate, label, timeout = 30000) =>
+        waitFor(async () => {
+          const current = await snapshot();
+          return predicate(current) ? current : null;
+        }, { timeout, interval: 100, label });
+      const assertA11y = (snap, label) => {
+        assert(snap.a11y && Array.isArray(snap.a11y.unnamedInteractive) && snap.a11y.unnamedInteractive.length === 0, label + " names every interactive control: " + JSON.stringify(snap.a11y?.unnamedInteractive?.slice(0, 5)));
+      };
+      await desktop.rpc("ui.setInput", { key: "dashboard.prompt", value: "chats raise the score" });
+      await desktop.rpc("ui.click", { target: "Build it" });
+      const review = await waitUi(
+        (snap) => snap.screen === "Creating a goof" && snap.creation.some((job) => job.mode === "create" && job.stage === "awaiting_contract"),
+        "creation contract review",
+        15000
+      );
+      assertA11y(review, "Creation review");
+      const job = review.creation.find((item) => item.mode === "create");
+      assert(job.items.length === 1 && job.items[0].text === PROMPT_ITEM, "the creation UI shows the interpreted behaviour");
+      assert(review.texts.includes("Check what your goof will do"), "the creation UI renders the contract review");
+      await desktop.rpc("ui.setInput", { key: "creation.item." + job.id + ".item-1", value: "When someone chats, the goof adds one point." });
+      await desktop.rpc("ui.click", { target: "Save changes" });
+      const edited = await waitUi(
+        (snap) => snap.creation.some((item) => item.id === job.id && item.revision === 2),
+        "creation contract saved",
+        15000
+      );
+      const editedJob = edited.creation.find((item) => item.id === job.id);
+      assert(editedJob.items[0].text === "When someone chats, the goof adds one point.", "saving the edit updates the contract");
+      await waitUi((snap) => snap.toasts.some((toast) => toast.title === "Contract updated"), "contract edit notice", 5000);
+      await desktop.rpc("ui.click", { target: "Approve & build" });
+      const done = await waitUi(
+        (snap) => snap.creation.some((item) => item.id === job.id && item.stage === "done"),
+        "creation UI build done",
+        45000
+      );
+      assert(done.texts.includes("Your goof is ready"), "the creation UI shows the delivered goof");
+      await desktop.rpc("ui.click", { target: "Open goof" });
+      const studio = await waitUi(
+        (snap) => snap.screen === "Goof Studio" && snap.focus.goofId === "chats-raise-the-score",
+        "open created goof",
+        15000
+      );
+      assert(studio.texts.includes("Ask for a change"), "the studio shows the change card");
+      await desktop.rpc("ui.setInput", { key: "studio.change", value: "make each chat add two" });
+      await desktop.rpc("ui.click", { target: "Send" });
+      const revisionReview = await waitUi(
+        (snap) => snap.creation.some((item) => item.mode === "revise" && item.stage === "awaiting_contract"),
+        "revision contract review",
+        15000
+      );
+      assertA11y(revisionReview, "Revision review");
+      const revisionJob = revisionReview.creation.find((item) => item.mode === "revise");
+      assert(revisionReview.texts.includes("Check the change"), "the studio shows the revision contract review");
+      assert(revisionJob.items.find((item) => item.id === "item-1").text.includes("raises its score by two"), "the revision review shows the changed sentence");
+      await desktop.rpc("ui.click", { target: "Approve change" });
+      const revisionDone = await waitUi(
+        (snap) => snap.creation.some((item) => item.id === revisionJob.id && item.stage === "done"),
+        "revision UI done",
+        45000
+      );
+      assert(revisionDone.texts.includes("The new version is ready"), "the studio shows the delivered revision");
+      const goofDir = join(desktop.profile, "workspace", "goofs", "chats-raise-the-score");
+      assert(readFileSync(join(goofDir, "logic.ts"), "utf8").includes("score + 2"), "the revision UI installs the updated logic");
+      await desktop.rpc("ui.setInput", { key: "studio.change", value: "how does it work?" });
+      await desktop.rpc("ui.click", { target: "Send" });
+      const answered = await waitUi(
+        (snap) => snap.creation.some((item) => item.mode === "revise" && item.stage === "answered"),
+        "answer-only revision",
+        15000
+      );
+      assert(answered.texts.includes("Answered — nothing changed") && answered.texts.includes("Each chat adds two to the score."), "the studio shows the answer without a version");
+    }
+  );
+}
+
 export default async function run() {
   await caseInterpretAndEdits();
   await caseAcceptanceRetryFailure();
@@ -715,4 +878,5 @@ export default async function run() {
   await caseTargetRevision();
   await caseModelRetryAndLength();
   await caseNonRetryableFailure();
+  await caseCreationUi();
 }

@@ -1,5 +1,5 @@
-//! Goof artifacts: the workspace, manifests, fingerprints, staged regeneration,
-//! sharing, extensions, panels and generation jobs.
+//! Goof artifacts: the workspace, manifests, fingerprints, staged candidates,
+//! sharing, extensions and panels.
 
 pub mod candidate;
 pub mod error;
@@ -29,8 +29,7 @@ pub use candidate::{
 };
 pub use error::{GoofError, GoofResult};
 pub use extensions::{ExtensionStatus, ExtensionStore, ExtensionVersion};
-pub use hooks::{GoofTestHost, Hooks, ModelBroker, PanelScriptValidator};
-pub use jobs::{GenerateRequest, JobRequest, JobRunner, JobStatus, RegenerateRequest};
+pub use hooks::{GoofTestHost, Hooks, PanelScriptValidator};
 pub use manifest::{AuthoringManifest, GoofOrigin, GoofRecord, Lineage};
 pub use package::{ExportResult, ImportLimits};
 pub use panel::{PanelOffer, PanelOutcome, PanelStatus, PanelStore};

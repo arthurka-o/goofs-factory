@@ -11,13 +11,12 @@ use rune::Waker;
 use serde_json::Value;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
-use crate::agent::AgentError;
 use crate::agent::service::AgentService;
-use crate::agent::session::SessionKind;
 use crate::core::AppState;
-use crate::goofs::candidate::CandidateKind;
-use crate::goofs::jobs::{GenerateRequest, RegenerateRequest};
-use crate::goofs::manifest::{AuthoringManifest, GoofOrigin, GoofRecord};
+use crate::creation::contract::{ContractItemInput, ContractItemStatus};
+use crate::creation::jobs::{CreationJob, CreationMode};
+use crate::creation::service::{StartCreationRequest, StartRevisionRequest};
+use crate::goofs::manifest::{GoofOrigin, GoofRecord};
 use crate::goofs::workspace::Workspace;
 use crate::integrations::keychain::secret_key;
 use crate::integrations::obs::DEFAULT_OBS_URL;
@@ -25,13 +24,12 @@ use crate::integrations::twitch::{
     DEFAULT_OAUTH_URL, DEFAULT_TWITCH_CLIENT_ID, LoopbackAuthorization, TWITCH_CLIENT_ID_ENV,
     TWITCH_OAUTH_URL_ENV, TwitchError, TwitchOAuth, TwitchToken, TwitchTokenStore, all_scopes,
 };
-use crate::storage::{SessionRecord, TwitchTokenMeta, now_ms};
+use crate::storage::{TwitchTokenMeta, now_ms};
 
-use super::SIGN_IN_TITLE;
 use super::model::{
-    self, CandidatePreviewStateRow, CandidateRow, CoreCtx, CuratedRow, ExtensionRow, Focus,
-    GoofRow, ImportRow, KEY_LLM_BUDGET, KEY_OBS_MODE, KEY_OBS_URL, KEY_THEME, KEY_TTS_BUDGET,
-    KEY_TWITCH_IDENTITY, ObsPendingRow, Probe, Snapshot, UpdateRow,
+    self, CandidatePreviewStateRow, CandidateRow, CoreCtx, CreationItemRow, CreationRow,
+    CuratedRow, ExtensionRow, Focus, GoofRow, ImportRow, KEY_LLM_BUDGET, KEY_OBS_MODE, KEY_OBS_URL,
+    KEY_THEME, KEY_TTS_BUDGET, KEY_TWITCH_IDENTITY, ObsPendingRow, Probe, Snapshot, UpdateRow,
 };
 use super::panel_host::{self, PanelEntry};
 
@@ -50,6 +48,7 @@ pub enum Command {
         session_id: Option<String>,
         goof_id: Option<String>,
         instance_id: Option<String>,
+        creation_id: Option<String>,
     },
     SetTheme(String),
     SetSetting {
@@ -58,6 +57,29 @@ pub enum Command {
     },
     CreateGoof {
         source_id: String,
+    },
+    CreationStart {
+        description: String,
+    },
+    CreationEdit {
+        job_id: String,
+        items: Vec<ContractItemInput>,
+    },
+    CreationApprove {
+        job_id: String,
+    },
+    CreationNarrow {
+        job_id: String,
+    },
+    CreationCancel {
+        job_id: String,
+    },
+    CreationResume {
+        job_id: String,
+    },
+    CreationRevise {
+        goof_id: String,
+        message: String,
     },
     GoofValidate {
         goof_id: String,
@@ -71,38 +93,6 @@ pub enum Command {
     OpenOverlay {
         instance_id: String,
     },
-    SessionCreate {
-        title: String,
-        prompt: Option<String>,
-        goof_id: Option<String>,
-    },
-    SessionRename {
-        session_id: String,
-        title: String,
-    },
-    SessionSend {
-        session_id: String,
-        text: String,
-        model: Option<String>,
-    },
-    SessionQueue {
-        session_id: String,
-        text: String,
-    },
-    SessionModel {
-        session_id: String,
-        model: String,
-    },
-    SessionSteer {
-        session_id: String,
-        text: String,
-    },
-    SessionCancel {
-        session_id: String,
-    },
-    SessionApply {
-        session_id: String,
-    },
     ApprovalDecide {
         id: String,
         allow: bool,
@@ -113,13 +103,6 @@ pub enum Command {
     },
     CodemodeCancel {
         codemode_id: String,
-    },
-    SessionUndo {
-        session_id: String,
-        snapshot_id: String,
-    },
-    WorkspaceDiff {
-        path: String,
     },
     SetByokKey {
         kind: String,
@@ -205,9 +188,6 @@ pub enum Command {
     GoofOpenPreview {
         candidate_id: String,
         state_index: usize,
-    },
-    GoofRetry {
-        candidate_id: String,
     },
     ExtensionInstall {
         path: String,
@@ -299,18 +279,6 @@ impl Notice {
         }
     }
 
-    fn expected_error(title: impl Into<String>, detail: impl Into<String>) -> Self {
-        Self {
-            level: Level::Error,
-            title: title.into(),
-            detail: detail.into(),
-            file: "",
-            line: 0,
-            report: false,
-            context: None,
-        }
-    }
-
     fn warning(title: impl Into<String>, detail: impl Into<String>) -> Self {
         Self {
             level: Level::Warning,
@@ -322,37 +290,6 @@ impl Notice {
             context: None,
         }
     }
-}
-
-fn sign_in_notice() -> Notice {
-    Notice::expected_error(
-        SIGN_IN_TITLE,
-        "Your session expired or you are signed out. Open AI service to sign in again.",
-    )
-}
-
-fn is_sign_in_error(error: &AgentError) -> bool {
-    error.tag == "unauthorized"
-        || (error.tag == "not_configured"
-            && error
-                .message
-                .to_ascii_lowercase()
-                .contains("sign in to the server"))
-}
-
-fn agent_error_notice(title: &str, error: AgentError) -> Notice {
-    if is_sign_in_error(&error) {
-        sign_in_notice()
-    } else {
-        Notice::error(title, error.to_string())
-    }
-}
-
-fn with_error_context(mut notice: Notice, context: String) -> Notice {
-    if notice.report {
-        notice.context = Some(context);
-    }
-    notice
 }
 
 fn emit_notices(events: &Sender<Event>, notices: Vec<Notice>) {
@@ -453,6 +390,34 @@ impl Worker {
             self.probed_obs = true;
             let _ = self.obs_detect();
         }
+        let creation: Vec<CreationRow> = self
+            .state
+            .services()
+            .creation
+            .jobs()
+            .unwrap_or_default()
+            .into_iter()
+            .rev()
+            .take(16)
+            .map(creation_row)
+            .collect();
+        let creation_changed = creation.len() != self.probe.creation.len()
+            || creation
+                .iter()
+                .zip(self.probe.creation.iter())
+                .any(|(new, old)| {
+                    new.id != old.id
+                        || new.stage != old.stage
+                        || new.updated_at != old.updated_at
+                        || new.goof_id != old.goof_id
+                        || new.revision != old.revision
+                        || new.result != old.result
+                });
+        if creation_changed {
+            self.goofs_at = 0;
+            self.panels_at = 0;
+        }
+        self.probe.creation = creation;
         if now - self.goofs_at > LIBRARY_TTL_MS {
             self.goofs = model::load_library(&self.ctx);
             self.recommended = model::load_recommended(&self.ctx);
@@ -531,49 +496,37 @@ impl Worker {
                 session_id,
                 goof_id,
                 instance_id,
+                creation_id,
             } => {
                 self.focus = Focus {
                     session_id,
                     goof_id,
                     instance_id,
+                    creation_id,
                 };
                 Vec::new()
             }
             Command::SetTheme(value) => self.set_setting(KEY_THEME, &value),
             Command::SetSetting { key, value } => self.set_setting(&key, &value),
             Command::CreateGoof { source_id } => self.create_goof(&source_id),
+            Command::CreationStart { description } => self.creation_start(&description),
+            Command::CreationEdit { job_id, items } => self.creation_edit(&job_id, items),
+            Command::CreationApprove { job_id } => self.creation_approve(&job_id),
+            Command::CreationNarrow { job_id } => self.creation_narrow(&job_id),
+            Command::CreationCancel { job_id } => self.creation_cancel(&job_id),
+            Command::CreationResume { job_id } => self.creation_resume(&job_id),
+            Command::CreationRevise { goof_id, message } => {
+                self.creation_revise(&goof_id, &message)
+            }
             Command::GoofValidate { goof_id } => self.validate_goof(&goof_id),
             Command::InstanceStart { goof_id } => self.start_instance(&goof_id),
             Command::InstanceStop { instance_id } => self.stop_instance(&instance_id),
             Command::OpenOverlay { instance_id } => self.open_overlay(&instance_id),
-            Command::SessionCreate {
-                title,
-                prompt,
-                goof_id,
-            } => self.create_session(&title, prompt.as_deref(), goof_id.as_deref()),
-            Command::SessionRename { session_id, title } => {
-                self.rename_session(&session_id, &title)
-            }
-            Command::SessionSend {
-                session_id,
-                text,
-                model,
-            } => self.send_message(&session_id, &text, model),
-            Command::SessionQueue { session_id, text } => self.queue_message(&session_id, &text),
-            Command::SessionModel { session_id, model } => self.set_model(&session_id, &model),
-            Command::SessionSteer { session_id, text } => self.steer(&session_id, &text),
-            Command::SessionCancel { session_id } => self.cancel(&session_id),
-            Command::SessionApply { session_id } => self.apply_session(&session_id),
             Command::ApprovalDecide { id, allow } => self.decide_approval(&id, allow),
             Command::CodemodeDecide { codemode_id, allow } => {
                 self.decide_codemode(&codemode_id, allow)
             }
             Command::CodemodeCancel { codemode_id } => self.cancel_codemode(&codemode_id),
-            Command::SessionUndo {
-                session_id,
-                snapshot_id,
-            } => self.undo(&session_id, &snapshot_id),
-            Command::WorkspaceDiff { path } => self.diff(&path),
             Command::SetByokKey {
                 kind,
                 vendor,
@@ -683,7 +636,6 @@ impl Worker {
                 candidate_id,
                 state_index,
             } => self.goof_open_preview(&candidate_id, state_index),
-            Command::GoofRetry { candidate_id } => self.goof_retry(&candidate_id),
             Command::ExtensionInstall { path } => self.extension_install(&path),
             Command::ExtensionReload { id, version } => self.extension_reload(&id, &version),
             Command::ExtensionConsent {
@@ -765,6 +717,137 @@ impl Worker {
         }
     }
 
+    fn creation_start(&mut self, description: &str) -> Vec<Notice> {
+        let description = description.trim();
+        if description.is_empty() {
+            return Vec::new();
+        }
+        match self
+            .state
+            .services()
+            .creation
+            .start_creation(StartCreationRequest {
+                description: description.to_string(),
+                platforms: Vec::new(),
+            }) {
+            Ok(job) => {
+                self.focus.creation_id = Some(job.id);
+                self.focus.goof_id = job.goof_id;
+                self.focus.instance_id = None;
+                self.invalidate();
+                Vec::new()
+            }
+            Err(error) => vec![Notice::error("The goof could not start", error.to_string())],
+        }
+    }
+
+    fn creation_revise(&mut self, goof_id: &str, message: &str) -> Vec<Notice> {
+        let message = message.trim();
+        if message.is_empty() {
+            return Vec::new();
+        }
+        match self
+            .state
+            .services()
+            .creation
+            .start_revision(StartRevisionRequest {
+                goof_id: goof_id.to_string(),
+                message: message.to_string(),
+            }) {
+            Ok(job) => {
+                self.focus.creation_id = Some(job.id);
+                self.focus.goof_id = Some(goof_id.to_string());
+                self.invalidate();
+                Vec::new()
+            }
+            Err(error) => vec![Notice::error(
+                "The change could not start",
+                error.to_string(),
+            )],
+        }
+    }
+
+    fn creation_edit(&mut self, job_id: &str, items: Vec<ContractItemInput>) -> Vec<Notice> {
+        match self.state.services().creation.edit_contract(job_id, items) {
+            Ok(edit) => {
+                self.invalidate();
+                if !edit.problems.is_empty() {
+                    let detail = edit
+                        .problems
+                        .iter()
+                        .map(|problem| format!("{}: {}", problem.id, problem.reason))
+                        .collect::<Vec<_>>()
+                        .join("; ");
+                    vec![Notice::warning("Some sentences need a change", detail)]
+                } else if edit.changed() {
+                    vec![Notice::success(
+                        "Contract updated",
+                        format!("Revision {}", edit.contract.revision),
+                    )]
+                } else {
+                    Vec::new()
+                }
+            }
+            Err(error) => vec![Notice::error(
+                "The contract was not updated",
+                error.to_string(),
+            )],
+        }
+    }
+
+    fn creation_approve(&mut self, job_id: &str) -> Vec<Notice> {
+        match self.state.services().creation.approve_contract(job_id) {
+            Ok(_) => {
+                self.invalidate();
+                vec![Notice::success(
+                    "Contract approved",
+                    "Building the goof.".to_string(),
+                )]
+            }
+            Err(error) => vec![Notice::error(
+                "The contract was not approved",
+                error.to_string(),
+            )],
+        }
+    }
+
+    fn creation_narrow(&mut self, job_id: &str) -> Vec<Notice> {
+        match self.state.services().creation.choose_narrow(job_id) {
+            Ok(_) => {
+                let notice = Notice::info("Using the narrower request", job_id.to_string());
+                self.invalidate();
+                vec![notice]
+            }
+            Err(error) => vec![Notice::error(
+                "The narrower request was not used",
+                error.to_string(),
+            )],
+        }
+    }
+
+    fn creation_cancel(&mut self, job_id: &str) -> Vec<Notice> {
+        match self.state.services().creation.cancel_job(job_id) {
+            Ok(_) => {
+                self.invalidate();
+                vec![Notice::info("Cancelled", job_id.to_string())]
+            }
+            Err(error) => vec![Notice::error(
+                "The job was not cancelled",
+                error.to_string(),
+            )],
+        }
+    }
+
+    fn creation_resume(&mut self, job_id: &str) -> Vec<Notice> {
+        match self.state.services().creation.resume_job(job_id) {
+            Ok(job) => {
+                self.invalidate();
+                vec![Notice::info("Resumed", job.stage.as_str().to_string())]
+            }
+            Err(error) => vec![Notice::error("The job was not resumed", error.to_string())],
+        }
+    }
+
     fn start_instance(&mut self, goof_id: &str) -> Vec<Notice> {
         let services = self.state.services();
         let existing = self
@@ -833,174 +916,6 @@ impl Worker {
         }
     }
 
-    fn rename_session(&mut self, session_id: &str, title: &str) -> Vec<Notice> {
-        let title = title.trim();
-        if title.is_empty() {
-            return vec![Notice::error("The session title is empty", String::new())];
-        }
-        let Some(mut record) = self.session_record(session_id) else {
-            return vec![Notice::error("The session is gone", session_id.to_string())];
-        };
-        record.title = Some(title.to_string());
-        record.updated_at = now_ms();
-        match self.ctx.storage.upsert_session(&record) {
-            Ok(()) => vec![Notice::success("Session renamed", title.to_string())],
-            Err(error) => vec![Notice::error(
-                "The session was not renamed",
-                error.to_string(),
-            )],
-        }
-    }
-
-    fn create_session(
-        &mut self,
-        title: &str,
-        prompt: Option<&str>,
-        goof_id: Option<&str>,
-    ) -> Vec<Notice> {
-        let agent = match self.ensure_agent() {
-            Ok(agent) => agent,
-            Err(error) => return vec![Notice::error("The goof could not start", error)],
-        };
-        let session = match agent.create_session(SessionKind::App, Some(title.to_string()), None) {
-            Ok(session) => session,
-            Err(error) => {
-                return vec![Notice::error("The goof could not start", error.to_string())];
-            }
-        };
-        if let Some(goof_id) = goof_id {
-            let _ = agent.bind_session_goof(&session.id, goof_id);
-        }
-        self.focus = Focus {
-            session_id: Some(session.id.clone()),
-            goof_id: goof_id.map(str::to_string),
-            instance_id: None,
-        };
-        let mut notices = Vec::new();
-        if let Some(prompt) = prompt.filter(|text| !text.trim().is_empty()) {
-            match agent.send_message(&session.id, prompt) {
-                Ok(turn) if !turn.pending.is_empty() => notices.push(Notice::info(
-                    "The turn waits for a decision",
-                    format!("{} approval(s) pending", turn.pending.len()),
-                )),
-                Ok(_) => {}
-                Err(error) => {
-                    let notice = agent_error_notice("The message was not sent", error);
-                    notices.push(with_error_context(
-                        notice,
-                        format!("Session: {}\nUser prompt: {prompt}", session.id),
-                    ));
-                }
-            }
-        }
-        self.invalidate();
-        notices
-    }
-
-    fn session_record(&self, session_id: &str) -> Option<SessionRecord> {
-        self.ctx.storage.session(session_id).ok().flatten()
-    }
-
-    fn set_model(&mut self, session_id: &str, model: &str) -> Vec<Notice> {
-        let Some(mut record) = self.session_record(session_id) else {
-            return vec![Notice::error("The session is gone", session_id.to_string())];
-        };
-        record.model = Some(model.to_string());
-        record.updated_at = now_ms();
-        match self.ctx.storage.upsert_session(&record) {
-            Ok(()) => vec![Notice::info("Model selected", model.to_string())],
-            Err(error) => vec![Notice::error("The model was not stored", error.to_string())],
-        }
-    }
-
-    fn send_message(&mut self, session_id: &str, text: &str, model: Option<String>) -> Vec<Notice> {
-        if text.trim().is_empty() {
-            return Vec::new();
-        }
-        if let Some(model) = model {
-            let _ = self.set_model(session_id, &model);
-        }
-        let agent = match self.ensure_agent() {
-            Ok(agent) => agent,
-            Err(error) => return vec![Notice::error("The message was not sent", error)],
-        };
-        match agent.send_message(session_id, text) {
-            Ok(turn) => {
-                let pending = turn.pending.len();
-                if pending > 0 {
-                    vec![Notice::info(
-                        "The turn waits for a decision",
-                        format!("{pending} approval(s) pending"),
-                    )]
-                } else {
-                    Vec::new()
-                }
-            }
-            Err(error) => {
-                let notice = agent_error_notice("The message was not sent", error);
-                vec![with_error_context(
-                    notice,
-                    format!("Session: {session_id}\nUser message: {text}"),
-                )]
-            }
-        }
-    }
-
-    fn queue_message(&mut self, session_id: &str, text: &str) -> Vec<Notice> {
-        if text.trim().is_empty() {
-            return Vec::new();
-        }
-        let agent = match self.ensure_agent() {
-            Ok(agent) => agent,
-            Err(error) => return vec![Notice::error("The message was not queued", error)],
-        };
-        match agent.queue_message(session_id, text) {
-            Ok(_) => vec![Notice::info("Message queued", text.to_string())],
-            Err(error) => {
-                let notice = agent_error_notice("The message was not queued", error);
-                vec![with_error_context(
-                    notice,
-                    format!("Session: {session_id}\nUser message: {text}"),
-                )]
-            }
-        }
-    }
-
-    fn steer(&mut self, session_id: &str, text: &str) -> Vec<Notice> {
-        if text.trim().is_empty() {
-            return Vec::new();
-        }
-        let agent = match self.ensure_agent() {
-            Ok(agent) => agent,
-            Err(error) => return vec![Notice::error("The steer was not queued", error)],
-        };
-        match agent.steer_session(session_id, text) {
-            Ok(()) => vec![Notice::info("Steering note queued", text.to_string())],
-            Err(error) => {
-                let notice = agent_error_notice("The steer was not queued", error);
-                vec![with_error_context(
-                    notice,
-                    format!("Session: {session_id}\nUser message: {text}"),
-                )]
-            }
-        }
-    }
-
-    /// Asks the session to apply the changes it proposed.
-    fn apply_session(&mut self, session_id: &str) -> Vec<Notice> {
-        if self.session_record(session_id).is_none() {
-            return vec![Notice::error("The session is gone", session_id.to_string())];
-        }
-        let agent = match self.ensure_agent() {
-            Ok(agent) => agent,
-            Err(error) => return vec![Notice::error("The apply was not queued", error)],
-        };
-        match agent.steer_session(session_id, "apply") {
-            Ok(()) => vec![Notice::info("The apply was queued", session_id.to_string())],
-            Err(error) => vec![Notice::error("The apply was not queued", error.to_string())],
-        }
-    }
-
     /// Validates one goof of the workspace and reports what the manifest says.
     fn validate_goof(&mut self, goof_id: &str) -> Vec<Notice> {
         let workspace = match self.workspace() {
@@ -1030,20 +945,6 @@ impl Worker {
                 format!("{goof_id} · {}", record.version()),
             )],
             Err(error) => vec![Notice::error("The goof is not valid", error.to_string())],
-        }
-    }
-
-    fn cancel(&mut self, session_id: &str) -> Vec<Notice> {
-        let agent = match self.ensure_agent() {
-            Ok(agent) => agent,
-            Err(error) => return vec![Notice::error("The session was not cancelled", error)],
-        };
-        match agent.cancel_session(session_id) {
-            Ok(_) => vec![Notice::info("Session cancelled", session_id.to_string())],
-            Err(error) => vec![Notice::error(
-                "The session was not cancelled",
-                error.to_string(),
-            )],
         }
     }
 
@@ -1099,34 +1000,6 @@ impl Worker {
         }
     }
 
-    fn diff(&mut self, path: &str) -> Vec<Notice> {
-        let agent = match self.ensure_agent() {
-            Ok(agent) => agent,
-            Err(error) => return vec![Notice::error("The diff is unavailable", error)],
-        };
-        match agent.workspace_diff(path) {
-            Ok(report) => vec![Notice::info(
-                if report.changed {
-                    "Diff ready"
-                } else {
-                    "No change"
-                },
-                format!(
-                    "{} · +{} −{}{}",
-                    report.path,
-                    report.added.len(),
-                    report.removed.len(),
-                    if report.truncated {
-                        " · truncated"
-                    } else {
-                        ""
-                    }
-                ),
-            )],
-            Err(error) => vec![Notice::error("The diff failed", error.to_string())],
-        }
-    }
-
     fn set_byok_key(&mut self, kind: &str, vendor: &str, account: &str, key: &str) -> Vec<Notice> {
         if key.trim().is_empty() {
             return vec![Notice::error(
@@ -1142,84 +1015,6 @@ impl Worker {
             )],
             Err(error) => vec![Notice::error("The key was not stored", error.to_string())],
         }
-    }
-
-    fn undo(&mut self, session_id: &str, snapshot_id: &str) -> Vec<Notice> {
-        let Ok(records) = self.ctx.storage.codemode_snapshots(session_id) else {
-            return vec![Notice::error(
-                "The snapshots are unavailable",
-                session_id.to_string(),
-            )];
-        };
-        let Some(record) = records.into_iter().find(|record| record.id == snapshot_id) else {
-            return vec![Notice::error(
-                "The snapshot is gone",
-                snapshot_id.to_string(),
-            )];
-        };
-        let Ok(files) = serde_json::from_str::<Value>(&record.files_json) else {
-            return vec![Notice::error("The snapshot is unreadable", record.label)];
-        };
-        let mut restored = 0usize;
-        if let Some(items) = files.as_array() {
-            let workspace = match self.workspace() {
-                Ok(workspace) => workspace,
-                Err(error) => return vec![Notice::error("The workspace is unavailable", error)],
-            };
-            for item in items {
-                let Some(path) = item.get("path").and_then(Value::as_str) else {
-                    continue;
-                };
-                let Some(content) = item.get("content").and_then(Value::as_str) else {
-                    continue;
-                };
-                if workspace.write(path, content.as_bytes()).is_ok() {
-                    restored += 1;
-                }
-            }
-        } else {
-            let mut paths: Vec<String> = Vec::new();
-            if let Some(envelope) = files.get("envelope") {
-                for resource in envelope
-                    .get("pending")
-                    .and_then(|pending| pending.get("resource"))
-                    .and_then(Value::as_str)
-                    .into_iter()
-                    .chain(
-                        envelope
-                            .get("calls")
-                            .and_then(Value::as_array)
-                            .into_iter()
-                            .flatten()
-                            .filter_map(|call| call.get("resource").and_then(Value::as_str)),
-                    )
-                {
-                    if (resource.contains('/') || resource.contains('.'))
-                        && !paths.iter().any(|known| known == resource)
-                    {
-                        paths.push(resource.to_string());
-                    }
-                }
-            }
-            let agent = match self.ensure_agent() {
-                Ok(agent) => agent.clone(),
-                Err(error) => return vec![Notice::error("The undo failed", error)],
-            };
-            for path in paths {
-                if agent
-                    .workspace_undo(&path)
-                    .map(|outcome| outcome.restored)
-                    .unwrap_or(false)
-                {
-                    restored += 1;
-                }
-            }
-        }
-        self.invalidate();
-        vec![Notice::success(
-            "Workspace restored",
-            format!("{} · {restored} file(s)", record.label),
-        )]
     }
 
     fn obs_connect(
@@ -2397,12 +2192,6 @@ impl Worker {
         match self.state.services().goofs.accept(candidate_id, options) {
             Ok(outcome) => {
                 if let Some(goof_id) = candidate_goof {
-                    let session_id = self.focus.session_id.clone();
-                    if let Some(session_id) = session_id
-                        && let Ok(agent) = self.ensure_agent()
-                    {
-                        let _ = agent.bind_session_goof(&session_id, &goof_id);
-                    }
                     self.focus.goof_id = Some(goof_id);
                 }
                 self.invalidate();
@@ -2474,70 +2263,6 @@ impl Worker {
             vec![Notice::success("Preview opened", path)]
         } else {
             vec![Notice::warning("The preview did not open", path)]
-        }
-    }
-
-    fn goof_retry(&mut self, candidate_id: &str) -> Vec<Notice> {
-        let candidates = match self.state.services().goofs.candidates(None) {
-            Ok(candidates) => candidates,
-            Err(error) => {
-                return vec![Notice::error("The retry was not queued", error.to_string())];
-            }
-        };
-        let Some(candidate) = candidates.into_iter().find(|item| item.id == candidate_id) else {
-            return vec![Notice::error(
-                "The candidate is gone",
-                candidate_id.to_string(),
-            )];
-        };
-        let goof_id = candidate.goof_id.clone();
-        let in_workspace = Workspace::open(&self.ctx.paths.workspace, self.ctx.builtin.clone())
-            .ok()
-            .is_some_and(|workspace| {
-                workspace
-                    .goof_dir(&goof_id)
-                    .map(|dir| dir.is_dir())
-                    .unwrap_or(false)
-                    || workspace.builtin_goof_dir(&goof_id).is_some()
-            });
-        let job = if candidate.kind == CandidateKind::Draft && !in_workspace {
-            let authoring = AuthoringManifest::read(&candidate.source).ok();
-            let goal = authoring
-                .as_ref()
-                .and_then(|manifest| manifest.description.clone())
-                .filter(|description| !description.trim().is_empty())
-                .or_else(|| authoring.as_ref().map(|manifest| manifest.name.clone()))
-                .unwrap_or_else(|| goof_id.clone());
-            self.state.services().goofs.generate(GenerateRequest {
-                goal,
-                id: Some(goof_id.clone()),
-                name: authoring.as_ref().map(|manifest| manifest.name.clone()),
-                hints: Vec::new(),
-                permissions: authoring
-                    .as_ref()
-                    .map(|manifest| manifest.permissions.clone())
-                    .unwrap_or_default(),
-                integrations: authoring
-                    .as_ref()
-                    .map(|manifest| manifest.integrations.clone())
-                    .unwrap_or_default(),
-            })
-        } else {
-            self.state.services().goofs.regenerate(RegenerateRequest {
-                goof_id: goof_id.clone(),
-                redesign_view: false,
-                instructions: None,
-            })
-        };
-        match job {
-            Ok(status) => {
-                self.invalidate();
-                vec![Notice::info(
-                    "Retry queued",
-                    format!("{goof_id} · {}", status.id),
-                )]
-            }
-            Err(error) => vec![Notice::error("The retry was not queued", error.to_string())],
         }
     }
 
@@ -2686,6 +2411,51 @@ fn import_row(session: crate::goofs::records::ImportSession) -> ImportRow {
             .ok()
             .and_then(|value| value.as_str().map(str::to_string))
             .unwrap_or_else(|| format!("{:?}", session.signature)),
+    }
+}
+
+fn creation_row(job: CreationJob) -> CreationRow {
+    let items = job
+        .contract
+        .as_ref()
+        .map(|contract| {
+            contract
+                .items
+                .iter()
+                .map(|item| CreationItemRow {
+                    id: item.id.clone(),
+                    text: item.text.clone(),
+                    outward: item.outward,
+                    status: match item.status {
+                        ContractItemStatus::Active => "active".to_string(),
+                        ContractItemStatus::Removed => "removed".to_string(),
+                    },
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let (error, error_tag) = match job.error.as_ref() {
+        Some(error) => (Some(error.to_string()), Some(error.tag.clone())),
+        None => (None, None),
+    };
+    CreationRow {
+        id: job.id,
+        draft_id: job.draft_id,
+        goof_id: job.goof_id,
+        mode: match job.mode {
+            CreationMode::Create => "create".to_string(),
+            CreationMode::Revise => "revise".to_string(),
+        },
+        stage: job.stage.as_str().to_string(),
+        revision: job.contract_revision,
+        description: job.description,
+        platforms: job.platforms,
+        items,
+        result: job.result.unwrap_or(Value::Null),
+        error,
+        error_tag,
+        created_at: job.created_at,
+        updated_at: job.updated_at,
     }
 }
 

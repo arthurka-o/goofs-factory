@@ -42,6 +42,6 @@ At most `MAX_CONCURRENT_JOBS` background jobs run at once and one non-terminal j
 
 In test mode, `GOOFS_TEST_CREATION_SCRIPT` and `GOOFS_TEST_AGENT_SCRIPT` select the scripted brokers. Without them the creation model is absent and the manual seams above stay deterministic.
 
-## Pending
+## UI
 
-- Rune UI wiring and retirement of the old dashboard agent-session creation path (G4).
+The Rune UI starts creation from the Dashboard prompt, reviews and edits the contract in `screens/customize.rs`, and starts revisions from the Studio change card. Both use the same job RPCs and the `creation` rows of the snapshot.

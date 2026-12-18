@@ -158,8 +158,10 @@ pub fn start(
                     }
                     Ok(Request::SetInput { key, value, reply }) => {
                         rt.update(|state, _| {
-                            if key == "composer" {
+                            if key == "composer" || key == "studio.change" {
                                 state.composer.text = value;
+                            } else if key == "dashboard.prompt" || key == "dashboard_prompt" {
+                                state.dashboard_prompt.text = value;
                             } else if key == "customize.rename" {
                                 state.rename_title.text = value;
                             } else if key == "palette" || key == "palette.query" {
@@ -317,6 +319,39 @@ fn snapshot(rt: &mut Runtime<Ui>, wait_ms: u64) -> Value {
             })
         })
         .collect();
+    let creation_rows: Vec<Value> = ui
+        .snapshot
+        .creation
+        .iter()
+        .map(|job| {
+            let items: Vec<Value> = job
+                .items
+                .iter()
+                .map(|item| {
+                    json!({
+                        "id": item.id,
+                        "text": item.text,
+                        "outward": item.outward,
+                        "status": item.status,
+                    })
+                })
+                .collect();
+            json!({
+                "id": job.id,
+                "draftId": job.draft_id,
+                "goofId": job.goof_id,
+                "mode": job.mode,
+                "stage": job.stage,
+                "revision": job.revision,
+                "description": job.description,
+                "outcome": job.outcome(),
+                "items": items,
+                "result": job.result,
+                "error": job.error,
+                "errorTag": job.error_tag,
+            })
+        })
+        .collect();
     let (palette_selected, palette_label, palette_results) = super::palette::selection(ui);
     let mut pending: Vec<String> = ui
         .pending
@@ -347,6 +382,7 @@ fn snapshot(rt: &mut Runtime<Ui>, wait_ms: u64) -> Value {
             "sessionId": ui.focus.session_id,
             "goofId": ui.focus.goof_id,
             "instanceId": ui.focus.instance_id,
+            "creationId": ui.focus.creation_id,
         },
         "quitted": rt.quitted(),
         "shell": shell,
@@ -410,6 +446,7 @@ fn snapshot(rt: &mut Runtime<Ui>, wait_ms: u64) -> Value {
             "kind": session.kind,
             "status": session.status,
         })).collect::<Vec<_>>(),
+        "creation": creation_rows,
         "account": {
             "connected": ui.snapshot.integrations.server.connected,
             "email": ui.snapshot.integrations.server.email,
