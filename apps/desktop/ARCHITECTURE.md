@@ -67,8 +67,8 @@ header must be the loopback origin, and `Sec-Fetch-Site` must be absent, `none` 
 short-lived HMAC ticket in the `ticket` query parameter. A ticket is scoped to
 `obs:{instance}`, `assets:{instance}` or `ws:{instance}`, lives for five minutes and
 stays short enough for the generated contracts: the scope is bound by its hash.
-Assets are served only when their hash is listed in the overlay runtime manifest; the hash may
-not contain a path separator. No GET route changes state and no CORS header is sent.
+Assets are served only when their hash is in the overlay asset catalog (runtime manifest or staged
+view bundle); the hash may not contain a path separator. No GET route changes state and no CORS header is sent.
 
 The port is the persisted per-install port. When the port is taken the server binds the next
 free port and marks the install as needing a new pairing; Rune Settings shows the new browser-source URLs.
