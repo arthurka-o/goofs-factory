@@ -6,6 +6,7 @@ pub mod build_info;
 pub mod cli;
 pub mod contract;
 pub mod core;
+pub mod creation;
 pub mod desktop;
 pub mod goofs;
 pub mod instances;
