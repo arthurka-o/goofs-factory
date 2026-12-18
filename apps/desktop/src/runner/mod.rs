@@ -536,7 +536,7 @@ impl RunnerConfig {
         seed: u64,
     ) -> Self {
         Self {
-            clock_seed: seed,
+            clock_seed: 0,
             random_seed: seed,
             test_mode: true,
             ..Self::new(instance_id, goof_id, build_id)
