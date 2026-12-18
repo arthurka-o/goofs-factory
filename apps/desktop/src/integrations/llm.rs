@@ -61,6 +61,17 @@ pub enum LlmVendor {
     OpenAi,
     Anthropic,
     OpenRouter,
+    MiniMax,
+}
+
+/// The default model of a vendor name, used when the user stores none.
+pub fn default_model_for(vendor: &str) -> &'static str {
+    match vendor.trim().to_ascii_lowercase().as_str() {
+        "anthropic" => "claude-3-5-haiku-latest",
+        "openrouter" => "openai/gpt-4o-mini",
+        "minimax" => "MiniMax-M4",
+        _ => "gpt-4o-mini",
+    }
 }
 
 impl LlmVendor {
@@ -70,7 +81,13 @@ impl LlmVendor {
             LlmVendor::OpenAi => "openai",
             LlmVendor::Anthropic => "anthropic",
             LlmVendor::OpenRouter => "openrouter",
+            LlmVendor::MiniMax => "minimax",
         }
+    }
+
+    /// The model used when the user configures none.
+    pub fn default_model(&self) -> &'static str {
+        default_model_for(self.name())
     }
 
     /// The vendor base URL used when the user configures none.
@@ -79,6 +96,7 @@ impl LlmVendor {
             LlmVendor::OpenAi => "https://api.openai.com/v1",
             LlmVendor::Anthropic => "https://api.anthropic.com/v1",
             LlmVendor::OpenRouter => "https://openrouter.ai/api/v1",
+            LlmVendor::MiniMax => "https://api.minimax.io/v1",
         }
     }
 
@@ -96,6 +114,7 @@ impl LlmVendor {
             LlmVendor::OpenAi => &["api.openai.com"],
             LlmVendor::Anthropic => &["api.anthropic.com"],
             LlmVendor::OpenRouter => &["openrouter.ai"],
+            LlmVendor::MiniMax => &["api.minimax.io", "api-us.minimax.io"],
         }
     }
 }
@@ -906,17 +925,25 @@ fn vendor_body(
             }
             body
         }
-        _ => serde_json::json!({
-            "model": model,
-            "max_tokens": request.max_output_tokens.max(1),
-            "messages": messages
-                .iter()
-                .map(|message| serde_json::json!({
-                    "role": message.role.as_str(),
-                    "content": message.content,
-                }))
-                .collect::<Vec<_>>(),
-        }),
+        _ => {
+            let limit_field = if vendor == LlmVendor::MiniMax {
+                "max_completion_tokens"
+            } else {
+                "max_tokens"
+            };
+            let mut body = serde_json::json!({
+                "model": model,
+                "messages": messages
+                    .iter()
+                    .map(|message| serde_json::json!({
+                        "role": message.role.as_str(),
+                        "content": message.content,
+                    }))
+                    .collect::<Vec<_>>(),
+            });
+            body[limit_field] = serde_json::Value::from(request.max_output_tokens.max(1));
+            body
+        }
     }
 }
 

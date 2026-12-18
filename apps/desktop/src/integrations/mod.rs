@@ -25,7 +25,7 @@ pub use keychain::{
 pub use llm::{
     ByokLlmConfig, FakeLlmClient, LlmBackend, LlmClient, LlmConfig, LlmConversation, LlmError,
     LlmMessage, LlmProvider, LlmRequest, LlmResponse, LlmRole, LlmService, LlmVendor,
-    ManagedLlmConfig, extract_json,
+    ManagedLlmConfig, default_model_for, extract_json,
 };
 pub use obs::{
     DEFAULT_OBS_URL, FakeObsClient, ObsClient, ObsConfig, ObsConfirmHook, ObsError, ObsEvent,

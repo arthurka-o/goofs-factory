@@ -4,8 +4,8 @@ use rune::{El, col, el, row, text};
 
 use crate::rune_ui::app::page_header;
 use crate::rune_ui::model::{
-    KEY_LLM_BUDGET, KEY_LLM_MODE, KEY_LLM_VENDOR, KEY_SERVER_URL, KEY_TTS_BUDGET, KEY_TTS_MODE,
-    KEY_TTS_VENDOR,
+    KEY_LLM_BUDGET, KEY_LLM_MODE, KEY_LLM_MODEL, KEY_LLM_VENDOR, KEY_SERVER_URL, KEY_TTS_BUDGET,
+    KEY_TTS_MODE, KEY_TTS_VENDOR,
 };
 use crate::rune_ui::theme::{Pal, Tone, UI, UI_MED, UI_SMALL};
 use crate::rune_ui::widgets::{
@@ -1150,28 +1150,34 @@ fn model_card(state: &Ui, pal: &Pal, title: &str, kind: &str) -> El {
         state.snapshot.integrations.tts.clone()
     };
     let kind_is_llm = kind == "llm";
-    let (mode_key, vendor_key, budget_key, budget_field, key_field) = if kind_is_llm {
-        (
-            KEY_LLM_MODE,
-            KEY_LLM_VENDOR,
-            KEY_LLM_BUDGET,
-            "budget.llm",
-            "llm.key",
-        )
-    } else {
-        (
-            KEY_TTS_MODE,
-            KEY_TTS_VENDOR,
-            KEY_TTS_BUDGET,
-            "budget.tts",
-            "tts.key",
-        )
-    };
+    let (mode_key, vendor_key, model_key, budget_key, budget_field, model_field, key_field) =
+        if kind_is_llm {
+            (
+                KEY_LLM_MODE,
+                KEY_LLM_VENDOR,
+                Some(KEY_LLM_MODEL),
+                KEY_LLM_BUDGET,
+                "budget.llm",
+                "model.llm",
+                "llm.key",
+            )
+        } else {
+            (
+                KEY_TTS_MODE,
+                KEY_TTS_VENDOR,
+                None,
+                KEY_TTS_BUDGET,
+                "budget.tts",
+                "model.tts",
+                "tts.key",
+            )
+        };
     let vendors: &[(&str, &str)] = if kind == "llm" {
         &[
             ("openai", "OpenAI"),
             ("anthropic", "Anthropic"),
             ("openrouter", "OpenRouter"),
+            ("minimax", "MiniMax"),
         ]
     } else {
         &[
@@ -1220,6 +1226,34 @@ fn model_card(state: &Ui, pal: &Pal, title: &str, kind: &str) -> El {
             .child(el().grow(1.0))
             .child(vendor_row),
     );
+    if let Some(model_key) = model_key {
+        out = out.child(
+            row()
+                .w_full()
+                .min_w(0.0)
+                .gap(8.0)
+                .items_center()
+                .flex_wrap()
+                .child(text("Model").font(UI).color(pal.text))
+                .child(el().grow(1.0))
+                .child(
+                    crate::rune_ui::widgets::field(pal, state.input(model_field), "MiniMax-M4")
+                        .grow(1.0)
+                        .min_w(140.0)
+                        .max_w(240.0)
+                        .on_edit(move |s: &mut Ui| s.input_mut(model_field)),
+                )
+                .child(
+                    neutral_button(pal, "Save the model").on_press(move |s: &mut Ui| {
+                        let value = s.input_text(model_field);
+                        s.send(Command::SetSetting {
+                            key: model_key.to_string(),
+                            value,
+                        })
+                    }),
+                ),
+        );
+    }
     out = out.child(key_value(pal, "Account", &model.account));
     out = out.child(key_value(pal, "Budget", &format!("{:.2}", model.budget)));
     out = out.child(key_value(pal, "Spent", &format!("{:.2}", model.spent)));
