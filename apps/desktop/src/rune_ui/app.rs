@@ -62,6 +62,15 @@ pub fn view(state: &Ui, cx: &mut Cx<Ui>) -> El {
                 .grow(1.0),
         );
     }
+    if state.alerts_open {
+        root = root.child(super::alerts::view(
+            state,
+            &pal,
+            win_w,
+            win_h,
+            titlebar_height() + 4.0,
+        ));
+    }
     if !state.toasts.is_empty() {
         root = root.child(toast_stack(state, &pal, win_w));
     }
@@ -105,20 +114,21 @@ fn titlebar(state: &Ui, pal: &Pal, layout: Layout) -> El {
         search.w(280.0)
     };
 
-    let attention_count = state.snapshot.attention.len();
-    let attention_label = if attention_count > 0 {
-        format!("Needs attention, {attention_count} waiting")
+    let alert_count = state.snapshot.alerts.len();
+    let alert_label = if alert_count > 0 {
+        format!("Alerts, {alert_count} open")
     } else {
-        "Needs attention".to_string()
+        "Alerts".to_string()
     };
-    let attention_selected = state.screen == Screen::Attention;
+    let alerts_selected = state.alerts_open;
     let mut bell = row()
+        .key("alerts-toggle")
         .h(28.0)
         .px(7.0)
         .gap(5.0)
         .items_center()
         .radius(ROW_RADIUS)
-        .fill(if attention_selected {
+        .fill(if alerts_selected {
             pal.layer2
         } else {
             pal.layer1
@@ -126,20 +136,20 @@ fn titlebar(state: &Ui, pal: &Pal, layout: Layout) -> El {
         .border(1.0, pal.border_base)
         .hover(pal.hover)
         .press(pal.pressed)
-        .checked(attention_selected)
-        .clickable(pal, attention_label)
+        .checked(alerts_selected)
+        .clickable(pal, alert_label)
         .child(icon_color(
             IconName::Attention,
             16.0,
-            if attention_selected {
+            if alerts_selected {
                 pal.text
             } else {
                 pal.icon_muted
             },
         ))
-        .on_press(|s: &mut Ui| s.goto(Screen::Attention));
-    if attention_count > 0 {
-        bell = bell.child(badge(pal, &attention_count.to_string(), Tone::Warning));
+        .on_press(|s: &mut Ui| s.alerts_open = !s.alerts_open);
+    if alert_count > 0 {
+        bell = bell.child(badge(pal, &alert_count.to_string(), Tone::Warning));
     }
     let mut out = row()
         .w_full()
@@ -224,14 +234,14 @@ fn instance_tone(status: &str) -> Tone {
     }
 }
 
-fn attention_for(state: &Ui, goof_id: &str, instance_id: Option<&str>) -> usize {
+fn alerts_for(state: &Ui, goof_id: &str, instance_id: Option<&str>) -> usize {
     state
         .snapshot
-        .attention
+        .alerts
         .iter()
-        .filter(|row| {
-            row.goof_id.as_deref() == Some(goof_id)
-                || (instance_id.is_some() && row.instance_id.as_deref() == instance_id)
+        .filter(|alert| {
+            alert.concerns_goof(goof_id)
+                || instance_id.is_some_and(|id| alert.concerns_instance(id))
         })
         .count()
 }
@@ -292,7 +302,7 @@ fn sidebar(state: &Ui, pal: &Pal, _layout: Layout) -> El {
         for instance in instances {
             let id = instance.id.clone();
             let goof_id = instance.goof_id.clone();
-            let attention = attention_for(state, &instance.goof_id, Some(&instance.id));
+            let attention = alerts_for(state, &instance.goof_id, Some(&instance.id));
             let selected = state.focus.instance_id.as_deref() == Some(instance.id.as_str());
             let mut item = row()
                 .w_full()

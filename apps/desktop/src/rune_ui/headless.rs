@@ -395,14 +395,14 @@ fn snapshot(rt: &mut Runtime<Ui>, wait_ms: u64) -> Value {
         "candidates": ui.snapshot.candidates.len(),
         "candidateRows": candidate_rows,
         "extensions": ui.snapshot.extensions.len(),
-        "attention": ui.snapshot.attention.iter().map(|row| json!({
-            "kind": row.kind,
-            "id": row.id,
-            "title": row.title,
-            "detail": row.detail,
-            "sessionId": row.session_id,
-            "goofId": row.goof_id,
-            "instanceId": row.instance_id,
+        "alertsOpen": ui.alerts_open,
+        "alerts": ui.snapshot.alerts.iter().map(|alert| json!({
+            "kind": alert.kind.wire(),
+            "id": alert.id,
+            "title": alert.title,
+            "description": alert.description,
+            "actions": alert.actions.iter().map(|action| action.label()).collect::<Vec<_>>(),
+            "links": alert.links.iter().map(|link| link.label()).collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
         "sessions": ui.snapshot.sessions.iter().map(|session| json!({
             "id": session.id,

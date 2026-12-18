@@ -1,5 +1,6 @@
 //! The native Rune UI: a bounded view-model rendered on the window thread, commands to `bridge`.
 
+mod alerts;
 mod app;
 #[allow(clippy::disallowed_types)]
 mod bridge;
@@ -161,6 +162,8 @@ pub struct Ui {
     pub screen: Screen,
     /// Whether the command palette is open.
     pub palette: bool,
+    /// Whether the titlebar alerts popover is open.
+    pub alerts_open: bool,
     /// The query of the command palette.
     pub palette_query: TextEdit,
     /// The selected row of the command palette.
@@ -213,6 +216,7 @@ impl Ui {
             snapshot: Snapshot::default(),
             screen: Screen::Dashboard,
             palette: false,
+            alerts_open: false,
             palette_query: TextEdit::default(),
             palette_selected: 0,
             composer: TextEdit::default(),
@@ -280,6 +284,7 @@ impl Ui {
 
     /// Opens the command palette with a clean query and its first row selected.
     pub fn open_palette(&mut self) {
+        self.alerts_open = false;
         self.palette = true;
         self.palette_query = TextEdit::default();
         self.palette_selected = 0;
@@ -296,6 +301,7 @@ impl Ui {
     pub fn goto(&mut self, screen: Screen) {
         self.screen = screen;
         self.integrations_open = false;
+        self.alerts_open = false;
         self.close_palette();
     }
 
@@ -797,6 +803,10 @@ fn on_key(state: &mut Ui, event: &KeyEvent, tx: &mut Tx) -> bool {
             return true;
         }
         return false;
+    }
+    if event.key == Key::Escape && state.alerts_open {
+        state.alerts_open = false;
+        return true;
     }
     if state.palette && palette::on_key(state, event, tx) {
         return true;
