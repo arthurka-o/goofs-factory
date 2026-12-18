@@ -1,6 +1,6 @@
 # UI prototype handoff
 
-Branch: `overnight/desktop-rewrite`. Current commit for this pass: `08aa2ba`. Working tree is clean; the UI is experimental, not final.
+Branch: `overnight/desktop-rewrite`. Current commit for this pass: `f1b02ad`. Working tree is clean; the UI is experimental, not final.
 
 ## Direction from the user
 
@@ -17,12 +17,13 @@ Branch: `overnight/desktop-rewrite`. Current commit for this pass: `08aa2ba`. Wo
 - `57dcdde` adds `scripts/ui-shot.mjs` and `--` Rune tooling argument passthrough in `apps/desktop/src/cli.rs`.
 - `fe020e7` reworks shell chrome: titlebar brand/search/theme only; sidebar brand removed; Refresh controls removed from titlebar, page headers and palette; bottom-left integrations count + popup mock; empty/dashboard landing.
 - `08aa2ba` adds `assets/turtle.svg` and the Dashboard hero: turtle left, greeting, fixed 76 px prompt card, accent arrow submit.
+- `f1b02ad` adds the Dashboard **Your goofs** grid (workspace copies with Created/Forked/Running badges) and **Goofs for you** grid (built-in/curated recommendations plus server curated rows). Covers are hashed gradient tiles with keyword icons; cards open the goof studio. `Snapshot.recommended` carries the unshadowed recommendation source.
 - Dashboard submit calls `Ui::build_goof` -> `Command::SessionCreate { title, prompt }` -> creates a session, sends the prompt and opens it in Customize AI.
 - `docs/UX Critic Review.md` holds the full critic report for the P0-P2 UX commits.
 
 ## Not done yet
 
-- `Your goofs` and `Goofs for you` card grids are not implemented yet.
+- Goof cards use generated gradient covers, not real preview screenshots; the feed currently mirrors curated goofs even when their workspace copies exist.
 - Library/studio/etc. screens still use their old dense layouts.
 - `e2e/flows/rune-ui.mjs` still asserts the old dashboard; `node scripts/check.mjs` passes, e2e needs updating once the UI settles.
 - Mascot animation is not implemented; static SVG is rendered via `rune::icon`. Rune supports springs, keyframe `Sequence`/`Beat` loops, live transforms, transitions, monochrome SMIL SVG icons, and animated GIF/WebP/APNG; there is no native GLB renderer.
