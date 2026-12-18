@@ -878,6 +878,7 @@ impl<'a> RenderCtx<'a> {
                     .radius(ROW_RADIUS)
                     .fill(pal.layer1)
                     .border(1.0, pal.border_base)
+                    .color(pal.text)
                     .placeholder(placeholder, pal.text_faint)
                     .role("textbox")
                     .label(if label.is_empty() {

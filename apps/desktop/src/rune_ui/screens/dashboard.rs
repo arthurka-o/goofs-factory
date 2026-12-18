@@ -107,6 +107,7 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
                 .radius(ROW_RADIUS)
                 .fill(pal.layer1)
                 .border(1.0, pal.layer1)
+                .color(pal.text)
                 .placeholder(
                     "What viewers type, what appears on stream, what it sounds like",
                     pal.text_faint,

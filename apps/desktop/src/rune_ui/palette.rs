@@ -545,6 +545,7 @@ pub fn view(state: &Ui, pal: &Pal, win_w: f32, win_h: f32) -> (El, El) {
         .radius(ROW_RADIUS)
         .fill(pal.layer1)
         .border(1.0, pal.border_base)
+        .color(pal.text)
         .placeholder("Search goofs, commands and settings", pal.text_faint)
         .role("textbox")
         .label("Search goofs, commands and settings")

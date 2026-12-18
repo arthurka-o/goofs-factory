@@ -335,6 +335,7 @@ fn composer(state: &Ui, pal: &Pal, session: &SessionRow) -> El {
                 .radius(ROW_RADIUS)
                 .fill(pal.bg_base)
                 .border(1.0, pal.border_base)
+                .color(pal.text)
                 .placeholder(placeholder, pal.text_faint)
                 .role("textbox")
                 .label("Describe your goof")

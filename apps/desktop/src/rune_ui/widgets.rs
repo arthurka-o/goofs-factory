@@ -342,6 +342,7 @@ pub fn field(pal: &Pal, edit: &TextEdit, placeholder: &str) -> El {
         .radius(ROW_RADIUS)
         .fill(pal.layer1)
         .border(1.0, pal.border_base)
+        .color(pal.text)
         .placeholder(placeholder, pal.text_faint)
         .role("textbox")
         .label(placeholder)
