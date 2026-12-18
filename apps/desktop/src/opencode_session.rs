@@ -18,6 +18,7 @@ const ENV_DELIVERY: &str = "GOOFS_OPENCODE_DELIVERY";
 const ENV_CONFIG: &str = "GOOFS_OPENCODE_CONFIG";
 const REPORT_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_DETAIL: usize = 4000;
+const MAX_CONTEXT: usize = 4000;
 
 #[derive(Debug, Default, Deserialize)]
 struct BridgeConfig {
@@ -134,7 +135,7 @@ fn truncate(value: &str, max: usize) -> String {
     }
 }
 
-fn message(file: &str, line: u32, title: &str, detail: &str) -> String {
+fn message(file: &str, line: u32, title: &str, detail: &str, context: &str) -> String {
     let location = if line > 0 {
         format!("{file}:{line}")
     } else {
@@ -146,6 +147,10 @@ fn message(file: &str, line: u32, title: &str, detail: &str) -> String {
     let detail = truncate(detail, MAX_DETAIL);
     if !detail.is_empty() {
         out.push_str(&format!("Detail: {detail}\n"));
+    }
+    let context = truncate(context, MAX_CONTEXT);
+    if !context.is_empty() {
+        out.push_str(&format!("Context:\n{context}\n"));
     }
     out.push_str(&format!("Version: {}\n\n", build_info::VERSION));
     out.push_str("Investigate and fix this error in the Goofs Factory app.");
@@ -197,7 +202,7 @@ fn send(target: &Target, payload: &Value) {
     }
 }
 
-fn submit(file: &str, line: u32, title: &str, detail: &str, blocking: bool) {
+fn submit(file: &str, line: u32, title: &str, detail: &str, context: &str, blocking: bool) {
     if cfg!(feature = "headless") && env_value(ENV_SESSION).is_none() {
         return;
     }
@@ -209,17 +214,12 @@ fn submit(file: &str, line: u32, title: &str, detail: &str, blocking: bool) {
     } else {
         file.to_string()
     };
-    let key = format!("{location}\n{title}\n{detail}");
+    let key = format!("{location}\n{title}\n{detail}\n{context}");
     if !should_report(&key) {
         return;
     }
-    let location = if line > 0 {
-        format!("{file}:{line}")
-    } else {
-        file.to_string()
-    };
     let payload = json!({
-        "text": message(file, line, title, detail),
+        "text": message(file, line, title, detail, context),
         "delivery": target.delivery,
         "metadata": {
             "source": "goofs-factory",
@@ -228,6 +228,7 @@ fn submit(file: &str, line: u32, title: &str, detail: &str, blocking: bool) {
             "location": location,
             "title": title,
             "detail": truncate(detail, MAX_DETAIL),
+            "context": truncate(context, MAX_CONTEXT),
             "version": build_info::VERSION,
         }
     });
@@ -244,8 +245,8 @@ fn submit(file: &str, line: u32, title: &str, detail: &str, blocking: bool) {
 }
 
 /// Sends one error notice to the configured OpenCode session, without blocking the caller.
-pub fn report(file: &str, line: u32, title: &str, detail: &str) {
-    submit(file, line, title, detail, false);
+pub fn report(file: &str, line: u32, title: &str, detail: &str, context: &str) {
+    submit(file, line, title, detail, context, false);
 }
 
 /// Installs a panic hook that forwards panics to the configured OpenCode session.
@@ -273,6 +274,7 @@ pub fn install_panic_hook() {
             line,
             &format!("Panic: {panic_message}"),
             &format!("thread '{thread}' panicked"),
+            "",
             true,
         );
         previous(info);

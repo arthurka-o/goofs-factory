@@ -1631,7 +1631,7 @@
           },
           "content": {
             "type": "string",
-            "maxLength": 1024,
+            "maxLength": 65536,
             "minLength": 1
           }
         },
@@ -1660,7 +1660,7 @@
               },
               "text": {
                 "type": "string",
-                "maxLength": 1024,
+                "maxLength": 65536,
                 "minLength": 1
               }
             },

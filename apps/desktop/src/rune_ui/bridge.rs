@@ -257,6 +257,7 @@ struct Notice {
     file: &'static str,
     line: u32,
     report: bool,
+    context: Option<String>,
 }
 
 impl Notice {
@@ -268,6 +269,7 @@ impl Notice {
             file: "",
             line: 0,
             report: false,
+            context: None,
         }
     }
 
@@ -279,6 +281,7 @@ impl Notice {
             file: "",
             line: 0,
             report: false,
+            context: None,
         }
     }
 
@@ -292,6 +295,7 @@ impl Notice {
             file: location.file(),
             line: location.line(),
             report: true,
+            context: None,
         }
     }
 
@@ -303,6 +307,7 @@ impl Notice {
             file: "",
             line: 0,
             report: false,
+            context: None,
         }
     }
 
@@ -314,6 +319,7 @@ impl Notice {
             file: "",
             line: 0,
             report: false,
+            context: None,
         }
     }
 }
@@ -342,6 +348,13 @@ fn agent_error_notice(title: &str, error: AgentError) -> Notice {
     }
 }
 
+fn with_error_context(mut notice: Notice, context: String) -> Notice {
+    if notice.report {
+        notice.context = Some(context);
+    }
+    notice
+}
+
 fn emit_notices(events: &Sender<Event>, notices: Vec<Notice>) {
     for notice in notices {
         if notice.level == Level::Error && notice.report {
@@ -350,6 +363,7 @@ fn emit_notices(events: &Sender<Event>, notices: Vec<Notice>) {
                 notice.line,
                 &notice.title,
                 &notice.detail,
+                notice.context.as_deref().unwrap_or(""),
             );
         }
         let _ = events.send(Event::Notice {
@@ -451,6 +465,7 @@ impl Worker {
                         0,
                         &format!("Goof failed: {}", goof.name),
                         error,
+                        &format!("Goof: {} ({})", goof.name, goof.id),
                     );
                 }
             }
@@ -869,7 +884,13 @@ impl Worker {
                     format!("{} approval(s) pending", turn.pending.len()),
                 )),
                 Ok(_) => {}
-                Err(error) => notices.push(agent_error_notice("The message was not sent", error)),
+                Err(error) => {
+                    let notice = agent_error_notice("The message was not sent", error);
+                    notices.push(with_error_context(
+                        notice,
+                        format!("Session: {}\nUser prompt: {prompt}", session.id),
+                    ));
+                }
             }
         }
         self.invalidate();
@@ -915,7 +936,13 @@ impl Worker {
                     Vec::new()
                 }
             }
-            Err(error) => vec![agent_error_notice("The message was not sent", error)],
+            Err(error) => {
+                let notice = agent_error_notice("The message was not sent", error);
+                vec![with_error_context(
+                    notice,
+                    format!("Session: {session_id}\nUser message: {text}"),
+                )]
+            }
         }
     }
 
@@ -929,7 +956,13 @@ impl Worker {
         };
         match agent.queue_message(session_id, text) {
             Ok(_) => vec![Notice::info("Message queued", text.to_string())],
-            Err(error) => vec![agent_error_notice("The message was not queued", error)],
+            Err(error) => {
+                let notice = agent_error_notice("The message was not queued", error);
+                vec![with_error_context(
+                    notice,
+                    format!("Session: {session_id}\nUser message: {text}"),
+                )]
+            }
         }
     }
 
@@ -943,7 +976,13 @@ impl Worker {
         };
         match agent.steer_session(session_id, text) {
             Ok(()) => vec![Notice::info("Steering note queued", text.to_string())],
-            Err(error) => vec![agent_error_notice("The steer was not queued", error)],
+            Err(error) => {
+                let notice = agent_error_notice("The steer was not queued", error);
+                vec![with_error_context(
+                    notice,
+                    format!("Session: {session_id}\nUser message: {text}"),
+                )]
+            }
         }
     }
 

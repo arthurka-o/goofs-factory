@@ -175,6 +175,8 @@ pub struct Ui {
     pub composer: TextEdit,
     /// The create-a-goof prompt of the Dashboard.
     pub dashboard_prompt: TextEdit,
+    /// The title of the goof currently being created, while the first snapshot is pending.
+    pub creating_title: Option<String>,
     /// The input of a panel node the tree did not declare.
     pub panel_blank: TextEdit,
     /// The inputs of the panel nodes, keyed by panel and node.
@@ -228,6 +230,7 @@ impl Ui {
             palette_selected: 0,
             composer: TextEdit::default(),
             dashboard_prompt: TextEdit::default(),
+            creating_title: None,
             panel_blank: TextEdit::default(),
             panel_inputs: HashMap::new(),
             inputs: HashMap::from([
@@ -427,6 +430,7 @@ impl Ui {
         self.dashboard_prompt = TextEdit::default();
         self.composer = TextEdit::default();
         let title = prompt_title(&prompt);
+        self.creating_title = Some(title.clone());
         self.goto(Screen::Customize);
         self.send(Command::SessionCreate {
             title,
@@ -521,6 +525,7 @@ impl Ui {
             return;
         }
         self.composer = TextEdit::default();
+        self.creating_title = Some(goof_name.to_string());
         self.focus.goof_id = Some(goof_id.to_string());
         self.send(Command::SessionCreate {
             title: goof_name.to_string(),
@@ -655,6 +660,7 @@ fn poll(state: &mut Ui, now: f64, tx: &mut Tx) -> bool {
                 for entry in state.pending.values_mut() {
                     entry.settled = true;
                 }
+                state.creating_title = None;
             }
         }
     }

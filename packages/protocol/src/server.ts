@@ -20,10 +20,13 @@ export const GatewayOperation = Schema.Literals(["llm.complete", "tts.speak"]).a
   identifier: "GatewayOperation",
 })
 
+/** Longest managed gateway text; goof builds return whole source-file maps. */
+const GatewayText = () => BoundedString(65_536)
+
 /** One chat message sent to the managed gateway. */
 export const GatewayMessage = Schema.Struct({
   role: Schema.Literals(["system", "user", "assistant"]),
-  content: Text(),
+  content: GatewayText(),
 }).annotate({ identifier: "GatewayMessage" })
 
 /** Input of a managed gateway call. */
@@ -50,7 +53,7 @@ export const GatewayRequest = Schema.Struct({
 /** Output of a managed gateway call. */
 export const GatewayOutput = Schema.TaggedUnion({
   "llm.complete": {
-    text: Text(),
+    text: GatewayText(),
   },
   "tts.speak": {
     audioUrl: Optional(BoundedString(512)),

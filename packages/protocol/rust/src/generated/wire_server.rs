@@ -26,7 +26,7 @@ pub struct GatewayMessage {
 
 impl GatewayMessage {
     pub fn validate(&self) -> Result<(), ContractError> {
-        check_string(&self.content, "content", 1, 1024)?;
+        check_string(&self.content, "content", 1, 65536)?;
         Ok(())
     }
 }
@@ -109,7 +109,7 @@ impl GatewayOutput {
     pub fn validate(&self) -> Result<(), ContractError> {
         match self {
             Self::LlmComplete { text } => {
-                check_string(&text, "text", 1, 1024)?;
+                check_string(&text, "text", 1, 65536)?;
             }
             Self::TtsSpeak {
                 audio_url,
