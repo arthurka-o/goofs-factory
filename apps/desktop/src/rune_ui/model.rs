@@ -46,6 +46,7 @@ pub const KEY_TTS_VENDOR: &str = "integration.tts.vendor";
 pub const KEY_TTS_ACCOUNT: &str = "integration.tts.account";
 pub const KEY_TTS_BUDGET: &str = "integration.tts.budget";
 pub const KEY_SERVER_URL: &str = "integration.server.url";
+pub const KEY_SERVER_MODE: &str = crate::integrations::SERVER_MODE_SETTING;
 
 /// The handles the background worker reads the core through.
 #[derive(Clone)]
@@ -318,6 +319,7 @@ pub struct UsageRow {
 /// The server account row of the integrations page.
 #[derive(Debug, Clone, Default)]
 pub struct ServerRow {
+    pub mode: String,
     pub url: String,
     pub configured: bool,
     pub connected: bool,
@@ -985,8 +987,19 @@ fn integrations(ctx: &CoreCtx, probe: &Probe, focus: &Focus) -> Integrations {
         ctx.paths.resources.clone(),
     );
     let server_status = server.status();
+    let server_mode = setting_or(
+        ctx,
+        KEY_SERVER_MODE,
+        crate::integrations::SERVER_MODE_MANAGED,
+    );
+    let server_url = if server_mode == crate::integrations::SERVER_MODE_SELF_HOSTED {
+        setting_or(ctx, KEY_SERVER_URL, &server_status.base_url.clone())
+    } else {
+        server_status.base_url.clone()
+    };
     let server = ServerRow {
-        url: setting_or(ctx, KEY_SERVER_URL, &server_status.base_url.clone()),
+        mode: server_mode,
+        url: server_url,
         configured: server_status.configured,
         connected: server_status.connected,
         account_id: server_status.account_id,
@@ -1063,7 +1076,7 @@ fn integrations(ctx: &CoreCtx, probe: &Probe, focus: &Focus) -> Integrations {
         server,
         service,
         llm: ModelRow {
-            mode: setting_or(ctx, KEY_LLM_MODE, "byok"),
+            mode: setting_or(ctx, KEY_LLM_MODE, "managed"),
             key_set: key_set(&llm_vendor, &llm_account),
             vendor: llm_vendor.clone(),
             model: llm_model,
@@ -1072,7 +1085,7 @@ fn integrations(ctx: &CoreCtx, probe: &Probe, focus: &Focus) -> Integrations {
             spent: llm_spent,
         },
         tts: ModelRow {
-            mode: setting_or(ctx, KEY_TTS_MODE, "byok"),
+            mode: setting_or(ctx, KEY_TTS_MODE, "managed"),
             key_set: key_set(&tts_vendor, &tts_account),
             vendor: tts_vendor.clone(),
             model: String::new(),

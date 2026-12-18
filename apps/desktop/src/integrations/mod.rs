@@ -33,9 +33,10 @@ pub use obs::{
     ObsWebSocketClient, ObsWrite, ObsWriteMode, auth_string,
 };
 pub use server::{
-    ACCOUNT_SETTING, AccountMeta, AccountStatus, DEFAULT_SERVER_URL, SERVER_URL_ENV,
-    SERVER_URL_SETTING, ServerAuthorization, ServerClient, ServerError, UPDATE_MANIFEST_SETTING,
-    UPDATE_PUBKEY_ENV, UPDATE_PUBKEY_FILE, UPDATE_SEQUENCE_PREFIX, verify_update_manifest,
+    ACCOUNT_SETTING, AccountMeta, AccountStatus, DEFAULT_SERVER_URL, SERVER_MODE_MANAGED,
+    SERVER_MODE_SELF_HOSTED, SERVER_MODE_SETTING, SERVER_URL_ENV, SERVER_URL_SETTING,
+    ServerAuthorization, ServerClient, ServerError, UPDATE_MANIFEST_SETTING, UPDATE_PUBKEY_ENV,
+    UPDATE_PUBKEY_FILE, UPDATE_SEQUENCE_PREFIX, verify_update_manifest,
 };
 pub use support::{
     Background, RateLimiter, RecentIds, StopSignal, http_client, is_loopback_url, join_url, now_ms,

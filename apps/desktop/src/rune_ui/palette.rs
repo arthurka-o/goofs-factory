@@ -227,23 +227,24 @@ fn all_entries(state: &Ui) -> Vec<Entry> {
             ),
         ),
         (
-            "Open Server & Updates",
-            "server account sync updates release library",
+            "Open Library & Updates",
+            "library sync updates release curated",
             SettingsPage::Updates,
+            "Integration · curated library and updates".to_string(),
+        ),
+        (
+            "Open AI service",
+            "ai service account managed self-hosted sign in sign out",
+            SettingsPage::Models,
             format!(
-                "Integration · account {}",
+                "Integration · {} {}",
+                integrations.server.mode,
                 if integrations.server.connected {
                     "signed in"
                 } else {
                     "signed out"
                 }
             ),
-        ),
-        (
-            "Open Models & Voice",
-            "models llm tts voice audio key budget",
-            SettingsPage::Models,
-            "Integration · managed keys and usage".to_string(),
         ),
         (
             "Open Local service",

@@ -90,6 +90,7 @@ pub struct Config {
     pub fake_upstream: bool,
     pub fake_delay: Duration,
     pub llm_max_output_tokens: i64,
+    pub llm_model: Option<String>,
     pub llm_reasoning_effort: Option<String>,
     pub gateway_max_request_bytes: usize,
     pub upstream_timeout: Duration,
@@ -258,22 +259,28 @@ impl Config {
                 integer("GATEWAY_FAKE_DELAY_MS", 0, 600_000, 1500)? as u64
             ),
             llm_max_output_tokens: integer("LLM_MAX_OUTPUT_TOKENS", 1, 1_000_000, 4096)?,
+            llm_model: optional("LLM_MODEL", ""),
             llm_reasoning_effort: optional("LLM_REASONING_EFFORT", "")
                 .map(|value| {
                     let lower = value.to_ascii_lowercase();
+                    if lower == "default" {
+                        return Ok(None);
+                    }
                     if matches!(
                         lower.as_str(),
                         "none" | "low" | "medium" | "high" | "xhigh" | "max"
                     ) {
-                        Ok(lower)
+                        Ok(Some(lower))
                     } else {
                         Err(ConfigError::Invalid {
                             name: "LLM_REASONING_EFFORT",
-                            reason: "one of none, low, medium, high, xhigh or max".to_string(),
+                            reason: "one of default, none, low, medium, high, xhigh or max"
+                                .to_string(),
                         })
                     }
                 })
-                .transpose()?,
+                .transpose()?
+                .flatten(),
             gateway_max_request_bytes: integer(
                 "GATEWAY_MAX_REQUEST_BYTES",
                 1024,

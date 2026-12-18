@@ -23,6 +23,12 @@ pub const DEFAULT_SERVER_URL: &str = "http://127.0.0.1:8787";
 pub const SERVER_URL_ENV: &str = "GOOFS_SERVER_URL";
 /// Settings key of the server origin.
 pub const SERVER_URL_SETTING: &str = "integration.server.url";
+/// Settings key of the server connection mode.
+pub const SERVER_MODE_SETTING: &str = "integration.server.mode";
+/// The official Goofs Factory server.
+pub const SERVER_MODE_MANAGED: &str = "managed";
+/// A server the user hosts.
+pub const SERVER_MODE_SELF_HOSTED: &str = "self-hosted";
 /// Settings key of the cached account metadata.
 pub const ACCOUNT_SETTING: &str = "account.session";
 /// Settings key of the remembered update sequence per channel prefix.
@@ -122,6 +128,7 @@ pub struct UpdateInstallState {
 pub struct AccountStatus {
     pub configured: bool,
     pub connected: bool,
+    pub mode: String,
     pub base_url: String,
     pub account_id: String,
     pub email: Option<String>,
@@ -205,20 +212,36 @@ impl ServerClient {
         }
     }
 
-    /// The configured server origin from the settings or environment.
-    pub fn base_url(&self) -> Result<String, ServerError> {
-        let stored = self
-            .storage
-            .setting(SERVER_URL_SETTING)
+    /// The connection mode: the official server or a self-hosted one.
+    pub fn mode(&self) -> String {
+        self.storage
+            .setting(SERVER_MODE_SETTING)
             .ok()
             .flatten()
-            .filter(|value| !value.trim().is_empty());
+            .map(|value| value.trim().to_ascii_lowercase())
+            .filter(|value| value == SERVER_MODE_SELF_HOSTED)
+            .map(|_| SERVER_MODE_SELF_HOSTED.to_string())
+            .unwrap_or_else(|| SERVER_MODE_MANAGED.to_string())
+    }
+
+    /// The configured server origin from the settings or environment.
+    pub fn base_url(&self) -> Result<String, ServerError> {
         let env = std::env::var(SERVER_URL_ENV)
             .ok()
             .filter(|value| !value.trim().is_empty());
-        let raw = stored
-            .or(env)
-            .unwrap_or_else(|| DEFAULT_SERVER_URL.to_string());
+        let raw = if self.mode() == SERVER_MODE_SELF_HOSTED {
+            let stored = self
+                .storage
+                .setting(SERVER_URL_SETTING)
+                .ok()
+                .flatten()
+                .filter(|value| !value.trim().is_empty());
+            stored
+                .or(env)
+                .unwrap_or_else(|| DEFAULT_SERVER_URL.to_string())
+        } else {
+            env.unwrap_or_else(|| DEFAULT_SERVER_URL.to_string())
+        };
         let trimmed = raw.trim().trim_end_matches('/').to_string();
         validate_base(&trimmed)?;
         Ok(trimmed)
@@ -286,6 +309,7 @@ impl ServerClient {
         AccountStatus {
             configured,
             connected,
+            mode: self.mode(),
             base_url,
             account_id: meta
                 .as_ref()
