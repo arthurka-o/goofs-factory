@@ -27,6 +27,7 @@ const cargoEnv = {
 
 let app = null;
 let stopping = false;
+let restarting = false;
 
 const sleep = (ms) => new Promise((resolveSleep) => setTimeout(resolveSleep, ms));
 
@@ -69,6 +70,19 @@ function differences(before, after) {
   return changed;
 }
 
+function stageResources() {
+  const script = join(repoRoot, "scripts", "stage-resources.mjs");
+  if (!existsSync(script)) return;
+  const result = spawnSync(process.execPath, [script], {
+    cwd: repoRoot,
+    env: cargoEnv,
+    stdio: "inherit",
+  });
+  if (result.status !== 0) {
+    console.error("dev: resource staging failed; using the existing resources");
+  }
+}
+
 function build() {
   console.log("dev: building goofs-desktop...");
   const result = spawnSync("cargo", ["build", "-p", "goofs-desktop"], {
@@ -76,7 +90,9 @@ function build() {
     env: cargoEnv,
     stdio: "inherit",
   });
-  return result.status === 0;
+  if (result.status !== 0) return false;
+  stageResources();
+  return true;
 }
 
 async function stopApp() {
@@ -106,7 +122,16 @@ function startApp() {
     console.error("dev: binary not found: " + binary);
     return;
   }
-  app = spawn(binary, appArgs, { cwd: repoRoot, env: process.env, stdio: "inherit" });
+  const child = spawn(binary, appArgs, { cwd: repoRoot, env: process.env, stdio: "inherit" });
+  app = child;
+  child.once("exit", (code, signal) => {
+    if (app === child) app = null;
+    if (restarting || stopping) return;
+    if (code !== 0 && signal === null) {
+      console.error("dev: app exited with code " + code);
+    }
+    void shutdown(code ?? (signal ? 1 : 0));
+  });
 }
 
 async function restart() {
@@ -114,20 +139,22 @@ async function restart() {
     console.error("dev: build failed; keeping the previous app running until the next edit");
     return;
   }
+  restarting = true;
   await stopApp();
   startApp();
+  restarting = false;
   console.log("dev: restarted");
 }
 
-async function shutdown() {
+async function shutdown(code = 0) {
   if (stopping) return;
   stopping = true;
   await stopApp();
-  process.exit(0);
+  process.exit(code);
 }
 
-process.on("SIGINT", shutdown);
-process.on("SIGTERM", shutdown);
+process.on("SIGINT", () => void shutdown(0));
+process.on("SIGTERM", () => void shutdown(0));
 
 console.log("dev: watching " + watched.map((path) => relative(repoRoot, path)).join(", "));
 if (build()) startApp();
