@@ -42,4 +42,8 @@ else
   log "node not found; skipping resource staging"
 fi
 
-exec "$ROOT/target/debug/goofs-factory" "$@"
+if [ -t 1 ]; then
+  exec node "$ROOT/scripts/dev-desktop.mjs" "$@"
+else
+  exec node "$ROOT/scripts/dev-desktop.mjs" "$@" >> "$LOG" 2>&1
+fi
