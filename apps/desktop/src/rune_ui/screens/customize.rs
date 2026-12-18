@@ -5,8 +5,8 @@ use rune::{El, col, el, row, text};
 use crate::rune_ui::app::page_header;
 use crate::rune_ui::theme::{BUBBLE, MD, Pal, ROW_RADIUS, Tone, UI, UI_MED, UI_SMALL};
 use crate::rune_ui::widgets::{
-    badge, button, card, code, divider, empty, key_value, list_row, neutral_button, prose, section,
-    status_dot, titled_card,
+    badge, button, button_state, card, code, divider, empty, empty_action, key_value, list_row,
+    neutral_button, neutral_button_state, prose, section, status_dot, titled_card,
 };
 use crate::rune_ui::{Command, Layout, Ui};
 
@@ -125,13 +125,23 @@ fn conversation(state: &Ui, pal: &Pal) -> El {
                         .max_w(340.0)
                         .on_edit(|s: &mut Ui| &mut s.rename_title),
                 )
-                .child(neutral_button(pal, "Rename").on_press(move |s: &mut Ui| {
-                    let title = s.rename_title.text.clone();
-                    s.send(Command::SessionRename {
-                        session_id: session_id.clone(),
-                        title,
-                    });
-                })),
+                .child(
+                    neutral_button_state(
+                        pal,
+                        "Rename",
+                        state.is_pending(&format!("rename:{session_id}")),
+                    )
+                    .on_press(move |s: &mut Ui| {
+                        let title = s.rename_title.text.clone();
+                        s.dispatch(
+                            format!("rename:{}", session_id),
+                            Command::SessionRename {
+                                session_id: session_id.clone(),
+                                title,
+                            },
+                        );
+                    }),
+                ),
         );
     }
     out.child(transcript(state, pal))
@@ -229,7 +239,11 @@ fn sessions_column(state: &Ui, pal: &Pal) -> El {
         .on_edit(|s: &mut Ui| s.input_mut("customize.sessionSearch")),
     );
     if state.snapshot.sessions.is_empty() {
-        out = out.child(empty(pal, "No session yet"));
+        out = out.child(empty_action(
+            pal,
+            "No session yet",
+            button(pal, "New goof").on_press(|s: &mut Ui| s.new_goof()),
+        ));
         return out;
     }
     let sessions = filtered_sessions(state);
@@ -334,7 +348,11 @@ fn composer(state: &Ui, pal: &Pal) -> El {
         .find(|session| Some(session.id.as_str()) == state.focus.session_id.as_deref())
         .cloned();
     let Some(session) = session else {
-        return card(pal).child(empty(pal, "Pick a session to write to it"));
+        return card(pal).child(empty_action(
+            pal,
+            "Pick a session to write to it",
+            button(pal, "New goof").on_press(|s: &mut Ui| s.new_goof()),
+        ));
     };
     let send_id = session.id.clone();
     let queue_id = session.id.clone();
@@ -342,6 +360,16 @@ fn composer(state: &Ui, pal: &Pal) -> El {
     let cancel_id = session.id.clone();
     let model = session.model.clone();
     let running = matches!(session.status.as_str(), "running" | "waiting_approval");
+    let send_key = format!("send:{}", session.id);
+    let queue_key = format!("queue:{}", session.id);
+    let steer_key = format!("steer:{}", session.id);
+    let cancel_key = format!("cancel:{}", session.id);
+    let action_key = if running {
+        queue_key.clone()
+    } else {
+        send_key.clone()
+    };
+    let action_pending = state.is_pending(&action_key);
 
     col()
         .w_full()
@@ -384,39 +412,59 @@ fn composer(state: &Ui, pal: &Pal) -> El {
                 .flex_wrap()
                 .child(model_selector(state, pal))
                 .child(el().grow(1.0))
-                .child(neutral_button(pal, "Steer").on_press(move |s: &mut Ui| {
-                    let text = s.composer.text.clone();
-                    s.composer.text.clear();
-                    s.send(Command::SessionSteer {
-                        session_id: steer_id.clone(),
-                        text,
-                    })
-                }))
                 .child(
-                    button(pal, if running { "Queue" } else { "Send" }).on_press(
+                    neutral_button_state(pal, "Steer", state.is_pending(&steer_key)).on_press(
                         move |s: &mut Ui| {
                             let text = s.composer.text.clone();
+                            if !s.begin_action(format!("steer:{}", steer_id)) {
+                                return;
+                            }
                             s.composer.text.clear();
+                            s.send(Command::SessionSteer {
+                                session_id: steer_id.clone(),
+                                text,
+                            });
+                        },
+                    ),
+                )
+                .child(
+                    button_state(pal, if running { "Queue" } else { "Send" }, action_pending)
+                        .on_press(move |s: &mut Ui| {
+                            let text = s.composer.text.clone();
                             if running {
+                                if !s.begin_action(format!("queue:{}", queue_id)) {
+                                    return;
+                                }
+                                s.composer.text.clear();
                                 s.send(Command::SessionQueue {
                                     session_id: queue_id.clone(),
                                     text,
                                 });
                             } else {
+                                if !s.begin_action(format!("send:{}", send_id)) {
+                                    return;
+                                }
+                                s.composer.text.clear();
                                 s.send(Command::SessionSend {
                                     session_id: send_id.clone(),
                                     text,
                                     model: model.clone(),
                                 });
                             }
+                        }),
+                )
+                .child(
+                    neutral_button_state(pal, "Cancel", state.is_pending(&cancel_key)).on_press(
+                        move |s: &mut Ui| {
+                            s.dispatch(
+                                format!("cancel:{}", cancel_id),
+                                Command::SessionCancel {
+                                    session_id: cancel_id.clone(),
+                                },
+                            );
                         },
                     ),
-                )
-                .child(neutral_button(pal, "Cancel").on_press(move |s: &mut Ui| {
-                    s.send(Command::SessionCancel {
-                        session_id: cancel_id.clone(),
-                    })
-                })),
+                ),
         )
         .child(status_dot(
             pal,
@@ -521,24 +569,40 @@ fn candidates_card(state: &Ui, pal: &Pal) -> El {
         let mut actions = row().w_full().min_w(0.0).gap(8.0).flex_wrap();
         if candidate.ready {
             let id = candidate.id.clone();
+            let accept_key = format!("accept:{}", candidate.id);
             let accept_tests = candidate.test_diff;
             let accept_view = candidate.view_changed;
             let reset_state = candidate.requires_reset;
-            actions = actions.child(button(pal, "Accept").on_press(move |s: &mut Ui| {
-                s.send(Command::GoofAccept {
-                    candidate_id: id.clone(),
-                    accept_test_changes: accept_tests,
-                    accept_view_change: accept_view,
-                    reset_state,
-                })
-            }));
+            actions = actions.child(
+                button_state(pal, "Accept", state.is_pending(&accept_key)).on_press(
+                    move |s: &mut Ui| {
+                        s.dispatch(
+                            format!("accept:{}", id),
+                            Command::GoofAccept {
+                                candidate_id: id.clone(),
+                                accept_test_changes: accept_tests,
+                                accept_view_change: accept_view,
+                                reset_state,
+                            },
+                        );
+                    },
+                ),
+            );
         }
         let reject_id = candidate.id.clone();
-        actions = actions.child(neutral_button(pal, "Reject").on_press(move |s: &mut Ui| {
-            s.send(Command::GoofReject {
-                candidate_id: reject_id.clone(),
-            })
-        }));
+        let reject_key = format!("reject:{}", candidate.id);
+        actions = actions.child(
+            neutral_button_state(pal, "Reject", state.is_pending(&reject_key)).on_press(
+                move |s: &mut Ui| {
+                    s.dispatch(
+                        format!("reject:{}", reject_id),
+                        Command::GoofReject {
+                            candidate_id: reject_id.clone(),
+                        },
+                    );
+                },
+            ),
+        );
         out = out.child(actions);
     }
     out
@@ -586,18 +650,38 @@ fn approvals_card(state: &Ui, pal: &Pal) -> El {
                 .min_w(0.0)
                 .gap(8.0)
                 .flex_wrap()
-                .child(neutral_button(pal, "Allow").on_press(move |s: &mut Ui| {
-                    s.send(Command::ApprovalDecide {
-                        id: allow_id.clone(),
-                        allow: true,
-                    })
-                }))
-                .child(neutral_button(pal, "Deny").on_press(move |s: &mut Ui| {
-                    s.send(Command::ApprovalDecide {
-                        id: deny_id.clone(),
-                        allow: false,
-                    })
-                })),
+                .child(
+                    neutral_button_state(
+                        pal,
+                        "Allow",
+                        state.is_pending(&format!("approval:{allow_id}:true")),
+                    )
+                    .on_press(move |s: &mut Ui| {
+                        s.dispatch(
+                            format!("approval:{}:true", allow_id),
+                            Command::ApprovalDecide {
+                                id: allow_id.clone(),
+                                allow: true,
+                            },
+                        );
+                    }),
+                )
+                .child(
+                    neutral_button_state(
+                        pal,
+                        "Deny",
+                        state.is_pending(&format!("approval:{deny_id}:false")),
+                    )
+                    .on_press(move |s: &mut Ui| {
+                        s.dispatch(
+                            format!("approval:{}:false", deny_id),
+                            Command::ApprovalDecide {
+                                id: deny_id.clone(),
+                                allow: false,
+                            },
+                        );
+                    }),
+                ),
         );
     }
     out
@@ -669,42 +753,90 @@ fn waiting_card(state: &Ui, pal: &Pal) -> El {
             .or_else(|| snapshot.files.first().cloned());
         let mut actions = row().w_full().gap(8.0).flex_wrap();
         if snapshot.status == "awaiting_approval" && !codemode_id.is_empty() {
+            let allow_key = format!("codemode:{codemode_id}:true");
+            let deny_key = format!("codemode:{codemode_id}:false");
+            let cancel_key = format!("codemode-cancel:{codemode_id}");
             actions = actions
-                .child(neutral_button(pal, "Allow").on_press(move |s: &mut Ui| {
-                    s.send(Command::CodemodeDecide {
-                        codemode_id: allow_codemode.clone(),
-                        allow: true,
-                    });
-                }))
-                .child(neutral_button(pal, "Deny").on_press(move |s: &mut Ui| {
-                    s.send(Command::CodemodeDecide {
-                        codemode_id: deny_codemode.clone(),
-                        allow: false,
-                    });
-                }))
-                .child(neutral_button(pal, "Cancel").on_press(move |s: &mut Ui| {
-                    s.send(Command::CodemodeCancel {
-                        codemode_id: cancel_codemode.clone(),
-                    });
-                }));
+                .child(
+                    neutral_button_state(pal, "Allow", state.is_pending(&allow_key)).on_press(
+                        move |s: &mut Ui| {
+                            s.dispatch(
+                                format!("codemode:{}:true", allow_codemode),
+                                Command::CodemodeDecide {
+                                    codemode_id: allow_codemode.clone(),
+                                    allow: true,
+                                },
+                            );
+                        },
+                    ),
+                )
+                .child(
+                    neutral_button_state(pal, "Deny", state.is_pending(&deny_key)).on_press(
+                        move |s: &mut Ui| {
+                            s.dispatch(
+                                format!("codemode:{}:false", deny_codemode),
+                                Command::CodemodeDecide {
+                                    codemode_id: deny_codemode.clone(),
+                                    allow: false,
+                                },
+                            );
+                        },
+                    ),
+                )
+                .child(
+                    neutral_button_state(pal, "Cancel", state.is_pending(&cancel_key)).on_press(
+                        move |s: &mut Ui| {
+                            s.dispatch(
+                                format!("codemode-cancel:{}", cancel_codemode),
+                                Command::CodemodeCancel {
+                                    codemode_id: cancel_codemode.clone(),
+                                },
+                            );
+                        },
+                    ),
+                );
         }
+        let undo_key = format!("undo:{}:{}", undo_session, undo_id);
+        let apply_key = format!("apply-session:{}", apply_session);
         actions = actions
-            .child(neutral_button(pal, "Undo").on_press(move |s: &mut Ui| {
-                s.send(Command::SessionUndo {
-                    session_id: undo_session.clone(),
-                    snapshot_id: undo_id.clone(),
-                });
-            }))
-            .child(neutral_button(pal, "Apply").on_press(move |s: &mut Ui| {
-                s.send(Command::SessionApply {
-                    session_id: apply_session.clone(),
-                });
-            }));
+            .child(
+                neutral_button_state(pal, "Undo", state.is_pending(&undo_key)).on_press(
+                    move |s: &mut Ui| {
+                        s.dispatch(
+                            format!("undo:{}:{}", undo_session, undo_id),
+                            Command::SessionUndo {
+                                session_id: undo_session.clone(),
+                                snapshot_id: undo_id.clone(),
+                            },
+                        );
+                    },
+                ),
+            )
+            .child(
+                neutral_button_state(pal, "Apply", state.is_pending(&apply_key)).on_press(
+                    move |s: &mut Ui| {
+                        s.dispatch(
+                            format!("apply-session:{}", apply_session),
+                            Command::SessionApply {
+                                session_id: apply_session.clone(),
+                            },
+                        );
+                    },
+                ),
+            );
         if let Some(path) = diff_path {
             let path = path.clone();
-            actions = actions.child(neutral_button(pal, "Diff").on_press(move |s: &mut Ui| {
-                s.send(Command::WorkspaceDiff { path: path.clone() });
-            }));
+            let diff_key = format!("diff:{path}");
+            actions = actions.child(
+                neutral_button_state(pal, "Diff", state.is_pending(&diff_key)).on_press(
+                    move |s: &mut Ui| {
+                        s.dispatch(
+                            format!("diff:{}", path),
+                            Command::WorkspaceDiff { path: path.clone() },
+                        );
+                    },
+                ),
+            );
         }
         out = out.child(actions);
     }

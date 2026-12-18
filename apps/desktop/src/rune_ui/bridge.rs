@@ -170,6 +170,12 @@ pub enum Command {
     GoofExport {
         goof_id: String,
     },
+    GoofFork {
+        goof_id: String,
+    },
+    GoofDelete {
+        goof_id: String,
+    },
     GoofImport {
         path: String,
     },
@@ -225,6 +231,8 @@ pub enum Event {
         title: String,
         detail: String,
     },
+    /// One queued command has finished applying.
+    Settled,
 }
 
 #[derive(Debug, Clone)]
@@ -533,6 +541,8 @@ impl Worker {
             Command::OverlayPair { instance_id } => self.overlay_pair(instance_id),
             Command::OverlayRotate { instance_id } => self.overlay_rotate(instance_id),
             Command::GoofExport { goof_id } => self.goof_export(&goof_id),
+            Command::GoofFork { goof_id } => self.goof_fork(&goof_id),
+            Command::GoofDelete { goof_id } => self.goof_delete(&goof_id),
             Command::GoofImport { path } => self.goof_import(&path),
             Command::ImportDecide {
                 session_id,
@@ -2092,6 +2102,29 @@ impl Worker {
         }
     }
 
+    fn goof_fork(&mut self, goof_id: &str) -> Vec<Notice> {
+        match self.state.services().goofs.fork_goof(goof_id, None) {
+            Ok(outcome) => {
+                self.invalidate();
+                vec![Notice::success(
+                    "Goof forked",
+                    format!("{} · from {goof_id}", outcome.id),
+                )]
+            }
+            Err(error) => vec![Notice::error("The goof was not forked", error.to_string())],
+        }
+    }
+
+    fn goof_delete(&mut self, goof_id: &str) -> Vec<Notice> {
+        match self.state.services().goofs.delete_goof(goof_id) {
+            Ok(()) => {
+                self.invalidate();
+                vec![Notice::success("Goof deleted", goof_id.to_string())]
+            }
+            Err(error) => vec![Notice::error("The goof was not deleted", error.to_string())],
+        }
+    }
+
     fn goof_import(&mut self, path: &str) -> Vec<Notice> {
         let bytes = match crate::goofs::fsutil::read_bounded(
             std::path::Path::new(path),
@@ -2488,6 +2521,7 @@ async fn run(
                             detail: notice.detail,
                         });
                     }
+                    let _ = events.send(Event::Settled);
                     publish(&worker, &events, &waker);
                 })
                 .await;

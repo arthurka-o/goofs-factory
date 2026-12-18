@@ -46,31 +46,68 @@ pub fn badge(pal: &Pal, label: &str, tone: Tone) -> El {
 
 /// The primary button: accent fill, 28 points high.
 pub fn button(pal: &Pal, label: &str) -> El {
-    row()
+    button_state(pal, label, false)
+}
+
+/// The primary button with a dimmed pending state.
+pub fn button_state(pal: &Pal, label: &str, pending: bool) -> El {
+    let mut out = row()
         .h(ROW_H)
         .px(11.0)
         .gap(6.0)
         .items_center()
         .radius(ROW_RADIUS)
-        .fill(pal.accent)
-        .child(text(label).font(UI_MED).color(pal.text_contrast))
+        .fill(if pending { pal.layer3 } else { pal.accent })
+        .child(text(label).font(UI_MED).color(if pending {
+            pal.text_faint
+        } else {
+            pal.text_contrast
+        }))
         .hover(pal.hover)
-        .press(pal.pressed)
+        .press(pal.pressed);
+    if pending {
+        out = out.child(text("…").font(UI_MED).color(pal.text_faint));
+    }
+    out
 }
 
 /// The neutral button: the neutral fill and a hairline ring.
 pub fn neutral_button(pal: &Pal, label: &str) -> El {
-    row()
+    neutral_button_state(pal, label, false)
+}
+
+/// The neutral button with a dimmed pending state.
+pub fn neutral_button_state(pal: &Pal, label: &str, pending: bool) -> El {
+    let mut out = row()
         .h(ROW_H)
         .px(11.0)
         .gap(6.0)
         .items_center()
         .radius(ROW_RADIUS)
-        .fill(pal.button_neutral)
-        .border(1.0, pal.border_base)
-        .child(text(label).font(UI_MED).color(pal.text))
+        .fill(if pending {
+            pal.layer1
+        } else {
+            pal.button_neutral
+        })
+        .border(
+            1.0,
+            if pending {
+                pal.border_muted
+            } else {
+                pal.border_base
+            },
+        )
+        .child(
+            text(label)
+                .font(UI_MED)
+                .color(if pending { pal.text_faint } else { pal.text }),
+        )
         .hover(pal.hover)
-        .press(pal.pressed)
+        .press(pal.pressed);
+    if pending {
+        out = out.child(text("…").font(UI_MED).color(pal.text_faint));
+    }
+    out
 }
 
 /// A text field: 28 points high, radius 6, an inner padding of 8.
@@ -133,6 +170,17 @@ pub fn empty(pal: &Pal, message: &str) -> El {
         .padding(32.0)
         .items_center()
         .child(text(message).font(MD).color(pal.text_muted))
+}
+
+/// The empty state of a list with a primary action.
+pub fn empty_action(pal: &Pal, message: &str, action: El) -> El {
+    col()
+        .w_full()
+        .gap(10.0)
+        .padding(32.0)
+        .items_center()
+        .child(text(message).font(MD).color(pal.text_muted))
+        .child(action)
 }
 
 /// A hairline between two groups.

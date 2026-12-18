@@ -9,8 +9,8 @@ use crate::rune_ui::model::{
 };
 use crate::rune_ui::theme::{Pal, Tone, UI, UI_MED, UI_SMALL};
 use crate::rune_ui::widgets::{
-    badge, button, divider, field, key_value, nav_row, neutral_button, section, status_dot,
-    titled_card,
+    badge, button_state, divider, field, key_value, nav_row, neutral_button, neutral_button_state,
+    section, status_dot, titled_card,
 };
 use crate::rune_ui::{Command, Layout, Ui};
 
@@ -392,28 +392,43 @@ fn twitch_card(state: &Ui, pal: &Pal) -> El {
             .min_w(0.0)
             .gap(8.0)
             .flex_wrap()
-            .child(neutral_button(pal, "Connect").on_press(|s: &mut Ui| {
-                let mut identity = s.input_text("twitch.identity");
-                if identity.trim().is_empty() {
-                    identity = s.snapshot.integrations.twitch.identity.clone();
-                } else {
-                    identity = identity.trim().to_string();
-                }
-                s.send(Command::TwitchConnect { identity });
-            }))
-            .child(neutral_button(pal, "Device code").on_press(|s: &mut Ui| {
-                let mut identity = s.input_text("twitch.identity");
-                if identity.trim().is_empty() {
-                    identity = s.snapshot.integrations.twitch.identity.clone();
-                } else {
-                    identity = identity.trim().to_string();
-                }
-                s.send(Command::TwitchDeviceCode { identity });
-            }))
-            .child(neutral_button(pal, "Check").on_press(|s: &mut Ui| s.send(Command::TwitchPoll)))
             .child(
-                neutral_button(pal, "Disconnect")
-                    .on_press(|s: &mut Ui| s.send(Command::TwitchDisconnect)),
+                neutral_button_state(pal, "Connect", state.is_pending("twitch-connect")).on_press(
+                    |s: &mut Ui| {
+                        let mut identity = s.input_text("twitch.identity");
+                        if identity.trim().is_empty() {
+                            identity = s.snapshot.integrations.twitch.identity.clone();
+                        } else {
+                            identity = identity.trim().to_string();
+                        }
+                        s.dispatch("twitch-connect", Command::TwitchConnect { identity });
+                    },
+                ),
+            )
+            .child(
+                neutral_button_state(pal, "Device code", state.is_pending("twitch-device"))
+                    .on_press(|s: &mut Ui| {
+                        let mut identity = s.input_text("twitch.identity");
+                        if identity.trim().is_empty() {
+                            identity = s.snapshot.integrations.twitch.identity.clone();
+                        } else {
+                            identity = identity.trim().to_string();
+                        }
+                        s.dispatch("twitch-device", Command::TwitchDeviceCode { identity });
+                    }),
+            )
+            .child(
+                neutral_button_state(pal, "Check", state.is_pending("twitch-poll")).on_press(
+                    |s: &mut Ui| {
+                        s.dispatch("twitch-poll", Command::TwitchPoll);
+                    },
+                ),
+            )
+            .child(
+                neutral_button_state(pal, "Disconnect", state.is_pending("twitch-disconnect"))
+                    .on_press(|s: &mut Ui| {
+                        s.dispatch("twitch-disconnect", Command::TwitchDisconnect);
+                    }),
             ),
     );
     out
@@ -487,23 +502,47 @@ fn server_account_card(state: &Ui, pal: &Pal) -> El {
             .min_w(0.0)
             .gap(8.0)
             .flex_wrap()
-            .child(neutral_button(pal, "Save URL").on_press(|s: &mut Ui| {
-                let url = s.input_text("server.url");
-                s.send(Command::SetSetting {
-                    key: KEY_SERVER_URL.to_string(),
-                    value: url,
-                });
-            }))
             .child(
-                neutral_button(pal, "Sign in").on_press(|s: &mut Ui| s.send(Command::ServerSignIn)),
+                neutral_button_state(pal, "Save URL", state.is_pending("server-url")).on_press(
+                    |s: &mut Ui| {
+                        let url = s.input_text("server.url");
+                        s.dispatch(
+                            "server-url",
+                            Command::SetSetting {
+                                key: KEY_SERVER_URL.to_string(),
+                                value: url,
+                            },
+                        );
+                    },
+                ),
             )
             .child(
-                neutral_button(pal, "Refresh")
-                    .on_press(|s: &mut Ui| s.send(Command::ServerRefresh)),
+                neutral_button_state(pal, "Sign in", state.is_pending("server-sign-in"))
+                    .on_press(|s: &mut Ui| {
+                        s.dispatch("server-sign-in", Command::ServerSignIn);
+                    }),
             )
             .child(
-                neutral_button(pal, "Sign out")
-                    .on_press(|s: &mut Ui| s.send(Command::ServerSignOut)),
+                neutral_button_state(pal, "Refresh", state.is_pending("server-refresh"))
+                    .on_press(|s: &mut Ui| {
+                        s.dispatch("server-refresh", Command::ServerRefresh);
+                    }),
+            )
+            .child(
+                neutral_button_state(
+                    pal,
+                    "Sign out",
+                    state.is_pending("server-sign-out"),
+                )
+                .on_press(|s: &mut Ui| {
+                    s.open_confirm(
+                        "Sign out of the server account?",
+                        "The window stops using the managed gateway and the curated library until you sign in again.",
+                        "Confirm sign out",
+                        "server-sign-out",
+                        Command::ServerSignOut,
+                    );
+                }),
             ),
     );
     out
@@ -516,7 +555,11 @@ fn library_sync_card(state: &Ui, pal: &Pal) -> El {
         Some("Signed curated artifacts cached from the server"),
     );
     out = out.child(row().w_full().min_w(0.0).gap(8.0).flex_wrap().child(
-        neutral_button(pal, "Sync library").on_press(|s: &mut Ui| s.send(Command::LibrarySync)),
+        neutral_button_state(pal, "Sync library", state.is_pending("library-sync")).on_press(
+            |s: &mut Ui| {
+                s.dispatch("library-sync", Command::LibrarySync);
+            },
+        ),
     ));
     if state.snapshot.curated.is_empty() {
         out = out.child(status_dot(
@@ -543,7 +586,11 @@ fn updates_card(state: &Ui, pal: &Pal) -> El {
         Some("The signed release channel of the app"),
     );
     out = out.child(row().w_full().min_w(0.0).gap(8.0).flex_wrap().child(
-        neutral_button(pal, "Check updates").on_press(|s: &mut Ui| s.send(Command::UpdatesCheck)),
+        neutral_button_state(pal, "Check updates", state.is_pending("updates-check")).on_press(
+            |s: &mut Ui| {
+                s.dispatch("updates-check", Command::UpdatesCheck);
+            },
+        ),
     ));
     if let Some(update) = state.snapshot.update.as_ref() {
         if update.available {
@@ -555,13 +602,27 @@ fn updates_card(state: &Ui, pal: &Pal) -> El {
             if let Some(path) = update.downloaded_path.as_ref() {
                 out = out.child(key_value(pal, "Downloaded", path));
                 out = out.child(
-                    neutral_button(pal, "Install update")
-                        .on_press(|s: &mut Ui| s.send(Command::UpdatesInstall)),
+                    neutral_button_state(pal, "Install update", state.is_pending("updates-install"))
+                        .on_press(|s: &mut Ui| {
+                            s.open_confirm(
+                                "Install the downloaded update?",
+                                "The app switches to the new release and keeps the previous one for rollback.",
+                                "Confirm install",
+                                "updates-install",
+                                Command::UpdatesInstall,
+                            );
+                        }),
                 );
             } else {
                 out = out.child(
-                    neutral_button(pal, "Download update")
-                        .on_press(|s: &mut Ui| s.send(Command::UpdatesDownload)),
+                    neutral_button_state(
+                        pal,
+                        "Download update",
+                        state.is_pending("updates-download"),
+                    )
+                    .on_press(|s: &mut Ui| {
+                        s.dispatch("updates-download", Command::UpdatesDownload);
+                    }),
                 );
             }
         } else {
@@ -582,8 +643,20 @@ fn updates_card(state: &Ui, pal: &Pal) -> El {
         .is_some_and(|update| update.rollback_available);
     if rollback_available {
         out = out.child(
-            neutral_button(pal, "Roll back update")
-                .on_press(|s: &mut Ui| s.send(Command::UpdatesRollback)),
+            neutral_button_state(
+                pal,
+                "Roll back update",
+                state.is_pending("updates-rollback"),
+            )
+            .on_press(|s: &mut Ui| {
+                s.open_confirm(
+                    "Roll back to the previous release?",
+                    "The current update is replaced by the previous installed release.",
+                    "Confirm roll back",
+                    "updates-rollback",
+                    Command::UpdatesRollback,
+                );
+            }),
         );
     }
     out
@@ -622,12 +695,15 @@ fn extensions_card(state: &Ui, pal: &Pal) -> El {
                 .min_w(0.0)
                 .on_edit(|s: &mut Ui| s.input_mut("extensions.path")),
             )
-            .child(neutral_button(pal, "Install pack").on_press(|s: &mut Ui| {
-                let path = s.input_text("extensions.path");
-                if !path.trim().is_empty() {
-                    s.send(Command::ExtensionInstall { path });
-                }
-            })),
+            .child(
+                neutral_button_state(pal, "Install pack", state.is_pending("extension-install"))
+                    .on_press(|s: &mut Ui| {
+                        let path = s.input_text("extensions.path");
+                        if !path.trim().is_empty() {
+                            s.dispatch("extension-install", Command::ExtensionInstall { path });
+                        }
+                    }),
+            ),
     );
     if extensions.is_empty() {
         out = out.child(status_dot(pal, "No extension is installed", Tone::Muted));
@@ -653,34 +729,67 @@ fn extensions_card(state: &Ui, pal: &Pal) -> El {
             let id = id.clone();
             let version = version.clone();
             let tree = tree.clone();
-            actions = actions.child(neutral_button(pal, "Withdraw").on_press(move |s: &mut Ui| {
-                s.send(Command::ExtensionConsent {
-                    id: id.clone(),
-                    version: version.clone(),
-                    tree_sha256: tree.clone(),
-                    granted: false,
-                })
-            }));
+            let consent_key = format!("extension-consent:{id}:{version}:false");
+            let title_id = id.clone();
+            let title_version = version.clone();
+            actions = actions.child(
+                neutral_button_state(pal, "Withdraw", state.is_pending(&consent_key)).on_press(
+                    move |s: &mut Ui| {
+                        let action_key = format!("extension-consent:{id}:{version}:false");
+                        s.open_confirm(
+                            "Withdraw this extension?",
+                            format!(
+                                "{}@{title_version} stops contributing until you allow it again.",
+                                title_id
+                            ),
+                            "Confirm withdraw",
+                            action_key,
+                            Command::ExtensionConsent {
+                                id: id.clone(),
+                                version: version.clone(),
+                                tree_sha256: tree.clone(),
+                                granted: false,
+                            },
+                        );
+                    },
+                ),
+            );
         } else {
             if extension.needs_consent {
                 let id = id.clone();
                 let version = version.clone();
                 let tree = tree.clone();
-                actions = actions.child(button(pal, "Allow").on_press(move |s: &mut Ui| {
-                    s.send(Command::ExtensionConsent {
-                        id: id.clone(),
-                        version: version.clone(),
-                        tree_sha256: tree.clone(),
-                        granted: true,
-                    })
-                }));
+                let allow_key = format!("extension-consent:{id}:{version}:true");
+                actions = actions.child(
+                    button_state(pal, "Allow", state.is_pending(&allow_key)).on_press(
+                        move |s: &mut Ui| {
+                            s.dispatch(
+                                format!("extension-consent:{}:{}:true", id, version),
+                                Command::ExtensionConsent {
+                                    id: id.clone(),
+                                    version: version.clone(),
+                                    tree_sha256: tree.clone(),
+                                    granted: true,
+                                },
+                            );
+                        },
+                    ),
+                );
             }
-            actions = actions.child(neutral_button(pal, "Reload").on_press(move |s: &mut Ui| {
-                s.send(Command::ExtensionReload {
-                    id: id.clone(),
-                    version: version.clone(),
-                })
-            }));
+            let reload_key = format!("extension-reload:{id}:{version}");
+            actions = actions.child(
+                neutral_button_state(pal, "Reload", state.is_pending(&reload_key)).on_press(
+                    move |s: &mut Ui| {
+                        s.dispatch(
+                            format!("extension-reload:{}:{}", id, version),
+                            Command::ExtensionReload {
+                                id: id.clone(),
+                                version: version.clone(),
+                            },
+                        );
+                    },
+                ),
+            );
         }
         out = out.child(actions);
     }
@@ -732,26 +841,64 @@ fn service_card(state: &Ui, pal: &Pal) -> El {
                 .map(|instance| instance.id.clone())
         });
     let rotate_instance = pair_instance.clone();
+    let pair_key = format!(
+        "pair:{}",
+        pair_instance
+            .clone()
+            .unwrap_or_else(|| "install".to_string())
+    );
     let mut buttons = row().w_full().min_w(0.0).gap(8.0).flex_wrap();
-    buttons = buttons.child(neutral_button(pal, "Issue pairing code").on_press(
-        move |s: &mut Ui| {
-            s.send(Command::OverlayPair {
-                instance_id: pair_instance.clone(),
-            })
-        },
-    ));
-    if let Some(instance) = rotate_instance {
-        buttons = buttons.child(neutral_button(pal, "Rotate instance key").on_press(
+    buttons = buttons.child(
+        neutral_button_state(pal, "Issue pairing code", state.is_pending(&pair_key)).on_press(
             move |s: &mut Ui| {
-                s.send(Command::OverlayRotate {
-                    instance_id: Some(instance.clone()),
-                })
+                let key = format!(
+                    "pair:{}",
+                    pair_instance
+                        .clone()
+                        .unwrap_or_else(|| "install".to_string())
+                );
+                s.dispatch(
+                    key,
+                    Command::OverlayPair {
+                        instance_id: pair_instance.clone(),
+                    },
+                );
             },
-        ));
+        ),
+    );
+    if let Some(instance) = rotate_instance {
+        let rotate_key = format!("rotate-instance:{instance}");
+        let pending = state.is_pending(&rotate_key);
+        buttons = buttons.child(
+            neutral_button_state(pal, "Rotate instance key", pending).on_press(
+                move |s: &mut Ui| {
+                    s.open_confirm(
+                        "Rotate the instance key?",
+                        "The current overlay capability of the instance stops working; update its browser sources.",
+                        "Confirm rotate key",
+                        format!("rotate-instance:{}", instance),
+                        Command::OverlayRotate {
+                            instance_id: Some(instance.clone()),
+                        },
+                    );
+                },
+            ),
+        );
     }
     buttons = buttons.child(
-        neutral_button(pal, "Rotate install key").on_press(|s: &mut Ui| {
-            s.send(Command::OverlayRotate { instance_id: None });
+        neutral_button_state(
+            pal,
+            "Rotate install key",
+            state.is_pending("rotate-install"),
+        )
+        .on_press(|s: &mut Ui| {
+            s.open_confirm(
+                "Rotate the install key?",
+                "Every existing overlay pairing stops working; pair each instance again.",
+                "Confirm rotate key",
+                "rotate-install",
+                Command::OverlayRotate { instance_id: None },
+            );
         }),
     );
     out = out.child(buttons);
@@ -911,25 +1058,40 @@ fn obs_card(state: &Ui, pal: &Pal) -> El {
             .min_w(0.0)
             .gap(8.0)
             .flex_wrap()
-            .child(neutral_button(pal, "Connect").on_press(|s: &mut Ui| {
-                let url = s.input_text("obs.url");
-                let password = s.input_text("obs.password");
-                let write_mode = s.snapshot.integrations.obs.write_mode.clone();
-                s.input_mut("obs.password").text.clear();
-                s.send(Command::ObsConnect {
-                    url,
-                    password: if password.is_empty() {
-                        None
-                    } else {
-                        Some(password)
-                    },
-                    write_mode,
-                })
-            }))
-            .child(neutral_button(pal, "Probe").on_press(|s: &mut Ui| s.send(Command::ObsRefresh)))
             .child(
-                neutral_button(pal, "Reset OBS state")
-                    .on_press(|s: &mut Ui| s.send(Command::ObsReset)),
+                neutral_button_state(pal, "Connect", state.is_pending("obs-connect")).on_press(
+                    |s: &mut Ui| {
+                        let url = s.input_text("obs.url");
+                        let password = s.input_text("obs.password");
+                        let write_mode = s.snapshot.integrations.obs.write_mode.clone();
+                        if !s.begin_action("obs-connect") {
+                            return;
+                        }
+                        s.input_mut("obs.password").text.clear();
+                        s.send(Command::ObsConnect {
+                            url,
+                            password: if password.is_empty() {
+                                None
+                            } else {
+                                Some(password)
+                            },
+                            write_mode,
+                        });
+                    },
+                ),
+            )
+            .child(
+                neutral_button_state(pal, "Probe", state.is_pending("obs-probe")).on_press(
+                    |s: &mut Ui| {
+                        s.dispatch("obs-probe", Command::ObsRefresh);
+                    },
+                ),
+            )
+            .child(
+                neutral_button_state(pal, "Reset OBS state", state.is_pending("obs-reset"))
+                    .on_press(|s: &mut Ui| {
+                        s.dispatch("obs-reset", Command::ObsReset);
+                    }),
             ),
     );
     out

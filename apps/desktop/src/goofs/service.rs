@@ -465,6 +465,20 @@ impl GoofService {
         Ok(outcome)
     }
 
+    /// Removes a workspace goof and its pin; built-in sources are never touched.
+    pub fn delete_goof(&self, goof_id: &str) -> GoofResult<()> {
+        let dir = self.inner.workspace.goof_dir(goof_id)?;
+        if !dir.is_dir() {
+            return Err(
+                GoofError::new("invalid_request", "built-in goofs cannot be deleted")
+                    .with_path(goof_id.to_string()),
+            );
+        }
+        self.inner.workspace.remove_goof(goof_id)?;
+        let _ = self.inner.records_storage().delete_goof_workspace(goof_id);
+        Ok(())
+    }
+
     /// Makes a curated goof editable by copying it into the workspace on its first edit.
     pub fn prepare_edit(&self, goof_id: &str) -> GoofResult<GoofRecord> {
         let dir = self.inner.workspace.goof_dir(goof_id)?;

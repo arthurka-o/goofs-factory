@@ -5,7 +5,7 @@ use rune::{El, col, row, text};
 use crate::rune_ui::app::page_header;
 use crate::rune_ui::model::AttentionRow;
 use crate::rune_ui::theme::{Pal, Tone, UI_SMALL};
-use crate::rune_ui::widgets::{badge, empty, neutral_button, titled_card};
+use crate::rune_ui::widgets::{badge, empty, neutral_button, neutral_button_state, titled_card};
 use crate::rune_ui::{Command, Layout, SettingsPage, Ui};
 
 /// The page of every pending decision and problem.
@@ -82,13 +82,31 @@ fn item_card(state: &Ui, pal: &Pal, item: &AttentionRow) -> El {
         if let Some(update) = update {
             if update.available && update.downloaded_path.is_none() {
                 out = out.child(
-                    neutral_button(pal, "Download update")
-                        .on_press(|s: &mut Ui| s.send(Command::UpdatesDownload)),
+                    neutral_button_state(
+                        pal,
+                        "Download update",
+                        state.is_pending("updates-download"),
+                    )
+                    .on_press(|s: &mut Ui| {
+                        s.dispatch("updates-download", Command::UpdatesDownload);
+                    }),
                 );
             } else if update.available && update.downloaded_path.is_some() {
                 out = out.child(
-                    neutral_button(pal, "Install update")
-                        .on_press(|s: &mut Ui| s.send(Command::UpdatesInstall)),
+                    neutral_button_state(
+                        pal,
+                        "Install update",
+                        state.is_pending("updates-install"),
+                    )
+                    .on_press(|s: &mut Ui| {
+                        s.open_confirm(
+                            "Install the downloaded update?",
+                            "The app switches to the new release and keeps the previous one for rollback.",
+                            "Confirm install",
+                            "updates-install",
+                            Command::UpdatesInstall,
+                        );
+                    }),
                 );
             }
         }
@@ -99,58 +117,128 @@ fn item_card(state: &Ui, pal: &Pal, item: &AttentionRow) -> El {
             let allow = item.id.clone();
             let deny = item.id.clone();
             actions = actions
-                .child(neutral_button(pal, "Allow").on_press(move |s: &mut Ui| {
-                    s.send(Command::ApprovalDecide {
-                        id: allow.clone(),
-                        allow: true,
-                    })
-                }))
-                .child(neutral_button(pal, "Deny").on_press(move |s: &mut Ui| {
-                    s.send(Command::ApprovalDecide {
-                        id: deny.clone(),
-                        allow: false,
-                    })
-                }));
+                .child(
+                    neutral_button_state(
+                        pal,
+                        "Allow",
+                        state.is_pending(&format!("approval:{allow}:true")),
+                    )
+                    .on_press(move |s: &mut Ui| {
+                        s.dispatch(
+                            format!("approval:{}:true", allow),
+                            Command::ApprovalDecide {
+                                id: allow.clone(),
+                                allow: true,
+                            },
+                        );
+                    }),
+                )
+                .child(
+                    neutral_button_state(
+                        pal,
+                        "Deny",
+                        state.is_pending(&format!("approval:{deny}:false")),
+                    )
+                    .on_press(move |s: &mut Ui| {
+                        s.dispatch(
+                            format!("approval:{}:false", deny),
+                            Command::ApprovalDecide {
+                                id: deny.clone(),
+                                allow: false,
+                            },
+                        );
+                    }),
+                );
         }
         "codemode" => {
             let allow = item.id.clone();
             let deny = item.id.clone();
             let cancel = item.id.clone();
             actions = actions
-                .child(neutral_button(pal, "Allow").on_press(move |s: &mut Ui| {
-                    s.send(Command::CodemodeDecide {
-                        codemode_id: allow.clone(),
-                        allow: true,
-                    })
-                }))
-                .child(neutral_button(pal, "Deny").on_press(move |s: &mut Ui| {
-                    s.send(Command::CodemodeDecide {
-                        codemode_id: deny.clone(),
-                        allow: false,
-                    })
-                }))
-                .child(neutral_button(pal, "Cancel").on_press(move |s: &mut Ui| {
-                    s.send(Command::CodemodeCancel {
-                        codemode_id: cancel.clone(),
-                    })
-                }));
+                .child(
+                    neutral_button_state(
+                        pal,
+                        "Allow",
+                        state.is_pending(&format!("codemode:{allow}:true")),
+                    )
+                    .on_press(move |s: &mut Ui| {
+                        s.dispatch(
+                            format!("codemode:{}:true", allow),
+                            Command::CodemodeDecide {
+                                codemode_id: allow.clone(),
+                                allow: true,
+                            },
+                        );
+                    }),
+                )
+                .child(
+                    neutral_button_state(
+                        pal,
+                        "Deny",
+                        state.is_pending(&format!("codemode:{deny}:false")),
+                    )
+                    .on_press(move |s: &mut Ui| {
+                        s.dispatch(
+                            format!("codemode:{}:false", deny),
+                            Command::CodemodeDecide {
+                                codemode_id: deny.clone(),
+                                allow: false,
+                            },
+                        );
+                    }),
+                )
+                .child(
+                    neutral_button_state(
+                        pal,
+                        "Cancel",
+                        state.is_pending(&format!("codemode-cancel:{cancel}")),
+                    )
+                    .on_press(move |s: &mut Ui| {
+                        s.dispatch(
+                            format!("codemode-cancel:{}", cancel),
+                            Command::CodemodeCancel {
+                                codemode_id: cancel.clone(),
+                            },
+                        );
+                    }),
+                );
         }
         "obs" => {
             let allow = item.id.clone();
             let deny = item.id.clone();
             actions = actions
-                .child(neutral_button(pal, "Allow").on_press(move |s: &mut Ui| {
-                    s.send(Command::ObsConfirm {
-                        id: allow.clone(),
-                        allow: true,
-                    })
-                }))
-                .child(neutral_button(pal, "Deny").on_press(move |s: &mut Ui| {
-                    s.send(Command::ObsConfirm {
-                        id: deny.clone(),
-                        allow: false,
-                    })
-                }));
+                .child(
+                    neutral_button_state(
+                        pal,
+                        "Allow",
+                        state.is_pending(&format!("obs-confirm:{allow}:true")),
+                    )
+                    .on_press(move |s: &mut Ui| {
+                        s.dispatch(
+                            format!("obs-confirm:{}:true", allow),
+                            Command::ObsConfirm {
+                                id: allow.clone(),
+                                allow: true,
+                            },
+                        );
+                    }),
+                )
+                .child(
+                    neutral_button_state(
+                        pal,
+                        "Deny",
+                        state.is_pending(&format!("obs-confirm:{deny}:false")),
+                    )
+                    .on_press(move |s: &mut Ui| {
+                        s.dispatch(
+                            format!("obs-confirm:{}:false", deny),
+                            Command::ObsConfirm {
+                                id: deny.clone(),
+                                allow: false,
+                            },
+                        );
+                    }),
+                );
         }
         "goof" => {
             let goof_id = item.id.clone();
@@ -159,12 +247,21 @@ fn item_card(state: &Ui, pal: &Pal, item: &AttentionRow) -> El {
                 neutral_button(pal, "Open goof").on_press(move |s: &mut Ui| s.open_goof(&goof_id)),
             );
             if item.title.ends_with("failed") {
-                actions =
-                    actions.child(neutral_button(pal, "Validate").on_press(move |s: &mut Ui| {
-                        s.send(Command::GoofValidate {
-                            goof_id: validate_id.clone(),
-                        })
-                    }));
+                actions = actions.child(
+                    neutral_button_state(
+                        pal,
+                        "Validate",
+                        state.is_pending(&format!("validate:{validate_id}")),
+                    )
+                    .on_press(move |s: &mut Ui| {
+                        s.dispatch(
+                            format!("validate:{}", validate_id),
+                            Command::GoofValidate {
+                                goof_id: validate_id.clone(),
+                            },
+                        );
+                    }),
+                );
             }
         }
         "update" => {
