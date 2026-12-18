@@ -161,6 +161,12 @@ export default async function run() {
     const setConfirm = await desktop.rpc("obs.setWriteMode", { writeMode: "Confirm" });
     assert(setConfirm.writeMode === "Confirm", "obs.setWriteMode updates the write mode");
 
+    const goalSource = join(repoRoot, "e2e", "fixtures", "sub-goal-tracker");
+    const goalDest = join(desktop.profile, "workspace", "goofs", "sub-goal-tracker");
+    mkdirSync(goalDest, { recursive: true });
+    cpSync(goalSource, goalDest, { recursive: true });
+    const goalValidation = await desktop.rpc("goofs.validate", { goofId: "sub-goal-tracker" });
+    assert(goalValidation.ok === true && goalValidation.status === "ready", "the Twitch goal fixture validates");
     const sg = await desktop.rpc("instances.create", { goofId: "sub-goal-tracker", id: "sg" });
     await desktop.rpc("instances.start", { instanceId: "sg" });
     const chatSource = join(repoRoot, "e2e", "fixtures", "slow-effect");

@@ -166,9 +166,8 @@ only if Stripe blocks; use Rust.
 
 ## Goofs and e2e
 
-- Curated goofs in `goofs/`: at least `rps-battle-royale` (logic-owned simulation + scene),
-  `chat-chaos-meter` (typed chat commands/state/view/panel), `sub-goal-tracker` (Twitch events,
-  controls, panel). Each includes `goof.json`, `state.ts`, `controls.ts`, `logic.ts`,
+- Curated goofs in `goofs/`: `rps-battle-royale` (logic-owned simulation + scene) and
+  `chat-chaos-meter` (typed chat commands/state/view/panel). Each includes `goof.json`, `state.ts`, `controls.ts`, `logic.ts`,
   `logic.test.ts` (scenarios with stable IDs), `view.tsx`, `panel.tsx`, `manifest.json`
   if generated, license/provenance, permissions.
 - `e2e/`: plain JS (ESM), Playwright Chromium + Node fetch/WS; `run.mjs [flow]`; launches real

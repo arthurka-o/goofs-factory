@@ -44,7 +44,7 @@ otherwise prefer `narrow` when a buildable part remains. `blocked` is not overri
 
 When the outcome is `contract`, also return a short streamer-facing `name` for the goof:
 2 to 5 words in Title Case, at most 40 characters, such as "Chat Read Aloud" or
-"Sub Goal Tracker". The name is a title for the goof, separate from the behaviour sentences.
+"Chat Chaos Meter". The name is a title for the goof, separate from the behaviour sentences.
 The server trims it and caps it at 48 characters and uses it in the goof manifest, overlay and
 control panel.
 

@@ -85,7 +85,7 @@ const required = [
   join("harness", "node_modules", "@types", "react", "package.json"),
   join("harness", "node_modules", "@types", "react-dom", "package.json"),
   join("prompts", "logic.md"),
-  join("goofs", "sub-goal-tracker", "goof.json"),
+  join("goofs", "chat-chaos-meter", "goof.json"),
 ];
 if (
   marker &&
