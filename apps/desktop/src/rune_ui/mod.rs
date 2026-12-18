@@ -41,6 +41,8 @@ pub const NARROW_WIDTH: f32 = 760.0;
 pub const COMPACT_WIDTH: f32 = 1040.0;
 /// Breakpoint at which the three-column Customize layout fits comfortably.
 pub const WIDE_WIDTH: f32 = 1240.0;
+/// The toast title shown when the managed account needs a fresh sign-in.
+const SIGN_IN_TITLE: &str = "Sign in to your Goofs Factory account";
 
 /// The responsive layout class derived from the window width.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -616,6 +618,10 @@ fn notice_action(title: &str) -> Option<ToastAction> {
         "Update available" => Some(ToastAction {
             label: "Open updates".to_string(),
             kind: ToastActionKind::GotoSettings(SettingsPage::Updates),
+        }),
+        SIGN_IN_TITLE => Some(ToastAction {
+            label: "Open AI service".to_string(),
+            kind: ToastActionKind::GotoSettings(SettingsPage::Models),
         }),
         _ => None,
     }
