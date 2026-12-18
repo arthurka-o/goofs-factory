@@ -376,6 +376,87 @@ pub struct ModelRow {
     pub key_set: bool,
 }
 
+/// One open-source local TTS option of the catalog.
+#[derive(Debug, Clone, Default)]
+pub struct TtsModelRow {
+    pub id: String,
+    pub name: String,
+    pub engine: String,
+    pub license: String,
+    pub description: String,
+    pub languages: String,
+    pub voices: String,
+    pub platforms: Vec<String>,
+    pub size_mb: u32,
+    pub model_mb: u32,
+    pub engine_mb: u32,
+    pub ram_mb: u32,
+    pub rtf: f32,
+    pub in_app: bool,
+    pub installed: bool,
+    pub active: bool,
+    pub download_url: String,
+    pub source_url: String,
+    pub license_url: String,
+    pub notes: String,
+}
+
+/// The local TTS page: engine state, installed models and the catalog.
+#[derive(Debug, Clone, Default)]
+pub struct TtsLocalRow {
+    pub engine_ready: bool,
+    pub active_model: Option<String>,
+    pub active_name: Option<String>,
+    pub catalog: Vec<TtsModelRow>,
+}
+
+/// How the TTS catalog is sorted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TtsSort {
+    Resources,
+    Speed,
+    Size,
+}
+
+impl TtsSort {
+    /// The label of the sort chip.
+    pub fn label(self) -> &'static str {
+        match self {
+            TtsSort::Resources => "Lowest resources",
+            TtsSort::Speed => "Fastest",
+            TtsSort::Size => "Smallest download",
+        }
+    }
+}
+
+/// Orders the catalog by resource use, speed or download size.
+pub fn sorted_tts_catalog(models: &[TtsModelRow], sort: TtsSort) -> Vec<TtsModelRow> {
+    let mut rows = models.to_vec();
+    rows.sort_by(|left, right| {
+        let tie = |left: &TtsModelRow, right: &TtsModelRow| {
+            left.ram_mb
+                .cmp(&right.ram_mb)
+                .then_with(|| left.rtf.total_cmp(&right.rtf))
+                .then_with(|| left.size_mb.cmp(&right.size_mb))
+                .then_with(|| left.id.cmp(&right.id))
+        };
+        match sort {
+            TtsSort::Resources => tie(left, right),
+            TtsSort::Speed => left
+                .rtf
+                .total_cmp(&right.rtf)
+                .then_with(|| left.ram_mb.cmp(&right.ram_mb))
+                .then_with(|| left.id.cmp(&right.id)),
+            TtsSort::Size => left
+                .size_mb
+                .cmp(&right.size_mb)
+                .then_with(|| left.ram_mb.cmp(&right.ram_mb))
+                .then_with(|| left.id.cmp(&right.id)),
+        }
+    });
+    rows
+}
+
 /// One settled usage total.
 #[derive(Debug, Clone, Default)]
 pub struct UsageRow {
@@ -491,6 +572,7 @@ pub struct Integrations {
     pub service: ServiceRow,
     pub llm: ModelRow,
     pub tts: ModelRow,
+    pub tts_local: TtsLocalRow,
     pub usage: Vec<UsageRow>,
 }
 
@@ -1140,6 +1222,44 @@ fn integrations(ctx: &CoreCtx, probe: &Probe, focus: &Focus) -> Integrations {
         pairing_code: probe.pairing_code.clone(),
         pairing_instance: probe.pairing_instance.clone(),
     };
+    let local_root = &ctx.paths.root;
+    let engine_ready = crate::integrations::local_tts::engine_ready(local_root);
+    let active_spec =
+        crate::integrations::local_tts::resolve_active_model(&ctx.storage, local_root, None).ok();
+    let active_id = active_spec.map(|spec| spec.id.to_string());
+    let active_name = active_spec.map(|spec| spec.name.to_string());
+    let catalog = crate::integrations::local_tts::TTS_CATALOG
+        .iter()
+        .map(|spec| {
+            let installed = crate::integrations::local_tts::is_installed(local_root, spec);
+            let in_app = matches!(
+                spec.install,
+                crate::integrations::local_tts::TtsInstall::InApp { .. }
+            );
+            TtsModelRow {
+                id: spec.id.to_string(),
+                name: spec.name.to_string(),
+                engine: spec.engine.to_string(),
+                license: spec.license.to_string(),
+                description: spec.description.to_string(),
+                languages: spec.languages.to_string(),
+                voices: spec.voices.to_string(),
+                platforms: spec.platforms.iter().map(|item| item.to_string()).collect(),
+                size_mb: spec.size_mb,
+                model_mb: spec.model_mb,
+                engine_mb: spec.engine_mb,
+                ram_mb: spec.ram_mb,
+                rtf: spec.rtf,
+                in_app,
+                installed,
+                active: active_id.as_deref() == Some(spec.id),
+                download_url: spec.download_url.to_string(),
+                source_url: spec.source_url.to_string(),
+                license_url: spec.license_url.to_string(),
+                notes: spec.notes.to_string(),
+            }
+        })
+        .collect();
     Integrations {
         twitch,
         obs,
@@ -1162,6 +1282,12 @@ fn integrations(ctx: &CoreCtx, probe: &Probe, focus: &Focus) -> Integrations {
             account: tts_account.clone(),
             budget: setting_f64(ctx, KEY_TTS_BUDGET, 0.0),
             spent: tts_spent,
+        },
+        tts_local: TtsLocalRow {
+            engine_ready,
+            active_model: active_id,
+            active_name,
+            catalog,
         },
         usage: vec![
             UsageRow {

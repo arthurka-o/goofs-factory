@@ -257,6 +257,24 @@ export default async function run() {
     const ttsHit = vendorHits.find((hit) => hit.url.endsWith("/audio/speech"));
     assert(ttsHit && ttsHit.authorization === "Bearer " + byokKey && ttsHit.body.includes("hello speech"), "BYOK tts.speak authenticates and sends the phrase to the local vendor");
 
+    const localRoot = join(desktop.profile, "tts");
+    mkdirSync(join(localRoot, "piper", "espeak-ng-data"), { recursive: true });
+    mkdirSync(join(localRoot, "models", "piper-lessac-medium"), { recursive: true });
+    const fakePiper = join(localRoot, "piper", "piper");
+    writeFileSync(fakePiper, "#!/bin/sh\nout=\"\"\nwhile [ \"$#\" -gt 0 ]; do\n  if [ \"$1\" = \"-f\" ]; then out=\"$2\"; shift 2; else shift; fi\ndone\ncat >/dev/null\nprintf 'RIFF-local-wav' > \"$out\"\n");
+    chmodSync(fakePiper, 0o755);
+    writeFileSync(join(localRoot, "models", "piper-lessac-medium", "en_US-lessac-medium.onnx"), "fake-model");
+    writeFileSync(join(localRoot, "models", "piper-lessac-medium", "en_US-lessac-medium.onnx.json"), "{}");
+    const catalog = await desktop.rpc("tts.catalog", {});
+    assert(catalog.models.some((model) => model.id === "piper-lessac-medium" && model.installed && model.inApp), "tts.catalog reports the installed Piper model");
+    assert(catalog.models.some((model) => model.id === "kokoro-82m" && !model.inApp && model.downloadUrl.includes("huggingface.co")), "tts.catalog carries external download links");
+    const used = await desktop.rpc("tts.use", { modelId: "piper-lessac-medium" });
+    assert(used.mode === "local" && used.activeModel === "piper-lessac-medium", "tts.use selects an installed model");
+    const localSpoken = await desktop.rpc("integrations.tts.speak", { text: "hello local" });
+    assert(localSpoken.mode === "local" && localSpoken.model === "piper-lessac-medium" && localSpoken.mime === "audio/wav", "local tts.speak uses the installed Piper model");
+    assert(Buffer.from(localSpoken.audioBase64, "base64").toString("utf8") === "RIFF-local-wav", "local tts.speak returns the engine WAV bytes");
+    await desktop.rpc("settings.set", { key: "integration.tts.mode", value: "managed" });
+
     const usageAfterByok = await desktop.rpc("usage.read", {});
     assert(usageAfterByok.entries.length > usageBeforeByok.entries.length, "BYOK calls add local usage ledger entries");
     assert(usageAfterByok.snapshot.calls_this_run >= usageBeforeByok.snapshot.calls_this_run + 2, "BYOK calls increment the run call counter");

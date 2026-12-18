@@ -3,8 +3,10 @@
 use rune::{El, col, el, row, text};
 
 use crate::rune_ui::app::page_header;
-use crate::rune_ui::model::{KEY_SERVER_MODE, KEY_SERVER_URL};
-use crate::rune_ui::theme::{Pal, Tone, UI, UI_MED, UI_SMALL};
+use crate::rune_ui::model::{
+    KEY_SERVER_MODE, KEY_SERVER_URL, KEY_TTS_MODE, KEY_TTS_VENDOR, TtsModelRow, TtsSort,
+};
+use crate::rune_ui::theme::{Pal, ROW_RADIUS, Tone, UI, UI_MED, UI_SMALL};
 use crate::rune_ui::widgets::{
     Clickable, badge, button_state, divider, field, key_value, nav_row, neutral_button,
     neutral_button_state, section, status_dot, titled_card,
@@ -21,6 +23,7 @@ impl SettingsPage {
             SettingsPage::Twitch => "Twitch",
             SettingsPage::Obs => "OBS",
             SettingsPage::Models => "AI service",
+            SettingsPage::Tts => "TTS",
             SettingsPage::Updates => "Library & Updates",
             SettingsPage::Extensions => "Extensions",
             SettingsPage::Service => "Local service",
@@ -38,6 +41,7 @@ pub enum SettingsPage {
     Twitch,
     Obs,
     Models,
+    Tts,
     Updates,
     Extensions,
     Service,
@@ -61,6 +65,7 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
         SettingsPage::Twitch => cards = cards.child(twitch_card(state, pal)),
         SettingsPage::Obs => cards = cards.child(obs_card(state, pal)),
         SettingsPage::Models => cards = cards.child(server_account_card(state, pal)),
+        SettingsPage::Tts => cards = cards.child(tts_settings_card(state, pal)),
         SettingsPage::Updates => {
             cards = cards
                 .child(library_sync_card(state, pal))
@@ -119,8 +124,12 @@ fn rail(state: &Ui, pal: &Pal) -> El {
         SettingsPage::Shortcuts,
     ] {
         out = out.child(
-            nav_row(pal, page.label(), state.settings_page == page, None, None)
-                .on_press(move |s: &mut Ui| s.settings_page = page),
+            nav_row(pal, page.label(), state.settings_page == page, None, None).on_press(
+                move |s: &mut Ui| {
+                    s.tts_catalog_open = false;
+                    s.settings_page = page;
+                },
+            ),
         );
     }
     out = out.child(section(pal, "INTEGRATIONS"));
@@ -128,17 +137,26 @@ fn rail(state: &Ui, pal: &Pal) -> El {
         SettingsPage::Twitch,
         SettingsPage::Obs,
         SettingsPage::Models,
+        SettingsPage::Tts,
     ] {
         out = out.child(
-            nav_row(pal, page.label(), state.settings_page == page, None, None)
-                .on_press(move |s: &mut Ui| s.settings_page = page),
+            nav_row(pal, page.label(), state.settings_page == page, None, None).on_press(
+                move |s: &mut Ui| {
+                    s.tts_catalog_open = false;
+                    s.settings_page = page;
+                },
+            ),
         );
     }
     out = out.child(section(pal, "ACCOUNT"));
     let page = SettingsPage::Updates;
     out = out.child(
-        nav_row(pal, page.label(), state.settings_page == page, None, None)
-            .on_press(move |s: &mut Ui| s.settings_page = page),
+        nav_row(pal, page.label(), state.settings_page == page, None, None).on_press(
+            move |s: &mut Ui| {
+                s.tts_catalog_open = false;
+                s.settings_page = page;
+            },
+        ),
     );
     out = out.child(section(pal, "ADVANCED"));
     for page in [
@@ -147,8 +165,12 @@ fn rail(state: &Ui, pal: &Pal) -> El {
         SettingsPage::Workspace,
     ] {
         out = out.child(
-            nav_row(pal, page.label(), state.settings_page == page, None, None)
-                .on_press(move |s: &mut Ui| s.settings_page = page),
+            nav_row(pal, page.label(), state.settings_page == page, None, None).on_press(
+                move |s: &mut Ui| {
+                    s.tts_catalog_open = false;
+                    s.settings_page = page;
+                },
+            ),
         );
     }
     out = out.child(el().grow(1.0));
@@ -166,6 +188,7 @@ fn settings_tabs(state: &Ui, pal: &Pal) -> El {
         SettingsPage::Twitch,
         SettingsPage::Obs,
         SettingsPage::Models,
+        SettingsPage::Tts,
         SettingsPage::Updates,
         SettingsPage::Extensions,
         SettingsPage::Service,
@@ -196,7 +219,10 @@ fn settings_tabs(state: &Ui, pal: &Pal) -> El {
                 )
                 .checked(selected)
                 .clickable(pal, page.label())
-                .on_press(move |s: &mut Ui| s.settings_page = page),
+                .on_press(move |s: &mut Ui| {
+                    s.tts_catalog_open = false;
+                    s.settings_page = page;
+                }),
         );
     }
     out
@@ -1198,6 +1224,507 @@ fn vendor_chip(pal: &Pal, key: &str, current: &str, value: &str, label: &str) ->
                 value: value.clone(),
             })
         })
+}
+
+fn tts_settings_card(state: &Ui, pal: &Pal) -> El {
+    if state.tts_catalog_open {
+        tts_catalog_card(state, pal)
+    } else {
+        tts_card(state, pal)
+    }
+}
+
+fn tts_card(state: &Ui, pal: &Pal) -> El {
+    let integrations = &state.snapshot.integrations;
+    let tts = &integrations.tts;
+    let local = &integrations.tts_local;
+    let mode = if tts.mode.is_empty() {
+        "managed".to_string()
+    } else {
+        tts.mode.clone()
+    };
+    let mut out = titled_card(
+        pal,
+        "Text to speech",
+        Some("The voice engine goofs use when they speak"),
+    );
+    let (status, tone) = if mode == "local" {
+        match local.active_name.as_ref() {
+            Some(name) => (format!("Local · {name}"), Tone::Success),
+            None => ("Local · no model installed".to_string(), Tone::Warning),
+        }
+    } else if mode == "byok" {
+        let status = format!("API key · {}", tts.vendor);
+        (
+            status,
+            if tts.key_set {
+                Tone::Success
+            } else {
+                Tone::Warning
+            },
+        )
+    } else {
+        (
+            "Managed gateway".to_string(),
+            if integrations.server.connected {
+                Tone::Success
+            } else {
+                Tone::Muted
+            },
+        )
+    };
+    out = out.child(
+        row()
+            .w_full()
+            .min_w(0.0)
+            .gap(8.0)
+            .items_center()
+            .child(
+                col()
+                    .gap(2.0)
+                    .min_w(0.0)
+                    .child(text("Current engine").font(UI_MED).color(pal.text))
+                    .child(
+                        text("Goofs ask the host to speak and the host uses this engine.")
+                            .font(UI_SMALL)
+                            .color(pal.text_muted),
+                    ),
+            )
+            .child(el().grow(1.0))
+            .child(status_dot(pal, &status, tone)),
+    );
+    out = out.child(
+        row()
+            .w_full()
+            .min_w(0.0)
+            .gap(8.0)
+            .items_center()
+            .flex_wrap()
+            .child(text("Mode").font(UI).color(pal.text))
+            .child(el().grow(1.0))
+            .child(
+                row()
+                    .gap(4.0)
+                    .flex_wrap()
+                    .child(vendor_chip(pal, KEY_TTS_MODE, &mode, "local", "Local"))
+                    .child(vendor_chip(pal, KEY_TTS_MODE, &mode, "managed", "Managed"))
+                    .child(vendor_chip(pal, KEY_TTS_MODE, &mode, "byok", "API key")),
+            ),
+    );
+    if mode == "local" {
+        if let Some(active_id) = local.active_model.as_deref()
+            && let Some(model) = local.catalog.iter().find(|model| model.id == active_id)
+        {
+            out = out.child(key_value(pal, "Active model", &model.name));
+            out = out.child(key_value(pal, "License", &model.license));
+            out = out.child(key_value(pal, "Download", &format_tts_download(model)));
+            out = out.child(key_value(
+                pal,
+                "Speed",
+                &format!("~{:.1}x real time", 1.0 / model.rtf.max(0.01)),
+            ));
+            out = out.child(key_value(
+                pal,
+                "Memory",
+                &format!("~{} MB RAM", model.ram_mb),
+            ));
+        } else {
+            out = out.child(status_dot(
+                pal,
+                "No local voice is installed yet. Install one from the catalog.",
+                Tone::Warning,
+            ));
+        }
+    } else if mode == "byok" {
+        out = out.child(
+            row()
+                .w_full()
+                .min_w(0.0)
+                .gap(8.0)
+                .items_center()
+                .flex_wrap()
+                .child(text("Vendor").font(UI).color(pal.text))
+                .child(el().grow(1.0))
+                .child(
+                    row()
+                        .gap(4.0)
+                        .flex_wrap()
+                        .child(vendor_chip(
+                            pal,
+                            KEY_TTS_VENDOR,
+                            &tts.vendor,
+                            "elevenlabs",
+                            "ElevenLabs",
+                        ))
+                        .child(vendor_chip(
+                            pal,
+                            KEY_TTS_VENDOR,
+                            &tts.vendor,
+                            "openai-speech",
+                            "OpenAI speech",
+                        )),
+                ),
+        );
+        out = out.child(
+            col()
+                .w_full()
+                .gap(4.0)
+                .child(text("API key").font(UI_SMALL).color(pal.text_muted))
+                .child(
+                    field(
+                        pal,
+                        state.input("tts.key"),
+                        "the API key of the speech vendor",
+                    )
+                    .secure()
+                    .test_id("secure-field")
+                    .on_edit(|s: &mut Ui| s.input_mut("tts.key")),
+                ),
+        );
+        out = out.child(
+            row()
+                .w_full()
+                .min_w(0.0)
+                .gap(8.0)
+                .items_center()
+                .flex_wrap()
+                .child(status_dot(
+                    pal,
+                    if tts.key_set {
+                        "A key is stored in the keychain"
+                    } else {
+                        "No key is stored yet"
+                    },
+                    if tts.key_set {
+                        Tone::Success
+                    } else {
+                        Tone::Muted
+                    },
+                ))
+                .child(el().grow(1.0))
+                .child(
+                    neutral_button_state(pal, "Save key", state.is_pending("tts-key-save"))
+                        .on_press(|s: &mut Ui| {
+                            let key = s.input_text("tts.key");
+                            let vendor = s.snapshot.integrations.tts.vendor.clone();
+                            let account = s.snapshot.integrations.tts.account.clone();
+                            if s.dispatch(
+                                "tts-key-save",
+                                Command::SetByokKey {
+                                    kind: "tts".to_string(),
+                                    vendor,
+                                    account,
+                                    key,
+                                },
+                            ) {
+                                s.input_mut("tts.key").text.clear();
+                            }
+                        }),
+                ),
+        );
+    } else {
+        out = out.child(
+            text("Sign in from the AI service page to use the managed gateway.")
+                .font(UI_SMALL)
+                .color(pal.text_muted)
+                .w_full()
+                .min_w(0.0)
+                .wrap(),
+        );
+        out = out.child(
+            row().w_full().min_w(0.0).gap(8.0).flex_wrap().child(
+                neutral_button(pal, "Open AI service")
+                    .on_press(|s: &mut Ui| s.goto_settings(SettingsPage::Models)),
+            ),
+        );
+    }
+    out = out.child(divider(pal));
+    out = out.child(
+        row()
+            .w_full()
+            .min_w(0.0)
+            .gap(8.0)
+            .items_center()
+            .flex_wrap()
+            .child(
+                col()
+                    .gap(2.0)
+                    .min_w(0.0)
+                    .grow(1.0)
+                    .child(
+                        text("Open-source voices")
+                            .font(UI_MED)
+                            .color(pal.text),
+                    )
+                    .child(
+                        text(
+                            "Download a local model to speak offline. Models are ordered by resources, speed and download size.",
+                        )
+                        .font(UI_SMALL)
+                        .color(pal.text_muted)
+                        .wrap(),
+                    ),
+            )
+            .child(
+                neutral_button(pal, "Install new TTS")
+                    .on_press(|s: &mut Ui| s.open_tts_catalog()),
+            ),
+    );
+    out
+}
+
+fn tts_catalog_card(state: &Ui, pal: &Pal) -> El {
+    let models = state.sorted_tts_catalog();
+    let local = &state.snapshot.integrations.tts_local;
+    let installed = models.iter().filter(|model| model.installed).count();
+    let mut out = titled_card(
+        pal,
+        "Available TTS",
+        Some(
+            "Open-source speech models for local speech, sorted by resource use, speed or download size",
+        ),
+    );
+    out = out.child(
+        row()
+            .w_full()
+            .min_w(0.0)
+            .gap(8.0)
+            .items_center()
+            .flex_wrap()
+            .child(neutral_button(pal, "Back to TTS").on_press(|s: &mut Ui| s.close_tts_catalog()))
+            .child(el().grow(1.0))
+            .child(status_dot(
+                pal,
+                &format!(
+                    "{installed} installed{}",
+                    if local.engine_ready {
+                        " · Piper engine ready"
+                    } else {
+                        ""
+                    }
+                ),
+                if installed > 0 {
+                    Tone::Success
+                } else {
+                    Tone::Muted
+                },
+            )),
+    );
+    let mut sort_row = row()
+        .w_full()
+        .min_w(0.0)
+        .gap(8.0)
+        .items_center()
+        .flex_wrap()
+        .child(text("Sort").font(UI).color(pal.text))
+        .child(el().grow(1.0));
+    for sort in [TtsSort::Resources, TtsSort::Speed, TtsSort::Size] {
+        sort_row = sort_row.child(tts_sort_chip(state, pal, sort));
+    }
+    out = out.child(sort_row);
+    for model in &models {
+        out = out.child(tts_model_row(state, pal, model));
+    }
+    out
+}
+
+fn tts_sort_chip(state: &Ui, pal: &Pal, sort: TtsSort) -> El {
+    let selected = state.tts_sort == sort;
+    let label = sort.label();
+    let chip = row()
+        .h(24.0)
+        .px(9.0)
+        .items_center()
+        .radius(6.0)
+        .fill(if selected {
+            pal.accent
+        } else {
+            pal.button_neutral
+        })
+        .border(1.0, pal.border_base)
+        .hover(pal.hover)
+        .press(pal.pressed)
+        .child(text(label).font(UI_SMALL).color(if selected {
+            pal.text_contrast
+        } else {
+            pal.text
+        }));
+    chip.checked(selected)
+        .clickable(pal, label)
+        .on_press(move |s: &mut Ui| s.tts_sort = sort)
+}
+
+fn tts_metric(pal: &Pal, label: &str, value: &str) -> El {
+    col()
+        .gap(1.0)
+        .min_w(0.0)
+        .max_w(260.0)
+        .child(text(label).font(UI_SMALL).color(pal.text_muted))
+        .child(text(value).font(UI).color(pal.text).wrap())
+}
+
+fn format_tts_download(model: &TtsModelRow) -> String {
+    if model.engine_mb > 0 {
+        format!(
+            "{} MB ({} MB voice + {} MB engine)",
+            model.size_mb, model.model_mb, model.engine_mb
+        )
+    } else {
+        format!("{} MB", model.size_mb)
+    }
+}
+
+fn tts_model_row(state: &Ui, pal: &Pal, model: &TtsModelRow) -> El {
+    let mut row_out = col()
+        .w_full()
+        .min_w(0.0)
+        .gap(6.0)
+        .padding(8.0)
+        .radius(ROW_RADIUS)
+        .fill(pal.layer2)
+        .border(1.0, pal.border_muted);
+    let mut title = row()
+        .w_full()
+        .min_w(0.0)
+        .gap(6.0)
+        .items_center()
+        .flex_wrap()
+        .child(text(model.name.clone()).font(UI_MED).color(pal.text));
+    title = title
+        .child(badge(pal, &model.license, Tone::Muted))
+        .child(badge(
+            pal,
+            if model.in_app {
+                "Download in app"
+            } else {
+                "Download link"
+            },
+            if model.in_app {
+                Tone::Info
+            } else {
+                Tone::Muted
+            },
+        ));
+    if model.installed {
+        title = title.child(badge(
+            pal,
+            if model.active { "Active" } else { "Installed" },
+            if model.active {
+                Tone::Success
+            } else {
+                Tone::Info
+            },
+        ));
+    }
+    row_out = row_out.child(title);
+    row_out = row_out.child(
+        text(model.description.clone())
+            .font(UI_SMALL)
+            .color(pal.text_muted)
+            .w_full()
+            .min_w(0.0)
+            .wrap(),
+    );
+    row_out = row_out.child(
+        row()
+            .w_full()
+            .min_w(0.0)
+            .gap(14.0)
+            .flex_wrap()
+            .child(tts_metric(
+                pal,
+                "Resources",
+                &format!("~{} MB RAM", model.ram_mb),
+            ))
+            .child(tts_metric(
+                pal,
+                "Speed",
+                &format!("~{:.1}x real time", 1.0 / model.rtf.max(0.01)),
+            ))
+            .child(tts_metric(pal, "Download", &format_tts_download(model)))
+            .child(tts_metric(pal, "Voices", &model.voices))
+            .child(tts_metric(pal, "Languages", &model.languages))
+            .child(tts_metric(pal, "Platforms", &model.platforms.join(", "))),
+    );
+    row_out = row_out.child(
+        text(model.notes.clone())
+            .font(UI_SMALL)
+            .color(pal.text_faint)
+            .w_full()
+            .min_w(0.0)
+            .wrap(),
+    );
+    if !model.in_app {
+        row_out = row_out.child(
+            text(model.download_url.clone())
+                .font(UI_SMALL)
+                .color(pal.text_muted)
+                .w_full()
+                .min_w(0.0)
+                .truncate(),
+        );
+    }
+    let mut actions = row()
+        .w_full()
+        .min_w(0.0)
+        .gap(8.0)
+        .items_center()
+        .flex_wrap();
+    let id = model.id.clone();
+    let name = model.name.clone();
+    if model.in_app {
+        if model.installed {
+            if model.active {
+                actions = actions.child(status_dot(pal, "In use by goofs", Tone::Success));
+            } else {
+                let key = format!("tts-use:{id}");
+                let pending = state.is_pending(&key);
+                actions = actions.child(
+                    neutral_button_state(pal, "Use", pending)
+                        .label(format!("Use {name}"))
+                        .on_press(move |s: &mut Ui| {
+                            s.dispatch(
+                                format!("tts-use:{id}"),
+                                Command::TtsUse {
+                                    model_id: id.clone(),
+                                },
+                            );
+                        }),
+                );
+            }
+        } else {
+            let key = format!("tts-install:{id}");
+            let pending = state.is_pending(&key);
+            actions = actions.child(
+                neutral_button_state(pal, "Download", pending)
+                    .label(format!("Download {name}"))
+                    .on_press(move |s: &mut Ui| {
+                        s.dispatch(
+                            format!("tts-install:{id}"),
+                            Command::TtsInstall {
+                                model_id: id.clone(),
+                            },
+                        );
+                    }),
+            );
+        }
+    } else {
+        let key = format!("tts-link:{id}");
+        actions = actions.child(
+            neutral_button_state(pal, "Open download page", state.is_pending(&key))
+                .label(format!("Open download page {name}"))
+                .on_press(move |s: &mut Ui| {
+                    s.dispatch(
+                        format!("tts-link:{id}"),
+                        Command::TtsOpenLink {
+                            model_id: id.clone(),
+                        },
+                    );
+                }),
+        );
+    }
+    row_out = row_out.child(actions);
+    row_out
 }
 
 fn workspace_card(state: &Ui, pal: &Pal) -> El {

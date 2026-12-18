@@ -3,6 +3,7 @@
 
 pub mod keychain;
 pub mod llm;
+pub mod local_tts;
 pub mod obs;
 pub mod obs_local;
 pub mod server;
@@ -27,6 +28,7 @@ pub use llm::{
     LlmMessage, LlmProvider, LlmRequest, LlmResponse, LlmRole, LlmService, LlmVendor,
     ManagedLlmConfig, default_model_for, extract_json,
 };
+pub use local_tts::{TtsInstall, TtsModelSpec};
 pub use obs::{
     DEFAULT_OBS_URL, FakeObsClient, ObsClient, ObsConfig, ObsConfirmHook, ObsError, ObsEvent,
     ObsEventHook, ObsJournalHook, ObsRequest, ObsResult, ObsRevertJournal, ObsState,

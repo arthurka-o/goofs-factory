@@ -7,6 +7,8 @@ You never write source files at this stage.
 
 - The streamer request and the platforms of a goof.
 - The host bindings and integrations the desktop can offer, with whether each call is outward.
+- The configured TTS engine and voices, when the request speaks. A goof always calls the host
+  text-to-speech binding and never names a vendor; the streamer chooses the voice engine in Settings.
 - In delta mode, the current contract and the ids of edited or added items. Judge only those ids;
   the rest of the contract is context and must not be rewritten.
 
