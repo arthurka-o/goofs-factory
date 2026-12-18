@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { startDesktop } from "../lib/desktop.mjs";
-import { assert, assertEqual, tempDir, waitFor } from "../lib/util.mjs";
+import { assert, assertEqual, expectRpcError, tempDir, waitFor } from "../lib/util.mjs";
 
 const PROMPT_ITEM = "When a viewer chats, the goof raises its score by one.";
 
@@ -38,6 +38,139 @@ export default defineGoof<State>({
       if (!event) break;
       if (event.type === "chat") {
         await ctx.setState({ score: ctx.state.score + 1, label: "counting", active: true });
+      }
+    }
+  },
+});
+`;
+
+
+const ITEM1_BODY = `{
+    id: "item-1",
+    description: "Each chat message raises the score by one.",
+    seed: 1,
+    steps: [
+      {
+        atMs: 0,
+        event: { type: "chat", message: { id: "m1", author: "alice", body: "hello" } },
+        expect: [{ path: "score", equals: 1 }],
+      },
+      {
+        atMs: 100,
+        event: { type: "chat", message: { id: "m2", author: "bob", body: "yo" } },
+        expect: [{ path: "score", equals: 2 }],
+      },
+    ],
+  }`;
+
+const BASE_REVISION_TEST = `export const scenarios = [
+  ${ITEM1_BODY},
+  {
+    id: "item-2",
+    description: "A tick marks the goof active.",
+    steps: [
+      {
+        atMs: 0,
+        event: { type: "tick" },
+        expect: [{ path: "active", equals: true }],
+      },
+    ],
+  },
+  {
+    id: "item-3",
+    description: "A tick before any chat keeps the score at zero.",
+    steps: [
+      {
+        atMs: 0,
+        event: { type: "tick" },
+        expect: [{ path: "score", equals: 0 }],
+      },
+    ],
+  },
+];
+`;
+
+const REVISION_PROPOSED = `export const scenarios = [
+  ${ITEM1_BODY},
+  {
+    id: "item-2",
+    description: "A tick sets the label to alive.",
+    steps: [
+      {
+        atMs: 0,
+        event: { type: "tick" },
+        expect: [{ path: "label", equals: "alive" }],
+      },
+    ],
+  },
+  {
+    id: "item-4",
+    description: "A reset chat clears the score.",
+    seed: 1,
+    steps: [
+      {
+        atMs: 0,
+        event: { type: "chat", message: { id: "m1", author: "alice", body: "hello" } },
+        expect: [{ path: "score", equals: 1 }],
+      },
+      {
+        atMs: 100,
+        event: { type: "chat", message: { id: "m2", author: "alice", body: "reset" } },
+        expect: [{ path: "score", equals: 0 }],
+      },
+    ],
+  },
+];
+`;
+
+const REVISION_TAMPERED_TEST = REVISION_PROPOSED.replace(
+  'expect: [{ path: "score", equals: 1 }]',
+  'expect: [{ path: "score", equals: 9 }]'
+);
+
+const REVISION_ALLOWED_TEST = REVISION_PROPOSED.replace(
+  'expect: [{ path: "label", equals: "alive" }]',
+  'expect: [{ path: "label", equals: "alive" }, { path: "active", equals: true }]'
+);
+
+const REVISION_BASE_LOGIC = `import { defineGoof } from "@goofs/goof-sdk";
+import type { State } from "./state";
+
+export default defineGoof<State>({
+  name: "chat-score",
+  initialState: { score: 0, label: "idle", active: false },
+  async run(ctx) {
+    for (;;) {
+      const event = await ctx.nextEvent();
+      if (!event) break;
+      if (event.type === "chat") {
+        await ctx.setState({ score: ctx.state.score + 1, label: "counting", active: true });
+      } else if (event.type === "tick") {
+        await ctx.setState({ active: true });
+      }
+    }
+  },
+});
+`;
+
+const REVISION_LOGIC = `import { defineGoof } from "@goofs/goof-sdk";
+import type { State } from "./state";
+
+export default defineGoof<State>({
+  name: "chat-score",
+  initialState: { score: 0, label: "idle", active: false },
+  async run(ctx) {
+    for (;;) {
+      const event = await ctx.nextEvent();
+      if (!event) break;
+      if (event.type === "chat") {
+        if (event.message.body === "reset") {
+          await ctx.setState({ score: 0, label: "idle", active: true });
+        } else {
+          await ctx.setState({ score: ctx.state.score + 1, label: "counting", active: true });
+        }
+      } else if (event.type === "tick") {
+        await ctx.setState({ active: true, label: "alive" });
       }
     }
   },
@@ -331,6 +464,246 @@ async function caseRestartAwaitingAndInterrupted() {
   }
 }
 
+
+async function caseTargetRevision() {
+  const profile = tempDir("goofs-e2e-creation-revision-");
+  const baseEnv = writeScripts(
+    profile,
+    {
+      interpret: [
+        contractAnswer([
+          { text: PROMPT_ITEM, outward: false },
+          { text: "The goof marks itself active after a tick.", outward: false },
+          { text: "A tick before any chat keeps the score at zero.", outward: false },
+        ]),
+      ],
+      acceptance: [{ source: BASE_REVISION_TEST }],
+    },
+    [
+      {
+        tool_calls: [
+          { tool: "write_file", path: "logic.ts", content: REVISION_BASE_LOGIC },
+          { tool: "finish", summary: "initial build", caveats: [] },
+        ],
+      },
+    ]
+  );
+  let desktop = await startDesktop({ profile, env: baseEnv });
+  let goofId;
+  let baseTestDigest;
+  try {
+    const started = await desktop.rpc("creation.start", { description: "chats raise the score" });
+    await waitStage(desktop, started.id, "awaiting_contract");
+    await desktop.rpc("creation.approve", { jobId: started.id });
+    const done = await waitStage(desktop, started.id, "done");
+    goofId = done.result.goofId;
+    assert(goofId && done.contract.revision === 1, "the initial build stores a revision-1 contract");
+    baseTestDigest = done.contract.acceptanceDigest;
+    const installed = readFileSync(join(profile, "workspace", "goofs", goofId, "logic.test.ts"), "utf8").trim();
+    assert(installed === BASE_REVISION_TEST.trim(), "the initial acceptance file is installed");
+    await desktop.close({ keepProfile: true });
+    desktop = null;
+  } finally {
+    if (desktop) await desktop.close();
+  }
+
+  const revisionEnv = writeScripts(
+    profile,
+    {
+      interpret: [
+        {
+          outcome: "delta",
+          changes: [
+            {
+              id: "item-2",
+              text: "The goof sets its label to alive after a tick.",
+              outward: false,
+            },
+          ],
+          removals: ["item-3"],
+          additions: [
+            {
+              text: "When a chat message says reset, the goof sets its score to zero.",
+              outward: false,
+            },
+          ],
+        },
+        { outcome: "answer", reply: "Each chat adds one to the score; reset clears it." },
+      ],
+      acceptance: [{ source: REVISION_PROPOSED }],
+    },
+    [
+      {
+        tool_calls: [
+          { tool: "write_file", path: "logic.ts", content: REVISION_LOGIC },
+          { tool: "write_file", path: "logic.test.ts", content: REVISION_TAMPERED_TEST },
+          { tool: "finish", summary: "first revision attempt", caveats: [] },
+        ],
+      },
+      {
+        tool_calls: [
+          { tool: "write_file", path: "logic.ts", content: REVISION_LOGIC },
+          { tool: "write_file", path: "logic.test.ts", content: REVISION_ALLOWED_TEST },
+          { tool: "finish", summary: "revised tick and reset", caveats: ["adjusted a changed scenario"] },
+        ],
+      },
+    ]
+  );
+  desktop = await startDesktop({ profile, env: revisionEnv });
+  try {
+    const started = await desktop.rpc("creation.revise", {
+      goofId,
+      message: "Make a tick say alive, add reset, and drop the idle tick rule.",
+    });
+    assert(started.mode === "revise" && started.goofId === goofId, "a revision job targets the goof");
+    const ready = await waitStage(desktop, started.id, "awaiting_contract");
+    assert(ready.contract.revision === 2, "the revision delta bumps the contract revision");
+    assertEqual(
+      ready.contract.items.filter((item) => item.status === "active").map((item) => item.id),
+      ["item-1", "item-2", "item-4"],
+      "the delta changes, removes and adds only the named items"
+    );
+    assertEqual(ready.result.changedIds, ["item-2"], "the delta reports changed ids");
+    assertEqual(ready.result.removedIds, ["item-3"], "the delta reports removed ids");
+    assertEqual(ready.result.addedIds, ["item-4"], "the delta reports added ids");
+
+    await expectRpcError(
+      desktop.rpc("creation.revise", { goofId, message: "Start a second change too." }),
+      "conflict"
+    );
+
+    await desktop.rpc("creation.approve", { jobId: started.id });
+    const done = await waitStage(desktop, started.id, "done");
+    assert(done.contract.revision === 2, "delivery persists the new contract revision");
+    assert(done.result.version, "delivery records the accepted version");
+    assertEqual(
+      done.result.revisionDelta,
+      {
+        unchangedIds: ["item-1"],
+        changedIds: ["item-2"],
+        addedIds: ["item-4"],
+        removedIds: ["item-3"],
+      },
+      "the revision delta records the scenario plan"
+    );
+    const events = await desktop.rpc("creation.events", { jobId: started.id });
+    assert(
+      events.events.some(
+        (event) =>
+          event.kind === "verifier_failed" &&
+          JSON.stringify(event.payload.failures).includes("unchanged scenario item-1 was modified")
+      ),
+      "the verifier rejects edits to an unchanged scenario"
+    );
+    assert(
+      events.events.some((event) => event.kind === "delivered"),
+      "the revision delivers after the same-session repair"
+    );
+
+    const session = await desktop.rpc("agent.session.get", { sessionId: done.result.sessionId });
+    assert(
+      session.messages.some(
+        (message) =>
+          message.role === "user" &&
+          message.content.includes("deterministic verifier did not accept")
+      ),
+      "the revision build repairs inside one session"
+    );
+    const installedTest = readFileSync(join(profile, "workspace", "goofs", goofId, "logic.test.ts"), "utf8");
+    assert(installedTest.includes('id: "item-1"') && installedTest.includes('expect: [{ path: "score", equals: 1 }]'), "the unchanged scenario body is preserved");
+    assert(installedTest.includes('path: "active", equals: true'), "the changed scenario body may be edited during revision");
+    assert(!installedTest.includes('id: "item-3"'), "the removed scenario is dropped from the acceptance file");
+    assert(done.contract.acceptanceDigest !== baseTestDigest, "the delivered contract stores the new acceptance digest");
+
+    const validation = await desktop.rpc("goofs.validate", { goofId });
+    assert(validation.ok === true, "the revised goof validates");
+
+    const question = await desktop.rpc("creation.revise", {
+      goofId,
+      message: "How does the score work?",
+    });
+    const answered = await waitStage(desktop, question.id, "answered");
+    assert(answered.result.outcome === "answer" && answered.result.reply.includes("score"), "an answer-only revision returns the answer");
+    assert(answered.result.version === undefined && answered.contract.revision === 2, "an answer-only revision creates no version");
+  } finally {
+    if (desktop) await desktop.close();
+  }
+}
+
+async function caseModelRetryAndLength() {
+  await withDesktop(
+    {
+      interpret: [contractAnswer()],
+      acceptance: [
+        { error: { tag: "vendor_error", message: "temporary outage", retryable: true } },
+        { text: '{"source":"cut off', finishReason: "length" },
+        { source: TWO_CHAT_TEST },
+      ],
+    },
+    [
+      { error: { tag: "vendor_error", message: "temporary outage", retryable: true } },
+      { finishReason: "length", message: "still reasoning" },
+      {
+        tool_calls: [
+          { tool: "write_file", path: "logic.ts", content: FIXED_LOGIC },
+          { tool: "finish", summary: "done after retry", caveats: [] },
+        ],
+      },
+    ],
+    async (desktop) => {
+      const started = await desktop.rpc("creation.start", { description: "chats raise the score" });
+      await waitStage(desktop, started.id, "awaiting_contract");
+      await desktop.rpc("creation.approve", { jobId: started.id });
+      const done = await waitStage(desktop, started.id, "done");
+      assert(done.result.summary === "done after retry", "the build completes after retry and length continuation");
+      const session = await desktop.rpc("agent.session.get", { sessionId: done.result.sessionId });
+      assert(
+        session.messages.some((message) => message.role === "assistant" && message.content === "still reasoning"),
+        "a length-stopped reply is kept and continued in the same session"
+      );
+    }
+  );
+}
+
+async function caseNonRetryableFailure() {
+  await withDesktop(
+    {
+      interpret: [contractAnswer()],
+      acceptance: [
+        { error: { tag: "unauthorized", message: "bad key", retryable: false } },
+        { source: TWO_CHAT_TEST },
+      ],
+    },
+    null,
+    async (desktop) => {
+      const started = await desktop.rpc("creation.start", { description: "chats raise the score" });
+      await waitStage(desktop, started.id, "awaiting_contract");
+      await desktop.rpc("creation.approve", { jobId: started.id });
+      const failed = await waitStage(desktop, started.id, "failed");
+      assert(failed.error && failed.error.tag === "unauthorized", "a non-retryable model failure is not retried");
+    }
+  );
+  await withDesktop(
+    { interpret: [contractAnswer()], acceptance: [{ source: TWO_CHAT_TEST }] },
+    [
+      { error: { tag: "transport_error", message: "certificate verify failed", retryable: false } },
+      {
+        tool_calls: [
+          { tool: "write_file", path: "logic.ts", content: FIXED_LOGIC },
+          { tool: "finish", summary: "would pass if retried", caveats: [] },
+        ],
+      },
+    ],
+    async (desktop) => {
+      const started = await desktop.rpc("creation.start", { description: "chats raise the score" });
+      await waitStage(desktop, started.id, "awaiting_contract");
+      await desktop.rpc("creation.approve", { jobId: started.id });
+      const failed = await waitStage(desktop, started.id, "failed");
+      assert(failed.error && failed.error.tag === "transport_error", "a non-retryable certificate failure is not retried");
+    }
+  );
+}
+
 export default async function run() {
   await caseInterpretAndEdits();
   await caseAcceptanceRetryFailure();
@@ -339,4 +712,7 @@ export default async function run() {
   await caseBudgetStop();
   await caseCancel();
   await caseRestartAwaitingAndInterrupted();
+  await caseTargetRevision();
+  await caseModelRetryAndLength();
+  await caseNonRetryableFailure();
 }

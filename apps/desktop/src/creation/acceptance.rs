@@ -1,9 +1,10 @@
 //! Acceptance checks derived from an approved contract: coverage and frozen digest.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use crate::contract::fingerprint_bytes;
 use crate::goofs::error::{GoofError, GoofResult};
+use crate::goofs::literal::parse_literal;
 use crate::goofs::manifest::extract_scenarios;
 
 use crate::runner::sim::{host_event_from_sdk, parse_scenarios};
@@ -16,6 +17,361 @@ use super::contract::{Contract, ContractItemStatus};
 pub struct AcceptanceReport {
     pub scenario_ids: Vec<String>,
     pub missing: Vec<String>,
+}
+
+/// Which scenario ids a revision changes, adds or removes.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RevisionPlan {
+    pub unchanged_ids: Vec<String>,
+    pub changed_ids: Vec<String>,
+    pub added_ids: Vec<String>,
+    pub removed_ids: Vec<String>,
+}
+
+/// Computes the scenario plan between the base and next contract.
+pub fn revision_plan(base: &Contract, next: &Contract) -> RevisionPlan {
+    let base_active: BTreeMap<&str, &super::contract::ContractItem> = base
+        .active_items()
+        .into_iter()
+        .map(|item| (item.id.as_str(), item))
+        .collect();
+    let next_active: HashSet<&str> = next
+        .active_items()
+        .into_iter()
+        .map(|item| item.id.as_str())
+        .collect();
+    let mut plan = RevisionPlan::default();
+    for item in next.active_items() {
+        match base_active.get(item.id.as_str()) {
+            Some(old) if old.text == item.text => plan.unchanged_ids.push(item.id.clone()),
+            Some(_) => plan.changed_ids.push(item.id.clone()),
+            None => plan.added_ids.push(item.id.clone()),
+        }
+    }
+    for item in base.active_items() {
+        if !next_active.contains(item.id.as_str()) {
+            plan.removed_ids.push(item.id.clone());
+        }
+    }
+    plan
+}
+
+/// One raw scenario object literal from a test source.
+#[derive(Debug, Clone)]
+pub struct ScenarioObject {
+    pub id: String,
+    pub raw: String,
+    pub normalized: String,
+}
+
+/// Reads the top-level scenario object literals with their raw source.
+pub fn scenario_objects(source: &str) -> GoofResult<Vec<ScenarioObject>> {
+    let body = scenario_array_body(source).ok_or_else(|| {
+        GoofError::new("invalid_acceptance", "no exported scenario array was found")
+            .with_path("scenarios")
+    })?;
+    let mut objects = Vec::new();
+    let mut seen = HashSet::new();
+    for raw in top_level_object_literals(body) {
+        let parsed = parse_literal(&raw).ok_or_else(|| {
+            GoofError::new(
+                "invalid_acceptance",
+                "a scenario object is not a static literal",
+            )
+            .with_path("scenarios")
+        })?;
+        let id = parsed
+            .get("id")
+            .and_then(|value| value.as_str())
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .ok_or_else(|| {
+                GoofError::new("invalid_acceptance", "a scenario object needs an id")
+                    .with_path("scenarios")
+            })?
+            .to_string();
+        if !seen.insert(id.clone()) {
+            return Err(GoofError::new(
+                "invalid_acceptance",
+                format!("duplicate acceptance scenario id: {id}"),
+            )
+            .with_path("scenarios"));
+        }
+        let normalized = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+        objects.push(ScenarioObject {
+            id,
+            raw,
+            normalized,
+        });
+    }
+    Ok(objects)
+}
+
+fn scenario_object_map(source: &str) -> GoofResult<BTreeMap<String, ScenarioObject>> {
+    let mut map = BTreeMap::new();
+    for object in scenario_objects(source)? {
+        map.insert(object.id.clone(), object);
+    }
+    Ok(map)
+}
+
+/// Lists unchanged scenario bodies that differ between the base and next source.
+pub fn unchanged_scenario_changes(
+    base_source: &str,
+    next_source: &str,
+    unchanged_ids: &[String],
+) -> GoofResult<Vec<String>> {
+    let base = scenario_object_map(base_source)?;
+    let next = scenario_object_map(next_source)?;
+    let mut changes = Vec::new();
+    for id in unchanged_ids {
+        match (base.get(id), next.get(id)) {
+            (Some(old), Some(new)) if old.normalized == new.normalized => {}
+            (Some(_), Some(_)) => changes.push(format!("unchanged scenario {id} was modified")),
+            (Some(_), None) => changes.push(format!("unchanged scenario {id} is missing")),
+            (None, _) => changes.push(format!("baseline scenario {id} is missing")),
+        }
+    }
+    Ok(changes)
+}
+
+/// Merges proposed revision scenarios with the preserved base bodies of unchanged ids.
+pub fn merge_revision_source(
+    base_contract: &Contract,
+    next_contract: &Contract,
+    base_source: &str,
+    proposed_source: &str,
+) -> GoofResult<(String, RevisionPlan)> {
+    let plan = revision_plan(base_contract, next_contract);
+    let base = scenario_object_map(base_source)?;
+    let proposed = scenario_object_map(proposed_source)?;
+    let active: Vec<String> = next_contract
+        .active_items()
+        .into_iter()
+        .map(|item| item.id.clone())
+        .collect();
+    let active_set: HashSet<&str> = active.iter().map(String::as_str).collect();
+    if let Some(unknown) = proposed.keys().find(|id| !active_set.contains(id.as_str())) {
+        return Err(GoofError::new(
+            "invalid_acceptance",
+            format!("acceptance has an unknown scenario id: {unknown}"),
+        )
+        .with_path("scenarios"));
+    }
+    let missing: Vec<&str> = active
+        .iter()
+        .filter(|id| !proposed.contains_key(*id))
+        .map(String::as_str)
+        .collect();
+    if !missing.is_empty() {
+        return Err(GoofError::new(
+            "invalid_acceptance",
+            format!(
+                "acceptance is missing scenarios for: {}",
+                missing.join(", ")
+            ),
+        )
+        .with_path("scenarios"));
+    }
+    for id in &plan.unchanged_ids {
+        let old = base.get(id).ok_or_else(|| {
+            GoofError::new(
+                "invalid_acceptance",
+                format!("baseline acceptance is missing scenario {id}"),
+            )
+            .with_path("scenarios")
+        })?;
+        let new = proposed.get(id).ok_or_else(|| {
+            GoofError::new(
+                "invalid_acceptance",
+                format!("acceptance is missing scenario {id}"),
+            )
+            .with_path("scenarios")
+        })?;
+        if old.normalized != new.normalized {
+            return Err(GoofError::new(
+                "invalid_acceptance",
+                format!("unchanged scenario {id} was rewritten; copy it verbatim"),
+            )
+            .with_path("scenarios"));
+        }
+    }
+    let mut raws = Vec::new();
+    for id in &active {
+        if plan.unchanged_ids.contains(id) {
+            raws.push(base.get(id).expect("checked unchanged").raw.clone());
+        } else {
+            raws.push(proposed.get(id).expect("checked coverage").raw.clone());
+        }
+    }
+    let source = render_scenarios(&raws);
+    validate_detailed(next_contract, &source)?;
+    Ok((source, plan))
+}
+
+fn render_scenarios(raws: &[String]) -> String {
+    let mut out = String::from("export const scenarios = [\n");
+    for (index, raw) in raws.iter().enumerate() {
+        out.push_str("  ");
+        out.push_str(raw.trim());
+        if index + 1 < raws.len() {
+            out.push(',');
+        }
+        out.push('\n');
+    }
+    out.push_str("];\n");
+    out
+}
+
+fn scenario_array_body(source: &str) -> Option<&str> {
+    let marker = ["export const scenarios", "scenarios"]
+        .iter()
+        .find_map(|marker| source.find(marker).map(|index| (marker, index)))?;
+    let rest = &source[marker.1 + marker.0.len()..];
+    let open = rest.find('[')?;
+    let bytes = rest.as_bytes();
+    let mut depth = 0i32;
+    let mut index = open;
+    let mut quote: Option<u8> = None;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        match quote {
+            Some(open_quote) => {
+                if byte == b'\\' {
+                    index += 2;
+                    continue;
+                }
+                if byte == open_quote {
+                    quote = None;
+                }
+            }
+            None => {
+                if byte == b'/' && bytes.get(index + 1) == Some(&b'/') {
+                    while index < bytes.len() && bytes[index] != b'\n' {
+                        index += 1;
+                    }
+                    continue;
+                }
+                if byte == b'/' && bytes.get(index + 1) == Some(&b'*') {
+                    index += 2;
+                    while index + 1 < bytes.len()
+                        && !(bytes[index] == b'*' && bytes[index + 1] == b'/')
+                    {
+                        index += 1;
+                    }
+                    index = (index + 2).min(bytes.len());
+                    continue;
+                }
+                match byte {
+                    b'"' | b'\'' | b'`' => quote = Some(byte),
+                    b'[' => depth += 1,
+                    b']' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            return Some(&rest[open + 1..index]);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        index += 1;
+    }
+    None
+}
+
+fn top_level_object_literals(body: &str) -> Vec<String> {
+    let bytes = body.as_bytes();
+    let mut objects = Vec::new();
+    let mut index = 0usize;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if byte == b'/' && bytes.get(index + 1) == Some(&b'/') {
+            while index < bytes.len() && bytes[index] != b'\n' {
+                index += 1;
+            }
+            continue;
+        }
+        if byte == b'/' && bytes.get(index + 1) == Some(&b'*') {
+            index += 2;
+            while index + 1 < bytes.len() && !(bytes[index] == b'*' && bytes[index + 1] == b'/') {
+                index += 1;
+            }
+            index = (index + 2).min(bytes.len());
+            continue;
+        }
+        if byte == b'"' || byte == b'\'' || byte == b'`' {
+            let quote = byte;
+            index += 1;
+            while index < bytes.len() {
+                if bytes[index] == b'\\' {
+                    index += 2;
+                    continue;
+                }
+                if bytes[index] == quote {
+                    index += 1;
+                    break;
+                }
+                index += 1;
+            }
+            continue;
+        }
+        if byte == b'{' {
+            let start = index;
+            let mut depth = 0i32;
+            let mut quote: Option<u8> = None;
+            while index < bytes.len() {
+                let current = bytes[index];
+                match quote {
+                    Some(open_quote) => {
+                        if current == b'\\' {
+                            index += 2;
+                            continue;
+                        }
+                        if current == open_quote {
+                            quote = None;
+                        }
+                    }
+                    None => {
+                        if current == b'/' && bytes.get(index + 1) == Some(&b'/') {
+                            while index < bytes.len() && bytes[index] != b'\n' {
+                                index += 1;
+                            }
+                            continue;
+                        }
+                        if current == b'/' && bytes.get(index + 1) == Some(&b'*') {
+                            index += 2;
+                            while index + 1 < bytes.len()
+                                && !(bytes[index] == b'*' && bytes[index + 1] == b'/')
+                            {
+                                index += 1;
+                            }
+                            index = (index + 2).min(bytes.len());
+                            continue;
+                        }
+                        match current {
+                            b'"' | b'\'' | b'`' => quote = Some(current),
+                            b'{' => depth += 1,
+                            b'}' => {
+                                depth -= 1;
+                                if depth == 0 {
+                                    index += 1;
+                                    objects.push(body[start..index].to_string());
+                                    break;
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                index += 1;
+            }
+            continue;
+        }
+        index += 1;
+    }
+    objects
 }
 
 /// The digest of one acceptance source file.

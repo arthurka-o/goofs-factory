@@ -44,6 +44,12 @@ pub const CODEMODE_LABEL: &str = "codemode:";
 pub const BUDGET_PREFIX: &str = "agent.budget.";
 /// The settings prefix of a build session finish report.
 pub const FINISH_PREFIX: &str = "agent.finish.";
+/// The retryable model failures one call may retry.
+const AGENT_MODEL_RETRIES: u32 = 2;
+/// The pause before a model retry, multiplied by the attempt.
+const AGENT_RETRY_DELAY_MS: u64 = 50;
+/// The guidance sent after a response cut off by the output limit.
+const CONTINUE_AFTER_OUTPUT_LIMIT: &str = "Your last response hit the output token limit (stop reason: length). Do not apologize, recap, or repeat yourself. Break the remaining work into smaller pieces.";
 
 /// The step and output-token limits of one budgeted build session.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -68,6 +74,7 @@ pub struct BuildConfig {
     pub locked_paths: Vec<String>,
     pub allowed_tools: Vec<String>,
     pub limits: TurnLimits,
+    pub system_prompt: Option<String>,
 }
 
 /// What one turn of a session produced.
@@ -138,6 +145,7 @@ struct Inner {
     allowed_tools: Option<Vec<String>>,
     limits: Option<TurnLimits>,
     locked_paths: Vec<String>,
+    system_prompt: Option<String>,
     state: Mutex<AgentState>,
 }
 
@@ -187,6 +195,7 @@ impl AgentService {
                 allowed_tools: None,
                 limits: None,
                 locked_paths: Vec::new(),
+                system_prompt: None,
                 state: Mutex::new(AgentState::default()),
             }),
         })
@@ -217,6 +226,7 @@ impl AgentService {
                 allowed_tools: Some(config.allowed_tools),
                 limits: Some(config.limits),
                 locked_paths: config.locked_paths,
+                system_prompt: config.system_prompt,
                 state: Mutex::new(AgentState::default()),
             }),
         })
@@ -601,6 +611,7 @@ impl AgentService {
         let mut batch = batch;
         let mut index = index;
         let mut prompt = prompt;
+        let mut length_continuations = 0u32;
         loop {
             if self.take_cancel(session_id) {
                 self.set_status(session_id, SessionStatus::Cancelled)?;
@@ -770,6 +781,27 @@ impl AgentService {
                 }
                 self.save_budget(session_id, &state)?;
             }
+            if response.finish_reason.as_deref() == Some("length") {
+                length_continuations += 1;
+                if length_continuations > 2 {
+                    return Err(AgentError::new(
+                        "output_limit",
+                        "the model response was still cut off after two continuations",
+                    ));
+                }
+                if let Some(content) = response.message.clone().filter(|text| !text.is_empty()) {
+                    messages.push(self.append_message(
+                        session_id,
+                        MessageRole::Assistant,
+                        content,
+                    )?);
+                }
+                prompt = CONTINUE_AFTER_OUTPUT_LIMIT.to_string();
+                batch = Vec::new();
+                index = 0;
+                continue;
+            }
+            length_continuations = 0;
             if let Some(program) = &response.codemode {
                 let batch_outcome = self.start_codemode_inner(session_id, program)?;
                 codemodes.push(batch_outcome.clone());
@@ -887,8 +919,9 @@ impl AgentService {
             prompt: prompt.to_string(),
             history,
             tools,
+            system: self.inner.system_prompt.clone(),
         };
-        let mut response = self.inner.model.complete(&request)?;
+        let mut response = self.complete_model(&request)?;
         if response.output_tokens == 0 {
             let estimate = response
                 .message
@@ -907,6 +940,22 @@ impl AgentService {
             response.output_tokens = (estimate as u64).div_ceil(4);
         }
         Ok(response)
+    }
+
+    fn complete_model(&self, request: &AgentModelRequest) -> AgentResult<AgentModelResponse> {
+        let mut attempt = 0u32;
+        loop {
+            match self.inner.model.complete(request) {
+                Ok(response) => return Ok(response),
+                Err(error) if error.retryable && attempt < AGENT_MODEL_RETRIES => {
+                    attempt += 1;
+                    std::thread::sleep(std::time::Duration::from_millis(
+                        AGENT_RETRY_DELAY_MS * u64::from(attempt),
+                    ));
+                }
+                Err(error) => return Err(error),
+            }
+        }
     }
 
     fn take_cancel(&self, session_id: &str) -> bool {

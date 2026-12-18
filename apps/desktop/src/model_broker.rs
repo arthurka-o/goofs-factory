@@ -143,12 +143,15 @@ impl AgentModelBroker for DesktopAgentModelBroker {
                 crate::agent::tool_schema_reference(&request.tools)
             )
         };
-        let system = format!(
-            "You are the Goofs Factory agent. Answer with ONLY a JSON object with optional keys \
-             \"message\" (string), \"tool_calls\" (array of workspace tool objects) and \"codemode\" \
-             (string program). Use message for a final answer.{tool_section}\n\nAuthoring reference:\n{}",
-            self.prompt_reference()
-        );
+        let system = match &request.system {
+            Some(system) => system.clone(),
+            None => format!(
+                "You are the Goofs Factory agent. Answer with ONLY a JSON object with optional keys \
+                 \"message\" (string), \"tool_calls\" (array of workspace tool objects) and \"codemode\" \
+                 (string program). Use message for a final answer.{tool_section}\n\nAuthoring reference:\n{}",
+                self.prompt_reference()
+            ),
+        };
         let mut prompt = String::new();
         if !request.history.is_empty() {
             prompt.push_str("Conversation:\n");
@@ -162,7 +165,11 @@ impl AgentModelBroker for DesktopAgentModelBroker {
         prompt.push_str(&format!("\nUser: {}\n", request.prompt));
         let response =
             complete_llm_with(&self.core, &self.usage, &llm_params(system, prompt, 32_768))
-                .map_err(|error| AgentError::new(error.tag, error.message.to_string()))?;
+                .map_err(AgentError::from)?;
+        let finish_reason = response
+            .get("finishReason")
+            .and_then(Value::as_str)
+            .map(str::to_string);
         let text = response
             .get("text")
             .and_then(Value::as_str)
@@ -175,6 +182,7 @@ impl AgentModelBroker for DesktopAgentModelBroker {
             .unwrap_or(0);
         let mut parsed = parse_agent_response(text)?;
         parsed.output_tokens = output_tokens;
+        parsed.finish_reason = finish_reason;
         Ok(parsed)
     }
 }
@@ -244,6 +252,7 @@ fn parse_agent_response(text: &str) -> AgentResult<AgentModelResponse> {
             tool_calls: Vec::new(),
             codemode: None,
             output_tokens: 0,
+            finish_reason: None,
         });
     };
     let message = value
@@ -265,5 +274,6 @@ fn parse_agent_response(text: &str) -> AgentResult<AgentModelResponse> {
         tool_calls,
         codemode,
         output_tokens: 0,
+        finish_reason: None,
     })
 }

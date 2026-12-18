@@ -5,8 +5,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use goofs_protocol::{
-    GatewayError as GatewayErrorDto, GatewayErrorTag, GatewayInput, GatewayMessage,
-    GatewayMessageRole, GatewayOperation, GatewayRequest, GatewayResult,
+    GatewayError as GatewayErrorDto, GatewayErrorTag, GatewayFinishReason, GatewayInput,
+    GatewayMessage, GatewayMessageRole, GatewayOperation, GatewayRequest, GatewayResult,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -36,6 +36,8 @@ pub enum LlmError {
     Unauthorized,
     #[error("model vendor failed: {0}")]
     Vendor(String),
+    #[error("model vendor failed (retryable): {0}")]
+    Retryable(String),
     #[error("model budget exhausted")]
     BudgetExceeded,
     #[error("model call limit for this run is reached")]
@@ -44,6 +46,36 @@ pub enum LlmError {
     Invalid(String),
     #[error("model transport error: {0}")]
     Transport(String),
+}
+
+impl LlmError {
+    /// Whether another attempt can plausibly succeed.
+    pub fn retryable(&self) -> bool {
+        match self {
+            Self::Retryable(_) => true,
+            Self::Transport(message) => !is_certificate_failure(message),
+            _ => false,
+        }
+    }
+}
+
+/// Whether a transport failure is permanent certificate validation.
+pub fn is_certificate_failure(message: &str) -> bool {
+    let lower = message.to_ascii_lowercase();
+    [
+        "certificate",
+        "self signed",
+        "self-signed",
+        "unknown ca",
+        "cert_has_expired",
+        "cert_not_yet_valid",
+        "hostname mismatch",
+        "hostname_mismatch",
+        "unable to verify",
+        "unable to get issuer",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle))
 }
 
 /// Where the model call goes.
@@ -178,6 +210,8 @@ pub struct LlmResponse {
     pub model: String,
     pub text: String,
     pub usage: UsageEstimate,
+    #[serde(default)]
+    pub finish_reason: String,
 }
 
 /// The model client used by the host.
@@ -646,7 +680,7 @@ impl LlmService {
                 .json(&payload)
                 .send()
                 .await
-                .map_err(|error| LlmError::Transport(error.to_string()))?;
+                .map_err(|error| LlmError::Transport(transport_message(&error)))?;
             let status = response.status();
             let body: serde_json::Value = response.json().await.map_err(|error| {
                 LlmError::Transport(format!("the gateway answer is not json: {error}"))
@@ -660,6 +694,12 @@ impl LlmService {
             let result: GatewayResult = serde_json::from_value(body).map_err(|error| {
                 LlmError::Vendor(format!("the gateway answer is not a result: {error}"))
             })?;
+            let finish_reason = match result.finish_reason {
+                GatewayFinishReason::Length => "length",
+                GatewayFinishReason::Stop => "stop",
+                GatewayFinishReason::Cancelled => "cancelled",
+                GatewayFinishReason::Error => "error",
+            };
             let text = match result.output {
                 goofs_protocol::GatewayOutput::LlmComplete { text } => text,
                 _ => {
@@ -678,7 +718,12 @@ impl LlmService {
                     output_units: estimate_tokens(&text),
                 },
             };
-            Ok(LlmResponse { model, text, usage })
+            Ok(LlmResponse {
+                model,
+                text,
+                usage,
+                finish_reason: finish_reason.to_string(),
+            })
         })
         .map_err(LlmError::Transport)?
     }
@@ -708,7 +753,7 @@ impl LlmService {
             let response = call
                 .send()
                 .await
-                .map_err(|error| LlmError::Transport(error.to_string()))?;
+                .map_err(|error| LlmError::Transport(transport_message(&error)))?;
             let status = response.status();
             if !status.is_success() {
                 return Err(vendor_status_error(status.as_u16()));
@@ -716,10 +761,16 @@ impl LlmService {
             let body: serde_json::Value = response.json().await.map_err(|error| {
                 LlmError::Vendor(format!("the vendor answer is not json: {error}"))
             })?;
+            let finish_reason = read_vendor_finish_reason(vendor, &body);
             let (text, usage) = read_vendor_answer(vendor, &body, estimated);
             let text = text
                 .ok_or_else(|| LlmError::Vendor("the vendor answer carried no text".to_string()))?;
-            Ok(LlmResponse { model, text, usage })
+            Ok(LlmResponse {
+                model,
+                text,
+                usage,
+                finish_reason,
+            })
         })
         .map_err(LlmError::Transport)?
     }
@@ -820,6 +871,7 @@ impl FakeLlmClient {
                 output_units: estimate_tokens(&text),
             },
             text,
+            finish_reason: "stop".to_string(),
         })
     }
 }
@@ -1020,6 +1072,35 @@ fn fake_response(model: &str, request: &LlmRequest, messages: &[LlmMessage]) -> 
             output_units: estimate_tokens(&text),
         },
         text,
+        finish_reason: "stop".to_string(),
+    }
+}
+
+/// Formats a transport error with its source chain so certificate failures stay visible.
+fn transport_message(error: &reqwest::Error) -> String {
+    let mut message = error.to_string();
+    let mut source = std::error::Error::source(error);
+    while let Some(cause) = source {
+        message.push_str(": ");
+        message.push_str(&cause.to_string());
+        source = cause.source();
+    }
+    message
+}
+
+fn read_vendor_finish_reason(vendor: LlmVendor, body: &serde_json::Value) -> String {
+    let raw = match vendor {
+        LlmVendor::Anthropic => body.get("stop_reason").and_then(|value| value.as_str()),
+        _ => body
+            .get("choices")
+            .and_then(|choices| choices.as_array())
+            .and_then(|choices| choices.first())
+            .and_then(|choice| choice.get("finish_reason"))
+            .and_then(|value| value.as_str()),
+    };
+    match raw {
+        Some("length") | Some("max_tokens") => "length".to_string(),
+        _ => "stop".to_string(),
     }
 }
 
@@ -1031,6 +1112,7 @@ fn gateway_status_error(status: u16, body: &serde_json::Value) -> LlmError {
     match status {
         401 | 403 => LlmError::Unauthorized,
         402 | 429 => LlmError::BudgetExceeded,
+        408 | 500..=599 => LlmError::Retryable(format!("the gateway returned status {status}")),
         _ => LlmError::Vendor(format!("the gateway returned status {status}")),
     }
 }
@@ -1038,27 +1120,38 @@ fn gateway_status_error(status: u16, body: &serde_json::Value) -> LlmError {
 /// Maps a gateway error body to a model error.
 fn gateway_error(body: &serde_json::Value) -> LlmError {
     match serde_json::from_value::<GatewayErrorDto>(body.clone()) {
-        Ok(error) => match error.tag {
-            GatewayErrorTag::Unauthorized => LlmError::Unauthorized,
-            GatewayErrorTag::QuotaExceeded => LlmError::BudgetExceeded,
-            GatewayErrorTag::RateLimited => {
-                LlmError::Vendor("the gateway rate limited the call".to_string())
+        Ok(error) => {
+            let retryable = error.retryable;
+            let log_ref = error
+                .log_ref
+                .as_deref()
+                .map(|value| format!(" [log ref {value}]"))
+                .unwrap_or_default();
+            let message = clip(&error.message, ERROR_CHARS);
+            match error.tag {
+                GatewayErrorTag::Unauthorized => LlmError::Unauthorized,
+                GatewayErrorTag::QuotaExceeded => LlmError::BudgetExceeded,
+                GatewayErrorTag::RateLimited => {
+                    let text = "the gateway rate limited the call".to_string();
+                    if retryable {
+                        LlmError::Retryable(text)
+                    } else {
+                        LlmError::Vendor(text)
+                    }
+                }
+                GatewayErrorTag::KillSwitch => {
+                    LlmError::Vendor("the gateway kill switch is on".to_string())
+                }
+                other => {
+                    let text = format!("the gateway failed ({other:?}): {message}{log_ref}");
+                    if retryable {
+                        LlmError::Retryable(text)
+                    } else {
+                        LlmError::Vendor(text)
+                    }
+                }
             }
-            GatewayErrorTag::KillSwitch => {
-                LlmError::Vendor("the gateway kill switch is on".to_string())
-            }
-            other => {
-                let log_ref = error
-                    .log_ref
-                    .as_deref()
-                    .map(|value| format!(" [log ref {value}]"))
-                    .unwrap_or_default();
-                LlmError::Vendor(format!(
-                    "the gateway failed ({other:?}): {}{log_ref}",
-                    clip(&error.message, ERROR_CHARS)
-                ))
-            }
-        },
+        }
         Err(_) => LlmError::Vendor("the gateway returned an unknown error".to_string()),
     }
 }
@@ -1067,7 +1160,9 @@ fn gateway_error(body: &serde_json::Value) -> LlmError {
 fn vendor_status_error(status: u16) -> LlmError {
     match status {
         401 | 403 => LlmError::Unauthorized,
-        429 => LlmError::Vendor("the vendor rate limited the call".to_string()),
+        408 => LlmError::Retryable(format!("the vendor returned status {status}")),
+        429 => LlmError::Retryable("the vendor rate limited the call".to_string()),
+        500..=599 => LlmError::Retryable(format!("the vendor returned status {status}")),
         _ => LlmError::Vendor(format!("the vendor returned status {status}")),
     }
 }

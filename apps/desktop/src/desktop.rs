@@ -3124,13 +3124,18 @@ fn llm_error(error: LlmError) -> GoofError {
         LlmError::NoProvider | LlmError::NotConfigured(_) => "not_configured",
         LlmError::Denied => "denied",
         LlmError::Unauthorized => "unauthorized",
-        LlmError::Vendor(_) => "vendor_error",
+        LlmError::Vendor(_) | LlmError::Retryable(_) => "vendor_error",
         LlmError::BudgetExceeded => "budget_exceeded",
         LlmError::RunLimitReached => "run_limit_reached",
         LlmError::Invalid(_) => "invalid_request",
         LlmError::Transport(_) => "transport_error",
     };
-    GoofError::new(tag, error.to_string())
+    let retryable = error.retryable();
+    let mut out = GoofError::new(tag, error.to_string());
+    if retryable {
+        out = out.retryable();
+    }
+    out
 }
 
 fn tts_error(error: TtsError) -> GoofError {
@@ -3319,6 +3324,7 @@ pub(crate) fn complete_llm_with(
             "model": response.model,
             "text": response.text,
             "chars": response.text.chars().count(),
+            "finishReason": response.finish_reason,
             "usage": response.usage,
             "vendor": "managed",
             "provider": "managed",
@@ -3377,6 +3383,7 @@ pub(crate) fn complete_llm_with(
         "model": response.model,
         "text": response.text,
         "chars": response.text.chars().count(),
+        "finishReason": response.finish_reason,
         "usage": response.usage,
         "vendor": vendor.name(),
         "baseUrl": base_url,

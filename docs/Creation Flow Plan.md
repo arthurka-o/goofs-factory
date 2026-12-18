@@ -12,10 +12,12 @@ Implemented in `apps/desktop/src/creation/` (see its `README.md`):
 - Durable `creation_jobs`, `creation_events` and `goof_contracts` tables with storage helpers and a per-job model meter.
 - Interpret, delta edit validation, acceptance generation with one correction retry, scoped build session, deterministic verifier, same-session repair and delivery through `GoofService::accept`.
 - Scoped build permissions, locked acceptance path, finish tool, tool schema, step/token budgets, last-step summary and tool-output truncation.
+- Target-goof revision jobs: answer-only versus contract delta, per-target lock, partial acceptance merge, unchanged-scenario verifier guard, editable changed scenario ids and unpinned delivery.
+- Bounded model retries and length-stop continuations for creation and agent turns.
 - `CreationService` wired into `DesktopServices` and the test channel; restart interrupts active jobs and preserves `awaiting_contract`.
-- E2e flows `e2e/flows/creation-foundation.mjs` and `e2e/flows/creation-flow.mjs` cover the lifecycle, retries, repair, denied test write, stuck, budget stop, cancel and restart/resume.
+- E2e flows `e2e/flows/creation-foundation.mjs` and `e2e/flows/creation-flow.mjs` cover the lifecycle, retries, repair, denied test write, stuck, budget stop, cancel, restart/resume and target-goof revision.
 
-Next sessions start with the remaining unchecked points: target-goof revision deltas (E), bounded retry/length continuation (F2), full revision coverage in G1 and Rune UI wiring (G4).
+Next sessions start with the remaining unchecked point: Rune UI wiring and retirement of the old creation path (G4).
 
 ## Flow decisions
 
@@ -179,7 +181,7 @@ Do not take:
 - [x] A1. Add `apps/desktop/src/creation/` with `contract.rs`, `jobs.rs`, `interpret.rs`, `acceptance.rs`, `service.rs`, `mod.rs` and `README.md`. `build.rs`, `verify.rs` and `delivery.rs` stay part of D; their seams are in the README.
 - [x] A2. Add the three SQLite tables from "Types and state" to `Storage` schema plus read/write/index helpers; add durable job-event append/read APIs.
 - [x] A3. Wire `CreationService` into `DesktopServices` and expose mechanism-level RPC methods for e2e: start, get, list, events, applyInterpret, edit, approve, narrow, cancel, resume, contract, freezeAcceptance. Do not wire the Rune UI yet.
-- [ ] A4. Add a per-job model budget/token meter using the existing usage ledger and a per-target lock keyed by draft/goof id. (Per-job call/unit meter is implemented; per-target lock stays open until revision jobs.)
+- [x] A4. Add a per-job model budget/token meter using the existing usage ledger and a per-target lock keyed by draft/goof id.
 
 ### B. Interpret and contract
 
@@ -207,20 +209,20 @@ Do not take:
 
 ### E. Revision delta (same engine, phase 2)
 
-- [ ] E1. Add target-goof mode to Interpret: load existing contract + acceptance, classify a message as answer-only or contract delta, and return changes/removals/additions. Answer-only ends without version.
-- [ ] E2. On approved delta, regenerate acceptance only for changed/new items; preserve unchanged scenario source/body and reject diff changes to unchanged items.
-- [ ] E3. Run the same build/verify session on a copy of the current goof with test edits allowed only for changed/new scenario ids; guard unchanged scenario bodies and coverage in the verifier.
-- [ ] E4. Persist new contract revision + candidate/version without repinning live instances.
+- [x] E1. Add target-goof mode to Interpret: load existing contract + acceptance, classify a message as answer-only or contract delta, and return changes/removals/additions. Answer-only ends without version.
+- [x] E2. On approved delta, regenerate acceptance only for changed/new items; preserve unchanged scenario source/body and reject diff changes to unchanged items.
+- [x] E3. Run the same build/verify session on a copy of the current goof with test edits allowed only for changed/new scenario ids; guard unchanged scenario bodies and coverage in the verifier.
+- [x] E4. Persist new contract revision + candidate/version without repinning live instances.
 
 ### F. OpenCode-derived small ports
 
 - [x] F1. Port step budget/final-step behavior into the agent turn loop (part of D3) and tool-output truncation (D4).
-- [ ] F2. Add bounded model retry classification and length-stop continuation guidance in the desktop LLM/agent path only where the current gateway already exposes retryable/error data; cap retries and never retry certificate/non-retryable errors.
+- [x] F2. Add bounded model retry classification and length-stop continuation guidance in the desktop LLM/agent path only where the current gateway already exposes retryable/error data; cap retries and never retry certificate/non-retryable errors.
 - [x] F3. Keep permission policy extension in desktop `agent/permissions.rs`; add tests through e2e, not repository unit tests.
 
 ### G. Verification gates
 
-- [ ] G1. Add an e2e flow under `e2e/flows/` using a deterministic scripted broker covering: interpret contract, narrow/blocked, edit-only-changed revalidation, approval freeze, acceptance coverage failure/retry, happy build, repair inside one session, denied test-file write, stuck, cancel, restart/resume from awaiting_contract/interrupted, budget stop, delta revision. (`creation-foundation.mjs` and `creation-flow.mjs` cover everything except target-goof delta revision, which lands with E.)
+- [x] G1. Add an e2e flow under `e2e/flows/` using a deterministic scripted broker covering: interpret contract, narrow/blocked, edit-only-changed revalidation, approval freeze, acceptance coverage failure/retry, happy build, repair inside one session, denied test-file write, stuck, cancel, restart/resume from awaiting_contract/interrupted, budget stop, delta revision.
 - [x] G2. Update `scripts/check.mjs` guardrails only if new module boundaries/rules need them; run `node scripts/check.mjs` and the relevant e2e flow before merge.
 - [x] G3. Keep `goofs.validate/test` and sidecar checks as the single deterministic checks; do not add generated-code execution in Node or new TypeScript test runners.
 - [ ] G4. After UI wiring later, retire the old `goofs.generate`/dashboard agent-session creation path and its obsolete prompts/model broker code so two creation paths do not coexist.

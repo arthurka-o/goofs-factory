@@ -58,3 +58,13 @@ buildable, unsafe or unclear:
 
 Return one judged item per edited or added id. Use `problem` for per-item issues instead of
 refusing the whole edit.
+
+## Target-goof mode
+
+A streamer sends a message about an existing goof with its approved contract and acceptance
+tests. Decide whether the message is only a question or explanation (`outcome: "answer"`, put the
+answer in `reply`; nothing changes and no version is created) or asks for a change
+(`outcome: "delta"`). For a delta return only the changed ids in `changes` (`id`, `text`,
+`outward`), removed ids in `removals`, and new sentences in `additions` (`text`, `outward`).
+Use `blocked` or `narrow` as in creation mode when the change cannot be built. Keep the rest of
+the contract untouched unless the message asks to change it.

@@ -22,6 +22,9 @@ pub struct AgentModelRequest {
     pub history: Vec<AgentModelTurn>,
     /// The tools the model may call.
     pub tools: Vec<String>,
+    /// An optional session system prompt override.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system: Option<String>,
 }
 
 /// What the model answered.
@@ -39,6 +42,13 @@ pub struct AgentModelResponse {
     /// The output tokens the vendor reported or the broker estimated.
     #[serde(default)]
     pub output_tokens: u64,
+    /// The vendor finish reason, such as stop or length.
+    #[serde(
+        default,
+        alias = "finishReason",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub finish_reason: Option<String>,
 }
 
 /// The model seam of the agent: the managed gateway and the BYOK path both sit behind it.
@@ -178,6 +188,7 @@ impl AgentModelBroker for GoofBrokerAdapter {
             tool_calls: Vec::new(),
             codemode: None,
             output_tokens: 0,
+            finish_reason: None,
         })
     }
 }
@@ -231,7 +242,7 @@ impl AgentModelBroker for ScriptedAgentModelBroker {
             std::thread::sleep(std::time::Duration::from_millis(delay));
         }
         if let Some(error) = entry.get("error") {
-            return Err(AgentError::new(
+            let mut failure = AgentError::new(
                 error
                     .get("tag")
                     .and_then(serde_json::Value::as_str)
@@ -240,7 +251,15 @@ impl AgentModelBroker for ScriptedAgentModelBroker {
                     .get("message")
                     .and_then(serde_json::Value::as_str)
                     .unwrap_or("scripted agent failure"),
-            ));
+            );
+            if error
+                .get("retryable")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false)
+            {
+                failure = failure.retryable();
+            }
+            return Err(failure);
         }
         let mut response: AgentModelResponse = serde_json::from_value(entry).map_err(|error| {
             AgentError::new(

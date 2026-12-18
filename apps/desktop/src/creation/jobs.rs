@@ -18,6 +18,7 @@ pub enum JobStage {
     Building,
     Verifying,
     Done,
+    Answered,
     Blocked,
     Failed,
     Cancelled,
@@ -34,6 +35,7 @@ impl JobStage {
             Self::Building => "building",
             Self::Verifying => "verifying",
             Self::Done => "done",
+            Self::Answered => "answered",
             Self::Blocked => "blocked",
             Self::Failed => "failed",
             Self::Cancelled => "cancelled",
@@ -50,6 +52,7 @@ impl JobStage {
             "building" => Some(Self::Building),
             "verifying" => Some(Self::Verifying),
             "done" => Some(Self::Done),
+            "answered" => Some(Self::Answered),
             "blocked" => Some(Self::Blocked),
             "failed" => Some(Self::Failed),
             "cancelled" => Some(Self::Cancelled),
@@ -60,7 +63,15 @@ impl JobStage {
 
     /// Terminal stages cannot transition further.
     pub fn is_terminal(self) -> bool {
-        matches!(self, Self::Done | Self::Failed | Self::Cancelled)
+        matches!(
+            self,
+            Self::Done | Self::Answered | Self::Failed | Self::Cancelled
+        )
+    }
+
+    /// Whether a job in this stage holds the lock of its target.
+    pub fn holds_target_lock(self) -> bool {
+        !self.is_terminal()
     }
 
     /// Whether this stage is a live background stage that becomes interrupted on restart.
@@ -81,6 +92,7 @@ pub fn can_transition(from: JobStage, to: JobStage) -> bool {
         JobStage::Interpreting => matches!(
             to,
             JobStage::AwaitingContract
+                | JobStage::Answered
                 | JobStage::Blocked
                 | JobStage::Failed
                 | JobStage::Cancelled
@@ -117,8 +129,17 @@ pub fn can_transition(from: JobStage, to: JobStage) -> bool {
                 | JobStage::Failed
                 | JobStage::Cancelled
         ),
-        JobStage::Done | JobStage::Failed | JobStage::Cancelled => false,
+        JobStage::Done | JobStage::Answered | JobStage::Failed | JobStage::Cancelled => false,
     }
+}
+
+/// Whether a job creates a new goof or revises one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CreationMode {
+    #[default]
+    Create,
+    Revise,
 }
 
 /// The request a creation job was started from.
@@ -127,6 +148,10 @@ pub fn can_transition(from: JobStage, to: JobStage) -> bool {
 pub struct CreationRequest {
     pub description: String,
     pub platforms: Vec<String>,
+    #[serde(default)]
+    pub mode: CreationMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_contract: Option<Contract>,
 }
 
 /// A durable creation job in its public JSON form.
@@ -137,6 +162,10 @@ pub struct CreationJob {
     pub draft_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub goof_id: Option<String>,
+    #[serde(default)]
+    pub mode: CreationMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_contract: Option<Contract>,
     pub stage: JobStage,
     pub contract_revision: u32,
     pub description: String,
@@ -159,6 +188,8 @@ impl CreationJob {
             id: uuid::Uuid::new_v4().to_string(),
             draft_id,
             goof_id: None,
+            mode: request.mode,
+            base_contract: request.base_contract,
             stage: JobStage::Interpreting,
             contract_revision: 0,
             description: request.description,
@@ -200,6 +231,8 @@ impl CreationJob {
             id: record.id,
             draft_id: record.draft_id,
             goof_id: record.goof_id,
+            mode: request.mode,
+            base_contract: request.base_contract,
             stage,
             contract_revision: u32::try_from(record.contract_revision).unwrap_or(0),
             description: request.description,
@@ -217,6 +250,8 @@ impl CreationJob {
         let request = CreationRequest {
             description: self.description.clone(),
             platforms: self.platforms.clone(),
+            mode: self.mode,
+            base_contract: self.base_contract.clone(),
         };
         Ok(CreationJobRecord {
             id: self.id.clone(),
