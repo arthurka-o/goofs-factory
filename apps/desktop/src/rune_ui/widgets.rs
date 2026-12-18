@@ -35,95 +35,103 @@ pub enum IconName {
     Reload,
 }
 
-static ICON_DASHBOARD: Icon = Icon::svg(
+const fn icon16(name: &'static str, body: &'static str) -> Icon {
+    Icon {
+        name,
+        view: 16.0,
+        body,
+    }
+}
+
+static ICON_DASHBOARD: Icon = icon16(
     "dashboard",
     r##"<g fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="5" height="5" rx="1"/><rect x="9" y="2" width="5" height="5" rx="1"/><rect x="2" y="9" width="5" height="5" rx="1"/><rect x="9" y="9" width="5" height="5" rx="1"/></g>"##,
 );
-static ICON_LIBRARY: Icon = Icon::svg(
+static ICON_LIBRARY: Icon = icon16(
     "library",
     r##"<g fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M3 2.5h8.5A1.5 1.5 0 0 1 13 4v9H4.5A1.5 1.5 0 0 1 3 11.5v-9Z"/><path d="M3 11.5A1.5 1.5 0 0 1 4.5 10H13"/></g>"##,
 );
-static ICON_STUDIO: Icon = Icon::svg(
+static ICON_STUDIO: Icon = icon16(
     "studio",
     r##"<g fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2.5" width="12" height="11" rx="1.5"/><path d="M2 6h12M5.5 9.5l2-2 1.5 1.5 1.5-1.5"/></g>"##,
 );
-static ICON_CUSTOMIZE: Icon = Icon::svg(
+static ICON_CUSTOMIZE: Icon = icon16(
     "customize",
     r##"<g fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M7.5 2l1.1 3 3 1.1-3 1.1-1.1 3-1.1-3-3-1.1 3-1.1L7.5 2Z"/><path d="M12.5 9.5l.6 1.5 1.4.5-1.4.5-.6 1.5-.6-1.5-1.4-.5 1.4-.5.6-1.5Z"/></g>"##,
 );
-static ICON_ATTENTION: Icon = Icon::svg(
+static ICON_ATTENTION: Icon = icon16(
     "attention",
     r##"<g fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11.5h8l-1-1.3V7a3 3 0 0 0-6 0v3.2l-1 1.3Z"/><path d="M6.5 13a1.5 1.5 0 0 0 3 0"/></g>"##,
 );
-static ICON_SETTINGS: Icon = Icon::svg(
+static ICON_SETTINGS: Icon = icon16(
     "settings",
     r##"<g fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4h11M2.5 8h11M2.5 12h11"/><circle cx="5.5" cy="4" r="1.5" fill="currentColor" stroke="none"/><circle cx="10.5" cy="8" r="1.5" fill="currentColor" stroke="none"/><circle cx="6.5" cy="12" r="1.5" fill="currentColor" stroke="none"/></g>"##,
 );
-static ICON_GOOF: Icon = Icon::svg(
+static ICON_GOOF: Icon = icon16(
     "goof",
     r##"<g fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M8 1.8l5.2 3v6.4L8 14.2l-5.2-3V4.8L8 1.8Z"/><path d="M2.8 4.8L8 8l5.2-3.2M8 8v6.2"/></g>"##,
 );
-static ICON_PLUS: Icon = Icon::svg(
+static ICON_PLUS: Icon = icon16(
     "plus",
     r##"<g fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3v10M3 8h10"/></g>"##,
 );
-static ICON_REFRESH: Icon = Icon::svg(
+static ICON_REFRESH: Icon = icon16(
     "refresh",
     r##"<g fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M13 5.5A5.5 5.5 0 1 0 13 10"/><path d="M13 2.5v3h-3"/></g>"##,
 );
-static ICON_PLAY: Icon = Icon::svg(
+static ICON_PLAY: Icon = icon16(
     "play",
     r##"<g fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3.2l7.2 4.8L5 12.8V3.2Z"/></g>"##,
 );
-static ICON_STOP: Icon = Icon::svg(
+static ICON_STOP: Icon = icon16(
     "stop",
     r##"<g fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="9" height="9" rx="1"/></g>"##,
 );
-static ICON_EYE: Icon = Icon::svg(
+static ICON_EYE: Icon = icon16(
     "eye",
     r##"<g fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 8s2.5-4.5 6.5-4.5S14.5 8 14.5 8s-2.5 4.5-6.5 4.5S1.5 8 1.5 8Z"/><circle cx="8" cy="8" r="2"/></g>"##,
 );
-static ICON_EXTERNAL: Icon = Icon::svg(
+static ICON_EXTERNAL: Icon = icon16(
     "external",
     r##"<g fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M9 2.5h4.5V7"/><path d="M13.5 2.5L7.5 8.5"/><path d="M6.5 3.5H3.8a1.3 1.3 0 0 0-1.3 1.3v7.4a1.3 1.3 0 0 0 1.3 1.3h7.4a1.3 1.3 0 0 0 1.3-1.3V9.5"/></g>"##,
 );
-static ICON_COPY: Icon = Icon::svg(
+static ICON_COPY: Icon = icon16(
     "copy",
     r##"<g fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><rect x="5.5" y="5.5" width="8" height="8" rx="1.3"/><path d="M10.5 5.5V3.8a1.3 1.3 0 0 0-1.3-1.3H3.8a1.3 1.3 0 0 0-1.3 1.3v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/></g>"##,
 );
-static ICON_CHECK: Icon = Icon::svg(
+static ICON_CHECK: Icon = icon16(
     "check",
     r##"<g fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5l3.2 3L13 4.5"/></g>"##,
 );
-static ICON_CLOSE: Icon = Icon::svg(
+static ICON_CLOSE: Icon = icon16(
     "close",
     r##"<g fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4l8 8M12 4l-8 8"/></g>"##,
 );
-static ICON_RETRY: Icon = Icon::svg(
+static ICON_RETRY: Icon = icon16(
     "retry",
     r##"<g fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 8a5.5 5.5 0 1 1 1.6 3.9"/><path d="M2.5 12.5V9h3.5"/></g>"##,
 );
-static ICON_IMPORT: Icon = Icon::svg(
+static ICON_IMPORT: Icon = icon16(
     "import",
     r##"<g fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.5v8M5 7.5l3 3 3-3M2.5 10v2.2a1.3 1.3 0 0 0 1.3 1.3h8.4a1.3 1.3 0 0 0 1.3-1.3V10"/></g>"##,
 );
-static ICON_EXPORT: Icon = Icon::svg(
+static ICON_EXPORT: Icon = icon16(
     "export",
     r##"<g fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M8 10.5V2.5M5 5.5l3-3 3 3M2.5 10v2.2a1.3 1.3 0 0 0 1.3 1.3h8.4a1.3 1.3 0 0 0 1.3-1.3V10"/></g>"##,
 );
-static ICON_SEARCH: Icon = Icon::svg(
+static ICON_SEARCH: Icon = icon16(
     "search",
     r##"<g fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><circle cx="7" cy="7" r="4.5"/><path d="M10.4 10.4L14 14"/></g>"##,
 );
-static ICON_SUN: Icon = Icon::svg(
+static ICON_SUN: Icon = icon16(
     "sun",
     r##"<g fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="2.5"/><path d="M8 1.5V3M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M3.4 12.6l1.1-1.1M11.5 4.5l1.1-1.1"/></g>"##,
 );
-static ICON_MOON: Icon = Icon::svg(
+static ICON_MOON: Icon = icon16(
     "moon",
     r##"<g fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 10.2A5.5 5.5 0 0 1 5.8 3.5a5.5 5.5 0 1 0 6.7 6.7Z"/></g>"##,
 );
-static ICON_WARNING: Icon = Icon::svg(
+static ICON_WARNING: Icon = icon16(
     "warning",
     r##"<g fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.2l6 10.6H2L8 2.2Z"/><path d="M8 6.2v3.2"/><circle cx="8" cy="11.2" r=".6" fill="currentColor" stroke="none"/></g>"##,
 );
