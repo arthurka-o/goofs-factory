@@ -6,7 +6,7 @@ The desktop keeps its existing goof artifact contract (`goof.json`, TypeScript f
 
 ## Implementation status
 
-Implemented in `apps/desktop/src/creation/` (see its `README.md`):
+Implemented in `apps/desktop/src/creation/`:
 
 - Contract model, normalization, stable ids, edit diff, parked problems, approval, acceptance validation/freeze.
 - Durable `creation_jobs`, `creation_events` and `goof_contracts` tables with storage helpers and a per-job model meter.
