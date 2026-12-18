@@ -71,7 +71,13 @@ async function startSlowLlm() {
       calls.push({ headers: req.headers, body });
       let content = "slow completion";
       if (body.includes("Goofs Factory agent")) {
-        content = JSON.stringify({ message: "broker agent reply" });
+        if (body.includes("use dsml tool") && !body.includes("[tool]")) {
+          content = '<｜DSML｜ calls>\n<｜DSML｜ invoke name="list_files">\n<｜DSML｜ parameter name="path" string="true">.</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls>';
+        } else if (body.includes("use dsml tool")) {
+          content = JSON.stringify({ message: "dsml tool handled" });
+        } else {
+          content = JSON.stringify({ message: "broker agent reply" });
+        }
       }
       await gate;
       res.writeHead(200, { "content-type": "application/json" });
@@ -428,6 +434,11 @@ export default async function run() {
     });
     assert(brokerTurn.status === "completed" && brokerTurn.messages.some((message) => message.role === "assistant" && message.content === "broker agent reply"), "the release agent broker completes a session turn");
     assert(slowLlm.calls.some((call) => call.body.includes("Goofs Factory agent") && call.body.includes("hello from the live agent")), "the agent turn reached the configured model with its prompt");
+    const dsmlSession = await desktop.rpc("agent.session.create", { kind: "app", title: "dsml agent" });
+    const dsmlTurn = await desktop.rpc("agent.session.message", { sessionId: dsmlSession.id, content: "use dsml tool" });
+    assert(dsmlTurn.status === "completed" && dsmlTurn.messages.some((message) => message.role === "assistant" && message.content === "dsml tool handled"), "the release agent broker parses DSML tool calls");
+    const dsmlHistory = await desktop.rpc("agent.session.get", { sessionId: dsmlSession.id });
+    assert(dsmlHistory.messages.some((message) => message.role === "tool" && message.content.includes("workspace.list") && message.content.includes('\"ok\":true')), "the parsed DSML call runs the workspace tool");
 
     const contractSource = join(repoRoot, "e2e", "fixtures", "contract-violation");
     const contractDest = join(desktop.profile, "workspace", "goofs", "contract-violation");

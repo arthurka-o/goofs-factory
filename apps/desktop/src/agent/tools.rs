@@ -251,7 +251,7 @@ pub fn truncate_tool_output(text: &str) -> (String, bool) {
 /// The compact tool grammar the broker includes in a build prompt.
 pub fn tool_schema_reference(tools: &[String]) -> String {
     let mut out = String::from(
-        "Reply with ONLY a JSON object: {\"message\": \"optional text\", \"tool_calls\": [ ... ]}.\nAvailable tools:\n",
+        "Reply with ONLY one JSON object: {\"message\": \"optional text\", \"tool_calls\": [ ... ]}.\nEach tool call is a JSON object. Available tools:\n",
     );
     for tool in tools {
         let line = match tool.as_str() {

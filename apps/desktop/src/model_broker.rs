@@ -5,6 +5,7 @@ use std::path::Path;
 
 use crate::agent::error::{AgentError, AgentResult};
 use crate::agent::model::{AgentModelBroker, AgentModelRequest, AgentModelResponse};
+use crate::agent::tools::WorkspaceTool;
 use crate::core::AppCore;
 use crate::desktop::complete_llm_with;
 use crate::integrations::usage::UsageLedger;
@@ -157,8 +158,114 @@ fn strip_fences(text: &str) -> &str {
     body.strip_suffix("```").unwrap_or(body).trim_end()
 }
 
+fn invalid_dsml(message: &str) -> AgentError {
+    AgentError::new("model_output", format!("invalid DSML tool call: {message}"))
+}
+
+fn parse_dsml_parameters(
+    body: &str,
+    prefix: &str,
+    close_prefix: &str,
+) -> AgentResult<Vec<(String, Value)>> {
+    let open = format!("{prefix} parameter name=\"");
+    let close = format!("{close_prefix} parameter>");
+    let mut out = Vec::new();
+    let mut cursor = 0;
+    while let Some(relative) = body[cursor..].find(&open) {
+        let name_start = cursor + relative + open.len();
+        let name_len = body[name_start..]
+            .find('"')
+            .ok_or_else(|| invalid_dsml("a parameter name is not closed"))?;
+        let name = body[name_start..name_start + name_len].to_string();
+        let after_name = name_start + name_len + 1;
+        let open_len = body[after_name..]
+            .find('>')
+            .ok_or_else(|| invalid_dsml("a parameter tag is not closed"))?;
+        let attributes = &body[after_name..after_name + open_len];
+        let value_start = after_name + open_len + 1;
+        let value_len = body[value_start..]
+            .find(&close)
+            .ok_or_else(|| invalid_dsml("a parameter value is not closed"))?;
+        let raw = &body[value_start..value_start + value_len];
+        let string_typed =
+            attributes.contains("string=\"true\"") || attributes.contains("string='true'");
+        let value = if string_typed {
+            Value::String(raw.to_string())
+        } else {
+            serde_json::from_str::<Value>(raw).unwrap_or_else(|_| Value::String(raw.to_string()))
+        };
+        out.push((name, value));
+        cursor = value_start + value_len + close.len();
+    }
+    Ok(out)
+}
+
+fn parse_dsml_tool_calls(text: &str) -> AgentResult<Option<Vec<WorkspaceTool>>> {
+    let (prefix, close_prefix) = if text.contains("<｜DSML｜") {
+        ("<｜DSML｜", "</｜DSML｜")
+    } else if text.contains("<|DSML|") {
+        ("<|DSML|", "</|DSML|")
+    } else {
+        return Ok(None);
+    };
+    let invoke_open = format!("{prefix} invoke name=\"");
+    let invoke_close = format!("{close_prefix} invoke>");
+    let mut calls = Vec::new();
+    let mut cursor = 0;
+    while let Some(relative) = text[cursor..].find(&invoke_open) {
+        let name_start = cursor + relative + invoke_open.len();
+        let name_len = text[name_start..]
+            .find('"')
+            .ok_or_else(|| invalid_dsml("an invoke name is not closed"))?;
+        let name = &text[name_start..name_start + name_len];
+        let after_name = name_start + name_len + 1;
+        let open_len = text[after_name..]
+            .find('>')
+            .ok_or_else(|| invalid_dsml("an invoke tag is not closed"))?;
+        let body_start = after_name + open_len + 1;
+        let body_len = text[body_start..]
+            .find(&invoke_close)
+            .ok_or_else(|| invalid_dsml("an invoke body is not closed"))?;
+        let body = &text[body_start..body_start + body_len];
+        let params = parse_dsml_parameters(body, prefix, close_prefix)?;
+        let mut object = serde_json::Map::new();
+        object.insert("tool".to_string(), Value::String(name.to_string()));
+        for (key, value) in params {
+            object.insert(key, value);
+        }
+        let call = serde_json::from_value::<WorkspaceTool>(Value::Object(object))
+            .map_err(|error| invalid_dsml(&format!("invalid {name} call: {error}")))?;
+        calls.push(call);
+        cursor = body_start + body_len + invoke_close.len();
+    }
+    if calls.is_empty() {
+        return Err(invalid_dsml("no invoke element was found"));
+    }
+    Ok(Some(calls))
+}
+
 fn parse_agent_response(text: &str) -> AgentResult<AgentModelResponse> {
+    let trimmed = text.trim();
+    let json_first = trimmed.starts_with('{') || trimmed.starts_with("```");
+    if !json_first && let Some(tool_calls) = parse_dsml_tool_calls(text)? {
+        return Ok(AgentModelResponse {
+            message: None,
+            tool_calls,
+            codemode: None,
+            output_tokens: 0,
+            finish_reason: None,
+        });
+    }
     let Some(value) = parse_json_object(text) else {
+        if let Some(tool_calls) = parse_dsml_tool_calls(text)? {
+            return Ok(AgentModelResponse {
+                message: None,
+                tool_calls,
+                codemode: None,
+                output_tokens: 0,
+                finish_reason: None,
+            });
+        }
         let message = text.trim();
         if message.is_empty() {
             return Err(AgentError::new(
