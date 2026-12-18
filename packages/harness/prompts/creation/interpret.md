@@ -38,12 +38,21 @@ otherwise prefer `narrow` when a buildable part remains. `blocked` is not overri
   saved state. Local overlays, counters, timers and views are `outward: false`.
 - Duplicate sentences are dropped by the server; keep them distinct.
 
+## Goof name
+
+When the outcome is `contract`, also return a short streamer-facing `name` for the goof:
+2 to 5 words in Title Case, at most 40 characters, such as "Chat Read Aloud" or
+"Sub Goal Tracker". The name is a title for the goof, separate from the behaviour sentences.
+The server trims it and caps it at 48 characters and uses it in the goof manifest, overlay and
+control panel.
+
 ## Output
 
 Reply with ONLY one JSON object:
 
     {
       "outcome": "contract" | "narrow" | "blocked",
+      "name": "short goof title for contract",
       "reason": "why, for narrow and blocked; empty for contract",
       "missing": "optional missing capability",
       "dropped": "optional dropped clause for narrow",

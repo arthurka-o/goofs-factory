@@ -21,6 +21,8 @@ Write `goof.json` for a Goofs Factory goof.
 
 Rules:
 
+- `name` is the streamer-facing title: 2 to 5 words in Title Case, at most 40 characters. Keep
+  the starter `goof.json` name; it is the title the streamer saw when the goof was created.
 - `id` matches `^[a-z0-9][a-z0-9-]{0,63}$`; the id is the workspace directory name.
 - `version` is semver. There is no compatibility range and no SDK version field.
 - Every path is relative to the goof directory. No absolute paths, no `..`.

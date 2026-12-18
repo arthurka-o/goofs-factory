@@ -38,5 +38,6 @@ records as arrays of objects with fixed keys; object schemas are closed and reje
     ];
 
 Kinds: `slider` (needs `min` and `max`), `toggle`, `select` (needs `options`), `button`,
-`text`. Control ids match `^[a-z0-9][a-z0-9_]{0,63}$`. A control changes state through the host;
-logic never writes a control value itself.
+`text`. Control ids match `^[a-z0-9][a-z0-9_]{0,63}$`. A control changes state through the host:
+logic receives a `control` event and publishes the value into its own state field when the panel
+or overlay shows it.

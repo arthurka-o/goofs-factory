@@ -17,7 +17,9 @@ The test file is frozen after you write it; the builder will see it but cannot c
   `custom` (`name`, `payload`), `timer`, `tick`, and `scene`. The runner tick clock is
   `atMs`. Never depend on wall-clock time or randomness; use `seed` when randomness matters.
 - Assert only observable state fields the goof keeps, not internal functions or file contents.
-  Cover the item's normal path and the failure/edge cases the contract sentence promises.
+  Use clear field names tied to the behaviour, such as `lastSpoken` or `skippedCount`; the
+  builder and the streamer panel reuse the state contract. Cover the item's normal path and the
+  failure/edge cases the contract sentence promises.
 - Keep scenario ids within 64 characters. Ids are contract item ids such as `item-1`.
 
 ## Revision mode

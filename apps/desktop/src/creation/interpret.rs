@@ -8,7 +8,7 @@ use crate::goofs::error::{GoofError, GoofResult};
 
 use super::contract::{
     Contract, ContractEdit, ContractItemInput, ContractItemProblem, MAX_ITEM_CHARS,
-    NewContractItem, apply_edit, clean_new_items,
+    NewContractItem, apply_edit, clean_generated_name, clean_new_items,
 };
 
 /// One behaviour sentence as returned by the model.
@@ -31,6 +31,8 @@ pub struct InterpretAnswer {
     #[serde(default)]
     pub outcome: String,
     #[serde(default)]
+    pub name: String,
+    #[serde(default)]
     pub reason: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub missing: Option<String>,
@@ -46,6 +48,7 @@ pub struct InterpretAnswer {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InterpretOutcome {
     Contract {
+        name: Option<String>,
         items: Vec<NewContractItem>,
     },
     Narrow {
@@ -148,7 +151,7 @@ pub enum RevisionOutcome {
         reply: String,
     },
     Delta {
-        contract: Contract,
+        contract: Box<Contract>,
         changed_ids: Vec<String>,
         added_ids: Vec<String>,
         removed_ids: Vec<String>,
@@ -209,12 +212,15 @@ pub fn normalize(mut answer: InterpretAnswer) -> GoofResult<InterpretOutcome> {
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(str::to_string);
+    let name = clean_generated_name(Some(answer.name.as_str()));
     match outcome.as_str() {
         "contract" | "build" => Ok(InterpretOutcome::Contract {
+            name,
             items: clean_items(&mut answer)?,
         }),
         "cannot_build" if missing.is_none() && !answer.items.is_empty() => {
             Ok(InterpretOutcome::Contract {
+                name,
                 items: clean_items(&mut answer)?,
             })
         }
@@ -447,7 +453,7 @@ fn revision_delta(base: &Contract, answer: RevisionAnswer) -> GoofResult<Revisio
         );
     }
     Ok(RevisionOutcome::Delta {
-        contract: edit.contract,
+        contract: Box::new(edit.contract),
         changed_ids: edit.changed_ids,
         added_ids: edit.added_ids,
         removed_ids: edit.removed_ids,

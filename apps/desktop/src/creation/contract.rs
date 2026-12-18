@@ -12,6 +12,8 @@ pub const MAX_ACTIVE_ITEMS: usize = 7;
 pub const MAX_ITEM_CHARS: usize = 512;
 /// The longest creation description, in characters.
 pub const MAX_DESCRIPTION_CHARS: usize = 4_000;
+/// The most characters of a generated goof name the service keeps.
+pub const MAX_GENERATED_NAME_CHARS: usize = 48;
 
 /// A behaviour proposed by the interpreter before the server assigns an id.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -63,6 +65,8 @@ pub struct Contract {
     pub id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub goof_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     pub revision: u32,
     pub description: String,
     pub platforms: Vec<String>,
@@ -123,6 +127,33 @@ pub fn clean_new_items(items: Vec<NewContractItem>) -> Vec<NewContractItem> {
         }
     }
     out
+}
+
+/// Trims and bounds a model-generated goof name, keeping it to at most one line.
+pub fn clean_generated_name(raw: Option<&str>) -> Option<String> {
+    let raw = raw?.split_whitespace().collect::<Vec<_>>().join(" ");
+    if raw.is_empty() {
+        return None;
+    }
+    if raw.chars().count() <= MAX_GENERATED_NAME_CHARS {
+        return Some(raw);
+    }
+    let mut out = String::new();
+    for word in raw.split(' ') {
+        let next = out.chars().count() + usize::from(!out.is_empty()) + word.chars().count();
+        if next > MAX_GENERATED_NAME_CHARS {
+            break;
+        }
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(word);
+    }
+    if out.is_empty() {
+        return Some(raw.chars().take(MAX_GENERATED_NAME_CHARS).collect());
+    }
+    let trimmed = out.trim_end_matches([',', '.', ';', ':']).trim();
+    Some(trimmed.to_string())
 }
 
 /// Checks a description is present and bounded.
@@ -202,6 +233,7 @@ impl Contract {
     /// Builds a fresh revision-1 contract with server-assigned item ids.
     pub fn new(
         id: impl Into<String>,
+        name: Option<String>,
         description: &str,
         platforms: Vec<String>,
         items: Vec<NewContractItem>,
@@ -219,6 +251,7 @@ impl Contract {
         let mut contract = Self {
             id: id.into(),
             goof_id: None,
+            name: clean_generated_name(name.as_deref()),
             revision: 1,
             description,
             platforms,

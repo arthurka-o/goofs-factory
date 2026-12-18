@@ -13,6 +13,10 @@ Write `view.tsx`. It is a React component rendered in a sandboxed iframe with no
         </Text>
     );
 
+Use the goof name in the view. Show what the streamer asked to see on stream with plain-language
+labels. Show state fields that serve the approved contract; leave internal test bookkeeping in
+`state.ts`.
+
 Import only `@goofs/overlay-primitives`, `@goofs/goof-sdk` types, `react` and files inside the
 goof directory.
 Visual vocabulary: `Stage`, `Layer`, `Anchor`, `Box`, `Stack`, `Row`, `Grid`, `Spacer`,

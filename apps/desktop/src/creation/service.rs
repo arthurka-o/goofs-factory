@@ -294,13 +294,16 @@ impl CreationService {
         if !self.goofs.workspace().goof_dir(&goof_id)?.is_dir() {
             return Err(GoofError::new("not_found", "goof is missing").with_path(goof_id.clone()));
         }
-        let base = self.latest_contract_for_goof(&goof_id)?.ok_or_else(|| {
+        let mut base = self.latest_contract_for_goof(&goof_id)?.ok_or_else(|| {
             GoofError::new(
                 "no_contract",
                 "this goof has no approved contract to revise",
             )
             .with_path(goof_id.clone())
         })?;
+        if let Ok(record) = self.goofs.record(&goof_id) {
+            base.name = Some(record.authoring.name);
+        }
         if !base.is_approved() {
             return Err(
                 GoofError::new("invalid_contract", "the goof contract is not approved")
@@ -390,7 +393,7 @@ impl CreationService {
                 removed_ids,
             } => {
                 job.contract_revision = contract.revision;
-                job.contract = Some(contract);
+                job.contract = Some(*contract);
                 job.result = Some(json!({
                     "outcome": "delta",
                     "changedIds": changed_ids.clone(),
@@ -467,9 +470,10 @@ impl CreationService {
         let outcome = normalize(answer)?;
         let now = now_ms();
         match outcome {
-            InterpretOutcome::Contract { items } => {
+            InterpretOutcome::Contract { name, items } => {
                 let contract = Contract::new(
                     format!("contract-{}", job.id),
+                    name,
                     &job.description,
                     job.platforms.clone(),
                     items,
@@ -1204,8 +1208,11 @@ impl CreationService {
                     candidate.id
                 }
                 None => {
-                    let name = goof_title(&job.description);
-                    let goal: String = job.description.chars().take(512).collect();
+                    let name = contract
+                        .name
+                        .clone()
+                        .unwrap_or_else(|| goof_title(&job.description));
+                    let goal: String = contract.description.chars().take(512).collect();
                     let mut files = starter_files_for(&goal, &goof_id, &name)?;
                     files.insert(build::ACCEPTANCE_TEST_FILE.to_string(), source.clone());
                     let candidate = self.goofs.create_candidate_from_files(&goof_id, &files)?;
@@ -1829,11 +1836,18 @@ fn turn_called_finish(turn: &crate::agent::SessionTurn) -> bool {
 
 fn goof_title(description: &str) -> String {
     let line = description.lines().next().unwrap_or(description).trim();
-    let title: String = line.chars().take(64).collect();
+    let clause = line.split(['.', '!', '?']).next().unwrap_or(line).trim();
+    let mut title: String = clause.chars().take(48).collect();
+    if clause.chars().count() > 48
+        && let Some(cut) = title.rfind(' ')
+    {
+        title.truncate(cut);
+    }
+    let title = title.trim_end_matches([',', ';', ':']).trim();
     if title.is_empty() {
         "New Goof".to_string()
     } else {
-        title
+        title.to_string()
     }
 }
 
