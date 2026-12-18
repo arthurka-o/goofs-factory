@@ -24,10 +24,7 @@ export interface PreviewHandle {
   dispose(): void;
 }
 
-/**
- * The preview harness: the same sandboxed mount as the live overlay, plus state chips, the error
- * log and the scene summary. It never accepts a candidate on its own.
- */
+/** Preview harness: sandboxed mount plus state chips, errors and scene summary; never accepts. */
 export async function mountPreview(options: PreviewOptions): Promise<PreviewHandle> {
   const states = options.states ?? [];
   const panel = document.createElement("div");

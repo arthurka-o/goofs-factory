@@ -168,10 +168,7 @@ export interface ContractEntry {
 
 const entry = (name: string, family: ContractFamily, schema: Schema.Top): ContractEntry => ({ name, family, schema })
 
-/**
- * The canonical contract registry. The order is stable and drives every generated
- * artifact, so the registry is the only place a schema has to be listed.
- */
+/** Canonical contract registry; this order drives every generated artifact. */
 export const contractRegistry: ReadonlyArray<ContractEntry> = [
   entry("ProtocolErrorTag", "HostSurface", ProtocolErrorTag),
   entry("ProtocolError", "HostSurface", ProtocolError),

@@ -187,10 +187,7 @@ export function parseBootConfig(raw: unknown): Valid<OverlayBootConfig> {
   return ok(out as unknown as OverlayBootConfig);
 }
 
-/**
- * Reads the host provided boot configuration: the global the desktop injects, or the json data
- * block of the shell document.
- */
+/** Reads the host boot config from the injected global or the shell's json data block. */
 export function readBootConfig(scope: Window, documentRef?: Document): Valid<OverlayBootConfig> {
   const injected = (scope as unknown as { __GOOFS_OVERLAY_CONFIG__?: unknown }).__GOOFS_OVERLAY_CONFIG__;
   if (injected !== undefined) return parseBootConfig(injected);

@@ -1,10 +1,6 @@
 import type { ThemeTokens } from "./protocol.js";
 
-/**
- * The trusted shell document policy; the desktop server sends it as a response header.
- * The view iframe is a srcdoc document and inherits this policy, so the per-mount nonce must
- * also appear here when the view bundle runs as inline script.
- */
+/** Trusted shell policy; the view srcdoc inherits it with the per-mount script nonce. */
 export function shellCsp(websocketPort?: number, nonce?: string): string {
   const connect =
     websocketPort === undefined
@@ -63,10 +59,7 @@ export interface ViewDocumentOptions {
   readonly title?: string;
 }
 
-/**
- * The view document: one html file with the compiled bundle inlined, a per mount nonce and a
- * strict policy. The document never issues a request of its own.
- */
+/** View document: inlined bundle, per-mount nonce, strict policy, no requests. */
 export function buildViewDocument(options: ViewDocumentOptions): string {
   const policy = escapeScript(viewCsp(options.nonce, false));
   const boot = escapeJson({ protocol: 1, viewKey: options.viewKey, nonce: options.nonce });
@@ -95,10 +88,7 @@ export interface ShellDocumentOptions {
   readonly pixiBackendUrl?: string;
 }
 
-/**
- * The trusted shell document. The host injects the boot config as a json data block so the shell
- * needs no inline script and the page policy stays script-src 'self'.
- */
+/** Trusted shell document: boot config as a json block so script-src stays 'self'. */
 export function buildShellDocument(options: ShellDocumentOptions): string {
   const config = escapeScript(JSON.stringify(options.config ?? null));
   const pixi = options.pixiBackendUrl

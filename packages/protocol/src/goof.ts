@@ -22,10 +22,7 @@ import {
   UsedSurfaceFingerprint,
 } from "./host.ts"
 
-/**
- * A bounded JSON value. The recursive member carries the same identifier so the
- * generator can emit a self reference instead of an unbounded tree.
- */
+/** Bounded recursive JSON value; the identifier lets the generator emit a self reference. */
 const jsonValueUnion: Schema.Top = Schema.Union([
   Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256)),
   Schema.Finite.check(Schema.isBetween({ minimum: -1_000_000_000, maximum: 1_000_000_000 })),

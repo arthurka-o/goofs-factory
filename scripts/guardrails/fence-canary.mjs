@@ -39,6 +39,10 @@ const guardrailPlants = {
   "comment-length.mjs": [
     { name: "three line comment", files: { "apps/desktop/src/lib.rs": "// one\n// two\n// three\npub fn ok() {}\n" }, message: "Comment blocks must be at most two lines and 200 characters" },
     { name: "long comment block", files: { "apps/desktop/src/lib.rs": "// " + "x".repeat(110) + "\n// " + "y".repeat(110) + "\npub fn ok() {}\n" }, message: "Comment blocks must be at most two lines and 200 characters" },
+    { name: "long block comment", files: { "apps/desktop/src/lib.rs": "/**\n * one\n * two\n */\npub fn ok() {}\n" }, message: "Comment blocks must be at most two lines and 200 characters" },
+  ],
+  "docs.mjs": [
+    { name: "unlisted markdown", files: { "docs/New Plan.md": "# New plan\n" }, message: "unlisted markdown: docs/New Plan.md" },
   ],
   "no-generated-unit-tests.mjs": [
     { name: "rust test", files: { "apps/desktop/src/lib.rs": "#[test]\nfn planted() {}\n" }, message: "Repository unit tests are forbidden (scenario/e2e tests only)" },

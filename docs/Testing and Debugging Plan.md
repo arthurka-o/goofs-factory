@@ -140,7 +140,8 @@ Each scenario declares its profile mode, actions, waits, assertions and kept art
   - the command list, scenario format and where new scenarios go;
   - live-profile safety: explicit `--send-chat`, never print capabilities/tokens, cleanup temp profiles;
   - how failures are dumped and how to report them;
-  - the rule that reusable debug logic is promoted into `scripts/debug/` or a scenario.
+  - the rule that reusable debug logic is promoted into `scripts/debug/` or a scenario;
+  - documentation and comment rules: allowlisted docs in `scripts/guardrails/docs.mjs`, `pnpm check`, and source/generated contracts as the reference for APIs.
 - Add a short pointer in `AGENTS.md` to the plan, the CLI and the skill after Slice A lands.
 - Keep this plan as the reference for deferred work; do not duplicate long command descriptions in multiple docs.
 

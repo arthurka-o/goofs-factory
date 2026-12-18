@@ -53,13 +53,7 @@ export interface ShellOptions {
 const SUMMARY_INTERVAL_MS = 250;
 const MAX_HEALTH_EVENTS = 50;
 
-/**
- * The trusted overlay shell.
- *
- * It owns the privileged scene canvas, the sandboxed view iframe, the audio engine and the
- * instance socket. View code never reaches any of them directly; every message is validated
- * before it is acted on.
- */
+/** Owns the privileged canvas, sandboxed view, audio and socket; validates every message. */
 export async function bootShell(options: ShellOptions = {}): Promise<OverlayShellApi> {
   const scope = options.scope ?? window;
   const documentRef = scope.document;

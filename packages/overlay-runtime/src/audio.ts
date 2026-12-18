@@ -31,10 +31,7 @@ interface Voice {
   readonly stop: () => void;
 }
 
-/**
- * The host owned audio engine. The view never touches WebAudio; it asks the shell over the port
- * and the shell decides whether the cue is allowed and whether the rate budget allows it.
- */
+/** Host-owned audio engine: the view asks over the port and the shell enforces cue policy. */
 export class AudioBridge {
   #options: AudioEngineOptions;
   #context: AudioContext | null = null;
