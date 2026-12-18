@@ -18,6 +18,7 @@ use super::model::CoreCtx;
 use super::theme::{
     BADGE, CARD_RADIUS, H1, H2, H3, Pal, ROW_H, ROW_RADIUS, Tone, UI, UI_MED, UI_SMALL,
 };
+use super::widgets::Clickable;
 
 /// Most panel bytes the host reads.
 pub const MAX_PANEL_BYTES: usize = 512 * 1024;
@@ -526,10 +527,17 @@ impl<'a> RenderCtx<'a> {
         let Some(action) = node_action(node) else {
             return element;
         };
+        let label = self
+            .text_value(node, "label")
+            .filter(|label| !label.trim().is_empty())
+            .or_else(|| self.text_value(node, "value"))
+            .unwrap_or_else(|| action.clone());
         let panel_id = self.panel_id.to_string();
-        element.on_press(move |s: &mut Ui| {
-            s.dispatch_panel_action(&panel_id, &action, payload.clone());
-        })
+        element
+            .clickable(self.pal, label)
+            .on_press(move |s: &mut Ui| {
+                s.dispatch_panel_action(&panel_id, &action, payload.clone());
+            })
     }
 
     fn children_of(&self, node: &PanelUiNode, depth: usize) -> Vec<El> {
@@ -870,7 +878,14 @@ impl<'a> RenderCtx<'a> {
                     .radius(ROW_RADIUS)
                     .fill(pal.layer1)
                     .border(1.0, pal.border_base)
-                    .placeholder(placeholder, pal.text_faint);
+                    .placeholder(placeholder, pal.text_faint)
+                    .role("textbox")
+                    .label(if label.is_empty() {
+                        "Panel value".to_string()
+                    } else {
+                        label.clone()
+                    })
+                    .focus_ring(2.0, 1.0, pal.border_focus);
                 if disable {
                     field = field.opacity(0.5);
                 } else {
@@ -896,6 +911,7 @@ impl<'a> RenderCtx<'a> {
                         .hover(pal.hover)
                         .press(pal.pressed)
                         .child(text("Set").font(UI_SMALL).color(pal.text))
+                        .clickable(pal, "Set")
                         .on_press(move |s: &mut Ui| {
                             let value = s.panel_input_text(&read_key);
                             s.dispatch_panel_action(

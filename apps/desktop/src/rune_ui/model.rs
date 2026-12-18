@@ -356,6 +356,17 @@ pub struct ImportRow {
     pub signature: String,
 }
 
+/// One captured preview state of a staged candidate.
+#[derive(Debug, Clone, Default)]
+pub struct CandidatePreviewStateRow {
+    pub label: String,
+    pub source: String,
+    pub has_screenshot: bool,
+    pub screenshot_path: Option<String>,
+    pub console: Vec<String>,
+    pub errors: Vec<String>,
+}
+
 /// One staged candidate of the focused goof.
 #[derive(Debug, Clone, Default)]
 pub struct CandidateRow {
@@ -365,6 +376,8 @@ pub struct CandidateRow {
     pub status: String,
     pub ready: bool,
     pub preview_status: String,
+    pub preview_ok: bool,
+    pub preview_states: Vec<CandidatePreviewStateRow>,
     pub test_diff: bool,
     pub view_changed: bool,
     pub requires_reset: bool,

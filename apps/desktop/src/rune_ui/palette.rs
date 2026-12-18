@@ -5,7 +5,7 @@ use rune::{El, Key, KeyEvent, Tx, col, el, row, text, text_input};
 use super::screens::{Screen, SettingsPage};
 use super::shortcuts::{KEY_SHORTCUT_CUSTOMIZE, KEY_SHORTCUT_NEW_GOOF, KEY_SHORTCUT_SETTINGS};
 use super::theme::{GROUP, PALETTE_H, PALETTE_W, Pal, ROW_RADIUS, UI, UI_SMALL};
-use super::widgets::{divider, empty, keycap};
+use super::widgets::{Clickable, IconName, divider, empty, icon_color, keycap};
 use super::{Command, Ui};
 
 /// The group order of the palette when a query is empty.
@@ -368,7 +368,7 @@ fn filtered(state: &Ui) -> Vec<Entry> {
             .filter(|entry| entry.group == group)
             .filter_map(|entry| score(&query, entry).map(|value| (value, entry.clone())))
             .collect();
-        rows.sort_by(|left, right| right.0.cmp(&left.0));
+        rows.sort_by_key(|left| std::cmp::Reverse(left.0));
         out.extend(rows.into_iter().map(|(_, entry)| entry));
     }
     out
@@ -513,6 +513,7 @@ pub fn view(state: &Ui, pal: &Pal, win_w: f32, win_h: f32) -> (El, El) {
         let active = index == selected;
         let row_key = format!("palette-row-{index}");
         let action = entry.clone();
+        let accessible = entry.label.clone();
         let mut line = row()
             .key(row_key)
             .w_full()
@@ -525,14 +526,23 @@ pub fn view(state: &Ui, pal: &Pal, win_w: f32, win_h: f32) -> (El, El) {
             .fill(if active { pal.layer2 } else { pal.bg_base })
             .hover(pal.hover)
             .press(pal.pressed)
-            .child(
-                text(entry.label.clone())
-                    .font(UI)
-                    .color(pal.text)
-                    .shrink()
-                    .min_w(0.0)
-                    .truncate(),
-            );
+            .checked(active)
+            .clickable(pal, accessible);
+        if let Some(icon) = IconName::for_label(&entry.label) {
+            line = line.child(icon_color(
+                icon,
+                16.0,
+                if active { pal.text } else { pal.icon_muted },
+            ));
+        }
+        line = line.child(
+            text(entry.label.clone())
+                .font(UI)
+                .color(pal.text)
+                .shrink()
+                .min_w(0.0)
+                .truncate(),
+        );
         if let Some(detail) = entry.detail.as_ref() {
             line = line.child(
                 text(detail.clone())
@@ -567,6 +577,9 @@ pub fn view(state: &Ui, pal: &Pal, win_w: f32, win_h: f32) -> (El, El) {
         .fill(pal.layer1)
         .border(1.0, pal.border_base)
         .placeholder("Search goofs, commands and settings", pal.text_faint)
+        .role("textbox")
+        .label("Search goofs, commands and settings")
+        .focus_ring(2.0, 1.0, pal.border_focus)
         .autofocus()
         .on_edit(|s: &mut Ui| &mut s.palette_query)
         .on_input_change(|s: &mut Ui, _| {

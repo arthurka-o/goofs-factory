@@ -398,7 +398,14 @@ fn candidates_card(state: &Ui, pal: &Pal, goof: &GoofRow) -> El {
         out = out.child(key_value(pal, "Candidate", &candidate.id));
         out = out.child(key_value(pal, "Kind", &candidate.kind));
         out = out.child(key_value(pal, "Status", &candidate.status));
-        out = out.child(key_value(pal, "Preview", &candidate.preview_status));
+        out = out.child(super::candidate_preview(state, pal, candidate));
+        if candidate.preview_status != "captured" && candidate.status != "accepted" {
+            out = out.child(status_dot(
+                pal,
+                "Accepting needs a clean captured preview",
+                Tone::Warning,
+            ));
+        }
         if candidate.test_diff {
             out = out.child(status_dot(
                 pal,
@@ -446,20 +453,40 @@ fn candidates_card(state: &Ui, pal: &Pal, goof: &GoofRow) -> El {
                 ),
             );
         }
-        let reject_id = candidate.id.clone();
-        let reject_key = format!("reject:{}", candidate.id);
-        actions = actions.child(
-            neutral_button_state(pal, "Reject", state.is_pending(&reject_key)).on_press(
-                move |s: &mut Ui| {
-                    s.dispatch(
-                        format!("reject:{}", reject_id),
-                        Command::GoofReject {
-                            candidate_id: reject_id.clone(),
-                        },
-                    );
-                },
-            ),
-        );
+        if candidate.status != "accepted" {
+            let reject_id = candidate.id.clone();
+            let reject_key = format!("reject:{}", candidate.id);
+            actions = actions.child(
+                neutral_button_state(pal, "Reject", state.is_pending(&reject_key)).on_press(
+                    move |s: &mut Ui| {
+                        s.dispatch(
+                            format!("reject:{}", reject_id),
+                            Command::GoofReject {
+                                candidate_id: reject_id.clone(),
+                            },
+                        );
+                    },
+                ),
+            );
+        }
+        if candidate.status != "accepted"
+            && (!candidate.ready || candidate.preview_status != "captured")
+        {
+            let retry_id = candidate.id.clone();
+            let retry_key = format!("retry:{}", candidate.id);
+            actions = actions.child(
+                neutral_button_state(pal, "Retry", state.is_pending(&retry_key)).on_press(
+                    move |s: &mut Ui| {
+                        s.dispatch(
+                            format!("retry:{}", retry_id),
+                            Command::GoofRetry {
+                                candidate_id: retry_id.clone(),
+                            },
+                        );
+                    },
+                ),
+            );
+        }
         out = out.child(actions);
     }
     out

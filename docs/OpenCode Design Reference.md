@@ -378,7 +378,15 @@ text, 12/6 corner radius, 0.5 px rings, 696 session column, 720 dock, 320+ side 
 └────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-## 9. Source map
+## 9. Goofs Factory chrome accent
+
+Goofs Factory uses OpenCode blue `#3b5cf6` as its single chrome accent in both themes, matching
+the v2 tokens and `packages/overlay-primitives/src/tokens.ts`. The old brand green is not part of
+the desktop chrome. Contrast (WCAG 2.x): primary button text `#ffffff` on accent `#3b5cf6` is
+5.19:1; accent text on canvas / layer 1 is 5.19 / 4.97:1 in light (`#3b5cf6`) and 9.63 / 8.26:1
+in dark (`#a2bcff`).
+
+## 10. Source map
 
 | Area | Files |
 |---|---|

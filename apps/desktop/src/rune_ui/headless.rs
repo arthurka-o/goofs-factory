@@ -128,7 +128,7 @@ pub fn start(
                 on_key: Some(super::on_key),
                 ..AppSpec::without_init("Goofs Factory", WINDOW, super::view)
             };
-            let app = App::new(spec).init(|| initial);
+            let app = App::new(spec).init(|| initial).tab_visits_controls(true);
             let mut rt = app.headless_runtime(WINDOW, Env::new(true, 1.0));
             rt.frame(0.0);
             rt.settle_all();
@@ -212,11 +212,111 @@ fn snapshot(rt: &mut Runtime<Ui>, wait_ms: u64) -> Value {
         .map(|element| element.rect[0] + element.rect[2])
         .filter(|right| right.is_finite())
         .fold(0.0_f32, f32::max);
+    let focused = elements
+        .iter()
+        .find(|element| element.focused && !element.exiting)
+        .map(|element| {
+            json!({
+                "key": element.key,
+                "path": element.path,
+                "role": element.role,
+                "label": element.label,
+                "accessibleName": element.accessible_name,
+                "name": element
+                    .accessible_name
+                    .clone()
+                    .or_else(|| element.label.clone())
+                    .or_else(|| element.text.clone()),
+                "text": element.text,
+                "focusVisible": element.focus_visible,
+                "focusable": element.focusable,
+            })
+        });
     let focused_key = elements
         .iter()
         .find(|element| element.focused && !element.exiting)
         .and_then(|element| element.key.clone());
+    let interactive: Vec<&rune::ElementInfo> = elements
+        .iter()
+        .filter(|element| {
+            !element.exiting
+                && element.focusable
+                && element.rect[2] > 0.0
+                && element.rect[3] > 0.0
+                && element.test_id.as_deref() != Some("secure-field")
+        })
+        .collect();
+    let unnamed: Vec<Value> = interactive
+        .iter()
+        .filter(|element| {
+            element.role.trim().is_empty()
+                || element
+                    .accessible_name
+                    .as_deref()
+                    .or(element.label.as_deref())
+                    .or(element.text.as_deref())
+                    .map(str::trim)
+                    .unwrap_or_default()
+                    .is_empty()
+        })
+        .map(|element| {
+            json!({
+                "key": element.key,
+                "role": element.role,
+                "text": element.text.clone().or_else(|| element.label.clone()),
+            })
+        })
+        .take(20)
+        .collect();
+    let interactive_count = interactive.len();
+    let issues: Vec<Value> = rt
+        .a11y_audit()
+        .into_iter()
+        .map(|issue| {
+            json!({
+                "key": issue.key,
+                "role": issue.role,
+                "rule": issue.rule.as_str(),
+                "detail": issue.detail,
+            })
+        })
+        .collect();
     let ui = &rt.state;
+    let candidate_rows: Vec<Value> = ui
+        .snapshot
+        .candidates
+        .iter()
+        .map(|candidate| {
+            let preview_states: Vec<Value> = candidate
+                .preview_states
+                .iter()
+                .map(|state| {
+                    json!({
+                        "label": state.label,
+                        "source": state.source,
+                        "hasScreenshot": state.has_screenshot,
+                        "screenshotPath": state.screenshot_path,
+                        "console": state.console,
+                        "errors": state.errors,
+                    })
+                })
+                .collect();
+            json!({
+                "id": candidate.id,
+                "goofId": candidate.goof_id,
+                "kind": candidate.kind,
+                "status": candidate.status,
+                "ready": candidate.ready,
+                "previewStatus": candidate.preview_status,
+                "previewOk": candidate.preview_ok,
+                "testDiff": candidate.test_diff,
+                "viewChanged": candidate.view_changed,
+                "requiresReset": candidate.requires_reset,
+                "errors": candidate.errors,
+                "previewStates": preview_states,
+            })
+        })
+        .collect();
     let (palette_selected, palette_label, palette_results) = super::palette::selection(ui);
     let mut pending: Vec<String> = ui
         .pending
@@ -226,8 +326,8 @@ fn snapshot(rt: &mut Runtime<Ui>, wait_ms: u64) -> Value {
         .collect();
     pending.sort();
     let texts: Vec<String> = elements
-        .into_iter()
-        .filter_map(|element| element.text.or(element.label))
+        .iter()
+        .filter_map(|element| element.text.clone().or_else(|| element.label.clone()))
         .filter(|text| !text.trim().is_empty())
         .take(300)
         .collect();
@@ -293,6 +393,7 @@ fn snapshot(rt: &mut Runtime<Ui>, wait_ms: u64) -> Value {
         })).collect::<Vec<_>>(),
         "curated": ui.snapshot.curated.iter().map(|row| row.id.clone()).collect::<Vec<_>>(),
         "candidates": ui.snapshot.candidates.len(),
+        "candidateRows": candidate_rows,
         "extensions": ui.snapshot.extensions.len(),
         "attention": ui.snapshot.attention.iter().map(|row| json!({
             "kind": row.kind,
@@ -324,6 +425,19 @@ fn snapshot(rt: &mut Runtime<Ui>, wait_ms: u64) -> Value {
             "rollbackAvailable": update.rollback_available,
         })),
         "texts": texts,
+        "controls": elements.iter().filter(|element| !element.exiting && element.focusable).map(|element| json!({
+            "role": element.role,
+            "name": element.accessible_name.clone().or_else(|| element.label.clone()).or_else(|| element.text.clone()),
+            "rect": element.rect,
+            "visible": element.visible,
+            "focused": element.focused,
+        })).collect::<Vec<_>>(),
+        "focused": focused,
+        "a11y": {
+            "interactive": interactive_count,
+            "unnamedInteractive": unnamed,
+            "issues": issues,
+        },
     })
 }
 
@@ -371,6 +485,14 @@ fn parse_key(key: &str) -> Result<KeyEvent, String> {
             key: Key::End,
             mods: Default::default(),
         }),
+        "tab" => Ok(KeyEvent {
+            key: Key::Tab,
+            mods: Default::default(),
+        }),
+        "shift+tab" => Ok(KeyEvent {
+            key: Key::Tab,
+            mods: rune::Mods::SHIFT,
+        }),
         _ => {
             if let Some(chord) = normalized.strip_prefix("cmd+") {
                 let mut chars = chord.chars();
@@ -406,24 +528,22 @@ fn resize_viewport(rt: &mut Runtime<Ui>, width: f32, height: f32) -> Result<Valu
 
 fn click_target(rt: &mut Runtime<Ui>, target: &str) -> Result<(), String> {
     let elements = rt.elements();
-    let matches = |element: &rune::ElementInfo| {
-        !element.disabled
-            && !element.exiting
-            && element.rect[2] > 0.0
-            && element.rect[3] > 0.0
-            && (element.text.as_deref() == Some(target)
-                || element.label.as_deref() == Some(target)
-                || element.accessible_name.as_deref() == Some(target))
+    let visible = |element: &rune::ElementInfo| {
+        !element.disabled && !element.exiting && element.rect[2] > 0.0 && element.rect[3] > 0.0
     };
     let index = elements
         .iter()
-        .position(&matches)
+        .position(|element| visible(element) && element.text.as_deref() == Some(target))
         .or_else(|| {
             elements.iter().position(|element| {
-                !element.disabled
-                    && !element.exiting
-                    && element.rect[2] > 0.0
-                    && element.rect[3] > 0.0
+                visible(element)
+                    && (element.label.as_deref() == Some(target)
+                        || element.accessible_name.as_deref() == Some(target))
+            })
+        })
+        .or_else(|| {
+            elements.iter().position(|element| {
+                visible(element)
                     && (element
                         .text
                         .as_deref()
@@ -431,42 +551,112 @@ fn click_target(rt: &mut Runtime<Ui>, target: &str) -> Result<(), String> {
                         || element
                             .label
                             .as_deref()
-                            .is_some_and(|label| label.contains(target)))
+                            .is_some_and(|label| label.contains(target))
+                        || element
+                            .accessible_name
+                            .as_deref()
+                            .is_some_and(|name| name.contains(target)))
             })
         })
         .ok_or_else(|| format!("no visible Rune element carries {target}"))?;
-    let element = &elements[index];
-    let mut rect = element.rect;
-    let mut parent = element.parent;
-    let mut guard = 0;
+    let target_path = elements[index].path.clone();
+    scroll_into_view(rt, &target_path);
+    let elements = rt.elements();
+    let index = elements
+        .iter()
+        .position(|element| element.path == target_path)
+        .ok_or_else(|| format!("the target {target} scrolled away"))?;
+    let mut click_index = index;
+    let mut parent = elements[index].parent;
     while let Some(parent_index) = parent {
-        guard += 1;
-        if guard > 8 {
-            break;
-        }
         let Some(candidate) = elements.get(parent_index) else {
             break;
         };
-        let larger =
-            candidate.rect[2] * candidate.rect[3] > element.rect[2] * element.rect[3] * 1.5;
-        let row_like = candidate.rect[3] <= 96.0 && candidate.rect[2] >= element.rect[2];
-        if larger && row_like {
-            rect = candidate.rect;
+        if candidate.role == "button" || candidate.focusable {
+            click_index = parent_index;
             break;
         }
         parent = candidate.parent;
     }
-    let x = if rect[2] > element.rect[2] {
-        rect[0] + 3.0
-    } else {
-        rect[0] + rect[2] / 2.0
-    };
-    let y = rect[1] + rect[3] / 2.0;
-    rt.pointer_down(x, y);
+    let element = &elements[click_index];
+    let point = interaction_point(element);
+    rt.pointer_move(point.0, point.1);
     rt.frame(1.0 / 60.0);
-    rt.pointer_up(x, y);
+    rt.pointer_down(point.0, point.1);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_up(point.0, point.1);
     rt.frame(1.0 / 60.0);
     Ok(())
+}
+
+fn visible_point(element: &rune::ElementInfo) -> Option<(f32, f32)> {
+    let visible = element.visible;
+    if visible[2] < 2.0 || visible[3] < 2.0 {
+        return None;
+    }
+    Some((visible[0] + visible[2] / 2.0, visible[1] + visible[3] / 2.0))
+}
+
+fn interaction_point(element: &rune::ElementInfo) -> (f32, f32) {
+    let visible = element.visible;
+    let (x, y, width, height) = if visible[2] >= 2.0 && visible[3] >= 2.0 {
+        (visible[0], visible[1], visible[2], visible[3])
+    } else {
+        (
+            element.rect[0],
+            element.rect[1],
+            element.rect[2],
+            element.rect[3],
+        )
+    };
+    (x + width / 2.0, y + 3.0_f32.min(height / 2.0))
+}
+
+fn scroll_into_view(rt: &mut Runtime<Ui>, target_path: &str) {
+    for _ in 0..10 {
+        let (viewport_w, viewport_h) = rt.window_viewport();
+        let elements = rt.elements();
+        let Some(index) = elements
+            .iter()
+            .position(|element| element.path == target_path)
+        else {
+            return;
+        };
+        let target = &elements[index];
+        if visible_point(target)
+            .is_some_and(|(x, y)| x >= 0.0 && y >= 0.0 && x <= viewport_w && y <= viewport_h)
+        {
+            return;
+        }
+        let mut parent = target.parent;
+        let mut scroller = None;
+        while let Some(parent_index) = parent {
+            let Some(candidate) = elements.get(parent_index) else {
+                break;
+            };
+            if candidate.scroll_axes[1] && candidate.visible[3] > 20.0 {
+                scroller = Some(candidate);
+                break;
+            }
+            parent = candidate.parent;
+        }
+        let Some(scroller) = scroller else {
+            return;
+        };
+        let center_x =
+            (scroller.visible[0] + scroller.visible[2] / 2.0).clamp(1.0, viewport_w - 1.0);
+        let center_y =
+            (scroller.visible[1] + scroller.visible[3] / 2.0).clamp(1.0, viewport_h - 1.0);
+        let target_y = target.rect[1] + target.rect[3] / 2.0;
+        let delta = (center_y - target_y).clamp(-400.0, 400.0);
+        if delta.abs() < 1.0 {
+            return;
+        }
+        rt.wheel(center_x, center_y, delta);
+        rt.frame(1.0 / 60.0);
+        rt.settle_all();
+        rt.frame(1.0 / 60.0);
+    }
 }
 
 #[cfg(feature = "test-tooling")]

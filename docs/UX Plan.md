@@ -68,13 +68,20 @@ P1-1 to P1-3 are implemented and covered by `e2e/flows/rune-ui.mjs`:
 - Library import has path validation and instructions, staged package decisions with a
   Replace confirmation, workspace goof fork/delete actions and card pending states.
 
+P1-4 to P2-1 are implemented and covered by `e2e/flows/rune-ui.mjs`:
+
+- Studio and Customize candidate review show preview status, per-state screenshot
+  thumbnails, console and errors, an Open preview action, accept/reject and Retry (P1-4).
+- Minimal line icons, keycap shortcut hints, focus rings, roles/labels and Tab order cover
+  interactive controls; headless snapshots expose the a11y summary and focused element
+  (P1-5).
+- The chrome accent is OpenCode blue `#3b5cf6` in dark and light; brand green is not used
+  (P2-1).
+
 Still open in the work breakdown:
 
-- Candidate preview captures and console reports are not in `Snapshot` yet (P1-4).
-- Icons, focus rings, explicit accessibility roles/labels and keyboard order are pending
-  (P1-5).
-- The chrome accent is still the OpenCode blue; the brand-green decision is open (P2-1).
-- Session archive and goof association are optional follow-ups.
+- Optional follow-ups: session archive and goof association, settings search, and the
+  Settings rail search jump.
 - Theme toggles remain in both the titlebar and Settings Appearance; refresh remains in
   the titlebar and page headers.
 
@@ -194,11 +201,12 @@ Rust unit tests. Verify with `node scripts/check.mjs` and `node e2e/run.mjs rune
 
 ### P1-4 Candidate preview and review
 
-- [ ] Expose candidate preview captures (screenshot path/buffer, report, console errors)
+- [x] Expose candidate preview captures (screenshot path/buffer, report, console errors)
   from `goofs/candidate.rs` through `Snapshot`/`bridge.rs`; add a preview display and
   open action near candidate review in Studio/Customize.
-- [ ] Add clear accept/reject/retry wiring with preview status and errors visible.
-- Files: `model.rs`, `bridge.rs`, `screens/studio.rs`, `screens/customize.rs`.
+- [x] Add clear accept/reject/retry wiring with preview status and errors visible.
+- Files: `model.rs`, `bridge.rs`, `screens/mod.rs`, `screens/studio.rs`,
+  `screens/customize.rs`, `goofs/hooks.rs`, `goofs/preview.rs`.
 - Acceptance: rune-ui flow shows preview status/capture for a candidate and links it to
   accept/reject.
 
@@ -208,21 +216,21 @@ Rust unit tests. Verify with `node scripts/check.mjs` and `node e2e/run.mjs rune
   sidebar into a compact top navigation strip below 760 px, use a 200 px sidebar below
   1040 px, stack Customize's side pane below the conversation (and show session chips below
   760 px), hide the Settings rail below 900 px, wrap page headers/rows/cards, and cap the
-  palette/toast to the window. `e2e/flows/rune-ui.mjs` checks every screen at 480 and
-  900 px and the palette fits; `ui.resize` and viewport overflow metrics are in
+  palette/toast to the window. `e2e/flows/rune-ui.mjs` checks every screen at 480, 900
+  and 1024 px and the palette fits; `ui.resize` and viewport overflow metrics are in
   `headless.rs`.
-- [ ] Add a minimal icon helper and use it for nav, actions and status; replace raw shortcut
+- [x] Add a minimal icon helper and use it for nav, actions and status; replace raw shortcut
   text with keycap chips in rows and palette.
-- [ ] Apply focus rings (`theme.rs::border_focus`), roles/labels/accessible names and
+- [x] Apply focus rings (`theme.rs::border_focus`), roles/labels/accessible names and
   keyboard focus order to interactive rows, fields and buttons.
 - [x] Ensure the sidebar list scrolls and all goofs are reachable in wide windows.
-- Files: `theme.rs`, `widgets.rs`, `app.rs`, `mod.rs`, `screens/*`.
+- Files: `theme.rs`, `widgets.rs`, `app.rs`, `mod.rs`, `screens/*`, `headless.rs`.
 - Acceptance: keyboard traversal reaches every control with visible focus; text does not
   overflow at 1024 px; rune-ui headless accessible-name click still works.
 
 ### P2-1 Accent decision
 
-- [ ] Decide app chrome accent: keep OpenCode blue (`#3b5cf6`, current tokens) or adopt
+- [x] Decide app chrome accent: keep OpenCode blue (`#3b5cf6`, current tokens) or adopt
   the old brand green (`#8fd274` dark / `#357023` light) for a product identity. Do not
   mix both. Record the decision in `docs/OpenCode Design Reference.md` or `theme.rs`.
 - Files: `theme.rs`, `docs/OpenCode Design Reference.md`.

@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { startDesktop } from "../lib/desktop.mjs";
 import { assert, waitFor } from "../lib/util.mjs";
@@ -21,11 +21,23 @@ export default async function run() {
       await desktop.rpc("ui.click", { target });
       return waitSnapshot(predicate, label, timeout);
     };
+    const assertA11y = (snap, label) => {
+      assert(snap.a11y && Array.isArray(snap.a11y.issues), label + " exposes the Rune a11y audit");
+      assert(snap.a11y.unnamedInteractive.length === 0, label + " names every interactive control: " + JSON.stringify(snap.a11y.unnamedInteractive.slice(0, 5)));
+      const unnamed = snap.a11y.issues.filter((issue) => issue.rule === "unnamed-control");
+      assert(unnamed.length === 0, label + " has no unnamed-control audit issues: " + JSON.stringify(unnamed.slice(0, 5)));
+    };
+    const waitGoofJob = (jobId) =>
+      waitFor(async () => {
+        const job = await desktop.rpc("goofs.job", { jobId });
+        return job.status === "succeeded" || job.status === "failed" || job.status === "cancelled" ? job : null;
+      }, { timeout: 40_000, interval: 100, label: "goof job " + jobId });
 
     const loaded = await waitSnapshot((snap) => snap.goofs.length >= 3, "Rune UI bridge initial snapshot");
     assert(loaded.goofs.some((goof) => goof.id === "chat-chaos-meter" && goof.origin === "curated" && goof.readOnly), "the Rune UI lists curated goofs as read-only");
     assert(loaded.texts.join("\n").includes("Goofs Factory") && loaded.texts.join("\n").includes("Library"), "the Rune runtime renders the window chrome and sidebar");
     assert(loaded.attention.length === 0, "curated goofs without a local generated manifest do not flood attention");
+    assertA11y(loaded, "Dashboard");
 
     const created = await desktop.rpc("instances.create", { goofId: "chat-chaos-meter", id: "ui-ccm", name: "Live Meter" });
     await desktop.rpc("instances.start", { instanceId: created.id });
@@ -39,6 +51,7 @@ export default async function run() {
 
     const studio = await clickWait("Live Meter", (snap) => snap.screen === "Goof Studio" && snap.focus.instanceId === "ui-ccm" && snap.focus.goofId === "chat-chaos-meter", "clicking a live instance opens its control surface");
     assert(studio.texts.indexOf("Control panel") < studio.texts.indexOf("Details"), "the Studio shows the control panel before the diagnostics");
+    assertA11y(studio, "Studio");
     await desktop.rpc("ui.click", { target: "Open overlay" });
     const overlay = await waitSnapshot((snap) => snap.toast && snap.toast.title === "Overlay ready" ? snap : null, "Studio open overlay notice");
     assert(overlay.toast.detail.includes("/obs/ui-ccm"), "opening the overlay in test mode reports its URL without spawning a browser");
@@ -99,6 +112,7 @@ export default async function run() {
     for (const [page, snippet] of settingsPages) {
       const view = await clickWait(page, (snap) => snap.screen === "Settings" && snap.settingsPage === page, "Settings page " + page);
       assert(view.texts.join("\n").includes(snippet), "Settings renders the " + page + " page");
+      assertA11y(view, "Settings " + page);
     }
     const updatesPage = await clickWait("Server & Updates", (snap) => snap.settingsPage === "Server & Updates", "Settings Server & Updates");
     assert(updatesPage.texts.includes("Server account") && updatesPage.texts.includes("Check updates"), "Server & Updates keeps sync and update actions on its own page");
@@ -127,6 +141,7 @@ export default async function run() {
 
     const dashboard = await clickWait("Dashboard", (snap) => snap.screen === "Dashboard", "sidebar Dashboard");
     assert(dashboard.texts.includes("Manage OBS") && dashboard.texts.includes("Manage Twitch"), "Dashboard shows compact integration jumps");
+    assertA11y(dashboard, "Dashboard");
     await desktop.rpc("ui.click", { target: "Stop" });
     const stopped = await waitSnapshot((snap) => snap.instances.every((instance) => instance.id !== "ui-ccm" || instance.status === "stopped"), "Dashboard stop action");
     assert(stopped.screen === "Dashboard", "stopping an instance keeps the Dashboard open");
@@ -138,14 +153,16 @@ export default async function run() {
 
     const library = await clickWait("Library", (snap) => snap.screen === "Library", "sidebar Library");
     assert(library.texts.includes("Open overlay") && library.texts.includes("Stop"), "Library cards expose live actions and a running state");
+    assertA11y(library, "Library");
     const clearedBeforeStop = await desktop.rpc("ui.key", { key: "Escape" });
     assert(clearedBeforeStop.toasts.length === 0, "Escape clears stale notices before the action tests");
     await desktop.rpc("ui.click", { target: "Stop" });
-    await desktop.rpc("ui.click", { target: "Stop" });
-    const stoppedDouble = await waitSnapshot((snap) => snap.instances.every((instance) => instance.id !== "ui-ccm" || instance.status === "stopped") && !snap.pending.includes("stop:ui-ccm"), "Library double-click stop action");
-    assert(stoppedDouble.toasts.filter((toast) => toast.title === "Goof stopped").length === 1, "double-clicking a pending Stop action sends only one command");
+    const stoppedOnce = await waitSnapshot((snap) => snap.instances.every((instance) => instance.id !== "ui-ccm" || instance.status === "stopped") && snap.toasts.some((toast) => toast.title === "Goof stopped") ? snap : null, "Library stop action");
+    assert(stoppedOnce.toasts.filter((toast) => toast.title === "Goof stopped").length === 1, "stopping an instance sends one command");
+    await desktop.rpc("ui.click", { target: "Open overlay" });
     await desktop.rpc("ui.click", { target: "Open overlay" });
     const stacked = await waitSnapshot((snap) => snap.toast && snap.toast.title === "Overlay ready" && snap.toasts.some((toast) => toast.title === "Goof stopped") && snap.toasts.some((toast) => toast.title === "Overlay ready") ? snap : null, "notices stack");
+    assert(stacked.toasts.filter((toast) => toast.title === "Overlay ready").length === 1, "double-clicking a pending Open overlay sends only one command");
     assert(stacked.toasts.length >= 2, "notices stack instead of replacing one toast");
     const stackBefore = stacked.toasts.length;
     const afterDismiss = await desktop.rpc("ui.click", { target: "Dismiss" });
@@ -248,6 +265,74 @@ export default async function run() {
     const manyGoofs = await waitSnapshot((snap) => snap.goofs.length >= 9 && snap.texts.includes("Ui Fork 6"), "sidebar lists more than eight goofs");
     assert(manyGoofs.texts.includes("Ui Fork 1") && manyGoofs.texts.includes("Ui Fork 6"), "every goof is reachable from the scrollable sidebar list");
 
+    const draftQueued = await desktop.rpc("goofs.generate", {
+      goal: "a preview review candidate", id: "ui-preview-goof", name: "Preview Candidate",
+      hints: [], permissions: [], integrations: [],
+    });
+    const draftJob = await waitGoofJob(draftQueued.id);
+    assert(draftJob.status === "succeeded" && draftJob.candidateId, "preview draft job stages a captured candidate");
+    await desktop.rpc("goofs.accept", {
+      candidateId: draftJob.candidateId, acceptTestChanges: false, acceptViewChange: false, skipPreview: false, resetState: false,
+    });
+    const regenQueued = await desktop.rpc("goofs.regenerate", { goofId: "ui-preview-goof", redesignView: false });
+    const regenJob = await waitGoofJob(regenQueued.id);
+    assert(regenJob.status === "succeeded" && regenJob.candidateId, "preview regeneration stages a review candidate");
+    const reviewCandidateId = regenJob.candidateId;
+    await desktop.rpc("ui.click", { target: "Refresh" });
+    await waitSnapshot((snap) => snap.goofs.some((goof) => goof.id === "ui-preview-goof"), "preview goof appears in the sidebar");
+    const previewStudio = await clickWait("Preview Candidate", (snap) => snap.screen === "Goof Studio" && snap.focus.goofId === "ui-preview-goof" && snap.candidateRows.some((candidate) => candidate.id === reviewCandidateId && candidate.previewStatus === "captured"), "Studio shows the captured candidate preview", 12000);
+    const reviewRow = previewStudio.candidateRows.find((candidate) => candidate.id === reviewCandidateId);
+    assert(reviewRow.previewOk === true && reviewRow.previewStates.length >= 1, "candidate preview carries its capture states");
+    assert(reviewRow.previewStates.every((state) => state.hasScreenshot && state.screenshotPath && existsSync(state.screenshotPath)), "every preview state exposes a screenshot file");
+    assert(reviewRow.previewStates.every((state) => state.errors.length === 0 && state.console.length === 0), "the captured preview has no console or error lines");
+    const previewTexts = previewStudio.texts.join("\n");
+    assert(previewTexts.includes("captured") && previewTexts.includes("No preview errors") && previewTexts.includes("No console output"), "Studio shows preview status, console and errors");
+    await desktop.rpc("ui.click", { target: "Open preview" });
+    const previewOpen = await waitSnapshot((snap) => snap.toast && snap.toast.title === "Preview ready" ? snap : null, "Studio Open preview notice");
+    assert(previewOpen.toast.detail.endsWith(".png") && existsSync(previewOpen.toast.detail), "Open preview reports the captured screenshot path in test mode");
+    await desktop.rpc("ui.click", { target: "Dismiss" });
+
+    const previewCustomize = await clickWait("Customize AI", (snap) => snap.screen === "Customize AI" && snap.texts.includes("No preview errors"), "Customize shows the candidate preview");
+    assert(previewCustomize.texts.includes("Open preview") && previewCustomize.texts.includes("No console output"), "Customize renders the same preview status and capture");
+    await desktop.rpc("ui.click", { target: "Open preview" });
+    await waitSnapshot((snap) => snap.toast && snap.toast.title === "Preview ready", "Customize Open preview notice");
+    await desktop.rpc("ui.click", { target: "Dismiss" });
+
+    await clickWait("Preview Candidate", (snap) => snap.screen === "Goof Studio" && snap.focus.goofId === "ui-preview-goof", "sidebar opens the preview goof studio");
+    await desktop.rpc("ui.click", { target: "Reject" });
+    const rejected = await waitSnapshot((snap) => snap.toast && snap.toast.title === "Candidate rejected" && snap.candidateRows.some((candidate) => candidate.id === reviewCandidateId && candidate.status === "rejected"), "UI rejects the candidate");
+    assertA11y(rejected, "Studio after rejection");
+    await desktop.rpc("ui.click", { target: "Dismiss" });
+    await waitSnapshot((snap) => snap.texts.includes("Retry"), "Retry action appears for the rejected candidate");
+    await desktop.rpc("ui.click", { target: "Retry" });
+    const retryQueued = await waitSnapshot((snap) => snap.toast && snap.toast.title === "Retry queued" ? snap : null, "Retry queues a regeneration");
+    const retryJobId = retryQueued.toast.detail.split(" · ")[1];
+    assert(retryJobId, "Retry notice names the queued job");
+    await desktop.rpc("ui.click", { target: "Dismiss" });
+    const retryJob = await waitGoofJob(retryJobId);
+    assert(retryJob.status === "succeeded" && retryJob.candidateId && retryJob.candidateId !== reviewCandidateId, "Retry stages a new candidate");
+    const retryCandidateId = retryJob.candidateId;
+    await waitSnapshot((snap) => snap.candidateRows.some((candidate) => candidate.id === retryCandidateId && candidate.previewStatus === "captured"), "retried candidate reaches the UI", 15000);
+    await desktop.rpc("ui.click", { target: "Accept candidate" });
+    const accepted = await waitSnapshot((snap) => snap.toast && snap.toast.title === "Candidate accepted" && snap.candidateRows.some((candidate) => candidate.id === retryCandidateId && candidate.status === "accepted") ? snap : null, "UI accepts the retried candidate", 30000);
+    assert(accepted.toast.detail.length > 0, "accepting the candidate reports the installed version and tree");
+    await desktop.rpc("ui.click", { target: "Dismiss" });
+
+    await clickWait("Dashboard", (snap) => snap.screen === "Dashboard", "sidebar Dashboard before keyboard traversal");
+    const tabFocus = [];
+    for (let step = 0; step < 5; step += 1) {
+      const focused = await desktop.rpc("ui.key", { key: "tab" });
+      const current = focused.focused;
+      assert(current && current.focusVisible === true, "Tab shows a visible focus ring on step " + step);
+      const name = current.name || current.accessibleName || current.label || current.text;
+      assert(current.role && name && name.trim().length > 0, "Tab focuses a named control on step " + step + ": " + JSON.stringify(current));
+      tabFocus.push(name);
+    }
+    assert(new Set(tabFocus).size >= 4, "Tab traversal reaches distinct controls: " + JSON.stringify(tabFocus));
+    const back = await desktop.rpc("ui.key", { key: "shift+tab" });
+    assert(back.focused && back.focused.focusVisible === true, "Shift+Tab moves focus back with a visible ring");
+    assertA11y(back, "Dashboard after keyboard traversal");
+
     const beforeShortcut = await snapshot();
     const beforeCount = beforeShortcut.sessions.filter((session) => session.title === "New goof").length;
     await desktop.rpc("ui.key", { key: "cmd+n" });
@@ -278,7 +363,7 @@ export default async function run() {
       ["Go to Needs attention", "Needs attention"],
       ["Go to Settings", "Settings"],
     ];
-    for (const width of [480, 900]) {
+    for (const width of [480, 900, 1024]) {
       await desktop.rpc("ui.resize", { width, height: 700 });
       const narrow = await settledViewport("Rune UI layout settles at " + width);
       assert(narrow.viewport.width === width, "the headless window resizes to " + width);

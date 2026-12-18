@@ -380,7 +380,7 @@ fn goof_card(state: &Ui, pal: &Pal, goof: &crate::rune_ui::model::GoofRow) -> El
             neutral_button_state(pal, "Delete", pending).on_press(move |s: &mut Ui| {
                 s.open_confirm(
                     format!("Delete {name}?"),
-                    "The workspace goof and its files are removed. Exported packages and existing instances keep their copies.",
+                    "The workspace goof and its files are removed. Exported packages are not affected.",
                     "Confirm delete",
                     format!("delete:{}", delete_id),
                     Command::GoofDelete {

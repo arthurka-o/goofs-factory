@@ -366,6 +366,7 @@ fn capture_state(
 
     Ok(PreviewStateReport {
         label: String::new(),
+        source: String::new(),
         screenshot,
         console,
         errors,
@@ -398,6 +399,7 @@ pub fn capture(request: &PreviewCaptureRequest) -> GoofResult<PreviewCapture> {
     for (index, state) in request.states.iter().enumerate() {
         let mut report = capture_state(&browser, &root, index, &bundle, &state.state, &controls)?;
         report.label = state.label.clone();
+        report.source = state.source.clone();
         if report.screenshot.is_none() || !report.errors.is_empty() {
             ok = false;
         }
