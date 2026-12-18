@@ -1,26 +1,44 @@
-//! The durable creation service: job lifecycle, contract editing and the test-channel surface.
+//! The durable creation service: workers, contracts, acceptance, build verification and delivery.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::thread;
 
-use serde::Deserialize;
-use serde_json::{Value, json};
+use goofs_protocol::HOST_BINDINGS;
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
 
+use crate::agent::error::AgentError;
+use crate::agent::permissions::PermissionPolicy;
+use crate::agent::service::{BuildConfig, TurnLimits};
+use crate::agent::session::SessionKind;
+use crate::agent::tools::BuildScope;
+use crate::agent::{AgentModelBroker, AgentService};
 use crate::core::AppCore;
 use crate::goofs::error::{GoofError, GoofResult};
+use crate::goofs::jobs::{slugify, starter_files_for};
+use crate::goofs::service::{AcceptOptions, GoofService};
 use crate::storage::{GoofContractRecord, now_ms};
 
 use super::acceptance;
+use super::build;
 use super::contract::{
     Contract, ContractEdit, ContractItemInput, apply_edit, validate_description,
 };
-use super::interpret::{InterpretAnswer, InterpretOutcome, normalize};
+use super::interpret::{InterpretAnswer, InterpretOutcome, normalize, normalize_delta};
 use super::jobs::{CreationEvent, CreationJob, CreationRequest, JobStage};
+use super::model::{self, CreationModelKind, CreationModelRequest, SharedCreationModel};
 
 /// The most background creation jobs the local app runs at once.
 pub const MAX_CONCURRENT_JOBS: usize = 2;
 /// The most platforms one request may name.
 const MAX_PLATFORMS: usize = 16;
+/// The most model calls one creation job may make.
+const MAX_JOB_CALLS: u32 = 64;
+/// The most model units one creation job may spend.
+const MAX_JOB_UNITS: f64 = 500_000.0;
+/// The settings prefix of one job model meter.
+const METER_PREFIX: &str = "creation.meter.";
 
 /// A request to start a new creation job.
 #[derive(Debug, Clone, Deserialize)]
@@ -31,19 +49,46 @@ pub struct StartCreationRequest {
     pub platforms: Vec<String>,
 }
 
+/// The model meter of one creation job.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct JobMeter {
+    calls: u32,
+    units: f64,
+}
+
+/// One live scoped build session, used to cancel it.
+#[derive(Clone)]
+struct ActiveBuild {
+    agent: AgentService,
+    session_id: String,
+}
+
 /// The creation service of the desktop core.
 #[derive(Clone)]
 pub struct CreationService {
     core: AppCore,
+    goofs: GoofService,
+    model: Option<SharedCreationModel>,
+    agent_model: Arc<dyn AgentModelBroker>,
     mutation: Arc<Mutex<()>>,
+    active_builds: Arc<Mutex<HashMap<String, ActiveBuild>>>,
 }
 
 impl CreationService {
     /// Builds the service and marks interrupted active jobs from a previous process.
-    pub fn new(core: AppCore) -> GoofResult<Self> {
+    pub fn new(
+        core: AppCore,
+        goofs: GoofService,
+        model: Option<SharedCreationModel>,
+        agent_model: Arc<dyn AgentModelBroker>,
+    ) -> GoofResult<Self> {
         let service = Self {
             core,
+            goofs,
+            model,
+            agent_model,
             mutation: Arc::new(Mutex::new(())),
+            active_builds: Arc::new(Mutex::new(HashMap::new())),
         };
         service.recover_interrupted()?;
         Ok(service)
@@ -97,7 +142,15 @@ impl CreationService {
                 continue;
             }
             let previous = job.stage.as_str().to_string();
-            job.result = Some(json!({ "interruptedStage": previous }));
+            let mut map = match job.result.take() {
+                Some(Value::Object(map)) => map,
+                _ => Map::new(),
+            };
+            map.insert(
+                "interruptedStage".to_string(),
+                Value::String(previous.clone()),
+            );
+            job.result = Some(Value::Object(map));
             job.transition(JobStage::Interrupted, now_ms())?;
             self.save_job(&job)?;
             self.add_event(&job.id, "interrupted", json!({ "previousStage": previous }))?;
@@ -140,8 +193,8 @@ impl CreationService {
         Ok(count)
     }
 
-    /// Starts a creation job in the interpreting stage.
-    pub fn start_creation(&self, request: StartCreationRequest) -> GoofResult<CreationJob> {
+    /// Creates a creation job in the interpreting stage without starting the worker.
+    pub fn create_job(&self, request: StartCreationRequest) -> GoofResult<CreationJob> {
         let description = validate_description(&request.description)?;
         let platforms = Self::normalize_platforms(request.platforms)?;
         let _guard = self.lock();
@@ -165,6 +218,13 @@ impl CreationService {
             "job_created",
             json!({ "stage": job.stage.as_str() }),
         )?;
+        Ok(job)
+    }
+
+    /// Starts a creation job and its interpret worker when a model is configured.
+    pub fn start_creation(&self, request: StartCreationRequest) -> GoofResult<CreationJob> {
+        let job = self.create_job(request)?;
+        self.spawn_interpret(&job.id);
         Ok(job)
     }
 
@@ -247,28 +307,112 @@ impl CreationService {
         Ok(job)
     }
 
-    /// Applies a contract edit while a job awaits approval.
+    /// Applies a contract edit while a job awaits approval, validating changed ids in delta mode.
     pub fn edit_contract(
         &self,
         job_id: &str,
         inputs: Vec<ContractItemInput>,
     ) -> GoofResult<ContractEdit> {
-        let _guard = self.lock();
-        let mut job = self.load_job(job_id)?;
-        if job.stage != JobStage::AwaitingContract {
-            return Err(GoofError::new(
-                "invalid_state",
-                "a contract can only be edited while it awaits approval",
-            )
-            .with_path("stage"));
+        let (base_contract, mut edit) = {
+            let _guard = self.lock();
+            let job = self.load_job(job_id)?;
+            if job.stage != JobStage::AwaitingContract {
+                return Err(GoofError::new(
+                    "invalid_state",
+                    "a contract can only be edited while it awaits approval",
+                )
+                .with_path("stage"));
+            }
+            let contract = job.contract.clone().ok_or_else(|| {
+                GoofError::new("invalid_job", "the job has no contract to edit").with_path(job_id)
+            })?;
+            let edit = apply_edit(&contract, inputs)?;
+            if !edit.changed() {
+                return Ok(edit);
+            }
+            (contract, edit)
+        };
+        if self.model.is_some() {
+            let judged: Vec<String> = edit
+                .changed_ids
+                .iter()
+                .chain(edit.added_ids.iter())
+                .cloned()
+                .collect();
+            if !judged.is_empty() {
+                let system = self.interpret_system();
+                let prompt = delta_prompt(&base_contract, &edit.contract, &judged);
+                let text =
+                    self.call_model(job_id, CreationModelKind::Delta, system, prompt, 16_384)?;
+                let answer = parse_interpret_answer(&text)?;
+                let validation = normalize_delta(&edit.contract, &judged, answer)?;
+                if !validation.problems.is_empty() {
+                    let _guard = self.lock();
+                    let mut job = self.load_job(job_id)?;
+                    if job.stage != JobStage::AwaitingContract {
+                        return Err(GoofError::new(
+                            "invalid_state",
+                            "the contract is no longer awaiting approval",
+                        )
+                        .with_path("stage"));
+                    }
+                    if job.contract_revision != base_contract.revision {
+                        return Err(GoofError::new(
+                            "conflict",
+                            "the contract changed while the edit was being checked",
+                        )
+                        .with_path("revision"));
+                    }
+                    job.result = Some(json!({
+                        "outcome": "parked",
+                        "problems": validation.problems,
+                    }));
+                    job.error = None;
+                    job.updated_at = now_ms();
+                    self.save_job(&job)?;
+                    self.add_event(
+                        job_id,
+                        "contract_parked",
+                        json!({
+                            "revision": base_contract.revision,
+                            "problems": validation.problems,
+                        }),
+                    )?;
+                    edit.contract = base_contract;
+                    edit.changed_ids = Vec::new();
+                    edit.added_ids = Vec::new();
+                    edit.removed_ids = Vec::new();
+                    edit.problems = validation.problems;
+                    return Ok(edit);
+                }
+                for item in &mut edit.contract.items {
+                    if let Some(outward) = validation.outward.get(&item.id) {
+                        item.outward = *outward;
+                    }
+                }
+            }
         }
-        let contract = job.contract.clone().ok_or_else(|| {
-            GoofError::new("invalid_job", "the job has no contract to edit").with_path(job_id)
-        })?;
-        let edit = apply_edit(&contract, inputs)?;
-        if edit.changed() {
+        {
+            let _guard = self.lock();
+            let mut job = self.load_job(job_id)?;
+            if job.stage != JobStage::AwaitingContract {
+                return Err(GoofError::new(
+                    "invalid_state",
+                    "a contract can only be edited while it awaits approval",
+                )
+                .with_path("stage"));
+            }
+            if job.contract_revision != base_contract.revision {
+                return Err(GoofError::new(
+                    "conflict",
+                    "the contract changed while the edit was being checked",
+                )
+                .with_path("revision"));
+            }
             job.contract_revision = edit.contract.revision;
             job.contract = Some(edit.contract.clone());
+            job.result = None;
+            job.error = None;
             job.updated_at = now_ms();
             self.save_job(&job)?;
             self.add_event(
@@ -287,109 +431,150 @@ impl CreationService {
 
     /// Approves the current contract and moves the job to acceptance.
     pub fn approve_contract(&self, job_id: &str) -> GoofResult<CreationJob> {
-        let _guard = self.lock();
-        let mut job = self.load_job(job_id)?;
-        if job.stage != JobStage::AwaitingContract {
-            return Err(GoofError::new(
-                "invalid_state",
-                "only a contract awaiting approval can be approved",
-            )
-            .with_path("stage"));
-        }
-        let contract = job.contract.clone().ok_or_else(|| {
-            GoofError::new("invalid_job", "the job has no contract to approve").with_path(job_id)
-        })?;
-        let now = now_ms();
-        let approved = contract.approve(now)?;
-        job.contract = Some(approved);
-        job.transition(JobStage::Accepting, now)?;
-        job.updated_at = now;
-        self.save_job(&job)?;
-        self.add_event(
-            &job.id,
-            "contract_approved",
-            json!({ "revision": job.contract_revision }),
-        )?;
+        let job = {
+            let _guard = self.lock();
+            let mut job = self.load_job(job_id)?;
+            if job.stage != JobStage::AwaitingContract {
+                return Err(GoofError::new(
+                    "invalid_state",
+                    "only a contract awaiting approval can be approved",
+                )
+                .with_path("stage"));
+            }
+            let contract = job.contract.clone().ok_or_else(|| {
+                GoofError::new("invalid_job", "the job has no contract to approve")
+                    .with_path(job_id)
+            })?;
+            let now = now_ms();
+            let approved = contract.approve(now)?;
+            job.contract = Some(approved);
+            job.transition(JobStage::Accepting, now)?;
+            job.updated_at = now;
+            self.save_job(&job)?;
+            self.add_event(
+                &job.id,
+                "contract_approved",
+                json!({ "revision": job.contract_revision }),
+            )?;
+            job
+        };
+        self.spawn_acceptance(job_id);
         Ok(job)
     }
 
     /// Applies a narrower description from a blocked proposal and re-enters interpretation.
     pub fn choose_narrow(&self, job_id: &str) -> GoofResult<CreationJob> {
-        let _guard = self.lock();
-        let mut job = self.load_job(job_id)?;
-        if job.stage != JobStage::Blocked {
-            return Err(
-                GoofError::new("invalid_state", "there is no narrower proposal to choose")
-                    .with_path("stage"),
-            );
-        }
-        let result = job.result.clone().unwrap_or(Value::Null);
-        if result.get("outcome").and_then(Value::as_str) != Some("narrow") {
-            return Err(GoofError::new(
-                "invalid_state",
-                "this job has no narrower proposal to choose",
-            )
-            .with_path("result"));
-        }
-        let buildable = result
-            .get("buildable")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        let description = validate_description(buildable)?;
-        let now = now_ms();
-        job.description = description;
-        job.contract = None;
-        job.contract_revision = 0;
-        job.result = None;
-        job.error = None;
-        job.transition(JobStage::Interpreting, now)?;
-        self.save_job(&job)?;
-        self.add_event(&job.id, "narrowed", json!({ "stage": "interpreting" }))?;
+        let job = {
+            let _guard = self.lock();
+            let mut job = self.load_job(job_id)?;
+            if job.stage != JobStage::Blocked {
+                return Err(GoofError::new(
+                    "invalid_state",
+                    "there is no narrower proposal to choose",
+                )
+                .with_path("stage"));
+            }
+            let result = job.result.clone().unwrap_or(Value::Null);
+            if result.get("outcome").and_then(Value::as_str) != Some("narrow") {
+                return Err(GoofError::new(
+                    "invalid_state",
+                    "this job has no narrower proposal to choose",
+                )
+                .with_path("result"));
+            }
+            let buildable = result
+                .get("buildable")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let description = validate_description(buildable)?;
+            let now = now_ms();
+            job.description = description;
+            job.contract = None;
+            job.contract_revision = 0;
+            job.result = None;
+            job.error = None;
+            job.transition(JobStage::Interpreting, now)?;
+            self.save_job(&job)?;
+            self.add_event(&job.id, "narrowed", json!({ "stage": "interpreting" }))?;
+            job
+        };
+        self.spawn_interpret(job_id);
         Ok(job)
     }
 
-    /// Cancels a non-terminal creation job.
+    /// Cancels a non-terminal creation job and any live build session.
     pub fn cancel_job(&self, job_id: &str) -> GoofResult<CreationJob> {
-        let _guard = self.lock();
-        let mut job = self.load_job(job_id)?;
-        if job.stage.is_terminal() {
-            return Err(
-                GoofError::new("conflict", "the creation job has already finished")
-                    .with_path("stage"),
-            );
+        let job = {
+            let _guard = self.lock();
+            let mut job = self.load_job(job_id)?;
+            if job.stage.is_terminal() {
+                return Err(
+                    GoofError::new("conflict", "the creation job has already finished")
+                        .with_path("stage"),
+                );
+            }
+            let now = now_ms();
+            job.transition(JobStage::Cancelled, now)?;
+            self.save_job(&job)?;
+            self.add_event(&job.id, "cancelled", json!({ "stage": "cancelled" }))?;
+            job
+        };
+        let active = self
+            .active_builds
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(job_id)
+            .cloned();
+        if let Some(active) = active {
+            let _ = active.agent.cancel_session(&active.session_id);
         }
-        let now = now_ms();
-        job.transition(JobStage::Cancelled, now)?;
-        self.save_job(&job)?;
-        self.add_event(&job.id, "cancelled", json!({ "stage": "cancelled" }))?;
         Ok(job)
     }
 
     /// Resumes an interrupted job at its saved stage.
     pub fn resume_job(&self, job_id: &str) -> GoofResult<CreationJob> {
-        let _guard = self.lock();
-        let mut job = self.load_job(job_id)?;
-        if job.stage != JobStage::Interrupted {
-            return Err(GoofError::new(
-                "invalid_state",
-                "only an interrupted creation job can resume",
-            )
-            .with_path("stage"));
+        let (job, previous) = {
+            let _guard = self.lock();
+            let mut job = self.load_job(job_id)?;
+            if job.stage != JobStage::Interrupted {
+                return Err(GoofError::new(
+                    "invalid_state",
+                    "only an interrupted creation job can resume",
+                )
+                .with_path("stage"));
+            }
+            let previous = job
+                .result
+                .as_ref()
+                .and_then(|value| value.get("interruptedStage"))
+                .and_then(Value::as_str)
+                .and_then(JobStage::parse)
+                .filter(|stage| !stage.is_terminal())
+                .unwrap_or(JobStage::Interpreting);
+            let now = now_ms();
+            job.result = match job.result.take() {
+                Some(Value::Object(mut map)) => {
+                    map.remove("interruptedStage");
+                    if map.is_empty() {
+                        None
+                    } else {
+                        Some(Value::Object(map))
+                    }
+                }
+                _ => None,
+            };
+            job.error = None;
+            job.transition(previous, now)?;
+            self.save_job(&job)?;
+            self.add_event(&job.id, "resumed", json!({ "stage": previous.as_str() }))?;
+            (job, previous)
+        };
+        match previous {
+            JobStage::Interpreting => self.spawn_interpret(job_id),
+            JobStage::Accepting => self.spawn_acceptance(job_id),
+            JobStage::Building | JobStage::Verifying => self.spawn_build(job_id),
+            _ => {}
         }
-        let previous = job
-            .result
-            .as_ref()
-            .and_then(|value| value.get("interruptedStage"))
-            .and_then(Value::as_str)
-            .and_then(JobStage::parse)
-            .filter(|stage| !stage.is_terminal())
-            .unwrap_or(JobStage::Interpreting);
-        let now = now_ms();
-        job.result = None;
-        job.error = None;
-        job.transition(previous, now)?;
-        self.save_job(&job)?;
-        self.add_event(&job.id, "resumed", json!({ "stage": previous.as_str() }))?;
         Ok(job)
     }
 
@@ -461,7 +646,7 @@ impl CreationService {
         Ok(Some(serde_json::from_str(&record.contract_json)?))
     }
 
-    /// Freezes acceptance on a job contract (foundation helper for the acceptance worker).
+    /// Freezes acceptance on a job contract (manual seam for the foundation flow).
     pub fn freeze_acceptance(&self, job_id: &str, source: &str) -> GoofResult<CreationJob> {
         let _guard = self.lock();
         let mut job = self.load_job(job_id)?;
@@ -486,6 +671,697 @@ impl CreationService {
             json!({ "revision": job.contract_revision }),
         )?;
         Ok(job)
+    }
+
+    // ----- model meter and prompts ---------------------------------------
+
+    fn load_meter(&self, job_id: &str) -> GoofResult<JobMeter> {
+        let key = format!("{METER_PREFIX}{job_id}");
+        let Some(raw) = self.storage().setting(&key)? else {
+            return Ok(JobMeter::default());
+        };
+        Ok(serde_json::from_str(&raw).unwrap_or_default())
+    }
+
+    fn save_meter(&self, job_id: &str, meter: &JobMeter) -> GoofResult<()> {
+        self.storage().set_setting(
+            &format!("{METER_PREFIX}{job_id}"),
+            &serde_json::to_string(meter)?,
+        )?;
+        Ok(())
+    }
+
+    fn call_model(
+        &self,
+        job_id: &str,
+        kind: CreationModelKind,
+        system: String,
+        prompt: String,
+        max_output_tokens: u32,
+    ) -> GoofResult<String> {
+        let Some(model) = self.model.clone() else {
+            return Err(GoofError::new(
+                "model_unavailable",
+                "no creation model is configured for this profile",
+            ));
+        };
+        let meter = self.load_meter(job_id)?;
+        if meter.calls >= MAX_JOB_CALLS || meter.units >= MAX_JOB_UNITS {
+            return Err(GoofError::new(
+                "budget_exceeded",
+                "the creation job reached its model budget",
+            ));
+        }
+        let reply = model.complete(&CreationModelRequest {
+            job_id: job_id.to_string(),
+            kind,
+            system: system.clone(),
+            prompt: prompt.clone(),
+            max_output_tokens,
+        })?;
+        let mut units = reply.input_units + reply.output_units;
+        if units <= 0.0 {
+            units = ((system.len() + prompt.len() + reply.text.len()) as f64 / 4.0).ceil();
+        }
+        self.save_meter(
+            job_id,
+            &JobMeter {
+                calls: meter.calls.saturating_add(1),
+                units: meter.units + units,
+            },
+        )?;
+        Ok(reply.text)
+    }
+
+    fn interpret_system(&self) -> String {
+        model::system_prompt(
+            &self.core,
+            "interpret.md",
+            include_str!("../../../../packages/harness/prompts/creation/interpret.md"),
+            "You are the Goofs Factory creation interpreter.",
+        )
+    }
+
+    fn acceptance_system(&self) -> String {
+        model::system_prompt(
+            &self.core,
+            "acceptance.md",
+            include_str!("../../../../packages/harness/prompts/creation/acceptance.md"),
+            "You author the frozen acceptance tests of a goof.",
+        )
+    }
+
+    // ----- workers --------------------------------------------------------
+
+    fn spawn_interpret(&self, job_id: &str) {
+        if self.model.is_none() {
+            return;
+        }
+        let service = self.clone();
+        let job_id = job_id.to_string();
+        let _ = thread::Builder::new()
+            .name("creation-interpret".to_string())
+            .spawn(move || {
+                if let Err(error) = service.run_interpret(&job_id) {
+                    service.fail_job_if_active(&job_id, error);
+                }
+            });
+    }
+
+    fn spawn_acceptance(&self, job_id: &str) {
+        if self.model.is_none() {
+            return;
+        }
+        let service = self.clone();
+        let job_id = job_id.to_string();
+        let _ = thread::Builder::new()
+            .name("creation-acceptance".to_string())
+            .spawn(move || {
+                if let Err(error) = service.run_acceptance(&job_id) {
+                    service.fail_job_if_active(&job_id, error);
+                }
+            });
+    }
+
+    fn spawn_build(&self, job_id: &str) {
+        let service = self.clone();
+        let job_id = job_id.to_string();
+        let _ = thread::Builder::new()
+            .name("creation-build".to_string())
+            .spawn(move || {
+                if let Err(error) = service.run_build(&job_id) {
+                    service.fail_job_if_active(&job_id, error);
+                }
+            });
+    }
+
+    fn fail_job_if_active(&self, job_id: &str, error: GoofError) {
+        let _guard = self.lock();
+        let Ok(mut job) = self.load_job(job_id) else {
+            return;
+        };
+        if matches!(
+            job.stage,
+            JobStage::Done
+                | JobStage::Failed
+                | JobStage::Cancelled
+                | JobStage::Interrupted
+                | JobStage::Blocked
+        ) {
+            return;
+        }
+        let now = now_ms();
+        if job.transition(JobStage::Failed, now).is_err() {
+            return;
+        }
+        let tag = error.tag.clone();
+        let message = error.message.to_string();
+        job.error = Some(error);
+        self.save_job(&job).ok();
+        self.add_event(job_id, "failed", json!({ "tag": tag, "message": message }))
+            .ok();
+    }
+
+    fn run_interpret(&self, job_id: &str) -> GoofResult<()> {
+        if self.model.is_none() {
+            return Ok(());
+        }
+        let job = self.job(job_id)?;
+        if job.stage != JobStage::Interpreting {
+            return Ok(());
+        }
+        let system = self.interpret_system();
+        let prompt = interpret_prompt(&job);
+        let text = self.call_model(job_id, CreationModelKind::Interpret, system, prompt, 16_384)?;
+        let answer = parse_interpret_answer(&text)?;
+        self.apply_interpret(job_id, answer)?;
+        Ok(())
+    }
+
+    fn run_acceptance(&self, job_id: &str) -> GoofResult<()> {
+        if self.model.is_none() {
+            return Ok(());
+        }
+        let job = self.job(job_id)?;
+        if job.stage != JobStage::Accepting {
+            return Ok(());
+        }
+        let contract = job.contract.clone().ok_or_else(|| {
+            GoofError::new("invalid_job", "the job has no approved contract").with_path(job_id)
+        })?;
+        let mut last_errors = String::new();
+        let mut candidate_id: Option<String> = None;
+        let mut allocated_goof_id: Option<String> = job.goof_id.clone();
+        for attempt in 0..2 {
+            let correction = if attempt == 0 || last_errors.is_empty() {
+                None
+            } else {
+                Some(last_errors.as_str())
+            };
+            let system = self.acceptance_system();
+            let prompt = acceptance_prompt(&contract, &job, correction);
+            let text = self.call_model(
+                job_id,
+                CreationModelKind::Acceptance,
+                system,
+                prompt,
+                32_768,
+            )?;
+            let source = model::extract_acceptance_source(&text);
+            if let Err(error) = acceptance::validate_detailed(&contract, &source) {
+                last_errors = error.message.to_string();
+                continue;
+            }
+            let goof_id = match &allocated_goof_id {
+                Some(id) => id.clone(),
+                None => {
+                    let base = slugify(&job.description);
+                    let id = self.goofs.unique_goof_id(&base)?;
+                    allocated_goof_id = Some(id.clone());
+                    id
+                }
+            };
+            let candidate_id = match &candidate_id {
+                Some(id) => {
+                    self.goofs
+                        .write_candidate_file(id, build::ACCEPTANCE_TEST_FILE, &source)?;
+                    id.clone()
+                }
+                None => {
+                    let name = goof_title(&job.description);
+                    let goal: String = job.description.chars().take(512).collect();
+                    let mut files = starter_files_for(&goal, &goof_id, &name)?;
+                    files.insert(build::ACCEPTANCE_TEST_FILE.to_string(), source.clone());
+                    let candidate = self.goofs.create_candidate_from_files(&goof_id, &files)?;
+                    candidate_id = Some(candidate.id.clone());
+                    candidate.id
+                }
+            };
+            let errors = self.goofs.check_candidate_static(&candidate_id)?;
+            if !errors.is_empty() {
+                last_errors = errors.join(
+                    "
+",
+                );
+                continue;
+            }
+            self.finish_acceptance(job_id, &candidate_id, &goof_id, &source)?;
+            return Ok(());
+        }
+        if let Some(id) = &candidate_id {
+            let _ = self.goofs.reject(id);
+        }
+        Err(GoofError::new(
+            "acceptance_invalid",
+            format!("the acceptance tests stayed invalid: {last_errors}"),
+        ))
+    }
+
+    fn finish_acceptance(
+        &self,
+        job_id: &str,
+        candidate_id: &str,
+        goof_id: &str,
+        source: &str,
+    ) -> GoofResult<()> {
+        let _guard = self.lock();
+        let mut job = self.load_job(job_id)?;
+        if job.stage != JobStage::Accepting {
+            return Ok(());
+        }
+        let contract = job.contract.clone().ok_or_else(|| {
+            GoofError::new("invalid_job", "the job has no approved contract").with_path(job_id)
+        })?;
+        let frozen = acceptance::freeze(&contract, source)?;
+        let now = now_ms();
+        job.goof_id = Some(goof_id.to_string());
+        job.contract_revision = frozen.revision;
+        job.contract = Some(frozen);
+        job.result = Some(json!({
+            "candidateId": candidate_id,
+            "goofId": goof_id,
+        }));
+        job.error = None;
+        job.transition(JobStage::Building, now)?;
+        job.updated_at = now;
+        self.save_job(&job)?;
+        self.add_event(
+            job_id,
+            "acceptance_frozen",
+            json!({ "revision": job.contract_revision }),
+        )?;
+        drop(_guard);
+        self.spawn_build(job_id);
+        Ok(())
+    }
+
+    fn run_build(&self, job_id: &str) -> GoofResult<()> {
+        let outcome = self.run_build_inner(job_id);
+        self.active_builds
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(job_id);
+        outcome
+    }
+
+    fn run_build_inner(&self, job_id: &str) -> GoofResult<()> {
+        let job = self.job(job_id)?;
+        if !matches!(job.stage, JobStage::Building | JobStage::Verifying) {
+            return Ok(());
+        }
+        let contract = job.contract.clone().ok_or_else(|| {
+            GoofError::new("invalid_job", "the job has no frozen contract").with_path(job_id)
+        })?;
+        let result = job.result.clone().unwrap_or_else(|| json!({}));
+        let goof_id = job
+            .goof_id
+            .clone()
+            .or_else(|| {
+                result
+                    .get("goofId")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+            })
+            .ok_or_else(|| {
+                GoofError::new("invalid_job", "the job has no goof id").with_path(job_id)
+            })?;
+        let candidate_id = result
+            .get("candidateId")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .ok_or_else(|| {
+                GoofError::new("invalid_job", "the job has no staged candidate").with_path(job_id)
+            })?;
+        let candidate = self.goofs.candidate(&candidate_id)?;
+        let locked = vec![build::ACCEPTANCE_TEST_FILE.to_string()];
+        let allowed_tools: Vec<String> = build::BUILD_TOOLS
+            .iter()
+            .map(|tool| (*tool).to_string())
+            .collect();
+        let agent = AgentService::build_scoped(
+            &self.core,
+            self.agent_model.clone(),
+            PermissionPolicy::build(&locked),
+            Some(self.goofs.clone()),
+            BuildConfig {
+                root: candidate.source.clone(),
+                scope: BuildScope {
+                    goof_id: goof_id.clone(),
+                    candidate_id: candidate_id.clone(),
+                },
+                locked_paths: locked,
+                allowed_tools,
+                limits: TurnLimits {
+                    max_steps: build::BUILD_MAX_STEPS,
+                    max_output_tokens: build::BUILD_MAX_OUTPUT_TOKENS,
+                },
+            },
+        )
+        .map_err(agent_error)?;
+        let existing_session = result
+            .get("sessionId")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        let (session_id, fresh) = match existing_session {
+            Some(id) => match agent.session(&id) {
+                Ok(session) => {
+                    let fresh = session.messages.is_empty();
+                    (id, fresh)
+                }
+                Err(_) => {
+                    let session = agent
+                        .create_session(SessionKind::Build, Some(format!("Build {goof_id}")), None)
+                        .map_err(agent_error)?;
+                    let _ = agent.bind_session_goof(&session.id, &goof_id);
+                    (session.id, true)
+                }
+            },
+            None => {
+                let session = agent
+                    .create_session(SessionKind::Build, Some(format!("Build {goof_id}")), None)
+                    .map_err(agent_error)?;
+                let _ = agent.bind_session_goof(&session.id, &goof_id);
+                (session.id, true)
+            }
+        };
+        self.merge_result(job_id, json!({ "sessionId": session_id }))?;
+        self.active_builds
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(
+                job_id.to_string(),
+                ActiveBuild {
+                    agent: agent.clone(),
+                    session_id: session_id.clone(),
+                },
+            );
+        let mut turn_stopped: Option<String> = None;
+        if fresh {
+            let source = build::read_acceptance(&candidate.source)?;
+            let prompt = build::user_prompt(&contract, &goof_id, &source);
+            let turn = agent
+                .send_message(&session_id, &prompt)
+                .map_err(agent_error)?;
+            if turn.status == crate::agent::SessionStatus::Cancelled {
+                return Ok(());
+            }
+            turn_stopped = turn.stopped;
+        }
+        let mut last_signature: Option<String> = None;
+        loop {
+            let current = self.job(job_id)?;
+            if matches!(current.stage, JobStage::Cancelled | JobStage::Interrupted) {
+                return Ok(());
+            }
+            if current.stage == JobStage::Building {
+                let moved = self.move_stage(
+                    job_id,
+                    JobStage::Verifying,
+                    None,
+                    Some("verifying"),
+                    json!({}),
+                )?;
+                if moved.is_none() {
+                    return Ok(());
+                }
+            }
+            let report = build::verify_candidate(&self.goofs, &candidate_id, &contract)?;
+            if report.ok {
+                return self.deliver_build(
+                    job_id,
+                    &agent,
+                    &session_id,
+                    &candidate_id,
+                    &contract,
+                    &goof_id,
+                    &report,
+                );
+            }
+            if let Some(last) = &last_signature
+                && last == &report.signature
+            {
+                return Err(GoofError::new(
+                    "stuck",
+                    "the verifier failed with the same failure signature twice",
+                ));
+            }
+            if agent.budget_exhausted(&session_id).map_err(agent_error)? || turn_stopped.is_some() {
+                return Err(GoofError::new(
+                    "budget_exhausted",
+                    format!(
+                        "the build budget ran out before verification passed: {}",
+                        report.failures.join("; ")
+                    ),
+                ));
+            }
+            let moved = self.move_stage(
+                job_id,
+                JobStage::Building,
+                Some(json!({ "verification": report })),
+                Some("verifier_failed"),
+                json!({
+                    "signature": report.signature,
+                    "failures": report.failures,
+                }),
+            )?;
+            if moved.is_none() {
+                return Ok(());
+            }
+            last_signature = Some(report.signature.clone());
+            let turn = agent
+                .send_message(&session_id, &report.feedback())
+                .map_err(agent_error)?;
+            if turn.status == crate::agent::SessionStatus::Cancelled {
+                return Ok(());
+            }
+            turn_stopped = turn.stopped;
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn deliver_build(
+        &self,
+        job_id: &str,
+        agent: &AgentService,
+        session_id: &str,
+        candidate_id: &str,
+        contract: &Contract,
+        goof_id: &str,
+        report: &build::VerifyReport,
+    ) -> GoofResult<()> {
+        let finish = agent
+            .finish_of(session_id)
+            .map_err(agent_error)?
+            .unwrap_or(Value::Null);
+        let summary = finish
+            .get("summary")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let caveats = finish.get("caveats").cloned().unwrap_or_else(|| json!([]));
+        let outcome = self.goofs.accept(
+            candidate_id,
+            AcceptOptions {
+                accept_test_changes: false,
+                accept_view_change: false,
+                skip_preview: false,
+                reset_state: false,
+            },
+        )?;
+        let mut stored = contract.clone();
+        stored.goof_id = Some(outcome.goof_id.clone());
+        self.store_contract_for_goof(&outcome.goof_id, &outcome.version, &stored)?;
+        let _guard = self.lock();
+        let mut job = self.load_job(job_id)?;
+        if matches!(job.stage, JobStage::Cancelled | JobStage::Interrupted) {
+            return Ok(());
+        }
+        let now = now_ms();
+        if job.stage == JobStage::Building {
+            job.transition(JobStage::Verifying, now)?;
+        }
+        job.transition(JobStage::Done, now)?;
+        job.goof_id = Some(goof_id.to_string());
+        merge_result_value(
+            &mut job.result,
+            json!({
+                "goofId": outcome.goof_id,
+                "candidateId": candidate_id,
+                "sessionId": session_id,
+                "version": outcome.version,
+                "summary": summary,
+                "caveats": caveats,
+                "verification": report,
+            }),
+        );
+        job.error = None;
+        job.updated_at = now;
+        self.save_job(&job)?;
+        self.add_event(
+            job_id,
+            "delivered",
+            json!({
+                "goofId": goof_id,
+                "version": outcome.version,
+                "treeSha256": outcome.tree_sha256,
+            }),
+        )?;
+        Ok(())
+    }
+
+    fn merge_result(&self, job_id: &str, update: Value) -> GoofResult<()> {
+        let _guard = self.lock();
+        let mut job = self.load_job(job_id)?;
+        merge_result_value(&mut job.result, update);
+        job.updated_at = now_ms();
+        self.save_job(&job)
+    }
+
+    fn move_stage(
+        &self,
+        job_id: &str,
+        next: JobStage,
+        update: Option<Value>,
+        event: Option<&str>,
+        payload: Value,
+    ) -> GoofResult<Option<CreationJob>> {
+        let _guard = self.lock();
+        let mut job = self.load_job(job_id)?;
+        if matches!(job.stage, JobStage::Cancelled | JobStage::Interrupted) {
+            return Ok(None);
+        }
+        let now = now_ms();
+        job.transition(next, now)?;
+        if let Some(update) = update {
+            merge_result_value(&mut job.result, update);
+        }
+        job.updated_at = now;
+        self.save_job(&job)?;
+        if let Some(kind) = event {
+            self.add_event(job_id, kind, payload)?;
+        }
+        Ok(Some(job))
+    }
+}
+
+fn merge_result_value(result: &mut Option<Value>, update: Value) {
+    let mut map = match result.take() {
+        Some(Value::Object(map)) => map,
+        _ => Map::new(),
+    };
+    if let Some(object) = update.as_object() {
+        for (key, value) in object {
+            map.insert(key.clone(), value.clone());
+        }
+    }
+    *result = Some(Value::Object(map));
+}
+
+fn agent_error(error: AgentError) -> GoofError {
+    GoofError::new(error.tag, error.message.to_string())
+}
+
+fn parse_model_json(text: &str) -> GoofResult<Value> {
+    model::parse_json_object(text)
+        .ok_or_else(|| GoofError::new("model_output", "the model reply is not a JSON object"))
+}
+
+fn parse_interpret_answer(text: &str) -> GoofResult<InterpretAnswer> {
+    let value = parse_model_json(text)?;
+    let value = if let Some(inner) = value.get("answer") {
+        inner.clone()
+    } else if let Some(inner) = value.get("result") {
+        inner.clone()
+    } else {
+        value
+    };
+    serde_json::from_value(value).map_err(|error| {
+        GoofError::new(
+            "invalid_interpret",
+            format!("invalid interpret answer: {error}"),
+        )
+    })
+}
+
+fn bindings_metadata() -> Value {
+    Value::Array(
+        HOST_BINDINGS
+            .iter()
+            .map(|binding| {
+                json!({
+                    "id": binding.id,
+                    "integration": binding.integration,
+                    "outward": binding.outward,
+                    "surface": binding.surface,
+                })
+            })
+            .collect(),
+    )
+}
+
+fn interpret_prompt(job: &CreationJob) -> String {
+    format!(
+        "Streamer request:\n{}\n\nPlatforms: {}\n\nAvailable host bindings:\n{}\n\nReturn only the JSON interpret object.",
+        job.description,
+        serde_json::to_string(&job.platforms).unwrap_or_else(|_| "[]".to_string()),
+        serde_json::to_string_pretty(&bindings_metadata()).unwrap_or_default()
+    )
+}
+
+fn delta_prompt(contract: &Contract, edited: &Contract, judged: &[String]) -> String {
+    let items = contract
+        .items
+        .iter()
+        .filter(|item| item.status == super::contract::ContractItemStatus::Active)
+        .cloned()
+        .collect::<Vec<_>>();
+    let edited_items = edited
+        .items
+        .iter()
+        .filter(|item| judged.contains(&item.id))
+        .cloned()
+        .collect::<Vec<_>>();
+    format!(
+        "Delta mode. Judge only these edited or added item ids: {}\n\nCurrent contract:\n{}\n\nEdited or added items to judge:\n{}\n\nFor each judged id return an item with id, text, outward and an optional problem string.",
+        serde_json::to_string(judged).unwrap_or_default(),
+        serde_json::to_string_pretty(&items).unwrap_or_default(),
+        serde_json::to_string_pretty(&edited_items).unwrap_or_default()
+    )
+}
+
+fn acceptance_prompt(contract: &Contract, job: &CreationJob, correction: Option<&str>) -> String {
+    let items = contract
+        .active_items()
+        .into_iter()
+        .map(|item| {
+            json!({
+                "id": item.id,
+                "text": item.text,
+                "outward": item.outward,
+            })
+        })
+        .collect::<Vec<_>>();
+    let mut prompt = format!(
+        "Goof request: {}\nPlatforms: {}\n\nApproved contract items (scenario id must equal item id):\n{}\n\nWrite logic.test.ts covering every item id exactly once.",
+        job.description,
+        serde_json::to_string(&job.platforms).unwrap_or_else(|_| "[]".to_string()),
+        serde_json::to_string_pretty(&items).unwrap_or_default()
+    );
+    if let Some(errors) = correction {
+        prompt.push_str("\n\nYour previous acceptance source was rejected:\n");
+        prompt.push_str(errors);
+        prompt.push_str("\nReturn a corrected JSON object with the full source.");
+    }
+    prompt
+}
+
+fn goof_title(description: &str) -> String {
+    let line = description.lines().next().unwrap_or(description).trim();
+    let title: String = line.chars().take(64).collect();
+    if title.is_empty() {
+        "New Goof".to_string()
+    } else {
+        title
     }
 }
 
@@ -535,11 +1411,17 @@ pub fn register_test_methods(
             })
     }
 
-    {
+    for (method, manual) in [("creation.start", false), ("creation.create", true)] {
         let service = service.clone();
-        registry.register("creation.start", move |params| {
+        registry.register(method, move |params| {
             let request: StartCreationRequest = parse(params.unwrap_or_else(|| json!({})))?;
-            serde_json::to_value(service.start_creation(request).map_err(to_rpc)?)
+            let job = if manual {
+                service.create_job(request)
+            } else {
+                service.start_creation(request)
+            }
+            .map_err(to_rpc)?;
+            serde_json::to_value(job)
                 .map_err(|error| RpcError::new("invalid_json", error.to_string()))
         });
     }
@@ -586,8 +1468,8 @@ pub fn register_test_methods(
         let service = service.clone();
         registry.register("creation.edit", move |params| {
             let job_id = param_str(&params, "jobId")?;
-            let mut value = param_value(&params, "items")?;
-            let items: Vec<ContractItemInput> = parse(value.take())
+            let value = param_value(&params, "items")?;
+            let items: Vec<ContractItemInput> = parse(value)
                 .map_err(|_| RpcError::new("invalid_request", "items must be an array"))?;
             serde_json::to_value(service.edit_contract(&job_id, items).map_err(to_rpc)?)
                 .map_err(|error| RpcError::new("invalid_json", error.to_string()))

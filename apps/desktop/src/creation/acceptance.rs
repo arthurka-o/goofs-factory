@@ -6,6 +6,8 @@ use crate::contract::fingerprint_bytes;
 use crate::goofs::error::{GoofError, GoofResult};
 use crate::goofs::manifest::extract_scenarios;
 
+use crate::runner::sim::{host_event_from_sdk, parse_scenarios};
+
 use super::contract::{Contract, ContractItemStatus};
 
 /// The coverage report of one acceptance test file.
@@ -48,14 +50,8 @@ pub fn validate_source(contract: &Contract, source: &str) -> GoofResult<Acceptan
     })
 }
 
-/// Freezes the acceptance source and digest on an approved contract.
-pub fn freeze(contract: &Contract, source: &str) -> GoofResult<Contract> {
-    if !contract.is_approved() {
-        return Err(GoofError::new(
-            "contract_not_approved",
-            "a contract must be approved before acceptance is frozen",
-        ));
-    }
+/// Validates coverage, the scenario literal and the supported event shapes.
+pub fn validate_detailed(contract: &Contract, source: &str) -> GoofResult<AcceptanceReport> {
     if source.trim().is_empty() {
         return Err(
             GoofError::new("invalid_acceptance", "acceptance source is empty")
@@ -73,6 +69,50 @@ pub fn freeze(contract: &Contract, source: &str) -> GoofResult<Contract> {
         )
         .with_path("scenarios"));
     }
+    let active: HashSet<&str> = contract
+        .active_items()
+        .into_iter()
+        .map(|item| item.id.as_str())
+        .collect();
+    if let Some(unknown) = report
+        .scenario_ids
+        .iter()
+        .find(|id| !active.contains(id.as_str()))
+    {
+        return Err(GoofError::new(
+            "invalid_acceptance",
+            format!("acceptance has an unknown scenario id: {unknown}"),
+        )
+        .with_path("scenarios"));
+    }
+    let scenarios = parse_scenarios(source).map_err(|error| {
+        GoofError::new("invalid_acceptance", error.to_string()).with_path("scenarios")
+    })?;
+    for scenario in &scenarios {
+        for step in &scenario.steps {
+            if let Some(event) = &step.event {
+                host_event_from_sdk(event, step.at_ms.unwrap_or(0)).map_err(|error| {
+                    GoofError::new(
+                        "invalid_acceptance",
+                        format!("scenario {}: {}", scenario.id, error.message),
+                    )
+                    .with_path("scenarios")
+                })?;
+            }
+        }
+    }
+    Ok(report)
+}
+
+/// Freezes the acceptance source and digest on an approved contract.
+pub fn freeze(contract: &Contract, source: &str) -> GoofResult<Contract> {
+    if !contract.is_approved() {
+        return Err(GoofError::new(
+            "contract_not_approved",
+            "a contract must be approved before acceptance is frozen",
+        ));
+    }
+    validate_detailed(contract, source)?;
     let mut frozen = contract.clone();
     frozen.acceptance_digest = Some(digest(source));
     frozen.acceptance_source = Some(source.to_string());

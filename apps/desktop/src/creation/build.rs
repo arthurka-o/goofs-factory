@@ -1,0 +1,234 @@
+//! The scoped build session: tool allow-list, verifier and verifier feedback.
+
+use serde::{Deserialize, Serialize};
+
+use crate::contract::fingerprint_bytes;
+use crate::goofs::candidate::StageOptions;
+use crate::goofs::error::{GoofError, GoofResult};
+use crate::goofs::fsutil;
+use crate::goofs::service::GoofService;
+
+use super::contract::Contract;
+use super::model;
+
+/// The acceptance test file name frozen after approval.
+pub const ACCEPTANCE_TEST_FILE: &str = "logic.test.ts";
+/// The model-step budget of one build session.
+pub const BUILD_MAX_STEPS: u32 = 24;
+/// The total output-token budget of one build session.
+pub const BUILD_MAX_OUTPUT_TOKENS: u64 = 96_000;
+/// The tools a build session may call.
+pub const BUILD_TOOLS: &[&str] = &[
+    "read_file",
+    "write_file",
+    "list_files",
+    "delete",
+    "move",
+    "validate_goof",
+    "test_goof",
+    "finish",
+];
+
+/// The build system prompt with the authoring reference and tool grammar.
+pub fn system_prompt(core: &crate::core::AppCore) -> String {
+    let mut prompt = model::system_prompt(
+        core,
+        "build.md",
+        include_str!("../../../../packages/harness/prompts/creation/build.md"),
+        "You are the Goofs Factory goof builder.",
+    );
+    let tools: Vec<String> = BUILD_TOOLS.iter().map(|tool| (*tool).to_string()).collect();
+    prompt.push_str("\n\n# Tool grammar\n");
+    prompt.push_str(&crate::agent::tool_schema_reference(&tools));
+    prompt
+}
+
+/// The build user prompt: the contract, the goof id and the frozen acceptance source.
+pub fn user_prompt(contract: &Contract, goof_id: &str, acceptance_source: &str) -> String {
+    let items = contract
+        .active_items()
+        .into_iter()
+        .map(|item| {
+            serde_json::json!({
+                "id": item.id,
+                "text": item.text,
+                "outward": item.outward,
+            })
+        })
+        .collect::<Vec<_>>();
+    format!(
+        "Implement the goof \"{goof_id}\" in the workspace.\n\nApproved contract items:\n{}\n\nFrozen logic.test.ts (read-only; every scenario must pass):\n\n{acceptance_source}\n\nWhen the source is ready, call finish with a short summary and caveats.",
+        serde_json::to_string_pretty(&items).unwrap_or_default()
+    )
+}
+
+/// The deterministic verification result of one build attempt.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VerifyReport {
+    pub ok: bool,
+    pub signature: String,
+    pub digest_matches: bool,
+    pub checks_ok: bool,
+    pub tests_ok: bool,
+    pub missing: Vec<String>,
+    pub failures: Vec<String>,
+}
+
+impl VerifyReport {
+    /// The structured failure message appended to the build session.
+    pub fn feedback(&self) -> String {
+        let mut out = String::from(
+            "The deterministic verifier did not accept the candidate. Fix these failures and call finish again:\n",
+        );
+        for failure in &self.failures {
+            out.push_str("- ");
+            out.push_str(failure);
+            out.push('\n');
+        }
+        out.push_str(&format!("Failure signature: {}\n", self.signature));
+        out
+    }
+}
+
+/// Reads the frozen acceptance source of a candidate.
+pub fn read_acceptance(candidate_source: &std::path::Path) -> GoofResult<String> {
+    let path = candidate_source.join(ACCEPTANCE_TEST_FILE);
+    let bytes = fsutil::read_bounded(&path, fsutil::MAX_FILE_BYTES).map_err(|error| {
+        GoofError::new(
+            "acceptance_missing",
+            format!("the candidate has no readable {ACCEPTANCE_TEST_FILE}: {error}"),
+        )
+    })?;
+    String::from_utf8(bytes).map_err(|_| {
+        GoofError::new(
+            "acceptance_invalid",
+            format!("{ACCEPTANCE_TEST_FILE} is not valid UTF-8"),
+        )
+    })
+}
+
+/// Verifies one candidate against the frozen acceptance and the contract items.
+pub fn verify_candidate(
+    goofs: &GoofService,
+    candidate_id: &str,
+    contract: &Contract,
+) -> GoofResult<VerifyReport> {
+    let candidate = goofs.candidate(candidate_id)?;
+    let source = read_acceptance(&candidate.source)?;
+    let digest_matches = super::acceptance::matches_frozen(contract, &source);
+    let mut failures = Vec::new();
+    if !digest_matches {
+        failures.push(format!(
+            "{ACCEPTANCE_TEST_FILE} no longer matches the frozen acceptance digest"
+        ));
+    }
+    let mut checks_ok = false;
+    let mut tests_ok = false;
+    let mut missing = Vec::new();
+    if digest_matches {
+        let checked = goofs.run_candidate_checks(
+            candidate_id,
+            StageOptions {
+                approved_test_digest: contract.acceptance_digest.clone(),
+                approved_test_file: Some(ACCEPTANCE_TEST_FILE.to_string()),
+                seed: 1,
+                ..StageOptions::default()
+            },
+        )?;
+        let report = &checked.report;
+        let validate_ok = report
+            .checks
+            .validate
+            .as_ref()
+            .is_some_and(|outcome| outcome.ok);
+        let typecheck_ok = report
+            .checks
+            .typecheck
+            .as_ref()
+            .is_some_and(|outcome| outcome.ok);
+        let lint_ok = report
+            .checks
+            .lint
+            .as_ref()
+            .is_some_and(|outcome| outcome.ok);
+        checks_ok = report.checks.sidecar == "ok"
+            && report.checks.errors.is_empty()
+            && validate_ok
+            && typecheck_ok
+            && lint_ok
+            && report.checks.logic_bundle.is_some()
+            && report.surface_check.as_ref().is_some_and(|check| check.ok);
+        if !checks_ok {
+            for error in &report.checks.errors {
+                failures.push(format!("check: {error}"));
+            }
+            for diagnostic in &report.diagnostics {
+                if diagnostic.severity == "error" {
+                    failures.push(format!("{}: {}", diagnostic.code, diagnostic.message));
+                }
+            }
+            if failures.is_empty() {
+                failures.push("the candidate checks did not pass".to_string());
+            }
+        }
+        for item in contract.active_items() {
+            let scenario = report
+                .scenarios
+                .iter()
+                .find(|scenario| scenario.id == item.id);
+            if scenario.is_none() {
+                missing.push(item.id.clone());
+                failures.push(format!("contract item {} has no scenario", item.id));
+            }
+            let result = report.tests.iter().find(|test| test.id == item.id);
+            match result {
+                Some(test) if test.status == "passed" => {}
+                Some(test) => {
+                    failures.push(format!(
+                        "scenario {} {}: {}",
+                        item.id,
+                        test.status,
+                        test.message.as_deref().unwrap_or("")
+                    ));
+                }
+                None => {
+                    if !missing.contains(&item.id) {
+                        missing.push(item.id.clone());
+                    }
+                    failures.push(format!("scenario {} did not run", item.id));
+                }
+            }
+        }
+        for test in report.tests.iter().filter(|test| test.status == "failed") {
+            if !contract
+                .active_items()
+                .into_iter()
+                .any(|item| item.id == test.id)
+            {
+                failures.push(format!(
+                    "extra scenario {} failed: {}",
+                    test.id,
+                    test.message.as_deref().unwrap_or("")
+                ));
+            }
+        }
+        tests_ok = report.test_host == "ok"
+            && missing.is_empty()
+            && report.tests.iter().all(|test| test.status == "passed");
+        if !tests_ok && failures.is_empty() {
+            failures.push("the scenario tests did not pass".to_string());
+        }
+    }
+    let signature = fingerprint_bytes(failures.join("\n").as_bytes());
+    let ok = digest_matches && checks_ok && tests_ok && failures.is_empty();
+    Ok(VerifyReport {
+        ok,
+        signature,
+        digest_matches,
+        checks_ok,
+        tests_ok,
+        missing,
+        failures,
+    })
+}

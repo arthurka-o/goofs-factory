@@ -12,8 +12,8 @@ use crate::goofs::service::GoofService;
 use super::error::{AgentError, AgentResult};
 use super::model::{AgentModelBroker, AgentModelRequest};
 use super::permissions::{
-    ACTION_DELETE, ACTION_GOOF_APPLY, ACTION_GOOF_PREVIEW, ACTION_GOOF_TEST, ACTION_GOOF_VALIDATE,
-    ACTION_LIST, ACTION_MODEL, ACTION_MOVE, ACTION_READ, ACTION_WRITE,
+    ACTION_DELETE, ACTION_FINISH, ACTION_GOOF_APPLY, ACTION_GOOF_PREVIEW, ACTION_GOOF_TEST,
+    ACTION_GOOF_VALIDATE, ACTION_LIST, ACTION_MODEL, ACTION_MOVE, ACTION_READ, ACTION_WRITE,
 };
 
 /// The names the agent never reaches, whatever the rules say.
@@ -74,6 +74,12 @@ pub enum WorkspaceTool {
     },
     /// Ask the brokered model for a completion.
     ModelComplete { prompt: String },
+    /// Report that a build session finished.
+    Finish {
+        summary: String,
+        #[serde(default)]
+        caveats: Vec<String>,
+    },
 }
 
 impl WorkspaceTool {
@@ -90,6 +96,7 @@ impl WorkspaceTool {
             Self::PreviewGoof { .. } => ACTION_GOOF_PREVIEW,
             Self::ApplyGoof { .. } => ACTION_GOOF_APPLY,
             Self::ModelComplete { .. } => ACTION_MODEL,
+            Self::Finish { .. } => ACTION_FINISH,
         }
     }
 
@@ -116,6 +123,7 @@ impl WorkspaceTool {
             | Self::PreviewGoof { goof_id }
             | Self::ApplyGoof { goof_id, .. } => goof_id.clone(),
             Self::ModelComplete { .. } => "model".to_string(),
+            Self::Finish { .. } => "finish".to_string(),
         }
     }
 
@@ -142,7 +150,7 @@ impl WorkspaceTool {
             | Self::TestGoof { goof_id }
             | Self::PreviewGoof { goof_id }
             | Self::ApplyGoof { goof_id, .. } => vec![format!("goofs/{goof_id}")],
-            Self::ModelComplete { .. } => Vec::new(),
+            Self::ModelComplete { .. } | Self::Finish { .. } => Vec::new(),
         }
     }
 }
@@ -191,11 +199,80 @@ impl ToolOutcome {
     }
 }
 
+/// The candidate a scoped build session checks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BuildScope {
+    pub goof_id: String,
+    pub candidate_id: String,
+}
+
 /// What a tool call needs besides the tool itself.
 pub struct ToolContext<'a> {
     pub tools: &'a WorkspaceTools,
     pub goofs: Option<&'a GoofService>,
     pub model: &'a dyn AgentModelBroker,
+    pub scope: Option<&'a BuildScope>,
+}
+
+/// The largest tool result the model transcript keeps.
+pub const MAX_TOOL_OUTPUT_BYTES: usize = 50 * 1024;
+/// The most lines a tool result preview keeps.
+pub const MAX_TOOL_OUTPUT_LINES: usize = 2_000;
+
+/// Truncates a large tool text result with an explicit marker.
+pub fn truncate_tool_output(text: &str) -> (String, bool) {
+    let lines = text.lines().count();
+    if text.len() <= MAX_TOOL_OUTPUT_BYTES && lines <= MAX_TOOL_OUTPUT_LINES {
+        return (text.to_string(), false);
+    }
+    let mut out = String::new();
+    let mut kept_lines = 0usize;
+    for line in text.lines() {
+        if kept_lines >= MAX_TOOL_OUTPUT_LINES {
+            break;
+        }
+        let next_len = out.len() + line.len() + 1;
+        if next_len > MAX_TOOL_OUTPUT_BYTES {
+            break;
+        }
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        out.push_str(line);
+        kept_lines += 1;
+    }
+    let omitted_bytes = text.len().saturating_sub(out.len());
+    out.push_str(&format!(
+        "\n... [truncated: kept {kept_lines} of {lines} lines, omitted {omitted_bytes} bytes]"
+    ));
+    (out, true)
+}
+
+/// The compact tool grammar the broker includes in a build prompt.
+pub fn tool_schema_reference(tools: &[String]) -> String {
+    let mut out = String::from(
+        "Reply with ONLY a JSON object: {\"message\": \"optional text\", \"tool_calls\": [ ... ]}.\nAvailable tools:\n",
+    );
+    for tool in tools {
+        let line = match tool.as_str() {
+            "read_file" => "- read_file: {\"tool\":\"read_file\",\"path\":\"logic.ts\"}",
+            "write_file" => {
+                "- write_file: {\"tool\":\"write_file\",\"path\":\"logic.ts\",\"content\":\"...\"}"
+            }
+            "list_files" => "- list_files: {\"tool\":\"list_files\",\"path\":\".\"}",
+            "delete" => "- delete: {\"tool\":\"delete\",\"path\":\"unused.ts\"}",
+            "move" => "- move: {\"tool\":\"move\",\"from\":\"a.ts\",\"to\":\"b.ts\"}",
+            "validate_goof" => {
+                "- validate_goof: {\"tool\":\"validate_goof\",\"goof_id\":\"<goof id>\"}"
+            }
+            "test_goof" => "- test_goof: {\"tool\":\"test_goof\",\"goof_id\":\"<goof id>\"}",
+            "finish" => "- finish: {\"tool\":\"finish\",\"summary\":\"...\",\"caveats\":[\"...\"]}",
+            _ => continue,
+        };
+        out.push_str(line);
+        out.push('\n');
+    }
+    out
 }
 
 /// The workspace the tools work on.
@@ -464,7 +541,12 @@ impl WorkspaceTools {
                 let text = String::from_utf8(bytes).map_err(|_| {
                     AgentError::new("not_text", "the file is not text").with_path(path.clone())
                 })?;
-                Ok(ToolOutcome::ok(json!({ "path": path, "content": text })))
+                let (content, truncated) = truncate_tool_output(&text);
+                Ok(ToolOutcome::ok(json!({
+                    "path": path,
+                    "content": content,
+                    "truncated": truncated,
+                })))
             }
             WorkspaceTool::WriteFile { path, content } => {
                 self.write(path, content.as_bytes())?;
@@ -490,6 +572,10 @@ impl WorkspaceTools {
                 let goofs = ctx.goofs.ok_or_else(|| {
                     AgentError::new("goofs_unavailable", "the goof layer is not loaded")
                 })?;
+                if let Some(scope) = ctx.scope {
+                    let report = goofs.validate_candidate(&scope.candidate_id)?;
+                    return Ok(ToolOutcome::ok(report));
+                }
                 let report = goofs.validate(goof_id)?;
                 Ok(ToolOutcome::ok(serde_json::to_value(report)?))
             }
@@ -497,6 +583,18 @@ impl WorkspaceTools {
                 let goofs = ctx.goofs.ok_or_else(|| {
                     AgentError::new("goofs_unavailable", "the goof layer is not loaded")
                 })?;
+                if let Some(scope) = ctx.scope {
+                    let report = goofs.test_candidate(&scope.candidate_id)?;
+                    let (text, truncated) = truncate_tool_output(&report.to_string());
+                    if truncated {
+                        return Ok(ToolOutcome::ok(json!({
+                            "goofId": scope.goof_id,
+                            "truncated": true,
+                            "preview": text,
+                        })));
+                    }
+                    return Ok(ToolOutcome::ok(report));
+                }
                 let candidates = goofs.candidates(Some(goof_id))?;
                 let candidate = candidates.into_iter().next().ok_or_else(|| {
                     AgentError::new("not_found", "the goof has no staged candidate to test")
@@ -558,6 +656,10 @@ impl WorkspaceTools {
                 )?;
                 Ok(ToolOutcome::ok(serde_json::to_value(outcome)?))
             }
+            WorkspaceTool::Finish { summary, caveats } => Ok(ToolOutcome::ok(json!({
+                "summary": summary,
+                "caveats": caveats,
+            }))),
             WorkspaceTool::ModelComplete { prompt } => {
                 if prompt.len() > MAX_MODEL_PROMPT_BYTES {
                     return Err(AgentError::new(

@@ -2,6 +2,7 @@
 //! and the test channel call.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use serde::{Deserialize, Serialize};
@@ -26,7 +27,10 @@ use super::session::{
     SessionMessage, SessionStatus, TurnContext,
 };
 use super::snapshots::{DiffReport, SnapshotStore, UndoOutcome};
-use super::tools::{ToolContext, ToolOutcome, WorkspaceTool, WorkspaceTools};
+use super::tools::{
+    BuildScope, MAX_TOOL_OUTPUT_BYTES, ToolContext, ToolOutcome, WorkspaceTool, WorkspaceTools,
+    truncate_tool_output,
+};
 
 /// The settings prefix of a pending decision.
 pub const PENDING_PREFIX: &str = "agent.approval.";
@@ -36,6 +40,35 @@ pub const QUEUE_PREFIX: &str = "agent.queue.";
 pub const TURN_PREFIX: &str = "agent.turn.";
 /// The label prefix of a codemode snapshot.
 pub const CODEMODE_LABEL: &str = "codemode:";
+/// The settings prefix of a build session budget.
+pub const BUDGET_PREFIX: &str = "agent.budget.";
+/// The settings prefix of a build session finish report.
+pub const FINISH_PREFIX: &str = "agent.finish.";
+
+/// The step and output-token limits of one budgeted build session.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TurnLimits {
+    pub max_steps: u32,
+    pub max_output_tokens: u64,
+}
+
+/// The durable counters of a budgeted session.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BudgetState {
+    pub steps: u32,
+    pub output_tokens: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stopped: Option<String>,
+}
+
+/// How a scoped build session is confined.
+pub struct BuildConfig {
+    pub root: PathBuf,
+    pub scope: BuildScope,
+    pub locked_paths: Vec<String>,
+    pub allowed_tools: Vec<String>,
+    pub limits: TurnLimits,
+}
 
 /// What one turn of a session produced.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -48,6 +81,9 @@ pub struct SessionTurn {
     pub pending: Vec<PendingApproval>,
     /// The codemode batches the turn started.
     pub codemodes: Vec<CodeModeBatch>,
+    /// Why a budgeted turn stopped early: "step_budget" or "token_budget".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stopped: Option<String>,
 }
 
 /// One pending decision as it is stored.
@@ -98,6 +134,10 @@ struct Inner {
     locks: Locks,
     model: Arc<dyn AgentModelBroker>,
     goofs: Option<GoofService>,
+    scope: Option<BuildScope>,
+    allowed_tools: Option<Vec<String>>,
+    limits: Option<TurnLimits>,
+    locked_paths: Vec<String>,
     state: Mutex<AgentState>,
 }
 
@@ -143,9 +183,77 @@ impl AgentService {
                 locks: shared_locks(),
                 model,
                 goofs,
+                scope: None,
+                allowed_tools: None,
+                limits: None,
+                locked_paths: Vec::new(),
                 state: Mutex::new(AgentState::default()),
             }),
         })
+    }
+
+    /// Opens a build session confined to a staged candidate source.
+    pub fn build_scoped(
+        core: &AppCore,
+        model: Arc<dyn AgentModelBroker>,
+        policy: PermissionPolicy,
+        goofs: Option<GoofService>,
+        config: BuildConfig,
+    ) -> AgentResult<Self> {
+        let paths = core.paths().clone();
+        let tools = WorkspaceTools::new(&config.root, &paths.root, None)?;
+        let snapshots = SnapshotStore::new(core.storage().clone());
+        Ok(Self {
+            inner: Arc::new(Inner {
+                core: core.clone(),
+                storage: core.storage().clone(),
+                tools,
+                snapshots,
+                policy,
+                locks: shared_locks(),
+                model,
+                goofs,
+                scope: Some(config.scope),
+                allowed_tools: Some(config.allowed_tools),
+                limits: Some(config.limits),
+                locked_paths: config.locked_paths,
+                state: Mutex::new(AgentState::default()),
+            }),
+        })
+    }
+
+    fn load_budget(&self, session_id: &str) -> AgentResult<BudgetState> {
+        let key = format!("{BUDGET_PREFIX}{session_id}");
+        let Some(raw) = self.inner.storage.setting(&key)? else {
+            return Ok(BudgetState::default());
+        };
+        Ok(serde_json::from_str(&raw).unwrap_or_default())
+    }
+
+    fn save_budget(&self, session_id: &str, state: &BudgetState) -> AgentResult<()> {
+        self.inner.storage.set_setting(
+            &format!("{BUDGET_PREFIX}{session_id}"),
+            &serde_json::to_string(state)?,
+        )?;
+        Ok(())
+    }
+
+    /// Whether a budgeted build session has no model budget left.
+    pub fn budget_exhausted(&self, session_id: &str) -> AgentResult<bool> {
+        let Some(limits) = &self.inner.limits else {
+            return Ok(false);
+        };
+        let state = self.load_budget(session_id)?;
+        Ok(state.steps >= limits.max_steps || state.output_tokens >= limits.max_output_tokens)
+    }
+
+    /// The finish report a build session stored, when it called finish.
+    pub fn finish_of(&self, session_id: &str) -> AgentResult<Option<Value>> {
+        let key = format!("{FINISH_PREFIX}{session_id}");
+        let Some(raw) = self.inner.storage.setting(&key)? else {
+            return Ok(None);
+        };
+        Ok(serde_json::from_str(&raw).ok())
     }
 
     /// The core the agent runs in.
@@ -433,6 +541,7 @@ impl AgentService {
                     messages: Vec::new(),
                     pending,
                     codemodes,
+                    stopped: None,
                 });
             }
             let turn = self.load_turn(session_id)?;
@@ -461,6 +570,7 @@ impl AgentService {
                     messages: Vec::new(),
                     pending: Vec::new(),
                     codemodes: Vec::new(),
+                    stopped: None,
                 })
             }
         }
@@ -501,6 +611,7 @@ impl AgentService {
                     messages,
                     pending,
                     codemodes,
+                    stopped: None,
                 });
             }
             if let Some(steer) = self.take_steer(session_id) {
@@ -515,6 +626,25 @@ impl AgentService {
                             MessageRole::Tool,
                             tool_result_json(&tool, &outcome),
                         )?);
+                        if matches!(tool, WorkspaceTool::Finish { .. }) && outcome.ok {
+                            if let Some(value) = &outcome.value {
+                                self.inner.storage.set_setting(
+                                    &format!("{FINISH_PREFIX}{session_id}"),
+                                    &value.to_string(),
+                                )?;
+                            }
+                            self.set_status(session_id, SessionStatus::Completed)?;
+                            self.clear_turn(session_id)?;
+                            self.store_queue(session_id, &[])?;
+                            return Ok(SessionTurn {
+                                session_id: session_id.to_string(),
+                                status: SessionStatus::Completed,
+                                messages,
+                                pending,
+                                codemodes,
+                                stopped: None,
+                            });
+                        }
                         index += 1;
                         if index >= batch.len() {
                             batch = Vec::new();
@@ -542,6 +672,7 @@ impl AgentService {
                             messages,
                             pending,
                             codemodes,
+                            stopped: None,
                         });
                     }
                     ToolFlow::Denied(outcome) => {
@@ -560,7 +691,85 @@ impl AgentService {
                     }
                 }
             }
-            let response = self.complete(session_id, &prompt)?;
+            let mut tools_enabled = true;
+            let mut call_prompt = prompt.clone();
+            if let Some(limits) = self.inner.limits.clone() {
+                let state = self.load_budget(session_id)?;
+                if state.steps >= limits.max_steps
+                    || state.output_tokens >= limits.max_output_tokens
+                {
+                    let reason = state.stopped.clone().unwrap_or_else(|| {
+                        if state.output_tokens >= limits.max_output_tokens {
+                            "token_budget".to_string()
+                        } else {
+                            "step_budget".to_string()
+                        }
+                    });
+                    self.save_budget(
+                        session_id,
+                        &BudgetState {
+                            steps: state.steps,
+                            output_tokens: state.output_tokens,
+                            stopped: Some(reason.clone()),
+                        },
+                    )?;
+                    self.set_status(session_id, SessionStatus::Completed)?;
+                    self.clear_turn(session_id)?;
+                    return Ok(SessionTurn {
+                        session_id: session_id.to_string(),
+                        status: SessionStatus::Completed,
+                        messages,
+                        pending,
+                        codemodes,
+                        stopped: Some(reason),
+                    });
+                }
+                if state.steps + 1 >= limits.max_steps {
+                    tools_enabled = false;
+                    let final_note = "This is the final allowed step. Reply with a brief summary of what you did and any caveats. Do not call tools.";
+                    if call_prompt.trim().is_empty() {
+                        call_prompt = final_note.to_string();
+                    } else {
+                        call_prompt.push_str("\n\n");
+                        call_prompt.push_str(final_note);
+                    }
+                }
+            }
+            let response = self.complete(session_id, &call_prompt, tools_enabled)?;
+            if let Some(limits) = self.inner.limits.clone() {
+                let mut state = self.load_budget(session_id)?;
+                state.steps = state.steps.saturating_add(1);
+                state.output_tokens = state.output_tokens.saturating_add(response.output_tokens);
+                let step_exhausted = state.steps >= limits.max_steps;
+                let token_exhausted = state.output_tokens >= limits.max_output_tokens;
+                if !tools_enabled || step_exhausted || token_exhausted {
+                    let reason = if token_exhausted {
+                        "token_budget"
+                    } else {
+                        "step_budget"
+                    };
+                    state.stopped = Some(reason.to_string());
+                    self.save_budget(session_id, &state)?;
+                    if let Some(content) = response.message.filter(|text| !text.is_empty()) {
+                        messages.push(self.append_message(
+                            session_id,
+                            MessageRole::Assistant,
+                            content,
+                        )?);
+                    }
+                    self.set_status(session_id, SessionStatus::Completed)?;
+                    self.clear_turn(session_id)?;
+                    return Ok(SessionTurn {
+                        session_id: session_id.to_string(),
+                        status: SessionStatus::Completed,
+                        messages,
+                        pending,
+                        codemodes,
+                        stopped: Some(reason.to_string()),
+                    });
+                }
+                self.save_budget(session_id, &state)?;
+            }
             if let Some(program) = &response.codemode {
                 let batch_outcome = self.start_codemode_inner(session_id, program)?;
                 codemodes.push(batch_outcome.clone());
@@ -573,6 +782,7 @@ impl AgentService {
                         messages,
                         pending,
                         codemodes,
+                        stopped: None,
                     });
                 }
                 if batch_outcome.status == CodeModeStatus::Failed {
@@ -584,6 +794,7 @@ impl AgentService {
                         messages,
                         pending,
                         codemodes,
+                        stopped: None,
                     });
                 }
                 if batch_outcome.status == CodeModeStatus::Cancelled {
@@ -595,6 +806,7 @@ impl AgentService {
                         messages,
                         pending,
                         codemodes,
+                        stopped: None,
                     });
                 }
                 continue;
@@ -619,6 +831,7 @@ impl AgentService {
                     messages,
                     pending,
                     codemodes,
+                    stopped: None,
                 });
             }
             batch = response.tool_calls.clone();
@@ -649,7 +862,12 @@ impl AgentService {
         }
     }
 
-    fn complete(&self, session_id: &str, prompt: &str) -> AgentResult<AgentModelResponse> {
+    fn complete(
+        &self,
+        session_id: &str,
+        prompt: &str,
+        tools_enabled: bool,
+    ) -> AgentResult<AgentModelResponse> {
         let session = self.session(session_id)?;
         let history = session
             .messages
@@ -659,13 +877,36 @@ impl AgentService {
                 content: message.content.clone(),
             })
             .collect();
+        let tools = if tools_enabled {
+            self.inner.allowed_tools.clone().unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         let request = AgentModelRequest {
             session_id: session_id.to_string(),
             prompt: prompt.to_string(),
             history,
-            tools: Vec::new(),
+            tools,
         };
-        self.inner.model.complete(&request)
+        let mut response = self.inner.model.complete(&request)?;
+        if response.output_tokens == 0 {
+            let estimate = response
+                .message
+                .as_deref()
+                .map(|text| text.chars().count())
+                .unwrap_or(0)
+                + response
+                    .tool_calls
+                    .iter()
+                    .map(|tool| {
+                        serde_json::to_string(tool)
+                            .map(|text| text.len())
+                            .unwrap_or(0)
+                    })
+                    .sum::<usize>();
+            response.output_tokens = (estimate as u64).div_ceil(4);
+        }
+        Ok(response)
     }
 
     fn take_cancel(&self, session_id: &str) -> bool {
@@ -680,7 +921,33 @@ impl AgentService {
 
     // ----- the tools ------------------------------------------------------
 
+    fn is_locked_mutation(&self, tool: &WorkspaceTool) -> bool {
+        if self.inner.locked_paths.is_empty() {
+            return false;
+        }
+        let paths: Vec<&str> = match tool {
+            WorkspaceTool::WriteFile { path, .. } | WorkspaceTool::Delete { path } => {
+                vec![path.as_str()]
+            }
+            WorkspaceTool::Move { from, to } => vec![from.as_str(), to.as_str()],
+            _ => Vec::new(),
+        };
+        paths.into_iter().any(|path| {
+            let normalized = path.trim_start_matches("./");
+            self.inner
+                .locked_paths
+                .iter()
+                .any(|locked| locked.trim_start_matches("./") == normalized)
+        })
+    }
+
     fn run_tool(&self, session_id: &str, tool: &WorkspaceTool) -> AgentResult<ToolFlow> {
+        if self.is_locked_mutation(tool) {
+            return Ok(ToolFlow::Denied(ToolOutcome::failed(
+                "denied",
+                "the acceptance test path is locked for this build",
+            )));
+        }
         let decision = self.inner.policy.decide(tool.action(), &tool.resource());
         match decision {
             crate::runner::GateDecision::Deny => Ok(ToolFlow::Denied(ToolOutcome::failed(
@@ -766,6 +1033,7 @@ impl AgentService {
             tools: &self.inner.tools,
             goofs: self.inner.goofs.as_ref(),
             model: self.inner.model.as_ref(),
+            scope: self.inner.scope.as_ref(),
         };
         self.inner.tools.execute(tool, &context)
     }
@@ -823,6 +1091,7 @@ impl AgentService {
                 messages: Vec::new(),
                 pending: self.pending_approvals(Some(&pending.session_id))?,
                 codemodes: vec![batch],
+                stopped: None,
             });
         }
         let digest = self.inner.tools.digest()?;
@@ -1677,13 +1946,25 @@ enum ToolFlow {
 }
 
 fn tool_result_json(tool: &WorkspaceTool, outcome: &ToolOutcome) -> String {
-    json!({
+    let raw = json!({
         "tool": tool.action(),
         "resource": tool.resource(),
         "ok": outcome.ok,
         "tag": outcome.tag,
         "message": outcome.message,
         "value": outcome.value,
+    })
+    .to_string();
+    if raw.len() <= MAX_TOOL_OUTPUT_BYTES {
+        return raw;
+    }
+    let (preview, _) = truncate_tool_output(&raw);
+    json!({
+        "tool": tool.action(),
+        "resource": tool.resource(),
+        "ok": outcome.ok,
+        "truncated": true,
+        "preview": preview,
     })
     .to_string()
 }

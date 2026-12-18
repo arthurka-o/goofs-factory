@@ -71,6 +71,10 @@ impl DesktopAgentModelBroker {
     }
 }
 
+pub(crate) fn authoring_reference(core: &AppCore) -> String {
+    reference_from(Some(&core.paths().resources.join("prompts")))
+}
+
 fn reference_from(resources: Option<&Path>) -> String {
     let mut out = String::new();
     for (name, bundled) in PROMPT_FILES {
@@ -131,10 +135,18 @@ impl ModelBroker for DesktopModelBroker {
 
 impl AgentModelBroker for DesktopAgentModelBroker {
     fn complete(&self, request: &AgentModelRequest) -> AgentResult<AgentModelResponse> {
+        let tool_section = if request.tools.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "\n\n{}",
+                crate::agent::tool_schema_reference(&request.tools)
+            )
+        };
         let system = format!(
             "You are the Goofs Factory agent. Answer with ONLY a JSON object with optional keys \
              \"message\" (string), \"tool_calls\" (array of workspace tool objects) and \"codemode\" \
-             (string program). Use message for a final answer. Authoring reference:\n{}",
+             (string program). Use message for a final answer.{tool_section}\n\nAuthoring reference:\n{}",
             self.prompt_reference()
         );
         let mut prompt = String::new();
@@ -144,6 +156,9 @@ impl AgentModelBroker for DesktopAgentModelBroker {
                 prompt.push_str(&format!("[{}] {}\n", turn.role, turn.content));
             }
         }
+        if !request.tools.is_empty() {
+            prompt.push_str(&format!("Tools allowed: {}\n", request.tools.join(", ")));
+        }
         prompt.push_str(&format!("\nUser: {}\n", request.prompt));
         let response =
             complete_llm_with(&self.core, &self.usage, &llm_params(system, prompt, 32_768))
@@ -152,7 +167,15 @@ impl AgentModelBroker for DesktopAgentModelBroker {
             .get("text")
             .and_then(Value::as_str)
             .ok_or_else(|| AgentError::new("model_output", "the model returned no text"))?;
-        parse_agent_response(text)
+        let usage = response.get("usage").cloned().unwrap_or(Value::Null);
+        let output_tokens = usage
+            .get("output_units")
+            .or_else(|| usage.get("outputUnits"))
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        let mut parsed = parse_agent_response(text)?;
+        parsed.output_tokens = output_tokens;
+        Ok(parsed)
     }
 }
 
@@ -220,6 +243,7 @@ fn parse_agent_response(text: &str) -> AgentResult<AgentModelResponse> {
             message: Some(message.to_string()),
             tool_calls: Vec::new(),
             codemode: None,
+            output_tokens: 0,
         });
     };
     let message = value
@@ -240,5 +264,6 @@ fn parse_agent_response(text: &str) -> AgentResult<AgentModelResponse> {
         message,
         tool_calls,
         codemode,
+        output_tokens: 0,
     })
 }
