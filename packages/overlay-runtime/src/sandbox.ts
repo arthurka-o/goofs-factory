@@ -30,13 +30,7 @@ export interface SandboxHandle {
   dispose(): void;
 }
 
-/**
- * Mounts the view bundle in an opaque origin sandboxed iframe.
- *
- * The iframe carries sandbox="allow-scripts" without allow-same-origin, so its origin is the
- * string "null" and the parent cannot reach into it. Identity is the nonce plus exclusive
- * possession of the message port that the handshake transfers.
- */
+/** Mounts the view in an opaque-origin allow-scripts iframe; nonce and port carry identity. */
 export async function mountSandboxedView(options: SandboxOptions): Promise<SandboxHandle> {
   const timeout = options.handshakeTimeoutMs ?? 5000;
   options.onStatus?.("mounting");

@@ -1,10 +1,7 @@
 import { createHash } from "node:crypto"
 import { Result, Schema, SchemaIssue } from "effect"
 
-/**
- * Stable error triple shared by the TypeScript and the Rust boundary validators.
- * The message never contains the rejected value.
- */
+/** Stable error triple across TS/Rust validators; the message never echoes rejected values. */
 export interface ContractIssue {
   readonly tag: string
   readonly path: string
@@ -101,10 +98,7 @@ const expectedOf = (issue: SchemaIssue.Issue): string | undefined => {
   return filter?.annotations?.expected ?? annotations?.expected
 }
 
-/**
- * Flattens an Effect Schema issue tree into stable `{ tag, path, message }` triples.
- * Rejected values are never echoed.
- */
+/** Flattens Effect Schema issues into stable `{ tag, path, message }` triples without values. */
 export const flattenIssue = (
   issue: SchemaIssue.Issue,
   prefix: ReadonlyArray<string> = [],
@@ -164,10 +158,7 @@ const decodeOptions = {
   reportInput: false,
 } as const
 
-/**
- * Decodes an untrusted value against a contract. Every failure is reported and no
- * rejected content is echoed back to the caller.
- */
+/** Decodes an untrusted value against a contract without echoing rejected content. */
 export const decodeBoundary = <S extends Schema.Constraint>(
   schema: S,
   input: unknown,
@@ -195,10 +186,7 @@ export const validateBoundary = <S extends Schema.Constraint>(
 export const encode = <S extends Schema.Constraint>(schema: S, value: S["Type"]): S["Encoded"] =>
   Schema.encodeSync(schema as never)(value as never) as S["Encoded"]
 
-/**
- * Canonical JSON: object keys sorted, no insignificant whitespace, no undefined.
- * Used for fingerprints so equal documents hash equally across languages.
- */
+/** Canonical JSON: sorted keys, no insignificant whitespace, no undefined, for fingerprints. */
 export const canonicalJson = (value: unknown): string => {
   if (value === null || typeof value === "boolean" || typeof value === "string") {
     return JSON.stringify(value)
@@ -263,10 +251,7 @@ const checksOf = (node: AstNode): ReadonlyArray<AstCheck> =>
       payload: check.annotations?.representation?.payload ?? null,
     }))
 
-/**
- * Walks a contract schema and reports every node with its bound checks.
- * The generator uses it to enforce the bounded subset.
- */
+/** Walks a schema and reports each node's bound checks; the generator enforces the subset. */
 export const walkSchema = (schema: Schema.Top, visit: (node: WalkedNode) => void): void => {
   const seen = new Set<AstNode>()
 

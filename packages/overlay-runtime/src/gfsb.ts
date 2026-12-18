@@ -108,15 +108,7 @@ function readSceneId(bytes: Uint8Array): string | null {
   return out;
 }
 
-/**
- * Decodes one GFSB batch frame.
- *
- * Layout: a 64 byte header, then opCount operation blocks. An UPSERT or UPDATE block holds the
- * u32 entity ids followed by the column values in columnMask order, entity major. The column block
- * of one entity is padded to a four byte boundary, so a full row is 32 bytes when every column is
- * present. A frame whose length matches only the unpadded layout is accepted too; anything else is
- * rejected.
- */
+/** Decodes one GFSB frame: 64-byte header, op blocks, entity-major columns; padded or unpadded. */
 export function decodeGfsb(bytes: ArrayBuffer): Valid<GfsbFrame> {
   if (!(bytes instanceof ArrayBuffer)) return fail("batch bytes must be an ArrayBuffer");
   if (bytes.byteLength < GFSB_HEADER_BYTES) return fail("batch frame is shorter than the header");

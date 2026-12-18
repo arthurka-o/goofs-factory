@@ -20,8 +20,10 @@ Open-source desktop app for streamer goofs. Read `docs/Desktop Plan.md` for the 
 - TypeScript footprint stays minimal: generated goofs, `packages/goof-sdk` declarations,
   `packages/harness` compiler consumers, `packages/protocol` schemas, and the overlay packages.
   Desktop and server logic is Rust or plain JS.
-- A comment block is at most two lines and 200 characters. Keep the reason, a constraint, or a trap;
-  delete comments that restate the code.
+- Put documentation in an allowlisted file in `scripts/guardrails/docs.mjs`; an unlisted markdown
+  file fails `pnpm check`. Use source files and generated contracts as the truth for APIs, schemas and routes.
+- Write code comments only for a reason, constraint or trap; a line or block comment over two lines or
+  200 characters fails `pnpm check`.
 - The Rust host capability gate is authoritative at every outward binding invocation. Generated
   code, models, and prompts never grant permissions.
 - Never put credentials, tokens, chat logs, instance state, or VM snapshots in a `.goof` package.

@@ -162,10 +162,7 @@ const foreignImports = (
 
 const stableJson = (value: unknown): string => JSON.stringify(value, null, 2) + "\n"
 
-/**
- * Formats the emitted Rust with the pinned rustfmt so the checked in files pass
- * `cargo fmt --check`.
- */
+/** Formats emitted Rust with pinned rustfmt so checked-in files pass `cargo fmt --check`. */
 const rustfmt = (source: string): string => {
   const result = spawnSync("rustfmt", ["--edition", "2024", "--emit", "stdout"], {
     input: source,

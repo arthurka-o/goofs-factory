@@ -14,7 +14,10 @@ function walk(dir) {
     const path = join(dir, name);
     const stat = statSync(path);
     if (stat.isDirectory()) walk(path);
-    else if (extensions.some((ext) => name.endsWith(ext))) scan(path);
+    else if (extensions.some((ext) => name.endsWith(ext))) {
+      scan(path);
+      scanBlocks(path);
+    }
   }
 }
 
@@ -40,6 +43,28 @@ function scan(path) {
       bad.push(relative(".", path) + ":" + (i + 1) + " (" + block.length + " lines, " + size + " chars)");
     }
     i = j;
+  }
+}
+
+function scanBlocks(path) {
+  const lines = readFileSync(path, "utf8").split("\n");
+  let i = 0;
+  while (i < lines.length) {
+    if (!lines[i].trimStart().startsWith("/*")) {
+      i += 1;
+      continue;
+    }
+    let j = i;
+    while (j < lines.length && !lines[j].includes("*/")) j += 1;
+    if (j >= lines.length) {
+      i += 1;
+      continue;
+    }
+    const block = lines.slice(i, j + 1).join("\n");
+    if (j - i + 1 > 2 || block.length > 200) {
+      bad.push(relative(".", path) + ":" + (i + 1) + " (" + (j - i + 1) + " lines, " + block.length + " chars)");
+    }
+    i = j + 1;
   }
 }
 
