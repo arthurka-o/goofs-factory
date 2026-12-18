@@ -237,7 +237,7 @@ export default async function run() {
     const usageBeforeByok = await desktop.rpc("usage.read", {});
     const byokKey = "test-byok-key";
     const llm = await desktop.rpc("integrations.llm.complete", {
-      prompt: "hello vendor", system: "be brief", vendor: "openai",
+      mode: "byok", prompt: "hello vendor", system: "be brief", vendor: "openai",
       baseUrl: vendorUrl, apiKey: byokKey, model: "fake-model", maxOutputTokens: 32,
     });
     assert(llm.text === "vendor says hello" && llm.model === "fake-model", "BYOK llm.complete returns the fake vendor text");
@@ -249,7 +249,7 @@ export default async function run() {
     assert(JSON.stringify(secrets).includes(byokKey), "BYOK key is stored in the profile FileSecretStore");
 
     const spoken = await desktop.rpc("integrations.tts.speak", {
-      text: "hello speech", vendor: "openai", baseUrl: vendorUrl, apiKey: byokKey,
+      mode: "byok", text: "hello speech", vendor: "openai", baseUrl: vendorUrl, apiKey: byokKey,
       voice: "alloy", model: "tts-1",
     });
     assert(spoken.chars === "hello speech".length && spoken.audioBytes === Buffer.byteLength(fakeAudio), "BYOK tts.speak returns audio bytes and character count");
@@ -283,7 +283,7 @@ export default async function run() {
     assert(budgetLoaded.budget.llm_units === 1, "the settings budget is loaded into the usage ledger");
     const hitsAfterUI = vendorHits.length;
     const uiBudgetDenied = await desktop.rpc("llm.complete", {
-      prompt: "over the configured budget", baseUrl: vendorUrl, apiKey: byokKey,
+      mode: "byok", prompt: "over the configured budget", baseUrl: vendorUrl, apiKey: byokKey,
     }).then(() => null, (error) => error);
     assert(uiBudgetDenied && uiBudgetDenied.code === "budget_exceeded", "the saved UI budget denies a call over the configured limit");
     assertEqual(vendorHits.length, hitsAfterUI, "a call denied by the saved UI budget never reaches the vendor");
@@ -293,15 +293,15 @@ export default async function run() {
 
     const hitsAfterSuccess = vendorHits.length;
     const budgetDenied = await desktop.rpc("llm.complete", {
-      prompt: "this cannot fit", baseUrl: vendorUrl, apiKey: byokKey, maxUnits: 1,
+      mode: "byok", prompt: "this cannot fit", baseUrl: vendorUrl, apiKey: byokKey, maxUnits: 1,
     }).then(() => null, (error) => error);
     assert(budgetDenied && budgetDenied.code === "budget_exceeded", "local budget denies an over-budget LLM call");
     const ttsBudgetDenied = await desktop.rpc("tts.speak", {
-      text: "blocked", baseUrl: vendorUrl, apiKey: byokKey, maxUnits: 1,
+      mode: "byok", text: "blocked", baseUrl: vendorUrl, apiKey: byokKey, maxUnits: 1,
     }).then(() => null, (error) => error);
     assert(ttsBudgetDenied && ttsBudgetDenied.code === "budget_exceeded", "local budget denies an over-budget TTS call");
     const runDenied = await desktop.rpc("llm.complete", {
-      prompt: "run limit", baseUrl: vendorUrl, apiKey: byokKey, maxCallsPerRun: 1,
+      mode: "byok", prompt: "run limit", baseUrl: vendorUrl, apiKey: byokKey, maxCallsPerRun: 1,
     }).then(() => null, (error) => error);
     assert(runDenied && runDenied.code === "run_limit_reached", "local run limit denies another LLM call");
     assertEqual(vendorHits.length, hitsAfterSuccess, "denied LLM/TTS calls never reach the vendor");
@@ -370,11 +370,17 @@ export default async function run() {
     assert(blockedByVirtualCamera === true, "the restart refusal names every active output");
 
     await obsDesktop.rpc("ui.start");
+    const dashboardToggle = await waitFor(async () => {
+      const snapshot = await obsDesktop.rpc("ui.snapshot", { waitMs: 150 });
+      const toggle = snapshot.texts.find((item) => /^\d+ of \d+ connected$/.test(item));
+      return toggle ? { snapshot, toggle } : null;
+    }, { timeout: 8000, interval: 120, label: "Dashboard integrations toggle" });
+    await obsDesktop.rpc("ui.click", { target: dashboardToggle.toggle });
     await waitFor(async () => {
       const snapshot = await obsDesktop.rpc("ui.snapshot", { waitMs: 150 });
-      return snapshot.texts.includes("Manage OBS") ? snapshot : null;
+      return snapshot.texts.includes("OBS settings") ? snapshot : null;
     }, { timeout: 8000, interval: 120, label: "Dashboard OBS manage jump" });
-    await obsDesktop.rpc("ui.click", { target: "Manage OBS" });
+    await obsDesktop.rpc("ui.click", { target: "OBS settings" });
     const activeSnap = await waitFor(async () => {
       const snapshot = await obsDesktop.rpc("ui.snapshot", { waitMs: 150 });
       const text = snapshot.texts.join("\n");
@@ -443,11 +449,17 @@ export default async function run() {
     const missing = await freshDesktop.rpc("obs.detect", {});
     assert(missing.configFound === false && missing.configEnabled === false && missing.running === false, "obs.detect reports a missing OBS config");
     await freshDesktop.rpc("ui.start");
+    const freshToggle = await waitFor(async () => {
+      const snapshot = await freshDesktop.rpc("ui.snapshot", { waitMs: 150 });
+      const toggle = snapshot.texts.find((item) => /^\d+ of \d+ connected$/.test(item));
+      return toggle ? { snapshot, toggle } : null;
+    }, { timeout: 8000, interval: 120, label: "Fresh Dashboard integrations toggle" });
+    await freshDesktop.rpc("ui.click", { target: freshToggle.toggle });
     await waitFor(async () => {
       const snapshot = await freshDesktop.rpc("ui.snapshot", { waitMs: 150 });
-      return snapshot.texts.includes("Manage OBS") ? snapshot : null;
+      return snapshot.texts.includes("OBS settings") ? snapshot : null;
     }, { timeout: 8000, interval: 120, label: "Fresh Dashboard OBS manage jump" });
-    await freshDesktop.rpc("ui.click", { target: "Manage OBS" });
+    await freshDesktop.rpc("ui.click", { target: "OBS settings" });
     const setupSnap = await waitFor(async () => {
       const snapshot = await freshDesktop.rpc("ui.snapshot", { waitMs: 150 });
       return snapshot.settingsPage === "OBS" && snapshot.texts.includes("Enable WebSocket & Open OBS") ? snapshot : null;
