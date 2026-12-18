@@ -26,6 +26,7 @@ enum Action {
     StartInstance(String),
     StopInstance(String),
     OpenOverlay(String),
+    OpenAlerts,
     Command(Command),
 }
 
@@ -89,11 +90,7 @@ fn all_entries(state: &Ui) -> Vec<Entry> {
         ("Go to Dashboard", None, Action::Goto(Screen::Dashboard)),
         ("Go to Library", None, Action::Goto(Screen::Library)),
         ("Go to Goof Studio", None, Action::Goto(Screen::Studio)),
-        (
-            "Go to Needs attention",
-            None,
-            Action::Goto(Screen::Attention),
-        ),
+        ("Open alerts", None, Action::OpenAlerts),
         (
             "Go to Settings",
             Some(state.shortcut_label(KEY_SHORTCUT_SETTINGS)),
@@ -400,6 +397,9 @@ fn run(state: &mut Ui, entry: &Entry) {
                     instance_id: instance_id.clone(),
                 },
             );
+        }
+        Action::OpenAlerts => {
+            state.alerts_open = true;
         }
         Action::Command(command) => state.send(command.clone()),
     }

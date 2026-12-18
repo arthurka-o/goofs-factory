@@ -15,6 +15,7 @@ use crate::goofs::workspace::{Workspace, resolve_builtin};
 use crate::integrations::keychain::SecretStore;
 use crate::storage::{Storage, now_ms};
 
+use super::alerts::{self, Alert};
 use super::panel_host::{self, PanelEntry};
 
 /// Most goofs the library lists.
@@ -385,19 +386,6 @@ pub struct CandidateRow {
     pub errors: Vec<String>,
 }
 
-/// One thing that waits for the user's attention across every screen.
-#[derive(Debug, Clone, Default)]
-pub struct AttentionRow {
-    /// "approval", "codemode", "obs", "goof" or "update".
-    pub kind: String,
-    pub id: String,
-    pub title: String,
-    pub detail: String,
-    pub session_id: Option<String>,
-    pub goof_id: Option<String>,
-    pub instance_id: Option<String>,
-}
-
 /// One installed extension pack version.
 #[derive(Debug, Clone, Default)]
 pub struct ExtensionRow {
@@ -455,7 +443,7 @@ pub struct Snapshot {
     pub candidates: Vec<CandidateRow>,
     pub extensions: Vec<ExtensionRow>,
     pub update: Option<UpdateRow>,
-    pub attention: Vec<AttentionRow>,
+    pub alerts: Vec<Alert>,
 }
 
 /// The probe results the worker keeps between refreshes.
@@ -648,7 +636,7 @@ pub fn overlay_url(ctx: &CoreCtx, instance_id: &str) -> String {
     }
 }
 
-fn session_rows(ctx: &CoreCtx) -> Vec<SessionRow> {
+pub(super) fn session_rows(ctx: &CoreCtx) -> Vec<SessionRow> {
     let Ok(records) = ctx.storage.sessions() else {
         return Vec::new();
     };
@@ -689,7 +677,7 @@ fn message_rows(ctx: &CoreCtx, session_id: Option<&str>) -> Vec<MessageRow> {
         .collect()
 }
 
-fn approval_rows(ctx: &CoreCtx, session_id: Option<&str>) -> Vec<ApprovalRow> {
+pub(super) fn approval_rows(ctx: &CoreCtx, session_id: Option<&str>) -> Vec<ApprovalRow> {
     let mut rows = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
     if let Ok(settings) = ctx.storage.settings() {
@@ -813,7 +801,7 @@ fn diff_summary(ctx: &CoreCtx, files: &[String]) -> Option<String> {
     (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
-fn snapshot_rows(ctx: &CoreCtx, session_id: Option<&str>) -> Vec<SnapshotRow> {
+pub(super) fn snapshot_rows(ctx: &CoreCtx, session_id: Option<&str>) -> Vec<SnapshotRow> {
     let Some(session_id) = session_id else {
         return Vec::new();
     };
@@ -1098,118 +1086,6 @@ fn integrations(ctx: &CoreCtx, probe: &Probe, focus: &Focus) -> Integrations {
     }
 }
 
-/// Collects every pending decision and problem across sessions, instances and goofs.
-fn attention_rows(ctx: &CoreCtx, probe: &Probe, goofs: &[GoofRow]) -> Vec<AttentionRow> {
-    let mut rows = Vec::new();
-    let sessions = session_rows(ctx);
-    let session_title = |id: Option<&str>| -> Option<String> {
-        let id = id?;
-        sessions
-            .iter()
-            .find(|session| session.id == id)
-            .map(|session| session.title.clone())
-    };
-    for approval in approval_rows(ctx, None)
-        .into_iter()
-        .filter(|approval| approval.decision == "pending" && approval.codemode_id.is_none())
-    {
-        let detail = match approval.reason.as_ref() {
-            Some(reason) if !reason.is_empty() => {
-                format!("{} · {}", approval.resource, reason)
-            }
-            _ => approval.resource.clone(),
-        };
-        let detail = match session_title(approval.session_id.as_deref()) {
-            Some(title) => format!("{title} · {detail}"),
-            None => detail,
-        };
-        rows.push(AttentionRow {
-            kind: "approval".to_string(),
-            id: approval.id,
-            title: format!("{} {}", approval.action, approval.resource),
-            detail,
-            session_id: approval.session_id,
-            goof_id: None,
-            instance_id: None,
-        });
-    }
-    for session in &sessions {
-        for snapshot in snapshot_rows(ctx, Some(&session.id)) {
-            if snapshot.status != "awaiting_approval" {
-                continue;
-            }
-            let Some(codemode_id) = snapshot.codemode_id.clone() else {
-                continue;
-            };
-            let waiting = match (
-                snapshot.pending_action.as_deref(),
-                snapshot.pending_resource.as_deref(),
-            ) {
-                (Some(action), Some(resource)) => format!("{action} · {resource}"),
-                (Some(action), None) => action.to_string(),
-                _ => snapshot.label.clone(),
-            };
-            rows.push(AttentionRow {
-                kind: "codemode".to_string(),
-                id: codemode_id,
-                title: format!("Codemode waits · {}", snapshot.label),
-                detail: format!("{} · {waiting}", session.title),
-                session_id: Some(session.id.clone()),
-                goof_id: None,
-                instance_id: None,
-            });
-        }
-    }
-    for pending in &probe.obs_pending {
-        rows.push(AttentionRow {
-            kind: "obs".to_string(),
-            id: pending.id.clone(),
-            title: format!("OBS {} {}", pending.operation, pending.target),
-            detail: format!("{} → {}", pending.before, pending.after),
-            session_id: None,
-            goof_id: None,
-            instance_id: (pending.instance_id != "host").then(|| pending.instance_id.clone()),
-        });
-    }
-    for goof in goofs {
-        if let Some(error) = goof.generated_error.as_ref() {
-            rows.push(AttentionRow {
-                kind: "goof".to_string(),
-                id: goof.id.clone(),
-                title: format!("{} failed", goof.name),
-                detail: error.clone(),
-                session_id: None,
-                goof_id: Some(goof.id.clone()),
-                instance_id: None,
-            });
-        } else if goof.stale {
-            rows.push(AttentionRow {
-                kind: "goof".to_string(),
-                id: goof.id.clone(),
-                title: format!("{} is stale", goof.name),
-                detail: "The sources changed after the last build".to_string(),
-                session_id: None,
-                goof_id: Some(goof.id.clone()),
-                instance_id: None,
-            });
-        }
-    }
-    if let Some(update) = probe.update.as_ref()
-        && update.available
-    {
-        rows.push(AttentionRow {
-            kind: "update".to_string(),
-            id: update.release_id.clone(),
-            title: "Update available".to_string(),
-            detail: format!("{} · sequence {}", update.release_id, update.sequence),
-            session_id: None,
-            goof_id: None,
-            instance_id: None,
-        });
-    }
-    rows
-}
-
 /// Builds the snapshot the window renders; the library and the panels come from the caches.
 pub fn build(
     ctx: &CoreCtx,
@@ -1219,7 +1095,7 @@ pub fn build(
     recommended: Vec<GoofRow>,
     panels: Vec<PanelEntry>,
 ) -> Snapshot {
-    let attention = attention_rows(ctx, probe, &goofs);
+    let alerts = alerts::collect(ctx, probe, &goofs);
     Snapshot {
         generated_at: now_ms(),
         focus: focus.clone(),
@@ -1235,7 +1111,7 @@ pub fn build(
         candidates: probe.candidates.clone(),
         extensions: probe.extensions.clone(),
         update: probe.update.clone(),
-        attention,
+        alerts,
         goofs,
         recommended,
         panels,

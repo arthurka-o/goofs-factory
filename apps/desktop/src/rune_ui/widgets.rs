@@ -168,7 +168,12 @@ impl IconName {
             "library" | "go to library" => IconName::Library,
             "goof studio" | "go to goof studio" => IconName::Studio,
             "customize ai" | "go to customize ai" => IconName::Customize,
-            "needs attention" | "go to needs attention" | "open attention" => IconName::Attention,
+            "alerts"
+            | "open alerts"
+            | "show alerts"
+            | "needs attention"
+            | "go to needs attention"
+            | "open attention" => IconName::Attention,
             "settings" | "go to settings" | "open settings" | "open updates" => IconName::Settings,
             "+ new goof" | "new goof" => IconName::Plus,
             "refresh" | "refresh the window" | "check again" | "probe" => IconName::Refresh,
