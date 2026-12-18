@@ -204,6 +204,10 @@ pub struct Ui {
     pub focus: Focus,
     /// The selected Settings page.
     pub settings_page: SettingsPage,
+    /// Whether the Settings TTS page shows the model catalog.
+    pub tts_catalog_open: bool,
+    /// How the local TTS catalog is sorted.
+    pub tts_sort: model::TtsSort,
     /// Whether the sidebar integrations popup is open.
     pub integrations_open: bool,
     /// Whether the Customize approvals side pane is shown.
@@ -263,6 +267,8 @@ impl Ui {
             library_manage: false,
             focus: Focus::default(),
             settings_page: SettingsPage::General,
+            tts_catalog_open: false,
+            tts_sort: model::TtsSort::Resources,
             integrations_open: false,
             side_pane: true,
             rename_title: TextEdit::default(),
@@ -420,7 +426,25 @@ impl Ui {
     /// Opens one page of the settings.
     pub fn goto_settings(&mut self, page: SettingsPage) {
         self.settings_page = page;
+        if page != SettingsPage::Tts {
+            self.tts_catalog_open = false;
+        }
         self.goto(Screen::Settings);
+    }
+
+    /// Opens the available TTS catalog inside the TTS settings page.
+    pub fn open_tts_catalog(&mut self) {
+        self.tts_catalog_open = true;
+    }
+
+    /// Returns from the available TTS catalog to the TTS page.
+    pub fn close_tts_catalog(&mut self) {
+        self.tts_catalog_open = false;
+    }
+
+    /// The local TTS models in the order the page shows them.
+    pub fn sorted_tts_catalog(&self) -> Vec<model::TtsModelRow> {
+        model::sorted_tts_catalog(&self.snapshot.integrations.tts_local.catalog, self.tts_sort)
     }
 
     /// Sends the user to the Dashboard, the one place a new goof starts.

@@ -104,6 +104,7 @@ export default async function run() {
       ["Twitch", "Channel"],
       ["OBS", "Manual connection"],
       ["AI service", "Account"],
+      ["TTS", "Current engine"],
       ["Library & Updates", "Library sync"],
       ["Extensions", "Install pack"],
       ["Local service", "Issue pairing code"],
@@ -117,6 +118,28 @@ export default async function run() {
     const updatesPage = await openSettings("Library & Updates");
     assert(updatesPage.texts.includes("Updates") && updatesPage.texts.includes("Check updates"), "Library & Updates keeps sync and update actions on its own page");
     assert(!updatesPage.texts.includes("Language model"), "Settings renders only one page at a time");
+    const ttsPage = await openSettings("TTS");
+    assert(ttsPage.texts.includes("Install new TTS") && ttsPage.texts.includes("Managed"), "TTS settings expose the engine modes and the catalog action");
+    const ttsCatalog = await clickWait("Install new TTS", (snap) => snap.ttsCatalogOpen === true ? snap : null, "TTS catalog opens");
+    assert(ttsCatalog.texts.includes("Available TTS") && ttsCatalog.texts.includes("Lowest resources"), "the TTS catalog shows the sort controls");
+    assert(ttsCatalog.tts.catalog[0].id === "piper-lessac-medium", "the default TTS order starts with the lightest model");
+    assertA11y(ttsCatalog, "TTS catalog");
+    await desktop.rpc("ui.click", { target: "Smallest download" });
+    const ttsSize = await waitSnapshot((snap) => snap.ttsSort === "Smallest download" ? snap : null, "TTS catalog sorted by size");
+    assert(ttsSize.tts.catalog[0].id === "kitten-tts-micro" && ttsSize.tts.catalog[0].sizeMb < ttsSize.tts.catalog[1].sizeMb, "sorting by smallest download puts the smallest model first");
+    await desktop.rpc("ui.click", { target: "Fastest" });
+    const ttsFast = await waitSnapshot((snap) => snap.ttsSort === "Fastest" ? snap : null, "TTS catalog sorted by speed");
+    assert(ttsFast.tts.catalog[0].id === "piper-lessac-medium" && ttsFast.tts.catalog[0].rtf < ttsFast.tts.catalog[1].rtf, "sorting by fastest puts the lowest real-time factor first");
+    await desktop.rpc("ui.click", { target: "Lowest resources" });
+    const ttsResources = await waitSnapshot((snap) => snap.ttsSort === "Lowest resources" ? snap : null, "TTS catalog sorted by resources");
+    assert(ttsResources.tts.catalog[0].id === "piper-lessac-medium" && ttsResources.tts.catalog[0].ramMb < ttsResources.tts.catalog[1].ramMb, "sorting by resources puts the lightest memory use first");
+    await desktop.rpc("ui.click", { target: "Open download page KittenTTS Micro" });
+    const ttsLink = await waitSnapshot((snap) => snap.toast && snap.toast.title === "Download page ready" ? snap : null, "TTS external download link notice");
+    assert(ttsLink.toast.detail.includes("huggingface.co/KittenML/kitten-tts-micro-0.8"), "the TTS download link opens the model page");
+    await desktop.rpc("ui.click", { target: "Dismiss" });
+    await desktop.rpc("ui.click", { target: "Back to TTS" });
+    const ttsBack = await waitSnapshot((snap) => snap.ttsCatalogOpen === false && snap.settingsPage === "TTS" ? snap : null, "TTS catalog returns to the TTS page");
+    assert(ttsBack.texts.includes("Current engine"), "Back to TTS restores the TTS page");
     const aiPage = await openSettings("AI service");
     assert(aiPage.texts.includes("Sign out"), "AI service exposes the account actions");
     await desktop.rpc("ui.click", { target: "Sign out" });

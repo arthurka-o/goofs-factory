@@ -129,6 +129,35 @@ impl CreationService {
         self.core.storage()
     }
 
+    fn tts_metadata(&self) -> Value {
+        let storage = self.storage();
+        let root = &self.core.paths().root;
+        let mode = storage
+            .setting(crate::integrations::local_tts::KEY_TTS_MODE)
+            .ok()
+            .flatten()
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| "managed".to_string());
+        let active = crate::integrations::local_tts::resolve_active_model(storage, root, None).ok();
+        let installed: Vec<Value> = crate::integrations::local_tts::installed_models(root)
+            .into_iter()
+            .map(|spec| json!({ "id": spec.id, "name": spec.name, "engine": spec.engine }))
+            .collect();
+        json!({
+            "mode": mode,
+            "vendor": storage.setting("integration.tts.vendor").ok().flatten().unwrap_or_else(|| crate::integrations::DEFAULT_TTS_VENDOR.to_string()),
+            "activeModel": active.map(|spec| json!({
+                "id": spec.id,
+                "name": spec.name,
+                "engine": spec.engine,
+                "voices": spec.voices,
+                "languages": spec.languages,
+            })),
+            "installedModels": installed,
+            "note": "A goof calls the host tts.speak binding and never names a vendor. The streamer picks the engine in Settings > TTS. Pass voice only when the contract needs a distinct voice.",
+        })
+    }
+
     fn save_job(&self, job: &CreationJob) -> GoofResult<()> {
         self.storage().upsert_creation_job(&job.to_record()?)?;
         Ok(())
@@ -1091,19 +1120,20 @@ impl CreationService {
             return Ok(());
         }
         let system = self.interpret_system();
+        let tts = self.tts_metadata();
         if job.mode == CreationMode::Revise {
             let base = job.base_contract.clone().ok_or_else(|| {
                 GoofError::new("invalid_job", "the revision job has no base contract")
                     .with_path(job_id)
             })?;
-            let prompt = revision_interpret_prompt(&job, &base);
+            let prompt = revision_interpret_prompt(&job, &base, &tts);
             let text =
                 self.call_model(job_id, CreationModelKind::Interpret, system, prompt, 16_384)?;
             let answer = parse_revision_answer(&text)?;
             self.apply_revision_interpret(job_id, answer)?;
             return Ok(());
         }
-        let prompt = interpret_prompt(&job);
+        let prompt = interpret_prompt(&job, &tts);
         let text = self.call_model(job_id, CreationModelKind::Interpret, system, prompt, 16_384)?;
         let answer = parse_interpret_answer(&text)?;
         self.apply_interpret(job_id, answer)?;
@@ -1695,16 +1725,17 @@ fn bindings_metadata() -> Value {
     )
 }
 
-fn interpret_prompt(job: &CreationJob) -> String {
+fn interpret_prompt(job: &CreationJob, tts: &Value) -> String {
     format!(
-        "Streamer request:\n{}\n\nPlatforms: {}\n\nAvailable host bindings:\n{}\n\nReturn only the JSON interpret object.",
+        "Streamer request:\n{}\n\nPlatforms: {}\n\nAvailable host bindings:\n{}\n\nAvailable TTS:\n{}\n\nReturn only the JSON interpret object.",
         job.description,
         serde_json::to_string(&job.platforms).unwrap_or_else(|_| "[]".to_string()),
-        serde_json::to_string_pretty(&bindings_metadata()).unwrap_or_default()
+        serde_json::to_string_pretty(&bindings_metadata()).unwrap_or_default(),
+        serde_json::to_string_pretty(tts).unwrap_or_default()
     )
 }
 
-fn revision_interpret_prompt(job: &CreationJob, base: &Contract) -> String {
+fn revision_interpret_prompt(job: &CreationJob, base: &Contract, tts: &Value) -> String {
     let items = base
         .active_items()
         .into_iter()
@@ -1717,7 +1748,7 @@ fn revision_interpret_prompt(job: &CreationJob, base: &Contract) -> String {
         })
         .collect::<Vec<_>>();
     format!(
-        "Target-goof mode. The goof \"{}\" exists with this approved contract and acceptance tests.\n\nContract description: {}\nPlatforms: {}\n\nApproved contract items:\n{}\n\nAcceptance logic.test.ts:\n\n{}\n\nAvailable host bindings:\n{}\n\nStreamer message:\n{}\n\nClassify the message as answer-only (outcome \"answer\" with a reply and no version) or as a contract delta (outcome \"delta\" with changes, removals and additions). Use blocked or narrow when the request cannot be built. Return only the JSON object.",
+        "Target-goof mode. The goof \"{}\" exists with this approved contract and acceptance tests.\n\nContract description: {}\nPlatforms: {}\n\nApproved contract items:\n{}\n\nAcceptance logic.test.ts:\n\n{}\n\nAvailable host bindings:\n{}\n\nAvailable TTS:\n{}\n\nStreamer message:\n{}\n\nClassify the message as answer-only (outcome \"answer\" with a reply and no version) or as a contract delta (outcome \"delta\" with changes, removals and additions). Use blocked or narrow when the request cannot be built. Return only the JSON object.",
         base.goof_id
             .clone()
             .unwrap_or_else(|| job.goof_id.clone().unwrap_or_default()),
@@ -1726,6 +1757,7 @@ fn revision_interpret_prompt(job: &CreationJob, base: &Contract) -> String {
         serde_json::to_string_pretty(&items).unwrap_or_default(),
         base.acceptance_source.as_deref().unwrap_or_default(),
         serde_json::to_string_pretty(&bindings_metadata()).unwrap_or_default(),
+        serde_json::to_string_pretty(tts).unwrap_or_default(),
         job.description
     )
 }

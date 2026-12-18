@@ -69,7 +69,7 @@ impl Entry {
     }
 }
 
-fn settings_pages() -> [SettingsPage; 10] {
+fn settings_pages() -> [SettingsPage; 11] {
     [
         SettingsPage::General,
         SettingsPage::Appearance,
@@ -77,6 +77,7 @@ fn settings_pages() -> [SettingsPage; 10] {
         SettingsPage::Twitch,
         SettingsPage::Obs,
         SettingsPage::Models,
+        SettingsPage::Tts,
         SettingsPage::Updates,
         SettingsPage::Extensions,
         SettingsPage::Service,
@@ -245,6 +246,23 @@ fn all_entries(state: &Ui) -> Vec<Entry> {
                     "signed out"
                 }
             ),
+        ),
+        (
+            "Open TTS settings",
+            "tts text to speech voice local model download piper kokoro offline speech",
+            SettingsPage::Tts,
+            match integrations.tts.mode.as_str() {
+                "local" => format!(
+                    "Integration · local {}",
+                    integrations
+                        .tts_local
+                        .active_name
+                        .as_deref()
+                        .unwrap_or("no model installed")
+                ),
+                "byok" => format!("Integration · API key {}", integrations.tts.vendor),
+                _ => "Integration · managed gateway".to_string(),
+            },
         ),
         (
             "Open Local service",

@@ -3394,8 +3394,11 @@ fn speak_tts_with(core: &AppCore, usage: &UsageLedger, params: &Value) -> GoofRe
         return Err(GoofError::new("invalid_request", "text must not be empty").with_path("text"));
     }
     let chars = text.chars().count() as f64;
-    let managed =
-        integration_mode(core, "integration.tts.mode", params).eq_ignore_ascii_case("managed");
+    let mode = integration_mode(core, "integration.tts.mode", params);
+    if mode.eq_ignore_ascii_case("local") {
+        return speak_local_tts(core, usage, &text, params);
+    }
+    let managed = mode.eq_ignore_ascii_case("managed");
     let (usage_vendor, usage_account, vendor_kind, vendor_account): (
         String,
         String,
@@ -3536,6 +3539,44 @@ fn speak_tts_with(core: &AppCore, usage: &UsageLedger, params: &Value) -> GoofRe
         "chars": text.chars().count(),
         "textChars": text.chars().count(),
         "baseUrl": base_url,
+        "snapshot": usage.snapshot(),
+    }))
+}
+
+/// Speaks one phrase with an installed open-source model.
+fn speak_local_tts(
+    core: &AppCore,
+    usage: &UsageLedger,
+    text: &str,
+    params: &Value,
+) -> GoofResult<Value> {
+    let requested = param_text(params, &["voice", "model", "alias"]);
+    let spec = crate::integrations::local_tts::resolve_active_model(
+        core.storage(),
+        &core.paths().root,
+        requested.as_deref(),
+    )
+    .map_err(tts_error)?;
+    let bytes = crate::integrations::local_tts::synthesize(&core.paths().root, spec.id, text)
+        .map_err(tts_error)?;
+    let chars = text.chars().count();
+    Ok(json!({
+        "vendor": "local",
+        "mode": "local",
+        "model": spec.id,
+        "modelName": spec.name,
+        "outcome": {
+            "vendor": TtsVendor::System,
+            "voice": spec.id,
+            "audio_bytes": bytes.len(),
+        },
+        "voice": spec.id,
+        "audioBytes": bytes.len(),
+        "audio_bytes": bytes.len(),
+        "audioBase64": base64::engine::general_purpose::STANDARD.encode(&bytes),
+        "mime": "audio/wav",
+        "chars": chars,
+        "textChars": chars,
         "snapshot": usage.snapshot(),
     }))
 }
@@ -3861,6 +3902,98 @@ pub fn register_test_methods(registry: &mut crate::test_rpc::MethodRegistry, sta
         registry.register(method, move |params| {
             let params = params.unwrap_or_else(|| json!({}));
             speak_tts_rpc(&rpc_state, &params).map_err(to_rpc)
+        });
+    }
+    {
+        let rpc_state = state.clone();
+        registry.register("tts.catalog", move |_| {
+            let core = rpc_state.core();
+            let root = &core.paths().root;
+            let active = crate::integrations::local_tts::resolve_active_model(
+                core.storage(),
+                root,
+                None,
+            )
+            .ok()
+            .map(|spec| spec.id.to_string());
+            let models: Vec<Value> = crate::integrations::local_tts::TTS_CATALOG
+                .iter()
+                .map(|spec| {
+                    json!({
+                        "id": spec.id,
+                        "name": spec.name,
+                        "engine": spec.engine,
+                        "license": spec.license,
+                        "sizeMb": spec.size_mb,
+                        "ramMb": spec.ram_mb,
+                        "rtf": spec.rtf,
+                        "inApp": matches!(spec.install, crate::integrations::local_tts::TtsInstall::InApp { .. }),
+                        "installed": crate::integrations::local_tts::is_installed(root, spec),
+                        "active": active.as_deref() == Some(spec.id),
+                        "downloadUrl": spec.download_url,
+                        "sourceUrl": spec.source_url,
+                    })
+                })
+                .collect();
+            Ok(json!({
+                "engineReady": crate::integrations::local_tts::engine_ready(root),
+                "activeModel": active,
+                "mode": core.storage().setting("integration.tts.mode").ok().flatten().unwrap_or_else(|| "managed".to_string()),
+                "models": models,
+            }))
+        });
+    }
+    {
+        let rpc_state = state.clone();
+        registry.register("tts.use", move |params| {
+            let params = params.unwrap_or_else(|| json!({}));
+            let id = param_text(&params, &["modelId", "model_id", "id"])
+                .ok_or_else(|| RpcError::new("invalid_request", "modelId is required"))?;
+            let core = rpc_state.core();
+            let spec = crate::integrations::local_tts::find(&id).ok_or_else(|| {
+                RpcError::new("invalid_request", format!("unknown TTS model: {id}"))
+            })?;
+            if !crate::integrations::local_tts::is_installed(&core.paths().root, spec) {
+                return Err(RpcError::new(
+                    "not_configured",
+                    format!("{} is not installed", spec.name),
+                ));
+            }
+            core.storage()
+                .set_setting(crate::integrations::local_tts::KEY_TTS_LOCAL_MODEL, spec.id)
+                .map_err(|error| RpcError::new("storage_error", error.to_string()))?;
+            core.storage()
+                .set_setting(crate::integrations::local_tts::KEY_TTS_MODE, "local")
+                .map_err(|error| RpcError::new("storage_error", error.to_string()))?;
+            Ok(json!({
+                "activeModel": spec.id,
+                "activeName": spec.name,
+                "mode": "local",
+            }))
+        });
+    }
+    {
+        let rpc_state = state.clone();
+        registry.register("tts.install", move |params| {
+            let params = params.unwrap_or_else(|| json!({}));
+            let id = param_text(&params, &["modelId", "model_id", "id"])
+                .ok_or_else(|| RpcError::new("invalid_request", "modelId is required"))?;
+            let core = rpc_state.core();
+            let spec = crate::integrations::local_tts::install(&core.paths().root, &id)
+                .map_err(|error| RpcError::new("tts_install_failed", error.to_string()))?;
+            core.storage()
+                .set_setting(crate::integrations::local_tts::KEY_TTS_LOCAL_MODEL, spec.id)
+                .map_err(|error| RpcError::new("storage_error", error.to_string()))?;
+            core.storage()
+                .set_setting(crate::integrations::local_tts::KEY_TTS_MODE, "local")
+                .map_err(|error| RpcError::new("storage_error", error.to_string()))?;
+            Ok(json!({
+                "installed": true,
+                "model": spec.id,
+                "name": spec.name,
+                "sizeMb": spec.size_mb,
+                "mode": "local",
+            }))
         });
     }
     for method in ["account.status", "server.status"] {

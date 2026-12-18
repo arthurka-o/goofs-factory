@@ -49,6 +49,8 @@ uuid = { workspace = true }
 rand = { workspace = true }
 libc = { workspace = true }
 zip = { workspace = true }
+flate2 = { workspace = true }
+tar = { workspace = true }
 ed25519-dalek = { workspace = true }
 
 thiserror = { workspace = true }

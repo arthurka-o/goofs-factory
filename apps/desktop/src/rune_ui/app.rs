@@ -374,6 +374,14 @@ fn sidebar(state: &Ui, pal: &Pal, _layout: Layout) -> El {
     out
 }
 
+fn tts_ready(integrations: &crate::rune_ui::model::Integrations) -> bool {
+    match integrations.tts.mode.as_str() {
+        "local" => integrations.tts_local.active_model.is_some(),
+        "byok" => integrations.tts.key_set,
+        _ => integrations.server.connected,
+    }
+}
+
 fn integration_rows(state: &Ui) -> Vec<(&'static str, bool, SettingsPage)> {
     let integrations = &state.snapshot.integrations;
     vec![
@@ -388,6 +396,7 @@ fn integration_rows(state: &Ui) -> Vec<(&'static str, bool, SettingsPage)> {
             integrations.server.connected,
             SettingsPage::Models,
         ),
+        ("TTS", tts_ready(integrations), SettingsPage::Tts),
         ("Local service", true, SettingsPage::Service),
     ]
 }

@@ -209,6 +209,15 @@ pub enum Command {
     UpdatesDownload,
     UpdatesInstall,
     UpdatesRollback,
+    TtsInstall {
+        model_id: String,
+    },
+    TtsUse {
+        model_id: String,
+    },
+    TtsOpenLink {
+        model_id: String,
+    },
 }
 
 /// The level of a notice the window shows as a toast.
@@ -652,6 +661,9 @@ impl Worker {
             Command::UpdatesDownload => self.updates_download(),
             Command::UpdatesInstall => self.updates_install(),
             Command::UpdatesRollback => self.updates_rollback(),
+            Command::TtsInstall { model_id } => self.tts_install(&model_id),
+            Command::TtsUse { model_id } => self.tts_use(&model_id),
+            Command::TtsOpenLink { model_id } => self.tts_open_link(&model_id),
             Command::PanelAction {
                 panel_id,
                 action_id,
@@ -684,6 +696,94 @@ impl Worker {
 
     fn invalidate_panels(&mut self) {
         self.panels_at = 0;
+    }
+
+    fn tts_install(&mut self, model_id: &str) -> Vec<Notice> {
+        let Some(spec) = crate::integrations::local_tts::find(model_id) else {
+            return vec![Notice::error("Unknown TTS model", model_id.to_string())];
+        };
+        if matches!(
+            spec.install,
+            crate::integrations::local_tts::TtsInstall::External
+        ) {
+            return self.tts_open_link(model_id);
+        }
+        match crate::integrations::local_tts::install(&self.ctx.paths.root, model_id) {
+            Ok(spec) => {
+                let _ = self
+                    .ctx
+                    .storage
+                    .set_setting(crate::integrations::local_tts::KEY_TTS_LOCAL_MODEL, spec.id);
+                let _ = self
+                    .ctx
+                    .storage
+                    .set_setting(crate::integrations::local_tts::KEY_TTS_MODE, "local");
+                self.invalidate();
+                vec![Notice::success(
+                    "TTS model installed",
+                    format!(
+                        "{} · {} MB · goofs now speak with it",
+                        spec.name, spec.size_mb
+                    ),
+                )]
+            }
+            Err(error) => vec![Notice::error(
+                "The TTS model was not installed",
+                error.to_string(),
+            )],
+        }
+    }
+
+    fn tts_use(&mut self, model_id: &str) -> Vec<Notice> {
+        let Some(spec) = crate::integrations::local_tts::find(model_id) else {
+            return vec![Notice::error("Unknown TTS model", model_id.to_string())];
+        };
+        if !crate::integrations::local_tts::is_installed(&self.ctx.paths.root, spec) {
+            return vec![Notice::error(
+                "The TTS model is not installed",
+                format!("Download {} first", spec.name),
+            )];
+        }
+        let stored = self
+            .ctx
+            .storage
+            .set_setting(crate::integrations::local_tts::KEY_TTS_LOCAL_MODEL, spec.id)
+            .and_then(|()| {
+                self.ctx
+                    .storage
+                    .set_setting(crate::integrations::local_tts::KEY_TTS_MODE, "local")
+            });
+        match stored {
+            Ok(()) => {
+                self.invalidate();
+                vec![Notice::success(
+                    "TTS model selected",
+                    format!("{} · goofs now speak with it", spec.name),
+                )]
+            }
+            Err(error) => vec![Notice::error(
+                "The TTS model was not selected",
+                error.to_string(),
+            )],
+        }
+    }
+
+    fn tts_open_link(&mut self, model_id: &str) -> Vec<Notice> {
+        let Some(spec) = crate::integrations::local_tts::find(model_id) else {
+            return vec![Notice::error("Unknown TTS model", model_id.to_string())];
+        };
+        let url = spec.download_url.to_string();
+        if self.ctx.test_mode {
+            return vec![Notice::info("Download page ready", url)];
+        }
+        if open_browser(&url) {
+            vec![Notice::success(
+                "Download page opened",
+                spec.name.to_string(),
+            )]
+        } else {
+            vec![Notice::warning("The browser did not open", url)]
+        }
     }
 
     fn set_setting(&mut self, key: &str, value: &str) -> Vec<Notice> {
