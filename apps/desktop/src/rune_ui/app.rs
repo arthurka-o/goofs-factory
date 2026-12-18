@@ -105,9 +105,42 @@ fn titlebar(state: &Ui, pal: &Pal, layout: Layout) -> El {
         search.w(280.0)
     };
 
-    let theme_label = if pal.dark { "Light" } else { "Dark" };
-    let toggle = neutral_button(pal, theme_label).on_press(|s: &mut Ui| s.toggle_theme());
-
+    let attention_count = state.snapshot.attention.len();
+    let attention_label = if attention_count > 0 {
+        format!("Needs attention, {attention_count} waiting")
+    } else {
+        "Needs attention".to_string()
+    };
+    let attention_selected = state.screen == Screen::Attention;
+    let mut bell = row()
+        .h(28.0)
+        .px(7.0)
+        .gap(5.0)
+        .items_center()
+        .radius(ROW_RADIUS)
+        .fill(if attention_selected {
+            pal.layer2
+        } else {
+            pal.layer1
+        })
+        .border(1.0, pal.border_base)
+        .hover(pal.hover)
+        .press(pal.pressed)
+        .checked(attention_selected)
+        .clickable(pal, attention_label)
+        .child(icon_color(
+            IconName::Attention,
+            16.0,
+            if attention_selected {
+                pal.text
+            } else {
+                pal.icon_muted
+            },
+        ))
+        .on_press(|s: &mut Ui| s.goto(Screen::Attention));
+    if attention_count > 0 {
+        bell = bell.child(badge(pal, &attention_count.to_string(), Tone::Warning));
+    }
     let mut out = row()
         .w_full()
         .min_w(0.0)
@@ -125,7 +158,7 @@ fn titlebar(state: &Ui, pal: &Pal, layout: Layout) -> El {
                 .truncate(),
         )
         .child(search);
-    out = out.child(el().grow(1.0)).child(toggle);
+    out = out.child(el().grow(1.0)).child(bell);
     out
 }
 
@@ -143,7 +176,6 @@ fn compact_nav(state: &Ui, pal: &Pal) -> El {
     for (screen, label, icon) in [
         (Screen::Dashboard, "Dashboard", IconName::Dashboard),
         (Screen::Library, "Library", IconName::Library),
-        (Screen::Attention, "Attention", IconName::Attention),
         (Screen::Settings, "Settings", IconName::Settings),
     ] {
         let selected = state.screen == screen;
@@ -241,23 +273,6 @@ fn sidebar(state: &Ui, pal: &Pal, _layout: Layout) -> El {
     );
     out = out.child(section(pal, "WORKSPACE"));
     let settings_hint = state.shortcut_label(KEY_SHORTCUT_SETTINGS);
-    let attention_count = state.snapshot.attention.len();
-    let attention_badge =
-        (attention_count > 0).then(|| (attention_count.to_string(), Tone::Warning));
-    let attention_label = "Needs attention";
-    out = out.child(
-        nav_row_icon(
-            pal,
-            IconName::Attention,
-            attention_label,
-            state.screen == Screen::Attention,
-            None,
-            attention_badge
-                .as_ref()
-                .map(|(label, tone)| (label.as_str(), *tone)),
-        )
-        .on_press(|s: &mut Ui| s.goto(Screen::Attention)),
-    );
     out = out.child(
         nav_row_icon(
             pal,
