@@ -26,6 +26,7 @@ pub fn router() -> Router<Arc<AppState>> {
     Router::new()
         .route("/test/kill-switch", post(kill_switch))
         .route("/test/usage/caps", post(usage_caps))
+        .route("/test/auth/sessions/expire", post(expire_sessions))
         .route("/test/updates/{channel}/releases", post(publish_release))
         .route("/test/upstream/llm/v1/chat/completions", post(fake_llm))
         .route("/test/upstream/tts/v1/tts/speak", post(fake_tts))
@@ -132,6 +133,24 @@ fn require_test_key(state: &AppState, headers: &HeaderMap) -> Result<(), ApiErro
         Ok(())
     } else {
         Err(ApiError::unauthorized())
+    }
+}
+
+async fn expire_sessions(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
+    let outcome = async {
+        require_test_key(&state, &headers)?;
+        let conn = state.db.conn().await?;
+        conn.client()
+            .execute("UPDATE sessions SET expires_at_ms = 0", &[])
+            .await?;
+        drop(conn);
+        auth::purge_expired(&state).await?;
+        Ok::<_, ApiError>(Json(json!({ "expired": true })).into_response())
+    }
+    .await;
+    match outcome {
+        Ok(response) => response,
+        Err(error) => error.into_response(),
     }
 }
 

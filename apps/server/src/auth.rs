@@ -576,11 +576,16 @@ pub async fn purge_expired(state: &AppState) -> Result<(), DbError> {
         .execute("DELETE FROM auth_codes WHERE expires_at_ms < $1", &[&now])
         .await?;
     conn.client()
-        .execute("DELETE FROM sessions WHERE expires_at_ms < $1", &[&now])
+        .execute(
+            "DELETE FROM refresh_tokens WHERE expires_at_ms < $1 OR revoked_at_ms IS NOT NULL",
+            &[&now],
+        )
         .await?;
+    // An expired session can still be refreshed by a live refresh token.
     conn.client()
         .execute(
-            "DELETE FROM refresh_tokens WHERE expires_at_ms < $1",
+            "DELETE FROM sessions s WHERE s.expires_at_ms < $1
+             AND NOT EXISTS (SELECT 1 FROM refresh_tokens rt WHERE rt.session_id = s.id)",
             &[&now],
         )
         .await?;

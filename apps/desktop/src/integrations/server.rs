@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::sync::mpsc as std_mpsc;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use ed25519_dalek::{Signature, VerifyingKey};
@@ -433,6 +433,11 @@ impl ServerClient {
 
     /// Refreshes the session token and rotates the refresh token.
     pub fn refresh(&self) -> Result<AccountStatus, ServerError> {
+        static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+        let _guard = LOCK
+            .get_or_init(|| Mutex::new(()))
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         let refresh_token = self
             .secrets
             .get(&Self::refresh_key())
@@ -444,7 +449,7 @@ impl ServerClient {
         let url = join_url(&base, "/v1/auth/refresh");
         let http = self.http.clone();
         let body = json!({ "refreshToken": refresh_token });
-        let token: TokenResponse = run_blocking(async move {
+        let outcome = run_blocking(async move {
             let response = http
                 .post(&url)
                 .json(&body)
@@ -461,7 +466,15 @@ impl ServerClient {
             }
             parse_token(&value)
         })
-        .map_err(ServerError::Transport)??;
+        .map_err(ServerError::Transport)?;
+        let token = match outcome {
+            Ok(token) => token,
+            Err(ServerError::Unauthorized) => {
+                self.clear_tokens();
+                return Err(ServerError::Unauthorized);
+            }
+            Err(error) => return Err(error),
+        };
         self.store_tokens(&token);
         Ok(self.status())
     }
@@ -568,10 +581,14 @@ impl ServerClient {
                 let _ = http.post(&url).bearer_auth(token).send().await;
             });
         }
+        self.clear_tokens();
+        Ok(self.status())
+    }
+
+    fn clear_tokens(&self) {
         let _ = self.secrets.delete(&Self::session_key());
         let _ = self.secrets.delete(&Self::refresh_key());
         let _ = self.storage.set_setting(ACCOUNT_SETTING, "");
-        Ok(self.status())
     }
 
     /// Fetches the curated library index.

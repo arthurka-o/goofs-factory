@@ -330,6 +330,16 @@ export default async function run() {
     assertEqual(subscription.status, 200, "subscription route answers");
     assert(subscription.body.plan === "pro" && subscription.body.status === "active", "test account subscription stays active");
 
+    const expiring = await authorize("state-expire");
+    const expired = await request("POST", "/test/auth/sessions/expire", { headers: { "x-test-key": "e2e-control-key" } });
+    assertEqual(expired.status, 200, "test mode expires sessions and purges them");
+    const expiredSession = await request("GET", "/v1/auth/session", { headers: { authorization: "Bearer " + expiring.token.sessionToken } });
+    assertEqual(expiredSession.status, 401, "an expired session token is refused");
+    const recovered = await request("POST", "/v1/auth/refresh", { body: { refreshToken: expiring.token.refreshToken } });
+    assertEqual(recovered.status, 200, "an expired session refreshes while its refresh token is live");
+    const recoveredSession = await request("GET", "/v1/auth/session", { headers: { authorization: "Bearer " + recovered.body.sessionToken } });
+    assertEqual(recoveredSession.status, 200, "the refreshed session token answers after purge");
+
     await waitFor(() => server.proc.exitCode === null, { timeout: 1000, label: "server still running" });
   } finally {
     if (server) await server.stop();
