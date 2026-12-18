@@ -736,7 +736,7 @@ fn view(state: &Ui, cx: &mut Cx<Ui>) -> El {
 }
 
 /// Starts the native window over the already initialized app state.
-pub async fn run_native(state: AppState) -> Result<()> {
+pub async fn run_native(state: AppState, args: Vec<String>) -> Result<()> {
     let state_for_ctx = state.clone();
     // The view model opens on a worker thread; the window thread never touches the database.
     let ctx = tokio::task::spawn_blocking(move || CoreCtx::from_state(&state_for_ctx))
@@ -752,7 +752,7 @@ pub async fn run_native(state: AppState) -> Result<()> {
     };
     let app = App::new(spec)
         .init(|| state)
-        .args(Vec::new())
+        .args(args)
         .tab_visits_controls(true)
         .color_scheme(ColorScheme::System)
         .titlebar(rune::Titlebar::new(app::titlebar_height()))

@@ -68,7 +68,7 @@ pub async fn run(cli: Cli) -> Result<()> {
 
     #[cfg(feature = "rune-ui")]
     if !cli.headless {
-        let outcome = rune_ui::run_native(state).await;
+        let outcome = rune_ui::run_native(state, cli.ui_args).await;
         handle.stop().await;
         return outcome;
     }
