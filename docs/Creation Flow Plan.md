@@ -2,7 +2,7 @@
 
 Implementation plan for the creation/revision pipeline described in the flow review. UI and UX work is out of scope in this phase; this covers backend state, contracts, jobs, agent integration and verification.
 
-The desktop keeps its existing goof artifact contract (`goof.json`, TypeScript files, `view.tsx`, `panel.tsx`, `logic.test.ts`, Rust runner/test host). The flow semantics come from web `origin/master`; the artifact format does not.
+The desktop keeps its existing goof artifact contract (`goof.json`, TypeScript files, `view.tsx`, `panel.tsx`, `logic.test.ts`, Rust runner/test host). Flow semantics are defined below; the artifact format is desktop-owned.
 
 ## Implementation status
 
@@ -48,7 +48,7 @@ Kept as hard invariants:
 
 ## Acceptance tests: visibility and editability
 
-In web `origin/master`, the build agent sees the tests:
+The build agent sees the tests:
 
 - The bundle prompt embeds the full `logic.test.ts`.
 - The repair prompt embeds the full `logic.test.ts`.

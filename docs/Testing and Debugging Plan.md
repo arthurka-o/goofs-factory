@@ -42,7 +42,7 @@ Before release we ship the practical debugging and testing layer, not every Open
 
 ### 2.2 Ad-hoc scripts surveyed (outside the repo)
 
-These live under `/tmp/opencode/` and `.agent-tmp/`; they are inputs for Slice A, not dependencies.
+Inputs examined while planning live under `/tmp/opencode/` and `.agent-tmp/`; they are outside the repo and are not dependencies.
 
 | Category | Examples | Repeated work | Replacement |
 |---|---|---|---|
@@ -66,7 +66,7 @@ These live under `/tmp/opencode/` and `.agent-tmp/`; they are inputs for Slice A
 
 ## 3. OpenCode reference
 
-Inspected checkout: `anomalyco/opencode` at `/tmp/opencode/oc/repo`, HEAD `1427dd4` (2026-12-18). Source patterns, not code to copy:
+Inspected checkout: `anomalyco/opencode` at `~/dev/anomalyco/opencode`, HEAD `1427dd4` (2026-12-18). Source patterns, not code to copy:
 
 | Pattern | OpenCode paths | Goofs decision |
 |---|---|---|

@@ -1,6 +1,6 @@
 # Implementation Contracts
 
-Frozen v1 interfaces for the overnight build. Read `docs/Desktop Plan.md` for rationale. Every
+Frozen v1 interfaces. Read `docs/Desktop Plan.md` for rationale. Every
 worker owns only its paths; generated artifacts are never hand-edited.
 
 ## Workspaces and names
@@ -112,8 +112,9 @@ JSON-RPC, kill tree), `core` (application state/service facade), `rune_ui` (Rune
   scopes; OBS obs-websocket 5 client (`ws://127.0.0.1:4455` configurable, password local),
   allowlisted reads/writes/subscriptions, normalized result enum, offline neutral reads, rate
   limits, per-instance write mode, confirmed-write revert journal; TTS and LLM with BYOK direct
-  calls + vendor usage adapters/local counting fallback, managed gateway via desktop app session,
-  local budget/run limits. Fakes selected by test mode/config (never in release env).
+  calls, local open-source TTS catalog/installer, vendor usage adapters/local counting fallback,
+  managed gateway via desktop app session, local budget/run limits. Fakes selected by test
+  mode/config (never in release env).
 - Local loopback server: stable per-install port saved in profile (fallback port + re-pair URL
   when occupied; `--port 0` only in test mode), 0600 service files, HMAC tickets, short-lived
   single-use pairing codes, exact Host/Origin/Sec-Fetch-Site checks, no state-changing GET, strict

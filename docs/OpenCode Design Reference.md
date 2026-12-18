@@ -1,8 +1,7 @@
 # OpenCode Design Reference
 
-Exact visual system extracted from the latest OpenCode checkout at
-`/home/arthur/dev/anomalyco/opencode` (HEAD `refs/heads/write-diff-draft`,
-commit `56f0891f1bc2df614a9966c4e615b1f0b12e9acc`). Machine-readable values:
+Exact visual system extracted from the OpenCode reference checkout at
+`/home/arthur/dev/anomalyco/opencode` (commit `56f0891f1bc2df614a9966c4e615b1f0b12e9acc`). Machine-readable values:
 [OpenCode Design Tokens.json](./OpenCode%20Design%20Tokens.json).
 
 Every value below names the file it came from, so a check is a lookup:
@@ -252,8 +251,8 @@ designer-written source copy and translations land separately.
 - Errors name what happened, the cause when known, and the next action.
 - Settings copy explains the consequence in one or two sentences, with inline accent links.
 
-Goofs Factory wording, from `docs/Desktop Plan.md`: **goofs**, **library**, **customize**,
-**integrations**, **control panel**.
+Goofs Factory wording: **goofs**, **library**, **creating a goof**, **Studio**, **integrations**,
+**control panel**. Current UI copy lives in `apps/desktop/src/rune_ui/`.
 
 ## 7. Motion
 
@@ -282,101 +281,10 @@ controls use `Anim::INSTANT` (`opencode-ui/src/style.rs`).
 Reduced motion is honoured: `:root[data-motion="reduce"]` kills toast transitions, and
 the Spring and WAAPI helpers settle instead of travelling.
 
-## 8. Screen sketches for Goofs Factory
+## 8. Goofs Factory usage
 
-Built on the OpenCode grammar: 240 sidebar + radius-10 main panel, 28 rows, 13 / 16 UI
-text, 12/6 corner radius, 0.5 px rings, 696 session column, 720 dock, 320+ side pane.
-
-### 8.1 Dashboard / Library
-
-```text
-┌ titlebar 48 (mac) / 44 (win, linux) ──────────────────────────────────────────────┐
-│ ⌘ app menu · ⌕ Search · … · tabs · ⚙                                                    │
-├ sidebar 240 (bg-deep, rows 28) ────┬ main panel radius 10 (bg-base, raised) ─────────┤
-│ Goofs Factory                      │ ⌕ Search library…                    ⌘K        │
-│ ── LIBRARY ──                      ├─────────────────────────────────────────────────┤
-│ ★ Featured                         │ ┌ projects rail 256 ┬ sessions column 720 ───┐ │
-│ ▸ Curated                           │ │ All goofs          │ Today                   │ │
-│ ▸ My goofs                          │ │ Installed          │ [avatar] Goof name      │ │
-│ ── WORKSPACE ──                     │ │ Curated            │ one-line description    │ │
-│ + New goof                  ⌘N     │ │ Drafts             │ ● live · 12:04           │ │
-│ ▸ Customize AI              ⌘/     │ │                    │                         │ │
-│ ⚙ Settings                 ⌘,     │ │                    │ [preview cards 8r]      │ │
-│ ── ──                              │ │                    │                         │ │
-│ ● Twitch connected                  │ │                    │                         │ │
-│                                    │ └────────────────────┴─────────────────────────┘ │
-│                                    │ footer: Settings · Help                         │
-└────────────────────────────────────┴──────────────────────────────────────────────────┘
-```
-
-### 8.2 Goof Studio + Preview
-
-```text
-┌ titlebar: tabs (Goof · Preview · Files · Logs) ────────────────────────────────────┐
-├ sidebar 240 ─────────┬ main panel radius 10 ──────────────────────────────────────────┤
-│ ▸ My goofs           │ header 48: project › Goof name        ● live   ⋯   [Preview]  │
-│ • goof name          ├──────────────┬──────────────────────────────────────────────────┤
-│ + New goof           │ chat column  │ preview pane (min 320, grows)                    │
-│                      │              │ ┌────────────────────────────────────────────┐ │
-│                      │ timeline     │ │ 16:9 overlay preview, radius 10              │ │
-│                      │ prose 14/22.4│ │                                            │ │
-│                      │              │ └────────────────────────────────────────────┘ │
-│                      │ cards 8r     │ [Refresh] [Open in browser]                       │
-│                      │ rows 28      │ ┌ events strip (layer-01, 8r) ───────────────┐ │
-│                      │              │ │ 13/20 rows · 28 high                      │ │
-│                      │              │ └────────────────────────────────────────────┘ │
-│                      │              │ tabs 52: Preview · Events · Tests · Snapshots       │
-│                      ├──────────────┴──────────────────────────────────────────────────┤
-│                      │ composer dock 720 (12 inset), radius 10, max 180               │
-│                      │ Ask anything…   + Attach  Build ▾  [↑ 28]                      │
-└──────────────────────┴────────────────────────────────────────────────────────────────┘
-```
-
-### 8.3 Customize AI Session
-
-```text
-┌ titlebar: app menu · ⌕ · Goofs · tabs [Customize] ──────────────────────────────────┐
-├ sidebar 240 ─────────┬ main panel radius 10 ──────────────────────────────────────────┤
-│ + New session        │ header 48: workspace / Customize              [Files changed 4]  │
-│ ▸ Goofs              ├──────────────────────────────────┬───────────────────────────────┤
-│ ▸ Themes             │ column 696, sides 24             │ side pane (min 320)           │
-│ ▸ Agents             │                                  │ Files changed / Preview        │
-│                      │ user bubble 14/21, right,        │ tabs 52 · rows 28              │
-│                      │ max 570.5                       │                               │
-│                      │                                  │                               │
-│                      │ assistant prose 14/22.4         │                               │
-│                      │ tool card layer-01, radius 8     │                               │
-│                      │ diff + / − wash                 │                               │
-│                      │                                  │                               │
-│                      ├──────────────────────────────────┤                               │
-│                      │ composer dock 720 (12 inset)    │                               │
-│                      │ / commands · @ context           │                               │
-│                      │ + Customize ▾  Model ▾  Mic ↑    │                               │
-└──────────────────────┴──────────────────────────────────┴───────────────────────────────┘
-```
-
-### 8.4 Settings / Integrations
-
-```text
-┌ titlebar / back ──────────────────────────────────────────────────────────────────────┐
-│ main panel radius 10 (bg-base)                                                         │
-│ ┌ centred max 1056, px 24 ───────────────────────────────────────────────────────────┐ │
-│ │ rail 240–256                 │ page column                                        │ │
-│ │ ‹ Back to app                │ Integrations                                       │ │
-│ │ ⌕ Search settings            │ Connect Twitch, OBS, TTS and the model gateway       │ │
-│ │ CLIENT                       │ ┌ card layer-01, radius 8, px 20 ──────────────────┐ │ │
-│ │ General                      │ │ Twitch        ● Connected      [Manage]         │ │ │
-│ │ Appearance                   │ │ OBS           [Connect]                        │ │ │
-│ │ Notifications                │ │ TTS           ● Ready                           │ │ │
-│ │ Shortcuts                    │ │ LLM           [Manage]                          │ │ │
-│ │ INTEGRATIONS                 │ └─────────────────────────────────────────────────┘ │ │
-│ │ ▸ Integrations               │ [keychain note, 13/18 muted]                       │ │
-│ │ ▸ Models                     │ ┌ danger card ────────────────────────────────────┐ │ │
-│ │ ▸ Projects                   │ │ Remove integration                              │ │ │
-│ │                              │ └─────────────────────────────────────────────────┘ │ │
-│ └──────────────────────────────┴──────────────────────────────────────────────────────┘ │
-└────────────────────────────────────────────────────────────────────────────────────────┘
-```
+Current screen layouts and copy are defined by `apps/desktop/src/rune_ui/`; this reference carries
+the shared tokens, typography, spacing, motion and tone. The chrome accent is recorded in §9.
 
 ## 9. Goofs Factory chrome accent
 

@@ -210,7 +210,6 @@ pnpm --filter @goofs/overlay-runtime selfcheck  # the contract self check
 pnpm --filter @goofs/overlay-runtime dev        # the dev preview on 127.0.0.1:4319
 ```
 
-The build falls back to the esbuild copy in `/tmp/opencode/pnpm-probe` when the workspace has no
-install yet, and it writes a stub pixi module when pixi is missing so the shell falls back to the
-raw webgl2 lane. The dev preview serves the built shell, a demo view and a host panel; it takes
+The build uses the workspace esbuild install, and it writes a stub pixi module when pixi is
+missing so the shell falls back to the raw webgl2 lane. The dev preview serves the built shell, a demo view and a host panel; it takes
 `?backend=raw-webgl2` or `?backend=canvas2d` to exercise the fallbacks.

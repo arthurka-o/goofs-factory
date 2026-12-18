@@ -241,7 +241,7 @@ latency, batch transfer cost, recovery from logic state) rather than the 100k vi
 
 ### OpenCode-style personalization, extensions and shareable goofs
 
-Research into OpenCode's actual repo (commit 7895e1de, 2026-12-17) shows its changeability comes
+Research into OpenCode's actual repo (`~/dev/anomalyco/opencode`) shows its changeability comes
 from user-owned files outside the binary, local hot-reloaded plugins with capability/hash trust,
 short scoped AGENTS.md files, hard package boundaries, generated contracts with drift checks and
 fast deterministic automation. Copy those mechanisms, not its unsafe defaults: OpenCode's server
@@ -451,11 +451,11 @@ network work; axum, integrations and runner work run on background tasks; each V
 a worker or bounded executor; SQLite has one writer with WAL; instances are panic-contained. Pin
 Rune to an exact revision.
 
-- **Desktop UI and in-app sessions:** Rune views for dashboard/control panel and the Customize
-  session UI; goof streamer control panels are generated hot-reloaded Rune UI panel plugins
-  (declarative ui.* trees, capability/hash consent, no generated Rust/native code). Native control
-  stays in-process. No Tauri, Electron or React dashboard. Rune's
-  headless inspect/script mode in a realtime test build drives UI in e2e; release excludes tooling.
+- **Desktop UI and in-app sessions:** Rune views for Dashboard, Library, creation, Studio,
+  Settings and control panels; goof streamer control panels are generated hot-reloaded Rune UI
+  panel plugins (declarative ui.* trees, capability/hash consent, no generated Rust/native code).
+  Native control stays in-process. No Tauri, Electron or React dashboard. The feature-gated test
+  JSON-RPC and Rune headless tooling drive UI in e2e and captures; release excludes test-tooling.
   The Rust session engine is durable, uses the desktop model broker (managed gateway or keychain
   BYOK; credentials never reach tools), snapshots workspace files per step outside the agent cwd,
   and exposes workspace file tools plus Goof validate/test/preview/apply. Codemode batches run
@@ -698,12 +698,6 @@ unit-tests/no-secret invariants; deterministic fake vendors and cassette HTTP/WS
 read-only built-in assets over the user data workspace; changed-only lint/package-local builds;
 zero-compile hot reload for user overlay components in the host preview.
 
-Deleted: apps/web Next server, apps/runtime Node server, packages/platform-primitives, TS
-integration packages, obsolete runtime-era packages/db, packages/types and packages/config layers,
-Caddy, docker-compose.yml, SDK_VERSION and obsolete test trees tied to deleted code. All existing
-goofs are disposable; none are important to preserve, so delete and rewrite them freely for the new
-architecture.
-
 ## Testing
 
 The rule is: do not generate repository unit tests. Other test types (integration, contract,
@@ -723,8 +717,8 @@ the wrong tool.
 E2E drives a tooling-enabled test build of the real desktop binary and built server, Playwright
 Chromium for real overlay pages, and fake external HTTP/WS/LLM/TTS endpoints. Rune's virtual-clock
 capture mode alone cannot interleave with live axum/WS/Playwright traffic, so the test build uses a
-realtime launch mode plus Rune inspect/script JSON-RPC (proven by spike). The shipped release build
-excludes Rune tooling and must reject inspection flags. Each test gets a temporary profile, database
+realtime launch mode plus the feature-gated test JSON-RPC channel (`test-tooling`). The shipped
+release build excludes test-tooling and Rune tooling and must reject inspection flags. Each test gets a temporary profile, database
 and ports (prefer port 0 with reported URLs); seed through UI/import or a test-only CLI, never by
 importing product source or opening its database directly. Use event/quiescence waits, fixture
 media and virtual runner time instead of fixed sleeps. Linux/Windows/macOS smoke jobs are required,
@@ -757,23 +751,5 @@ policy recheck and update invalidation; and negative security/import/agent permi
 
 ## Research references
 
-Local research reports (paths relative to the repository root):
-
-- `.agent-tmp/research-2026-12-17/views-swarm/01-opencode-customization.md`
-- `.agent-tmp/research-2026-12-17/views-swarm/02-view-expressiveness.md`
-- `.agent-tmp/research-2026-12-17/views-swarm/03-extensions-architecture.md`
-- `.agent-tmp/research-2026-12-17/views-swarm/04-in-app-agent-editing.md`
-- `.agent-tmp/research-2026-12-17/views-swarm/05-goof-sharing-trust.md`
-- `.agent-tmp/research-2026-12-17/views-swarm/06-view-decision-devil.md`
-- `.agent-tmp/research-2026-12-17/opencode-swarm/01-architecture-contracts.md`
-- `.agent-tmp/research-2026-12-17/opencode-swarm/02-quality-gates-ci.md`
-- `.agent-tmp/research-2026-12-17/opencode-swarm/03-issue-pr-bots.md`
-- `.agent-tmp/research-2026-12-17/opencode-swarm/04-security-permissions.md`
-- `.agent-tmp/research-2026-12-17/opencode-swarm/05-ai-changeability.md`
-- `.agent-tmp/research-2026-12-17/opencode-swarm/06-scaling-operations.md`
-- `.agent-tmp/research-2026-12-16-overhead/` (ab-method-audit, llm-type-feedback, typed-js-alternatives, rust-browser-obs, declarative-views/report)
-- `.agent-tmp/research-2026-12-16-performance/` (dom-ui-frameworks, gpu-render-engines, game-engines-runtimes, rust-wasm-render, heavy-scene-architecture/report)
-- `.agent-tmp/ts-ab-2026-12-16/report.md` and `.agent-tmp/ts-spikes-2026-12-16/*/report.md`
-- `.agent-tmp/research-2026-12-16/` (psychoscript documentation and runner research)
 - Psychoscript pause/suspend/fork/step article: https://jamesbox.exe.xyz/vmblog/
-- OpenCode research snapshot: commit 7895e1de (2026-12-17), local clone `/tmp/opencode/opencode-repo`; GitHub issues/PRs referenced above.
+- OpenCode repository: `~/dev/anomalyco/opencode`

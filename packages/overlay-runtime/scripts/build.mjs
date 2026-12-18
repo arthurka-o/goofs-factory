@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "..");
 const dist = join(root, "dist");
-const esbuildCandidates = ["esbuild", "/tmp/opencode/pnpm-probe/node_modules/esbuild/lib/main.js"];
+const esbuildCandidates = ["esbuild"];
 
 async function loadEsbuild() {
   for (const candidate of esbuildCandidates) {

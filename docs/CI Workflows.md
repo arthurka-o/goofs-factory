@@ -13,7 +13,7 @@ in `.github/workflows`.
 | `check.yml` | Lint and TS typecheck on push to `dev`, PRs (`opened`, `synchronize`, `reopened`, `ready_for_review`), dispatch; draft PRs skipped. | Adopted triggers, PR/revision concurrency, dispatch input. |
 | `check-test.yml` | Tests and compiled builds; PR/release gate plus Linux/Windows matrix; cacheable test and wasm builds; reusable via `workflow_call`. | Adopted permissions, pnpm setup/cache, Rust cache, action pinning. Reusable build matrix is future. |
 | `check-desktop.yml` | Path-filtered desktop guardrails on PR/push. | Future: path filters and a dedicated desktop check. |
-| `check-cli-rs.yml` | Path-filtered Rust fmt, clippy, tests and drift on `cli-rs`. | Rust checks live in `pnpm check` and `cross-os`; separate path-filtered Rust workflow is future. |
+| `check-cli-rs.yml` | Path-filtered Rust fmt, clippy, tests and drift on `cli-rs`. | Rust checks live in `pnpm check`; separate path-filtered Rust workflow is future. |
 | `check-ai-rs.yml` | Path-filtered Rust checks for the AI crate; feature matrix, rustdoc, publish dry run. | Not applicable until we publish crates. |
 | `check-nix.yml` | Flake eval and conditional desktop build/smoke. | Not applicable. |
 | `check-process-daemon.yml` | Zig/Rust sidecar daemon tests across Linux/macOS/Windows and Miri. | Not applicable. |
