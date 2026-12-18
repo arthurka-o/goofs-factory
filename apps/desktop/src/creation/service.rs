@@ -1807,6 +1807,7 @@ fn goof_title(description: &str) -> String {
 }
 
 /// Registers the creation methods on the test channel.
+#[cfg(feature = "test-tooling")]
 pub fn register_test_methods(
     registry: &mut crate::test_rpc::MethodRegistry,
     service: CreationService,
