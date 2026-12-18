@@ -1,66 +1,57 @@
-//! The session of the agent: the transcript, the composer, the approvals and the diffs.
+//! The creation view: one goof being built from the Dashboard prompt.
 
-use rune::{El, col, el, row, text};
+use rune::{El, col, el, row, text, text_input};
 
-use crate::rune_ui::app::page_header;
-use crate::rune_ui::theme::{BUBBLE, MD, Pal, ROW_RADIUS, Tone, UI, UI_MED, UI_SMALL};
+use crate::rune_ui::model::SessionRow;
+use crate::rune_ui::screens::Screen;
+use crate::rune_ui::theme::{BUBBLE, H1, MD, Pal, ROW_RADIUS, Tone, UI_MED, UI_SMALL};
 use crate::rune_ui::widgets::{
-    Clickable, badge, button, button_state, card, code, divider, empty, empty_action, key_value,
-    list_row, neutral_button, neutral_button_state, prose, section, status_dot, titled_card,
+    Clickable, badge, button, button_state, code, divider, key_value, list_row, neutral_button,
+    neutral_button_state, prose, status_dot, titled_card,
 };
 use crate::rune_ui::{Command, Layout, Ui};
 
-/// The session of the agent.
-pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
-    let pane_label = if state.side_pane {
-        "Hide side pane"
-    } else {
-        "Show side pane"
-    };
-    let header = page_header(
-        pal,
-        "Customize AI",
-        &session_title(state),
-        vec![neutral_button(pal, pane_label).on_press(|s: &mut Ui| s.side_pane = !s.side_pane)],
-    );
+const CHAT_W: f32 = 760.0;
 
-    let main = if layout.shows_sessions_column() {
-        row()
+/// The creation view of the focused goof build.
+pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
+    let Some(session) = focused_session(state) else {
+        return col()
+            .w_full()
             .h_full()
-            .gap(8.0)
             .min_w(0.0)
             .min_h(0.0)
+            .items_center()
+            .justify_center()
+            .gap(10.0)
+            .child(text("Nothing is being created").font(H1).color(pal.text))
             .child(
-                sessions_column(state, pal)
-                    .shrink()
-                    .w(layout.sessions_width())
-                    .h_full(),
+                text("Describe what you want from the Dashboard and the build starts here.")
+                    .font(MD)
+                    .color(pal.text_muted)
+                    .wrap(),
             )
-            .child(conversation(state, pal).grow(1.0).min_w(0.0).min_h(0.0))
-    } else {
-        col()
-            .h_full()
-            .gap(8.0)
-            .min_w(0.0)
-            .min_h(0.0)
-            .child(session_chips(state, pal))
             .child(
-                conversation(state, pal)
-                    .w_full()
-                    .grow(1.0)
-                    .min_w(0.0)
-                    .min_h(0.0),
-            )
+                button(pal, "Back to Dashboard").on_press(|s: &mut Ui| s.goto(Screen::Dashboard)),
+            );
     };
-    let body = if layout.shows_side_pane() && state.side_pane {
+    let review = has_review(state);
+    let open_goof = session
+        .goof_id
+        .clone()
+        .filter(|goof_id| state.snapshot.goofs.iter().any(|goof| &goof.id == goof_id));
+    let main = conversation(state, pal, &session, open_goof.as_deref(), review)
+        .grow(1.0)
+        .min_w(0.0)
+        .min_h(0.0);
+    let body = if review && layout.shows_side_pane() && state.side_pane {
         row()
             .w_full()
             .h_full()
-            .gap(8.0)
-            .grow(1.0)
+            .gap(12.0)
             .min_w(0.0)
             .min_h(0.0)
-            .child(main.grow(1.0).min_w(0.0).min_h(0.0))
+            .child(main)
             .child(
                 side_cards(state, pal)
                     .shrink()
@@ -69,23 +60,14 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
                     .scroll(rune::ScrollSpec::default())
                     .min_h(0.0),
             )
-    } else if layout.shows_side_pane() {
-        row()
-            .w_full()
-            .h_full()
-            .grow(1.0)
-            .min_w(0.0)
-            .min_h(0.0)
-            .child(main.grow(1.0).min_w(0.0).min_h(0.0))
-    } else {
+    } else if review && !layout.shows_side_pane() {
         col()
             .w_full()
             .h_full()
             .gap(8.0)
-            .grow(1.0)
             .min_w(0.0)
             .min_h(0.0)
-            .child(main.w_full().grow(1.0).min_w(0.0).min_h(0.0))
+            .child(main)
             .child(
                 side_cards(state, pal)
                     .w_full()
@@ -94,228 +76,152 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
                     .shrink()
                     .scroll(rune::ScrollSpec::default()),
             )
+    } else {
+        main
     };
+    col().w_full().h_full().min_w(0.0).min_h(0.0).child(body)
+}
 
+fn focused_session(state: &Ui) -> Option<SessionRow> {
+    let id = state.focus.session_id.as_deref()?;
+    state
+        .snapshot
+        .sessions
+        .iter()
+        .find(|session| session.id == id)
+        .cloned()
+}
+
+fn has_review(state: &Ui) -> bool {
+    state
+        .snapshot
+        .approvals
+        .iter()
+        .any(|approval| approval.decision == "pending")
+        || !state.snapshot.snapshots.is_empty()
+        || !state.snapshot.candidates.is_empty()
+}
+
+fn conversation(
+    state: &Ui,
+    pal: &Pal,
+    session: &SessionRow,
+    open_goof: Option<&str>,
+    review: bool,
+) -> El {
+    let mut title_col = col().grow(1.0).min_w(0.0).gap(2.0).child(
+        text("Creating your goof")
+            .font(H1)
+            .color(pal.text)
+            .role("heading")
+            .level(1),
+    );
+    if !session.title.trim().is_empty() {
+        title_col = title_col.child(
+            text(session.title.clone())
+                .font(UI_SMALL)
+                .color(pal.text_muted)
+                .w_full()
+                .min_w(0.0)
+                .truncate(),
+        );
+    }
+    let mut header = row()
+        .w_full()
+        .max_w(CHAT_W)
+        .min_w(0.0)
+        .gap(8.0)
+        .items_center()
+        .pt(4.0)
+        .pb(12.0)
+        .px(2.0)
+        .child(title_col)
+        .child(badge(pal, &session.status, session_tone(&session.status)));
+    if review {
+        let label = if state.side_pane {
+            "Hide review"
+        } else {
+            "Show review"
+        };
+        header = header
+            .child(neutral_button(pal, label).on_press(|s: &mut Ui| s.side_pane = !s.side_pane));
+    }
+    if let Some(goof_id) = open_goof {
+        let id = goof_id.to_string();
+        header =
+            header.child(button(pal, "Open goof").on_press(move |s: &mut Ui| s.open_goof(&id)));
+    }
     col()
         .w_full()
         .h_full()
         .min_w(0.0)
-        .gap(8.0)
-        .child(header)
-        .child(body)
-}
-
-fn conversation(state: &Ui, pal: &Pal) -> El {
-    let mut out = col().h_full().gap(8.0).min_w(0.0).min_h(0.0);
-    if let Some(session_id) = state.focus.session_id.clone() {
-        out = out.child(
-            row()
-                .w_full()
-                .min_w(0.0)
-                .gap(8.0)
-                .items_center()
-                .flex_wrap()
-                .child(
-                    crate::rune_ui::widgets::field(pal, &state.rename_title, "Session title")
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .max_w(340.0)
-                        .on_edit(|s: &mut Ui| &mut s.rename_title),
-                )
-                .child(
-                    neutral_button_state(
-                        pal,
-                        "Rename",
-                        state.is_pending(&format!("rename:{session_id}")),
-                    )
-                    .on_press(move |s: &mut Ui| {
-                        let title = s.rename_title.text.clone();
-                        s.dispatch(
-                            format!("rename:{}", session_id),
-                            Command::SessionRename {
-                                session_id: session_id.clone(),
-                                title,
-                            },
-                        );
-                    }),
-                ),
-        );
-    }
-    out.child(transcript(state, pal))
-        .child(composer(state, pal))
-}
-
-fn filtered_sessions(state: &Ui) -> Vec<&crate::rune_ui::model::SessionRow> {
-    let query = state.input("customize.sessionSearch").text.to_lowercase();
-    state
-        .snapshot
-        .sessions
-        .iter()
-        .filter(|session| {
-            query.is_empty()
-                || session.title.to_lowercase().contains(&query)
-                || session.kind.to_lowercase().contains(&query)
-                || session.id.to_lowercase().contains(&query)
-        })
-        .collect()
-}
-
-fn session_chips(state: &Ui, pal: &Pal) -> El {
-    if state.snapshot.sessions.is_empty() {
-        return el();
-    }
-    let mut out = row()
-        .w_full()
-        .min_w(0.0)
-        .gap(4.0)
+        .min_h(0.0)
         .items_center()
-        .flex_wrap()
-        .child(section(pal, "SESSIONS"));
-    for session in filtered_sessions(state).into_iter().take(12) {
-        let selected = Some(session.id.as_str()) == state.focus.session_id.as_deref();
-        let id = session.id.clone();
-        let title = session.title.clone();
-        let accessible = session.title.clone();
-        out = out.child(
-            row()
-                .h(26.0)
-                .max_w(170.0)
-                .px(8.0)
-                .items_center()
-                .radius(ROW_RADIUS)
-                .fill(if selected { pal.layer2 } else { pal.layer1 })
-                .border(
-                    1.0,
-                    if selected {
-                        pal.border_base
-                    } else {
-                        pal.border_muted
-                    },
-                )
-                .hover(pal.hover)
-                .press(pal.pressed)
-                .child(
-                    text(title)
-                        .font(UI_SMALL)
-                        .color(if selected { pal.text } else { pal.text_muted })
-                        .shrink()
-                        .min_w(0.0)
-                        .truncate(),
-                )
-                .checked(selected)
-                .clickable(pal, accessible)
-                .on_press(move |s: &mut Ui| {
-                    s.focus.session_id = Some(id.clone());
-                    s.send(Command::Focus {
-                        session_id: Some(id.clone()),
-                        goof_id: s.focus.goof_id.clone(),
-                        instance_id: s.focus.instance_id.clone(),
-                    });
-                }),
-        );
-    }
-    out
-}
-
-fn session_title(state: &Ui) -> String {
-    state
-        .snapshot
-        .sessions
-        .iter()
-        .find(|session| Some(session.id.as_str()) == state.focus.session_id.as_deref())
-        .map(|session| session.title.clone())
-        .unwrap_or_else(|| "No session".to_string())
-}
-
-fn sessions_column(state: &Ui, pal: &Pal) -> El {
-    let mut out = col().w_full().h_full().gap(4.0);
-    out = out.child(section(pal, "SESSIONS"));
-    out = out.child(
-        crate::rune_ui::widgets::field(
-            pal,
-            state.input("customize.sessionSearch"),
-            "Search sessions",
-        )
-        .h(28.0)
-        .on_edit(|s: &mut Ui| s.input_mut("customize.sessionSearch")),
-    );
-    if state.snapshot.sessions.is_empty() {
-        out = out.child(empty_action(
-            pal,
-            "No session yet",
-            button(pal, "New goof").on_press(|s: &mut Ui| s.new_goof()),
-        ));
-        return out;
-    }
-    let sessions = filtered_sessions(state);
-    if sessions.is_empty() {
-        out = out.child(empty(pal, "No session matches the search"));
-        return out;
-    }
-    for session in sessions {
-        let selected = Some(session.id.as_str()) == state.focus.session_id.as_deref();
-        let id = session.id.clone();
-        let title = session.title.clone();
-        let accessible = session.title.clone();
-        out = out.child(
-            row()
+        .child(header)
+        .child(
+            transcript(state, pal, session)
                 .w_full()
-                .min_h(32.0)
-                .px(8.0)
-                .py(4.0)
-                .gap(8.0)
-                .items_center()
-                .radius(ROW_RADIUS)
-                .fill(if selected { pal.layer2 } else { pal.bg_base })
-                .hover(pal.hover)
-                .press(pal.pressed)
-                .child(text(title).font(UI).color(pal.text).truncate())
-                .child(el().grow(1.0))
-                .child(badge(pal, &session.status, session_tone(&session.status)))
-                .checked(selected)
-                .clickable(pal, accessible)
-                .on_press(move |s: &mut Ui| {
-                    s.focus.session_id = Some(id.clone());
-                    s.send(Command::Focus {
-                        session_id: Some(id.clone()),
-                        goof_id: s.focus.goof_id.clone(),
-                        instance_id: s.focus.instance_id.clone(),
-                    });
-                }),
-        );
-    }
-    out
+                .max_w(CHAT_W)
+                .grow(1.0)
+                .min_h(0.0),
+        )
+        .child(
+            composer(state, pal, session)
+                .w_full()
+                .max_w(CHAT_W)
+                .pt(8.0)
+                .pb(2.0),
+        )
 }
 
 fn session_tone(status: &str) -> Tone {
     match status {
-        "running" => Tone::Success,
+        "running" | "waiting_approval" => Tone::Success,
         "failed" | "error" => Tone::Danger,
         "cancelled" => Tone::Warning,
         _ => Tone::Muted,
     }
 }
 
-fn transcript(state: &Ui, pal: &Pal) -> El {
-    let mut out = col().w_full().h_full().gap(8.0);
+fn transcript(state: &Ui, pal: &Pal, session: &SessionRow) -> El {
     if state.snapshot.messages.is_empty() {
-        out = out.child(
-            card(pal)
-                .child(text("Start a new goof").font(UI_MED).color(pal.text))
-                .child(
-                    text("Describe the goal in the composer below, or ask the agent to fix an existing goof.")
-                        .font(UI_SMALL)
-                        .color(pal.text_muted)
-                        .wrap(),
-                )
-                .child(status_dot(pal, "The quick-start goal goes to the agent", Tone::Muted)),
-        );
-        return out;
+        let (title, hint) = match session.status.as_str() {
+            "running" | "waiting_approval" => (
+                "Building your goof…",
+                "The agent is working in your workspace. Review each change before it applies.",
+            ),
+            "failed" | "error" => (
+                "That build did not finish",
+                "Tell me what to change and I will try again from here.",
+            ),
+            _ => (
+                "Nothing here yet",
+                "Describe what you want on stream, or ask for a change to what was built.",
+            ),
+        };
+        return col()
+            .w_full()
+            .h_full()
+            .min_w(0.0)
+            .items_center()
+            .justify_center()
+            .gap(8.0)
+            .padding(16.0)
+            .child(text(title).font(H1).color(pal.text).min_w(0.0).wrap())
+            .child(
+                text(hint)
+                    .font(MD)
+                    .color(pal.text_muted)
+                    .max_w(440.0)
+                    .min_w(0.0)
+                    .wrap(),
+            );
     }
+    let mut messages = col().w_full().min_w(0.0).gap(12.0);
     for message in &state.snapshot.messages {
         let body = message.content.clone();
         if message.role == "user" {
-            out = out.child(
+            messages = messages.child(
                 col().w_full().items_end().child(
                     row()
                         .max_w(570.0)
@@ -329,82 +235,111 @@ fn transcript(state: &Ui, pal: &Pal) -> El {
                 ),
             );
         } else if message.role == "system" || message.role == "tool" {
-            out = out.child(code(pal, &body));
+            messages = messages.child(code(pal, &body));
         } else {
-            out = out.child(prose(pal, &body));
+            messages = messages.child(prose(pal, &body));
         }
     }
-    out.scroll(rune::ScrollSpec::stick_bottom())
+    messages
+        .scroll(rune::ScrollSpec::stick_bottom())
+        .w_full()
+        .min_w(0.0)
         .shrink()
         .min_h(0.0)
         .grow(1.0)
 }
 
-fn composer(state: &Ui, pal: &Pal) -> El {
-    let session = state
-        .snapshot
-        .sessions
-        .iter()
-        .find(|session| Some(session.id.as_str()) == state.focus.session_id.as_deref())
-        .cloned();
-    let Some(session) = session else {
-        return card(pal).child(empty_action(
-            pal,
-            "Pick a session to write to it",
-            button(pal, "New goof").on_press(|s: &mut Ui| s.new_goof()),
-        ));
+fn composer(state: &Ui, pal: &Pal, session: &SessionRow) -> El {
+    let running = matches!(session.status.as_str(), "running" | "waiting_approval");
+    let has_text = !state.composer.text.trim().is_empty();
+    let placeholder = if state.snapshot.messages.is_empty() {
+        "Tell me what to build or change…"
+    } else {
+        "Ask for a change…"
     };
     let send_id = session.id.clone();
     let queue_id = session.id.clone();
-    let steer_id = session.id.clone();
     let cancel_id = session.id.clone();
     let model = session.model.clone();
-    let running = matches!(session.status.as_str(), "running" | "waiting_approval");
     let send_key = format!("send:{}", session.id);
     let queue_key = format!("queue:{}", session.id);
-    let steer_key = format!("steer:{}", session.id);
     let cancel_key = format!("cancel:{}", session.id);
-    let action_key = if running {
-        queue_key.clone()
+    let action_row = if running {
+        row()
+            .gap(8.0)
+            .items_center()
+            .flex_wrap()
+            .child(
+                primary_action(pal, "Queue", has_text, state.is_pending(&queue_key)).on_press(
+                    move |s: &mut Ui| {
+                        let text = s.composer.text.clone();
+                        if text.trim().is_empty() || !s.begin_action(format!("queue:{}", queue_id))
+                        {
+                            return;
+                        }
+                        s.composer.text.clear();
+                        s.send(Command::SessionQueue {
+                            session_id: queue_id.clone(),
+                            text,
+                        });
+                    },
+                ),
+            )
+            .child(
+                neutral_button_state(pal, "Stop", state.is_pending(&cancel_key)).on_press(
+                    move |s: &mut Ui| {
+                        s.dispatch(
+                            format!("cancel:{}", cancel_id),
+                            Command::SessionCancel {
+                                session_id: cancel_id.clone(),
+                            },
+                        );
+                    },
+                ),
+            )
     } else {
-        send_key.clone()
+        row().gap(8.0).items_center().flex_wrap().child(
+            primary_action(pal, "Send", has_text, state.is_pending(&send_key)).on_press(
+                move |s: &mut Ui| {
+                    let text = s.composer.text.clone();
+                    if text.trim().is_empty() || !s.begin_action(format!("send:{}", send_id)) {
+                        return;
+                    }
+                    s.composer.text.clear();
+                    s.send(Command::SessionSend {
+                        session_id: send_id.clone(),
+                        text,
+                        model: model.clone(),
+                    });
+                },
+            ),
+        )
     };
-    let action_pending = state.is_pending(&action_key);
-
     col()
         .w_full()
-        .gap(8.0)
+        .min_w(0.0)
+        .gap(6.0)
+        .padding(10.0)
+        .radius(10.0)
+        .fill(pal.layer1)
+        .border(1.0, pal.border_base)
         .child(
-            col()
+            text_input(&state.composer, MD)
+                .key("creation.composer")
                 .w_full()
-                .gap(4.0)
-                .padding(10.0)
-                .radius(10.0)
-                .fill(pal.layer1)
+                .min_w(0.0)
+                .min_h(56.0)
+                .max_h(180.0)
+                .px(8.0)
+                .py(6.0)
+                .radius(ROW_RADIUS)
+                .fill(pal.bg_base)
                 .border(1.0, pal.border_base)
-                .child(
-                    rune::text_input(&state.composer, MD)
-                        .w_full()
-                        .min_h(48.0)
-                        .max_h(180.0)
-                        .px(8.0)
-                        .py(6.0)
-                        .radius(ROW_RADIUS)
-                        .fill(pal.bg_base)
-                        .border(1.0, pal.border_base)
-                        .placeholder(
-                            if state.snapshot.messages.is_empty() {
-                                "Describe the goof you want to build…"
-                            } else {
-                                "Ask anything…"
-                            },
-                            pal.text_faint,
-                        )
-                        .role("textbox")
-                        .label("Message composer")
-                        .focus_ring(2.0, 1.0, pal.border_focus)
-                        .on_edit(|s: &mut Ui| &mut s.composer),
-                ),
+                .placeholder(placeholder, pal.text_faint)
+                .role("textbox")
+                .label("Describe your goof")
+                .focus_ring(2.0, 1.0, pal.border_focus)
+                .on_edit(|s: &mut Ui| &mut s.composer),
         )
         .child(
             row()
@@ -413,130 +348,32 @@ fn composer(state: &Ui, pal: &Pal) -> El {
                 .gap(8.0)
                 .items_center()
                 .flex_wrap()
-                .child(model_selector(state, pal))
                 .child(el().grow(1.0))
-                .child(
-                    neutral_button_state(pal, "Steer", state.is_pending(&steer_key)).on_press(
-                        move |s: &mut Ui| {
-                            let text = s.composer.text.clone();
-                            if !s.begin_action(format!("steer:{}", steer_id)) {
-                                return;
-                            }
-                            s.composer.text.clear();
-                            s.send(Command::SessionSteer {
-                                session_id: steer_id.clone(),
-                                text,
-                            });
-                        },
-                    ),
-                )
-                .child(
-                    button_state(pal, if running { "Queue" } else { "Send" }, action_pending)
-                        .on_press(move |s: &mut Ui| {
-                            let text = s.composer.text.clone();
-                            if running {
-                                if !s.begin_action(format!("queue:{}", queue_id)) {
-                                    return;
-                                }
-                                s.composer.text.clear();
-                                s.send(Command::SessionQueue {
-                                    session_id: queue_id.clone(),
-                                    text,
-                                });
-                            } else {
-                                if !s.begin_action(format!("send:{}", send_id)) {
-                                    return;
-                                }
-                                s.composer.text.clear();
-                                s.send(Command::SessionSend {
-                                    session_id: send_id.clone(),
-                                    text,
-                                    model: model.clone(),
-                                });
-                            }
-                        }),
-                )
-                .child(
-                    neutral_button_state(pal, "Cancel", state.is_pending(&cancel_key)).on_press(
-                        move |s: &mut Ui| {
-                            s.dispatch(
-                                format!("cancel:{}", cancel_id),
-                                Command::SessionCancel {
-                                    session_id: cancel_id.clone(),
-                                },
-                            );
-                        },
-                    ),
-                ),
+                .child(action_row),
         )
-        .child(status_dot(
-            pal,
-            if running {
-                "The session runs"
-            } else {
-                "The session waits"
-            },
-            if running { Tone::Success } else { Tone::Muted },
-        ))
 }
 
-fn model_selector(state: &Ui, pal: &Pal) -> El {
-    let llm = &state.snapshot.integrations.llm;
-    let session_id = state.focus.session_id.clone().unwrap_or_default();
-    let current = state
-        .snapshot
-        .sessions
-        .iter()
-        .find(|session| Some(session.id.as_str()) == state.focus.session_id.as_deref())
-        .and_then(|session| session.model.clone());
-    let mut vendors = vec![llm.vendor.clone()];
-    for vendor in ["openai", "anthropic", "openrouter"] {
-        if !vendors.iter().any(|known| known == vendor) {
-            vendors.push(vendor.to_string());
-        }
+fn primary_action(pal: &Pal, label: &str, enabled: bool, pending: bool) -> El {
+    let dimmed = !enabled || pending;
+    let mut out = row()
+        .h(28.0)
+        .px(11.0)
+        .gap(6.0)
+        .items_center()
+        .radius(ROW_RADIUS)
+        .fill(if dimmed { pal.layer3 } else { pal.accent });
+    let ink = if dimmed {
+        pal.text_faint
+    } else {
+        pal.text_contrast
+    };
+    out = out.child(text(label).font(UI_MED).color(ink));
+    if pending {
+        out = out.child(text("…").font(UI_MED).color(pal.text_faint));
     }
-    if let Some(current) = current.clone()
-        && !vendors.contains(&current)
-    {
-        vendors.push(current);
-    }
-    let mut out = row().gap(4.0).flex_wrap();
-    for vendor in vendors {
-        let selected = current.as_deref() == Some(vendor.as_str());
-        let model = vendor.clone();
-        let session = session_id.clone();
-        let accessible = vendor.clone();
-        let chip = row()
-            .h(24.0)
-            .px(9.0)
-            .items_center()
-            .radius(ROW_RADIUS)
-            .fill(if selected {
-                pal.accent
-            } else {
-                pal.button_neutral
-            })
-            .border(1.0, pal.border_base)
-            .hover(pal.hover)
-            .press(pal.pressed)
-            .child(text(vendor).font(UI_SMALL).color(if selected {
-                pal.text_contrast
-            } else {
-                pal.text
-            }))
-            .checked(selected)
-            .clickable(pal, accessible)
-            .on_press(move |s: &mut Ui| {
-                if !session.is_empty() {
-                    s.send(Command::SessionModel {
-                        session_id: session.clone(),
-                        model: model.clone(),
-                    });
-                }
-            });
-        out = out.child(chip);
-    }
-    out
+    out.hover(pal.hover)
+        .press(pal.pressed)
+        .clickable(pal, label)
 }
 
 fn side_cards(state: &Ui, pal: &Pal) -> El {

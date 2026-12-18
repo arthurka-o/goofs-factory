@@ -15,7 +15,6 @@ pub enum IconName {
     Customize,
     Attention,
     Settings,
-    Goof,
     Plus,
     Refresh,
     Play,
@@ -66,10 +65,6 @@ static ICON_ATTENTION: Icon = icon16(
 static ICON_SETTINGS: Icon = icon16(
     "settings",
     r##"<g fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4h11M2.5 8h11M2.5 12h11"/><circle cx="5.5" cy="4" r="1.5" fill="currentColor" stroke="none"/><circle cx="10.5" cy="8" r="1.5" fill="currentColor" stroke="none"/><circle cx="6.5" cy="12" r="1.5" fill="currentColor" stroke="none"/></g>"##,
-);
-static ICON_GOOF: Icon = icon16(
-    "goof",
-    r##"<g fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M8 1.8l5.2 3v6.4L8 14.2l-5.2-3V4.8L8 1.8Z"/><path d="M2.8 4.8L8 8l5.2-3.2M8 8v6.2"/></g>"##,
 );
 static ICON_PLUS: Icon = icon16(
     "plus",
@@ -146,7 +141,6 @@ impl IconName {
             IconName::Customize => &ICON_CUSTOMIZE,
             IconName::Attention => &ICON_ATTENTION,
             IconName::Settings => &ICON_SETTINGS,
-            IconName::Goof => &ICON_GOOF,
             IconName::Plus => &ICON_PLUS,
             IconName::Refresh | IconName::Reload => &ICON_REFRESH,
             IconName::Play => &ICON_PLAY,

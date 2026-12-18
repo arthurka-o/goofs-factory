@@ -1,22 +1,15 @@
-//! The modal command palette: grouped fuzzy results over goofs, instances, sessions and pages.
+//! The modal command palette: grouped fuzzy results over goofs, instances and pages.
 
 use rune::{El, Key, KeyEvent, Tx, col, el, row, text, text_input};
 
 use super::screens::{Screen, SettingsPage};
-use super::shortcuts::{KEY_SHORTCUT_CUSTOMIZE, KEY_SHORTCUT_NEW_GOOF, KEY_SHORTCUT_SETTINGS};
+use super::shortcuts::{KEY_SHORTCUT_NEW_GOOF, KEY_SHORTCUT_SETTINGS};
 use super::theme::{GROUP, PALETTE_H, PALETTE_W, Pal, ROW_RADIUS, UI, UI_SMALL};
 use super::widgets::{Clickable, IconName, divider, empty, icon_color, keycap};
 use super::{Command, Ui};
 
 /// The group order of the palette when a query is empty.
-const GROUPS: [&str; 6] = [
-    "Commands",
-    "Goofs",
-    "Instances",
-    "Sessions",
-    "Settings",
-    "Integrations",
-];
+const GROUPS: [&str; 5] = ["Commands", "Goofs", "Instances", "Settings", "Integrations"];
 
 /// What selecting one palette entry does.
 #[derive(Clone)]
@@ -33,7 +26,6 @@ enum Action {
     StartInstance(String),
     StopInstance(String),
     OpenOverlay(String),
-    OpenSession(String),
     Command(Command),
 }
 
@@ -97,11 +89,6 @@ fn all_entries(state: &Ui) -> Vec<Entry> {
         ("Go to Dashboard", None, Action::Goto(Screen::Dashboard)),
         ("Go to Library", None, Action::Goto(Screen::Library)),
         ("Go to Goof Studio", None, Action::Goto(Screen::Studio)),
-        (
-            "Go to Customize AI",
-            Some(state.shortcut_label(KEY_SHORTCUT_CUSTOMIZE)),
-            Action::Goto(Screen::Customize),
-        ),
         (
             "Go to Needs attention",
             None,
@@ -199,19 +186,6 @@ fn all_entries(state: &Ui) -> Vec<Entry> {
             )
             .detail("Instance · open the overlay URL")
             .keywords("instance overlay browser open"),
-        );
-    }
-
-    for session in &state.snapshot.sessions {
-        let title = if session.title.trim().is_empty() {
-            session.id.clone()
-        } else {
-            session.title.clone()
-        };
-        entries.push(
-            Entry::new("Sessions", title, Action::OpenSession(session.id.clone()))
-                .detail(format!("Session · {} · {}", session.kind, session.status))
-                .keywords("session customize chat open"),
         );
     }
 
@@ -427,7 +401,6 @@ fn run(state: &mut Ui, entry: &Entry) {
                 },
             );
         }
-        Action::OpenSession(session_id) => state.open_session(session_id),
         Action::Command(command) => state.send(command.clone()),
     }
 }

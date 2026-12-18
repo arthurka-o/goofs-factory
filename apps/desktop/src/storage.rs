@@ -113,6 +113,7 @@ pub struct SessionRecord {
     pub title: Option<String>,
     pub status: String,
     pub model: Option<String>,
+    pub goof_id: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -335,6 +336,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     title TEXT,
     status TEXT NOT NULL,
     model TEXT,
+    goof_id TEXT,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
 );
@@ -437,6 +439,7 @@ impl Storage {
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
         conn.execute_batch(SCHEMA)?;
+        let _ = conn.execute("ALTER TABLE sessions ADD COLUMN goof_id TEXT", []);
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
             path: path.to_path_buf(),
@@ -847,16 +850,18 @@ impl Storage {
     pub fn upsert_session(&self, record: &SessionRecord) -> StorageResult<()> {
         self.with_writer(|conn| {
             conn.execute(
-                "INSERT INTO sessions (id, kind, title, status, model, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                "INSERT INTO sessions (id, kind, title, status, model, goof_id, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
                  ON CONFLICT(id) DO UPDATE SET kind = excluded.kind, title = excluded.title,
-                    status = excluded.status, model = excluded.model, updated_at = excluded.updated_at",
+                    status = excluded.status, model = excluded.model, goof_id = excluded.goof_id,
+                    updated_at = excluded.updated_at",
                 params![
                     record.id,
                     record.kind,
                     record.title,
                     record.status,
                     record.model,
+                    record.goof_id,
                     record.created_at,
                     record.updated_at
                 ],
@@ -869,7 +874,7 @@ impl Storage {
     pub fn session(&self, id: &str) -> StorageResult<Option<SessionRecord>> {
         self.with_writer(|conn| {
             let mut stmt = conn.prepare(
-                "SELECT id, kind, title, status, model, created_at, updated_at FROM sessions WHERE id = ?1",
+                "SELECT id, kind, title, status, model, goof_id, created_at, updated_at FROM sessions WHERE id = ?1",
             )?;
             let record = stmt
                 .query_row(params![id], |row| {
@@ -879,8 +884,9 @@ impl Storage {
                         title: row.get(2)?,
                         status: row.get(3)?,
                         model: row.get(4)?,
-                        created_at: row.get(5)?,
-                        updated_at: row.get(6)?,
+                        goof_id: row.get(5)?,
+                        created_at: row.get(6)?,
+                        updated_at: row.get(7)?,
                     })
                 })
                 .optional()?;
@@ -892,7 +898,7 @@ impl Storage {
     pub fn sessions(&self) -> StorageResult<Vec<SessionRecord>> {
         self.with_writer(|conn| {
             let mut stmt = conn.prepare(
-                "SELECT id, kind, title, status, model, created_at, updated_at FROM sessions ORDER BY created_at, id",
+                "SELECT id, kind, title, status, model, goof_id, created_at, updated_at FROM sessions ORDER BY created_at, id",
             )?;
             let rows = stmt.query_map([], |row| {
                 Ok(SessionRecord {
@@ -901,8 +907,9 @@ impl Storage {
                     title: row.get(2)?,
                     status: row.get(3)?,
                     model: row.get(4)?,
-                    created_at: row.get(5)?,
-                    updated_at: row.get(6)?,
+                    goof_id: row.get(5)?,
+                    created_at: row.get(6)?,
+                    updated_at: row.get(7)?,
                 })
             })?;
             rows.collect::<rusqlite::Result<Vec<_>>>()

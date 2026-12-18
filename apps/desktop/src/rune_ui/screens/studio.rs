@@ -1,14 +1,14 @@
 //! The studio of one goof: its details, its permissions, its panel and the rollback.
 
-use rune::{El, col, row};
+use rune::{El, col, row, text, text_input};
 use serde_json::Value;
 
 use crate::rune_ui::app::{card_header, mono_block, page_header};
-use crate::rune_ui::model::GoofRow;
-use crate::rune_ui::theme::{Pal, Tone};
+use crate::rune_ui::model::{GoofRow, SessionRow};
+use crate::rune_ui::theme::{BUBBLE, MD, Pal, ROW_RADIUS, Tone, UI_MED, UI_SMALL};
 use crate::rune_ui::widgets::{
-    button_state, divider, empty, key_value, list_row, neutral_button, neutral_button_state,
-    section, status_dot, titled_card,
+    Clickable, badge, button_state, divider, empty, key_value, list_row, neutral_button,
+    neutral_button_state, prose, section, status_dot, titled_card,
 };
 use crate::rune_ui::{Command, Layout, Ui, panel_host};
 
@@ -20,7 +20,7 @@ pub fn view(state: &Ui, pal: &Pal, _layout: Layout) -> El {
             .h_full()
             .gap(8.0)
             .child(page_header(pal, "Goof Studio", "", vec![]))
-            .child(empty(pal, "Pick a goof in the sidebar"));
+            .child(empty(pal, "Open a goof from the Dashboard or Library"));
     };
 
     let validate_id = goof.id.clone();
@@ -114,6 +114,7 @@ pub fn view(state: &Ui, pal: &Pal, _layout: Layout) -> El {
     });
 
     let mut body = col().w_full().gap(8.0);
+    body = body.child(change_card(state, pal, goof));
     body = body.child(panel_card(state, pal, goof));
     body = body.child(details_card(state, pal, goof));
     body = body.child(permissions_card(pal, goof));
@@ -126,6 +127,183 @@ pub fn view(state: &Ui, pal: &Pal, _layout: Layout) -> El {
             .min_h(0.0)
             .grow(1.0),
     )
+}
+
+fn focused_session_for<'a>(state: &'a Ui, goof: &GoofRow) -> Option<&'a SessionRow> {
+    let id = state.focus.session_id.as_deref()?;
+    state
+        .snapshot
+        .sessions
+        .iter()
+        .find(|session| session.id == id && session.goof_id.as_deref() == Some(goof.id.as_str()))
+}
+
+fn session_tone(status: &str) -> Tone {
+    match status {
+        "running" | "waiting_approval" => Tone::Success,
+        "failed" | "error" => Tone::Danger,
+        "cancelled" => Tone::Warning,
+        _ => Tone::Muted,
+    }
+}
+
+fn change_card(state: &Ui, pal: &Pal, goof: &GoofRow) -> El {
+    let session = focused_session_for(state, goof);
+    let running = session
+        .map(|session| matches!(session.status.as_str(), "running" | "waiting_approval"))
+        .unwrap_or(false);
+    let mut out = titled_card(
+        pal,
+        "Ask for a change",
+        Some("Describe what should be different; nothing changes until you accept it."),
+    );
+    if session.is_some() {
+        if state.snapshot.messages.is_empty() {
+            out = out.child(status_dot(
+                pal,
+                if running {
+                    "Working on the change…"
+                } else {
+                    "No change asked yet"
+                },
+                if running { Tone::Success } else { Tone::Muted },
+            ));
+        } else {
+            let mut messages = col().w_full().min_w(0.0).gap(8.0);
+            for message in &state.snapshot.messages {
+                let body = message.content.clone();
+                if message.role == "user" {
+                    messages = messages.child(
+                        col().w_full().items_end().child(
+                            row()
+                                .max_w(560.0)
+                                .min_w(0.0)
+                                .shrink()
+                                .px(10.0)
+                                .py(6.0)
+                                .radius(10.0)
+                                .fill(pal.layer2)
+                                .child(text(body).font(BUBBLE).color(pal.text).wrap()),
+                        ),
+                    );
+                } else if message.role == "system" || message.role == "tool" {
+                    messages = messages.child(
+                        text(body)
+                            .font(UI_SMALL)
+                            .color(pal.text_muted)
+                            .w_full()
+                            .min_w(0.0)
+                            .wrap(),
+                    );
+                } else {
+                    messages = messages.child(prose(pal, &body));
+                }
+            }
+            out = out.child(
+                messages
+                    .max_h(240.0)
+                    .shrink()
+                    .scroll(rune::ScrollSpec::stick_bottom()),
+            );
+        }
+    } else {
+        out = out.child(status_dot(pal, "No change asked yet", Tone::Muted));
+    }
+    let placeholder = "e.g. make the winner's name bigger and clear it after 10s";
+    out = out.child(
+        text_input(&state.composer, MD)
+            .key("studio.change")
+            .w_full()
+            .min_w(0.0)
+            .min_h(56.0)
+            .max_h(140.0)
+            .px(8.0)
+            .py(6.0)
+            .radius(ROW_RADIUS)
+            .fill(pal.bg_base)
+            .border(1.0, pal.border_base)
+            .placeholder(placeholder, pal.text_faint)
+            .role("textbox")
+            .label("Ask for a change")
+            .focus_ring(2.0, 1.0, pal.border_focus)
+            .on_edit(|s: &mut Ui| &mut s.composer),
+    );
+    let has_text = !state.composer.text.trim().is_empty();
+    let goof_id = goof.id.clone();
+    let goof_name = goof.name.clone();
+    let mut actions = row()
+        .w_full()
+        .min_w(0.0)
+        .gap(8.0)
+        .items_center()
+        .flex_wrap();
+    if let Some(session) = session {
+        actions = actions
+            .child(badge(pal, &session.status, session_tone(&session.status)))
+            .child(
+                text(format!("v{}", goof.version))
+                    .font(UI_SMALL)
+                    .color(pal.text_faint),
+            );
+    }
+    actions = actions.child(row().grow(1.0).min_w(0.0));
+    if running {
+        let session_id = session
+            .map(|session| session.id.clone())
+            .unwrap_or_default();
+        let queue_key = format!("queue:{}", session_id);
+        let cancel_key = format!("cancel:{}", session_id);
+        let cancel_id = session_id.clone();
+        actions = actions
+            .child(
+                primary_action(pal, "Queue", has_text, state.is_pending(&queue_key))
+                    .on_press(move |s: &mut Ui| s.send_goof_message(&goof_id, &goof_name)),
+            )
+            .child(
+                neutral_button_state(pal, "Stop", state.is_pending(&cancel_key)).on_press(
+                    move |s: &mut Ui| {
+                        s.dispatch(
+                            format!("cancel:{}", cancel_id),
+                            Command::SessionCancel {
+                                session_id: cancel_id.clone(),
+                            },
+                        );
+                    },
+                ),
+            );
+    } else {
+        let pending_key = session
+            .map(|session| format!("send:{}", session.id))
+            .unwrap_or_else(|| "session-create".to_string());
+        actions = actions.child(
+            primary_action(pal, "Send", has_text, state.is_pending(&pending_key))
+                .on_press(move |s: &mut Ui| s.send_goof_message(&goof_id, &goof_name)),
+        );
+    }
+    out.child(actions)
+}
+
+fn primary_action(pal: &Pal, label: &str, enabled: bool, pending: bool) -> El {
+    let dimmed = !enabled || pending;
+    let mut out = row()
+        .h(28.0)
+        .px(11.0)
+        .gap(6.0)
+        .items_center()
+        .radius(ROW_RADIUS)
+        .fill(if dimmed { pal.layer3 } else { pal.accent });
+    let ink = if dimmed {
+        pal.text_faint
+    } else {
+        pal.text_contrast
+    };
+    out = out.child(text(label).font(UI_MED).color(ink));
+    if pending {
+        out = out.child(text("…").font(UI_MED).color(pal.text_faint));
+    }
+    out.hover(pal.hover)
+        .press(pal.pressed)
+        .clickable(pal, label)
 }
 
 /// The goof the studio shows.

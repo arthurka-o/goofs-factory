@@ -324,41 +324,6 @@ fn sidebar(state: &Ui, pal: &Pal, _layout: Layout) -> El {
         }
     }
 
-    let goofs = &state.snapshot.goofs;
-    if !goofs.is_empty() {
-        lists = lists.child(section(pal, "GOOFS"));
-        for goof in goofs {
-            let id = goof.id.clone();
-            let running = state
-                .snapshot
-                .instances
-                .iter()
-                .any(|instance| instance.goof_id == goof.id && instance.status == "running");
-            let trailing = if let Some(error) = goof.generated_error.as_ref() {
-                let _ = error;
-                Some(("error", Tone::Danger))
-            } else if running {
-                Some(("running", Tone::Success))
-            } else if goof.stale {
-                Some(("stale", Tone::Warning))
-            } else if attention_for(state, &goof.id, None) > 0 {
-                Some(("attention", Tone::Warning))
-            } else {
-                None
-            };
-            lists = lists.child(
-                nav_row_icon(
-                    pal,
-                    IconName::Goof,
-                    &goof.name,
-                    state.focus.goof_id.as_deref() == Some(id.as_str()),
-                    None,
-                    trailing,
-                )
-                .on_press(move |s: &mut Ui| s.open_goof(&id)),
-            );
-        }
-    }
     out = out.child(
         lists
             .scroll(rune::ScrollSpec::default())

@@ -396,38 +396,45 @@ impl Ui {
         self.goto(Screen::Settings);
     }
 
-    /// Opens Customize AI and creates one new goof session.
+    /// Sends the user to the Dashboard, the one place a new goof starts.
     pub fn new_goof(&mut self) {
-        if !self.begin_action("session-create") {
-            return;
-        }
-        self.goto(Screen::Customize);
-        self.send(Command::SessionCreate {
-            title: "New goof".to_string(),
-            prompt: None,
-        });
+        self.goto(Screen::Dashboard);
     }
 
-    /// Starts a new agent session from the Dashboard prompt.
+    /// Starts creating a new goof from the Dashboard prompt.
     pub fn build_goof(&mut self) {
         let prompt = self.dashboard_prompt.text.trim().to_string();
         if prompt.is_empty() || !self.begin_action("session-create") {
             return;
         }
         self.dashboard_prompt = TextEdit::default();
+        self.composer = TextEdit::default();
         let title = prompt_title(&prompt);
         self.goto(Screen::Customize);
         self.send(Command::SessionCreate {
             title,
             prompt: Some(prompt),
+            goof_id: None,
         });
+    }
+
+    /// The latest conversation bound to one goof, if any.
+    fn session_for_goof(&self, goof_id: &str) -> Option<String> {
+        self.snapshot
+            .sessions
+            .iter()
+            .filter(|session| session.goof_id.as_deref() == Some(goof_id))
+            .max_by_key(|session| session.updated_at)
+            .map(|session| session.id.clone())
     }
 
     /// Focuses one goof and opens its studio.
     pub fn open_goof(&mut self, goof_id: &str) {
+        let session_id = self.session_for_goof(goof_id);
         self.focus.goof_id = Some(goof_id.to_string());
+        self.focus.session_id = session_id.clone();
         self.send(Command::Focus {
-            session_id: self.focus.session_id.clone(),
+            session_id,
             goof_id: Some(goof_id.to_string()),
             instance_id: self.focus.instance_id.clone(),
         });
@@ -436,22 +443,91 @@ impl Ui {
 
     /// Focuses one instance through its goof and opens its studio.
     pub fn open_instance(&mut self, instance_id: &str, goof_id: &str) {
+        let session_id = self.session_for_goof(goof_id);
+        self.focus.session_id = session_id.clone();
         self.focus.instance_id = Some(instance_id.to_string());
         self.focus.goof_id = Some(goof_id.to_string());
         self.send(Command::Focus {
-            session_id: self.focus.session_id.clone(),
+            session_id,
             goof_id: Some(goof_id.to_string()),
             instance_id: Some(instance_id.to_string()),
         });
         self.goto(Screen::Studio);
     }
 
-    /// Focuses one session and opens Customize AI.
+    /// Asks the agent to change one goof from its studio.
+    pub fn send_goof_message(&mut self, goof_id: &str, goof_name: &str) {
+        let text = self.composer.text.trim().to_string();
+        if text.is_empty() {
+            return;
+        }
+        let session = self.session_for_goof(goof_id).and_then(|id| {
+            self.snapshot
+                .sessions
+                .iter()
+                .find(|session| session.id == id)
+                .cloned()
+        });
+        if let Some(session) = session {
+            let running = matches!(session.status.as_str(), "running" | "waiting_approval");
+            let key = if running {
+                format!("queue:{}", session.id)
+            } else {
+                format!("send:{}", session.id)
+            };
+            if !self.begin_action(key) {
+                return;
+            }
+            self.composer = TextEdit::default();
+            self.focus.session_id = Some(session.id.clone());
+            self.focus.goof_id = Some(goof_id.to_string());
+            self.send(Command::Focus {
+                session_id: Some(session.id.clone()),
+                goof_id: Some(goof_id.to_string()),
+                instance_id: self.focus.instance_id.clone(),
+            });
+            if running {
+                self.send(Command::SessionQueue {
+                    session_id: session.id,
+                    text,
+                });
+            } else {
+                self.send(Command::SessionSend {
+                    session_id: session.id,
+                    text,
+                    model: session.model,
+                });
+            }
+            return;
+        }
+        if !self.begin_action("session-create") {
+            return;
+        }
+        self.composer = TextEdit::default();
+        self.focus.goof_id = Some(goof_id.to_string());
+        self.send(Command::SessionCreate {
+            title: goof_name.to_string(),
+            prompt: Some(text),
+            goof_id: Some(goof_id.to_string()),
+        });
+    }
+
+    /// Focuses one session and opens the screen it belongs to.
     pub fn open_session(&mut self, session_id: &str) {
+        if let Some(session) = self
+            .snapshot
+            .sessions
+            .iter()
+            .find(|session| session.id == session_id)
+            && let Some(goof_id) = session.goof_id.clone()
+        {
+            self.open_goof(&goof_id);
+            return;
+        }
         self.focus.session_id = Some(session_id.to_string());
         self.send(Command::Focus {
             session_id: Some(session_id.to_string()),
-            goof_id: self.focus.goof_id.clone(),
+            goof_id: None,
             instance_id: self.focus.instance_id.clone(),
         });
         self.goto(Screen::Customize);
@@ -750,10 +826,6 @@ fn on_key(state: &mut Ui, event: &KeyEvent, tx: &mut Tx) -> bool {
     }
     if shortcuts::matches(&rows, shortcuts::KEY_SHORTCUT_NEW_GOOF, event, tx) {
         state.new_goof();
-        return true;
-    }
-    if shortcuts::matches(&rows, shortcuts::KEY_SHORTCUT_CUSTOMIZE, event, tx) {
-        state.goto(Screen::Customize);
         return true;
     }
     if shortcuts::matches(&rows, shortcuts::KEY_SHORTCUT_SETTINGS, event, tx) {

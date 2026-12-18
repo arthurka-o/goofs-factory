@@ -6,7 +6,6 @@ use super::model::{CoreCtx, ShortcutRow};
 
 pub const KEY_SHORTCUT_PALETTE: &str = "ui.shortcut.palette";
 pub const KEY_SHORTCUT_NEW_GOOF: &str = "ui.shortcut.newGoof";
-pub const KEY_SHORTCUT_CUSTOMIZE: &str = "ui.shortcut.customize";
 pub const KEY_SHORTCUT_SETTINGS: &str = "ui.shortcut.settings";
 pub const KEY_SHORTCUT_QUIT: &str = "ui.shortcut.quit";
 
@@ -26,11 +25,6 @@ const DEFS: &[Def] = &[
         key: KEY_SHORTCUT_NEW_GOOF,
         label: "New goof",
         default: "mod+n",
-    },
-    Def {
-        key: KEY_SHORTCUT_CUSTOMIZE,
-        label: "Customize AI",
-        default: "mod+/",
     },
     Def {
         key: KEY_SHORTCUT_SETTINGS,

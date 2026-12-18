@@ -34,7 +34,7 @@ impl Screen {
             Screen::Dashboard => "Dashboard",
             Screen::Library => "Library",
             Screen::Studio => "Goof Studio",
-            Screen::Customize => "Customize AI",
+            Screen::Customize => "Creating a goof",
             Screen::Attention => "Needs attention",
             Screen::Settings => "Settings",
         }
@@ -46,7 +46,7 @@ impl Screen {
             Screen::Dashboard => "",
             Screen::Library => "",
             Screen::Studio => "",
-            Screen::Customize => "\u{2318}/",
+            Screen::Customize => "",
             Screen::Attention => "",
             Screen::Settings => "\u{2318},",
         }

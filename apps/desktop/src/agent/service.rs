@@ -189,6 +189,7 @@ impl AgentService {
             title,
             status: SessionStatus::Idle,
             model,
+            goof_id: None,
             messages: Vec::new(),
             created_at: now,
             updated_at: now,
@@ -221,6 +222,7 @@ impl AgentService {
             title: record.title,
             status: SessionStatus::parse(&record.status).unwrap_or(SessionStatus::Idle),
             model: record.model,
+            goof_id: record.goof_id,
             messages,
             created_at: record.created_at,
             updated_at: record.updated_at,
@@ -239,7 +241,7 @@ impl AgentService {
     fn session_records(&self) -> AgentResult<Vec<SessionRecord>> {
         let records = self.inner.storage.with_writer(|conn| {
             let mut stmt = conn.prepare(
-                "SELECT id, kind, title, status, model, created_at, updated_at FROM sessions ORDER BY created_at, id",
+                "SELECT id, kind, title, status, model, goof_id, created_at, updated_at FROM sessions ORDER BY created_at, id",
             )?;
             let rows = stmt.query_map([], |row| {
                 Ok(SessionRecord {
@@ -248,8 +250,9 @@ impl AgentService {
                     title: row.get(2)?,
                     status: row.get(3)?,
                     model: row.get(4)?,
-                    created_at: row.get(5)?,
-                    updated_at: row.get(6)?,
+                    goof_id: row.get(5)?,
+                    created_at: row.get(6)?,
+                    updated_at: row.get(7)?,
                 })
             })?;
             rows.collect::<rusqlite::Result<Vec<_>>>()
@@ -264,10 +267,19 @@ impl AgentService {
             title: session.title.clone(),
             status: session.status.as_str().to_string(),
             model: session.model.clone(),
+            goof_id: session.goof_id.clone(),
             created_at: session.created_at,
             updated_at: session.updated_at,
         })?;
         Ok(())
+    }
+
+    /// Binds one session to the goof it creates or changes.
+    pub fn bind_session_goof(&self, session_id: &str, goof_id: &str) -> AgentResult<Session> {
+        let mut session = self.session(session_id)?;
+        session.goof_id = Some(goof_id.to_string());
+        self.store_session(&session)?;
+        Ok(session)
     }
 
     fn append_message(
