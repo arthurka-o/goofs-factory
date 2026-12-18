@@ -7,7 +7,7 @@ export default async function run() {
   const curated = tempDir("goofs-e2e-curated-src-");
   const profile = tempDir("goofs-e2e-curated-");
   mkdirSync(join(curated, "goofs"), { recursive: true });
-  const ids = ["chat-chaos-meter", "sub-goal-tracker"];
+  const ids = ["chat-chaos-meter", "rps-battle-royale"];
   for (const id of ids) {
     cpSync(join(repoRoot, "goofs", id), join(curated, "goofs", id), { recursive: true });
   }
@@ -23,7 +23,7 @@ export default async function run() {
       const edited = await desktop.rpc("goofs.edit", { goofId: id });
       assert(edited.origin === "workspace" && edited.lineage?.kind === "curated", "editing " + id + " creates a curated copy");
     }
-    const keptPath = join(profile, "workspace", "goofs", "sub-goal-tracker", "controls.ts");
+    const keptPath = join(profile, "workspace", "goofs", "rps-battle-royale", "controls.ts");
     const userEdit = readFileSync(keptPath, "utf8") + "\n// user edit kept\n";
     writeFileSync(keptPath, userEdit);
     await desktop.close({ keepProfile: true });
@@ -40,8 +40,8 @@ export default async function run() {
     assert(refreshedControls.includes("curated refresh chat-chaos-meter"), "the refreshed copy carries the new builtin bytes");
     const keptControls = readFileSync(keptPath, "utf8");
     assert(keptControls === userEdit && !keptControls.includes("curated refresh"), "a user-edited curated copy is not overwritten by a refresh");
-    const keptLineage = JSON.parse(readFileSync(join(profile, "workspace", "goofs", "sub-goal-tracker", "lineage.json"), "utf8"));
-    assert(keptLineage.kind === "curated" && keptLineage.parentId === "sub-goal-tracker", "the refreshed lineage names the curated parent");
+    const keptLineage = JSON.parse(readFileSync(join(profile, "workspace", "goofs", "rps-battle-royale", "lineage.json"), "utf8"));
+    assert(keptLineage.kind === "curated" && keptLineage.parentId === "rps-battle-royale", "the refreshed lineage names the curated parent");
   } finally {
     await desktop.close();
     rmSync(curated, { recursive: true, force: true });

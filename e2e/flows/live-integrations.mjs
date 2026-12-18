@@ -177,6 +177,12 @@ export default async function run() {
     const reconnected = await desktop.rpc("obs.connect", { url: obs.url, writeMode: "Live" });
     assert(reconnected.connected === true && reconnected.state.current_scene === "Scene", "live OBS reconnects with the stored password");
 
+    const goalSource = join(repoRoot, "e2e", "fixtures", "sub-goal-tracker");
+    const goalDest = join(desktop.profile, "workspace", "goofs", "sub-goal-tracker");
+    mkdirSync(goalDest, { recursive: true });
+    cpSync(goalSource, goalDest, { recursive: true });
+    const goalValidation = await desktop.rpc("goofs.validate", { goofId: "sub-goal-tracker" });
+    assert(goalValidation.ok === true, "the Twitch goal fixture validates");
     await desktop.rpc("instances.create", { goofId: "sub-goal-tracker", id: "sg" });
     await desktop.rpc("instances.start", { instanceId: "sg" });
     const connected = await desktop.rpc("twitch.connect", {

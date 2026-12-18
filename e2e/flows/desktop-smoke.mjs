@@ -39,7 +39,7 @@ export default async function run() {
 
     const listed = await desktop.rpc("goofs.list");
     const ids = listed.goofs.map((goof) => goof.id).sort();
-    assertEqual(ids, ["chat-chaos-meter", "rps-battle-royale", "sub-goal-tracker"], "the three curated goofs are listed");
+    assertEqual(ids, ["chat-chaos-meter", "rps-battle-royale"], "the two curated goofs are listed");
     for (const goof of listed.goofs) {
       assert(goof.origin === "builtin" && goof.readOnly === true && !goof.lineage, "curated goof " + goof.id + " stays read-only in resources");
       assert(!existsSync(join(desktop.profile, "workspace", "goofs", goof.id)), "curated goof " + goof.id + " is not copied into the workspace at startup");
@@ -53,13 +53,13 @@ export default async function run() {
     const edited = await desktop.rpc("goofs.edit", { goofId: "rps-battle-royale" });
     assert(edited.origin === "workspace" && edited.readOnly === false && edited.lineage?.kind === "curated" && edited.lineage.parentId === "rps-battle-royale", "editing a curated goof materializes a workspace copy with lineage");
     assert(existsSync(join(desktop.profile, "workspace", "goofs", "rps-battle-royale", "goof.json")), "the editable copy lands in the workspace");
-    const controls = readFileSync(join(repoRoot, "goofs", "sub-goal-tracker", "controls.ts"), "utf8");
-    await desktop.rpc("agent.workspace.write", { path: "goofs/sub-goal-tracker/controls.ts", content: controls });
+    const controls = readFileSync(join(repoRoot, "goofs", "chat-chaos-meter", "controls.ts"), "utf8");
+    await desktop.rpc("agent.workspace.write", { path: "goofs/chat-chaos-meter/controls.ts", content: controls });
     const afterWrite = await desktop.rpc("goofs.list");
-    const editedByAgent = afterWrite.goofs.find((goof) => goof.id === "sub-goal-tracker");
+    const editedByAgent = afterWrite.goofs.find((goof) => goof.id === "chat-chaos-meter");
     assert(editedByAgent.origin === "workspace" && editedByAgent.lineage?.kind === "curated", "a workspace edit copies a curated goof on first write");
-    assert(existsSync(join(desktop.profile, "workspace", "goofs", "sub-goal-tracker", "controls.ts")), "the first edit file is stored in the workspace copy");
-    assertEqual(editedByAgent.treeSha256, listed.goofs.find((goof) => goof.id === "sub-goal-tracker").treeSha256, "an unchanged write keeps the curated tree contents");
+    assert(existsSync(join(desktop.profile, "workspace", "goofs", "chat-chaos-meter", "controls.ts")), "the first edit file is stored in the workspace copy");
+    assertEqual(editedByAgent.treeSha256, listed.goofs.find((goof) => goof.id === "chat-chaos-meter").treeSha256, "an unchanged write keeps the curated tree contents");
 
     const health = await waitForHealth(desktop.ready.url);
     assert(health.ok === true && typeof health.appRelease === "string", "/health reports ok and a release");
@@ -71,7 +71,7 @@ export default async function run() {
     assert(created.status === "stopped" && created.state.meter === 0 && created.capability, "chat-chaos-meter instance is created stopped with a capability");
     const started = await desktop.rpc("instances.start", { instanceId: "ccm" });
     assert(started.status === "running", "chat-chaos-meter starts running");
-    for (const [goofId, instanceId] of [["rps-battle-royale", "rps"], ["sub-goal-tracker", "sg"]]) {
+    for (const [goofId, instanceId] of [["rps-battle-royale", "rps"]]) {
       const instance = await desktop.rpc("instances.create", { goofId, id: instanceId });
       const running = await desktop.rpc("instances.start", { instanceId });
       assert(instance.status === "stopped" && running.status === "running", goofId + " instance starts");

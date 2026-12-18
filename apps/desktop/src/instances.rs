@@ -1252,7 +1252,7 @@ impl InstanceManager {
         }))
     }
 
-    /// Pushes a Twitch event into every running instance; chat reaches both chat and event listeners.
+    /// Pushes a Twitch event into every running instance; chat arrives as a chat event.
     pub fn deliver_twitch_event(&self, kind: &str, payload: Value) -> Value {
         let ids: Vec<String> = {
             let map = self.lock();
@@ -1267,21 +1267,15 @@ impl InstanceManager {
         );
         let mut updated = Vec::new();
         for id in ids {
-            let mut delivered = false;
-            if chat_kind {
-                let chat = chat_event_from_twitch_payload(&payload);
-                if self.apply_event(&id, chat, now_ms()).is_ok() {
-                    delivered = true;
+            let event = if chat_kind {
+                chat_event_from_twitch_payload(&payload)
+            } else {
+                HostEvent::Twitch {
+                    kind: kind.to_string(),
+                    payload: payload.clone(),
                 }
-            }
-            let event = HostEvent::Twitch {
-                kind: kind.to_string(),
-                payload: payload.clone(),
             };
             if self.apply_event(&id, event, now_ms()).is_ok() {
-                delivered = true;
-            }
-            if delivered {
                 updated.push(id);
             }
         }

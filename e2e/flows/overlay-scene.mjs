@@ -271,6 +271,12 @@ export default async function run() {
       genWs.close();
     }
 
+    const goalSource = join(repoRoot, "e2e", "fixtures", "sub-goal-tracker");
+    const goalDest = join(desktop.profile, "workspace", "goofs", "sub-goal-tracker");
+    mkdirSync(goalDest, { recursive: true });
+    cpSync(goalSource, goalDest, { recursive: true });
+    const goalValidation = await desktop.rpc("goofs.validate", { goofId: "sub-goal-tracker" });
+    assert(goalValidation.ok === true, "the goal fixture validates");
     const sg = await desktop.rpc("instances.create", { goofId: "sub-goal-tracker", id: "sg" });
     await desktop.rpc("instances.start", { instanceId: "sg" });
     await desktop.rpc("instances.controls.set", { instanceId: "sg", controlId: "goal", value: 1 });
