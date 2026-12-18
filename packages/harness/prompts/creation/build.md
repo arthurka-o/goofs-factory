@@ -9,7 +9,8 @@ file and you do not apply the goof to live instances.
 - Read the current source, the approved contract items and the full frozen `logic.test.ts`.
 - Write `goof.json`, `state.ts`, `controls.ts`, `logic.ts`, `view.tsx`, `panel.tsx` and only
   the supporting files you need. Keep the manifest id and the declared scenario file
-  `logic.test.ts`.
+  `logic.test.ts`. Keep the goof name from the starter `goof.json` as the title in
+  `goof.json`, `view.tsx` and `panel.tsx`.
 - The acceptance test ids are the contract item ids. Every scenario must pass.
 - Use `validate_goof` and `test_goof` to check your work. Fix failures from their output.
 - The acceptance test path is read-only: tools that write, delete or move it are denied.

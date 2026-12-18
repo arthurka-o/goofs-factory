@@ -61,8 +61,9 @@ pub fn user_prompt(contract: &Contract, goof_id: &str, acceptance_source: &str) 
             })
         })
         .collect::<Vec<_>>();
+    let name = contract.name.as_deref().unwrap_or(goof_id);
     format!(
-        "Implement the goof \"{goof_id}\" in the workspace.\n\nApproved contract items:\n{}\n\nFrozen logic.test.ts (read-only; every scenario must pass):\n\n{acceptance_source}\n\nWhen the source is ready, call finish with a short summary and caveats.",
+        "Implement the goof \"{goof_id}\" in the workspace. Keep the goof name \"{name}\" in goof.json, view.tsx and panel.tsx.\n\nApproved contract items:\n{}\n\nFrozen logic.test.ts (read-only; every scenario must pass):\n\n{acceptance_source}\n\nWhen the source is ready, call finish with a short summary and caveats.",
         serde_json::to_string_pretty(&items).unwrap_or_default()
     )
 }
@@ -94,8 +95,9 @@ pub fn revision_user_prompt(
             })
         })
         .collect::<Vec<_>>();
+    let name = contract.name.as_deref().unwrap_or(goof_id);
     format!(
-        "Revise the goof \"{goof_id}\" in the workspace. The workspace starts from the current accepted goof.\n\nApproved contract items:\n{}\n\nChanged or new scenario ids (editable): {}\nUnchanged scenario ids (keep their scenario objects verbatim): {}\nRemoved scenario ids: {}\n\nlogic.test.ts (every active scenario must pass):\n\n{acceptance_source}\n\nWhen the source is ready, call finish with a short summary and caveats.",
+        "Revise the goof \"{goof_id}\" in the workspace. Keep the goof name \"{name}\" in goof.json, view.tsx and panel.tsx. The workspace starts from the current accepted goof.\n\nApproved contract items:\n{}\n\nChanged or new scenario ids (editable): {}\nUnchanged scenario ids (keep their scenario objects verbatim): {}\nRemoved scenario ids: {}\n\nlogic.test.ts (every active scenario must pass):\n\n{acceptance_source}\n\nWhen the source is ready, call finish with a short summary and caveats.",
         serde_json::to_string_pretty(&items).unwrap_or_default(),
         serde_json::to_string(
             &plan

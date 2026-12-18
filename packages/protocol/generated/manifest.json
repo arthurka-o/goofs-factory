@@ -7,12 +7,12 @@
       "bytes": 11825
     },
     "../harness/prompts/panel.md": {
-      "sha256": "d1f08090123c0f9b7698e8c936a3c2622adbeb46d65c7a4497d26306959aa8df",
-      "bytes": 1165
+      "sha256": "0821f1485df52ed44cd06cabe0e37c85b34829d96a9ad22ebcf8fad70f1393eb",
+      "bytes": 2140
     },
     "../harness/prompts/view.md": {
-      "sha256": "31f413e36203200c26dc691141ae1271569103a57bc6f59d05293a66fbe773bd",
-      "bytes": 1231
+      "sha256": "0ef1c3311e3b0d6cd8b16c3e388104f47b8bf661d58f9f74de180b00f7c40828",
+      "bytes": 1436
     },
     "../harness/src/metadata.generated.ts": {
       "sha256": "7a1811fed780875268b9e02868b0d2490dd4b9daa808cd91c8b943e3e6da5e62",

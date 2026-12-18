@@ -26,7 +26,10 @@ The context:
 
 - `ctx.nextEvent()` pulls the next host event; it resolves to `null` when the stream ends.
 - `ctx.clock.now()` returns host time in milliseconds. Each event carries `atMs`.
-- `ctx.controls` holds the current control values; changes arrive as `{ type: "control", id, value }`.
+- Events have type `chat`, `control`, `timer`, `tick`, `scene` or `custom`.
+- `ctx.controls` holds the current control values. Control changes and panel buttons arrive as
+  `{ type: "control", id, value }`; a panel button with `action="action.reset"` arrives with
+  `id: "reset"` and `value: true`.
 - Bindings take one request object and return a promise:
   - `await ctx.chat.send({ body })`
   - `await ctx.twitch.chat.read({ limit })`
