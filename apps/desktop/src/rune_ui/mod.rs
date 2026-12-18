@@ -4,6 +4,7 @@ mod alerts;
 mod app;
 #[allow(clippy::disallowed_types)]
 mod bridge;
+mod cards;
 #[cfg(feature = "test-tooling")]
 pub mod headless;
 mod model;
@@ -190,6 +191,10 @@ pub struct Ui {
     next_toast_id: u64,
     /// The validation error of the library import path.
     pub import_error: Option<String>,
+    /// Whether the Library import form is open.
+    pub library_import_open: bool,
+    /// Whether the Library shows per-goof management actions.
+    pub library_manage: bool,
     /// What the window looks at.
     pub focus: Focus,
     /// The selected Settings page.
@@ -244,6 +249,8 @@ impl Ui {
             now: 0.0,
             next_toast_id: 1,
             import_error: None,
+            library_import_open: false,
+            library_manage: false,
             focus: Focus::default(),
             settings_page: SettingsPage::General,
             integrations_open: false,
