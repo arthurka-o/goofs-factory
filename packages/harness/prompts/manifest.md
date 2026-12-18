@@ -14,7 +14,7 @@ Write `goof.json` for a Goofs Factory goof.
       "controls": "controls.ts",
       "view": "view.tsx",
       "panel": "panel.tsx",
-      "permissions": [{ "action": "twitch.chat.read", "resource": "channel", "effect": "allow" }],
+      "permissions": [{ "action": "twitch.chat.read", "resource": "twitch/chat", "effect": "allow" }],
       "integrations": ["twitch"],
       "scenarios": ["logic.test.ts"]
     }
@@ -25,7 +25,10 @@ Rules:
 - `version` is semver. There is no compatibility range and no SDK version field.
 - Every path is relative to the goof directory. No absolute paths, no `..`.
 - `permissions` list the host capabilities the goof needs. `action` is one of the host binding
-  ids, `resource` names what is touched, `effect` is `allow`, `ask` or `deny`.
+  ids and `resource` must be that binding's resource: `twitch/chat`, `twitch/stream`,
+  `twitch/events`, `twitch/poll`, `twitch/prediction`, `twitch/points`, `tts`, `llm`,
+  `obs`, `obs/scene`, `obs/input`, `obs/filter`, `chat`, `audio/<cue>`, or
+  `scene/<sceneId>`. `effect` is `allow`, `ask` or `deny`.
 - `integrations` is a subset of `twitch`, `tts`, `llm`, `obs`, `host`, `audio`, `scene`,
   `workspace`.
 - Ask for nothing the goof does not use. The desktop asks the streamer to consent per permission.

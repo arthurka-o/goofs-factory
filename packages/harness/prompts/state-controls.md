@@ -26,7 +26,8 @@ is the contract the host validates every publish against, so it must be exact:
 Allowed schema keywords: `type`, `properties`, `required`, `additionalProperties` (false only),
 `items`, `enum`, `const`, `default`, `description`, `title`, `minimum`, `maximum`,
 `exclusiveMinimum`, `exclusiveMaximum`, `minLength`, `maxLength`, `nullable`. Any other
-keyword is rejected. There are no regular expressions and no formats.
+keyword is rejected. There are no regular expressions and no formats. Store lists and per-item
+records as arrays of objects with fixed keys; object schemas are closed and reject dynamic keys.
 
 `controls.ts` exports the streamer-facing controls:
 
