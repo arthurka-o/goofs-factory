@@ -89,9 +89,19 @@ pub fn view(state: &Ui, pal: &Pal, _layout: Layout) -> El {
             },
         ));
     }
+    if !goof.read_only {
+        let rename_id = goof.id.clone();
+        actions.push(
+            neutral_button(pal, "Rename")
+                .on_press(move |s: &mut Ui| s.begin_goof_rename(&rename_id)),
+        );
+    }
     let header = page_header(pal, &goof.name, &goof.version, actions);
 
     let mut body = col().w_full().gap(8.0);
+    if state.renaming_goof.as_deref() == Some(goof.id.as_str()) {
+        body = body.child(rename_card(state, pal, goof));
+    }
     if let Some(card) = panel_card(state, pal, goof) {
         body = body.child(card);
     }
@@ -106,6 +116,48 @@ pub fn view(state: &Ui, pal: &Pal, _layout: Layout) -> El {
             .min_h(0.0)
             .grow(1.0),
     )
+}
+
+fn rename_card(state: &Ui, pal: &Pal, goof: &GoofRow) -> El {
+    let mut out = titled_card(
+        pal,
+        "Rename goof",
+        Some("The name is shown in the Dashboard, Library and Studio."),
+    );
+    out = out.child(
+        text_input(state.input("studio.name"), MD)
+            .key("studio.name")
+            .w_full()
+            .min_w(0.0)
+            .h(32.0)
+            .px(8.0)
+            .radius(ROW_RADIUS)
+            .fill(pal.bg_base)
+            .border(1.0, pal.border_base)
+            .color(pal.text)
+            .placeholder("Goof name", pal.text_faint)
+            .role("textbox")
+            .label("Goof name")
+            .focus_ring(2.0, 1.0, pal.border_focus)
+            .on_edit(|s: &mut Ui| s.input_mut("studio.name")),
+    );
+    let save_id = goof.id.clone();
+    let save_key = format!("rename:{}", goof.id);
+    out = out.child(
+        row()
+            .w_full()
+            .min_w(0.0)
+            .gap(8.0)
+            .items_center()
+            .flex_wrap()
+            .child(el().grow(1.0))
+            .child(neutral_button(pal, "Cancel name").on_press(|s: &mut Ui| s.cancel_goof_rename()))
+            .child(
+                button_state(pal, "Save name", state.is_pending(&save_key))
+                    .on_press(move |s: &mut Ui| s.save_goof_rename(&save_id)),
+            ),
+    );
+    out
 }
 
 fn change_card(state: &Ui, pal: &Pal, goof: &GoofRow) -> El {
@@ -332,11 +384,19 @@ fn panel_card(state: &Ui, pal: &Pal, goof: &GoofRow) -> Option<El> {
         }
         if entry.status == panel_host::PanelHostStatus::PendingConsent && entry.candidate.is_some()
         {
-            card = card.child(status_dot(
-                pal,
-                "A new panel version is ready.",
-                Tone::Warning,
-            ));
+            let (title, detail) = if entry.active.is_some() {
+                (
+                    "The control panel changed.",
+                    "Apply the new panel to replace the one the Studio shows now.",
+                )
+            } else {
+                (
+                    "This goof includes a control panel.",
+                    "Apply it to show the goof's controls and status in the Studio.",
+                )
+            };
+            card = card.child(status_dot(pal, title, Tone::Warning));
+            card = card.child(text(detail).font(UI_SMALL).color(pal.text_muted).wrap());
             let panel_id = entry.panel_id.clone();
             let apply_id = panel_id.clone();
             let deny_id = panel_id.clone();
@@ -349,7 +409,7 @@ fn panel_card(state: &Ui, pal: &Pal, goof: &GoofRow) -> Option<El> {
                 .items_center()
                 .flex_wrap()
                 .child(
-                    button_state(pal, "Apply", state.is_pending(&apply_key)).on_press(
+                    button_state(pal, "Apply panel", state.is_pending(&apply_key)).on_press(
                         move |s: &mut Ui| {
                             s.dispatch(
                                 format!("panel-apply:{}", apply_id),

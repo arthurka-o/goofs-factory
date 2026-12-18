@@ -417,6 +417,52 @@ impl GoofService {
         build_generated(&authoring, inputs)
     }
 
+    /// Renames a workspace goof without changing its id, files or behaviour.
+    pub fn rename_goof(&self, goof_id: &str, name: &str) -> GoofResult<GoofRecord> {
+        let record = self.record(goof_id)?;
+        if record.read_only || record.origin != GoofOrigin::Workspace {
+            return Err(
+                GoofError::new("read_only", "a curated goof cannot be renamed")
+                    .with_path(goof_id.to_string()),
+            );
+        }
+        let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+        if name.is_empty() || name.chars().count() > 128 {
+            return Err(
+                GoofError::new("invalid_request", "name must be 1..=128 characters")
+                    .with_path("name"),
+            );
+        }
+        if name == record.authoring.name {
+            return Ok(record);
+        }
+        let _guard = self
+            .inner
+            .locks
+            .try_acquire(&format!("goof:{}", record.id))?;
+        let previous_tree = record.tree_sha256.clone();
+        AuthoringManifest::set_name(&record.path, &name)?;
+        let (tree, _) = fsutil::tree_sha256_of(&record.path, tree_skip())?;
+        AuthoringManifest::set_generated_name(&record.path, &name, &tree)?;
+        self.record_pin(
+            &record.id,
+            &record.version(),
+            &tree,
+            record.lineage.as_ref(),
+            &record.path,
+        )?;
+        if let Some(mut state) = self.inner.records.install_state(&record.id)?
+            && state.tree_sha256 != tree
+        {
+            state.tree_sha256 = tree.clone();
+            if state.package_digest == previous_tree {
+                state.package_digest = tree;
+            }
+            self.inner.records.set_install_state(&state)?;
+        }
+        self.record(&record.id)
+    }
+
     /// Copies a goof into the workspace under its own id and records the lineage of the copy. The source
     /// keeps its bytes and its pin; the copy starts from the same tree.
     pub fn fork_goof(&self, goof_id: &str, new_id: Option<&str>) -> GoofResult<ForkOutcome> {
@@ -1489,7 +1535,14 @@ impl GoofService {
         }
         panel::install_panel_file(&target, candidate.report.checks.panel.as_ref())?;
         if let Some(panel) = &candidate.report.checks.panel {
-            self.inner.panels.offer(panel)?;
+            if matches!(
+                candidate.kind,
+                CandidateKind::Draft | CandidateKind::Regeneration
+            ) {
+                self.inner.panels.decide(panel, true)?;
+            } else {
+                self.inner.panels.offer(panel)?;
+            }
         }
         let previous_install = self.inner.records.install_state(&candidate.goof_id)?;
         let required = required_permissions_from_grants(&authoring.permissions);
@@ -2347,6 +2400,12 @@ pub fn register_test_methods(registry: &mut crate::test_rpc::MethodRegistry, ser
         Ok(serde_json::to_value(
             service.candidates(goof_id.as_deref())?,
         )?)
+    });
+    register(registry, &service, "goofs.rename", |service, params| {
+        let goof_id = param_str(&params, "goofId")?;
+        let name = param_str(&params, "name")?;
+        let record = service.rename_goof(&goof_id, &name)?;
+        Ok(record.summary())
     });
     register(registry, &service, "goofs.accept", |service, params| {
         let id = param_str(&params, "candidateId")?;
