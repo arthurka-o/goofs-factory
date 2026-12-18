@@ -119,7 +119,7 @@ impl ModelBroker for DesktopModelBroker {
             }
         }
         let response =
-            complete_llm_with(&self.core, &self.usage, &llm_params(system, prompt, 8_192))?;
+            complete_llm_with(&self.core, &self.usage, &llm_params(system, prompt, 32_768))?;
         let text = response
             .get("text")
             .and_then(Value::as_str)
@@ -146,7 +146,7 @@ impl AgentModelBroker for DesktopAgentModelBroker {
         }
         prompt.push_str(&format!("\nUser: {}\n", request.prompt));
         let response =
-            complete_llm_with(&self.core, &self.usage, &llm_params(system, prompt, 4_096))
+            complete_llm_with(&self.core, &self.usage, &llm_params(system, prompt, 32_768))
                 .map_err(|error| AgentError::new(error.tag, error.message.to_string()))?;
         let text = response
             .get("text")

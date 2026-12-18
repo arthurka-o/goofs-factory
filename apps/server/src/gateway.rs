@@ -25,6 +25,7 @@ use crate::http::{ApiError, AppState, MAX_JSON_BODY, read_body, read_json};
 use crate::{new_id, now_ms};
 
 const MAX_UPSTREAM_BYTES: u64 = 2 * 1024 * 1024;
+const MAX_LLM_OUTPUT_CHARS: usize = 65_536;
 const PERIOD_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 const REPLAY_TTL_MS: i64 = 15 * 60 * 1000;
 const REPLAY_LIMIT: usize = 10_000;
@@ -183,7 +184,7 @@ impl GatewayFailure {
     pub fn gateway(
         status: StatusCode,
         tag: GatewayErrorTag,
-        message: &'static str,
+        message: impl Into<String>,
         retryable: bool,
         charged: bool,
     ) -> Self {
@@ -191,7 +192,7 @@ impl GatewayFailure {
             status,
             body: GatewayError {
                 tag,
-                message: message.to_string(),
+                message: message.into(),
                 retryable,
                 charged,
                 log_ref: None,
@@ -350,6 +351,16 @@ struct LlmResponse {
     choices: Vec<LlmChoice>,
     #[serde(default)]
     usage: Option<LlmUsage>,
+    #[serde(default)]
+    base_resp: Option<LlmBaseResp>,
+}
+
+#[derive(Deserialize)]
+struct LlmBaseResp {
+    #[serde(default)]
+    status_code: Option<i64>,
+    #[serde(default)]
+    status_msg: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -364,6 +375,8 @@ struct LlmChoice {
 struct LlmMessage {
     #[serde(default)]
     content: Option<String>,
+    #[serde(default)]
+    reasoning_content: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -904,37 +917,53 @@ async fn finish_call(
                     "invalid_vendor_response",
                 )
                 .await?;
+                tracing::warn!(
+                    log_ref = %reservation.id,
+                    request_id = %meta.request_id,
+                    account_id = %meta.account_id,
+                    operation = meta.operation,
+                    model = %meta.model,
+                    reason = "invalid_vendor_response",
+                    "upstream call failed"
+                );
                 GatewayFailure::gateway(
                     StatusCode::BAD_GATEWAY,
                     GatewayErrorTag::UpstreamFailed,
-                    "the vendor returned an unusable response",
+                    "the vendor returned an unusable response (invalid_vendor_response)",
                     false,
                     false,
                 )
             }
         },
         Outcome::Finished(Err(error)) => {
-            settle(state, reservation, &meta, 0, None, error.reason).await?;
+            let reason = error.reason;
+            let upstream_status = error.upstream_status;
+            let retryable = error.retryable;
+            let status = error.status;
+            settle(state, reservation, &meta, 0, None, reason).await?;
             tracing::warn!(
+                log_ref = %reservation.id,
                 request_id = %meta.request_id,
                 account_id = %meta.account_id,
                 operation = meta.operation,
                 model = %meta.model,
-                reason = error.reason,
-                upstream_status = error.upstream_status,
-                retryable = error.retryable,
+                reason,
+                upstream_status,
+                retryable,
                 "upstream call failed"
             );
-            let message = if error.reason == "vendor_not_configured" {
-                "the vendor is not configured"
-            } else {
-                "the vendor call failed"
+            let message = match (reason, upstream_status) {
+                ("vendor_not_configured", _) => "the vendor is not configured".to_string(),
+                (reason, Some(upstream_status)) => {
+                    format!("the vendor call failed ({reason}, status {upstream_status})")
+                }
+                (reason, None) => format!("the vendor call failed ({reason})"),
             };
             GatewayFailure::gateway(
-                error.status,
+                status,
                 GatewayErrorTag::UpstreamFailed,
                 message,
-                error.retryable,
+                retryable,
                 false,
             )
         }
@@ -1593,9 +1622,9 @@ fn build_result(
             },
             GatewayInput::LlmComplete { messages },
         ) => {
-            let (text, finish) = if text.chars().count() > 1024 {
+            let (text, finish) = if text.chars().count() > MAX_LLM_OUTPUT_CHARS {
                 (
-                    text.chars().take(1024).collect::<String>(),
+                    text.chars().take(MAX_LLM_OUTPUT_CHARS).collect::<String>(),
                     GatewayFinishReason::Length,
                 )
             } else {
@@ -1733,23 +1762,67 @@ async fn call_llm(
         return Err(UpstreamError::rejected(response.status()));
     }
     let bytes = read_upstream(response).await?;
-    let parsed: LlmResponse =
-        serde_json::from_slice(&bytes).map_err(|_| UpstreamError::invalid())?;
-    let choice = parsed
-        .choices
-        .into_iter()
-        .next()
-        .ok_or_else(UpstreamError::invalid)?;
+    let parsed: LlmResponse = serde_json::from_slice(&bytes).map_err(|error| {
+        tracing::warn!(
+            request_id = %request.request_id,
+            bytes = bytes.len(),
+            error = %error,
+            "upstream llm response is not json"
+        );
+        UpstreamError::invalid()
+    })?;
+    let LlmResponse {
+        choices,
+        usage,
+        base_resp,
+    } = parsed;
+    if let Some(base) = base_resp.as_ref()
+        && base.status_code.unwrap_or(0) != 0
+    {
+        tracing::warn!(
+            request_id = %request.request_id,
+            bytes = bytes.len(),
+            status_code = base.status_code,
+            status_msg = base.status_msg.as_deref().unwrap_or(""),
+            "upstream llm returned an error envelope"
+        );
+    }
+    let Some(choice) = choices.into_iter().next() else {
+        tracing::warn!(
+            request_id = %request.request_id,
+            bytes = bytes.len(),
+            base_status = base_resp.as_ref().and_then(|base| base.status_code),
+            base_msg = base_resp.as_ref().and_then(|base| base.status_msg.as_deref()).unwrap_or(""),
+            "upstream llm response has no choices"
+        );
+        return Err(UpstreamError::invalid());
+    };
+    let finish_reason = choice.finish_reason;
+    let reasoning_chars = choice
+        .message
+        .as_ref()
+        .and_then(|message| message.reasoning_content.as_deref())
+        .map(|text| text.chars().count())
+        .unwrap_or(0);
     let text = choice
         .message
         .and_then(|message| message.content)
-        .filter(|text| !text.is_empty())
-        .ok_or_else(UpstreamError::invalid)?;
-    let finish = match choice.finish_reason.as_deref() {
+        .filter(|text| !text.trim().is_empty())
+        .ok_or_else(|| {
+            tracing::warn!(
+                request_id = %request.request_id,
+                bytes = bytes.len(),
+                finish_reason = finish_reason.as_deref().unwrap_or(""),
+                reasoning_chars,
+                "upstream llm response has no content"
+            );
+            UpstreamError::invalid()
+        })?;
+    let finish = match finish_reason.as_deref() {
         Some("length") => GatewayFinishReason::Length,
         _ => GatewayFinishReason::Stop,
     };
-    let (input_tokens, output_tokens) = match parsed.usage {
+    let (input_tokens, output_tokens) = match usage {
         Some(usage) => (usage.prompt_tokens, usage.completion_tokens),
         None => (None, None),
     };

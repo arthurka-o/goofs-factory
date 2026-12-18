@@ -41,6 +41,7 @@ fn main() -> ExitCode {
                 line!(),
                 "Goofs Factory exited with an error",
                 &format!("{error:#}"),
+                "",
             );
             ExitCode::from(1)
         }

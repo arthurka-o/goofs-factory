@@ -7,7 +7,7 @@ use crate::rune_ui::screens::Screen;
 use crate::rune_ui::theme::{BUBBLE, H1, MD, Pal, ROW_RADIUS, Tone, UI_MED, UI_SMALL};
 use crate::rune_ui::widgets::{
     Clickable, badge, button, button_state, code, divider, key_value, list_row, neutral_button,
-    neutral_button_state, prose, status_dot, titled_card,
+    neutral_button_state, prose, status_dot, titled_card, waiting_dots,
 };
 use crate::rune_ui::{Command, Layout, Ui};
 
@@ -16,6 +16,9 @@ const CHAT_W: f32 = 760.0;
 /// The creation view of the focused goof build.
 pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
     let Some(session) = focused_session(state) else {
+        if state.creating_title.is_some() {
+            return creating_waiting(state, pal);
+        }
         return col()
             .w_full()
             .h_full()
@@ -80,6 +83,49 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
         main
     };
     col().w_full().h_full().min_w(0.0).min_h(0.0).child(body)
+}
+
+fn creating_waiting(state: &Ui, pal: &Pal) -> El {
+    let mut out = col()
+        .w_full()
+        .h_full()
+        .min_w(0.0)
+        .min_h(0.0)
+        .items_center()
+        .justify_center()
+        .gap(10.0)
+        .padding(24.0)
+        .child(
+            row()
+                .gap(10.0)
+                .items_center()
+                .child(waiting_dots(pal, "creating-dots"))
+                .child(
+                    text("Creating your goof…")
+                        .font(H1)
+                        .color(pal.text)
+                        .role("heading")
+                        .level(1),
+                ),
+        );
+    if let Some(title) = state.creating_title.as_ref() {
+        out = out.child(
+            text(title.clone())
+                .font(UI_SMALL)
+                .color(pal.text_muted)
+                .max_w(520.0)
+                .min_w(0.0)
+                .wrap(),
+        );
+    }
+    out.child(
+        text("The model is planning the goof. The review opens here when a candidate is ready.")
+            .font(MD)
+            .color(pal.text_muted)
+            .max_w(460.0)
+            .min_w(0.0)
+            .wrap(),
+    )
 }
 
 fn focused_session(state: &Ui) -> Option<SessionRow> {
@@ -199,14 +245,19 @@ fn transcript(state: &Ui, pal: &Pal, session: &SessionRow) -> El {
                 "Describe what you want on stream, or ask for a change to what was built.",
             ),
         };
-        return col()
+        let running = matches!(session.status.as_str(), "running" | "waiting_approval");
+        let mut out = col()
             .w_full()
             .h_full()
             .min_w(0.0)
             .items_center()
             .justify_center()
             .gap(8.0)
-            .padding(16.0)
+            .padding(16.0);
+        if running {
+            out = out.child(waiting_dots(pal, "transcript-waiting"));
+        }
+        out = out
             .child(text(title).font(H1).color(pal.text).min_w(0.0).wrap())
             .child(
                 text(hint)
@@ -216,7 +267,9 @@ fn transcript(state: &Ui, pal: &Pal, session: &SessionRow) -> El {
                     .min_w(0.0)
                     .wrap(),
             );
+        return out;
     }
+    let running = matches!(session.status.as_str(), "running" | "waiting_approval");
     let mut messages = col().w_full().min_w(0.0).gap(12.0);
     for message in &state.snapshot.messages {
         let body = message.content.clone();
@@ -239,6 +292,17 @@ fn transcript(state: &Ui, pal: &Pal, session: &SessionRow) -> El {
         } else {
             messages = messages.child(prose(pal, &body));
         }
+    }
+    if running {
+        messages = messages.child(
+            row()
+                .w_full()
+                .min_w(0.0)
+                .gap(8.0)
+                .items_center()
+                .child(waiting_dots(pal, "transcript-working"))
+                .child(text("Working on it…").font(UI_SMALL).color(pal.text_muted)),
+        );
     }
     messages
         .scroll(rune::ScrollSpec::stick_bottom())

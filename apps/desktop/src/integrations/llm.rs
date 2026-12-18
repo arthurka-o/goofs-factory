@@ -18,8 +18,8 @@ use crate::integrations::support::{
 };
 use crate::integrations::usage::{UsageError, UsageEstimate, UsageLedger, estimate_tokens};
 
-/// Longest message the managed gateway contract accepts.
-const GATEWAY_MESSAGE_CHARS: usize = 1024;
+/// Chunk size used when a message exceeds the gateway contract bound.
+const GATEWAY_MESSAGE_CHARS: usize = 64_000;
 /// Longest error text copied out of a gateway answer.
 const ERROR_CHARS: usize = 200;
 
@@ -1047,10 +1047,17 @@ fn gateway_error(body: &serde_json::Value) -> LlmError {
             GatewayErrorTag::KillSwitch => {
                 LlmError::Vendor("the gateway kill switch is on".to_string())
             }
-            other => LlmError::Vendor(format!(
-                "the gateway failed ({other:?}): {}",
-                clip(&error.message, ERROR_CHARS)
-            )),
+            other => {
+                let log_ref = error
+                    .log_ref
+                    .as_deref()
+                    .map(|value| format!(" [log ref {value}]"))
+                    .unwrap_or_default();
+                LlmError::Vendor(format!(
+                    "the gateway failed ({other:?}): {}{log_ref}",
+                    clip(&error.message, ERROR_CHARS)
+                ))
+            }
         },
         Err(_) => LlmError::Vendor("the gateway returned an unknown error".to_string()),
     }

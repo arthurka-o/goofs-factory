@@ -339,7 +339,7 @@ impl AgentService {
         self.lock().cancelled.remove(session_id);
         self.append_message(session_id, MessageRole::User, content)?;
         self.set_status(session_id, SessionStatus::Running)?;
-        self.run_turn(session_id, content.to_string(), Vec::new(), 0)
+        self.run_turn_checked(session_id, content.to_string(), Vec::new(), 0)
     }
 
     /// Queues a message; a queued message runs when the session is free again.
@@ -362,7 +362,7 @@ impl AgentService {
             self.lock().cancelled.remove(session_id);
             self.append_message(session_id, MessageRole::User, content)?;
             self.set_status(session_id, SessionStatus::Running)?;
-            self.run_turn(session_id, content.to_string(), Vec::new(), 0)?;
+            self.run_turn_checked(session_id, content.to_string(), Vec::new(), 0)?;
             return Ok(message);
         }
         let mut queue = self.queue(session_id)?;
@@ -442,18 +442,18 @@ impl AgentService {
                 turn.batch.clone()
             };
             let index = if turn.batch.is_empty() { 0 } else { turn.index };
-            self.run_turn(session_id, String::new(), batch, index)
+            self.run_turn_checked(session_id, String::new(), batch, index)
         } else {
             let turn = self.load_turn(session_id)?;
             if !turn.batch.is_empty() && turn.index < turn.batch.len() {
                 self.lock().cancelled.remove(session_id);
                 self.set_status(session_id, SessionStatus::Running)?;
-                self.run_turn(session_id, String::new(), turn.batch, turn.index)
+                self.run_turn_checked(session_id, String::new(), turn.batch, turn.index)
             } else if let Some(next) = self.take_queued_head(session_id)? {
                 self.lock().cancelled.remove(session_id);
                 self.append_message(session_id, MessageRole::User, &next.content)?;
                 self.set_status(session_id, SessionStatus::Running)?;
-                self.run_turn(session_id, next.content, Vec::new(), 0)
+                self.run_turn_checked(session_id, next.content, Vec::new(), 0)
             } else {
                 Ok(SessionTurn {
                     session_id: session_id.to_string(),
@@ -624,6 +624,28 @@ impl AgentService {
             batch = response.tool_calls.clone();
             index = 0;
             prompt = String::new();
+        }
+    }
+
+    fn run_turn_checked(
+        &self,
+        session_id: &str,
+        prompt: String,
+        batch: Vec<WorkspaceTool>,
+        index: usize,
+    ) -> AgentResult<SessionTurn> {
+        match self.run_turn(session_id, prompt, batch, index) {
+            Ok(turn) => Ok(turn),
+            Err(error) => {
+                let _ = self.append_message(
+                    session_id,
+                    MessageRole::System,
+                    format!("The turn failed: {error}"),
+                );
+                let _ = self.set_status(session_id, SessionStatus::Failed);
+                let _ = self.clear_turn(session_id);
+                Err(error)
+            }
         }
     }
 
@@ -840,7 +862,7 @@ impl AgentService {
                 (vec![pending.tool.clone()], 0)
             };
         self.set_status(&pending.session_id, SessionStatus::Running)?;
-        self.run_turn(&pending.session_id, String::new(), batch, index)
+        self.run_turn_checked(&pending.session_id, String::new(), batch, index)
     }
 
     /// The decision a session already took for a call. A grant requires the exact pending

@@ -1,6 +1,8 @@
 //! Shared controls painted with the OpenCode v2 tokens: cards, rows, buttons, inputs and badges.
 
-use rune::{Color, El, Icon, TextEdit, col, el, hairline, row, text, text_input};
+use rune::{
+    Beat, Color, Easing, El, Icon, Sequence, TextEdit, col, el, hairline, row, text, text_input,
+};
 
 use super::theme::{
     BADGE, CARD_RADIUS, CODE, GROUP, H3, MD, Pal, ROW_H, ROW_RADIUS, Tone, UI, UI_MED, UI_SMALL,
@@ -541,4 +543,38 @@ pub fn status_dot(pal: &Pal, label: &str, tone: Tone) -> El {
         .items_center()
         .child(el().size(7.0, 7.0).radius(999.0).fill(tone.fg(pal)))
         .child(text(label).font(UI_SMALL).color(pal.text_muted).truncate())
+}
+
+const WAITING_DOT_BEATS: &[Beat] = &[
+    Beat::new(0.0).opacity(0.25).scale(0.75),
+    Beat::new(0.45)
+        .opacity(1.0)
+        .scale(1.0)
+        .easing(Easing::EASE_IN_OUT),
+    Beat::new(0.9)
+        .opacity(0.25)
+        .scale(0.75)
+        .easing(Easing::EASE_IN_OUT),
+];
+
+/// Three pulsing dots that show a model turn is working.
+pub fn waiting_dots(pal: &Pal, key: impl Into<String>) -> El {
+    let key = key.into();
+    row()
+        .key(key)
+        .h(18.0)
+        .gap(4.0)
+        .items_center()
+        .a11y_hidden()
+        .children((0..3).map(|index| {
+            el().key(format!("dot-{index}"))
+                .size(6.0, 6.0)
+                .radius(3.0)
+                .fill(pal.text_accent)
+                .sequence(
+                    Sequence::new(WAITING_DOT_BEATS)
+                        .delay(index as f64 * 0.16)
+                        .repeating(),
+                )
+        }))
 }
