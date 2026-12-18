@@ -259,9 +259,9 @@ pub fn contract_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
             "Check what your goof will do"
         },
         Some(if revision {
-            "Approve the updated sentences before the change is built. Clear a sentence to remove it. Sentences marked Acts as you act under your connected account."
+            "Approve the updated sentences before the change is built. Clear a sentence to remove it."
         } else {
-            "These sentences are what your goof will do. Edit them, add one, or approve them to start building. Sentences marked Acts as you act under your connected account."
+            "These sentences are what your goof will do. Edit them, add one, or approve them to start building."
         }),
     );
     if !problems.is_empty() {
@@ -288,9 +288,6 @@ pub fn contract_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
                     .color(pal.text_muted),
             )
             .child(el().grow(1.0));
-        if item.outward {
-            meta = meta.child(badge(pal, "Acts as you", Tone::Warning));
-        }
         if let Some(marker) = change_marker(job, &item.id) {
             meta = meta.child(badge(pal, marker, Tone::Info));
         }
