@@ -1,12 +1,14 @@
 //! The dashboard: the workspace landing page.
 
-use rune::{Align, El, TextStyle, col, el, row, text, text_input};
+use rune::{El, Icon, TextStyle, col, el, row, text, text_input};
 
-use crate::rune_ui::theme::{MD, Pal, ROW_RADIUS, UI};
+use crate::rune_ui::theme::{MD, Pal, ROW_RADIUS};
 use crate::rune_ui::widgets::{Clickable, IconName, icon_color};
 use crate::rune_ui::{Layout, Ui};
 
 const HERO_TITLE: TextStyle = TextStyle::new(22.0, 650.0).lh(28.0).tracking(-0.5);
+
+static TURTLE: Icon = Icon::svg("turtle", include_str!("../../../../../assets/turtle.svg"));
 
 /// The dashboard of the workspace.
 pub fn view(state: &Ui, pal: &Pal, _layout: Layout) -> El {
@@ -48,8 +50,8 @@ pub fn view(state: &Ui, pal: &Pal, _layout: Layout) -> El {
                 .key("dashboard.prompt")
                 .w_full()
                 .min_w(0.0)
-                .min_h(64.0)
-                .max_h(140.0)
+                .min_h(74.0)
+                .max_h(74.0)
                 .px(4.0)
                 .py(2.0)
                 .radius(ROW_RADIUS)
@@ -72,33 +74,30 @@ pub fn view(state: &Ui, pal: &Pal, _layout: Layout) -> El {
                 .child(el().grow(1.0))
                 .child(submit),
         );
-    let hero = col()
+    let hero = row()
         .w_full()
-        .max_w(700.0)
+        .max_w(760.0)
         .min_w(0.0)
-        .gap(8.0)
+        .gap(20.0)
         .items_center()
+        .child(rune::icon(&TURTLE, 104.0).shrink().a11y_hidden())
         .child(
-            text("What would you like on your channel?")
-                .font(HERO_TITLE)
-                .color(pal.text)
-                .w_full()
+            col()
+                .grow(1.0)
                 .min_w(0.0)
-                .wrap()
-                .align(Align::Center)
-                .role("heading")
-                .level(1),
-        )
-        .child(
-            text("Describe the overlay you want on stream. We build it, test it, and hand you a panel.")
-                .font(UI)
-                .color(pal.text_muted)
-                .w_full()
-                .min_w(0.0)
-                .wrap()
-                .align(Align::Center),
-        )
-        .child(card);
+                .gap(8.0)
+                .child(
+                    text("Hello! Ask me to create something for you")
+                        .font(HERO_TITLE)
+                        .color(pal.text)
+                        .w_full()
+                        .min_w(0.0)
+                        .wrap()
+                        .role("heading")
+                        .level(1),
+                )
+                .child(card),
+        );
     col()
         .w_full()
         .h_full()
