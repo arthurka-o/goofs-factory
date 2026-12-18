@@ -17,7 +17,9 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use rune::{App, AppSpec, ColorScheme, Cx, El, Key, KeyEvent, TextEdit, Tx, Waker};
+use rune::{
+    App, AppSpec, ColorScheme, Cx, El, Image, ImageCache, Key, KeyEvent, TextEdit, Tx, Waker,
+};
 use serde_json::Value;
 
 use crate::core::AppState;
@@ -193,6 +195,10 @@ pub struct Ui {
     pub rename_title: TextEdit,
     /// The session the title field was seeded from.
     pub rename_for: Option<String>,
+    /// Decodes candidate preview screenshots off the window thread.
+    pub image_cache: Option<ImageCache>,
+    /// Decoded thumbnails of candidate preview screenshots, keyed by file path.
+    pub preview_images: HashMap<String, Image>,
 }
 
 impl Ui {
@@ -232,7 +238,14 @@ impl Ui {
             side_pane: true,
             rename_title: TextEdit::default(),
             rename_for: None,
+            image_cache: None,
+            preview_images: HashMap::new(),
         }
+    }
+
+    /// The decoded preview screenshot loaded for one path.
+    pub fn preview_image(&self, path: &str) -> Option<&Image> {
+        self.preview_images.get(path)
     }
 
     /// The appearance the page paints: the stored choice, or the system one.
@@ -506,6 +519,7 @@ fn poll(state: &mut Ui, now: f64, tx: &mut Tx) -> bool {
                 state.focus = state.snapshot.focus.clone();
                 sync_rename_field(state);
                 seed_fields(state);
+                sync_preview_images(state);
                 changed = true;
             }
             Event::Notice {
@@ -627,8 +641,37 @@ fn seed_fields(state: &mut Ui) {
     }
 }
 
+/// Schedules the candidate preview files for off-thread decode and drops stale ones.
+fn sync_preview_images(state: &mut Ui) {
+    let mut wanted: Vec<String> = Vec::new();
+    for candidate in &state.snapshot.candidates {
+        for preview in &candidate.preview_states {
+            if let Some(path) = preview.screenshot_path.as_ref() {
+                wanted.push(path.clone());
+            }
+        }
+    }
+    state
+        .preview_images
+        .retain(|path, _| wanted.iter().any(|keep| keep == path));
+    let mut loaded: Vec<(String, Image)> = Vec::new();
+    if let Some(cache) = state.image_cache.as_ref() {
+        for path in &wanted {
+            if state.preview_images.contains_key(path) {
+                continue;
+            }
+            let image = cache.file_scaled(std::path::Path::new(path), 320.0, 1.0);
+            loaded.push((path.clone(), image));
+        }
+    }
+    for (path, image) in loaded {
+        state.preview_images.insert(path, image);
+    }
+}
+
 /// Hands the worker the waker that wakes the window when new data arrives.
 fn setup(state: &mut Ui, waker: Waker) {
+    state.image_cache = Some(ImageCache::new(waker.clone()));
     state.bridge.set_waker(waker);
     state.send(Command::Refresh);
 }
@@ -710,6 +753,7 @@ pub async fn run_native(state: AppState) -> Result<()> {
     let app = App::new(spec)
         .init(|| state)
         .args(Vec::new())
+        .tab_visits_controls(true)
         .color_scheme(ColorScheme::System)
         .titlebar(rune::Titlebar::new(app::titlebar_height()))
         .chrome(rune::Chrome {

@@ -5,8 +5,8 @@ use rune::{El, col, el, row, text};
 use crate::rune_ui::app::page_header;
 use crate::rune_ui::theme::{BUBBLE, MD, Pal, ROW_RADIUS, Tone, UI, UI_MED, UI_SMALL};
 use crate::rune_ui::widgets::{
-    badge, button, button_state, card, code, divider, empty, empty_action, key_value, list_row,
-    neutral_button, neutral_button_state, prose, section, status_dot, titled_card,
+    Clickable, badge, button, button_state, card, code, divider, empty, empty_action, key_value,
+    list_row, neutral_button, neutral_button_state, prose, section, status_dot, titled_card,
 };
 use crate::rune_ui::{Command, Layout, Ui};
 
@@ -23,7 +23,11 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
         &session_title(state),
         vec![
             neutral_button(pal, pane_label).on_press(|s: &mut Ui| s.side_pane = !s.side_pane),
-            neutral_button(pal, "Refresh").on_press(|s: &mut Ui| s.send(Command::Refresh)),
+            neutral_button_state(pal, "Refresh", state.is_pending("refresh")).on_press(
+                |s: &mut Ui| {
+                    s.dispatch("refresh", Command::Refresh);
+                },
+            ),
         ],
     );
 
@@ -177,6 +181,8 @@ fn session_chips(state: &Ui, pal: &Pal) -> El {
     for session in filtered_sessions(state).into_iter().take(12) {
         let selected = Some(session.id.as_str()) == state.focus.session_id.as_deref();
         let id = session.id.clone();
+        let title = session.title.clone();
+        let accessible = session.title.clone();
         out = out.child(
             row()
                 .h(26.0)
@@ -196,13 +202,15 @@ fn session_chips(state: &Ui, pal: &Pal) -> El {
                 .hover(pal.hover)
                 .press(pal.pressed)
                 .child(
-                    text(session.title.clone())
+                    text(title)
                         .font(UI_SMALL)
                         .color(if selected { pal.text } else { pal.text_muted })
                         .shrink()
                         .min_w(0.0)
                         .truncate(),
                 )
+                .checked(selected)
+                .clickable(pal, accessible)
                 .on_press(move |s: &mut Ui| {
                     s.focus.session_id = Some(id.clone());
                     s.send(Command::Focus {
@@ -254,6 +262,8 @@ fn sessions_column(state: &Ui, pal: &Pal) -> El {
     for session in sessions {
         let selected = Some(session.id.as_str()) == state.focus.session_id.as_deref();
         let id = session.id.clone();
+        let title = session.title.clone();
+        let accessible = session.title.clone();
         out = out.child(
             row()
                 .w_full()
@@ -266,14 +276,11 @@ fn sessions_column(state: &Ui, pal: &Pal) -> El {
                 .fill(if selected { pal.layer2 } else { pal.bg_base })
                 .hover(pal.hover)
                 .press(pal.pressed)
-                .child(
-                    text(session.title.clone())
-                        .font(UI)
-                        .color(pal.text)
-                        .truncate(),
-                )
+                .child(text(title).font(UI).color(pal.text).truncate())
                 .child(el().grow(1.0))
                 .child(badge(pal, &session.status, session_tone(&session.status)))
+                .checked(selected)
+                .clickable(pal, accessible)
                 .on_press(move |s: &mut Ui| {
                     s.focus.session_id = Some(id.clone());
                     s.send(Command::Focus {
@@ -400,6 +407,9 @@ fn composer(state: &Ui, pal: &Pal) -> El {
                             },
                             pal.text_faint,
                         )
+                        .role("textbox")
+                        .label("Message composer")
+                        .focus_ring(2.0, 1.0, pal.border_focus)
                         .on_edit(|s: &mut Ui| &mut s.composer),
                 ),
         )
@@ -502,6 +512,7 @@ fn model_selector(state: &Ui, pal: &Pal) -> El {
         let selected = current.as_deref() == Some(vendor.as_str());
         let model = vendor.clone();
         let session = session_id.clone();
+        let accessible = vendor.clone();
         let chip = row()
             .h(24.0)
             .px(9.0)
@@ -520,6 +531,8 @@ fn model_selector(state: &Ui, pal: &Pal) -> El {
             } else {
                 pal.text
             }))
+            .checked(selected)
+            .clickable(pal, accessible)
             .on_press(move |s: &mut Ui| {
                 if !session.is_empty() {
                     s.send(Command::SessionModel {
@@ -562,7 +575,14 @@ fn candidates_card(state: &Ui, pal: &Pal) -> El {
             "Goof",
             &format!("{} · {}", candidate.goof_id, candidate.status),
         ));
-        out = out.child(key_value(pal, "Preview", &candidate.preview_status));
+        out = out.child(super::candidate_preview(state, pal, candidate));
+        if candidate.preview_status != "captured" && candidate.status != "accepted" {
+            out = out.child(status_dot(
+                pal,
+                "Accepting needs a clean captured preview",
+                Tone::Warning,
+            ));
+        }
         for error in candidate.errors.iter().take(3) {
             out = out.child(status_dot(pal, error, Tone::Danger));
         }
@@ -589,20 +609,40 @@ fn candidates_card(state: &Ui, pal: &Pal) -> El {
                 ),
             );
         }
-        let reject_id = candidate.id.clone();
-        let reject_key = format!("reject:{}", candidate.id);
-        actions = actions.child(
-            neutral_button_state(pal, "Reject", state.is_pending(&reject_key)).on_press(
-                move |s: &mut Ui| {
-                    s.dispatch(
-                        format!("reject:{}", reject_id),
-                        Command::GoofReject {
-                            candidate_id: reject_id.clone(),
-                        },
-                    );
-                },
-            ),
-        );
+        if candidate.status != "accepted" {
+            let reject_id = candidate.id.clone();
+            let reject_key = format!("reject:{}", candidate.id);
+            actions = actions.child(
+                neutral_button_state(pal, "Reject", state.is_pending(&reject_key)).on_press(
+                    move |s: &mut Ui| {
+                        s.dispatch(
+                            format!("reject:{}", reject_id),
+                            Command::GoofReject {
+                                candidate_id: reject_id.clone(),
+                            },
+                        );
+                    },
+                ),
+            );
+        }
+        if candidate.status != "accepted"
+            && (!candidate.ready || candidate.preview_status != "captured")
+        {
+            let retry_id = candidate.id.clone();
+            let retry_key = format!("retry:{}", candidate.id);
+            actions = actions.child(
+                neutral_button_state(pal, "Retry", state.is_pending(&retry_key)).on_press(
+                    move |s: &mut Ui| {
+                        s.dispatch(
+                            format!("retry:{}", retry_id),
+                            Command::GoofRetry {
+                                candidate_id: retry_id.clone(),
+                            },
+                        );
+                    },
+                ),
+            );
+        }
         out = out.child(actions);
     }
     out

@@ -6,6 +6,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use base64::Engine as _;
 use rune::Waker;
 use serde_json::Value;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
@@ -13,7 +14,9 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use crate::agent::service::AgentService;
 use crate::agent::session::SessionKind;
 use crate::core::AppState;
-use crate::goofs::manifest::{GoofOrigin, GoofRecord};
+use crate::goofs::candidate::CandidateKind;
+use crate::goofs::jobs::{GenerateRequest, RegenerateRequest};
+use crate::goofs::manifest::{AuthoringManifest, GoofOrigin, GoofRecord};
 use crate::goofs::workspace::Workspace;
 use crate::integrations::keychain::secret_key;
 use crate::integrations::obs::DEFAULT_OBS_URL;
@@ -24,9 +27,9 @@ use crate::integrations::twitch::{
 use crate::storage::{SessionRecord, TwitchTokenMeta, now_ms};
 
 use super::model::{
-    self, CandidateRow, CoreCtx, CuratedRow, ExtensionRow, Focus, GoofRow, ImportRow,
-    KEY_LLM_BUDGET, KEY_OBS_MODE, KEY_OBS_URL, KEY_THEME, KEY_TTS_BUDGET, KEY_TWITCH_IDENTITY,
-    ObsPendingRow, Probe, Snapshot, UpdateRow,
+    self, CandidatePreviewStateRow, CandidateRow, CoreCtx, CuratedRow, ExtensionRow, Focus,
+    GoofRow, ImportRow, KEY_LLM_BUDGET, KEY_OBS_MODE, KEY_OBS_URL, KEY_THEME, KEY_TTS_BUDGET,
+    KEY_TWITCH_IDENTITY, ObsPendingRow, Probe, Snapshot, UpdateRow,
 };
 use super::panel_host::{self, PanelEntry};
 
@@ -193,6 +196,13 @@ pub enum Command {
         reset_state: bool,
     },
     GoofReject {
+        candidate_id: String,
+    },
+    GoofOpenPreview {
+        candidate_id: String,
+        state_index: usize,
+    },
+    GoofRetry {
         candidate_id: String,
     },
     ExtensionInstall {
@@ -561,6 +571,11 @@ impl Worker {
                 reset_state,
             ),
             Command::GoofReject { candidate_id } => self.goof_reject(&candidate_id),
+            Command::GoofOpenPreview {
+                candidate_id,
+                state_index,
+            } => self.goof_open_preview(&candidate_id, state_index),
+            Command::GoofRetry { candidate_id } => self.goof_retry(&candidate_id),
             Command::ExtensionInstall { path } => self.extension_install(&path),
             Command::ExtensionReload { id, version } => self.extension_reload(&id, &version),
             Command::ExtensionConsent {
@@ -2246,6 +2261,116 @@ impl Worker {
         }
     }
 
+    fn goof_open_preview(&mut self, candidate_id: &str, state_index: usize) -> Vec<Notice> {
+        let candidate = match self.state.services().goofs.candidates(None) {
+            Ok(list) => list
+                .into_iter()
+                .find(|candidate| candidate.id == candidate_id),
+            Err(error) => {
+                return vec![Notice::error(
+                    "The preview could not be loaded",
+                    error.to_string(),
+                )];
+            }
+        };
+        let Some(candidate) = candidate else {
+            return vec![Notice::error(
+                "The candidate is gone",
+                candidate_id.to_string(),
+            )];
+        };
+        let state = candidate
+            .report
+            .preview
+            .as_ref()
+            .and_then(|capture| capture.states.get(state_index));
+        let Some(shot) = state.and_then(|state| state.screenshot.as_deref()) else {
+            return vec![Notice::error(
+                "The preview has no screenshot",
+                candidate_id.to_string(),
+            )];
+        };
+        let Some(path) = write_preview_png(&candidate, state_index, shot) else {
+            return vec![Notice::error(
+                "The preview screenshot could not be written",
+                candidate_id.to_string(),
+            )];
+        };
+        let path = path.to_string_lossy().to_string();
+        if self.ctx.test_mode {
+            return vec![Notice::info("Preview ready", path)];
+        }
+        if open_browser(&path) {
+            vec![Notice::success("Preview opened", path)]
+        } else {
+            vec![Notice::warning("The preview did not open", path)]
+        }
+    }
+
+    fn goof_retry(&mut self, candidate_id: &str) -> Vec<Notice> {
+        let candidates = match self.state.services().goofs.candidates(None) {
+            Ok(candidates) => candidates,
+            Err(error) => {
+                return vec![Notice::error("The retry was not queued", error.to_string())];
+            }
+        };
+        let Some(candidate) = candidates.into_iter().find(|item| item.id == candidate_id) else {
+            return vec![Notice::error(
+                "The candidate is gone",
+                candidate_id.to_string(),
+            )];
+        };
+        let goof_id = candidate.goof_id.clone();
+        let in_workspace = Workspace::open(&self.ctx.paths.workspace, self.ctx.builtin.clone())
+            .ok()
+            .is_some_and(|workspace| {
+                workspace
+                    .goof_dir(&goof_id)
+                    .map(|dir| dir.is_dir())
+                    .unwrap_or(false)
+                    || workspace.builtin_goof_dir(&goof_id).is_some()
+            });
+        let job = if candidate.kind == CandidateKind::Draft && !in_workspace {
+            let authoring = AuthoringManifest::read(&candidate.source).ok();
+            let goal = authoring
+                .as_ref()
+                .and_then(|manifest| manifest.description.clone())
+                .filter(|description| !description.trim().is_empty())
+                .or_else(|| authoring.as_ref().map(|manifest| manifest.name.clone()))
+                .unwrap_or_else(|| goof_id.clone());
+            self.state.services().goofs.generate(GenerateRequest {
+                goal,
+                id: Some(goof_id.clone()),
+                name: authoring.as_ref().map(|manifest| manifest.name.clone()),
+                hints: Vec::new(),
+                permissions: authoring
+                    .as_ref()
+                    .map(|manifest| manifest.permissions.clone())
+                    .unwrap_or_default(),
+                integrations: authoring
+                    .as_ref()
+                    .map(|manifest| manifest.integrations.clone())
+                    .unwrap_or_default(),
+            })
+        } else {
+            self.state.services().goofs.regenerate(RegenerateRequest {
+                goof_id: goof_id.clone(),
+                redesign_view: false,
+                instructions: None,
+            })
+        };
+        match job {
+            Ok(status) => {
+                self.invalidate();
+                vec![Notice::info(
+                    "Retry queued",
+                    format!("{goof_id} · {}", status.id),
+                )]
+            }
+            Err(error) => vec![Notice::error("The retry was not queued", error.to_string())],
+        }
+    }
+
     fn extension_install(&mut self, path: &str) -> Vec<Notice> {
         match self
             .state
@@ -2395,6 +2520,43 @@ fn import_row(session: crate::goofs::records::ImportSession) -> ImportRow {
 }
 
 fn candidate_row(candidate: crate::goofs::candidate::Candidate) -> CandidateRow {
+    let rejected = candidate.status == crate::goofs::candidate::CandidateStatus::Rejected;
+    let preview_states = candidate
+        .report
+        .preview
+        .as_ref()
+        .map(|capture| {
+            capture
+                .states
+                .iter()
+                .enumerate()
+                .map(|(index, state)| {
+                    let screenshot_path = state
+                        .screenshot
+                        .as_deref()
+                        .filter(|shot| !shot.is_empty() && !rejected)
+                        .and_then(|shot| write_preview_png(&candidate, index, shot))
+                        .map(|path| path.to_string_lossy().to_string());
+                    CandidatePreviewStateRow {
+                        label: state.label.clone(),
+                        source: if state.source.is_empty() {
+                            if index == 0 {
+                                "initial".to_string()
+                            } else {
+                                "scenario".to_string()
+                            }
+                        } else {
+                            state.source.clone()
+                        },
+                        has_screenshot: screenshot_path.is_some(),
+                        screenshot_path,
+                        console: state.console.clone(),
+                        errors: state.errors.clone(),
+                    }
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
     CandidateRow {
         id: candidate.id,
         goof_id: candidate.goof_id,
@@ -2408,11 +2570,45 @@ fn candidate_row(candidate: crate::goofs::candidate::Candidate) -> CandidateRow 
             .unwrap_or_else(|| format!("{:?}", candidate.status)),
         ready: candidate.status == crate::goofs::candidate::CandidateStatus::Ready,
         preview_status: candidate.report.preview_status.clone(),
+        preview_ok: candidate
+            .report
+            .preview
+            .as_ref()
+            .is_some_and(|capture| capture.ok),
+        preview_states,
         test_diff: candidate.report.test_diff.is_some(),
         view_changed: candidate.report.view_changed,
         requires_reset: candidate.report.requires_reset,
         errors: candidate.report.checks.errors.clone(),
     }
+}
+
+fn write_preview_png(
+    candidate: &crate::goofs::candidate::Candidate,
+    index: usize,
+    screenshot: &str,
+) -> Option<std::path::PathBuf> {
+    let encoded = screenshot.strip_prefix("data:image/png;base64,")?;
+    let digest = candidate.report.tree_sha256.get(..12).unwrap_or_default();
+    let name = if digest.is_empty() {
+        format!("state-{index}.png")
+    } else {
+        format!("{digest}-{index}.png")
+    };
+    let dir = candidate.artifacts.join("previews");
+    let path = dir.join(name);
+    if path.is_file() {
+        return Some(path);
+    }
+    std::fs::create_dir_all(&dir).ok()?;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(encoded)
+        .ok()?;
+    if bytes.is_empty() {
+        return None;
+    }
+    std::fs::write(&path, bytes).ok()?;
+    Some(path)
 }
 
 fn extension_row(version: crate::goofs::extensions::ExtensionVersion) -> ExtensionRow {

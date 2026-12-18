@@ -9,8 +9,8 @@ use crate::rune_ui::model::{
 };
 use crate::rune_ui::theme::{Pal, Tone, UI, UI_MED, UI_SMALL};
 use crate::rune_ui::widgets::{
-    badge, button_state, divider, field, key_value, nav_row, neutral_button, neutral_button_state,
-    section, status_dot, titled_card,
+    Clickable, badge, button_state, divider, field, key_value, nav_row, neutral_button,
+    neutral_button_state, section, status_dot, titled_card,
 };
 use crate::rune_ui::{Command, Layout, Ui};
 
@@ -54,7 +54,13 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
         pal,
         "Settings",
         &format!("{} · {}", page.label(), state.snapshot.profile.url),
-        vec![neutral_button(pal, "Refresh").on_press(|s: &mut Ui| s.send(Command::Refresh))],
+        vec![
+            neutral_button_state(pal, "Refresh", state.is_pending("refresh")).on_press(
+                |s: &mut Ui| {
+                    s.dispatch("refresh", Command::Refresh);
+                },
+            ),
+        ],
     );
     let mut cards = col().h_full().gap(8.0).min_w(0.0).min_h(0.0);
     match page {
@@ -203,6 +209,8 @@ fn settings_tabs(state: &Ui, pal: &Pal) -> El {
                         .font(if selected { UI_MED } else { UI_SMALL })
                         .color(if selected { pal.text } else { pal.text_muted }),
                 )
+                .checked(selected)
+                .clickable(pal, page.label())
                 .on_press(move |s: &mut Ui| s.settings_page = page),
         );
     }
@@ -330,7 +338,9 @@ fn theme_chip(state: &Ui, pal: &Pal, value: &str) -> El {
         } else {
             pal.text
         }));
-    chip.on_press(move |s: &mut Ui| s.set_theme(&value))
+    chip.checked(selected)
+        .clickable(pal, label)
+        .on_press(move |s: &mut Ui| s.set_theme(&value))
 }
 
 fn twitch_card(state: &Ui, pal: &Pal) -> El {
@@ -963,6 +973,7 @@ fn obs_card(state: &Ui, pal: &Pal) -> El {
                     "the password of the studio",
                 )
                 .secure()
+                .test_id("secure-field")
                 .on_edit(|s: &mut Ui| s.input_mut("obs.password")),
             ),
     );
@@ -1127,12 +1138,14 @@ fn write_mode_chip(state: &Ui, pal: &Pal, value: &str) -> El {
         Some(id) => format!("{}.{}", crate::rune_ui::model::KEY_OBS_MODE, id),
         None => crate::rune_ui::model::KEY_OBS_MODE.to_string(),
     };
-    chip.on_press(move |s: &mut Ui| {
-        s.send(Command::SetSetting {
-            key: key.clone(),
-            value: value.clone(),
+    chip.checked(selected)
+        .clickable(pal, label)
+        .on_press(move |s: &mut Ui| {
+            s.send(Command::SetSetting {
+                key: key.clone(),
+                value: value.clone(),
+            })
         })
-    })
 }
 
 /// The card of one model: the managed gateway or a key of the user.
@@ -1267,6 +1280,7 @@ fn model_card(state: &Ui, pal: &Pal, title: &str, kind: &str) -> El {
             .child(
                 crate::rune_ui::widgets::field(pal, state.input(key_field), "paste the vendor key")
                     .secure()
+                    .test_id("secure-field")
                     .grow(1.0)
                     .min_w(140.0)
                     .max_w(240.0)
@@ -1321,12 +1335,14 @@ fn mode_chip(pal: &Pal, key: &str, current: &str, value: &str, label: &str) -> E
         } else {
             pal.text
         }));
-    chip.on_press(move |s: &mut Ui| {
-        s.send(Command::SetSetting {
-            key: key.clone(),
-            value: value.clone(),
+    chip.checked(selected)
+        .clickable(pal, label)
+        .on_press(move |s: &mut Ui| {
+            s.send(Command::SetSetting {
+                key: key.clone(),
+                value: value.clone(),
+            })
         })
-    })
 }
 
 fn vendor_chip(pal: &Pal, key: &str, current: &str, value: &str, label: &str) -> El {
@@ -1351,12 +1367,14 @@ fn vendor_chip(pal: &Pal, key: &str, current: &str, value: &str, label: &str) ->
         } else {
             pal.text
         }));
-    chip.on_press(move |s: &mut Ui| {
-        s.send(Command::SetSetting {
-            key: key.clone(),
-            value: value.clone(),
+    chip.checked(selected)
+        .clickable(pal, label)
+        .on_press(move |s: &mut Ui| {
+            s.send(Command::SetSetting {
+                key: key.clone(),
+                value: value.clone(),
+            })
         })
-    })
 }
 
 fn usage_card(state: &Ui, pal: &Pal) -> El {

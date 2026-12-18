@@ -6,8 +6,8 @@ use crate::rune_ui::app::page_header;
 use crate::rune_ui::screens::Screen;
 use crate::rune_ui::theme::{Pal, Tone, UI, UI_MED, UI_SMALL};
 use crate::rune_ui::widgets::{
-    badge, card, divider, empty, key_value, list_row, neutral_button, neutral_button_state, stat,
-    status_dot, titled_card,
+    Clickable, IconName, badge, card, divider, empty, icon, key_value, list_row, neutral_button,
+    neutral_button_state, stat, status_dot, titled_card,
 };
 use crate::rune_ui::{Command, Layout, SettingsPage, Ui};
 
@@ -280,6 +280,7 @@ fn attention_strip(state: &Ui, pal: &Pal) -> Option<El> {
             .gap(8.0)
             .items_center()
             .flex_wrap()
+            .child(icon(pal, IconName::Warning, Tone::Warning))
             .child(
                 text(format!("Needs attention · {}", rows.len()))
                     .font(UI_MED)
@@ -323,6 +324,7 @@ fn instances_card(state: &Ui, pal: &Pal) -> El {
     }
     for instance in &state.snapshot.instances {
         let running = instance.status == "running";
+        let row_label = instance.name.clone();
         let row_id = instance.id.clone();
         let row_goof = instance.goof_id.clone();
         let open_id = instance.id.clone();
@@ -392,7 +394,9 @@ fn instances_card(state: &Ui, pal: &Pal) -> El {
                 ),
             );
         }
-        row_out = row_out.on_press(move |s: &mut Ui| s.open_instance(&row_id, &row_goof));
+        row_out = row_out
+            .clickable(pal, row_label)
+            .on_press(move |s: &mut Ui| s.open_instance(&row_id, &row_goof));
         out = out.child(row_out);
     }
     out
@@ -411,6 +415,7 @@ fn sessions_card(state: &Ui, pal: &Pal) -> El {
     }
     for session in state.snapshot.sessions.iter().take(8) {
         let id = session.id.clone();
+        let title = session.title.clone();
         out = out.child(
             list_row(
                 pal,
@@ -418,6 +423,7 @@ fn sessions_card(state: &Ui, pal: &Pal) -> El {
                 Some(&session.kind),
                 Some(&session.status),
             )
+            .clickable(pal, title)
             .on_press(move |s: &mut Ui| s.open_session(&id)),
         );
     }

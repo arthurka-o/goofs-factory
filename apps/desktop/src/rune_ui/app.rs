@@ -12,7 +12,8 @@ use super::theme::{
     UI_SMALL,
 };
 use super::widgets::{
-    badge, button, divider, keycap, nav_row, neutral_button, section, status_dot,
+    Clickable, IconName, badge, button, divider, icon_color, keycap, nav_row_icon, neutral_button,
+    neutral_button_state, section, status_dot,
 };
 use super::{Command, Layout, ToastActionKind, Ui};
 
@@ -81,9 +82,9 @@ pub fn view(state: &Ui, cx: &mut Cx<Ui>) -> El {
 
 fn titlebar(state: &Ui, pal: &Pal, layout: Layout) -> El {
     let search_text = if layout.narrow() {
-        "\u{2315} Search"
+        "Search"
     } else {
-        "\u{2315} Search goofs and commands"
+        "Search goofs and commands"
     };
     let mut search = row()
         .h(28.0)
@@ -94,11 +95,13 @@ fn titlebar(state: &Ui, pal: &Pal, layout: Layout) -> El {
         .radius(ROW_RADIUS)
         .fill(pal.layer1)
         .border(1.0, pal.border_base)
+        .child(icon_color(IconName::Search, 16.0, pal.icon_muted))
         .child(text(search_text).font(UI).color(pal.text_muted).truncate())
         .child(el().grow(1.0))
         .child(keycap(pal, &state.shortcut_label(KEY_SHORTCUT_PALETTE)))
         .hover(pal.hover)
         .press(pal.pressed)
+        .clickable(pal, "Search goofs and commands")
         .on_press(|s: &mut Ui| s.open_palette());
     search = if layout.narrow() {
         search.grow(1.0).max_w(280.0)
@@ -135,8 +138,13 @@ fn titlebar(state: &Ui, pal: &Pal, layout: Layout) -> El {
     }
     out = out.child(el().grow(1.0)).child(toggle);
     if !layout.narrow() {
-        out = out
-            .child(neutral_button(pal, "Refresh").on_press(|s: &mut Ui| s.send(Command::Refresh)));
+        out = out.child(
+            neutral_button_state(pal, "Refresh", state.is_pending("refresh")).on_press(
+                |s: &mut Ui| {
+                    s.dispatch("refresh", Command::Refresh);
+                },
+            ),
+        );
     }
     out
 }
@@ -149,20 +157,23 @@ fn compact_nav(state: &Ui, pal: &Pal) -> El {
         .px(8.0)
         .py(6.0)
         .fill(pal.bg_deep)
-        .flex_wrap();
-    for (screen, label) in [
-        (Screen::Dashboard, "Dashboard"),
-        (Screen::Library, "Library"),
-        (Screen::Studio, "Studio"),
-        (Screen::Customize, "Customize"),
-        (Screen::Attention, "Attention"),
-        (Screen::Settings, "Settings"),
+        .flex_wrap()
+        .role("navigation")
+        .label("Main navigation");
+    for (screen, label, icon) in [
+        (Screen::Dashboard, "Dashboard", IconName::Dashboard),
+        (Screen::Library, "Library", IconName::Library),
+        (Screen::Studio, "Studio", IconName::Studio),
+        (Screen::Customize, "Customize", IconName::Customize),
+        (Screen::Attention, "Attention", IconName::Attention),
+        (Screen::Settings, "Settings", IconName::Settings),
     ] {
         let selected = state.screen == screen;
         out = out.child(
             row()
                 .h(26.0)
                 .px(9.0)
+                .gap(6.0)
                 .items_center()
                 .radius(ROW_RADIUS)
                 .fill(if selected { pal.layer2 } else { pal.bg_deep })
@@ -176,11 +187,18 @@ fn compact_nav(state: &Ui, pal: &Pal) -> El {
                 )
                 .hover(pal.hover)
                 .press(pal.pressed)
+                .child(icon_color(
+                    icon,
+                    16.0,
+                    if selected { pal.text } else { pal.text_muted },
+                ))
                 .child(
                     text(label)
                         .font(if selected { UI_MED } else { UI })
                         .color(if selected { pal.text } else { pal.text_muted }),
                 )
+                .checked(selected)
+                .clickable(pal, label)
                 .on_press(move |s: &mut Ui| s.goto(screen)),
         );
     }
@@ -217,12 +235,15 @@ fn sidebar(state: &Ui, pal: &Pal, _layout: Layout) -> El {
         .px(8.0)
         .min_w(0.0)
         .min_h(0.0)
-        .fill(pal.bg_deep);
+        .fill(pal.bg_deep)
+        .role("navigation")
+        .label("Main navigation");
     out = out.child(text("Goofs Factory").font(H3).color(pal.text).px(4.0));
     out = out.child(section(pal, "LIBRARY"));
     out = out.child(
-        nav_row(
+        nav_row_icon(
             pal,
+            IconName::Dashboard,
             "Dashboard",
             state.screen == Screen::Dashboard,
             None,
@@ -231,20 +252,35 @@ fn sidebar(state: &Ui, pal: &Pal, _layout: Layout) -> El {
         .on_press(|s: &mut Ui| s.goto(Screen::Dashboard)),
     );
     out = out.child(
-        nav_row(pal, "Library", state.screen == Screen::Library, None, None)
-            .on_press(|s: &mut Ui| s.goto(Screen::Library)),
+        nav_row_icon(
+            pal,
+            IconName::Library,
+            "Library",
+            state.screen == Screen::Library,
+            None,
+            None,
+        )
+        .on_press(|s: &mut Ui| s.goto(Screen::Library)),
     );
     out = out.child(section(pal, "WORKSPACE"));
     let new_goof_hint = state.shortcut_label(KEY_SHORTCUT_NEW_GOOF);
     let customize_hint = state.shortcut_label(KEY_SHORTCUT_CUSTOMIZE);
     let settings_hint = state.shortcut_label(KEY_SHORTCUT_SETTINGS);
     out = out.child(
-        nav_row(pal, "+ New goof", false, Some(new_goof_hint.as_str()), None)
-            .on_press(|s: &mut Ui| s.new_goof()),
+        nav_row_icon(
+            pal,
+            IconName::Plus,
+            "+ New goof",
+            false,
+            Some(new_goof_hint.as_str()),
+            None,
+        )
+        .on_press(|s: &mut Ui| s.new_goof()),
     );
     out = out.child(
-        nav_row(
+        nav_row_icon(
             pal,
+            IconName::Customize,
             "Customize AI",
             state.screen == Screen::Customize,
             Some(customize_hint.as_str()),
@@ -257,8 +293,9 @@ fn sidebar(state: &Ui, pal: &Pal, _layout: Layout) -> El {
         (attention_count > 0).then(|| (attention_count.to_string(), Tone::Warning));
     let attention_label = "Needs attention";
     out = out.child(
-        nav_row(
+        nav_row_icon(
             pal,
+            IconName::Attention,
             attention_label,
             state.screen == Screen::Attention,
             None,
@@ -269,8 +306,9 @@ fn sidebar(state: &Ui, pal: &Pal, _layout: Layout) -> El {
         .on_press(|s: &mut Ui| s.goto(Screen::Attention)),
     );
     out = out.child(
-        nav_row(
+        nav_row_icon(
             pal,
+            IconName::Settings,
             "Settings",
             state.screen == Screen::Settings,
             Some(settings_hint.as_str()),
@@ -320,11 +358,13 @@ fn sidebar(state: &Ui, pal: &Pal, _layout: Layout) -> El {
                 instance_tone(&instance.status),
             ));
             if selected {
-                item = item.fill(pal.layer2);
+                item = item.fill(pal.layer2).checked(true);
             }
+            let instance_label = instance.name.clone();
             lists = lists.child(
                 item.hover(pal.hover)
                     .press(pal.pressed)
+                    .clickable(pal, instance_label)
                     .on_press(move |s: &mut Ui| s.open_instance(&id, &goof_id)),
             );
         }
@@ -353,8 +393,9 @@ fn sidebar(state: &Ui, pal: &Pal, _layout: Layout) -> El {
                 None
             };
             lists = lists.child(
-                nav_row(
+                nav_row_icon(
                     pal,
+                    IconName::Goof,
                     &goof.name,
                     state.focus.goof_id.as_deref() == Some(id.as_str()),
                     None,
@@ -403,7 +444,8 @@ fn main_panel(state: &Ui, pal: &Pal, layout: Layout) -> El {
         .gap(8.0)
         .padding(PANEL_INSET)
         .radius(10.0)
-        .fill(pal.bg_base);
+        .fill(pal.bg_base)
+        .role("main");
     panel = panel.child(super::screens::view(state, pal, layout).key("screen"));
     panel
 }
@@ -444,29 +486,17 @@ fn toast_stack(state: &Ui, pal: &Pal, win_w: f32) -> El {
         if let Some(action) = toast.action.as_ref() {
             let label = action.label.clone();
             let kind = action.kind.clone();
-            let kind_text = kind.clone();
+            let accessible = label.clone();
             header = header.child(
                 row()
-                    .h(20.0)
+                    .h(24.0)
                     .px(6.0)
                     .items_center()
                     .radius(4.0)
                     .hover(pal.hover)
                     .press(pal.pressed)
-                    .child(
-                        text(label)
-                            .font(UI_SMALL)
-                            .color(pal.text_accent)
-                            .shrink()
-                            .on_press(move |s: &mut Ui| {
-                                s.toasts.retain(|toast| toast.id != id);
-                                match &kind_text {
-                                    ToastActionKind::Command(command) => s.send(command.clone()),
-                                    ToastActionKind::Goto(screen) => s.goto(*screen),
-                                    ToastActionKind::GotoSettings(page) => s.goto_settings(*page),
-                                }
-                            }),
-                    )
+                    .clickable(pal, accessible)
+                    .child(text(label).font(UI_SMALL).color(pal.text_accent).shrink())
                     .on_press(move |s: &mut Ui| {
                         s.toasts.retain(|toast| toast.id != id);
                         match &kind {
@@ -479,20 +509,18 @@ fn toast_stack(state: &Ui, pal: &Pal, win_w: f32) -> El {
         }
         header = header.child(
             row()
-                .h(20.0)
+                .h(24.0)
                 .px(6.0)
                 .items_center()
                 .radius(4.0)
                 .hover(pal.hover)
                 .press(pal.pressed)
+                .clickable(pal, "Dismiss")
                 .child(
                     text("Dismiss")
                         .font(UI_SMALL)
                         .color(pal.text_accent)
-                        .shrink()
-                        .on_press(move |s: &mut Ui| {
-                            s.toasts.retain(|toast| toast.id != id);
-                        }),
+                        .shrink(),
                 )
                 .on_press(move |s: &mut Ui| {
                     s.toasts.retain(|toast| toast.id != id);
@@ -591,7 +619,9 @@ pub fn page_header(pal: &Pal, title: &str, note: &str, actions: Vec<El>) -> El {
                 .color(pal.text)
                 .shrink()
                 .min_w(0.0)
-                .truncate(),
+                .truncate()
+                .role("heading")
+                .level(1),
         )
         .child(el().grow(1.0));
     for action in actions {

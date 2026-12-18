@@ -62,7 +62,8 @@ fn c(value: &str) -> Color {
     rune::hex(value).unwrap_or(Color::srgb_u8(0, 0, 0))
 }
 
-/// One appearance of the OpenCode v2 token set.
+/// One appearance of the OpenCode v2 token set. The single chrome accent is OpenCode blue
+/// `#3b5cf6` in both themes; the old brand green is not part of the chrome palette.
 #[derive(Clone, Copy, Debug)]
 pub struct Pal {
     pub dark: bool,

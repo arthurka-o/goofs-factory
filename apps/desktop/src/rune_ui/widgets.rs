@@ -1,10 +1,224 @@
 //! Shared controls painted with the OpenCode v2 tokens: cards, rows, buttons, inputs and badges.
 
-use rune::{El, TextEdit, col, el, hairline, row, text, text_input};
+use rune::{Color, El, Icon, TextEdit, col, el, hairline, row, text, text_input};
 
 use super::theme::{
     BADGE, CARD_RADIUS, CODE, GROUP, H1, H3, MD, Pal, ROW_H, ROW_RADIUS, Tone, UI, UI_MED, UI_SMALL,
 };
+
+/// The minimal line icons of the app chrome, drawn on OpenCode's 16 px grid.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IconName {
+    Dashboard,
+    Library,
+    Studio,
+    Customize,
+    Attention,
+    Settings,
+    Goof,
+    Plus,
+    Refresh,
+    Play,
+    Stop,
+    Eye,
+    External,
+    Copy,
+    Check,
+    Close,
+    Retry,
+    Import,
+    Export,
+    Search,
+    Sun,
+    Moon,
+    Warning,
+    Reload,
+}
+
+static ICON_DASHBOARD: Icon = Icon::svg(
+    "dashboard",
+    r##"<g fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="5" height="5" rx="1"/><rect x="9" y="2" width="5" height="5" rx="1"/><rect x="2" y="9" width="5" height="5" rx="1"/><rect x="9" y="9" width="5" height="5" rx="1"/></g>"##,
+);
+static ICON_LIBRARY: Icon = Icon::svg(
+    "library",
+    r##"<g fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M3 2.5h8.5A1.5 1.5 0 0 1 13 4v9H4.5A1.5 1.5 0 0 1 3 11.5v-9Z"/><path d="M3 11.5A1.5 1.5 0 0 1 4.5 10H13"/></g>"##,
+);
+static ICON_STUDIO: Icon = Icon::svg(
+    "studio",
+    r##"<g fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2.5" width="12" height="11" rx="1.5"/><path d="M2 6h12M5.5 9.5l2-2 1.5 1.5 1.5-1.5"/></g>"##,
+);
+static ICON_CUSTOMIZE: Icon = Icon::svg(
+    "customize",
+    r##"<g fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M7.5 2l1.1 3 3 1.1-3 1.1-1.1 3-1.1-3-3-1.1 3-1.1L7.5 2Z"/><path d="M12.5 9.5l.6 1.5 1.4.5-1.4.5-.6 1.5-.6-1.5-1.4-.5 1.4-.5.6-1.5Z"/></g>"##,
+);
+static ICON_ATTENTION: Icon = Icon::svg(
+    "attention",
+    r##"<g fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11.5h8l-1-1.3V7a3 3 0 0 0-6 0v3.2l-1 1.3Z"/><path d="M6.5 13a1.5 1.5 0 0 0 3 0"/></g>"##,
+);
+static ICON_SETTINGS: Icon = Icon::svg(
+    "settings",
+    r##"<g fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4h11M2.5 8h11M2.5 12h11"/><circle cx="5.5" cy="4" r="1.5" fill="currentColor" stroke="none"/><circle cx="10.5" cy="8" r="1.5" fill="currentColor" stroke="none"/><circle cx="6.5" cy="12" r="1.5" fill="currentColor" stroke="none"/></g>"##,
+);
+static ICON_GOOF: Icon = Icon::svg(
+    "goof",
+    r##"<g fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M8 1.8l5.2 3v6.4L8 14.2l-5.2-3V4.8L8 1.8Z"/><path d="M2.8 4.8L8 8l5.2-3.2M8 8v6.2"/></g>"##,
+);
+static ICON_PLUS: Icon = Icon::svg(
+    "plus",
+    r##"<g fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3v10M3 8h10"/></g>"##,
+);
+static ICON_REFRESH: Icon = Icon::svg(
+    "refresh",
+    r##"<g fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M13 5.5A5.5 5.5 0 1 0 13 10"/><path d="M13 2.5v3h-3"/></g>"##,
+);
+static ICON_PLAY: Icon = Icon::svg(
+    "play",
+    r##"<g fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3.2l7.2 4.8L5 12.8V3.2Z"/></g>"##,
+);
+static ICON_STOP: Icon = Icon::svg(
+    "stop",
+    r##"<g fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="9" height="9" rx="1"/></g>"##,
+);
+static ICON_EYE: Icon = Icon::svg(
+    "eye",
+    r##"<g fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 8s2.5-4.5 6.5-4.5S14.5 8 14.5 8s-2.5 4.5-6.5 4.5S1.5 8 1.5 8Z"/><circle cx="8" cy="8" r="2"/></g>"##,
+);
+static ICON_EXTERNAL: Icon = Icon::svg(
+    "external",
+    r##"<g fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M9 2.5h4.5V7"/><path d="M13.5 2.5L7.5 8.5"/><path d="M6.5 3.5H3.8a1.3 1.3 0 0 0-1.3 1.3v7.4a1.3 1.3 0 0 0 1.3 1.3h7.4a1.3 1.3 0 0 0 1.3-1.3V9.5"/></g>"##,
+);
+static ICON_COPY: Icon = Icon::svg(
+    "copy",
+    r##"<g fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><rect x="5.5" y="5.5" width="8" height="8" rx="1.3"/><path d="M10.5 5.5V3.8a1.3 1.3 0 0 0-1.3-1.3H3.8a1.3 1.3 0 0 0-1.3 1.3v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/></g>"##,
+);
+static ICON_CHECK: Icon = Icon::svg(
+    "check",
+    r##"<g fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5l3.2 3L13 4.5"/></g>"##,
+);
+static ICON_CLOSE: Icon = Icon::svg(
+    "close",
+    r##"<g fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4l8 8M12 4l-8 8"/></g>"##,
+);
+static ICON_RETRY: Icon = Icon::svg(
+    "retry",
+    r##"<g fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 8a5.5 5.5 0 1 1 1.6 3.9"/><path d="M2.5 12.5V9h3.5"/></g>"##,
+);
+static ICON_IMPORT: Icon = Icon::svg(
+    "import",
+    r##"<g fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.5v8M5 7.5l3 3 3-3M2.5 10v2.2a1.3 1.3 0 0 0 1.3 1.3h8.4a1.3 1.3 0 0 0 1.3-1.3V10"/></g>"##,
+);
+static ICON_EXPORT: Icon = Icon::svg(
+    "export",
+    r##"<g fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M8 10.5V2.5M5 5.5l3-3 3 3M2.5 10v2.2a1.3 1.3 0 0 0 1.3 1.3h8.4a1.3 1.3 0 0 0 1.3-1.3V10"/></g>"##,
+);
+static ICON_SEARCH: Icon = Icon::svg(
+    "search",
+    r##"<g fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><circle cx="7" cy="7" r="4.5"/><path d="M10.4 10.4L14 14"/></g>"##,
+);
+static ICON_SUN: Icon = Icon::svg(
+    "sun",
+    r##"<g fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="2.5"/><path d="M8 1.5V3M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M3.4 12.6l1.1-1.1M11.5 4.5l1.1-1.1"/></g>"##,
+);
+static ICON_MOON: Icon = Icon::svg(
+    "moon",
+    r##"<g fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 10.2A5.5 5.5 0 0 1 5.8 3.5a5.5 5.5 0 1 0 6.7 6.7Z"/></g>"##,
+);
+static ICON_WARNING: Icon = Icon::svg(
+    "warning",
+    r##"<g fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.2l6 10.6H2L8 2.2Z"/><path d="M8 6.2v3.2"/><circle cx="8" cy="11.2" r=".6" fill="currentColor" stroke="none"/></g>"##,
+);
+
+impl IconName {
+    /// The static glyph of one icon.
+    pub fn glyph(self) -> &'static Icon {
+        match self {
+            IconName::Dashboard => &ICON_DASHBOARD,
+            IconName::Library => &ICON_LIBRARY,
+            IconName::Studio => &ICON_STUDIO,
+            IconName::Customize => &ICON_CUSTOMIZE,
+            IconName::Attention => &ICON_ATTENTION,
+            IconName::Settings => &ICON_SETTINGS,
+            IconName::Goof => &ICON_GOOF,
+            IconName::Plus => &ICON_PLUS,
+            IconName::Refresh | IconName::Reload => &ICON_REFRESH,
+            IconName::Play => &ICON_PLAY,
+            IconName::Stop => &ICON_STOP,
+            IconName::Eye => &ICON_EYE,
+            IconName::External => &ICON_EXTERNAL,
+            IconName::Copy => &ICON_COPY,
+            IconName::Check => &ICON_CHECK,
+            IconName::Close => &ICON_CLOSE,
+            IconName::Retry => &ICON_RETRY,
+            IconName::Import => &ICON_IMPORT,
+            IconName::Export => &ICON_EXPORT,
+            IconName::Search => &ICON_SEARCH,
+            IconName::Sun => &ICON_SUN,
+            IconName::Moon => &ICON_MOON,
+            IconName::Warning => &ICON_WARNING,
+        }
+    }
+
+    /// The icon that fits a navigation row, button or palette command label.
+    pub fn for_label(label: &str) -> Option<Self> {
+        let lower = label.trim().to_ascii_lowercase();
+        let name = match lower.as_str() {
+            "dashboard" | "go to dashboard" => IconName::Dashboard,
+            "library" | "go to library" => IconName::Library,
+            "goof studio" | "go to goof studio" => IconName::Studio,
+            "customize ai" | "go to customize ai" => IconName::Customize,
+            "needs attention" | "go to needs attention" | "open attention" => IconName::Attention,
+            "settings" | "go to settings" | "open settings" | "open updates" => IconName::Settings,
+            "+ new goof" | "new goof" => IconName::Plus,
+            "refresh" | "refresh the window" | "check again" | "probe" => IconName::Refresh,
+            "reload the panels" => IconName::Reload,
+            "start" | "run" => IconName::Play,
+            "stop" => IconName::Stop,
+            "open overlay" => IconName::External,
+            "open preview" => IconName::Eye,
+            "copy url" => IconName::Copy,
+            "edit a copy" => IconName::Copy,
+            "validate" => IconName::Check,
+            "accept" | "accept candidate" | "allow" => IconName::Check,
+            "reject" | "deny" | "rollback (withdraw)" | "withdraw" => IconName::Close,
+            "retry" => IconName::Retry,
+            "import goof" | "install" | "install update" | "download update" => IconName::Import,
+            "export" => IconName::Export,
+            "open" | "open goof" | "open session" | "open studio" | "open the library" => {
+                IconName::External
+            }
+            "toggle the appearance" | "light" => IconName::Sun,
+            "dark" => IconName::Moon,
+            _ => return None,
+        };
+        Some(name)
+    }
+}
+
+/// A decorative line icon tinted with a colour; assistive technology skips it.
+pub fn icon_color(name: IconName, size: f32, color: Color) -> El {
+    rune::icon(name.glyph(), size).color(color).a11y_hidden()
+}
+
+/// A decorative line icon in one semantic tone.
+pub fn icon(pal: &Pal, name: IconName, tone: Tone) -> El {
+    icon_color(name, 16.0, tone.fg(pal))
+}
+
+/// Adds the button role, accessible name, Tab focus and focus ring to a clickable element.
+pub trait Clickable {
+    fn clickable(self, pal: &Pal, label: impl Into<String>) -> Self;
+}
+
+impl Clickable for El {
+    fn clickable(self, pal: &Pal, label: impl Into<String>) -> Self {
+        self.role("button")
+            .label(label)
+            .focusable(true)
+            .tab_always(true)
+            .press_on_return()
+            .focus_ring(2.0, 1.0, pal.border_focus)
+    }
+}
 
 /// A card: layer-01 fill, radius 8 and a hairline ring.
 pub fn card(pal: &Pal) -> El {
@@ -57,18 +271,22 @@ pub fn button_state(pal: &Pal, label: &str, pending: bool) -> El {
         .gap(6.0)
         .items_center()
         .radius(ROW_RADIUS)
-        .fill(if pending { pal.layer3 } else { pal.accent })
-        .child(text(label).font(UI_MED).color(if pending {
-            pal.text_faint
-        } else {
-            pal.text_contrast
-        }))
-        .hover(pal.hover)
-        .press(pal.pressed);
+        .fill(if pending { pal.layer3 } else { pal.accent });
+    let ink = if pending {
+        pal.text_faint
+    } else {
+        pal.text_contrast
+    };
+    if let Some(name) = IconName::for_label(label) {
+        out = out.child(icon_color(name, 16.0, ink));
+    }
+    out = out.child(text(label).font(UI_MED).color(ink));
     if pending {
         out = out.child(text("…").font(UI_MED).color(pal.text_faint));
     }
-    out
+    out.hover(pal.hover)
+        .press(pal.pressed)
+        .clickable(pal, label)
 }
 
 /// The neutral button: the neutral fill and a hairline ring.
@@ -96,18 +314,18 @@ pub fn neutral_button_state(pal: &Pal, label: &str, pending: bool) -> El {
             } else {
                 pal.border_base
             },
-        )
-        .child(
-            text(label)
-                .font(UI_MED)
-                .color(if pending { pal.text_faint } else { pal.text }),
-        )
-        .hover(pal.hover)
-        .press(pal.pressed);
+        );
+    let ink = if pending { pal.text_faint } else { pal.text };
+    if let Some(name) = IconName::for_label(label) {
+        out = out.child(icon_color(name, 16.0, ink));
+    }
+    out = out.child(text(label).font(UI_MED).color(ink));
     if pending {
         out = out.child(text("…").font(UI_MED).color(pal.text_faint));
     }
-    out
+    out.hover(pal.hover)
+        .press(pal.pressed)
+        .clickable(pal, label)
 }
 
 /// A text field: 28 points high, radius 6, an inner padding of 8.
@@ -121,6 +339,9 @@ pub fn field(pal: &Pal, edit: &TextEdit, placeholder: &str) -> El {
         .fill(pal.layer1)
         .border(1.0, pal.border_base)
         .placeholder(placeholder, pal.text_faint)
+        .role("textbox")
+        .label(placeholder)
+        .focus_ring(2.0, 1.0, pal.border_focus)
 }
 
 /// A label and its value on one row.
@@ -196,6 +417,30 @@ pub fn nav_row(
     hint: Option<&str>,
     trailing: Option<(&str, Tone)>,
 ) -> El {
+    let icon = IconName::for_label(label);
+    nav_row_inner(pal, icon, label, selected, hint, trailing)
+}
+
+/// A navigation row with an explicit leading icon.
+pub fn nav_row_icon(
+    pal: &Pal,
+    icon: IconName,
+    label: &str,
+    selected: bool,
+    hint: Option<&str>,
+    trailing: Option<(&str, Tone)>,
+) -> El {
+    nav_row_inner(pal, Some(icon), label, selected, hint, trailing)
+}
+
+fn nav_row_inner(
+    pal: &Pal,
+    icon: Option<IconName>,
+    label: &str,
+    selected: bool,
+    hint: Option<&str>,
+    trailing: Option<(&str, Tone)>,
+) -> El {
     let mut out = row()
         .w_full()
         .min_w(0.0)
@@ -203,7 +448,15 @@ pub fn nav_row(
         .px(8.0)
         .gap(8.0)
         .items_center()
-        .radius(ROW_RADIUS)
+        .radius(ROW_RADIUS);
+    if let Some(name) = icon {
+        out = out.child(icon_color(
+            name,
+            16.0,
+            if selected { pal.text } else { pal.text_muted },
+        ));
+    }
+    out = out
         .child(
             text(label)
                 .font(if selected { UI_MED } else { UI })
@@ -217,12 +470,14 @@ pub fn nav_row(
         out = out.child(badge(pal, label, tone));
     }
     if let Some(hint) = hint {
-        out = out.child(text(hint).font(UI_SMALL).color(pal.text_faint));
+        out = out.child(keycap(pal, hint));
     }
     if selected {
-        out = out.fill(pal.layer2);
+        out = out.fill(pal.layer2).checked(true);
     }
-    out.hover(pal.hover).press(pal.pressed)
+    out.hover(pal.hover)
+        .press(pal.pressed)
+        .clickable(pal, label)
 }
 
 /// A row of a list: a title, a note and a trailing value.
@@ -265,6 +520,7 @@ pub fn keycap(pal: &Pal, label: &str) -> El {
         .h(16.0)
         .px(4.0)
         .items_center()
+        .shrink()
         .radius(2.0)
         .fill(pal.layer2)
         .border(1.0, pal.border_muted)

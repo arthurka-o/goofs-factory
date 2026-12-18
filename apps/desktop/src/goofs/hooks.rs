@@ -98,6 +98,8 @@ pub struct PreviewCaptureRequest {
 #[serde(rename_all = "camelCase")]
 pub struct PreviewStateReport {
     pub label: String,
+    #[serde(default)]
+    pub source: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub screenshot: Option<String>,
     pub console: Vec<String>,
