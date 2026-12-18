@@ -1664,6 +1664,37 @@ fn tts_model_row(state: &Ui, pal: &Pal, model: &TtsModelRow) -> El {
                 .truncate(),
         );
     }
+    if model.downloading {
+        let percent = model.download_percent.clamp(0.0, 100.0);
+        row_out = row_out.child(
+            text(format!(
+                "{} · {:.0}% · {:.1} / {:.1} MB",
+                model.download_phase,
+                percent,
+                model.download_downloaded_bytes as f64 / 1_048_576.0,
+                model.download_total_bytes as f64 / 1_048_576.0
+            ))
+            .font(UI_SMALL)
+            .color(pal.text_muted)
+            .w_full()
+            .min_w(0.0),
+        );
+        row_out = row_out.child(
+            row()
+                .key(format!("tts-progress:{}", model.id))
+                .w_full()
+                .min_w(0.0)
+                .h(6.0)
+                .radius(3.0)
+                .fill(pal.layer3)
+                .child(
+                    el().h(6.0)
+                        .radius(3.0)
+                        .fill(pal.accent)
+                        .w_frac((percent / 100.0).clamp(0.0, 1.0)),
+                ),
+        );
+    }
     let mut actions = row()
         .w_full()
         .min_w(0.0)
@@ -1694,11 +1725,20 @@ fn tts_model_row(state: &Ui, pal: &Pal, model: &TtsModelRow) -> El {
             }
         } else {
             let key = format!("tts-install:{id}");
-            let pending = state.is_pending(&key);
+            let downloading = model.downloading;
+            let pending = state.is_pending(&key) || downloading;
+            let label = if downloading {
+                "Downloading"
+            } else {
+                "Download"
+            };
             actions = actions.child(
-                neutral_button_state(pal, "Download", pending)
+                neutral_button_state(pal, label, pending)
                     .label(format!("Download {name}"))
                     .on_press(move |s: &mut Ui| {
+                        if downloading {
+                            return;
+                        }
                         s.dispatch(
                             format!("tts-install:{id}"),
                             Command::TtsInstall {

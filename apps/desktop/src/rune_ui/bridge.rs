@@ -708,23 +708,12 @@ impl Worker {
         ) {
             return self.tts_open_link(model_id);
         }
-        match crate::integrations::local_tts::install(&self.ctx.paths.root, model_id) {
+        match crate::integrations::local_tts::start_install(self.ctx.paths.root.clone(), model_id) {
             Ok(spec) => {
-                let _ = self
-                    .ctx
-                    .storage
-                    .set_setting(crate::integrations::local_tts::KEY_TTS_LOCAL_MODEL, spec.id);
-                let _ = self
-                    .ctx
-                    .storage
-                    .set_setting(crate::integrations::local_tts::KEY_TTS_MODE, "local");
                 self.invalidate();
-                vec![Notice::success(
-                    "TTS model installed",
-                    format!(
-                        "{} · {} MB · goofs now speak with it",
-                        spec.name, spec.size_mb
-                    ),
+                vec![Notice::info(
+                    "TTS download started",
+                    format!("{} · {} MB", spec.name, spec.size_mb),
                 )]
             }
             Err(error) => vec![Notice::error(
@@ -732,6 +721,35 @@ impl Worker {
                 error.to_string(),
             )],
         }
+    }
+
+    fn poll_tts_downloads(&mut self) -> Vec<Notice> {
+        let finished = crate::integrations::local_tts::take_finished_downloads();
+        let mut notices = Vec::new();
+        for (model_id, result) in finished {
+            match result {
+                Ok(()) => {
+                    let _ = self.ctx.storage.set_setting(
+                        crate::integrations::local_tts::KEY_TTS_LOCAL_MODEL,
+                        &model_id,
+                    );
+                    let _ = self
+                        .ctx
+                        .storage
+                        .set_setting(crate::integrations::local_tts::KEY_TTS_MODE, "local");
+                    self.invalidate();
+                    let name = crate::integrations::local_tts::find(&model_id)
+                        .map(|spec| spec.name.to_string())
+                        .unwrap_or_else(|| model_id.clone());
+                    notices.push(Notice::success(
+                        "TTS model installed",
+                        format!("{name} · download complete · goofs now speak with it"),
+                    ));
+                }
+                Err(error) => notices.push(Notice::error("The TTS model was not installed", error)),
+            }
+        }
+        notices
     }
 
     fn tts_use(&mut self, model_id: &str) -> Vec<Notice> {
@@ -1724,7 +1742,8 @@ impl Worker {
     }
 
     fn poll_pending(&mut self) -> Vec<Notice> {
-        let mut notices = self.poll_server_auth();
+        let mut notices = self.poll_tts_downloads();
+        notices.extend(self.poll_server_auth());
         notices.extend(self.poll_obs_retry());
         let result = match &self.pending {
             Some(PendingTwitch::Loopback { authorization, .. }) => authorization.try_code(),
@@ -2756,6 +2775,7 @@ async fn run(
     waker: WakerSlot,
 ) {
     let mut ticker = tokio::time::interval(TICK);
+    let mut download_ticker = tokio::time::interval(Duration::from_millis(250));
     loop {
         tokio::select! {
             command = commands.recv() => {
@@ -2784,6 +2804,21 @@ async fn run(
                     publish(&worker, &events, &waker);
                 })
                 .await;
+            }
+            _ = download_ticker.tick() => {
+                if crate::integrations::local_tts::has_active_downloads()
+                    || crate::integrations::local_tts::has_finished_downloads()
+                {
+                    let worker = worker.clone();
+                    let events = events.clone();
+                    let waker = waker.clone();
+                    let _ = tokio::task::spawn_blocking(move || {
+                        let notices = worker.lock().expect("worker lock").poll_tts_downloads();
+                        emit_notices(&events, notices);
+                        publish(&worker, &events, &waker);
+                    })
+                    .await;
+                }
             }
         }
     }

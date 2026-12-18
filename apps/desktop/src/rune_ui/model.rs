@@ -395,6 +395,11 @@ pub struct TtsModelRow {
     pub in_app: bool,
     pub installed: bool,
     pub active: bool,
+    pub downloading: bool,
+    pub download_phase: String,
+    pub download_percent: f32,
+    pub download_downloaded_bytes: u64,
+    pub download_total_bytes: u64,
     pub download_url: String,
     pub source_url: String,
     pub license_url: String,
@@ -1236,6 +1241,7 @@ fn integrations(ctx: &CoreCtx, probe: &Probe, focus: &Focus) -> Integrations {
                 spec.install,
                 crate::integrations::local_tts::TtsInstall::InApp { .. }
             );
+            let progress = crate::integrations::local_tts::download_progress(spec.id);
             TtsModelRow {
                 id: spec.id.to_string(),
                 name: spec.name.to_string(),
@@ -1253,6 +1259,17 @@ fn integrations(ctx: &CoreCtx, probe: &Probe, focus: &Focus) -> Integrations {
                 in_app,
                 installed,
                 active: active_id.as_deref() == Some(spec.id),
+                downloading: progress.is_some(),
+                download_phase: progress
+                    .as_ref()
+                    .map(|item| item.phase.clone())
+                    .unwrap_or_default(),
+                download_percent: progress.as_ref().map(|item| item.percent).unwrap_or(0.0),
+                download_downloaded_bytes: progress
+                    .as_ref()
+                    .map(|item| item.downloaded_bytes)
+                    .unwrap_or(0),
+                download_total_bytes: progress.as_ref().map(|item| item.total_bytes).unwrap_or(0),
                 download_url: spec.download_url.to_string(),
                 source_url: spec.source_url.to_string(),
                 license_url: spec.license_url.to_string(),
