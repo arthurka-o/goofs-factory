@@ -174,7 +174,8 @@ impl IconName {
             | "needs attention"
             | "go to needs attention"
             | "open attention" => IconName::Attention,
-            "settings" | "go to settings" | "open settings" | "open updates" => IconName::Settings,
+            "settings" | "go to settings" | "open settings" | "open updates" | "ai service"
+            | "open ai service" => IconName::Settings,
             "+ new goof" | "new goof" => IconName::Plus,
             "refresh" | "refresh the window" | "check again" | "probe" => IconName::Refresh,
             "reload the panels" => IconName::Reload,

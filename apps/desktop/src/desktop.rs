@@ -3166,7 +3166,7 @@ fn complete_llm_rpc(state: &AppState, params: &Value) -> GoofResult<Value> {
 fn integration_mode(core: &AppCore, key: &str, params: &Value) -> String {
     param_text(params, &["mode", "source"])
         .or_else(|| core.storage().setting(key).ok().flatten())
-        .unwrap_or_else(|| "byok".to_string())
+        .unwrap_or_else(|| "managed".to_string())
 }
 
 fn server_client_for(core: &AppCore) -> ServerClient {
@@ -3260,14 +3260,7 @@ pub(crate) fn complete_llm_with(
         let server = server_client_for(core);
         let base_url = server.base_url().map_err(server_error)?;
         server.ensure_session().map_err(server_error)?;
-        let model = param_text(params, &["model"])
-            .or_else(|| {
-                core.storage()
-                    .setting("integration.llm.model")
-                    .ok()
-                    .flatten()
-            })
-            .unwrap_or_else(|| "default".to_string());
+        let model = "default".to_string();
         let max_calls_per_run =
             param_u64(params, &["maxCallsPerRun", "max_calls_per_run", "maxCalls"])
                 .unwrap_or(64)

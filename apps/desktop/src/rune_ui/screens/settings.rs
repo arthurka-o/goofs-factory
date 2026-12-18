@@ -3,10 +3,7 @@
 use rune::{El, col, el, row, text};
 
 use crate::rune_ui::app::page_header;
-use crate::rune_ui::model::{
-    KEY_LLM_BUDGET, KEY_LLM_MODE, KEY_LLM_MODEL, KEY_LLM_VENDOR, KEY_SERVER_URL, KEY_TTS_BUDGET,
-    KEY_TTS_MODE, KEY_TTS_VENDOR,
-};
+use crate::rune_ui::model::{KEY_SERVER_MODE, KEY_SERVER_URL};
 use crate::rune_ui::theme::{Pal, Tone, UI, UI_MED, UI_SMALL};
 use crate::rune_ui::widgets::{
     Clickable, badge, button_state, divider, field, key_value, nav_row, neutral_button,
@@ -23,8 +20,8 @@ impl SettingsPage {
             SettingsPage::Shortcuts => "Shortcuts",
             SettingsPage::Twitch => "Twitch",
             SettingsPage::Obs => "OBS",
-            SettingsPage::Models => "Models & Voice",
-            SettingsPage::Updates => "Server & Updates",
+            SettingsPage::Models => "AI service",
+            SettingsPage::Updates => "Library & Updates",
             SettingsPage::Extensions => "Extensions",
             SettingsPage::Service => "Local service",
             SettingsPage::Workspace => "Workspace",
@@ -63,15 +60,9 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
         SettingsPage::Shortcuts => cards = cards.child(shortcuts_card(state, pal)),
         SettingsPage::Twitch => cards = cards.child(twitch_card(state, pal)),
         SettingsPage::Obs => cards = cards.child(obs_card(state, pal)),
-        SettingsPage::Models => {
-            cards = cards
-                .child(model_card(state, pal, "Language model", "llm"))
-                .child(model_card(state, pal, "Voice", "tts"))
-                .child(usage_card(state, pal));
-        }
+        SettingsPage::Models => cards = cards.child(server_account_card(state, pal)),
         SettingsPage::Updates => {
             cards = cards
-                .child(server_account_card(state, pal))
                 .child(library_sync_card(state, pal))
                 .child(updates_card(state, pal));
         }
@@ -440,15 +431,57 @@ fn twitch_card(state: &Ui, pal: &Pal) -> El {
 
 fn server_account_card(state: &Ui, pal: &Pal) -> El {
     let server = &state.snapshot.integrations.server;
+    let self_hosted = server.mode == crate::integrations::SERVER_MODE_SELF_HOSTED;
     let mut out = titled_card(
         pal,
-        "Server account",
-        Some(if server.connected {
-            "uses the managed gateway and curated library"
-        } else {
-            "optional; connect to use managed keys and the curated library"
-        }),
+        "AI service",
+        Some("Models, provider keys and reasoning stay on the server"),
     );
+    out = out.child(
+        row()
+            .w_full()
+            .min_w(0.0)
+            .gap(8.0)
+            .items_center()
+            .flex_wrap()
+            .child(text("Mode").font(UI).color(pal.text))
+            .child(el().grow(1.0))
+            .child(
+                row()
+                    .gap(4.0)
+                    .flex_wrap()
+                    .child(vendor_chip(
+                        pal,
+                        KEY_SERVER_MODE,
+                        &server.mode,
+                        crate::integrations::SERVER_MODE_MANAGED,
+                        "Managed",
+                    ))
+                    .child(vendor_chip(
+                        pal,
+                        KEY_SERVER_MODE,
+                        &server.mode,
+                        crate::integrations::SERVER_MODE_SELF_HOSTED,
+                        "Self-hosted",
+                    )),
+            ),
+    );
+    if self_hosted {
+        out = out.child(
+            col()
+                .w_full()
+                .gap(4.0)
+                .child(text("Server URL").font(UI_SMALL).color(pal.text_muted))
+                .child(
+                    crate::rune_ui::widgets::field(
+                        pal,
+                        state.input("server.url"),
+                        "https://goofs.example or http://127.0.0.1:8787",
+                    )
+                    .on_edit(|s: &mut Ui| s.input_mut("server.url")),
+                ),
+        );
+    }
     out = out.child(
         row()
             .w_full()
@@ -470,20 +503,16 @@ fn server_account_card(state: &Ui, pal: &Pal) -> El {
                 },
             )),
     );
-    out = out.child(
-        col()
-            .w_full()
-            .gap(4.0)
-            .child(text("Server URL").font(UI_SMALL).color(pal.text_muted))
-            .child(
-                crate::rune_ui::widgets::field(
-                    pal,
-                    state.input("server.url"),
-                    "https://goofs.example or http://127.0.0.1:8787",
-                )
-                .on_edit(|s: &mut Ui| s.input_mut("server.url")),
-            ),
-    );
+    if !server.connected {
+        out = out.child(
+            text("Sign in through your browser to connect. A new email creates the account.")
+                .font(UI_SMALL)
+                .color(pal.text_muted)
+                .w_full()
+                .min_w(0.0)
+                .wrap(),
+        );
+    }
     if server.connected {
         if !server.email.is_empty() {
             out = out.child(key_value(pal, "Email", &server.email));
@@ -500,45 +529,41 @@ fn server_account_card(state: &Ui, pal: &Pal) -> El {
     if let Some(error) = server.error.as_ref() {
         out = out.child(status_dot(pal, error, Tone::Danger));
     }
-    out = out.child(
-        row()
-            .w_full()
-            .min_w(0.0)
-            .gap(8.0)
-            .flex_wrap()
-            .child(
-                neutral_button_state(pal, "Save URL", state.is_pending("server-url")).on_press(
-                    |s: &mut Ui| {
-                        let url = s.input_text("server.url");
-                        s.dispatch(
-                            "server-url",
-                            Command::SetSetting {
-                                key: KEY_SERVER_URL.to_string(),
-                                value: url,
-                            },
-                        );
-                    },
-                ),
-            )
-            .child(
-                neutral_button_state(pal, "Sign in", state.is_pending("server-sign-in"))
-                    .on_press(|s: &mut Ui| {
-                        s.dispatch("server-sign-in", Command::ServerSignIn);
-                    }),
-            )
-            .child(
-                neutral_button_state(pal, "Refresh", state.is_pending("server-refresh"))
-                    .on_press(|s: &mut Ui| {
-                        s.dispatch("server-refresh", Command::ServerRefresh);
-                    }),
-            )
-            .child(
-                neutral_button_state(
-                    pal,
-                    "Sign out",
-                    state.is_pending("server-sign-out"),
-                )
-                .on_press(|s: &mut Ui| {
+    let mut actions = row().w_full().min_w(0.0).gap(8.0).flex_wrap();
+    if self_hosted {
+        actions = actions.child(
+            neutral_button_state(pal, "Save URL", state.is_pending("server-url")).on_press(
+                |s: &mut Ui| {
+                    let url = s.input_text("server.url");
+                    s.dispatch(
+                        "server-url",
+                        Command::SetSetting {
+                            key: KEY_SERVER_URL.to_string(),
+                            value: url,
+                        },
+                    );
+                },
+            ),
+        );
+    }
+    actions = actions
+        .child(
+            neutral_button_state(pal, "Sign in", state.is_pending("server-sign-in")).on_press(
+                |s: &mut Ui| {
+                    s.dispatch("server-sign-in", Command::ServerSignIn);
+                },
+            ),
+        )
+        .child(
+            neutral_button_state(pal, "Refresh", state.is_pending("server-refresh")).on_press(
+                |s: &mut Ui| {
+                    s.dispatch("server-refresh", Command::ServerRefresh);
+                },
+            ),
+        )
+        .child(
+            neutral_button_state(pal, "Sign out", state.is_pending("server-sign-out")).on_press(
+                |s: &mut Ui| {
                     s.open_confirm(
                         "Sign out of the server account?",
                         "The window stops using the managed gateway and the curated library until you sign in again.",
@@ -546,9 +571,10 @@ fn server_account_card(state: &Ui, pal: &Pal) -> El {
                         "server-sign-out",
                         Command::ServerSignOut,
                     );
-                }),
+                },
             ),
-    );
+        );
+    out = out.child(actions);
     out
 }
 
@@ -1142,237 +1168,6 @@ fn write_mode_chip(state: &Ui, pal: &Pal, value: &str) -> El {
         })
 }
 
-/// The card of one model: the managed gateway or a key of the user.
-fn model_card(state: &Ui, pal: &Pal, title: &str, kind: &str) -> El {
-    let model = if kind == "llm" {
-        state.snapshot.integrations.llm.clone()
-    } else {
-        state.snapshot.integrations.tts.clone()
-    };
-    let kind_is_llm = kind == "llm";
-    let (mode_key, vendor_key, model_key, budget_key, budget_field, model_field, key_field) =
-        if kind_is_llm {
-            (
-                KEY_LLM_MODE,
-                KEY_LLM_VENDOR,
-                Some(KEY_LLM_MODEL),
-                KEY_LLM_BUDGET,
-                "budget.llm",
-                "model.llm",
-                "llm.key",
-            )
-        } else {
-            (
-                KEY_TTS_MODE,
-                KEY_TTS_VENDOR,
-                None,
-                KEY_TTS_BUDGET,
-                "budget.tts",
-                "model.tts",
-                "tts.key",
-            )
-        };
-    let vendors: &[(&str, &str)] = if kind == "llm" {
-        &[
-            ("openai", "OpenAI"),
-            ("anthropic", "Anthropic"),
-            ("openrouter", "OpenRouter"),
-            ("minimax", "MiniMax"),
-        ]
-    } else {
-        &[
-            ("elevenlabs", "ElevenLabs"),
-            ("openai-speech", "OpenAI speech"),
-        ]
-    };
-    let mut out = titled_card(
-        pal,
-        title,
-        Some(if model.key_set {
-            "A key is stored in the keychain"
-        } else {
-            "No key is stored"
-        }),
-    );
-    out = out.child(
-        row()
-            .w_full()
-            .min_w(0.0)
-            .gap(8.0)
-            .items_center()
-            .flex_wrap()
-            .child(text("Source").font(UI).color(pal.text))
-            .child(el().grow(1.0))
-            .child(
-                row()
-                    .gap(4.0)
-                    .flex_wrap()
-                    .child(mode_chip(pal, mode_key, &model.mode, "managed", "Managed"))
-                    .child(mode_chip(pal, mode_key, &model.mode, "byok", "My key")),
-            ),
-    );
-    let mut vendor_row = row().gap(4.0).flex_wrap();
-    for (value, label) in vendors {
-        vendor_row = vendor_row.child(vendor_chip(pal, vendor_key, &model.vendor, value, label));
-    }
-    out = out.child(
-        row()
-            .w_full()
-            .min_w(0.0)
-            .gap(8.0)
-            .items_center()
-            .flex_wrap()
-            .child(text("Vendor").font(UI).color(pal.text))
-            .child(el().grow(1.0))
-            .child(vendor_row),
-    );
-    if let Some(model_key) = model_key {
-        out = out.child(
-            row()
-                .w_full()
-                .min_w(0.0)
-                .gap(8.0)
-                .items_center()
-                .flex_wrap()
-                .child(text("Model").font(UI).color(pal.text))
-                .child(el().grow(1.0))
-                .child(
-                    crate::rune_ui::widgets::field(pal, state.input(model_field), "DeepSeek-Flash")
-                        .grow(1.0)
-                        .min_w(140.0)
-                        .max_w(240.0)
-                        .on_edit(move |s: &mut Ui| s.input_mut(model_field)),
-                )
-                .child(
-                    neutral_button(pal, "Save the model").on_press(move |s: &mut Ui| {
-                        let value = s.input_text(model_field);
-                        s.send(Command::SetSetting {
-                            key: model_key.to_string(),
-                            value,
-                        })
-                    }),
-                ),
-        );
-    }
-    out = out.child(key_value(pal, "Account", &model.account));
-    out = out.child(key_value(pal, "Budget", &format!("{:.2}", model.budget)));
-    out = out.child(key_value(pal, "Spent", &format!("{:.2}", model.spent)));
-    if model.budget > 0.0 {
-        let ratio = (model.spent / model.budget).clamp(0.0, 1.0) as f32;
-        out = out.child(
-            row().w_full().h(6.0).radius(999.0).fill(pal.layer3).child(
-                el().w_frac(ratio)
-                    .h_full()
-                    .radius(999.0)
-                    .fill(if ratio >= 1.0 {
-                        pal.danger_fg
-                    } else {
-                        pal.accent
-                    }),
-            ),
-        );
-    }
-    out = out.child(
-        row()
-            .w_full()
-            .min_w(0.0)
-            .gap(8.0)
-            .items_center()
-            .flex_wrap()
-            .child(text("Budget").font(UI).color(pal.text))
-            .child(el().grow(1.0))
-            .child(
-                crate::rune_ui::widgets::field(pal, state.input(budget_field), "0.00")
-                    .w(120.0)
-                    .on_edit(move |s: &mut Ui| s.input_mut(budget_field)),
-            )
-            .child(
-                neutral_button(pal, "Save the budget").on_press(|s: &mut Ui| {
-                    let value = s.input_text(budget_field);
-                    s.send(Command::SetSetting {
-                        key: budget_key.to_string(),
-                        value,
-                    })
-                }),
-            ),
-    );
-    out = out.child(
-        row()
-            .w_full()
-            .min_w(0.0)
-            .gap(8.0)
-            .items_center()
-            .flex_wrap()
-            .child(text("API key").font(UI).color(pal.text))
-            .child(el().grow(1.0))
-            .child(
-                crate::rune_ui::widgets::field(pal, state.input(key_field), "paste the vendor key")
-                    .secure()
-                    .test_id("secure-field")
-                    .grow(1.0)
-                    .min_w(140.0)
-                    .max_w(240.0)
-                    .on_edit(move |s: &mut Ui| s.input_mut(key_field)),
-            )
-            .child(
-                neutral_button(pal, "Save the key").on_press(move |s: &mut Ui| {
-                    let key = s.input_text(key_field);
-                    let (vendor, account) = if kind_is_llm {
-                        (
-                            s.snapshot.integrations.llm.vendor.clone(),
-                            s.snapshot.integrations.llm.account.clone(),
-                        )
-                    } else {
-                        (
-                            s.snapshot.integrations.tts.vendor.clone(),
-                            s.snapshot.integrations.tts.account.clone(),
-                        )
-                    };
-                    s.input_mut(key_field).text.clear();
-                    s.send(Command::SetByokKey {
-                        kind: if kind_is_llm { "llm" } else { "tts" }.to_string(),
-                        vendor,
-                        account,
-                        key,
-                    });
-                }),
-            ),
-    );
-    out
-}
-
-fn mode_chip(pal: &Pal, key: &str, current: &str, value: &str, label: &str) -> El {
-    let selected = current.eq_ignore_ascii_case(value);
-    let key = key.to_string();
-    let value = value.to_string();
-    let chip = row()
-        .h(24.0)
-        .px(9.0)
-        .items_center()
-        .radius(6.0)
-        .fill(if selected {
-            pal.accent
-        } else {
-            pal.button_neutral
-        })
-        .border(1.0, pal.border_base)
-        .hover(pal.hover)
-        .press(pal.pressed)
-        .child(text(label).font(UI_SMALL).color(if selected {
-            pal.text_contrast
-        } else {
-            pal.text
-        }));
-    chip.checked(selected)
-        .clickable(pal, label)
-        .on_press(move |s: &mut Ui| {
-            s.send(Command::SetSetting {
-                key: key.clone(),
-                value: value.clone(),
-            })
-        })
-}
-
 fn vendor_chip(pal: &Pal, key: &str, current: &str, value: &str, label: &str) -> El {
     let selected = current.eq_ignore_ascii_case(value);
     let key = key.to_string();
@@ -1403,26 +1198,6 @@ fn vendor_chip(pal: &Pal, key: &str, current: &str, value: &str, label: &str) ->
                 value: value.clone(),
             })
         })
-}
-
-fn usage_card(state: &Ui, pal: &Pal) -> El {
-    let mut out = titled_card(
-        pal,
-        "Usage",
-        Some("Settled units recorded in the local ledger"),
-    );
-    if state.snapshot.integrations.usage.is_empty() {
-        out = out.child(status_dot(pal, "No usage yet", Tone::Muted));
-        return out;
-    }
-    for row in &state.snapshot.integrations.usage {
-        out = out.child(key_value(
-            pal,
-            &format!("{} / {}", row.vendor, row.account),
-            &format!("{:.2}", row.units),
-        ));
-    }
-    out
 }
 
 fn workspace_card(state: &Ui, pal: &Pal) -> El {

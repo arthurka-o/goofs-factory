@@ -705,7 +705,7 @@ async fn run(
             false,
         ));
     }
-    let request: GatewayRequest = serde_json::from_slice(&body)
+    let mut request: GatewayRequest = serde_json::from_slice(&body)
         .map_err(|_| ApiError::invalid_request("the request body is not a gateway request"))?;
     request
         .validate()
@@ -719,6 +719,11 @@ async fn run(
     );
     if !input_matches || expected.is_some_and(|expected| request.operation != expected) {
         return Err(ApiError::invalid_request("the operation does not match the route").into());
+    }
+    if request.operation == GatewayOperation::LlmComplete
+        && let Some(model) = &state.config.llm_model
+    {
+        request.model = model.clone();
     }
     if !vendor(&state.config, request.operation)
         .models
