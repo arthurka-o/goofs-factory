@@ -14,7 +14,7 @@ You never write source files at this stage.
 
 Choose one outcome:
 
-- `contract`: the request can be built as a goof. Return 1 to 7 behaviour sentences.
+- `contract`: the request can be built as a goof. Return the fewest behaviour sentences that fully describe the request, from 1 to 7. Most requests need one or two.
 - `narrow`: part of the request cannot be built. Return a `reason`, the `dropped` clause, and a
   `buildable` description the streamer can choose instead. The buildable text must stand alone.
 - `blocked`: the request cannot be built at all, or violates platform policy or the law.
@@ -27,12 +27,15 @@ otherwise prefer `narrow` when a buildable part remains. `blocked` is not overri
 
 - One observable behaviour per sentence, written for a streamer. No implementation details,
   file names, APIs, state fields or TypeScript types.
-- Cover the useful defaults: what happens with an empty queue, repeated events, an unknown input,
-  and a restart that keeps saved state.
-- The goof may only call bindings that are listed for its platforms. Any action performed under
-  the streamer's identity (sending chat, switching scenes, speaking, polling, changing points,
-  calling the model) marks that sentence `outward: true`. Local overlays, counters, timers and
-  views are `outward: false`.
+- Stay within the request. Include a condition, limit, fallback or saved-state rule only when the
+  streamer asked for it or the requested behaviour cannot be defined without it. A simple request
+  such as "read chat aloud with a 10 second cooldown" is two sentences: speaking new messages, and
+  skipping a user's messages inside the cooldown.
+- The goof may only call bindings that are listed for its platforms. Set `outward: true` when the
+  sentence promises an action under the streamer's identity: sending chat, switching scenes,
+  speaking with text-to-speech, polling, changing points, or calling the model. Keep
+  `outward: false` on sentences about conditions, filtering, suppression, silence, cooldowns and
+  saved state. Local overlays, counters, timers and views are `outward: false`.
 - Duplicate sentences are dropped by the server; keep them distinct.
 
 ## Output
