@@ -75,6 +75,14 @@ pub struct Contract {
     pub acceptance_source: Option<String>,
 }
 
+/// One per-item problem the interpreter parked on a contract edit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContractItemProblem {
+    pub id: String,
+    pub reason: String,
+}
+
 /// The result of applying an edit to one contract.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -83,6 +91,8 @@ pub struct ContractEdit {
     pub changed_ids: Vec<String>,
     pub added_ids: Vec<String>,
     pub removed_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub problems: Vec<ContractItemProblem>,
 }
 
 impl ContractEdit {
@@ -362,6 +372,7 @@ pub fn apply_edit(existing: &Contract, inputs: Vec<ContractItemInput>) -> GoofRe
             changed_ids: Vec::new(),
             added_ids: Vec::new(),
             removed_ids: Vec::new(),
+            problems: Vec::new(),
         });
     }
 
@@ -392,5 +403,6 @@ pub fn apply_edit(existing: &Contract, inputs: Vec<ContractItemInput>) -> GoofRe
         changed_ids,
         added_ids,
         removed_ids,
+        problems: Vec::new(),
     })
 }

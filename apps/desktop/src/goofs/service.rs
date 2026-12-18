@@ -20,8 +20,9 @@ use crate::core::AppCore;
 use crate::storage::{ConsentRecord, GoofWorkspaceRecord, InstanceRecord, ScenarioRecord, now_ms};
 
 use super::candidate::{
-    AcceptedContract, Candidate, CandidateKind, CandidateReport, CandidateStatus, CandidateStore,
-    Pipeline, StageOptions, accepted_contract, record_accepted_contract,
+    AcceptedContract, ApplyOptions, Candidate, CandidateKind, CandidateReport, CandidateStatus,
+    CandidateStore, Pipeline, StageOptions, accepted_contract, apply_files,
+    record_accepted_contract,
 };
 use super::error::{GoofError, GoofResult};
 use super::extensions::{ExtensionStore, ExtensionVersion};
@@ -46,6 +47,7 @@ use super::records::{
 };
 use super::runtime::block_on;
 use super::sidecar_job::SidecarLauncher;
+use super::sidecar_job::{SidecarJob, has_errors};
 use super::state;
 use super::workspace::{ForkOutcome, Workspace, resolve_builtin};
 
@@ -1136,6 +1138,193 @@ impl GoofService {
     /// The candidates of one goof, or of every goof.
     pub fn candidates(&self, goof_id: Option<&str>) -> GoofResult<Vec<Candidate>> {
         self.inner.candidates.list(goof_id)
+    }
+
+    /// Reads one staged candidate.
+    pub fn candidate(&self, candidate_id: &str) -> GoofResult<Candidate> {
+        self.inner.candidates.load(candidate_id)?.ok_or_else(|| {
+            GoofError::new("not_found", "candidate is missing").with_path(candidate_id)
+        })
+    }
+
+    /// Allocates a workspace-unused goof id derived from a base slug.
+    pub fn unique_goof_id(&self, base: &str) -> GoofResult<String> {
+        let base = base.trim_matches('-');
+        let base = if base.is_empty() { "goof" } else { base };
+        let base: String = base.chars().take(56).collect();
+        let taken = |id: &str| -> GoofResult<bool> {
+            Ok(self.inner.workspace.goof_dir(id)?.exists()
+                || self
+                    .inner
+                    .workspace
+                    .builtin_ids()
+                    .iter()
+                    .any(|item| item == id))
+        };
+        if !taken(&base)? {
+            return Ok(base.to_string());
+        }
+        for index in 2..10_000u32 {
+            let candidate = format!("{base}-{index}");
+            if !taken(&candidate)? {
+                return Ok(candidate);
+            }
+        }
+        Err(GoofError::new("conflict", "no free goof id is left"))
+    }
+
+    /// Creates a staged draft candidate from a file map.
+    pub fn create_candidate_from_files(
+        &self,
+        goof_id: &str,
+        files: &std::collections::BTreeMap<String, String>,
+    ) -> GoofResult<Candidate> {
+        let candidate = self
+            .inner
+            .candidates
+            .create(goof_id, CandidateKind::Draft)?;
+        apply_files(&candidate, files, &ApplyOptions::default())?;
+        self.inner.candidates.save(&candidate)?;
+        Ok(candidate)
+    }
+
+    /// Overwrites one file in the staged source of a candidate.
+    pub fn write_candidate_file(
+        &self,
+        candidate_id: &str,
+        relative: &str,
+        content: &str,
+    ) -> GoofResult<()> {
+        let candidate = self.candidate(candidate_id)?;
+        let relative = fsutil::normalize_relative(relative)?;
+        let target = fsutil::resolve_confined(&candidate.source, &relative)?;
+        fsutil::write_atomic(&target, content.as_bytes())?;
+        Ok(())
+    }
+
+    /// Runs validate, typecheck and lint of a staged candidate without executing its logic.
+    pub fn check_candidate_static(&self, candidate_id: &str) -> GoofResult<Vec<String>> {
+        let candidate = self.candidate(candidate_id)?;
+        let dir = candidate.source.clone();
+        let authoring = AuthoringManifest::read(&dir)?;
+        let declared = authoring.declared_files();
+        let launcher = self.inner.pipeline.launcher.clone();
+        let scratch = candidate.scratch.clone();
+        block_on(async move {
+            let mut errors = Vec::new();
+            let mut job =
+                SidecarJob::spawn(&launcher, &scratch, Arc::new(AtomicBool::new(false))).await?;
+            let mut progress = |_: &str, _: &str, _: u8| {};
+            match job.validate_goof(&dir, &mut progress).await {
+                Ok(value) => {
+                    let ok = value.get("ok").and_then(Value::as_bool).unwrap_or(false);
+                    if !ok {
+                        let diagnostics = value
+                            .get("diagnostics")
+                            .and_then(Value::as_array)
+                            .cloned()
+                            .unwrap_or_default();
+                        for diagnostic in diagnostics {
+                            let message = diagnostic
+                                .get("message")
+                                .and_then(Value::as_str)
+                                .unwrap_or("validation failed");
+                            errors.push(format!("validate: {message}"));
+                        }
+                        if errors.is_empty() {
+                            errors.push("validate: the goof manifest did not validate".to_string());
+                        }
+                    }
+                }
+                Err(error) => errors.push(error.to_string()),
+            }
+            match job.typecheck(&dir, &declared, &mut progress).await {
+                Ok(outcome) => {
+                    for diagnostic in outcome
+                        .diagnostics
+                        .iter()
+                        .filter(|item| item.severity == "error")
+                    {
+                        errors.push(format!("typecheck: {}", diagnostic.message));
+                    }
+                    if !outcome.ok && !has_errors(&outcome.diagnostics) {
+                        errors.push("typecheck: the test file did not typecheck".to_string());
+                    }
+                }
+                Err(error) => errors.push(error.to_string()),
+            }
+            match job.lint(&dir, &declared, &mut progress).await {
+                Ok(outcome) => {
+                    for diagnostic in outcome
+                        .diagnostics
+                        .iter()
+                        .filter(|item| item.severity == "error")
+                    {
+                        errors.push(format!("lint: {}", diagnostic.message));
+                    }
+                    if !outcome.ok && !has_errors(&outcome.diagnostics) {
+                        errors.push("lint: the test file did not lint".to_string());
+                    }
+                }
+                Err(error) => errors.push(error.to_string()),
+            }
+            job.shutdown().await;
+            Ok(errors)
+        })
+    }
+
+    /// Runs the full deterministic candidate checks on a staged candidate and saves the report.
+    pub fn run_candidate_checks(
+        &self,
+        candidate_id: &str,
+        options: StageOptions,
+    ) -> GoofResult<Candidate> {
+        let mut candidate = self.candidate(candidate_id)?;
+        let pipeline = self.inner.pipeline.clone();
+        let candidate = block_on(async move {
+            let mut progress = |_: &str, _: &str, _: u8| {};
+            pipeline
+                .run_checks(&mut candidate, &options, &mut progress)
+                .await?;
+            Ok(candidate)
+        })?;
+        self.inner.candidates.save(&candidate)?;
+        Ok(candidate)
+    }
+
+    /// Validates one staged candidate source and returns its report.
+    pub fn validate_candidate(&self, candidate_id: &str) -> GoofResult<Value> {
+        let candidate = self.run_candidate_checks(
+            candidate_id,
+            StageOptions {
+                seed: 1,
+                ..StageOptions::default()
+            },
+        )?;
+        Ok(json!({
+            "candidateId": candidate.id,
+            "goofId": candidate.goof_id,
+            "status": candidate.status,
+            "report": candidate.report,
+        }))
+    }
+
+    /// Runs the scenario tests of one staged candidate and returns the test results.
+    pub fn test_candidate(&self, candidate_id: &str) -> GoofResult<Value> {
+        let candidate = self.run_candidate_checks(
+            candidate_id,
+            StageOptions {
+                seed: 1,
+                ..StageOptions::default()
+            },
+        )?;
+        Ok(json!({
+            "candidateId": candidate.id,
+            "goofId": candidate.goof_id,
+            "status": candidate.status,
+            "testHost": candidate.report.test_host,
+            "tests": candidate.report.tests,
+        }))
     }
 
     /// Accepts a staged candidate and repins the goof atomically.

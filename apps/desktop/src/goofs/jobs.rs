@@ -485,12 +485,17 @@ fn starter_files(draft: &GenerateRequest, id: &str) -> GoofResult<BTreeMap<Strin
         .map(str::trim)
         .filter(|name| !name.is_empty())
         .unwrap_or(id);
+    starter_files_for(&draft.goal, id, name)
+}
+
+/// Builds the starter source files of a new goof with the selected display name.
+pub fn starter_files_for(goal: &str, id: &str, name: &str) -> GoofResult<BTreeMap<String, String>> {
     let id_json = serde_json::to_string(id)?;
     let name_json = serde_json::to_string(name)?;
     let manifest = AuthoringManifest {
         id: id.to_string(),
         name: name.to_string(),
-        description: Some(draft.goal.clone()),
+        description: Some(goal.to_string()),
         version: Some("0.1.0".to_string()),
         author: Some("Goofs Factory".to_string()),
         license: Some("MIT".to_string()),
@@ -501,8 +506,8 @@ fn starter_files(draft: &GenerateRequest, id: &str) -> GoofResult<BTreeMap<Strin
         view: Some("view.tsx".to_string()),
         panel: Some("panel.tsx".to_string()),
         scenes: Vec::new(),
-        permissions: draft.permissions.clone(),
-        integrations: draft.integrations.clone(),
+        permissions: Vec::new(),
+        integrations: Vec::new(),
         extensions: Vec::new(),
         scenarios: vec!["logic.test.ts".to_string()],
     };

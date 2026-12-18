@@ -17,7 +17,7 @@ pub use codemode::{
 pub use error::{AgentError, AgentResult};
 pub use model::{
     AgentModelBroker, AgentModelRequest, AgentModelResponse, AgentModelTurn, FakeModelBroker,
-    GoofBrokerAdapter, UnavailableModelBroker,
+    GoofBrokerAdapter, ScriptedAgentModelBroker, UnavailableModelBroker,
 };
 pub use permissions::PermissionPolicy;
 #[cfg(feature = "test-tooling")]
@@ -29,4 +29,7 @@ pub use session::{
     ToolResult, TurnContext,
 };
 pub use snapshots::{DiffReport, SnapshotStore, UndoOutcome};
-pub use tools::{ToolOutcome, WorkspaceTool, WorkspaceTools};
+pub use tools::{
+    BuildScope, ToolOutcome, WorkspaceTool, WorkspaceTools, tool_schema_reference,
+    truncate_tool_output,
+};

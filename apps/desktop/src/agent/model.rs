@@ -36,6 +36,9 @@ pub struct AgentModelResponse {
     /// A codemode program the model wants to run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub codemode: Option<String>,
+    /// The output tokens the vendor reported or the broker estimated.
+    #[serde(default)]
+    pub output_tokens: u64,
 }
 
 /// The model seam of the agent: the managed gateway and the BYOK path both sit behind it.
@@ -174,7 +177,95 @@ impl AgentModelBroker for GoofBrokerAdapter {
             message: response.files.get("prompt.md").cloned(),
             tool_calls: Vec::new(),
             codemode: None,
+            output_tokens: 0,
         })
+    }
+}
+
+/// A deterministic agent broker driven by a JSON script file for the e2e build.
+pub struct ScriptedAgentModelBroker {
+    queue: std::sync::Mutex<std::collections::VecDeque<serde_json::Value>>,
+}
+
+impl ScriptedAgentModelBroker {
+    /// Reads the script named by `GOOFS_TEST_AGENT_SCRIPT`, when set.
+    pub fn from_env() -> Option<Self> {
+        let path = std::env::var("GOOFS_TEST_AGENT_SCRIPT").ok()?;
+        let raw = std::fs::read_to_string(&path).ok()?;
+        let value: serde_json::Value = serde_json::from_str(&raw).ok()?;
+        let items = value
+            .as_array()
+            .cloned()
+            .or_else(|| {
+                value
+                    .get("responses")
+                    .and_then(serde_json::Value::as_array)
+                    .cloned()
+            })
+            .unwrap_or_default();
+        Some(Self {
+            queue: std::sync::Mutex::new(items.into_iter().collect()),
+        })
+    }
+}
+
+impl AgentModelBroker for ScriptedAgentModelBroker {
+    fn complete(&self, request: &AgentModelRequest) -> AgentResult<AgentModelResponse> {
+        let entry = {
+            let mut guard = self
+                .queue
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            guard.pop_front()
+        };
+        let Some(entry) = entry else {
+            return Err(AgentError::new(
+                "script_exhausted",
+                format!(
+                    "the scripted agent broker has no answer left for {}",
+                    request.session_id
+                ),
+            ));
+        };
+        if let Some(delay) = entry.get("delayMs").and_then(serde_json::Value::as_u64) {
+            std::thread::sleep(std::time::Duration::from_millis(delay));
+        }
+        if let Some(error) = entry.get("error") {
+            return Err(AgentError::new(
+                error
+                    .get("tag")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("model_error"),
+                error
+                    .get("message")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("scripted agent failure"),
+            ));
+        }
+        let mut response: AgentModelResponse = serde_json::from_value(entry).map_err(|error| {
+            AgentError::new(
+                "script_invalid",
+                format!("invalid scripted agent answer: {error}"),
+            )
+        })?;
+        if response.output_tokens == 0 {
+            let estimate = response
+                .message
+                .as_deref()
+                .map(|text| text.chars().count())
+                .unwrap_or(0)
+                + response
+                    .tool_calls
+                    .iter()
+                    .map(|tool| {
+                        serde_json::to_string(tool)
+                            .map(|text| text.len())
+                            .unwrap_or(0)
+                    })
+                    .sum::<usize>();
+            response.output_tokens = (estimate as u64).div_ceil(4);
+        }
+        Ok(response)
     }
 }
 

@@ -2647,21 +2647,40 @@ impl DesktopServices {
         };
         let goofs = GoofService::with_hooks(&core, hooks)?;
         let agent_model: Arc<dyn crate::agent::AgentModelBroker> = if test_mode {
-            Arc::new(crate::agent::FakeModelBroker::new())
+            match crate::agent::ScriptedAgentModelBroker::from_env() {
+                Some(scripted) => Arc::new(scripted),
+                None => Arc::new(crate::agent::FakeModelBroker::new()),
+            }
         } else {
             Arc::new(crate::model_broker::DesktopAgentModelBroker::new(
                 core.clone(),
                 usage.clone(),
             ))
         };
+        let creation_model: Option<crate::creation::model::SharedCreationModel> = if test_mode {
+            crate::creation::model::ScriptedCreationModelBroker::from_env()
+                .map(|broker| Arc::new(broker) as crate::creation::model::SharedCreationModel)
+        } else {
+            Some(Arc::new(
+                crate::creation::model::DesktopCreationModelBroker::new(
+                    core.clone(),
+                    usage.clone(),
+                ),
+            ))
+        };
         let agent = AgentService::build(
             &core,
-            agent_model,
+            agent_model.clone(),
             crate::agent::PermissionPolicy::standard(),
             Some(goofs.clone()),
         )
         .map_err(|error| GoofError::new(error.tag, error.message.to_string()))?;
-        let creation = crate::creation::CreationService::new(core.clone())?;
+        let creation = crate::creation::CreationService::new(
+            core.clone(),
+            goofs.clone(),
+            creation_model,
+            agent_model,
+        )?;
         let instances =
             InstanceManager::new(core.clone(), goofs.clone(), bus.clone(), assets.clone());
         let obs = Arc::new(ObsRuntime::new(&core));

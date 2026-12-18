@@ -13,6 +13,7 @@ use super::tools::WorkspaceTool;
 pub enum SessionKind {
     App,
     CodeMode,
+    Build,
 }
 
 impl SessionKind {
@@ -21,6 +22,7 @@ impl SessionKind {
         match self {
             Self::App => "app",
             Self::CodeMode => "codemode",
+            Self::Build => "build",
         }
     }
 
@@ -29,6 +31,7 @@ impl SessionKind {
         match value {
             "app" => Some(Self::App),
             "codemode" => Some(Self::CodeMode),
+            "build" => Some(Self::Build),
             _ => None,
         }
     }

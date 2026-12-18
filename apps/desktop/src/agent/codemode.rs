@@ -816,6 +816,7 @@ fn run_tool(ctx: &Arc<CodeModeContext>, tool: &WorkspaceTool) -> ToolOutcome {
         tools: &ctx.tools,
         goofs: ctx.goofs.as_ref(),
         model: ctx.model.as_ref(),
+        scope: None,
     };
     match ctx.tools.execute(tool, &context) {
         Ok(outcome) => outcome,

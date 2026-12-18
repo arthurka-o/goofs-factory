@@ -25,6 +25,8 @@ pub const ACTION_GOOF_APPLY: &str = "goof.apply";
 pub const ACTION_MODEL: &str = "model.complete";
 /// Run a shell command; developer mode only.
 pub const ACTION_SHELL: &str = "shell.exec";
+/// Report that a build session finished its work.
+pub const ACTION_FINISH: &str = "build.finish";
 
 /// The ordered rules of the agent.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,6 +68,32 @@ impl PermissionPolicy {
         policy.developer = true;
         policy.rules.retain(|rule| rule.action != ACTION_SHELL);
         policy.push(ACTION_SHELL, "*", PermissionEffect::Ask);
+        policy
+    }
+
+    /// The rules a creation build session runs with: autonomous candidate edits, no apply, no shell.
+    pub fn build(locked_paths: &[String]) -> Self {
+        let mut policy = Self {
+            rules: Vec::new(),
+            developer: false,
+        };
+        policy.push(ACTION_SHELL, "*", PermissionEffect::Deny);
+        policy.push(ACTION_GOOF_APPLY, "*", PermissionEffect::Deny);
+        policy.push(ACTION_GOOF_PREVIEW, "*", PermissionEffect::Deny);
+        policy.push(ACTION_MODEL, "*", PermissionEffect::Deny);
+        for path in locked_paths {
+            policy.push(ACTION_WRITE, path.clone(), PermissionEffect::Deny);
+            policy.push(ACTION_DELETE, path.clone(), PermissionEffect::Deny);
+            policy.push(ACTION_MOVE, path.clone(), PermissionEffect::Deny);
+        }
+        policy.push(ACTION_WRITE, "*", PermissionEffect::Allow);
+        policy.push(ACTION_DELETE, "*", PermissionEffect::Allow);
+        policy.push(ACTION_MOVE, "*", PermissionEffect::Allow);
+        policy.push(ACTION_READ, "*", PermissionEffect::Allow);
+        policy.push(ACTION_LIST, "*", PermissionEffect::Allow);
+        policy.push(ACTION_GOOF_VALIDATE, "*", PermissionEffect::Allow);
+        policy.push(ACTION_GOOF_TEST, "*", PermissionEffect::Allow);
+        policy.push(ACTION_FINISH, "*", PermissionEffect::Allow);
         policy
     }
 
