@@ -69,7 +69,7 @@ pub fn default_model_for(vendor: &str) -> &'static str {
     match vendor.trim().to_ascii_lowercase().as_str() {
         "anthropic" => "claude-3-5-haiku-latest",
         "openrouter" => "openai/gpt-4o-mini",
-        "minimax" => "MiniMax-M4",
+        "minimax" => "DeepSeek-Flash",
         _ => "gpt-4o-mini",
     }
 }
@@ -440,7 +440,7 @@ impl LlmService {
         secrets: Option<Arc<dyn SecretStore>>,
         usage: Option<Arc<UsageLedger>>,
     ) -> Result<Self, LlmError> {
-        let http = http_client(Duration::from_secs(120)).map_err(LlmError::Transport)?;
+        let http = http_client(Duration::from_secs(300)).map_err(LlmError::Transport)?;
         Ok(Self {
             config,
             backend,
@@ -942,6 +942,9 @@ fn vendor_body(
                     .collect::<Vec<_>>(),
             });
             body[limit_field] = serde_json::Value::from(request.max_output_tokens.max(1));
+            if vendor == LlmVendor::MiniMax && model.to_ascii_lowercase().contains("deepseek") {
+                body["reasoning_effort"] = serde_json::Value::String("none".to_string());
+            }
             body
         }
     }

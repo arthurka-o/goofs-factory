@@ -48,6 +48,7 @@ Logs go to stderr. The ready line is `{"event":"ready","url":"...","port":0,"pid
 | `LLM_PRICE_MICROCENTS_PER_UNIT` | `100` | the price of one LLM token in microcents |
 | `TTS_PRICE_MICROCENTS_PER_UNIT` | `30000` | the price of one TTS character in microcents |
 | `LLM_MAX_OUTPUT_TOKENS` | `4096` | the output token cap of a completion |
+| `LLM_REASONING_EFFORT` | none | sent as `reasoning_effort` when set: `none`, `low`, `medium`, `high`, `xhigh` or `max` |
 | `GATEWAY_MAX_REQUEST_BYTES` | `262144` | the request size cap of a gateway call |
 | `GATEWAY_UPSTREAM_TIMEOUT_MS` | `60000` | the timeout of a vendor call |
 | `GATEWAY_FAKE_UPSTREAM` | test mode | answer gateway calls with the built-in fake |
