@@ -5,8 +5,7 @@ use rune::{Cx, El, col, el, row, text};
 use super::screens::{Screen, SettingsPage};
 use super::shortcuts::{KEY_SHORTCUT_PALETTE, KEY_SHORTCUT_SETTINGS};
 use super::theme::{
-    CODE, H3, HEADER_H, PANEL_INSET, Pal, ROW_RADIUS, TITLEBAR_H, TOAST_W, Tone, UI, UI_MED,
-    UI_SMALL,
+    H3, HEADER_H, PANEL_INSET, Pal, ROW_RADIUS, TITLEBAR_H, TOAST_W, Tone, UI, UI_MED, UI_SMALL,
 };
 use super::widgets::{
     Clickable, IconName, badge, button, divider, icon_color, keycap, nav_row_icon, neutral_button,
@@ -674,25 +673,4 @@ pub fn page_header(pal: &Pal, title: &str, note: &str, actions: Vec<El>) -> El {
         );
     }
     out
-}
-
-/// The mono block of a page: the fingerprint, the path and the raw state.
-pub fn mono_block(pal: &Pal, body: &str) -> El {
-    col()
-        .w_full()
-        .padding(8.0)
-        .radius(ROW_RADIUS)
-        .fill(pal.layer2)
-        .child(text(body).font(CODE).color(pal.text_muted).wrap())
-}
-
-/// The header of a settings card.
-pub fn card_header(pal: &Pal, title: &str, tone: Tone) -> El {
-    row()
-        .w_full()
-        .gap(8.0)
-        .items_center()
-        .child(text(title).font(UI_MED).color(pal.text))
-        .child(el().grow(1.0))
-        .child(badge(pal, tone.label(), tone))
 }

@@ -1081,8 +1081,3 @@ pub fn render(ui: &Ui, pal: &Pal, manifest: &PanelManifest, state: &Value) -> El
     };
     ctx.node(&manifest.tree.root_id, 0)
 }
-
-/// A short fingerprint for the consent prompt.
-pub fn short_fingerprint(fingerprint: &str) -> String {
-    fingerprint.chars().take(12).collect()
-}
