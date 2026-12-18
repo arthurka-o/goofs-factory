@@ -50,6 +50,10 @@ const MODEL_RETRY_DELAY_MS: u64 = 50;
 const MODEL_LENGTH_CONTINUATIONS: u32 = 2;
 /// The guidance appended after a response cut off by the output limit.
 const CONTINUE_AFTER_OUTPUT_LIMIT: &str = "Your last response hit the output token limit (stop reason: length). Do not apologize, recap, or repeat yourself. Break the remaining work into smaller pieces. Return a complete, concise answer.";
+/// The most times one build turn is continued after an answer without finish.
+const BUILD_CONTINUE_NUDGES: u32 = 2;
+/// The prompt that resumes a builder that stopped without calling finish.
+const BUILD_CONTINUE_PROMPT: &str = "Continue the build. You did not call finish. Use the available tools to fix the remaining failures, then call finish when the goof is ready.";
 
 /// A request to start a new creation job.
 #[derive(Debug, Clone, Deserialize)]
@@ -1397,9 +1401,7 @@ impl CreationService {
                 Some(base) => build::revision_user_prompt(&contract, base, &goof_id, &source),
                 None => build::user_prompt(&contract, &goof_id, &source),
             };
-            let turn = agent
-                .send_message(&session_id, &prompt)
-                .map_err(agent_error)?;
+            let turn = self.send_build_turn(&agent, &session_id, &prompt)?;
             if turn.status == crate::agent::SessionStatus::Cancelled {
                 return Ok(());
             }
@@ -1471,14 +1473,35 @@ impl CreationService {
                 return Ok(());
             }
             last_signature = Some(report.signature.clone());
-            let turn = agent
-                .send_message(&session_id, &report.feedback())
-                .map_err(agent_error)?;
+            let turn = self.send_build_turn(&agent, &session_id, &report.feedback())?;
             if turn.status == crate::agent::SessionStatus::Cancelled {
                 return Ok(());
             }
             turn_stopped = turn.stopped;
         }
+    }
+
+    fn send_build_turn(
+        &self,
+        agent: &AgentService,
+        session_id: &str,
+        prompt: &str,
+    ) -> GoofResult<crate::agent::SessionTurn> {
+        let mut turn = agent
+            .send_message(session_id, prompt)
+            .map_err(agent_error)?;
+        let mut nudges = 0u32;
+        while turn.status == crate::agent::SessionStatus::Completed
+            && turn.stopped.is_none()
+            && nudges < BUILD_CONTINUE_NUDGES
+            && !turn_called_finish(&turn)
+        {
+            turn = agent
+                .send_message(session_id, BUILD_CONTINUE_PROMPT)
+                .map_err(agent_error)?;
+            nudges += 1;
+        }
+        Ok(turn)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1794,6 +1817,14 @@ fn revision_acceptance_prompt(
         prompt.push_str("\nReturn a corrected JSON object with the full source.");
     }
     prompt
+}
+
+fn turn_called_finish(turn: &crate::agent::SessionTurn) -> bool {
+    turn.messages.iter().any(|message| {
+        message.role == crate::agent::MessageRole::Tool
+            && message.content.contains("\"tool\":\"build.finish\"")
+            && message.content.contains("\"ok\":true")
+    })
 }
 
 fn goof_title(description: &str) -> String {

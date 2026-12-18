@@ -5,28 +5,44 @@ Write `logic.ts`. It is the only file that runs, and it runs in the host runner,
     import { defineGoof } from "@goofs/goof-sdk";
 
     export default defineGoof({
-      name: "chat-chaos-meter",
+      name: "chat-score",
       initialState: { score: 0, label: "idle" },
       async run(ctx) {
-        ctx.setState({ label: "listening" });
-        const event = await ctx.nextEvent();
-        if (!event) return;
-        ctx.setState({ score: ctx.state.score + 1, label: "counting" });
+        for (;;) {
+          const event = await ctx.nextEvent();
+          if (!event) break;
+          if (event.type === "chat") {
+            await ctx.setState({ score: ctx.state.score + 1, label: "counting" });
+          }
+        }
       },
     });
 
+`run(ctx)` starts once per instance. Wait for events in a loop and handle them one at a time.
+Keep durable data in the state contract: read `ctx.state` and publish with `await ctx.setState(patch)`.
+A chat event is `{ type: "chat", atMs, message: { id, author, body } }`.
+
 The context:
 
-- `ctx.nextEvent()` pulls the next host event; it resolves to `null` when none is pending.
-- `ctx.state` is the current projection of the state contract.
-- `ctx.setState(patch)` publishes a patch; the host orders and acknowledges publishes.
-- `ctx.controls` holds the current control values.
-- Host bindings are methods on `ctx`: `ctx.twitch.chat.read`, `ctx.tts.speak`,
-  `ctx.llm.complete`, `ctx.obs.*`, `ctx.scene.draw`, `ctx.audio.play`, `ctx.emit(...)`.
+- `ctx.nextEvent()` pulls the next host event; it resolves to `null` when the stream ends.
+- `ctx.clock.now()` returns host time in milliseconds. Each event carries `atMs`.
+- `ctx.controls` holds the current control values; changes arrive as `{ type: "control", id, value }`.
+- Bindings take one request object and return a promise:
+  - `await ctx.chat.send({ body })`
+  - `await ctx.twitch.chat.read({ limit })`
+  - `await ctx.twitch.events.read(kind)`
+  - `await ctx.twitch.points.manage({ action })`
+  - `await ctx.tts.speak({ text })` returns `{ spoken, clipId, durationMs }`
+  - `await ctx.llm.complete({ prompt, system? })` returns `{ text, finishReason }`
+  - `await ctx.obs.state.read()`, `await ctx.obs.scene.switch({ scene })`
+  - `await ctx.audio.play({ cue, volume? })`
+  - `ctx.emit({ name, payload })`
 
 Banned in logic: `eval`, `new Function`, dynamic `import()`, regular expressions, `node:`
 imports, `fetch` and every other network API, `process`/`global`/`globalThis`, `Buffer`,
-timers (`setTimeout`, `setInterval`), and `Math.random`. Time comes from the runner, randomness
-from the seeded host, and every outward call goes through a binding the streamer consented to.
+timers (`setTimeout`, `setInterval`), `Map`, `Set`, `Date`, `Intl`, and `Math.random`. Time
+comes from the runner, randomness from the seeded host, and every outward call goes through a
+binding the streamer consented to. Store lists and per-user records as arrays of fixed-key objects
+in the state contract.
 
 Import only `@goofs/goof-sdk` and files inside the goof directory.

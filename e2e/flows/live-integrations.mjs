@@ -47,6 +47,7 @@ async function startSlowLlm() {
   let release = () => {};
   const gate = new Promise((resolve) => { release = resolve; });
   let started = false;
+  let dsmlCalls = 0;
   const calls = [];
   const ttsCalls = [];
   const ttsAudioBytes = makeToneWav();
@@ -71,10 +72,11 @@ async function startSlowLlm() {
       calls.push({ headers: req.headers, body });
       let content = "slow completion";
       if (body.includes("Goofs Factory agent")) {
-        if (body.includes("use dsml tool") && !body.includes("[tool]")) {
-          content = '<｜DSML｜ calls>\n<｜DSML｜ invoke name="list_files">\n<｜DSML｜ parameter name="path" string="true">.</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls>';
-        } else if (body.includes("use dsml tool")) {
-          content = JSON.stringify({ message: "dsml tool handled" });
+        if (body.includes("use dsml tool")) {
+          dsmlCalls += 1;
+          content = dsmlCalls === 1
+            ? '<｜DSML｜ calls>\n<｜DSML｜ invoke name="list_files">\n<｜DSML｜ parameter name="path" string="true">.</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls>'
+            : JSON.stringify({ message: "dsml tool handled" });
         } else {
           content = JSON.stringify({ message: "broker agent reply" });
         }

@@ -97,15 +97,18 @@ impl AgentModelBroker for DesktopAgentModelBroker {
         };
         let mut prompt = String::new();
         if !request.history.is_empty() {
-            prompt.push_str("Conversation:\n");
+            prompt.push_str("Earlier messages (context only):\n");
             for turn in &request.history {
-                prompt.push_str(&format!("[{}] {}\n", turn.role, turn.content));
+                prompt.push_str(&format!("{}: {}\n", turn.role, turn.content));
             }
         }
         if !request.tools.is_empty() {
             prompt.push_str(&format!("Tools allowed: {}\n", request.tools.join(", ")));
         }
         prompt.push_str(&format!("\nUser: {}\n", request.prompt));
+        prompt.push_str(
+            "\nReply with one JSON object for the next assistant turn. Put every tool call in its tool_calls array.",
+        );
         let response =
             complete_llm_with(&self.core, &self.usage, &llm_params(system, prompt, 32_768))
                 .map_err(AgentError::from)?;
@@ -130,21 +133,27 @@ impl AgentModelBroker for DesktopAgentModelBroker {
     }
 }
 
-fn parse_json_object(text: &str) -> Option<Value> {
-    let trimmed = text.trim();
-    let stripped = strip_fences(trimmed);
+fn parse_json_value(text: &str) -> Option<Value> {
+    let stripped = strip_fences(text.trim());
     if let Ok(value) = serde_json::from_str::<Value>(stripped)
-        && value.is_object()
+        && (value.is_object() || value.is_array())
     {
         return Some(value);
     }
-    let start = stripped.find('{')?;
-    let end = stripped.rfind('}')?;
+    let object_start = stripped.find('{');
+    let array_start = stripped.find('[');
+    let (start, close) = match (object_start, array_start) {
+        (Some(object), Some(array)) if array < object => (array, ']'),
+        (Some(object), _) => (object, '}'),
+        (None, Some(array)) => (array, ']'),
+        (None, None) => return None,
+    };
+    let end = stripped.rfind(close)?;
     if end <= start {
         return None;
     }
     let value: Value = serde_json::from_str(&stripped[start..=end]).ok()?;
-    value.is_object().then_some(value)
+    (value.is_object() || value.is_array()).then_some(value)
 }
 
 fn strip_fences(text: &str) -> &str {
@@ -244,27 +253,55 @@ fn parse_dsml_tool_calls(text: &str) -> AgentResult<Option<Vec<WorkspaceTool>>> 
     Ok(Some(calls))
 }
 
+fn tool_only_response(tool_calls: Vec<WorkspaceTool>) -> AgentModelResponse {
+    AgentModelResponse {
+        message: None,
+        tool_calls,
+        codemode: None,
+        output_tokens: 0,
+        finish_reason: None,
+    }
+}
+
+fn parse_textual_tool_calls(text: &str) -> Option<Vec<WorkspaceTool>> {
+    let mut calls = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut cursor = 0;
+    while let Some(relative) = text[cursor..].find("tool_calls") {
+        let after = cursor + relative + "tool_calls".len();
+        let Some(bracket) = text[after..].find('[') else {
+            break;
+        };
+        let start = after + bracket;
+        let mut stream = serde_json::Deserializer::from_str(&text[start..]).into_iter::<Value>();
+        if let Some(Ok(Value::Array(items))) = stream.next() {
+            for item in items {
+                if let Ok(call) = serde_json::from_value::<WorkspaceTool>(item) {
+                    let key = serde_json::to_string(&call).unwrap_or_default();
+                    if seen.insert(key) {
+                        calls.push(call);
+                    }
+                }
+            }
+        }
+        cursor = start + 1;
+    }
+    (!calls.is_empty()).then_some(calls)
+}
+
 fn parse_agent_response(text: &str) -> AgentResult<AgentModelResponse> {
     let trimmed = text.trim();
-    let json_first = trimmed.starts_with('{') || trimmed.starts_with("```");
+    let json_first =
+        trimmed.starts_with('{') || trimmed.starts_with('[') || trimmed.starts_with("```");
     if !json_first && let Some(tool_calls) = parse_dsml_tool_calls(text)? {
-        return Ok(AgentModelResponse {
-            message: None,
-            tool_calls,
-            codemode: None,
-            output_tokens: 0,
-            finish_reason: None,
-        });
+        return Ok(tool_only_response(tool_calls));
     }
-    let Some(value) = parse_json_object(text) else {
+    let Some(value) = parse_json_value(text) else {
         if let Some(tool_calls) = parse_dsml_tool_calls(text)? {
-            return Ok(AgentModelResponse {
-                message: None,
-                tool_calls,
-                codemode: None,
-                output_tokens: 0,
-                finish_reason: None,
-            });
+            return Ok(tool_only_response(tool_calls));
+        }
+        if let Some(tool_calls) = parse_textual_tool_calls(text) {
+            return Ok(tool_only_response(tool_calls));
         }
         let message = text.trim();
         if message.is_empty() {
@@ -281,6 +318,24 @@ fn parse_agent_response(text: &str) -> AgentResult<AgentModelResponse> {
             finish_reason: None,
         });
     };
+    if let Some(array) = value.as_array() {
+        let mut tool_calls = Vec::new();
+        for entry in array {
+            let call: WorkspaceTool = serde_json::from_value(entry.clone()).map_err(|error| {
+                AgentError::new("model_output", format!("invalid tool_calls entry: {error}"))
+            })?;
+            tool_calls.push(call);
+        }
+        if !tool_calls.is_empty() {
+            return Ok(tool_only_response(tool_calls));
+        }
+    }
+    if value.get("tool_calls").is_none() && value.get("tool").and_then(Value::as_str).is_some() {
+        let call: WorkspaceTool = serde_json::from_value(value.clone()).map_err(|error| {
+            AgentError::new("model_output", format!("invalid tool call: {error}"))
+        })?;
+        return Ok(tool_only_response(vec![call]));
+    }
     let message = value
         .get("message")
         .and_then(Value::as_str)
