@@ -212,6 +212,8 @@ pub struct Ui {
     pub rename_title: TextEdit,
     /// The session the title field was seeded from.
     pub rename_for: Option<String>,
+    /// The goof whose rename field is open.
+    pub renaming_goof: Option<String>,
     /// The creation contract revision seeded into the item inputs per job.
     creation_seeded: HashMap<String, u32>,
     /// Decodes candidate preview screenshots off the window thread.
@@ -265,6 +267,7 @@ impl Ui {
             side_pane: true,
             rename_title: TextEdit::default(),
             rename_for: None,
+            renaming_goof: None,
             creation_seeded: HashMap::new(),
             image_cache: None,
             preview_images: HashMap::new(),
@@ -491,6 +494,7 @@ impl Ui {
 
     /// Focuses one goof and opens its studio.
     pub fn open_goof(&mut self, goof_id: &str) {
+        self.cancel_goof_rename();
         let creation_id = self.creation_for_goof(goof_id);
         self.focus.goof_id = Some(goof_id.to_string());
         self.focus.session_id = None;
@@ -506,6 +510,7 @@ impl Ui {
 
     /// Focuses one instance through its goof and opens its studio.
     pub fn open_instance(&mut self, instance_id: &str, goof_id: &str) {
+        self.cancel_goof_rename();
         let creation_id = self.creation_for_goof(goof_id);
         self.focus.session_id = None;
         self.focus.instance_id = Some(instance_id.to_string());
@@ -518,6 +523,48 @@ impl Ui {
             creation_id,
         });
         self.goto(Screen::Studio);
+    }
+
+    /// Opens the rename field of one goof.
+    pub fn begin_goof_rename(&mut self, goof_id: &str) {
+        let Some(goof) = self.snapshot.goofs.iter().find(|goof| goof.id == goof_id) else {
+            return;
+        };
+        if goof.read_only {
+            return;
+        }
+        self.renaming_goof = Some(goof_id.to_string());
+        self.inputs
+            .insert("studio.name".to_string(), TextEdit::new(goof.name.clone()));
+    }
+
+    /// Closes the rename field without saving.
+    pub fn cancel_goof_rename(&mut self) {
+        self.renaming_goof = None;
+        self.inputs.remove("studio.name");
+    }
+
+    /// Saves the new goof name.
+    pub fn save_goof_rename(&mut self, goof_id: &str) {
+        let name = self.input_text("studio.name").trim().to_string();
+        if name.is_empty() {
+            self.push_toast(
+                Level::Error,
+                "The goof needs a name".to_string(),
+                "Type a name before saving.".to_string(),
+                None,
+            );
+            return;
+        }
+        if !self.begin_action(format!("rename:{goof_id}")) {
+            return;
+        }
+        self.renaming_goof = None;
+        self.inputs.remove("studio.name");
+        self.send(Command::GoofRename {
+            goof_id: goof_id.to_string(),
+            name,
+        });
     }
 
     /// Asks for a change to one goof from its studio.

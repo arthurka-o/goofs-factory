@@ -19,6 +19,7 @@ service through `register_test_methods`.
 | `list()` | The workspace goofs and the built-ins they do not shadow. |
 | `record(goof_id)` | The manifest, the generated manifest, the lineage and the tree hash of one goof. |
 | `validate(goof_id)` | Runs the checks on a scratch copy and reports the outcome; nothing is touched. |
+| `rename_goof(goof_id, name)` | Renames a workspace goof without changing its id or behaviour. |
 | `fork_goof(goof_id, new_id)` | Copies a goof into the workspace under its own id with the lineage of the parent. |
 | `prepare_edit(goof_id)` | Copies a curated built-in into the workspace on its first edit. |
 | `export(goof_id, out)` | A deterministic `.goof` archive; `out` writes it to a file. |
@@ -47,6 +48,7 @@ values such as import decisions stay in their generated form.
 | --- | --- |
 | `goofs.list` | none |
 | `goofs.validate` | `goofId` |
+| `goofs.rename` | `goofId`, `name` |
 | `goofs.fork` | `goofId`, `newId` (optional) |
 | `goofs.edit` | `goofId` |
 | `goofs.export` | `goofId`, `outPath` (optional) |

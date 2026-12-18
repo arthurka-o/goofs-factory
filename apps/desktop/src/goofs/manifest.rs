@@ -235,6 +235,57 @@ impl AuthoringManifest {
         fsutil::write_atomic(&path, &payload)
     }
 
+    /// Rewrites the display name of `goof.json`; every other field is left as it was.
+    pub fn set_name(dir: &Path, new_name: &str) -> GoofResult<()> {
+        let name = new_name.split_whitespace().collect::<Vec<_>>().join(" ");
+        if name.is_empty() || name.chars().count() > 128 {
+            return Err(
+                GoofError::new("invalid_request", "name must be 1..=128 characters")
+                    .with_path("name"),
+            );
+        }
+        let path = dir.join(AUTHORING_FILE);
+        let bytes = fsutil::read_bounded(&path, fsutil::MAX_FILE_BYTES)?;
+        let mut value: Value = serde_json::from_slice(&bytes).map_err(|error| {
+            GoofError::new("invalid_manifest", error.to_string()).with_path(AUTHORING_FILE)
+        })?;
+        let object = value.as_object_mut().ok_or_else(|| {
+            GoofError::new("invalid_manifest", "goof.json must be an object")
+                .with_path(AUTHORING_FILE)
+        })?;
+        object.insert("name".to_string(), Value::String(name));
+        fsutil::write_atomic(&path, &serde_json::to_vec_pretty(&value)?)
+    }
+
+    /// Updates the name and tree hash of the generated `manifest.json` after a rename.
+    pub fn set_generated_name(dir: &Path, name: &str, tree_sha256: &str) -> GoofResult<()> {
+        let path = dir.join(GENERATED_FILE);
+        if !path.is_file() {
+            return Ok(());
+        }
+        let bytes = fsutil::read_bounded(&path, fsutil::MAX_FILE_BYTES)?;
+        let mut value: Value = serde_json::from_slice(&bytes).map_err(|error| {
+            GoofError::new("invalid_manifest", error.to_string()).with_path(GENERATED_FILE)
+        })?;
+        let Some(object) = value.as_object_mut() else {
+            return Err(
+                GoofError::new("invalid_manifest", "manifest.json must be an object")
+                    .with_path(GENERATED_FILE),
+            );
+        };
+        object.insert("name".to_string(), Value::String(name.to_string()));
+        if let Some(fingerprints) = object
+            .get_mut("fingerprints")
+            .and_then(Value::as_object_mut)
+        {
+            fingerprints.insert(
+                "treeSha256".to_string(),
+                Value::String(tree_sha256.to_string()),
+            );
+        }
+        fsutil::write_atomic(&path, &serde_json::to_vec_pretty(&value)?)
+    }
+
     /// Checks the manifest against the contract bounds and the harness rules.
     pub fn validate(&self) -> GoofResult<()> {
         if !is_goof_id(&self.id) {

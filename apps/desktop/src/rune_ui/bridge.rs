@@ -166,6 +166,10 @@ pub enum Command {
     GoofDelete {
         goof_id: String,
     },
+    GoofRename {
+        goof_id: String,
+        name: String,
+    },
     GoofImport {
         path: String,
     },
@@ -614,6 +618,7 @@ impl Worker {
             Command::GoofExport { goof_id } => self.goof_export(&goof_id),
             Command::GoofFork { goof_id } => self.goof_fork(&goof_id),
             Command::GoofDelete { goof_id } => self.goof_delete(&goof_id),
+            Command::GoofRename { goof_id, name } => self.goof_rename(&goof_id, &name),
             Command::GoofImport { path } => self.goof_import(&path),
             Command::ImportDecide {
                 session_id,
@@ -2082,6 +2087,16 @@ impl Worker {
                 vec![Notice::success("Goof deleted", goof_id.to_string())]
             }
             Err(error) => vec![Notice::error("The goof was not deleted", error.to_string())],
+        }
+    }
+
+    fn goof_rename(&mut self, goof_id: &str, name: &str) -> Vec<Notice> {
+        match self.state.services().goofs.rename_goof(goof_id, name) {
+            Ok(record) => {
+                self.invalidate();
+                vec![Notice::success("Goof renamed", record.authoring.name)]
+            }
+            Err(error) => vec![Notice::error("The goof was not renamed", error.to_string())],
         }
     }
 
