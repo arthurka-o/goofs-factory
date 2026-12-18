@@ -1,8 +1,10 @@
 //! Open-source local text to speech: the download catalog, Piper install and synthesis.
 
+use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
 use sha2::{Digest, Sha256};
@@ -21,6 +23,71 @@ const MAX_ENGINE_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_MODEL_BYTES: u64 = 160 * 1024 * 1024;
 /// Hosts the local TTS catalog downloads from.
 const DOWNLOAD_HOSTS: &[&str] = &["github.com", "huggingface.co"];
+
+/// One in-flight download shown by the TTS catalog progress bar.
+#[derive(Debug, Clone, Default)]
+pub struct TtsDownload {
+    pub model_id: String,
+    pub phase: String,
+    pub downloaded_bytes: u64,
+    pub total_bytes: u64,
+    pub percent: f32,
+}
+
+type DownloadResult = (String, Result<(), String>);
+
+static ACTIVE_DOWNLOADS: LazyLock<Mutex<BTreeMap<String, TtsDownload>>> =
+    LazyLock::new(|| Mutex::new(BTreeMap::new()));
+static FINISHED_DOWNLOADS: LazyLock<Mutex<Vec<DownloadResult>>> =
+    LazyLock::new(|| Mutex::new(Vec::new()));
+static INSTALL_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
+
+fn lock_downloads() -> std::sync::MutexGuard<'static, BTreeMap<String, TtsDownload>> {
+    ACTIVE_DOWNLOADS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn update_download(model_id: &str, phase: &str, downloaded: u64, total: u64) {
+    let mut map = lock_downloads();
+    if let Some(entry) = map.get_mut(model_id) {
+        entry.phase = phase.to_string();
+        entry.downloaded_bytes = downloaded;
+        entry.total_bytes = total;
+        entry.percent = if total > 0 {
+            ((downloaded as f64 / total as f64) * 100.0).clamp(0.0, 100.0) as f32
+        } else {
+            0.0
+        };
+    }
+}
+
+/// The progress of one active download, when it is running.
+pub fn download_progress(model_id: &str) -> Option<TtsDownload> {
+    lock_downloads().get(model_id).cloned()
+}
+
+/// Whether any model download is still running.
+pub fn has_active_downloads() -> bool {
+    !lock_downloads().is_empty()
+}
+
+/// Whether a finished download awaits pick-up by the window worker.
+pub fn has_finished_downloads() -> bool {
+    !FINISHED_DOWNLOADS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .is_empty()
+}
+
+/// Takes the results of the downloads that finished since the last call.
+pub fn take_finished_downloads() -> Vec<DownloadResult> {
+    std::mem::take(
+        &mut FINISHED_DOWNLOADS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()),
+    )
+}
 
 /// One model artifact downloaded into the profile.
 #[derive(Debug, Clone, Copy)]
@@ -480,11 +547,19 @@ fn io_error(error: std::io::Error) -> TtsError {
     TtsError::Vendor(format!("local TTS file error: {error}"))
 }
 
+struct DownloadStep {
+    model_id: String,
+    phase: &'static str,
+    base: u64,
+    total: u64,
+}
+
 fn download_bytes(
     url: &str,
     expected_sha256: &str,
     expected_size: u64,
     max_bytes: u64,
+    progress: Option<DownloadStep>,
 ) -> Result<Vec<u8>, TtsError> {
     let parsed = url::Url::parse(url)
         .map_err(|error| TtsError::NotConfigured(format!("invalid TTS download url: {error}")))?;
@@ -514,16 +589,34 @@ fn download_bytes(
                 status.as_u16()
             )));
         }
-        let bytes = response
-            .bytes()
-            .await
-            .map_err(|error| TtsError::Transport(error.to_string()))?;
-        if bytes.len() as u64 > max_bytes {
-            return Err(TtsError::Vendor(
-                "the download exceeds the size budget".to_string(),
-            ));
+        let mut response = response;
+        let mut bytes = Vec::new();
+        let mut downloaded = 0u64;
+        if let Some(step) = progress.as_ref() {
+            update_download(&step.model_id, step.phase, step.base, step.total);
         }
-        Ok(bytes.to_vec())
+        while let Some(chunk) = response
+            .chunk()
+            .await
+            .map_err(|error| TtsError::Transport(error.to_string()))?
+        {
+            downloaded += chunk.len() as u64;
+            if downloaded > max_bytes {
+                return Err(TtsError::Vendor(
+                    "the download exceeds the size budget".to_string(),
+                ));
+            }
+            bytes.extend_from_slice(&chunk);
+            if let Some(step) = progress.as_ref() {
+                update_download(
+                    &step.model_id,
+                    step.phase,
+                    step.base + downloaded,
+                    step.total,
+                );
+            }
+        }
+        Ok(bytes)
     })
     .map_err(TtsError::Transport)?;
     let bytes = bytes?;
@@ -625,7 +718,7 @@ fn mark_executable(dir: &Path) {
 #[cfg(not(unix))]
 fn mark_executable(_dir: &Path) {}
 
-fn ensure_engine(root: &Path) -> Result<(), TtsError> {
+fn ensure_engine(root: &Path, model_id: &str, base: u64, total: u64) -> Result<(), TtsError> {
     if engine_ready(root) {
         return Ok(());
     }
@@ -634,10 +727,27 @@ fn ensure_engine(root: &Path) -> Result<(), TtsError> {
             "Piper has no prebuilt engine for this platform and CPU".to_string(),
         )
     })?;
-    let bytes = download_bytes(asset.url, asset.sha256, asset.bytes, MAX_ENGINE_BYTES)?;
-    let base = tts_dir(root);
-    std::fs::create_dir_all(&base).map_err(io_error)?;
-    let staging = base.join(format!("engine-staging-{}", uuid::Uuid::new_v4()));
+    let bytes = download_bytes(
+        asset.url,
+        asset.sha256,
+        asset.bytes,
+        MAX_ENGINE_BYTES,
+        Some(DownloadStep {
+            model_id: model_id.to_string(),
+            phase: "Downloading Piper engine",
+            base,
+            total,
+        }),
+    )?;
+    update_download(
+        model_id,
+        "Extracting Piper engine",
+        base + asset.bytes,
+        total,
+    );
+    let base_dir = tts_dir(root);
+    std::fs::create_dir_all(&base_dir).map_err(io_error)?;
+    let staging = base_dir.join(format!("engine-staging-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&staging).map_err(io_error)?;
     let extracted = if asset.archive.ends_with(".zip") {
         extract_zip(&bytes, &staging)
@@ -663,8 +773,7 @@ fn ensure_engine(root: &Path) -> Result<(), TtsError> {
     Ok(())
 }
 
-/// Downloads and installs one in-app catalog model into the profile.
-pub fn install(root: &Path, id: &str) -> Result<&'static TtsModelSpec, TtsError> {
+fn install_inner(root: &Path, id: &str) -> Result<&'static TtsModelSpec, TtsError> {
     let spec = find(id)
         .ok_or_else(|| TtsError::NotConfigured(format!("unknown local TTS model: {id}")))?;
     let TtsInstall::InApp { artifacts } = spec.install else {
@@ -672,12 +781,35 @@ pub fn install(root: &Path, id: &str) -> Result<&'static TtsModelSpec, TtsError>
             "this model is downloaded from its project page".to_string(),
         ));
     };
-    ensure_engine(root)?;
+    let _guard = INSTALL_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let engine_needed = !engine_ready(root);
+    let engine_bytes = if engine_needed {
+        current_engine_asset()
+            .ok_or_else(|| {
+                TtsError::NotConfigured(
+                    "Piper has no prebuilt engine for this platform and CPU".to_string(),
+                )
+            })?
+            .bytes
+    } else {
+        0
+    };
+    let total = engine_bytes + artifacts.iter().map(|artifact| artifact.bytes).sum::<u64>();
+    let mut completed = 0u64;
+    update_download(id, "Preparing download", 0, total);
+    if engine_needed {
+        ensure_engine(root, id, completed, total)?;
+        completed += engine_bytes;
+    }
     let dir = model_dir(root, id);
     std::fs::create_dir_all(&dir).map_err(io_error)?;
     for artifact in artifacts {
         let path = dir.join(artifact.file);
         if path.is_file() {
+            completed += artifact.bytes;
+            update_download(id, "Checking existing files", completed, total);
             continue;
         }
         let bytes = download_bytes(
@@ -685,8 +817,70 @@ pub fn install(root: &Path, id: &str) -> Result<&'static TtsModelSpec, TtsError>
             artifact.sha256,
             artifact.bytes,
             MAX_MODEL_BYTES,
+            Some(DownloadStep {
+                model_id: id.to_string(),
+                phase: "Downloading voice model",
+                base: completed,
+                total,
+            }),
         )?;
+        update_download(
+            id,
+            "Installing voice model",
+            completed + artifact.bytes,
+            total,
+        );
         write_atomic(&path, &bytes)?;
+        completed += artifact.bytes;
+        update_download(id, "Downloaded", completed, total);
+    }
+    Ok(spec)
+}
+
+/// Downloads and installs one in-app catalog model into the profile.
+pub fn install(root: &Path, id: &str) -> Result<&'static TtsModelSpec, TtsError> {
+    install_inner(root, id)
+}
+
+/// Starts one catalog download on its own thread, reporting progress to the window.
+pub fn start_install(root: PathBuf, id: &str) -> Result<&'static TtsModelSpec, TtsError> {
+    let spec = find(id)
+        .ok_or_else(|| TtsError::NotConfigured(format!("unknown local TTS model: {id}")))?;
+    let TtsInstall::InApp { .. } = spec.install else {
+        return Err(TtsError::NotConfigured(
+            "this model is downloaded from its project page".to_string(),
+        ));
+    };
+    {
+        let mut map = lock_downloads();
+        if map.contains_key(id) {
+            return Ok(spec);
+        }
+        map.insert(
+            id.to_string(),
+            TtsDownload {
+                model_id: id.to_string(),
+                phase: "Waiting to download".to_string(),
+                ..TtsDownload::default()
+            },
+        );
+    }
+    let model_id = id.to_string();
+    let spawned = std::thread::Builder::new()
+        .name("goofs-tts-install".to_string())
+        .spawn(move || {
+            let result = install_inner(&root, &model_id).map(|_| ());
+            lock_downloads().remove(&model_id);
+            FINISHED_DOWNLOADS
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .push((model_id, result.map_err(|error| error.to_string())));
+        });
+    if let Err(error) = spawned {
+        lock_downloads().remove(id);
+        return Err(TtsError::Transport(format!(
+            "starting the TTS download failed: {error}"
+        )));
     }
     Ok(spec)
 }
