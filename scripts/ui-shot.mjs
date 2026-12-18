@@ -36,7 +36,6 @@ const queries = {
   dashboard: null,
   library: "go to library",
   studio: studioGoof,
-  customize: "go to customize ai",
   attention: "go to needs attention",
   ...settingsQueries,
 };

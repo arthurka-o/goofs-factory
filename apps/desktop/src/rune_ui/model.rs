@@ -201,6 +201,7 @@ pub struct SessionRow {
     pub title: String,
     pub status: String,
     pub model: Option<String>,
+    pub goof_id: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -662,6 +663,7 @@ fn session_rows(ctx: &CoreCtx) -> Vec<SessionRow> {
                 .unwrap_or_else(|| "Untitled session".to_string()),
             status: record.status,
             model: record.model,
+            goof_id: record.goof_id,
             created_at: record.created_at,
             updated_at: record.updated_at,
         })

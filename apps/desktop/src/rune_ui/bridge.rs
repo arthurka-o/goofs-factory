@@ -72,6 +72,7 @@ pub enum Command {
     SessionCreate {
         title: String,
         prompt: Option<String>,
+        goof_id: Option<String>,
     },
     SessionRename {
         session_id: String,
@@ -447,9 +448,11 @@ impl Worker {
             Command::InstanceStart { goof_id } => self.start_instance(&goof_id),
             Command::InstanceStop { instance_id } => self.stop_instance(&instance_id),
             Command::OpenOverlay { instance_id } => self.open_overlay(&instance_id),
-            Command::SessionCreate { title, prompt } => {
-                self.create_session(&title, prompt.as_deref())
-            }
+            Command::SessionCreate {
+                title,
+                prompt,
+                goof_id,
+            } => self.create_session(&title, prompt.as_deref(), goof_id.as_deref()),
             Command::SessionRename { session_id, title } => {
                 self.rename_session(&session_id, &title)
             }
@@ -751,21 +754,30 @@ impl Worker {
         }
     }
 
-    fn create_session(&mut self, title: &str, prompt: Option<&str>) -> Vec<Notice> {
+    fn create_session(
+        &mut self,
+        title: &str,
+        prompt: Option<&str>,
+        goof_id: Option<&str>,
+    ) -> Vec<Notice> {
         let agent = match self.ensure_agent() {
             Ok(agent) => agent,
-            Err(error) => return vec![Notice::error("The session was not created", error)],
+            Err(error) => return vec![Notice::error("The goof could not start", error)],
         };
         let session = match agent.create_session(SessionKind::App, Some(title.to_string()), None) {
             Ok(session) => session,
             Err(error) => {
-                return vec![Notice::error(
-                    "The session was not created",
-                    error.to_string(),
-                )];
+                return vec![Notice::error("The goof could not start", error.to_string())];
             }
         };
-        self.focus.session_id = Some(session.id.clone());
+        if let Some(goof_id) = goof_id {
+            let _ = agent.bind_session_goof(&session.id, goof_id);
+        }
+        self.focus = Focus {
+            session_id: Some(session.id.clone()),
+            goof_id: goof_id.map(str::to_string),
+            instance_id: None,
+        };
         let mut notices = Vec::new();
         if let Some(prompt) = prompt.filter(|text| !text.trim().is_empty()) {
             match agent.send_message(&session.id, prompt) {
@@ -780,7 +792,6 @@ impl Worker {
             }
         }
         self.invalidate();
-        notices.push(Notice::success("Session created", title.to_string()));
         notices
     }
 
@@ -2249,6 +2260,17 @@ impl Worker {
         accept_view_change: bool,
         reset_state: bool,
     ) -> Vec<Notice> {
+        let candidate_goof = self
+            .state
+            .services()
+            .goofs
+            .candidates(None)
+            .ok()
+            .and_then(|list| {
+                list.into_iter()
+                    .find(|candidate| candidate.id == candidate_id)
+                    .map(|candidate| candidate.goof_id)
+            });
         let options = crate::goofs::service::AcceptOptions {
             accept_test_changes,
             accept_view_change,
@@ -2257,9 +2279,18 @@ impl Worker {
         };
         match self.state.services().goofs.accept(candidate_id, options) {
             Ok(outcome) => {
+                if let Some(goof_id) = candidate_goof {
+                    let session_id = self.focus.session_id.clone();
+                    if let Some(session_id) = session_id
+                        && let Ok(agent) = self.ensure_agent()
+                    {
+                        let _ = agent.bind_session_goof(&session_id, &goof_id);
+                    }
+                    self.focus.goof_id = Some(goof_id);
+                }
                 self.invalidate();
                 vec![Notice::success(
-                    "Candidate accepted",
+                    "Goof accepted",
                     format!("{} · {}", outcome.version, outcome.tree_sha256),
                 )]
             }
