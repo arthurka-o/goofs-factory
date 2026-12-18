@@ -1,0 +1,3 @@
+[dev]
+patch = ["src/rune_ui/**/*.rs"]
+bin = "goofs-factory"
