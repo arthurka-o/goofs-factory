@@ -2588,6 +2588,7 @@ pub struct DesktopServices {
     pub core: AppCore,
     pub goofs: GoofService,
     pub agent: AgentService,
+    pub creation: crate::creation::CreationService,
     pub instances: InstanceManager,
     pub bus: OverlayBus,
     pub assets: Arc<RwLock<AssetCatalog>>,
@@ -2660,6 +2661,7 @@ impl DesktopServices {
             Some(goofs.clone()),
         )
         .map_err(|error| GoofError::new(error.tag, error.message.to_string()))?;
+        let creation = crate::creation::CreationService::new(core.clone())?;
         let instances =
             InstanceManager::new(core.clone(), goofs.clone(), bus.clone(), assets.clone());
         let obs = Arc::new(ObsRuntime::new(&core));
@@ -2707,6 +2709,7 @@ impl DesktopServices {
             core,
             goofs,
             agent,
+            creation,
             instances,
             bus,
             assets,

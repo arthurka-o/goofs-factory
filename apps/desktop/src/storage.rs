@@ -92,6 +92,45 @@ pub struct ScenarioRecord {
     pub updated_at: i64,
 }
 
+/// A durable goof creation job.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreationJobRecord {
+    pub id: String,
+    pub draft_id: String,
+    pub goof_id: Option<String>,
+    pub stage: String,
+    pub contract_revision: i64,
+    pub request_json: String,
+    pub contract_json: Option<String>,
+    pub result_json: Option<String>,
+    pub error_json: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+/// One append-only event of a creation job.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreationEventRecord {
+    pub job_id: String,
+    pub seq: i64,
+    pub kind: String,
+    pub payload_json: String,
+    pub created_at: i64,
+}
+
+/// An accepted contract snapshot of one goof version.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GoofContractRecord {
+    pub goof_id: String,
+    pub version: String,
+    pub revision: i64,
+    pub contract_json: String,
+    pub acceptance_digest: Option<String>,
+    pub acceptance_source: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
 /// A same-build checkpoint of an instance.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CheckpointRecord {
@@ -320,6 +359,38 @@ CREATE TABLE IF NOT EXISTS scenarios (
     definition_json TEXT NOT NULL,
     updated_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS creation_jobs (
+    id TEXT PRIMARY KEY,
+    draft_id TEXT NOT NULL,
+    goof_id TEXT,
+    stage TEXT NOT NULL,
+    contract_revision INTEGER NOT NULL DEFAULT 0,
+    request_json TEXT NOT NULL,
+    contract_json TEXT,
+    result_json TEXT,
+    error_json TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS creation_events (
+    job_id TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (job_id, seq)
+);
+CREATE TABLE IF NOT EXISTS goof_contracts (
+    goof_id TEXT NOT NULL,
+    version TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    contract_json TEXT NOT NULL,
+    acceptance_digest TEXT,
+    acceptance_source TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (goof_id, version, revision)
+);
 CREATE TABLE IF NOT EXISTS checkpoints (
     id TEXT PRIMARY KEY,
     instance_id TEXT NOT NULL,
@@ -426,6 +497,9 @@ CREATE INDEX IF NOT EXISTS idx_checkpoints_instance ON checkpoints (instance_id)
 CREATE INDEX IF NOT EXISTS idx_messages_session ON session_messages (session_id);
 CREATE INDEX IF NOT EXISTS idx_consents_subject ON consents (subject_id);
 CREATE INDEX IF NOT EXISTS idx_usage_vendor ON usage_local (vendor, account);
+CREATE INDEX IF NOT EXISTS idx_creation_jobs_draft ON creation_jobs (draft_id);
+CREATE INDEX IF NOT EXISTS idx_creation_jobs_goof ON creation_jobs (goof_id);
+CREATE INDEX IF NOT EXISTS idx_goof_contracts_goof ON goof_contracts (goof_id);
 "#;
 
 impl Storage {
@@ -730,6 +804,212 @@ impl Storage {
                         error_json: row.get(6)?,
                         created_at: row.get(7)?,
                         updated_at: row.get(8)?,
+                    })
+                })
+                .optional()?;
+            Ok(record)
+        })
+    }
+
+    /// Inserts or updates a creation job.
+    pub fn upsert_creation_job(&self, record: &CreationJobRecord) -> StorageResult<()> {
+        self.with_writer(|conn| {
+            conn.execute(
+                "INSERT INTO creation_jobs (id, draft_id, goof_id, stage, contract_revision, request_json, contract_json, result_json, error_json, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+                 ON CONFLICT(id) DO UPDATE SET draft_id = excluded.draft_id, goof_id = excluded.goof_id,
+                    stage = excluded.stage, contract_revision = excluded.contract_revision,
+                    request_json = excluded.request_json, contract_json = excluded.contract_json,
+                    result_json = excluded.result_json, error_json = excluded.error_json,
+                    updated_at = excluded.updated_at",
+                params![
+                    record.id,
+                    record.draft_id,
+                    record.goof_id,
+                    record.stage,
+                    record.contract_revision,
+                    record.request_json,
+                    record.contract_json,
+                    record.result_json,
+                    record.error_json,
+                    record.created_at,
+                    record.updated_at
+                ],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Reads a creation job.
+    pub fn creation_job(&self, id: &str) -> StorageResult<Option<CreationJobRecord>> {
+        self.with_writer(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT id, draft_id, goof_id, stage, contract_revision, request_json, contract_json, result_json, error_json, created_at, updated_at
+                 FROM creation_jobs WHERE id = ?1",
+            )?;
+            let record = stmt
+                .query_row(params![id], |row| {
+                    Ok(CreationJobRecord {
+                        id: row.get(0)?,
+                        draft_id: row.get(1)?,
+                        goof_id: row.get(2)?,
+                        stage: row.get(3)?,
+                        contract_revision: row.get(4)?,
+                        request_json: row.get(5)?,
+                        contract_json: row.get(6)?,
+                        result_json: row.get(7)?,
+                        error_json: row.get(8)?,
+                        created_at: row.get(9)?,
+                        updated_at: row.get(10)?,
+                    })
+                })
+                .optional()?;
+            Ok(record)
+        })
+    }
+
+    /// Lists creation jobs, oldest first.
+    pub fn creation_jobs(&self) -> StorageResult<Vec<CreationJobRecord>> {
+        self.with_writer(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT id, draft_id, goof_id, stage, contract_revision, request_json, contract_json, result_json, error_json, created_at, updated_at
+                 FROM creation_jobs ORDER BY created_at, id",
+            )?;
+            let rows = stmt.query_map([], |row| {
+                Ok(CreationJobRecord {
+                    id: row.get(0)?,
+                    draft_id: row.get(1)?,
+                    goof_id: row.get(2)?,
+                    stage: row.get(3)?,
+                    contract_revision: row.get(4)?,
+                    request_json: row.get(5)?,
+                    contract_json: row.get(6)?,
+                    result_json: row.get(7)?,
+                    error_json: row.get(8)?,
+                    created_at: row.get(9)?,
+                    updated_at: row.get(10)?,
+                })
+            })?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()
+        })
+    }
+
+    /// Appends one event to a creation job, assigning the next sequence number.
+    pub fn append_creation_event(
+        &self,
+        job_id: &str,
+        kind: &str,
+        payload_json: &str,
+        created_at: i64,
+    ) -> StorageResult<CreationEventRecord> {
+        self.with_writer(|conn| {
+            let seq: i64 = conn.query_row(
+                "SELECT COALESCE(MAX(seq), 0) + 1 FROM creation_events WHERE job_id = ?1",
+                params![job_id],
+                |row| row.get(0),
+            )?;
+            conn.execute(
+                "INSERT INTO creation_events (job_id, seq, kind, payload_json, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![job_id, seq, kind, payload_json, created_at],
+            )?;
+            Ok(CreationEventRecord {
+                job_id: job_id.to_string(),
+                seq,
+                kind: kind.to_string(),
+                payload_json: payload_json.to_string(),
+                created_at,
+            })
+        })
+    }
+
+    /// Lists the events of a creation job, oldest first.
+    pub fn creation_events(&self, job_id: &str) -> StorageResult<Vec<CreationEventRecord>> {
+        self.with_writer(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT job_id, seq, kind, payload_json, created_at
+                 FROM creation_events WHERE job_id = ?1 ORDER BY seq",
+            )?;
+            let rows = stmt.query_map(params![job_id], |row| {
+                Ok(CreationEventRecord {
+                    job_id: row.get(0)?,
+                    seq: row.get(1)?,
+                    kind: row.get(2)?,
+                    payload_json: row.get(3)?,
+                    created_at: row.get(4)?,
+                })
+            })?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()
+        })
+    }
+
+    /// Inserts or updates a contract snapshot of a goof version.
+    pub fn upsert_goof_contract(&self, record: &GoofContractRecord) -> StorageResult<()> {
+        self.with_writer(|conn| {
+            conn.execute(
+                "INSERT INTO goof_contracts (goof_id, version, revision, contract_json, acceptance_digest, acceptance_source, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                 ON CONFLICT(goof_id, version, revision) DO UPDATE SET
+                    contract_json = excluded.contract_json,
+                    acceptance_digest = excluded.acceptance_digest,
+                    acceptance_source = excluded.acceptance_source,
+                    updated_at = excluded.updated_at",
+                params![
+                    record.goof_id,
+                    record.version,
+                    record.revision,
+                    record.contract_json,
+                    record.acceptance_digest,
+                    record.acceptance_source,
+                    record.created_at,
+                    record.updated_at
+                ],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Lists the contract snapshots of a goof, oldest version/revision first.
+    pub fn goof_contracts(&self, goof_id: &str) -> StorageResult<Vec<GoofContractRecord>> {
+        self.with_writer(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT goof_id, version, revision, contract_json, acceptance_digest, acceptance_source, created_at, updated_at
+                 FROM goof_contracts WHERE goof_id = ?1 ORDER BY version, revision",
+            )?;
+            let rows = stmt.query_map(params![goof_id], |row| {
+                Ok(GoofContractRecord {
+                    goof_id: row.get(0)?,
+                    version: row.get(1)?,
+                    revision: row.get(2)?,
+                    contract_json: row.get(3)?,
+                    acceptance_digest: row.get(4)?,
+                    acceptance_source: row.get(5)?,
+                    created_at: row.get(6)?,
+                    updated_at: row.get(7)?,
+                })
+            })?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()
+        })
+    }
+
+    /// The latest contract snapshot of a goof, if any.
+    pub fn latest_goof_contract(&self, goof_id: &str) -> StorageResult<Option<GoofContractRecord>> {
+        self.with_writer(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT goof_id, version, revision, contract_json, acceptance_digest, acceptance_source, created_at, updated_at
+                 FROM goof_contracts WHERE goof_id = ?1 ORDER BY updated_at DESC, revision DESC LIMIT 1",
+            )?;
+            let record = stmt
+                .query_row(params![goof_id], |row| {
+                    Ok(GoofContractRecord {
+                        goof_id: row.get(0)?,
+                        version: row.get(1)?,
+                        revision: row.get(2)?,
+                        contract_json: row.get(3)?,
+                        acceptance_digest: row.get(4)?,
+                        acceptance_source: row.get(5)?,
+                        created_at: row.get(6)?,
+                        updated_at: row.get(7)?,
                     })
                 })
                 .optional()?;

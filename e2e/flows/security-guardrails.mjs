@@ -156,8 +156,8 @@ export default async function run() {
 
   const flowDir = join(repoRoot, "e2e", "flows");
   const flowFiles = readdirSync(flowDir).filter((name) => name.endsWith(".mjs")).sort();
-  const expectedFlows = ["agent-codemode.mjs", "curated-refresh.mjs", "desktop-server.mjs", "desktop-smoke.mjs", "goofs-sharing.mjs", "live-integrations.mjs", "obs-twitch-usage.mjs", "overlay-scene.mjs", "perf-soak.mjs", "rune-ui.mjs", "security-behavior.mjs", "security-guardrails.mjs", "server.mjs"];
-  assert(JSON.stringify(flowFiles) === JSON.stringify(expectedFlows), "the e2e suite holds the thirteen expected flows");
+  const expectedFlows = ["agent-codemode.mjs", "creation-foundation.mjs", "curated-refresh.mjs", "desktop-server.mjs", "desktop-smoke.mjs", "goofs-sharing.mjs", "live-integrations.mjs", "obs-twitch-usage.mjs", "overlay-scene.mjs", "perf-soak.mjs", "rune-ui.mjs", "security-behavior.mjs", "security-guardrails.mjs", "server.mjs"];
+  assert(JSON.stringify(flowFiles) === JSON.stringify(expectedFlows), "the e2e suite holds the fourteen expected flows");
   for (const file of flowFiles) {
     const source = readFileSync(join(flowDir, file), "utf8");
     assert(/export\s+default\s+async\s+function/.test(source), file + " exports a default async flow");
