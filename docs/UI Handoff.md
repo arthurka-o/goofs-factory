@@ -20,13 +20,14 @@ Branch: `overnight/desktop-rewrite`. Current commit for this pass: `2ef7c76`. Wo
 - `f1b02ad` adds the Dashboard **Your goofs** grid (workspace copies with Created/Forked/Running badges) and **Goofs for you** grid (built-in/curated recommendations plus server curated rows). Covers are hashed gradient tiles with keyword icons; cards open the goof studio. `Snapshot.recommended` carries the unshadowed recommendation source.
 - `990e137` removes `+ New goof`, `Customize AI` and the sidebar goofs list; compact nav keeps Dashboard, Library, Attention, Settings.
 - `2ef7c76` makes the creation view a single-column build workspace (`screens/customize.rs`, internal `Screen::Customize`) with no sessions list, no rename, no model chips, conditional review pane, and an `Open goof` action once a candidate is accepted. Sessions gain an internal `goof_id` link (SQLite column added on open) so Goof Studio shows `Ask for a change` for that goof. Palette session entries and the Customize shortcut are removed; `Ctrl+N` and `new_goof` go to the Dashboard.
+- Library now uses the shared Dashboard card grid (moved to `rune_ui/cards.rs`): search filters, Import opens on demand, Manage reveals run/overlay/export/fork/delete, and internal counters, lineage and editability are hidden. No New goof action on Library.
 - `docs/UX Critic Review.md` holds the full critic report for the P0-P2 UX commits.
 
 ## Not done yet
 
 - Goof cards use generated gradient covers, not real preview screenshots; the feed currently mirrors curated goofs even when their workspace copies exist.
 - The creation view still uses the desktop agent's transcript/approvals/candidates plumbing; the web builder's staged scenario-draft flow is not ported yet.
-- Library/studio/etc. screens still use their old dense layouts.
+- Studio and Settings screens still use their older dense layouts.
 - `e2e/flows/rune-ui.mjs` still asserts the old dashboard; `node scripts/check.mjs` passes, e2e needs updating once the UI settles.
 - Mascot animation is not implemented; static SVG is rendered via `rune::icon`. Rune supports springs, keyframe `Sequence`/`Beat` loops, live transforms, transitions, monochrome SMIL SVG icons, and animated GIF/WebP/APNG; there is no native GLB renderer.
 

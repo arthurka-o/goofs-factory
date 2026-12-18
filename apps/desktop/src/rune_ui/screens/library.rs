@@ -1,116 +1,282 @@
-//! The library: the goofs of the workspace and the curated ones.
+//! The library: workspace goofs, imports and the curated catalog.
 
-use rune::{El, col, el, row, text};
+use rune::{El, col, row, text};
 
 use crate::rune_ui::app::page_header;
-use crate::rune_ui::theme::{Pal, Tone, UI, UI_MED, UI_SMALL};
+use crate::rune_ui::cards::{self, CardData};
+use crate::rune_ui::model::{CuratedRow, GoofRow, ImportRow, InstanceRow};
+use crate::rune_ui::theme::{Pal, Tone, UI_SMALL};
 use crate::rune_ui::widgets::{
-    badge, button, button_state, card, empty, empty_action, field, key_value, neutral_button,
-    neutral_button_state, section, status_dot, titled_card,
+    button, empty_action, field, key_value, neutral_button, neutral_button_state, section,
+    status_dot, titled_card,
 };
-use crate::rune_ui::{Command, Layout, Ui};
+use crate::rune_ui::{Command, Layout, Screen, Ui};
 
 /// The library of the workspace.
-pub fn view(state: &Ui, pal: &Pal, _layout: Layout) -> El {
-    let query = state.input("library.search").text.to_lowercase();
+pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
+    let inner_w = cards::content_width(layout);
+    let columns = cards::columns_for(inner_w);
+    let card_w = cards::card_width(inner_w, columns);
+    let query = state.input("library.search").text.trim().to_lowercase();
+
     let total = state.snapshot.goofs.len();
-    let mut rows = col().w_full().gap(8.0);
-    let mut shown = 0usize;
-    for goof in &state.snapshot.goofs {
-        if !query.is_empty()
-            && !goof.name.to_lowercase().contains(&query)
-            && !goof.description.to_lowercase().contains(&query)
-        {
-            continue;
-        }
-        shown += 1;
-        rows = rows.child(goof_card(state, pal, goof));
-    }
-    if total == 0 {
-        rows = rows.child(empty_action(
-            pal,
-            "The library is empty",
-            button(pal, "New goof").on_press(|s: &mut Ui| s.new_goof()),
-        ));
-    } else if shown == 0 {
-        rows = rows.child(empty(pal, "No goof matches the search"));
-    }
+    let curated_total = state.snapshot.curated.len();
+
+    let matching_goofs: Vec<(usize, &GoofRow)> = state
+        .snapshot
+        .goofs
+        .iter()
+        .enumerate()
+        .filter(|(_, goof)| {
+            query.is_empty()
+                || goof.name.to_lowercase().contains(&query)
+                || goof.description.to_lowercase().contains(&query)
+        })
+        .collect();
+    let matching_curated: Vec<(usize, &CuratedRow)> = state
+        .snapshot
+        .curated
+        .iter()
+        .enumerate()
+        .filter(|(_, item)| {
+            query.is_empty()
+                || item.id.to_lowercase().contains(&query)
+                || cards::pretty_id(&item.id).to_lowercase().contains(&query)
+        })
+        .collect();
 
     let mut actions = Vec::new();
     if total > 0 {
         actions.push(
-            neutral_button_state(pal, "New goof", state.is_pending("session-create"))
-                .on_press(|s: &mut Ui| s.new_goof()),
+            neutral_button(
+                pal,
+                if state.library_manage {
+                    "Done"
+                } else {
+                    "Manage"
+                },
+            )
+            .on_press(|s: &mut Ui| s.library_manage = !s.library_manage),
         );
     }
-    let header = page_header(
-        pal,
-        "Library",
-        &format!("{} goofs · {}", total, state.snapshot.profile.workspace),
-        actions,
+    actions.push(
+        neutral_button(
+            pal,
+            if state.library_import_open {
+                "Close import"
+            } else {
+                "Import"
+            },
+        )
+        .on_press(|s: &mut Ui| {
+            s.library_import_open = !s.library_import_open;
+            s.import_error = None;
+        }),
     );
 
-    let mut body = col().w_full().h_full().gap(8.0).child(header);
-    body = body.child(
-        field(pal, state.input("library.search"), "Search the library")
-            .on_edit(|s: &mut Ui| s.input_mut("library.search")),
-    );
-    body = body.child(import_surface(state, pal));
+    let note = if total > 0 {
+        format!(
+            "{} goof{} · {}",
+            total,
+            if total == 1 { "" } else { "s" },
+            state.snapshot.profile.workspace
+        )
+    } else {
+        String::new()
+    };
+    let header = page_header(pal, "Library", &note, actions);
+
+    let mut body = col()
+        .key("library-scroll")
+        .w_full()
+        .max_w(cards::CONTENT_MAX_W)
+        .h_full()
+        .min_w(0.0)
+        .min_h(0.0)
+        .px(cards::PAGE_PAD_X)
+        .pt(18.0)
+        .pb(24.0)
+        .gap(16.0)
+        .scroll(rune::ScrollSpec::default())
+        .child(header);
+
+    if total + curated_total > 0 || !query.is_empty() || state.library_manage {
+        body = body.child(
+            field(pal, state.input("library.search"), "Search goofs")
+                .max_w(360.0)
+                .on_edit(|s: &mut Ui| s.input_mut("library.search")),
+        );
+    }
+    if state.library_import_open {
+        body = body.child(import_surface(state, pal));
+    }
     if let Some(pending) = state.snapshot.pending_import.as_ref() {
         body = body.child(import_card(state, pal, pending));
     }
-    if !state.snapshot.curated.is_empty() {
-        let mut curated = titled_card(
+
+    if total == 0 && curated_total == 0 {
+        body = body.child(empty_action(
             pal,
-            "Curated library",
-            Some("Signed artifacts cached from the server"),
-        );
-        for item in &state.snapshot.curated {
-            let id = item.id.clone();
-            let pending = format!("library-install:{id}");
-            let pending_now = state.is_pending(&pending);
-            let pending_key = pending.clone();
-            curated = curated.child(
-                row()
+            "No goofs yet. Create one from the Dashboard.",
+            button(pal, "Go to Dashboard").on_press(|s: &mut Ui| s.goto(Screen::Dashboard)),
+        ));
+    } else if !query.is_empty() && matching_goofs.is_empty() && matching_curated.is_empty() {
+        body = body.child(cards::empty_hint(pal, "No goofs match the search."));
+    } else {
+        if total > 0 {
+            let meta = if query.is_empty() {
+                None
+            } else {
+                Some(format!("{} of {} goofs", matching_goofs.len(), total))
+            };
+            let mut section_col = col()
+                .key("library-your-goofs")
+                .w_full()
+                .min_w(0.0)
+                .gap(10.0)
+                .child(cards::section_header(pal, "Your goofs", meta));
+            let mut grid = row()
+                .key("library-grid")
+                .w_full()
+                .min_w(0.0)
+                .gap(cards::GRID_GAP)
+                .flex_wrap()
+                .items_start();
+            if matching_goofs.is_empty() {
+                grid = grid.child(cards::empty_hint(pal, "No goofs match the search."));
+            } else {
+                let mut tiles = Vec::new();
+                for (index, goof) in matching_goofs {
+                    let instance = state
+                        .snapshot
+                        .instances
+                        .iter()
+                        .find(|instance| instance.goof_id == goof.id);
+                    let running = instance
+                        .map(|instance| instance.status == "running")
+                        .unwrap_or(false);
+                    let (label, tone) = if goof.generated_error.is_some() {
+                        ("Error".to_string(), Tone::Danger)
+                    } else if goof.stale {
+                        ("Needs rebuild".to_string(), Tone::Warning)
+                    } else if running {
+                        ("Running".to_string(), Tone::Success)
+                    } else if goof.lineage.is_some() {
+                        ("Forked".to_string(), Tone::Muted)
+                    } else {
+                        ("Created".to_string(), Tone::Muted)
+                    };
+                    let card = cards::goof_card(
+                        pal,
+                        card_w,
+                        "library",
+                        index,
+                        &CardData {
+                            id: goof.id.clone(),
+                            name: goof.name.clone(),
+                            description: cards::snippet(&goof.description, 78),
+                            version: goof.version.clone(),
+                            label,
+                            tone,
+                        },
+                    );
+                    if state.library_manage {
+                        tiles.push(
+                            col()
+                                .key(format!("library-manage-{}", goof.id))
+                                .w(card_w)
+                                .min_w(0.0)
+                                .gap(6.0)
+                                .child(card)
+                                .child(manage_actions(state, pal, goof, instance)),
+                        );
+                    } else {
+                        tiles.push(card);
+                    }
+                }
+                grid = grid.children(tiles);
+            }
+            section_col = section_col.child(grid);
+            body = body.child(section_col);
+        }
+
+        if curated_total > 0 && !matching_curated.is_empty() {
+            let meta = if query.is_empty() {
+                format!("{curated_total} ready-made")
+            } else {
+                format!("{} of {} ready-made", matching_curated.len(), curated_total)
+            };
+            let grid = row()
+                .key("library-curated-grid")
+                .w_full()
+                .min_w(0.0)
+                .gap(cards::GRID_GAP)
+                .flex_wrap()
+                .items_start();
+            let mut tiles = Vec::new();
+            for (index, item) in matching_curated {
+                let id = item.id.clone();
+                let pending = format!("library-install:{id}");
+                let pending_now = state.is_pending(&pending);
+                let pending_key = pending.clone();
+                let install = neutral_button_state(pal, "Install", pending_now).on_press(
+                    move |s: &mut Ui| {
+                        s.dispatch(
+                            pending_key.clone(),
+                            Command::LibraryInstall { id: id.clone() },
+                        );
+                    },
+                );
+                let label = if item.channel.is_empty() || item.channel == "curated" {
+                    "Curated".to_string()
+                } else {
+                    item.channel.clone()
+                };
+                tiles.push(cards::static_card(
+                    pal,
+                    card_w,
+                    "library-curated",
+                    index,
+                    &CardData {
+                        id: item.id.clone(),
+                        name: cards::pretty_id(&item.id),
+                        description: "Ready-made goof from the library".to_string(),
+                        version: item.version.clone(),
+                        label,
+                        tone: Tone::Muted,
+                    },
+                    Some(install),
+                ));
+            }
+            body = body.child(
+                col()
+                    .key("library-curated")
                     .w_full()
                     .min_w(0.0)
-                    .gap(8.0)
-                    .items_center()
-                    .flex_wrap()
-                    .child(
-                        text(format!("{} · {}", item.id, item.version))
-                            .font(UI)
-                            .color(pal.text)
-                            .shrink()
-                            .min_w(0.0)
-                            .truncate(),
-                    )
-                    .child(badge(pal, &item.channel, Tone::Muted))
-                    .child(section(pal, &format!("{} bytes", item.bytes)))
-                    .child(el().grow(1.0))
-                    .child(neutral_button_state(pal, "Install", pending_now).on_press(
-                        move |s: &mut Ui| {
-                            s.dispatch(
-                                pending_key.clone(),
-                                Command::LibraryInstall { id: id.clone() },
-                            );
-                        },
-                    )),
+                    .gap(10.0)
+                    .child(cards::section_header(pal, "Curated library", Some(meta)))
+                    .child(grid.children(tiles)),
             );
         }
-        body = body.child(curated);
     }
-    body.child(
-        rows.scroll(rune::ScrollSpec::default())
-            .shrink()
-            .min_h(0.0)
-            .grow(1.0),
-    )
+
+    col()
+        .w_full()
+        .h_full()
+        .min_w(0.0)
+        .min_h(0.0)
+        .items_center()
+        .child(body)
 }
 
 fn import_surface(state: &Ui, pal: &Pal) -> El {
-    let mut out = card(pal);
-    out = out.child(section(pal, "IMPORT A PACKAGE"));
+    let mut out = titled_card(
+        pal,
+        "Import a goof",
+        Some(
+            "Choose a .goof package file. It is checked and staged for review before anything installs.",
+        ),
+    );
     out = out.child(
         row()
             .w_full()
@@ -121,7 +287,7 @@ fn import_surface(state: &Ui, pal: &Pal) -> El {
             .child(
                 field(pal, state.input("library.importPath"), "/path/to/file.goof")
                     .grow(1.0)
-                    .min_w(140.0)
+                    .min_w(180.0)
                     .on_edit(|s: &mut Ui| {
                         s.import_error = None;
                         s.input_mut("library.importPath")
@@ -140,24 +306,16 @@ fn import_surface(state: &Ui, pal: &Pal) -> El {
                     }),
             ),
     );
-    out = out.child(
-        text("Drop a .goof package on the window, or paste its full path here and choose Import goof. The package is checked and staged for review before anything installs.")
-            .font(UI_SMALL)
-            .color(pal.text_muted)
-            .w_full()
-            .min_w(0.0)
-            .wrap(),
-    );
     if let Some(error) = state.import_error.as_ref() {
         out = out.child(status_dot(pal, error, Tone::Danger));
     }
     out
 }
 
-fn import_card(state: &Ui, pal: &Pal, pending: &crate::rune_ui::model::ImportRow) -> El {
+fn import_card(state: &Ui, pal: &Pal, pending: &ImportRow) -> El {
     let mut out = titled_card(
         pal,
-        "Staged import",
+        "Review import",
         Some("Review the package before installing it"),
     );
     out = out.child(key_value(
@@ -175,7 +333,7 @@ fn import_card(state: &Ui, pal: &Pal, pending: &crate::rune_ui::model::ImportRow
         if pending.ok { "passed" } else { "failed" },
     ));
     if !pending.permissions.is_empty() {
-        out = out.child(section(pal, "Permissions"));
+        out = out.child(section(pal, "PERMISSIONS"));
         for permission in &pending.permissions {
             out = out.child(
                 text(permission.clone())
@@ -185,7 +343,7 @@ fn import_card(state: &Ui, pal: &Pal, pending: &crate::rune_ui::model::ImportRow
         }
     }
     if !pending.warnings.is_empty() {
-        out = out.child(section(pal, "Warnings"));
+        out = out.child(section(pal, "WARNINGS"));
         for warning in &pending.warnings {
             out = out.child(
                 text(warning.clone())
@@ -245,68 +403,22 @@ fn import_card(state: &Ui, pal: &Pal, pending: &crate::rune_ui::model::ImportRow
     out.child(buttons)
 }
 
-fn goof_card(state: &Ui, pal: &Pal, goof: &crate::rune_ui::model::GoofRow) -> El {
-    let id = goof.id.clone();
-    let export_id = goof.id.clone();
-    let fork_id = goof.id.clone();
-    let start_id = goof.id.clone();
-    let delete_id = goof.id.clone();
-    let name = goof.name.clone();
-    let instance = state
-        .snapshot
-        .instances
-        .iter()
-        .find(|instance| instance.goof_id == goof.id)
-        .cloned();
+fn manage_actions(state: &Ui, pal: &Pal, goof: &GoofRow, instance: Option<&InstanceRow>) -> El {
     let running = instance
-        .as_ref()
         .map(|instance| instance.status == "running")
         .unwrap_or(false);
-    let origin = if goof.origin == "workspace" {
-        "workspace"
-    } else {
-        "curated"
-    };
-    let mut out = card(pal);
-    let mut heading = row()
-        .w_full()
-        .min_w(0.0)
-        .gap(8.0)
-        .items_center()
-        .flex_wrap()
-        .child(
-            text(goof.name.clone())
-                .font(UI_MED)
-                .color(pal.text)
-                .shrink()
-                .min_w(0.0)
-                .truncate(),
-        )
-        .child(badge(pal, origin, Tone::Muted))
-        .child(badge(pal, &goof.version, Tone::Muted));
+    let mut actions = row().w_full().min_w(0.0).gap(6.0).flex_wrap();
     if running {
-        heading = heading.child(badge(pal, "running", Tone::Success));
-    }
-    if goof.stale {
-        heading = heading.child(badge(pal, "stale", Tone::Warning));
-    }
-    if goof.generated_error.is_some() {
-        heading = heading.child(badge(pal, "error", Tone::Danger));
-    }
-    heading = heading
-        .child(el().grow(1.0))
-        .child(neutral_button(pal, "Open").on_press(move |s: &mut Ui| s.open_goof(&id)));
-    if running {
-        if let Some(instance) = instance.as_ref() {
-            let stop_id = instance.id.clone();
+        if let Some(instance) = instance {
+            let instance_id = instance.id.clone();
             let key = format!("stop:{}", instance.id);
-            heading = heading.child(
+            actions = actions.child(
                 neutral_button_state(pal, "Stop", state.is_pending(&key)).on_press(
                     move |s: &mut Ui| {
                         s.dispatch(
-                            format!("stop:{}", stop_id),
+                            format!("stop:{}", instance_id),
                             Command::InstanceStop {
-                                instance_id: stop_id.clone(),
+                                instance_id: instance_id.clone(),
                             },
                         );
                     },
@@ -314,36 +426,38 @@ fn goof_card(state: &Ui, pal: &Pal, goof: &crate::rune_ui::model::GoofRow) -> El
             );
         }
     } else {
+        let goof_id = goof.id.clone();
         let key = format!("start:{}", goof.id);
-        heading = heading.child(
+        actions = actions.child(
             neutral_button_state(pal, "Run", state.is_pending(&key)).on_press(move |s: &mut Ui| {
                 s.dispatch(
-                    format!("start:{}", start_id),
+                    format!("start:{}", goof_id),
                     Command::InstanceStart {
-                        goof_id: start_id.clone(),
+                        goof_id: goof_id.clone(),
                     },
                 );
             }),
         );
     }
-    if let Some(instance) = instance.as_ref() {
-        let overlay_id = instance.id.clone();
+    if let Some(instance) = instance {
+        let instance_id = instance.id.clone();
         let key = format!("overlay:{}", instance.id);
-        heading = heading.child(
+        actions = actions.child(
             neutral_button_state(pal, "Open overlay", state.is_pending(&key)).on_press(
                 move |s: &mut Ui| {
                     s.dispatch(
-                        format!("overlay:{}", overlay_id),
+                        format!("overlay:{}", instance_id),
                         Command::OpenOverlay {
-                            instance_id: overlay_id.clone(),
+                            instance_id: instance_id.clone(),
                         },
                     );
                 },
             ),
         );
     }
+    let export_id = goof.id.clone();
     let export_key = format!("export:{}", goof.id);
-    heading = heading.child(
+    actions = actions.child(
         neutral_button_state(pal, "Export", state.is_pending(&export_key)).on_press(
             move |s: &mut Ui| {
                 s.dispatch(
@@ -355,8 +469,9 @@ fn goof_card(state: &Ui, pal: &Pal, goof: &crate::rune_ui::model::GoofRow) -> El
             },
         ),
     );
+    let fork_id = goof.id.clone();
     let fork_key = format!("fork:{}", goof.id);
-    heading = heading.child(
+    actions = actions.child(
         neutral_button_state(pal, "Fork", state.is_pending(&fork_key)).on_press(
             move |s: &mut Ui| {
                 s.dispatch(
@@ -368,86 +483,25 @@ fn goof_card(state: &Ui, pal: &Pal, goof: &crate::rune_ui::model::GoofRow) -> El
             },
         ),
     );
-    if origin == "workspace" && !goof.read_only {
+    if goof.origin == "workspace" && !goof.read_only {
+        let delete_id = goof.id.clone();
+        let name = goof.name.clone();
         let delete_key = format!("delete:{}", goof.id);
-        let pending = state.is_pending(&delete_key);
-        heading = heading.child(
-            neutral_button_state(pal, "Delete", pending).on_press(move |s: &mut Ui| {
-                s.open_confirm(
-                    format!("Delete {name}?"),
-                    "The workspace goof and its files are removed. Exported packages are not affected.",
-                    "Confirm delete",
-                    format!("delete:{}", delete_id),
-                    Command::GoofDelete {
-                        goof_id: delete_id.clone(),
-                    },
-                );
-            }),
+        actions = actions.child(
+            neutral_button_state(pal, "Delete", state.is_pending(&delete_key)).on_press(
+                move |s: &mut Ui| {
+                    s.open_confirm(
+                        format!("Delete {name}?"),
+                        "The workspace goof and its files are removed. Exported packages are not affected.",
+                        "Confirm delete",
+                        format!("delete:{}", delete_id),
+                        Command::GoofDelete {
+                            goof_id: delete_id.clone(),
+                        },
+                    );
+                },
+            ),
         );
     }
-    out = out.child(heading);
-    if !goof.description.is_empty() {
-        out = out.child(
-            text(goof.description.clone())
-                .font(UI)
-                .color(pal.text_muted)
-                .wrap(),
-        );
-    }
-    out = out.child(
-        row()
-            .w_full()
-            .min_w(0.0)
-            .gap(8.0)
-            .items_center()
-            .flex_wrap()
-            .child(section(
-                pal,
-                &format!("{} permissions", goof.permissions.len()),
-            ))
-            .child(section(pal, &format!("{} files", goof.files.len())))
-            .child(section(pal, &format!("{} scenarios", goof.scenarios)))
-            .child(el().grow(1.0))
-            .child(status_dot(
-                pal,
-                if goof.read_only {
-                    "read only"
-                } else {
-                    "editable"
-                },
-                if goof.read_only {
-                    Tone::Muted
-                } else {
-                    Tone::Accent
-                },
-            )),
-    );
-    if goof.stale {
-        out = out.child(status_dot(
-            pal,
-            "The sources changed since the last build",
-            Tone::Warning,
-        ));
-    }
-    if let Some(error) = goof.generated_error.as_ref() {
-        out = out.child(status_dot(pal, error, Tone::Danger));
-    }
-    if let Some(lineage) = goof.lineage.as_ref() {
-        out = out.child(status_dot(pal, &format!("forked: {lineage}"), Tone::Muted));
-    }
-    if goof.origin != "workspace" {
-        let source = goof.id.clone();
-        let key = format!("create:{source}");
-        out = out.child(row().w_full().gap(8.0).child(
-            button_state(pal, "Edit a copy", state.is_pending(&key)).on_press(move |s: &mut Ui| {
-                s.dispatch(
-                    format!("create:{}", source),
-                    Command::CreateGoof {
-                        source_id: source.clone(),
-                    },
-                );
-            }),
-        ));
-    }
-    out
+    actions
 }
