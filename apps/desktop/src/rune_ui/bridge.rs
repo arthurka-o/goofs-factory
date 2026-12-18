@@ -314,6 +314,7 @@ struct Worker {
     focus: Focus,
     probe: Probe,
     goofs: Vec<GoofRow>,
+    recommended: Vec<GoofRow>,
     goofs_at: i64,
     panels: Vec<PanelEntry>,
     panels_at: i64,
@@ -332,6 +333,7 @@ impl Worker {
             focus: Focus::default(),
             probe: Probe::default(),
             goofs: Vec::new(),
+            recommended: Vec::new(),
             goofs_at: 0,
             panels: Vec::new(),
             panels_at: 0,
@@ -366,6 +368,7 @@ impl Worker {
         }
         if now - self.goofs_at > LIBRARY_TTL_MS {
             self.goofs = model::load_library(&self.ctx);
+            self.recommended = model::load_recommended(&self.ctx);
             self.goofs_at = now;
         }
         if now - self.panels_at > PANEL_TTL_MS {
@@ -409,6 +412,7 @@ impl Worker {
             &self.focus,
             &self.probe,
             self.goofs.clone(),
+            self.recommended.clone(),
             self.panels.clone(),
         )
     }
