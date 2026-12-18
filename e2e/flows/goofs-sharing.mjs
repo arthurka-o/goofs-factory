@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { startDesktop } from "../lib/desktop.mjs";
 import { buildZip, readZip, zipMap } from "../lib/zip.mjs";
-import { assert, assertEqual, expectRpcError, sha256Hex, tempDir, waitFor } from "../lib/util.mjs";
+import { assert, assertEqual, expectRpcError, sha256Hex, tempDir } from "../lib/util.mjs";
 
 function consentAll(permissions) {
   return permissions.map((permission) => ({
@@ -29,14 +29,6 @@ function replaceFile(entries, manifest, name, content) {
   const metadata = manifest.files.find((file) => file.path === name) ?? manifest.assets.find((file) => file.path === name);
   metadata.digest = sha256Hex(entry.data);
   metadata.sizeBytes = entry.data.length;
-}
-
-async function waitJob(desktop, jobId) {
-  return await waitFor(async () => {
-    const job = await desktop.rpc("goofs.job", { jobId });
-    if (job.status === "succeeded" || job.status === "failed" || job.status === "cancelled") return job;
-    return null;
-  }, { timeout: 40_000, interval: 100, label: "goof job " + jobId });
 }
 
 export default async function run() {
@@ -152,46 +144,6 @@ export default async function run() {
     });
     assert(changedReplace.status === "replaced" && changedReplace.enabled === true, "the changed bytes install after fresh consent");
     assert(changedReplace.consent.changes.includes("bytes"), "the consent outcome reports the changed bytes");
-
-    const generation = await desktop.rpc("goofs.generate", {
-      goal: "a small score counter for the stream", id: "draft-score", name: "Draft Score",
-      hints: ["keep it simple"], permissions: [], integrations: [],
-    });
-    assert(generation.status === "queued" || generation.status === "running", "draft job is queued");
-    const draftJob = await waitJob(desktop, generation.id);
-    assert(draftJob.status === "succeeded" && draftJob.candidateId, "draft job succeeds with a staged candidate");
-    const draftCandidates = await desktop.rpc("goofs.candidates", { goofId: "draft-score" });
-    const draftCandidate = draftCandidates.find((item) => item.id === draftJob.candidateId);
-    assert(draftCandidate && draftCandidate.status === "ready", "the staged draft candidate is ready");
-    assert(draftCandidate.report.checks.validate?.ok === true && draftCandidate.report.checks.typecheck?.ok === true && draftCandidate.report.checks.lint?.ok === true, "the staged draft passes validate, typecheck and lint");
-    assert(draftCandidate.report.tests.length > 0 && draftCandidate.report.tests.every((test) => test.status === "passed"), "the staged draft passes its scenario tests");
-    assert(draftCandidate.report.previewStatus === "captured", "the staged draft has a captured browser preview");
-    assert(draftCandidate.report.preview && draftCandidate.report.preview.ok === true && draftCandidate.report.preview.states.length >= 1, "the preview capture covers representative states");
-    assert(draftCandidate.report.preview.states.every((state) => typeof state.screenshot === "string" && state.screenshot.startsWith("data:image/png;base64,") && state.errors.length === 0), "every preview state has a PNG screenshot and no errors");
-    const beforeAccept = await desktop.rpc("goofs.list");
-    assert(!beforeAccept.goofs.some((goof) => goof.id === "draft-score"), "a draft is not live before acceptance");
-    const accepted = await desktop.rpc("goofs.accept", {
-      candidateId: draftJob.candidateId, acceptTestChanges: false, acceptViewChange: false, skipPreview: false, resetState: false,
-    });
-    assert(accepted.goofId === "draft-score" && accepted.treeSha256 && accepted.backup === null, "accepting a draft installs it atomically");
-    const acceptedValidation = await desktop.rpc("goofs.validate", { goofId: "draft-score" });
-    assert(acceptedValidation.ok === true && acceptedValidation.status === "ready", "the accepted draft validates");
-    assert(acceptedValidation.treeSha256 === accepted.treeSha256, "the accepted pin matches the validated tree");
-
-    const beforeRegen = await desktop.rpc("goofs.list");
-    const oldTree = beforeRegen.goofs.find((goof) => goof.id === "chat-chaos-meter").treeSha256;
-    const regeneration = await desktop.rpc("goofs.regenerate", { goofId: "chat-chaos-meter", redesignView: false });
-    const regenJob = await waitJob(desktop, regeneration.id);
-    assert(regenJob.status === "succeeded" && regenJob.candidateId, "regeneration stages a candidate");
-    const candidates = await desktop.rpc("goofs.candidates", { goofId: "chat-chaos-meter" });
-    const candidate = candidates.find((item) => item.id === regenJob.candidateId);
-    assert(candidate && candidate.kind === "regeneration" && candidate.status === "ready", "staged regeneration is ready");
-    assert(candidate.report.viewChanged === false, "regeneration does not propose a view change");
-    const rejected = await desktop.rpc("goofs.reject", { candidateId: regenJob.candidateId });
-    assert(rejected.rejected === true, "reject drops the staged regeneration");
-    const afterReject = await desktop.rpc("goofs.list");
-    assertEqual(afterReject.goofs.find((goof) => goof.id === "chat-chaos-meter").treeSha256, oldTree, "rejecting a regeneration keeps the old pin");
-    assert((await desktop.rpc("goofs.validate", { goofId: "chat-chaos-meter" })).ok === true, "the old goof still validates after rejection");
 
     const panel = await desktop.rpc("panel.compile", { goofId: "chat-chaos-meter" });
     assert(panel.status === "pending_consent" && panel.needsConsent === true, "compiled panel waits for consent");

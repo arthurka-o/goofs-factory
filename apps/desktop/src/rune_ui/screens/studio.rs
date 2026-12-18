@@ -1,14 +1,14 @@
 //! The studio of one goof: its live panel, its change chat and the controls to run it.
 
-use rune::{El, col, row, text, text_input};
+use rune::{El, col, el, row, text, text_input};
 use serde_json::Value;
 
 use crate::rune_ui::app::page_header;
-use crate::rune_ui::model::{GoofRow, SessionRow};
+use crate::rune_ui::model::{CreationRow, GoofRow};
 use crate::rune_ui::theme::{BUBBLE, MD, Pal, ROW_RADIUS, Tone, UI_MED, UI_SMALL};
 use crate::rune_ui::widgets::{
     Clickable, button_state, divider, empty, neutral_button, neutral_button_state, prose,
-    status_dot, titled_card,
+    status_dot, titled_card, waiting_dots,
 };
 use crate::rune_ui::{Command, Layout, Ui, panel_host};
 
@@ -108,143 +108,171 @@ pub fn view(state: &Ui, pal: &Pal, _layout: Layout) -> El {
     )
 }
 
-fn focused_session_for<'a>(state: &'a Ui, goof: &GoofRow) -> Option<&'a SessionRow> {
-    let id = state.focus.session_id.as_deref()?;
-    state
-        .snapshot
-        .sessions
-        .iter()
-        .find(|session| session.id == id && session.goof_id.as_deref() == Some(goof.id.as_str()))
-}
-
 fn change_card(state: &Ui, pal: &Pal, goof: &GoofRow) -> El {
-    let session = focused_session_for(state, goof);
-    let running = session
-        .map(|session| matches!(session.status.as_str(), "running" | "waiting_approval"))
-        .unwrap_or(false);
+    let job = state.revision_for(&goof.id);
+    let active = job.map(|job| job.is_open()).unwrap_or(false);
     let mut out = titled_card(
         pal,
         "Ask for a change",
-        Some("Describe what should be different; nothing changes until you accept it."),
+        Some("Describe what should be different; nothing changes until you approve it."),
     );
-    if session.is_some() {
-        if state.snapshot.messages.is_empty() {
-            out = out.child(status_dot(
-                pal,
-                if running {
-                    "Working on the change…"
-                } else {
-                    "No change asked yet"
-                },
-                if running { Tone::Success } else { Tone::Muted },
-            ));
-        } else {
-            let mut messages = col().w_full().min_w(0.0).gap(8.0);
-            for message in &state.snapshot.messages {
-                let body = message.content.clone();
-                if message.role == "user" {
-                    messages = messages.child(
-                        col().w_full().items_end().child(
-                            row()
-                                .max_w(560.0)
-                                .min_w(0.0)
-                                .shrink()
-                                .px(10.0)
-                                .py(6.0)
-                                .radius(10.0)
-                                .fill(pal.layer2)
-                                .child(text(body).font(BUBBLE).color(pal.text).wrap()),
+    if let Some(job) = job {
+        out = message_bubble(pal, &job.description);
+        match job.stage.as_str() {
+            "interpreting" | "accepting" | "building" | "verifying" => {
+                out = out.child(
+                    row()
+                        .w_full()
+                        .min_w(0.0)
+                        .gap(8.0)
+                        .items_center()
+                        .child(waiting_dots(pal, "studio-revising"))
+                        .child(
+                            text(revision_stage_text(&job.stage))
+                                .font(UI_SMALL)
+                                .color(pal.text_muted),
                         ),
-                    );
-                } else if message.role == "system" || message.role == "tool" {
-                    messages = messages.child(
-                        text(body)
-                            .font(UI_SMALL)
-                            .color(pal.text_muted)
-                            .w_full()
-                            .min_w(0.0)
-                            .wrap(),
-                    );
-                } else {
-                    messages = messages.child(prose(pal, &body));
+                );
+            }
+            "awaiting_contract" => {
+                out = out.child(super::customize::contract_card(state, pal, job));
+            }
+            "blocked" => {
+                out = out.child(super::customize::outcome_card(state, pal, job));
+            }
+            "done" => {
+                out = out.child(status_dot(pal, "The new version is ready", Tone::Success));
+                if let Some(summary) = job.result_text("summary")
+                    && !summary.trim().is_empty()
+                {
+                    out = out.child(prose(pal, summary));
+                }
+                if let Some(caveats) = job.result.get("caveats").and_then(Value::as_array) {
+                    for caveat in caveats.iter().filter_map(Value::as_str) {
+                        if !caveat.trim().is_empty() {
+                            out = out.child(status_dot(pal, caveat, Tone::Warning));
+                        }
+                    }
                 }
             }
-            out = out.child(
-                messages
-                    .max_h(240.0)
-                    .shrink()
-                    .scroll(rune::ScrollSpec::stick_bottom()),
-            );
+            "answered" => {
+                out = out.child(status_dot(pal, "Answered — nothing changed", Tone::Muted));
+                if let Some(reply) = job.result_text("reply")
+                    && !reply.trim().is_empty()
+                {
+                    out = out.child(prose(pal, reply));
+                }
+            }
+            "failed" => {
+                let detail = job
+                    .error
+                    .clone()
+                    .unwrap_or_else(|| "The change did not finish.".to_string());
+                out = out.child(status_dot(pal, &detail, Tone::Danger));
+            }
+            "cancelled" => {
+                out = out.child(status_dot(pal, "The change was cancelled", Tone::Muted));
+            }
+            "interrupted" => {
+                out = out.child(interrupted_row(state, pal, job));
+            }
+            _ => {}
         }
     } else {
         out = out.child(status_dot(pal, "No change asked yet", Tone::Muted));
     }
-    let placeholder = "e.g. make the winner's name bigger and clear it after 10s";
-    out = out.child(
-        text_input(&state.composer, MD)
-            .key("studio.change")
+    if !active {
+        let placeholder = "e.g. make the winner's name bigger and clear it after 10s";
+        out = out.child(
+            text_input(&state.composer, MD)
+                .key("studio.change")
+                .w_full()
+                .min_w(0.0)
+                .min_h(56.0)
+                .max_h(140.0)
+                .px(8.0)
+                .py(6.0)
+                .radius(ROW_RADIUS)
+                .fill(pal.bg_base)
+                .border(1.0, pal.border_base)
+                .color(pal.text)
+                .placeholder(placeholder, pal.text_faint)
+                .role("textbox")
+                .label("Ask for a change")
+                .focus_ring(2.0, 1.0, pal.border_focus)
+                .on_edit(|s: &mut Ui| &mut s.composer),
+        );
+        let has_text = !state.composer.text.trim().is_empty();
+        let goof_id = goof.id.clone();
+        let send_key = format!("creation-revise:{}", goof.id);
+        let actions = row()
             .w_full()
             .min_w(0.0)
-            .min_h(56.0)
-            .max_h(140.0)
-            .px(8.0)
+            .gap(8.0)
+            .items_center()
+            .flex_wrap()
+            .child(row().grow(1.0).min_w(0.0))
+            .child(
+                primary_action(pal, "Send", has_text, state.is_pending(&send_key))
+                    .on_press(move |s: &mut Ui| s.revise_goof(&goof_id)),
+            );
+        out = out.child(actions);
+    }
+    out
+}
+
+fn message_bubble(pal: &Pal, body: &str) -> El {
+    col().w_full().items_end().child(
+        row()
+            .max_w(560.0)
+            .min_w(0.0)
+            .shrink()
+            .px(10.0)
             .py(6.0)
-            .radius(ROW_RADIUS)
-            .fill(pal.bg_base)
-            .border(1.0, pal.border_base)
-            .color(pal.text)
-            .placeholder(placeholder, pal.text_faint)
-            .role("textbox")
-            .label("Ask for a change")
-            .focus_ring(2.0, 1.0, pal.border_focus)
-            .on_edit(|s: &mut Ui| &mut s.composer),
-    );
-    let has_text = !state.composer.text.trim().is_empty();
-    let goof_id = goof.id.clone();
-    let goof_name = goof.name.clone();
-    let mut actions = row()
+            .radius(10.0)
+            .fill(pal.layer2)
+            .child(text(body.to_string()).font(BUBBLE).color(pal.text).wrap()),
+    )
+}
+
+fn revision_stage_text(stage: &str) -> &'static str {
+    match stage {
+        "interpreting" => "Understanding your change…",
+        "accepting" => "Writing the acceptance tests…",
+        "building" => "Working on the change…",
+        "verifying" => "Checking the change…",
+        _ => "Working…",
+    }
+}
+
+fn interrupted_row(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
+    let resume_id = job.id.clone();
+    let cancel_id = job.id.clone();
+    let resume_pending = state.is_pending(&format!("creation-resume:{}", job.id));
+    let cancel_pending = state.is_pending(&format!("creation-cancel:{}", job.id));
+    col()
         .w_full()
         .min_w(0.0)
         .gap(8.0)
-        .items_center()
-        .flex_wrap();
-    actions = actions.child(row().grow(1.0).min_w(0.0));
-    if running {
-        let session_id = session
-            .map(|session| session.id.clone())
-            .unwrap_or_default();
-        let queue_key = format!("queue:{}", session_id);
-        let cancel_key = format!("cancel:{}", session_id);
-        let cancel_id = session_id.clone();
-        actions = actions
-            .child(
-                primary_action(pal, "Queue", has_text, state.is_pending(&queue_key))
-                    .on_press(move |s: &mut Ui| s.send_goof_message(&goof_id, &goof_name)),
-            )
-            .child(
-                neutral_button_state(pal, "Stop", state.is_pending(&cancel_key)).on_press(
-                    move |s: &mut Ui| {
-                        s.dispatch(
-                            format!("cancel:{}", cancel_id),
-                            Command::SessionCancel {
-                                session_id: cancel_id.clone(),
-                            },
-                        );
-                    },
+        .child(status_dot(pal, "The change was interrupted", Tone::Warning))
+        .child(
+            row()
+                .w_full()
+                .min_w(0.0)
+                .gap(8.0)
+                .items_center()
+                .flex_wrap()
+                .child(el().grow(1.0))
+                .child(
+                    neutral_button_state(pal, "Cancel", cancel_pending)
+                        .on_press(move |s: &mut Ui| s.creation_cancel(&cancel_id)),
+                )
+                .child(
+                    button_state(pal, "Resume build", resume_pending)
+                        .on_press(move |s: &mut Ui| s.creation_resume(&resume_id)),
                 ),
-            );
-    } else {
-        let pending_key = session
-            .map(|session| format!("send:{}", session.id))
-            .unwrap_or_else(|| "session-create".to_string());
-        actions = actions.child(
-            primary_action(pal, "Send", has_text, state.is_pending(&pending_key))
-                .on_press(move |s: &mut Ui| s.send_goof_message(&goof_id, &goof_name)),
-        );
-    }
-    out.child(actions)
+        )
 }
-
 fn primary_action(pal: &Pal, label: &str, enabled: bool, pending: bool) -> El {
     let dimmed = !enabled || pending;
     let mut out = row()
@@ -361,7 +389,7 @@ fn pending_change_card(state: &Ui, pal: &Pal, goof: &GoofRow) -> Option<El> {
         .snapshot
         .candidates
         .iter()
-        .filter(|candidate| candidate.goof_id == goof.id)
+        .filter(|candidate| candidate.goof_id == goof.id && candidate.status == "ready")
         .collect();
     if rows.is_empty() {
         return None;
@@ -438,24 +466,6 @@ fn pending_change_card(state: &Ui, pal: &Pal, goof: &GoofRow) -> Option<El> {
                             format!("reject:{}", reject_id),
                             Command::GoofReject {
                                 candidate_id: reject_id.clone(),
-                            },
-                        );
-                    },
-                ),
-            );
-        }
-        if candidate.status != "accepted"
-            && (!candidate.ready || candidate.preview_status != "captured")
-        {
-            let retry_id = candidate.id.clone();
-            let retry_key = format!("retry:{}", candidate.id);
-            actions = actions.child(
-                neutral_button_state(pal, "Retry", state.is_pending(&retry_key)).on_press(
-                    move |s: &mut Ui| {
-                        s.dispatch(
-                            format!("retry:{}", retry_id),
-                            Command::GoofRetry {
-                                candidate_id: retry_id.clone(),
                             },
                         );
                     },

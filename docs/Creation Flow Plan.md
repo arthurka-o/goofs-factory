@@ -15,9 +15,8 @@ Implemented in `apps/desktop/src/creation/` (see its `README.md`):
 - Target-goof revision jobs: answer-only versus contract delta, per-target lock, partial acceptance merge, unchanged-scenario verifier guard, editable changed scenario ids and unpinned delivery.
 - Bounded model retries and length-stop continuations for creation and agent turns.
 - `CreationService` wired into `DesktopServices` and the test channel; restart interrupts active jobs and preserves `awaiting_contract`.
-- E2e flows `e2e/flows/creation-foundation.mjs` and `e2e/flows/creation-flow.mjs` cover the lifecycle, retries, repair, denied test write, stuck, budget stop, cancel, restart/resume and target-goof revision.
-
-Next sessions start with the remaining unchecked point: Rune UI wiring and retirement of the old creation path (G4).
+- Rune UI creation and revision flow wired in `rune_ui`; the old dashboard agent-session creation path, `goofs.generate`/`goofs.regenerate` RPCs and old generator broker are retired.
+- E2e flows `e2e/flows/creation-foundation.mjs` and `e2e/flows/creation-flow.mjs` cover the lifecycle, retries, repair, denied test write, stuck, budget stop, cancel, restart/resume, target-goof revision and the creation UI flow.
 
 ## Flow decisions
 
@@ -225,4 +224,4 @@ Do not take:
 - [x] G1. Add an e2e flow under `e2e/flows/` using a deterministic scripted broker covering: interpret contract, narrow/blocked, edit-only-changed revalidation, approval freeze, acceptance coverage failure/retry, happy build, repair inside one session, denied test-file write, stuck, cancel, restart/resume from awaiting_contract/interrupted, budget stop, delta revision.
 - [x] G2. Update `scripts/check.mjs` guardrails only if new module boundaries/rules need them; run `node scripts/check.mjs` and the relevant e2e flow before merge.
 - [x] G3. Keep `goofs.validate/test` and sidecar checks as the single deterministic checks; do not add generated-code execution in Node or new TypeScript test runners.
-- [ ] G4. After UI wiring later, retire the old `goofs.generate`/dashboard agent-session creation path and its obsolete prompts/model broker code so two creation paths do not coexist.
+- [x] G4. After UI wiring later, retire the old `goofs.generate`/dashboard agent-session creation path and its obsolete prompts/model broker code so two creation paths do not coexist.

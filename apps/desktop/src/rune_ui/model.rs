@@ -136,6 +136,7 @@ pub struct Focus {
     pub session_id: Option<String>,
     pub goof_id: Option<String>,
     pub instance_id: Option<String>,
+    pub creation_id: Option<String>,
 }
 
 /// One configurable keyboard shortcut.
@@ -194,6 +195,73 @@ pub struct InstanceRow {
     pub updated_at: i64,
     pub overlay_url: String,
     pub state: Value,
+}
+
+/// One behaviour sentence of a creation contract.
+#[derive(Debug, Clone, Default)]
+pub struct CreationItemRow {
+    pub id: String,
+    pub text: String,
+    pub outward: bool,
+    pub status: String,
+}
+
+/// One creation or revision job shown by the window.
+#[derive(Debug, Clone, Default)]
+pub struct CreationRow {
+    pub id: String,
+    pub draft_id: String,
+    pub goof_id: Option<String>,
+    pub mode: String,
+    pub stage: String,
+    pub revision: u32,
+    pub description: String,
+    pub platforms: Vec<String>,
+    pub items: Vec<CreationItemRow>,
+    pub result: Value,
+    pub error: Option<String>,
+    pub error_tag: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+impl CreationRow {
+    /// One string field of the job result.
+    pub fn result_text(&self, key: &str) -> Option<&str> {
+        self.result.get(key).and_then(Value::as_str)
+    }
+
+    /// The outcome recorded by interpret or a contract edit.
+    pub fn outcome(&self) -> Option<&str> {
+        self.result_text("outcome")
+    }
+
+    /// The active behaviour sentences of the contract.
+    pub fn active_items(&self) -> impl Iterator<Item = &CreationItemRow> {
+        self.items.iter().filter(|item| item.status == "active")
+    }
+
+    /// Whether this stage is still running on the worker.
+    pub fn is_running(&self) -> bool {
+        matches!(
+            self.stage.as_str(),
+            "interpreting" | "accepting" | "building" | "verifying"
+        )
+    }
+
+    /// Whether this job holds the target lock and still waits for an action.
+    pub fn is_open(&self) -> bool {
+        matches!(
+            self.stage.as_str(),
+            "interpreting"
+                | "awaiting_contract"
+                | "accepting"
+                | "building"
+                | "verifying"
+                | "blocked"
+                | "interrupted"
+        )
+    }
 }
 
 /// One agent session.
@@ -445,6 +513,7 @@ pub struct Snapshot {
     pub curated: Vec<CuratedRow>,
     pub pending_import: Option<ImportRow>,
     pub candidates: Vec<CandidateRow>,
+    pub creation: Vec<CreationRow>,
     pub extensions: Vec<ExtensionRow>,
     pub update: Option<UpdateRow>,
     pub alerts: Vec<Alert>,
@@ -480,6 +549,7 @@ pub struct Probe {
     pub curated: Vec<CuratedRow>,
     pub pending_import: Option<ImportRow>,
     pub candidates: Vec<CandidateRow>,
+    pub creation: Vec<CreationRow>,
     pub extensions: Vec<ExtensionRow>,
     pub update: Option<UpdateRow>,
 }
@@ -1131,6 +1201,7 @@ pub fn build(
         curated: probe.curated.clone(),
         pending_import: probe.pending_import.clone(),
         candidates: probe.candidates.clone(),
+        creation: probe.creation.clone(),
         extensions: probe.extensions.clone(),
         update: probe.update.clone(),
         alerts,

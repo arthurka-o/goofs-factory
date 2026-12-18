@@ -1,8 +1,8 @@
 # Goofs module
 
-Owns the user workspace, the goof manifests, the fingerprints, staged regeneration, sharing,
-extensions, panels and the generation jobs. The core calls it through `GoofService`; the test
-channel calls the same service through `register_test_methods`.
+Owns the user workspace, the goof manifests, the fingerprints, staged candidates, sharing,
+extensions and panels. The core calls it through `GoofService`; the test channel calls the same
+service through `register_test_methods`.
 
 ## Entry points
 
@@ -26,8 +26,6 @@ channel calls the same service through `register_test_methods`.
 | `decide_import(request)` | Applies the decision: install disabled or enabled, replace with a backup, keep both or fork. |
 | `consent_install(goof_id, digest, consents)` | Enables a disabled install once every permission is consented. |
 | `consent_check(goof_id)` | What a package needs compared with what was accepted before. |
-| `generate(request)` / `regenerate(request)` | Queues a draft or a regeneration; the work runs on its own thread. A draft asks `ModelBroker`, or writes a deterministic starter in test mode without one; regeneration keeps the old pin until accepted. |
-| `job(id)` / `cancel(id)` | The state of one job; the cancel flag stops the sidecar and the checks. |
 | `candidates(goof_id)` | The staged candidates, with their reports. |
 | `accept(candidate_id, options)` | Repins the goof atomically; the old pin and the durable state stay on failure. |
 | `reject(candidate_id)` | Drops a staged candidate and its files. |
@@ -55,9 +53,6 @@ values such as import decisions stay in their generated form.
 | `goofs.import` | `bytesBase64` or `path`, `signature` (optional) |
 | `goofs.importDecide` | `sessionId`, `decision`, `consents`, `newId` (optional) |
 | `goofs.consent` | `goofId`, `packageDigest`, `consents` |
-| `goofs.generate` | `goal`, `id`, `name`, `hints`, `permissions`, `integrations` |
-| `goofs.regenerate` | `goofId`, `redesignView`, `instructions` |
-| `goofs.job` / `goofs.cancel` | `jobId` |
 | `goofs.candidates` | `goofId` (optional) |
 | `goofs.accept` | `candidateId`, `acceptTestChanges`, `acceptViewChange`, `skipPreview`, `resetState` |
 | `goofs.reject` | `candidateId` |
@@ -75,13 +70,11 @@ values such as import decisions stay in their generated form.
 
 ## Hooks
 
-`Hooks` carries the three host implementations; each one is optional and the layer degrades
-without it.
+`Hooks` carries the host implementations; each one is optional and the layer degrades without it.
 
 | Hook | Trait | Used for |
 | --- | --- | --- |
 | Test host | `GoofTestHost` | `run_scenarios`, `fork_preview_states` and `capture_preview`: runs the approved scenarios through the Rust runner with simulated bindings, forks preview states from checkpoints and captures the preview. |
-| Model | `ModelBroker` | `complete(ModelRequest) -> ModelResponse`: one model request for a draft or a regeneration; the credentials stay in the broker, never in the goof layer. |
 | Panel script | `PanelScriptValidator` | `validate(source)`: checks the confined script of a Rune UI panel plugin against the typed panel contract. |
 
 The sidecar is not a hook: `SidecarLauncher::resolve(resources, workspace)` finds the pinned
@@ -104,11 +97,11 @@ and typecheck.
 | `package.rs` | The deterministic `.goof` archive, the bounded unpack and the digest check. |
 | `extensions.rs` | The extension packs, their tree hash and their consent. |
 | `panel.rs` | The declarative `ui.*` trees and their hash-bound consent. |
-| `jobs.rs` | The generation and regeneration jobs with their progress and their cancel flag. |
+| `jobs.rs` | The starter files of a new goof and the slug helper. |
 | `library.rs` | The cached curated artifacts and their signature. |
 | `records.rs` | The import sessions, the install states and the state backups. |
 | `service.rs` | `GoofService`: the API above and the test channel methods. |
-| `hooks.rs` | The runner test-host, model-broker and panel-script traits. |
+| `hooks.rs` | The runner test-host and panel-script traits. |
 | `error.rs` | The stable tagged errors and their envelope mapping. |
 | `locks.rs` | One writer lock per goof and one for the workspace. |
 | `runtime.rs` | Blocking bridge for job threads. |

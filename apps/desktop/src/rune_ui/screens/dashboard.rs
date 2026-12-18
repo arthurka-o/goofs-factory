@@ -19,7 +19,7 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
     let card_w = cards::card_width(inner_w, columns);
 
     let empty = state.dashboard_prompt.text.trim().is_empty();
-    let pending = state.is_pending("session-create");
+    let pending = state.is_pending("creation-start");
     let submit_ink = if empty || pending {
         pal.text_faint
     } else {

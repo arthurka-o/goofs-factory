@@ -1,7 +1,6 @@
-//! Host hooks the goof layer calls out to: the Rust test host, the model broker
-//! and the confined panel script validator.
+//! Host hooks the goof layer calls out to: the Rust test host and the confined
+//! panel script validator.
 
-use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -123,40 +122,6 @@ pub trait GoofTestHost: Send + Sync {
     fn capture_preview(&self, request: &PreviewCaptureRequest) -> GoofResult<PreviewCapture>;
 }
 
-/// What the model is asked to produce.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ModelTaskKind {
-    Draft,
-    Regenerate,
-    Repair,
-}
-
-/// A model request brokered by the desktop; credentials never reach the goof layer.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ModelRequest {
-    pub id: String,
-    pub goof_id: String,
-    pub kind: ModelTaskKind,
-    pub goal: String,
-    pub hints: Vec<String>,
-    /// Current sources of the goof, keyed by relative path.
-    pub files: BTreeMap<String, String>,
-}
-
-/// Files the model produced, keyed by relative path.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct ModelResponse {
-    pub files: BTreeMap<String, String>,
-}
-
-/// The desktop model broker: managed gateway or BYOK, called from Rust only.
-pub trait ModelBroker: Send + Sync {
-    /// Completes one request and returns the files to stage.
-    fn complete(&self, request: &ModelRequest) -> GoofResult<ModelResponse>;
-}
-
 /// Validates the optional confined script of a Rune UI panel plugin.
 pub trait PanelScriptValidator: Send + Sync {
     /// Checks one script against the typed panel component contract.
@@ -166,6 +131,5 @@ pub trait PanelScriptValidator: Send + Sync {
 #[derive(Clone, Default)]
 pub struct Hooks {
     pub test_host: Option<Arc<dyn GoofTestHost>>,
-    pub model_broker: Option<Arc<dyn ModelBroker>>,
     pub panel_script_validator: Option<Arc<dyn PanelScriptValidator>>,
 }

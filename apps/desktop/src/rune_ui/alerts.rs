@@ -26,7 +26,7 @@ impl AlertKind {
     pub fn label(self) -> &'static str {
         match self {
             AlertKind::Approval => "Approval",
-            AlertKind::Codemode => "Codemode",
+            AlertKind::Codemode => "Workspace",
             AlertKind::Obs => "OBS",
             AlertKind::Goof => "Goof",
             AlertKind::Update => "Update",
@@ -110,7 +110,6 @@ impl AlertAction {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AlertLink {
     Goof(String),
-    Session(String),
     Instance { instance_id: String },
     Settings(SettingsPage),
 }
@@ -119,7 +118,6 @@ impl AlertLink {
     pub fn label(&self) -> &'static str {
         match self {
             AlertLink::Goof(_) => "Open goof",
-            AlertLink::Session(_) => "Open session",
             AlertLink::Instance { .. } => "Open studio",
             AlertLink::Settings(SettingsPage::Updates) => "Open updates",
             AlertLink::Settings(_) => "Open settings",
@@ -156,12 +154,25 @@ impl Alert {
 pub fn collect(ctx: &CoreCtx, probe: &Probe, goofs: &[GoofRow]) -> Vec<Alert> {
     let mut alerts = Vec::new();
     let sessions = model::session_rows(ctx);
-    let session_title = |id: Option<&str>| -> Option<String> {
+    let session_goof = |id: Option<&str>| -> Option<String> {
         let id = id?;
         sessions
             .iter()
             .find(|session| session.id == id)
-            .map(|session| session.title.clone())
+            .and_then(|session| session.goof_id.clone())
+    };
+    let goof_name = |goof_id: &str| -> String {
+        goofs
+            .iter()
+            .find(|goof| goof.id == goof_id)
+            .map(|goof| goof.name.clone())
+            .unwrap_or_else(|| "Your goof".to_string())
+    };
+    let session_label = |id: Option<&str>| -> String {
+        match session_goof(id) {
+            Some(goof_id) => goof_name(&goof_id),
+            None => "Background task".to_string(),
+        }
     };
     for approval in model::approval_rows(ctx, None)
         .into_iter()
@@ -173,13 +184,16 @@ pub fn collect(ctx: &CoreCtx, probe: &Probe, goofs: &[GoofRow]) -> Vec<Alert> {
             }
             _ => approval.resource.clone(),
         };
-        let description = match session_title(approval.session_id.as_deref()) {
-            Some(title) => format!("{title} · {description}"),
+        let description = match approval.session_id.as_deref() {
+            Some(_) => format!(
+                "{} · {description}",
+                session_label(approval.session_id.as_deref())
+            ),
             None => description,
         };
         let mut links = Vec::new();
-        if let Some(session_id) = approval.session_id.as_ref() {
-            links.push(AlertLink::Session(session_id.clone()));
+        if let Some(goof_id) = session_goof(approval.session_id.as_deref()) {
+            links.push(AlertLink::Goof(goof_id));
         }
         alerts.push(Alert {
             id: approval.id,
@@ -209,17 +223,21 @@ pub fn collect(ctx: &CoreCtx, probe: &Probe, goofs: &[GoofRow]) -> Vec<Alert> {
                 (Some(action), None) => action.to_string(),
                 _ => snapshot.label.clone(),
             };
+            let mut links = Vec::new();
+            if let Some(goof_id) = session.goof_id.clone() {
+                links.push(AlertLink::Goof(goof_id));
+            }
             alerts.push(Alert {
                 id: codemode_id,
                 kind: AlertKind::Codemode,
-                title: format!("Codemode waits · {}", snapshot.label),
-                description: format!("{} · {waiting}", session.title),
+                title: format!("A workspace change waits · {}", snapshot.label),
+                description: format!("{} · {waiting}", session_label(Some(&session.id))),
                 actions: vec![
                     AlertAction::DecideCodemode { allow: true },
                     AlertAction::DecideCodemode { allow: false },
                     AlertAction::CancelCodemode,
                 ],
-                links: vec![AlertLink::Session(session.id.clone())],
+                links,
             });
         }
     }
@@ -353,7 +371,6 @@ fn run_link(state: &mut Ui, link: &AlertLink) {
     state.alerts_open = false;
     match link {
         AlertLink::Goof(goof_id) => state.open_goof(goof_id),
-        AlertLink::Session(session_id) => state.open_session(session_id),
         AlertLink::Instance { instance_id } => {
             if let Some(instance) = state
                 .snapshot

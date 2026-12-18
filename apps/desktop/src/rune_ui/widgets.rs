@@ -5,7 +5,7 @@ use rune::{
 };
 
 use super::theme::{
-    BADGE, CARD_RADIUS, CODE, GROUP, H3, MD, Pal, ROW_H, ROW_RADIUS, Tone, UI, UI_MED, UI_SMALL,
+    BADGE, CARD_RADIUS, GROUP, H3, MD, Pal, ROW_H, ROW_RADIUS, Tone, UI, UI_MED, UI_SMALL,
 };
 
 /// The minimal line icons of the app chrome, drawn on OpenCode's 16 px grid.
@@ -473,40 +473,6 @@ fn nav_row_inner(
         .clickable(pal, label)
 }
 
-/// A row of a list: a title, a note and a trailing value.
-pub fn list_row(pal: &Pal, title: &str, note: Option<&str>, trailing: Option<&str>) -> El {
-    let mut out = row()
-        .w_full()
-        .min_w(0.0)
-        .min_h(ROW_H)
-        .px(8.0)
-        .py(6.0)
-        .gap(8.0)
-        .items_center()
-        .radius(ROW_RADIUS)
-        .child(
-            text(title)
-                .font(UI_MED)
-                .color(pal.text)
-                .shrink()
-                .min_w(0.0)
-                .truncate(),
-        );
-    if let Some(note) = note {
-        out = out.child(text(note).font(UI_SMALL).color(pal.text_muted).truncate());
-    }
-    out = out.child(el().grow(1.0));
-    if let Some(trailing) = trailing {
-        out = out.child(
-            text(trailing)
-                .font(UI_SMALL)
-                .color(pal.text_faint)
-                .truncate(),
-        );
-    }
-    out.hover(pal.hover).press(pal.pressed)
-}
-
 /// A key hint, as the shortcuts of the palette.
 pub fn keycap(pal: &Pal, label: &str) -> El {
     row()
@@ -523,16 +489,6 @@ pub fn keycap(pal: &Pal, label: &str) -> El {
 /// The message of a role, as the assistant writes it.
 pub fn prose(pal: &Pal, body: &str) -> El {
     text(body).font(MD).color(pal.text).wrap()
-}
-
-/// The output of a tool, as the agent prints it.
-pub fn code(pal: &Pal, body: &str) -> El {
-    col()
-        .w_full()
-        .padding(8.0)
-        .radius(ROW_RADIUS)
-        .fill(pal.layer2)
-        .child(text(body).font(CODE).color(pal.text_muted).wrap())
 }
 
 /// A status dot with its label.

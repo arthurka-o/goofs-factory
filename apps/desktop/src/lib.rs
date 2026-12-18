@@ -1,5 +1,6 @@
 //! The Goofs Factory desktop app. One process holds the local overlay server, the SQLite storage, the goof runner
 //! and the in-app agent sessions. The native window is an optional layer on top.
+#![recursion_limit = "512"]
 
 pub mod agent;
 pub mod build_info;

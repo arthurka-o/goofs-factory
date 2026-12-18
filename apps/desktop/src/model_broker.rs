@@ -1,15 +1,12 @@
 //! Model brokers over the managed gateway or BYOK path, with prompts from the harness docs.
 
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
 use std::path::Path;
 
 use crate::agent::error::{AgentError, AgentResult};
 use crate::agent::model::{AgentModelBroker, AgentModelRequest, AgentModelResponse};
 use crate::core::AppCore;
 use crate::desktop::complete_llm_with;
-use crate::goofs::error::{GoofError, GoofResult};
-use crate::goofs::hooks::{ModelBroker, ModelRequest, ModelResponse};
 use crate::integrations::usage::UsageLedger;
 
 const PROMPT_FILES: &[(&str, &str)] = &[
@@ -34,24 +31,6 @@ const PROMPT_FILES: &[(&str, &str)] = &[
         include_str!("../../../packages/harness/prompts/panel.md"),
     ),
 ];
-
-/// The goof generator broker: asks the configured LLM and parses the JSON file map.
-pub struct DesktopModelBroker {
-    core: AppCore,
-    usage: UsageLedger,
-}
-
-impl DesktopModelBroker {
-    /// Builds the broker over the desktop LLM path.
-    pub fn new(core: AppCore, usage: UsageLedger) -> Self {
-        Self { core, usage }
-    }
-
-    fn prompt_reference(&self) -> String {
-        let dir = self.core.paths().resources.join("prompts");
-        reference_from(Some(&dir))
-    }
-}
 
 /// The agent broker: asks the configured LLM for an agent turn.
 pub struct DesktopAgentModelBroker {
@@ -94,43 +73,6 @@ fn llm_params(system: String, prompt: String, max_tokens: u64) -> Value {
         "prompt": prompt,
         "maxOutputTokens": max_tokens,
     })
-}
-
-impl ModelBroker for DesktopModelBroker {
-    fn complete(&self, request: &ModelRequest) -> GoofResult<ModelResponse> {
-        let system = format!(
-            "You are the Goofs Factory goof generator. Produce complete, valid goof source files. \
-             Reply with ONLY a JSON object mapping relative file paths to file contents; no prose \
-             and no markdown fences. Include goof.json, state.ts, controls.ts, logic.ts, view.tsx, \
-             panel.tsx and logic.test.ts.\n{}",
-            self.prompt_reference()
-        );
-        let mut prompt = String::new();
-        prompt.push_str(&format!(
-            "Goof id: {}\nGoal: {}\n",
-            request.goof_id, request.goal
-        ));
-        if !request.hints.is_empty() {
-            prompt.push_str("Hints:\n");
-            for hint in &request.hints {
-                prompt.push_str(&format!("- {hint}\n"));
-            }
-        }
-        if !request.files.is_empty() {
-            prompt.push_str("\nExisting files:\n");
-            for (path, content) in &request.files {
-                prompt.push_str(&format!("\n--- {path} ---\n{content}\n"));
-            }
-        }
-        let response =
-            complete_llm_with(&self.core, &self.usage, &llm_params(system, prompt, 32_768))?;
-        let text = response
-            .get("text")
-            .and_then(Value::as_str)
-            .ok_or_else(|| GoofError::new("model_output", "the model returned no text"))?;
-        let files = parse_file_map(text)?;
-        Ok(ModelResponse { files })
-    }
 }
 
 impl AgentModelBroker for DesktopAgentModelBroker {
@@ -213,29 +155,6 @@ fn strip_fences(text: &str) -> &str {
         .map(|(_, rest)| rest)
         .unwrap_or_default();
     body.strip_suffix("```").unwrap_or(body).trim_end()
-}
-
-fn parse_file_map(text: &str) -> GoofResult<BTreeMap<String, String>> {
-    let value = parse_json_object(text)
-        .ok_or_else(|| GoofError::new("model_output", "the model reply is not a JSON object"))?;
-    let object = value
-        .get("files")
-        .and_then(Value::as_object)
-        .or_else(|| value.as_object())
-        .ok_or_else(|| GoofError::new("model_output", "the model reply holds no file map"))?;
-    let mut files = BTreeMap::new();
-    for (path, content) in object {
-        if let Some(text) = content.as_str() {
-            files.insert(path.clone(), text.to_string());
-        }
-    }
-    if files.is_empty() {
-        return Err(GoofError::new(
-            "model_output",
-            "the model reply holds no string file contents",
-        ));
-    }
-    Ok(files)
 }
 
 fn parse_agent_response(text: &str) -> AgentResult<AgentModelResponse> {

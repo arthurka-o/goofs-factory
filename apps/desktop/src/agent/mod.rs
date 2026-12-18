@@ -17,7 +17,7 @@ pub use codemode::{
 pub use error::{AgentError, AgentResult};
 pub use model::{
     AgentModelBroker, AgentModelRequest, AgentModelResponse, AgentModelTurn, FakeModelBroker,
-    GoofBrokerAdapter, ScriptedAgentModelBroker, UnavailableModelBroker,
+    ScriptedAgentModelBroker, UnavailableModelBroker,
 };
 pub use permissions::PermissionPolicy;
 #[cfg(feature = "test-tooling")]

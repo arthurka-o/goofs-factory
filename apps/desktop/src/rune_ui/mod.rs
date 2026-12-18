@@ -25,9 +25,10 @@ use rune::{
 use serde_json::Value;
 
 use crate::core::AppState;
+use crate::creation::contract::ContractItemInput;
 
 pub use bridge::{Bridge, Command, Event, Level};
-pub use model::{CoreCtx, Focus, Snapshot};
+pub use model::{CoreCtx, CreationRow, Focus, Snapshot};
 pub use panel_host::{PanelEntry, PanelHostStatus};
 pub use screens::{Screen, SettingsPage};
 pub use theme::Pal;
@@ -211,6 +212,8 @@ pub struct Ui {
     pub rename_title: TextEdit,
     /// The session the title field was seeded from.
     pub rename_for: Option<String>,
+    /// The creation contract revision seeded into the item inputs per job.
+    creation_seeded: HashMap<String, u32>,
     /// Decodes candidate preview screenshots off the window thread.
     pub image_cache: Option<ImageCache>,
     /// Decoded thumbnails of candidate preview screenshots, keyed by file path.
@@ -262,6 +265,7 @@ impl Ui {
             side_pane: true,
             rename_title: TextEdit::default(),
             rename_for: None,
+            creation_seeded: HashMap::new(),
             image_cache: None,
             preview_images: HashMap::new(),
         }
@@ -424,114 +428,222 @@ impl Ui {
     /// Starts creating a new goof from the Dashboard prompt.
     pub fn build_goof(&mut self) {
         let prompt = self.dashboard_prompt.text.trim().to_string();
-        if prompt.is_empty() || !self.begin_action("session-create") {
+        if prompt.is_empty() || !self.begin_action("creation-start") {
             return;
         }
         self.dashboard_prompt = TextEdit::default();
         self.composer = TextEdit::default();
         let title = prompt_title(&prompt);
-        self.creating_title = Some(title.clone());
+        self.creating_title = Some(title);
+        self.focus.goof_id = None;
+        self.focus.instance_id = None;
+        self.focus.creation_id = None;
         self.goto(Screen::Customize);
-        self.send(Command::SessionCreate {
-            title,
-            prompt: Some(prompt),
-            goof_id: None,
+        self.send(Command::CreationStart {
+            description: prompt,
         });
     }
 
-    /// The latest conversation bound to one goof, if any.
-    fn session_for_goof(&self, goof_id: &str) -> Option<String> {
+    /// One creation job by id.
+    pub fn creation_job(&self, job_id: &str) -> Option<&CreationRow> {
+        self.snapshot.creation.iter().find(|job| job.id == job_id)
+    }
+
+    /// The creation job the creation screen shows.
+    pub fn focused_creation(&self) -> Option<&CreationRow> {
+        if let Some(job) = self
+            .focus
+            .creation_id
+            .as_deref()
+            .and_then(|id| self.creation_job(id))
+        {
+            return Some(job);
+        }
         self.snapshot
-            .sessions
+            .creation
             .iter()
-            .filter(|session| session.goof_id.as_deref() == Some(goof_id))
-            .max_by_key(|session| session.updated_at)
-            .map(|session| session.id.clone())
+            .max_by_key(|job| job.updated_at)
+    }
+
+    /// The latest revision job of one goof.
+    pub fn revision_for(&self, goof_id: &str) -> Option<&CreationRow> {
+        self.snapshot
+            .creation
+            .iter()
+            .filter(|job| job.mode == "revise" && job.goof_id.as_deref() == Some(goof_id))
+            .max_by_key(|job| job.updated_at)
+    }
+
+    /// Whether any creation job currently holds a target lock.
+    pub fn has_open_creation(&self) -> bool {
+        self.snapshot.creation.iter().any(CreationRow::is_open)
+    }
+
+    /// The latest creation job bound to one goof.
+    fn creation_for_goof(&self, goof_id: &str) -> Option<String> {
+        self.snapshot
+            .creation
+            .iter()
+            .filter(|job| job.goof_id.as_deref() == Some(goof_id))
+            .max_by_key(|job| job.updated_at)
+            .map(|job| job.id.clone())
     }
 
     /// Focuses one goof and opens its studio.
     pub fn open_goof(&mut self, goof_id: &str) {
-        let session_id = self.session_for_goof(goof_id);
+        let creation_id = self.creation_for_goof(goof_id);
         self.focus.goof_id = Some(goof_id.to_string());
-        self.focus.session_id = session_id.clone();
+        self.focus.session_id = None;
+        self.focus.creation_id = creation_id.clone();
         self.send(Command::Focus {
-            session_id,
+            session_id: None,
             goof_id: Some(goof_id.to_string()),
             instance_id: self.focus.instance_id.clone(),
+            creation_id,
         });
         self.goto(Screen::Studio);
     }
 
     /// Focuses one instance through its goof and opens its studio.
     pub fn open_instance(&mut self, instance_id: &str, goof_id: &str) {
-        let session_id = self.session_for_goof(goof_id);
-        self.focus.session_id = session_id.clone();
+        let creation_id = self.creation_for_goof(goof_id);
+        self.focus.session_id = None;
         self.focus.instance_id = Some(instance_id.to_string());
         self.focus.goof_id = Some(goof_id.to_string());
+        self.focus.creation_id = creation_id.clone();
         self.send(Command::Focus {
-            session_id,
+            session_id: None,
             goof_id: Some(goof_id.to_string()),
             instance_id: Some(instance_id.to_string()),
+            creation_id,
         });
         self.goto(Screen::Studio);
     }
 
-    /// Asks the agent to change one goof from its studio.
-    pub fn send_goof_message(&mut self, goof_id: &str, goof_name: &str) {
+    /// Asks for a change to one goof from its studio.
+    pub fn revise_goof(&mut self, goof_id: &str) {
         let text = self.composer.text.trim().to_string();
-        if text.is_empty() {
-            return;
-        }
-        let session = self.session_for_goof(goof_id).and_then(|id| {
-            self.snapshot
-                .sessions
-                .iter()
-                .find(|session| session.id == id)
-                .cloned()
-        });
-        if let Some(session) = session {
-            let running = matches!(session.status.as_str(), "running" | "waiting_approval");
-            let key = if running {
-                format!("queue:{}", session.id)
-            } else {
-                format!("send:{}", session.id)
-            };
-            if !self.begin_action(key) {
-                return;
-            }
-            self.composer = TextEdit::default();
-            self.focus.session_id = Some(session.id.clone());
-            self.focus.goof_id = Some(goof_id.to_string());
-            self.send(Command::Focus {
-                session_id: Some(session.id.clone()),
-                goof_id: Some(goof_id.to_string()),
-                instance_id: self.focus.instance_id.clone(),
-            });
-            if running {
-                self.send(Command::SessionQueue {
-                    session_id: session.id,
-                    text,
-                });
-            } else {
-                self.send(Command::SessionSend {
-                    session_id: session.id,
-                    text,
-                    model: session.model,
-                });
-            }
-            return;
-        }
-        if !self.begin_action("session-create") {
+        if text.is_empty() || !self.begin_action(format!("creation-revise:{goof_id}")) {
             return;
         }
         self.composer = TextEdit::default();
-        self.creating_title = Some(goof_name.to_string());
         self.focus.goof_id = Some(goof_id.to_string());
-        self.send(Command::SessionCreate {
-            title: goof_name.to_string(),
-            prompt: Some(text),
-            goof_id: Some(goof_id.to_string()),
+        self.send(Command::CreationRevise {
+            goof_id: goof_id.to_string(),
+            message: text,
         });
+    }
+
+    /// Whether the contract inputs differ from the saved contract.
+    pub fn creation_dirty(&self, job_id: &str) -> bool {
+        let Some(job) = self.creation_job(job_id) else {
+            return false;
+        };
+        if !self
+            .input_text(&format!("creation.new.{job_id}"))
+            .trim()
+            .is_empty()
+        {
+            return true;
+        }
+        job.active_items().any(|item| {
+            let text = self.input_text(&format!("creation.item.{job_id}.{}", item.id));
+            text.trim() != item.text.trim()
+        })
+    }
+
+    /// Saves the edited behaviour sentences of a contract.
+    pub fn creation_save(&mut self, job_id: &str, add_new: bool) {
+        let Some(job) = self.creation_job(job_id) else {
+            return;
+        };
+        let active: Vec<(String, bool)> = job
+            .active_items()
+            .map(|item| (item.id.clone(), item.outward))
+            .collect();
+        let mut items = Vec::new();
+        for (id, outward) in active {
+            let text = self
+                .input_text(&format!("creation.item.{job_id}.{id}"))
+                .trim()
+                .to_string();
+            if text.is_empty() {
+                continue;
+            }
+            items.push(ContractItemInput {
+                id: Some(id),
+                text,
+                outward,
+            });
+        }
+        let new_key = format!("creation.new.{job_id}");
+        if add_new {
+            let text = self.input_text(&new_key).trim().to_string();
+            if text.is_empty() {
+                return;
+            }
+            items.push(ContractItemInput {
+                id: None,
+                text,
+                outward: false,
+            });
+        }
+        if !add_new && !self.creation_dirty(job_id) {
+            return;
+        }
+        if !self.begin_action(format!("creation-edit:{job_id}")) {
+            return;
+        }
+        if add_new {
+            self.inputs.insert(new_key, TextEdit::default());
+        }
+        self.send(Command::CreationEdit {
+            job_id: job_id.to_string(),
+            items,
+        });
+    }
+
+    /// Approves the contract of one creation or revision job.
+    pub fn creation_approve(&mut self, job_id: &str) {
+        if self.creation_dirty(job_id) {
+            return;
+        }
+        self.dispatch(
+            format!("creation-approve:{job_id}"),
+            Command::CreationApprove {
+                job_id: job_id.to_string(),
+            },
+        );
+    }
+
+    /// Chooses the narrower request of a blocked job.
+    pub fn creation_narrow(&mut self, job_id: &str) {
+        self.dispatch(
+            format!("creation-narrow:{job_id}"),
+            Command::CreationNarrow {
+                job_id: job_id.to_string(),
+            },
+        );
+    }
+
+    /// Cancels one creation or revision job.
+    pub fn creation_cancel(&mut self, job_id: &str) {
+        self.dispatch(
+            format!("creation-cancel:{job_id}"),
+            Command::CreationCancel {
+                job_id: job_id.to_string(),
+            },
+        );
+    }
+
+    /// Resumes an interrupted creation or revision job.
+    pub fn creation_resume(&mut self, job_id: &str) {
+        self.dispatch(
+            format!("creation-resume:{job_id}"),
+            Command::CreationResume {
+                job_id: job_id.to_string(),
+            },
+        );
     }
 
     /// Focuses one session and opens the screen it belongs to.
@@ -546,13 +658,7 @@ impl Ui {
             self.open_goof(&goof_id);
             return;
         }
-        self.focus.session_id = Some(session_id.to_string());
-        self.send(Command::Focus {
-            session_id: Some(session_id.to_string()),
-            goof_id: None,
-            instance_id: self.focus.instance_id.clone(),
-        });
-        self.goto(Screen::Customize);
+        self.goto(Screen::Dashboard);
     }
 
     /// Stores the appearance and tells the worker to persist it.
@@ -644,6 +750,7 @@ fn poll(state: &mut Ui, now: f64, tx: &mut Tx) -> bool {
                 state.focus = state.snapshot.focus.clone();
                 sync_rename_field(state);
                 seed_fields(state);
+                sync_creation_fields(state);
                 sync_preview_images(state);
                 changed = true;
             }
@@ -732,6 +839,29 @@ fn sync_rename_field(state: &mut Ui) {
     if state.rename_for.as_deref() != Some(session.id.as_str()) {
         state.rename_title = TextEdit::new(session.title.clone());
         state.rename_for = Some(session.id.clone());
+    }
+}
+
+/// Fills the creation item inputs when a job's contract revision changes.
+fn sync_creation_fields(state: &mut Ui) {
+    for job in &state.snapshot.creation {
+        if job.items.is_empty() {
+            continue;
+        }
+        if state.creation_seeded.get(&job.id).copied() == Some(job.revision) {
+            continue;
+        }
+        for item in &job.items {
+            if item.status != "active" {
+                continue;
+            }
+            let key = format!("creation.item.{}.{}", job.id, item.id);
+            state.inputs.insert(key, TextEdit::new(item.text.clone()));
+        }
+        state
+            .inputs
+            .insert(format!("creation.new.{}", job.id), TextEdit::default());
+        state.creation_seeded.insert(job.id.clone(), job.revision);
     }
 }
 
