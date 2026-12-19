@@ -276,7 +276,8 @@ fn import_surface(state: &Ui, pal: &Pal) -> El {
         Some(
             "Choose a .goof package file. It is checked and staged for review before anything installs.",
         ),
-    );
+    )
+    .key("import-surface");
     out = out.child(
         row()
             .w_full()
@@ -288,6 +289,7 @@ fn import_surface(state: &Ui, pal: &Pal) -> El {
                 field(pal, state.input("library.importPath"), "/path/to/file.goof")
                     .grow(1.0)
                     .min_w(180.0)
+                    .key("import-path")
                     .on_edit(|s: &mut Ui| {
                         s.import_error = None;
                         s.input_mut("library.importPath")
@@ -295,6 +297,7 @@ fn import_surface(state: &Ui, pal: &Pal) -> El {
             )
             .child(
                 neutral_button_state(pal, "Import goof", state.is_pending("library-import"))
+                    .key("import-submit")
                     .on_press(|s: &mut Ui| {
                         let path = s.input_text("library.importPath").trim().to_string();
                         if path.is_empty() {
@@ -317,7 +320,8 @@ fn import_card(state: &Ui, pal: &Pal, pending: &ImportRow) -> El {
         pal,
         "Review import",
         Some("Review the package before installing it"),
-    );
+    )
+    .key("import-review");
     out = out.child(key_value(
         pal,
         "Goof",
@@ -389,8 +393,9 @@ fn import_card(state: &Ui, pal: &Pal, pending: &ImportRow) -> El {
         .gap(8.0)
         .flex_wrap()
         .child(
-            neutral_button_state(pal, approve_label, state.is_pending(&approve_key)).on_press(
-                move |s: &mut Ui| {
+            neutral_button_state(pal, approve_label, state.is_pending(&approve_key))
+                .key("import-approve")
+                .on_press(move |s: &mut Ui| {
                     if existing {
                         s.open_confirm(
                             "Replace the installed goof?",
@@ -417,8 +422,9 @@ fn import_card(state: &Ui, pal: &Pal, pending: &ImportRow) -> El {
             ),
         )
         .child(
-            neutral_button_state(pal, "Decline", state.is_pending(&decline_key)).on_press(
-                move |s: &mut Ui| {
+            neutral_button_state(pal, "Decline", state.is_pending(&decline_key))
+                .key("import-decline")
+                .on_press(move |s: &mut Ui| {
                     s.dispatch(
                         decline_key.clone(),
                         Command::ImportDecide {
@@ -426,8 +432,7 @@ fn import_card(state: &Ui, pal: &Pal, pending: &ImportRow) -> El {
                             decision: "decline".to_string(),
                         },
                     );
-                },
-            ),
+                }),
         );
     out.child(buttons)
 }
