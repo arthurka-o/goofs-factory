@@ -17,17 +17,21 @@ Start here before writing a debug script. `pnpm debug` wraps `e2e/lib` and the t
 
 - `pnpm debug status [--profile DIR]` prints redacted service status: profile, port, version, instances, health and log path.
 - `pnpm debug rpc <method> [--params JSON] [--profile new|copy|DIR] [--keep]` launches a test desktop and calls one method, or reads JSON request lines from stdin.
-- `pnpm debug ui --script <name>` runs a scenario from `scripts/debug/scenarios/`; `--profile new|copy|DIR` and `--keep` apply.
+- `pnpm debug ui --script <name>` runs a scenario from `scripts/debug/scenarios/`; `--profile new|copy|DIR`, `--keep` and `--timeout MS` apply. A scenario with `"network": true` also needs `--allow-network`.
+- `pnpm debug shot --preset NAME[,NAME]` captures committed Rune screenshots from `scripts/debug/scenarios/shot-presets.json` (dashboard, library, studio, creation-review, settings-*). `--profile new|copy|DIR`, `--out DIR`, `--size WxH` and `--keep` apply.
 - `pnpm debug validate --source DIR` copies a goof source into a temp profile, runs `goofs.validate`, prints failures and exits nonzero when invalid.
-- `pnpm debug overlay --instance ID` opens an overlay with Playwright. Use `--live` for the running profile; otherwise pass `--goof ID` and optional `--source DIR` to launch a temp profile. `--eval EXPR`, `--screenshot PATH` and `--audio` capture diagnostics.
-- `pnpm debug audio --file PATH` reports WAV format, duration, RMS, peak and silence; `--expect-silent` and `--expect-non-silent` assert.
-- `pnpm debug live-smoke --instance ID [--send-chat TEXT]` attaches the overlay page and socket on the live profile, observes state and audio, decodes the WAV clip and reports health. `--scenario live-tts-chat` loads the committed live expectations; `--wav PATH` saves the clip.
+- `pnpm debug create --prompt TEXT` runs scripted creation to delivery; `--scenario creation-real --real-model` opts into a real vendor call and needs `LLM_API_KEY`.
+- `pnpm debug tts` reports the local TTS catalog; `--model ID --speak TEXT` synthesizes and decodes WAV; `--scenario tts-download` or `--download` opts into a real model download and reports progress samples; `--wav PATH` saves the clip.
+- `pnpm debug overlay --instance ID` opens an overlay with Playwright. Use `--live` for the running profile; otherwise pass `--goof ID` and optional `--source DIR` to launch a temp profile. `--eval EXPR`, `--screenshot PATH` and `--audio` capture diagnostics; the report includes boot config summary, console/page errors, request failures, asset responses, scene summaries and audio state.
+- `pnpm debug audio --file PATH` reports WAV format, duration, RMS, peak, clipping, chunk list and silence; options assert silence, clipping, channels, rate and format.
+- `pnpm debug live-smoke --instance ID [--send-chat TEXT]` attaches the overlay page and socket on the live profile, observes state and audio, decodes the WAV clip and reports diagnostics. `--scenario live-tts-chat`, `live-obs-event`, `live-twitch-event` and `live-scene-health` load committed expectations; `--wav PATH` saves the clip.
+- `pnpm debug packaged-smoke (--bin PATH | --app PATH)` starts a release or packaged binary with a throwaway HOME, checks health, graceful SIGTERM shutdown and release test-flag rejection.
 
 ## Scenarios
 
 A scenario is JSON with `name`, optional `profile`, `timeoutMs`, `env`, `fixtures` and `actions`. `fixtures.creation` and `fixtures.agent` copy scripted model JSON into the temp profile and set `GOOFS_TEST_CREATION_SCRIPT` and `GOOFS_TEST_AGENT_SCRIPT`.
 
-Actions are `rpc`, `click`, `key`, `setInput`, `resize`, `waitFor`, `let` and `read`. `waitFor.expect` matches object subsets; an array expectation matches when every expected entry matches some actual entry. `let` captures a snapshot value (`path`, optional `where` and `field`) and later strings substitute it as `${name}`. Add new scenarios and their fixtures to `scripts/debug/scenarios/`.
+Actions are `rpc`, `click`, `key`, `setInput`, `resize`, `waitFor`, `let` and `read`. `click` targets text/label by default, or stable selectors `role:<role>[:<name>]`, `key:<key>`, `testid:<id>` and `path:<path>`. `waitFor` accepts `expect` (subset matching; array expectations match when every entry matches some actual entry), `notExpect`, `textsInclude`, `textsExclude`, `element`/`elementsAbsent` against the structured `elements` rows, and `a11yClean`. `ui.snapshot` keeps its existing fields and adds `elements` (key, path, role, testId, name, text, rect, focus/disabled state) and `a11y`. `let` captures a snapshot value (`path`, optional `where` and `field`) and later strings substitute it as `${name}`. Add new scenarios and their fixtures to `scripts/debug/scenarios/`.
 
 ## Live safety
 
@@ -39,7 +43,7 @@ Actions are `rpc`, `click`, `key`, `setInput`, `resize`, `waitFor`, `let` and `r
 
 ## Failures and reports
 
-Commands print JSON. UI failures add a structured `state` on stderr with screen, focus, palette, toast, pending/confirm, creation jobs and instance state. Overlay and live reports include health, console/page errors, audio events/calls, scene summary and state changes. Include the JSON report in bug/report text after checking it is redacted.
+Commands print JSON. UI failures add a structured `state` on stderr with screen, focus, palette, toast, pending/confirm, creation jobs, instance state, element rows and a11y issues. Overlay and live reports include boot config summary, health, console/page errors, request failures, asset responses, audio state/events/calls, scene summaries and state changes. Include the JSON report in bug/report text after checking it is redacted.
 
 When a failure is understood, turn it into a committed scenario or an `e2e/` assertion so the next session reuses it.
 

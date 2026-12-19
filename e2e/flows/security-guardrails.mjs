@@ -154,10 +154,21 @@ export default async function run() {
     }
   }
 
+  const packaged = spawnSync(process.execPath, [join(repoRoot, "scripts", "debug.mjs"), "packaged-smoke", "--bin", releaseBin], {
+    cwd: repoRoot, encoding: "utf8", timeout: 90_000,
+  });
+  assert(packaged.status === 0, "debug packaged-smoke exits 0: " + (packaged.stderr || packaged.stdout).slice(-800));
+  const packagedReport = JSON.parse(packaged.stdout);
+  assert(packagedReport.ok === true && packagedReport.ready === true && packagedReport.stayedAlive === true, "packaged smoke keeps the release-mode app alive after ready");
+  assert(packagedReport.health && packagedReport.health.ok === true, "packaged smoke reads the health endpoint");
+  assert(packagedReport.shutdown && packagedReport.shutdown.code === 0 && packagedReport.shutdown.signal === null, "packaged smoke shuts the app down gracefully on SIGTERM");
+  assert(packagedReport.rejectedTestMode === true, "packaged smoke confirms release mode rejects test flags");
+  assert(packagedReport.profileRemoved === true, "packaged smoke removes its throwaway profile");
+
   const flowDir = join(repoRoot, "e2e", "flows");
   const flowFiles = readdirSync(flowDir).filter((name) => name.endsWith(".mjs")).sort();
-  const expectedFlows = ["agent-codemode.mjs", "creation-flow.mjs", "creation-foundation.mjs", "curated-refresh.mjs", "debug-tooling.mjs", "desktop-server.mjs", "desktop-smoke.mjs", "goofs-sharing.mjs", "live-integrations.mjs", "obs-twitch-usage.mjs", "overlay-scene.mjs", "perf-soak.mjs", "rune-ui.mjs", "security-behavior.mjs", "security-guardrails.mjs", "server.mjs"];
-  assert(JSON.stringify(flowFiles) === JSON.stringify(expectedFlows), "the e2e suite holds the sixteen expected flows");
+  const expectedFlows = ["agent-codemode.mjs", "audio-lifecycle.mjs", "creation-flow.mjs", "creation-foundation.mjs", "curated-refresh.mjs", "debug-tooling.mjs", "desktop-server.mjs", "desktop-smoke.mjs", "goofs-sharing.mjs", "live-integrations.mjs", "obs-twitch-usage.mjs", "overlay-scene.mjs", "perf-soak.mjs", "rune-ui.mjs", "security-behavior.mjs", "security-guardrails.mjs", "server.mjs"];
+  assert(JSON.stringify(flowFiles) === JSON.stringify(expectedFlows), "the e2e suite holds the seventeen expected flows");
   for (const file of flowFiles) {
     const source = readFileSync(join(flowDir, file), "utf8");
     assert(/export\s+default\s+async\s+function/.test(source), file + " exports a default async flow");
