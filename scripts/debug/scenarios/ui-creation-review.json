@@ -43,8 +43,28 @@
     },
     {
       "op": "setInput",
-      "key": "creation.item.${jobId}.item-1",
-      "value": "When someone chats, the goof adds one point."
+      "key": "creation.feedback.${jobId}",
+      "value": "also count cheer five points"
+    },
+    {
+      "op": "click",
+      "target": "Update goof"
+    },
+    {
+      "op": "waitFor",
+      "label": "review contract updated",
+      "expect": {
+        "creation": [
+          {
+            "id": "${jobId}",
+            "revision": 2
+          }
+        ],
+        "texts": [
+          "I updated the score rule.",
+          "When someone chats, the goof adds one point."
+        ]
+      }
     },
     {
       "op": "click",

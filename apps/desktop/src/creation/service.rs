@@ -699,6 +699,214 @@ impl CreationService {
         Ok(edit)
     }
 
+    /// Applies natural-language feedback to a contract awaiting approval.
+    pub fn refine_contract(&self, job_id: &str, message: &str) -> GoofResult<CreationJob> {
+        let message = message.trim();
+        if message.is_empty() {
+            return Err(
+                GoofError::new("invalid_request", "feedback message is empty").with_path("message"),
+            );
+        }
+        if message.chars().count() > 2000 {
+            return Err(
+                GoofError::new("invalid_request", "feedback message is too long")
+                    .with_path("message"),
+            );
+        }
+        let tts = self.tts_metadata();
+        let (base_contract, prompt, system) = {
+            let _guard = self.lock();
+            let job = self.load_job(job_id)?;
+            if job.stage != JobStage::AwaitingContract {
+                return Err(GoofError::new(
+                    "invalid_state",
+                    "feedback can only be added while a contract awaits approval",
+                )
+                .with_path("stage"));
+            }
+            let contract = job.contract.clone().ok_or_else(|| {
+                GoofError::new("invalid_job", "the job has no contract to refine").with_path(job_id)
+            })?;
+            let history = review_messages(&job.result);
+            let prompt = review_prompt(&job, &contract, &history, message, &tts);
+            let system = self.interpret_system();
+            (contract, prompt, system)
+        };
+        let text = self.call_model(job_id, CreationModelKind::Delta, system, prompt, 16_384)?;
+        let answer = parse_revision_answer(&text)?;
+        let outcome_name = answer.outcome.trim().to_ascii_lowercase();
+        let reply = answer.reply.trim().to_string();
+        if matches!(
+            outcome_name.as_str(),
+            "answer" | "answered" | "no_change" | "clarify" | "question"
+        ) {
+            let reply = if reply.is_empty() {
+                answer.reason.trim().to_string()
+            } else {
+                reply
+            };
+            if reply.is_empty() {
+                return Err(
+                    GoofError::new("invalid_interpret", "a review reply needs reply text")
+                        .with_path("reply"),
+                );
+            }
+            return self.store_review_reply(
+                job_id,
+                base_contract.revision,
+                message,
+                &reply,
+                "clarify",
+                "contract_clarified",
+            );
+        }
+        let normalized = normalize_revision(&base_contract, answer)?;
+        match normalized {
+            RevisionOutcome::Delta {
+                contract,
+                changed_ids,
+                added_ids,
+                removed_ids,
+            } => {
+                let _guard = self.lock();
+                let mut job = self.load_job(job_id)?;
+                if job.stage != JobStage::AwaitingContract {
+                    return Err(GoofError::new(
+                        "invalid_state",
+                        "the contract is no longer awaiting approval",
+                    )
+                    .with_path("stage"));
+                }
+                if job.contract_revision != base_contract.revision {
+                    return Err(GoofError::new(
+                        "conflict",
+                        "the contract changed while the feedback was being checked",
+                    )
+                    .with_path("revision"));
+                }
+                let assistant = if reply.is_empty() {
+                    "I updated what your goof will do.".to_string()
+                } else {
+                    reply
+                };
+                let review = review_with_turn(&job.result, message, &assistant);
+                let mut map = review_result(job.result.take(), review, "updated");
+                map.insert("changedIds".to_string(), json!(changed_ids));
+                map.insert("addedIds".to_string(), json!(added_ids));
+                map.insert("removedIds".to_string(), json!(removed_ids));
+                job.contract_revision = contract.revision;
+                job.contract = Some(*contract);
+                job.result = Some(Value::Object(map));
+                job.error = None;
+                job.updated_at = now_ms();
+                self.save_job(&job)?;
+                self.add_event(
+                    job_id,
+                    "contract_refined",
+                    json!({
+                        "outcome": "updated",
+                        "revision": job.contract_revision,
+                        "messageChars": message.chars().count(),
+                        "assistantChars": assistant.chars().count(),
+                        "changedIds": changed_ids,
+                        "addedIds": added_ids,
+                        "removedIds": removed_ids,
+                    }),
+                )?;
+                Ok(job)
+            }
+            RevisionOutcome::Answer { reply } => self.store_review_reply(
+                job_id,
+                base_contract.revision,
+                message,
+                &reply,
+                "clarify",
+                "contract_clarified",
+            ),
+            RevisionOutcome::Narrow {
+                reason,
+                dropped,
+                buildable,
+            } => {
+                let mut reply = reason;
+                if !dropped.is_empty() {
+                    reply.push_str(&format!(" Left out: {dropped}."));
+                }
+                if !buildable.is_empty() {
+                    reply.push_str(&format!(" I can build instead: {buildable}"));
+                }
+                self.store_review_reply(
+                    job_id,
+                    base_contract.revision,
+                    message,
+                    &reply,
+                    "narrow",
+                    "contract_clarified",
+                )
+            }
+            RevisionOutcome::Blocked { reason, missing } => {
+                let reply = match missing {
+                    Some(missing) if !missing.is_empty() => {
+                        format!("{reason} Missing: {missing}")
+                    }
+                    _ => reason,
+                };
+                self.store_review_reply(
+                    job_id,
+                    base_contract.revision,
+                    message,
+                    &reply,
+                    "blocked",
+                    "contract_clarified",
+                )
+            }
+        }
+    }
+
+    fn store_review_reply(
+        &self,
+        job_id: &str,
+        base_revision: u32,
+        message: &str,
+        reply: &str,
+        outcome: &str,
+        event: &str,
+    ) -> GoofResult<CreationJob> {
+        let _guard = self.lock();
+        let mut job = self.load_job(job_id)?;
+        if job.stage != JobStage::AwaitingContract {
+            return Err(GoofError::new(
+                "invalid_state",
+                "the contract is no longer awaiting approval",
+            )
+            .with_path("stage"));
+        }
+        if job.contract_revision != base_revision {
+            return Err(GoofError::new(
+                "conflict",
+                "the contract changed while the feedback was being checked",
+            )
+            .with_path("revision"));
+        }
+        let review = review_with_turn(&job.result, message, reply);
+        let map = review_result(job.result.take(), review, outcome);
+        job.result = Some(Value::Object(map));
+        job.error = None;
+        job.updated_at = now_ms();
+        self.save_job(&job)?;
+        self.add_event(
+            job_id,
+            event,
+            json!({
+                "outcome": outcome,
+                "revision": job.contract_revision,
+                "messageChars": message.chars().count(),
+                "replyChars": reply.chars().count(),
+            }),
+        )?;
+        Ok(job)
+    }
+
     /// Approves the current contract and moves the job to acceptance.
     pub fn approve_contract(&self, job_id: &str) -> GoofResult<CreationJob> {
         let job = {
@@ -1948,6 +2156,68 @@ fn revision_interpret_prompt(job: &CreationJob, base: &Contract, tts: &Value) ->
     )
 }
 
+fn review_prompt(
+    job: &CreationJob,
+    contract: &Contract,
+    history: &[Value],
+    message: &str,
+    tts: &Value,
+) -> String {
+    let items = contract
+        .active_items()
+        .into_iter()
+        .map(|item| {
+            json!({
+                "id": item.id,
+                "text": item.text,
+                "outward": item.outward,
+            })
+        })
+        .collect::<Vec<_>>();
+    format!(
+        "Review mode. The streamer is approving or refining this contract before the goof is built.\n\nOriginal request:\n{}\nPlatforms: {}\n\nCurrent contract items:\n{}\n\nConversation so far:\n{}\n\nLatest streamer message:\n{}\n\nAvailable host bindings:\n{}\n\nAvailable TTS:\n{}\n\nUpdate the contract yourself using outcome \"delta\" with changes, removals, additions and a short reply. Use outcome \"answer\" with reply when nothing changes, or \"clarify\" with one concise plain-language question only when truly ambiguous. Do not ask the streamer to write or reword behaviour sentences. Keep ids for existing items. Return only the JSON object.",
+        job.description,
+        serde_json::to_string(&job.platforms).unwrap_or_else(|_| "[]".to_string()),
+        serde_json::to_string_pretty(&items).unwrap_or_default(),
+        serde_json::to_string_pretty(history).unwrap_or_default(),
+        message,
+        serde_json::to_string_pretty(&bindings_metadata()).unwrap_or_default(),
+        serde_json::to_string_pretty(tts).unwrap_or_default()
+    )
+}
+
+fn review_messages(result: &Option<Value>) -> Vec<Value> {
+    result
+        .as_ref()
+        .and_then(|value| value.get("review"))
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
+}
+
+fn review_with_turn(result: &Option<Value>, message: &str, reply: &str) -> Vec<Value> {
+    let mut review = review_messages(result);
+    review.push(json!({ "role": "user", "text": message }));
+    review.push(json!({ "role": "assistant", "text": reply }));
+    if review.len() > 24 {
+        review.drain(..review.len() - 24);
+    }
+    review
+}
+
+fn review_result(previous: Option<Value>, review: Vec<Value>, outcome: &str) -> Map<String, Value> {
+    let mut map = match previous {
+        Some(Value::Object(map)) => map,
+        _ => Map::new(),
+    };
+    for key in ["problems", "reason", "missing", "dropped", "buildable"] {
+        map.remove(key);
+    }
+    map.insert("review".to_string(), Value::Array(review));
+    map.insert("outcome".to_string(), Value::String(outcome.to_string()));
+    map
+}
+
 fn delta_prompt(contract: &Contract, edited: &Contract, judged: &[String]) -> String {
     let items = contract
         .items
@@ -2218,6 +2488,15 @@ pub fn register_test_methods(
             let items: Vec<ContractItemInput> = parse(value)
                 .map_err(|_| RpcError::new("invalid_request", "items must be an array"))?;
             serde_json::to_value(service.edit_contract(&job_id, items).map_err(to_rpc)?)
+                .map_err(|error| RpcError::new("invalid_json", error.to_string()))
+        });
+    }
+    {
+        let service = service.clone();
+        registry.register("creation.feedback", move |params| {
+            let job_id = param_str(&params, "jobId")?;
+            let message = param_str(&params, "message")?;
+            serde_json::to_value(service.refine_contract(&job_id, &message).map_err(to_rpc)?)
                 .map_err(|error| RpcError::new("invalid_json", error.to_string()))
         });
     }
