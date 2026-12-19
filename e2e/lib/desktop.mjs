@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, symlinkSync } from "node:fs";
+import { constants, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -72,6 +72,14 @@ export function linkProfileResources(profile) {
     const dest = join(target, name);
     if (existsSync(dest)) continue;
     const from = join(source, name);
+    if (name === "sidecar.mjs") {
+      try {
+        copyFileSync(from, dest, constants.COPYFILE_EXCL);
+      } catch (error) {
+        if (error.code !== "EEXIST") throw error;
+      }
+      continue;
+    }
     try {
       symlinkSync(from, dest, process.platform === "win32" ? "junction" : "dir");
     } catch {
