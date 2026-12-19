@@ -276,13 +276,39 @@ async function caseNetworkAndShot() {
 }
 
 async function caseCreate() {
-  const scripted = runDebug(["create", "--prompt", "chats raise the score", "--timeout", "60000"], { timeout: 120000 });
+  const scripted = runDebug(["create", "--prompt", "chats raise the score", "--timeout", "60000", "--keep"], { timeout: 120000 });
   assert(scripted.status === 0, "debug create runs a scripted creation to delivery: " + scripted.stderr + scripted.stdout.slice(-1200));
   const report = parseJson(scripted.stdout, "debug create");
   assert(report.ok === true && report.mode === "scripted" && report.stage === "done", "debug create reports a delivered scripted goof");
   assert(report.goofId === "chats-raise-the-score" && report.verification && report.verification.ok === true && report.verification.testsOk === true, "debug create reports the verifier result");
   assert(report.events.includes("contract_approved") && report.events.includes("delivered"), "debug create reports the creation event kinds");
   assert(!scripted.stdout.includes("When a viewer chats"), "debug create does not print contract prompt text");
+  const keptMatch = scripted.stderr.match(/kept profile: (.+)/);
+  assert(keptMatch, "debug create --keep reports the kept profile path");
+  const keptProfile = keptMatch[1].trim();
+  try {
+    const list = runDebug(["creation", "list", "--profile", keptProfile], { timeout: 45000 });
+    assert(list.status === 0, "debug creation list reads a profile: " + list.stderr);
+    const listReport = parseJson(list.stdout, "debug creation list");
+    assert(listReport.ok === true && listReport.jobs.length >= 1 && listReport.jobs[0].stage === "done", "debug creation list reports the recent job");
+    assert(!list.stdout.includes("chats raise the score"), "debug creation list omits prompt text");
+    const show = runDebug(["creation", "show", "latest", "--profile", keptProfile, "--trace"], { timeout: 45000 });
+    assert(show.status === 0, "debug creation show reads a job trace: " + show.stderr);
+    const showReport = parseJson(show.stdout, "debug creation show");
+    assert(showReport.ok === true && showReport.job.stage === "done" && showReport.modelCalls.creation.calls >= 2, "debug creation show reports model call metrics");
+    assert(showReport.modelCalls.creation.inputTokens > 0 && showReport.modelCalls.creation.outputTokens > 0 && showReport.toolCalls.calls >= 1, "debug creation show reports tokens and tool calls");
+    assert(Array.isArray(showReport.verifications) && showReport.stageDurationsMs.total >= 0, "debug creation show reports verification rounds and timings");
+    assert(Array.isArray(showReport.steps) && showReport.steps.some((step) => step.kind === "model_call"), "debug creation show --trace includes agent steps");
+    assert(showReport.budgets.agent && showReport.budgets.agent.steps > 0 && showReport.budgets.creationMeter, "debug creation show reports budgets");
+    assert(!show.stdout.includes("chats raise the score") && !show.stdout.includes("When a viewer chats"), "debug creation show omits prompt text");
+    const replay = runDebug(["creation", "replay", "latest", "--profile", keptProfile], { timeout: 180000 });
+    assert(replay.status === 0, "debug creation replay revalidates the saved candidate: " + replay.stderr + replay.stdout.slice(-800));
+    const replayReport = parseJson(replay.stdout, "debug creation replay");
+    assert(replayReport.ok === true && replayReport.result.status === "ready" && replayReport.result.errors.length === 0, "debug creation replay prints the compact candidate result");
+    assert(!replay.stdout.includes("data:image"), "debug creation replay omits embedded preview images");
+  } finally {
+    rmSync(keptProfile, { recursive: true, force: true });
+  }
 
   const missingKey = runDebug(["create", "--prompt", "real prompt", "--real-model", "--base-url", "http://127.0.0.1:9", "--timeout", "5000"], {
     timeout: 30000,

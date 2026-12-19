@@ -1,0 +1,325 @@
+import { cpSync, existsSync, rmSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { defaultProfileDir, openDesktop, profileSecrets } from "./desktop.mjs";
+import { redactText, redactValue } from "./redact.mjs";
+import { tempDir } from "../../e2e/lib/util.mjs";
+
+const DROPPED_KEYS = new Set([
+  "description",
+  "prompt",
+  "system",
+  "contract",
+  "acceptanceSource",
+  "source",
+  "content",
+  "text",
+  "items",
+  "problems",
+  "reason",
+  "buildable",
+  "reply",
+  "summary",
+  "caveats",
+]);
+
+function parseJson(text, fallback = null) {
+  if (typeof text !== "string" || !text.trim()) return fallback;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return fallback;
+  }
+}
+
+function sanitize(value) {
+  if (Array.isArray(value)) return value.map(sanitize);
+  if (value && typeof value === "object") {
+    const out = {};
+    for (const [key, entry] of Object.entries(value)) {
+      if (DROPPED_KEYS.has(key)) continue;
+      out[key] = sanitize(entry);
+    }
+    return out;
+  }
+  return value;
+}
+
+function openDb(profileDir) {
+  const dbPath = join(resolve(profileDir), "goofs.db");
+  if (!existsSync(dbPath)) throw new Error("no goofs.db in " + resolve(profileDir));
+  return new DatabaseSync(dbPath, { readOnly: true });
+}
+
+function errorSummary(error, secrets) {
+  if (!error) return null;
+  const value = typeof error === "string" ? { message: error } : error;
+  return {
+    tag: value.tag ?? null,
+    message: value.message ? redactText(value.message, secrets) : null,
+    retryable: value.retryable,
+  };
+}
+
+function jobSummary(row, secrets) {
+  const request = parseJson(row.request_json, {}) ?? {};
+  const result = parseJson(row.result_json, {}) ?? {};
+  const error = parseJson(row.error_json, null);
+  return {
+    id: row.id,
+    mode: request.mode ?? "create",
+    stage: row.stage,
+    goofId: row.goof_id ?? result.goofId ?? null,
+    candidateId: result.candidateId ?? null,
+    sessionId: result.sessionId ?? null,
+    descriptionChars: typeof request.description === "string" ? request.description.length : 0,
+    platforms: Array.isArray(request.platforms) ? request.platforms : [],
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    elapsedMs: row.updated_at - row.created_at,
+    error: errorSummary(error, secrets),
+  };
+}
+
+function resolveJob(db, reference) {
+  const wanted = reference && reference !== "latest" ? reference : null;
+  const row = wanted
+    ? db.prepare("SELECT * FROM creation_jobs WHERE id = ?1").get(wanted)
+    : db.prepare("SELECT * FROM creation_jobs ORDER BY created_at DESC, id DESC LIMIT 1").get();
+  if (!row) throw new Error(wanted ? "creation job not found: " + wanted : "no creation jobs in the profile");
+  return row;
+}
+
+function rewriteCandidatePaths(targetProfile, sourceProfile) {
+  const db = new DatabaseSync(join(targetProfile, "goofs.db"));
+  try {
+    const rows = db.prepare("SELECT key, value FROM settings WHERE key LIKE 'goof.candidate.%'").all();
+    const update = db.prepare("UPDATE settings SET value = ?1 WHERE key = ?2");
+    for (const row of rows) {
+      if (!String(row.value).includes(sourceProfile)) continue;
+      update.run(String(row.value).split(sourceProfile).join(targetProfile), row.key);
+    }
+  } finally {
+    db.close();
+  }
+}
+
+function settingsValue(db, key) {
+  const row = db.prepare("SELECT value FROM settings WHERE key = ?1").get(key);
+  return row ? parseJson(row.value, null) : null;
+}
+
+function readEvents(db, jobId) {
+  return db
+    .prepare("SELECT seq, kind, payload_json, created_at FROM creation_events WHERE job_id = ?1 ORDER BY seq")
+    .all(jobId)
+    .map((row) => ({
+      seq: row.seq,
+      kind: row.kind,
+      payload: sanitize(parseJson(row.payload_json, {}) ?? {}),
+      createdAt: row.created_at,
+    }));
+}
+
+function readSteps(db, sessionId) {
+  if (!sessionId) return [];
+  return db
+    .prepare("SELECT seq, kind, payload_json, created_at FROM agent_steps WHERE session_id = ?1 ORDER BY seq")
+    .all(sessionId)
+    .map((row) => ({
+      seq: row.seq,
+      kind: row.kind,
+      payload: sanitize(parseJson(row.payload_json, {}) ?? {}),
+      createdAt: row.created_at,
+    }));
+}
+
+function firstTime(events, kinds) {
+  for (const event of events) {
+    if (kinds.includes(event.kind)) return event.createdAt;
+  }
+  return null;
+}
+
+function duration(from, to) {
+  return from !== null && to !== null && to >= from ? to - from : null;
+}
+
+function modelTotals(calls) {
+  const out = {
+    calls: calls.length,
+    inputTokens: 0,
+    outputTokens: 0,
+    durationMs: 0,
+    byStage: {},
+    byModel: {},
+  };
+  for (const call of calls) {
+    const payload = call.payload ?? {};
+    const input = Number(payload.inputTokens ?? 0) || 0;
+    const output = Number(payload.outputTokens ?? 0) || 0;
+    const durationMs = Number(payload.durationMs ?? 0) || 0;
+    out.inputTokens += input;
+    out.outputTokens += output;
+    out.durationMs += durationMs;
+    const stage = String(payload.stage ?? call.stage ?? "build");
+    const model = String(payload.model ?? "unknown");
+    const stageEntry = out.byStage[stage] ?? { calls: 0, inputTokens: 0, outputTokens: 0, durationMs: 0 };
+    stageEntry.calls += 1;
+    stageEntry.inputTokens += input;
+    stageEntry.outputTokens += output;
+    stageEntry.durationMs += durationMs;
+    out.byStage[stage] = stageEntry;
+    const modelEntry = out.byModel[model] ?? { calls: 0, inputTokens: 0, outputTokens: 0, durationMs: 0 };
+    modelEntry.calls += 1;
+    modelEntry.inputTokens += input;
+    modelEntry.outputTokens += output;
+    modelEntry.durationMs += durationMs;
+    out.byModel[model] = modelEntry;
+  }
+  return out;
+}
+
+function toolTotals(steps) {
+  const out = { calls: 0, failures: 0, durationMs: 0, byTool: {}, errors: [] };
+  for (const step of steps) {
+    if (step.kind !== "tool_call") continue;
+    const payload = step.payload ?? {};
+    const tool = String(payload.tool ?? "unknown");
+    const durationMs = Number(payload.durationMs ?? 0) || 0;
+    out.calls += 1;
+    out.durationMs += durationMs;
+    if (payload.ok === false) out.failures += 1;
+    const entry = out.byTool[tool] ?? { count: 0, failures: 0, durationMs: 0 };
+    entry.count += 1;
+    if (payload.ok === false) entry.failures += 1;
+    entry.durationMs += durationMs;
+    out.byTool[tool] = entry;
+    for (const error of Array.isArray(payload.errors) ? payload.errors : []) {
+      if (out.errors.length < 12) out.errors.push(String(error));
+    }
+  }
+  return out;
+}
+
+function summarize(db, row, events, steps, secrets, trace) {
+  const summary = jobSummary(row, secrets);
+  const result = parseJson(row.result_json, {}) ?? {};
+  const sessionId = result.sessionId ?? null;
+  const start = row.created_at;
+  const contractReady = firstTime(events, ["contract_ready"]);
+  const approved = firstTime(events, ["contract_approved"]);
+  const frozen = firstTime(events, ["acceptance_frozen"]);
+  const end = firstTime(events, ["delivered", "answered", "blocked", "failed", "cancelled"]) ?? row.updated_at;
+  const verifications = events
+    .filter((event) => event.kind === "verification")
+    .map((event) => ({
+      round: event.payload.round ?? null,
+      ok: Boolean(event.payload.ok),
+      durationMs: event.payload.durationMs ?? null,
+      signature: event.payload.signature ?? null,
+      failures: Array.isArray(event.payload.failures) ? event.payload.failures : [],
+    }));
+  const creationCalls = events
+    .filter((event) => event.kind === "model_call")
+    .map((event) => ({ stage: event.payload.stage ?? "unknown", payload: event.payload, createdAt: event.createdAt }));
+  const buildCalls = steps
+    .filter((step) => step.kind === "model_call")
+    .map((step) => ({ stage: "build", payload: step.payload, createdAt: step.createdAt }));
+  return {
+    job: summary,
+    error: summary.error,
+    lastVerification: verifications.length ? verifications[verifications.length - 1] : null,
+    verifications,
+    repairLoops: verifications.filter((verification) => !verification.ok).length,
+    stageDurationsMs: {
+      interpreting: contractReady !== null ? duration(start, contractReady) : duration(start, end),
+      awaitingApproval: duration(contractReady, approved),
+      accepting: duration(approved, frozen),
+      building: duration(frozen, end),
+      total: duration(start, end),
+    },
+    modelCalls: {
+      creation: modelTotals(creationCalls),
+      build: modelTotals(buildCalls),
+      retries: events.filter((event) => event.kind === "model_error").length + steps.filter((step) => step.kind === "model_retry").length,
+    },
+    toolCalls: toolTotals(steps),
+    budgets: {
+      agent: sessionId ? settingsValue(db, "agent.budget." + sessionId) : null,
+      creationMeter: settingsValue(db, "creation.meter." + row.id),
+    },
+    events: events.map((event) => ({
+      seq: event.seq,
+      kind: event.kind,
+      atMs: event.createdAt - start,
+      payload: event.payload,
+    })),
+    agentStepCounts: steps.reduce((counts, step) => {
+      counts[step.kind] = (counts[step.kind] ?? 0) + 1;
+      return counts;
+    }, {}),
+    ...(trace ? { steps } : {}),
+  };
+}
+
+export async function runCreation(positionals, options = {}) {
+  const subcommand = positionals[0] ?? "list";
+  const profileDir = resolve(options.profile && options.profile !== true ? options.profile : defaultProfileDir());
+  const secrets = profileSecrets(profileDir);
+  if (subcommand === "list") {
+    const limit = Math.max(1, Math.min(200, Number(options.limit ?? 20) || 20));
+    const db = openDb(profileDir);
+    try {
+      const rows = db
+        .prepare("SELECT * FROM creation_jobs ORDER BY created_at DESC, id DESC LIMIT ?1")
+        .all(limit);
+      const jobs = rows.map((row) => jobSummary(row, secrets));
+      return { report: redactValue({ ok: true, profile: profileDir, jobs }, secrets), ok: true };
+    } finally {
+      db.close();
+    }
+  }
+  if (subcommand === "show") {
+    const db = openDb(profileDir);
+    try {
+      const row = resolveJob(db, positionals[1]);
+      const events = readEvents(db, row.id);
+      const result = parseJson(row.result_json, {}) ?? {};
+      const steps = readSteps(db, result.sessionId ?? null);
+      const report = summarize(db, row, events, steps, secrets, Boolean(options.trace));
+      return { report: redactValue({ ok: true, profile: profileDir, ...report }, secrets), ok: true };
+    } finally {
+      db.close();
+    }
+  }
+  if (subcommand === "replay") {
+    const db = openDb(profileDir);
+    let summary;
+    try {
+      const row = resolveJob(db, positionals[1]);
+      summary = jobSummary(row, secrets);
+    } finally {
+      db.close();
+    }
+    if (!summary.candidateId) throw new Error("creation job has no candidate to replay: " + summary.id);
+    if (!existsSync(profileDir)) throw new Error("profile directory not found: " + profileDir);
+    const temp = tempDir("goofs-debug-replay-");
+    cpSync(profileDir, temp, { recursive: true, verbatimSymlinks: true });
+    rewriteCandidatePaths(temp, profileDir);
+    const keep = Boolean(options.keep);
+    let session = null;
+    try {
+      session = await openDesktop({ profile: temp, keep, prefix: "goofs-debug-replay-" });
+      const result = await session.desktop.rpc("goofs.validateCandidate", { candidateId: summary.candidateId });
+      return {
+        report: redactValue({ ok: Boolean(result.ok), profile: profileDir, jobId: summary.id, candidateId: summary.candidateId, result }, secrets),
+        ok: Boolean(result.ok),
+      };
+    } finally {
+      if (session) await session.close();
+      if (!keep) rmSync(temp, { recursive: true, force: true });
+    }
+  }
+  throw new Error("unknown creation subcommand: " + subcommand);
+}

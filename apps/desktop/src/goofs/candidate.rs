@@ -469,7 +469,7 @@ impl Pipeline {
         let mut initial_valid = true;
         if let Some(contract) = &contract {
             match literal::extract_initial_state(&logic_source) {
-                Some(value) => {
+                Ok(value) => {
                     if let Err(error) = state::validate_value(&contract.schema, &value) {
                         initial_valid = false;
                         report.checks.errors.push(format!(
@@ -483,12 +483,12 @@ impl Pipeline {
                     }
                     initial_state = value;
                 }
-                None => {
+                Err(detail) => {
                     initial_valid = false;
-                    report.checks.errors.push(
-                        "initial_state_not_static: logic.ts needs a static initialState object"
-                            .to_string(),
-                    );
+                    report
+                        .checks
+                        .errors
+                        .push(format!("initial_state_not_static: {detail}"));
                 }
             }
             report.state_contract = Some(contract.clone());

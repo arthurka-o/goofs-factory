@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -400,6 +401,16 @@ impl AgentService {
         Ok(session)
     }
 
+    /// Records one metric or trace step; metrics never fail the turn.
+    fn record_step(&self, session_id: &str, kind: &str, payload: Value) {
+        if let Ok(json) = serde_json::to_string(&payload) {
+            let _ = self
+                .inner
+                .storage
+                .append_agent_step(session_id, kind, &json, now_ms());
+        }
+    }
+
     fn append_message(
         &self,
         session_id: &str,
@@ -612,6 +623,7 @@ impl AgentService {
         let mut index = index;
         let mut prompt = prompt;
         let mut length_continuations = 0u32;
+        let mut model_calls = 0u32;
         loop {
             if self.take_cancel(session_id) {
                 self.set_status(session_id, SessionStatus::Cancelled)?;
@@ -630,12 +642,24 @@ impl AgentService {
             }
             if !batch.is_empty() {
                 let tool = batch[index.min(batch.len() - 1)].clone();
+                let tool_started = Instant::now();
                 match self.run_tool(session_id, &tool)? {
                     ToolFlow::Done(outcome) => {
+                        let result_text = tool_result_json(&tool, &outcome);
+                        self.record_step(
+                            session_id,
+                            "tool_call",
+                            tool_trace(
+                                &tool,
+                                &outcome,
+                                tool_started.elapsed().as_millis() as u64,
+                                result_text.len(),
+                            ),
+                        );
                         messages.push(self.append_message(
                             session_id,
                             MessageRole::Tool,
-                            tool_result_json(&tool, &outcome),
+                            result_text,
                         )?);
                         if matches!(tool, WorkspaceTool::Finish { .. }) && outcome.ok {
                             if let Some(value) = &outcome.value {
@@ -665,6 +689,15 @@ impl AgentService {
                         continue;
                     }
                     ToolFlow::Waiting(approval) => {
+                        self.record_step(
+                            session_id,
+                            "tool_waiting",
+                            json!({
+                                "tool": tool.action(),
+                                "resource": tool.resource(),
+                                "durationMs": tool_started.elapsed().as_millis() as u64,
+                            }),
+                        );
                         pending.push(approval.clone());
                         self.save_turn(
                             session_id,
@@ -687,10 +720,21 @@ impl AgentService {
                         });
                     }
                     ToolFlow::Denied(outcome) => {
+                        let result_text = tool_result_json(&tool, &outcome);
+                        self.record_step(
+                            session_id,
+                            "tool_call",
+                            tool_trace(
+                                &tool,
+                                &outcome,
+                                tool_started.elapsed().as_millis() as u64,
+                                result_text.len(),
+                            ),
+                        );
                         messages.push(self.append_message(
                             session_id,
                             MessageRole::Tool,
-                            tool_result_json(&tool, &outcome),
+                            result_text,
                         )?);
                         index += 1;
                         if index >= batch.len() {
@@ -746,7 +790,27 @@ impl AgentService {
                     }
                 }
             }
+            let model_started = Instant::now();
             let response = self.complete(session_id, &call_prompt, tools_enabled)?;
+            model_calls = model_calls.saturating_add(1);
+            self.record_step(
+                session_id,
+                "model_call",
+                json!({
+                    "step": model_calls,
+                    "model": response.model.as_deref(),
+                    "promptChars": call_prompt.chars().count(),
+                    "toolsEnabled": tools_enabled,
+                    "inputTokens": response.input_tokens,
+                    "outputTokens": response.output_tokens,
+                    "durationMs": model_started.elapsed().as_millis() as u64,
+                    "finishReason": response.finish_reason.as_deref(),
+                    "messageChars": response.message.as_deref().map(str::len).unwrap_or(0),
+                    "toolCallCount": response.tool_calls.len(),
+                    "tools": response.tool_calls.iter().map(|tool| tool.action()).collect::<Vec<_>>(),
+                    "codemode": response.codemode.is_some(),
+                }),
+            );
             if let Some(limits) = self.inner.limits.clone() {
                 let mut state = self.load_budget(session_id)?;
                 state.steps = state.steps.saturating_add(1);
@@ -945,10 +1009,21 @@ impl AgentService {
     fn complete_model(&self, request: &AgentModelRequest) -> AgentResult<AgentModelResponse> {
         let mut attempt = 0u32;
         loop {
+            let started = Instant::now();
             match self.inner.model.complete(request) {
                 Ok(response) => return Ok(response),
                 Err(error) if error.retryable && attempt < AGENT_MODEL_RETRIES => {
                     attempt += 1;
+                    self.record_step(
+                        &request.session_id,
+                        "model_retry",
+                        json!({
+                            "attempt": attempt,
+                            "tag": error.tag,
+                            "message": error.message.to_string(),
+                            "durationMs": started.elapsed().as_millis() as u64,
+                        }),
+                    );
                     std::thread::sleep(std::time::Duration::from_millis(
                         AGENT_RETRY_DELAY_MS * u64::from(attempt),
                     ));
@@ -1992,6 +2067,46 @@ enum ToolFlow {
     Done(ToolOutcome),
     Denied(ToolOutcome),
     Waiting(PendingApproval),
+}
+
+fn tool_errors(outcome: &ToolOutcome) -> Vec<Value> {
+    let Some(value) = &outcome.value else {
+        return Vec::new();
+    };
+    let list = value.get("errors").and_then(Value::as_array).or_else(|| {
+        value
+            .get("checks")
+            .and_then(|checks| checks.get("errors"))
+            .and_then(Value::as_array)
+    });
+    list.map(|items| items.iter().take(8).cloned().collect())
+        .unwrap_or_default()
+}
+
+fn tool_trace(
+    tool: &WorkspaceTool,
+    outcome: &ToolOutcome,
+    duration_ms: u64,
+    result_bytes: usize,
+) -> Value {
+    let errors = tool_errors(outcome);
+    let status = outcome
+        .value
+        .as_ref()
+        .and_then(|value| value.get("status"))
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    json!({
+        "tool": tool.action(),
+        "resource": tool.resource(),
+        "ok": outcome.ok,
+        "tag": outcome.tag,
+        "message": outcome.message,
+        "status": status,
+        "durationMs": duration_ms,
+        "resultBytes": result_bytes,
+        "errors": errors,
+    })
 }
 
 fn tool_result_json(tool: &WorkspaceTool, outcome: &ToolOutcome) -> String {

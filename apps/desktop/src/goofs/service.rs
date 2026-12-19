@@ -67,6 +67,65 @@ pub struct ValidationReport {
     pub report: CandidateReport,
 }
 
+/// Keeps the agent-facing validation result small and free of embedded preview images.
+pub fn compact_validation_report(value: &Value) -> Value {
+    let report = value.get("report");
+    let checks = report.and_then(|report| report.get("checks"));
+    let errors = checks
+        .and_then(|checks| checks.get("errors"))
+        .cloned()
+        .unwrap_or_else(|| json!([]));
+    let tests = report
+        .and_then(|report| report.get("tests"))
+        .cloned()
+        .unwrap_or_else(|| json!([]));
+    let preview = report.and_then(|report| report.get("preview"));
+    let preview_states: Vec<Value> = preview
+        .and_then(|capture| capture.get("states"))
+        .and_then(Value::as_array)
+        .map(|states| {
+            states
+                .iter()
+                .filter_map(|state| {
+                    let errors = state.get("errors").and_then(Value::as_array)?;
+                    (!errors.is_empty()).then(|| {
+                        json!({
+                            "label": state.get("label"),
+                            "errors": errors,
+                        })
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let status = value.get("status").cloned().unwrap_or(Value::Null);
+    let ok = value
+        .get("ok")
+        .and_then(Value::as_bool)
+        .unwrap_or_else(|| status.as_str() == Some("ready"));
+    json!({
+        "ok": ok,
+        "candidateId": value.get("candidateId"),
+        "goofId": value.get("goofId").or_else(|| value.get("id")),
+        "status": status,
+        "errors": errors,
+        "checks": {
+            "sidecar": checks.and_then(|checks| checks.get("sidecar")),
+            "validate": checks.and_then(|checks| checks.get("validate")),
+            "typecheck": checks.and_then(|checks| checks.get("typecheck")),
+            "lint": checks.and_then(|checks| checks.get("lint")),
+            "errors": checks.and_then(|checks| checks.get("errors")),
+        },
+        "testHost": report.and_then(|report| report.get("testHost")),
+        "tests": tests,
+        "preview": {
+            "status": report.and_then(|report| report.get("previewStatus")),
+            "ok": preview.and_then(|capture| capture.get("ok")).and_then(Value::as_bool),
+            "states": preview_states,
+        },
+    })
+}
+
 /// What an acceptance is allowed to change.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1452,6 +1511,13 @@ impl GoofService {
         }))
     }
 
+    /// Validates one staged candidate and returns the compact agent-facing result.
+    pub fn validate_candidate_summary(&self, candidate_id: &str) -> GoofResult<Value> {
+        Ok(compact_validation_report(
+            &self.validate_candidate(candidate_id)?,
+        ))
+    }
+
     /// Runs the scenario tests of one staged candidate and returns the test results.
     pub fn test_candidate(&self, candidate_id: &str) -> GoofResult<Value> {
         let candidate = self.run_candidate_checks(
@@ -2426,6 +2492,15 @@ pub fn register_test_methods(registry: &mut crate::test_rpc::MethodRegistry, ser
         let id = param_str(&params, "goofId")?;
         Ok(serde_json::to_value(service.validate(&id)?)?)
     });
+    register(
+        registry,
+        &service,
+        "goofs.validateCandidate",
+        |service, params| {
+            let id = param_str(&params, "candidateId")?;
+            service.validate_candidate_summary(&id)
+        },
+    );
     register(registry, &service, "goofs.fork", |service, params| {
         let id = param_str(&params, "goofId")?;
         let new_id = param_opt_str(&params, "newId");
