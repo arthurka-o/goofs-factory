@@ -234,6 +234,155 @@ export default defineGoof<State>({
 });
 `;
 
+const BINGO_ITEM_TEXT = "Two chat suggestions wait until I pick the second for a square, mark it, then reset.";
+const BINGO_GOOF_ID = "pick-a-chat-bingo-square";
+const BINGO_TEST = `export const scenarios = [
+  {
+    id: "item-1",
+    description: "Chat suggestions stay unpicked until the host picks the second, marks it, and resets.",
+    seed: 1,
+    steps: [
+      {
+        atMs: 0,
+        event: { type: "chat", message: { id: "s1", author: "alice", body: "cat jumps" } },
+        expect: [
+          { path: "suggestions", equals: ["cat jumps"] },
+          { path: "selected", equals: "" },
+          { path: "marked", equals: false },
+        ],
+      },
+      {
+        atMs: 100,
+        event: { type: "chat", message: { id: "s2", author: "bob", body: "dog naps" } },
+        expect: [
+          { path: "suggestions", equals: ["cat jumps", "dog naps"] },
+          { path: "selected", equals: "" },
+          { path: "marked", equals: false },
+        ],
+      },
+      {
+        atMs: 200,
+        event: { type: "control", id: "pick", value: "second" },
+        expect: [
+          { path: "selected", equals: "dog naps" },
+          { path: "marked", equals: false },
+        ],
+      },
+      {
+        atMs: 300,
+        event: { type: "control", id: "mark", value: true },
+        expect: [
+          { path: "selected", equals: "dog naps" },
+          { path: "marked", equals: true },
+        ],
+      },
+      {
+        atMs: 400,
+        event: { type: "control", id: "reset", value: true },
+        expect: [
+          { path: "suggestions", equals: [] },
+          { path: "selected", equals: "" },
+          { path: "marked", equals: false },
+        ],
+      },
+    ],
+  },
+];
+`;
+
+const BINGO_STATE = `export type State = {
+  suggestions: string[];
+  selected: string;
+  marked: boolean;
+};
+
+export const stateContract = {
+  id: "pick-a-chat-bingo-square",
+  schema: {
+    type: "object",
+    additionalProperties: false,
+    required: ["suggestions", "selected", "marked"],
+    properties: {
+      suggestions: { type: "array", items: { type: "string", maxLength: 64 } },
+      selected: { type: "string", maxLength: 64 },
+      marked: { type: "boolean" },
+    },
+  },
+};
+`;
+
+const BINGO_CONTROLS = `export const controls = [
+  { id: "pick", label: "Pick suggestion", kind: "select", options: ["first", "second"], default: "first" },
+  { id: "mark", label: "Mark square", kind: "button" },
+  { id: "reset", label: "Reset board", kind: "button" },
+];
+`;
+
+const BINGO_LOGIC = `import { defineGoof } from "@goofs/goof-sdk";
+import type { State } from "./state";
+
+export default defineGoof<State>({
+  name: "chat-bingo",
+  initialState: { suggestions: [], selected: "", marked: false },
+  async run(ctx) {
+    for (;;) {
+      const event = await ctx.nextEvent();
+      if (!event) break;
+      if (event.type === "chat") {
+        const body = event.message.body.slice(0, 64);
+        const suggestions = [...ctx.state.suggestions, body].slice(-8);
+        await ctx.setState({ suggestions });
+      } else if (event.type === "control") {
+        if (event.id === "pick") {
+          const index = event.value === "second" ? 1 : event.value === "first" ? 0 : -1;
+          if (index >= 0) {
+            const suggestions = ctx.state.suggestions;
+            await ctx.setState({ selected: suggestions[index] ?? "" });
+          }
+        } else if (event.id === "mark") {
+          if (event.value === true && ctx.state.selected !== "") {
+            await ctx.setState({ marked: true });
+          }
+        } else if (event.id === "reset") {
+          await ctx.setState({ suggestions: [], selected: "", marked: false });
+        }
+      }
+    }
+  },
+});
+`;
+
+const BINGO_VIEW = `import { Stack, Text } from "@goofs/overlay-primitives";
+import type { State } from "./state";
+
+export default function View({ state }: { state: State }) {
+  return (
+    <Stack direction="column" gap="sm">
+      <Text>{state.selected || "waiting for a pick"}</Text>
+      <Text>{state.marked ? "marked" : "unmarked"}</Text>
+    </Stack>
+  );
+}
+`;
+
+const BINGO_PANEL = `import { ui } from "@goofs/goof-sdk/panel";
+
+export default function Panel() {
+  return (
+    <ui.screen title="Chat Bingo">
+      <ui.column gap="sm">
+        <ui.text id="selected" value="Selected square" bind="state.selected" />
+        <ui.text id="marked" value="Marked" bind="state.marked" />
+        <ui.row gap="sm">
+          <ui.button id="mark" label="Mark square" action="action.mark" />
+          <ui.button id="reset" label="Reset board" action="action.reset" />
+        </ui.row>
+      </ui.column>
+    </ui.screen>
+  );
+}
+`;
+
 function contractAnswer(items = [{ text: PROMPT_ITEM, outward: false }], name = "Score Counter") {
   return { outcome: "contract", name, reason: "", items };
 }
@@ -840,6 +989,62 @@ async function caseNonRetryableFailure() {
 }
 
 
+async function caseManualBingoControl() {
+  await withDesktop(
+    { interpret: [contractAnswer([{ text: BINGO_ITEM_TEXT, outward: false }], "Chat Bingo")], acceptance: [{ source: BINGO_TEST }] },
+    [
+      {
+        tool_calls: [
+          { tool: "write_file", path: "state.ts", content: BINGO_STATE },
+          { tool: "write_file", path: "controls.ts", content: BINGO_CONTROLS },
+          { tool: "write_file", path: "logic.ts", content: BINGO_LOGIC },
+          { tool: "write_file", path: "view.tsx", content: BINGO_VIEW },
+          { tool: "write_file", path: "panel.tsx", content: BINGO_PANEL },
+          { tool: "finish", summary: "built the manual chat bingo picker", caveats: [] },
+        ],
+      },
+    ],
+    async (desktop, profile) => {
+      const started = await desktop.rpc("creation.start", { description: "Pick a chat bingo square" });
+      await waitStage(desktop, started.id, "awaiting_contract");
+      await desktop.rpc("creation.approve", { jobId: started.id });
+      const done = await waitStage(desktop, started.id, "done");
+      assert(done.result.verification.ok === true, "the staged verifier accepts the manual bingo build");
+      const events = await desktop.rpc("creation.events", { jobId: started.id });
+      assert(events.events.some((event) => event.kind === "verification" && event.payload.ok), "the real staged verifier ran and passed");
+      const manifest = JSON.parse(readFileSync(join(profile, "workspace", "goofs", BINGO_GOOF_ID, "goof.json"), "utf8"));
+      assert(manifest.name === "Chat Bingo", "the delivered manifest keeps the generated name");
+      assert(readFileSync(join(profile, "workspace", "goofs", BINGO_GOOF_ID, "logic.test.ts"), "utf8") === BINGO_TEST.trim(), "the frozen acceptance test was installed unchanged");
+
+      await desktop.rpc("instances.create", { goofId: BINGO_GOOF_ID, id: "bingo-check" });
+      await desktop.rpc("instances.start", { instanceId: "bingo-check" });
+      const initial = await desktop.rpc("instances.state", { instanceId: "bingo-check" });
+      assertEqual(initial.state, { suggestions: [], selected: "", marked: false }, "the delivered goof starts with an empty board");
+
+      await desktop.rpc("instances.event", { instanceId: "bingo-check", event: { type: "chat", user: "alice", text: "cat jumps" } });
+      const first = await desktop.rpc("instances.state", { instanceId: "bingo-check" });
+      assertEqual(first.state, { suggestions: ["cat jumps"], selected: "", marked: false }, "the first chat is suggested but never picked automatically");
+
+      await desktop.rpc("instances.event", { instanceId: "bingo-check", event: { type: "chat", user: "bob", text: "dog naps" } });
+      const second = await desktop.rpc("instances.state", { instanceId: "bingo-check" });
+      assertEqual(second.state, { suggestions: ["cat jumps", "dog naps"], selected: "", marked: false }, "the second chat is suggested without an automatic first pick");
+
+      await desktop.rpc("instances.controls.set", { instanceId: "bingo-check", controlId: "pick", value: "second" });
+      const picked = await desktop.rpc("instances.state", { instanceId: "bingo-check" });
+      assert(picked.state.selected === "dog naps" && picked.state.selected !== "cat jumps", "the explicit pick control selects the second suggestion");
+      assertEqual(picked.state.suggestions, ["cat jumps", "dog naps"], "picking keeps both suggestions");
+
+      await desktop.rpc("instances.controls.set", { instanceId: "bingo-check", controlId: "mark", value: true });
+      const marked = await desktop.rpc("instances.state", { instanceId: "bingo-check" });
+      assert(marked.state.marked === true && marked.state.selected === "dog naps", "the mark control marks the picked square");
+
+      await desktop.rpc("instances.controls.set", { instanceId: "bingo-check", controlId: "reset", value: true });
+      const reset = await desktop.rpc("instances.state", { instanceId: "bingo-check" });
+      assertEqual(reset.state, { suggestions: [], selected: "", marked: false }, "the reset control clears suggestions, pick and mark");
+    }
+  );
+}
+
 async function caseCreationUi() {
   await withDesktop(
     {
@@ -1078,5 +1283,6 @@ export default async function run() {
   await caseTargetRevision();
   await caseModelRetryAndLength();
   await caseNonRetryableFailure();
+  await caseManualBingoControl();
   await caseCreationUi();
 }
