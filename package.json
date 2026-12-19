@@ -5,8 +5,7 @@
   "packageManager": "pnpm@11.5.1",
   "scripts": {
     "dev": "cargo run -p goofs-desktop --no-default-features --features headless -- --live",
-    "dev:desktop": "node scripts/dev-desktop.mjs",
-    "dev:desktop:run": "cargo run -p goofs-desktop",
+    "dev:desktop": "cargo run -p goofs-desktop",
     "dev:server": "cargo run -p goofs-server",
     "generate": "node scripts/generate.mjs",
     "generate:check": "node scripts/generate.mjs --check",
