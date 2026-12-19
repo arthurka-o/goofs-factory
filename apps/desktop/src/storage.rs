@@ -588,16 +588,21 @@ impl Storage {
         Ok(f(&conn)?)
     }
 
+    /// Runs a closure inside one SQLite transaction.
+    pub fn with_transaction<T>(
+        &self,
+        f: impl FnOnce(&Connection) -> StorageResult<T>,
+    ) -> StorageResult<T> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let value = f(&tx)?;
+        tx.commit()?;
+        Ok(value)
+    }
+
     /// Stores a setting value.
     pub fn set_setting(&self, key: &str, value: &str) -> StorageResult<()> {
-        self.with_writer(|conn| {
-            conn.execute(
-                "INSERT INTO settings (key, value, updated_at) VALUES (?1, ?2, ?3)
-                 ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
-                params![key, value, now_ms()],
-            )?;
-            Ok(())
-        })
+        self.with_writer(|conn| upsert_setting(conn, key, value))
     }
 
     /// Reads a setting value.
@@ -1216,26 +1221,7 @@ impl Storage {
 
     /// Stores a session.
     pub fn upsert_session(&self, record: &SessionRecord) -> StorageResult<()> {
-        self.with_writer(|conn| {
-            conn.execute(
-                "INSERT INTO sessions (id, kind, title, status, model, goof_id, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-                 ON CONFLICT(id) DO UPDATE SET kind = excluded.kind, title = excluded.title,
-                    status = excluded.status, model = excluded.model, goof_id = excluded.goof_id,
-                    updated_at = excluded.updated_at",
-                params![
-                    record.id,
-                    record.kind,
-                    record.title,
-                    record.status,
-                    record.model,
-                    record.goof_id,
-                    record.created_at,
-                    record.updated_at
-                ],
-            )?;
-            Ok(())
-        })
+        self.with_writer(|conn| upsert_session_record(conn, record))
     }
 
     pub(crate) fn pin_session_route(&self, id: &str, digest: &str) -> StorageResult<bool> {
@@ -1293,22 +1279,7 @@ impl Storage {
 
     /// Appends a message to a session.
     pub fn append_message(&self, record: &MessageRecord) -> StorageResult<()> {
-        self.with_writer(|conn| {
-            conn.execute(
-                "INSERT INTO session_messages (id, session_id, role, content, created_at, calls_json, call_id)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                params![
-                    record.id,
-                    record.session_id,
-                    record.role,
-                    record.content,
-                    record.created_at,
-                    record.calls_json,
-                    record.call_id
-                ],
-            )?;
-            Ok(())
-        })
+        self.with_writer(|conn| insert_message(conn, record))
     }
 
     /// Lists the messages of a session.
@@ -1732,4 +1703,57 @@ impl Storage {
             rows.collect::<rusqlite::Result<Vec<_>>>()
         })
     }
+}
+
+/// Inserts one session message on an open connection.
+pub(crate) fn insert_message(conn: &Connection, record: &MessageRecord) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO session_messages (id, session_id, role, content, created_at, calls_json, call_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![
+            record.id,
+            record.session_id,
+            record.role,
+            record.content,
+            record.created_at,
+            record.calls_json,
+            record.call_id
+        ],
+    )?;
+    Ok(())
+}
+
+/// Upserts one setting on an open connection.
+pub(crate) fn upsert_setting(conn: &Connection, key: &str, value: &str) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO settings (key, value, updated_at) VALUES (?1, ?2, ?3)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+        params![key, value, now_ms()],
+    )?;
+    Ok(())
+}
+
+/// Upserts one session row on an open connection.
+pub(crate) fn upsert_session_record(
+    conn: &Connection,
+    record: &SessionRecord,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO sessions (id, kind, title, status, model, goof_id, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+         ON CONFLICT(id) DO UPDATE SET kind = excluded.kind, title = excluded.title,
+            status = excluded.status, model = excluded.model, goof_id = excluded.goof_id,
+            updated_at = excluded.updated_at",
+        params![
+            record.id,
+            record.kind,
+            record.title,
+            record.status,
+            record.model,
+            record.goof_id,
+            record.created_at,
+            record.updated_at
+        ],
+    )?;
+    Ok(())
 }

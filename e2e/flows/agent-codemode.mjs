@@ -17,6 +17,37 @@ export default async function run() {
   const profile = tempDir("goofs-e2e-agent-");
   let desktop = await startDesktop({ profile });
   try {
+    const restartCreated = await desktop.rpc("agent.session.create", { kind: "app", title: "scripted approval restart" });
+    const restartPending = await desktop.rpc("agent.session.message", {
+      sessionId: restartCreated.id,
+      content: 'tool {"tool":"write_file","path":"restart-note.txt","content":"restart-safe"}',
+    });
+    assert(restartPending.status === "waiting_approval" && restartPending.pending.length === 1, "scripted write asks for approval before restart");
+    const restartApprovalId = restartPending.pending[0].id;
+    await desktop.close({ keepProfile: true });
+    desktop = await startDesktop({ profile });
+
+    const firstResume = await desktop.rpc("agent.session.resume", { sessionId: restartCreated.id });
+    assert(firstResume.status === "waiting_approval", "first resume after restart still waits for scripted approval");
+    assertEqual(firstResume.pending.map((approval) => approval.id), [restartApprovalId], "first resume keeps the same one pending approval");
+    const secondResume = await desktop.rpc("agent.session.resume", { sessionId: restartCreated.id });
+    assert(secondResume.status === "waiting_approval", "second resume after restart still waits for scripted approval");
+    assertEqual(secondResume.pending.map((approval) => approval.id), [restartApprovalId], "second resume keeps the same one pending approval");
+    assert(isMissing(await desktop.rpc("agent.workspace.read", { path: "restart-note.txt" }).then(() => null, (error) => error)), "scripted pending write has not touched the workspace before allow");
+    const restartDecided = await desktop.rpc("agent.approvals.decide", { approvalId: restartApprovalId, decision: "allow", decidedBy: "tester" });
+    assert(restartDecided.status === "completed", "allowing the recovered scripted approval completes the turn");
+    assertEqual((await desktop.rpc("agent.workspace.read", { path: "restart-note.txt" })).content, "restart-safe", "recovered scripted approval writes exact contents");
+    assertEqual((await desktop.rpc("agent.approvals.list", { sessionId: restartCreated.id })).length, 0, "no pending approval remains after allowing once");
+    const toolResultsAfterAllow = (await desktop.rpc("agent.session.get", { sessionId: restartCreated.id })).messages
+      .filter((message) => message.role === "tool" && message.content.includes("restart-note.txt")).length;
+    assertEqual(toolResultsAfterAllow, 1, "recovered scripted approval records one tool result");
+    await desktop.rpc("agent.session.resume", { sessionId: restartCreated.id });
+    const toolResultsAfterResume = (await desktop.rpc("agent.session.get", { sessionId: restartCreated.id })).messages
+      .filter((message) => message.role === "tool" && message.content.includes("restart-note.txt")).length;
+    assertEqual(toolResultsAfterResume, 1, "a further resume does not duplicate the scripted tool result");
+    assertEqual((await desktop.rpc("agent.approvals.list", { sessionId: restartCreated.id })).length, 0, "a further resume leaves no pending approval");
+    assertEqual((await desktop.rpc("agent.workspace.read", { path: "restart-note.txt" })).content, "restart-safe", "a further resume keeps the exact written contents");
+
     const created = await desktop.rpc("agent.session.create", { kind: "app", title: "approval flow" });
     assert(created.id && created.status === "idle" && created.kind === "app", "agent session is created idle");
     const approveTurn = await desktop.rpc("agent.session.message", {
@@ -225,6 +256,14 @@ export default async function run() {
     assert(completedList.length === 1 && completedList[0].status === "completed", "completed snapshots stay completed after an update");
     assertEqual((await desktop.rpc("agent.workspace.read", { path: "done.txt" })).content, "done", "completed workspace state is kept");
 
+    const nativeRecovered = await desktop.rpc("agent.session.create", { kind: "app", title: "native checkpoint recovered" });
+    const nativeUncertain = await desktop.rpc("agent.session.create", { kind: "app", title: "native checkpoint uncertain" });
+    const nativeFinish = await desktop.rpc("agent.session.create", { kind: "app", title: "native finish recovered" });
+    const finishSummary = "seeded finish summary";
+    const finishCaveats = ["first caveat", "second caveat"];
+    await desktop.rpc("agent.workspace.write", { path: "native-first.txt", content: "first" });
+    await desktop.rpc("agent.workspace.write", { path: "native-second.txt", content: "second" });
+
     await desktop.close({ keepProfile: true });
     const finalDb = new DatabaseSync(join(profile, "goofs.db"), { readOnly: true });
     try {
@@ -234,6 +273,83 @@ export default async function run() {
       assert(codemodeRows.some((row) => JSON.parse(row.files_json).status === "completed"), "completed codemode snapshots are kept in storage");
     } finally {
       finalDb.close();
+    }
+
+    const seedDb = new DatabaseSync(join(profile, "goofs.db"));
+    try {
+      const now = Date.now();
+      const insertSetting = seedDb.prepare("INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at");
+      const insertMessage = seedDb.prepare("INSERT INTO session_messages (id, session_id, role, content, created_at, calls_json, call_id) VALUES (?, ?, ?, ?, ?, ?, ?)");
+      const batch = [
+        { tool: "read_file", path: "native-first.txt" },
+        { tool: "read_file", path: "native-second.txt" },
+      ];
+      const seedCheckpoint = (session, prefix, withResult) => {
+        const calls = [
+          { id: prefix + "-1", name: "read_file", arguments: { tool: "read_file", path: "native-first.txt" } },
+          { id: prefix + "-2", name: "read_file", arguments: { tool: "read_file", path: "native-second.txt" } },
+        ];
+        insertMessage.run(prefix + "-user", session.id, "user", "read both", now, null, null);
+        insertMessage.run(prefix + "-assistant", session.id, "assistant", "", now + 1, JSON.stringify(calls), null);
+        if (withResult) insertMessage.run(prefix + "-result", session.id, "tool", JSON.stringify({ tool: "read_file", resource: "native-first.txt", ok: true, value: { content: "first" } }), now + 2, null, prefix + "-1");
+        insertSetting.run("agent.turn." + session.id, JSON.stringify({
+          session_id: session.id,
+          batch,
+          native_ids: [prefix + "-1", prefix + "-2"],
+          executing: true,
+          index: 0,
+          approval_id: null,
+          cancelled: false,
+        }), now + 3);
+      };
+      seedCheckpoint(nativeRecovered, "recover", true);
+      seedCheckpoint(nativeUncertain, "uncertain", false);
+      const finishCall = { tool: "finish", summary: finishSummary, caveats: finishCaveats };
+      insertMessage.run("finish-user", nativeFinish.id, "user", "finish", now, null, null);
+      insertMessage.run("finish-assistant", nativeFinish.id, "assistant", "", now + 1, JSON.stringify([{ id: "finish-1", name: "finish", arguments: finishCall }]), null);
+      insertMessage.run("finish-result", nativeFinish.id, "tool", JSON.stringify({ tool: "build.finish", resource: "finish", ok: true, value: { summary: finishSummary, caveats: finishCaveats } }), now + 2, null, "finish-1");
+      insertSetting.run("agent.turn." + nativeFinish.id, JSON.stringify({ session_id: nativeFinish.id, batch: [finishCall], native_ids: ["finish-1"], executing: true, index: 0, approval_id: null, cancelled: false }), now + 3);
+      seedDb.prepare("UPDATE sessions SET status = 'running' WHERE id = ?").run(nativeFinish.id);
+    } finally {
+      seedDb.close();
+    }
+
+    desktop = await startDesktop({ profile });
+    const recovered = await desktop.rpc("agent.session.resume", { sessionId: nativeRecovered.id });
+    assert(recovered.status === "completed", "seeded native checkpoint with linked result resumes to completion");
+    const recoveredMessages = (await desktop.rpc("agent.session.get", { sessionId: nativeRecovered.id })).messages;
+    const counts = { first: 0, second: 0 };
+    for (const message of recoveredMessages) {
+      if (message.role !== "tool") continue;
+      if (message.content.includes("native-first.txt")) counts.first += 1;
+      if (message.content.includes("native-second.txt")) counts.second += 1;
+    }
+    assertEqual(counts, { first: 1, second: 1 }, "seeded first result is kept and only the second read executes once");
+    const uncertainBefore = await desktop.rpc("agent.session.get", { sessionId: nativeUncertain.id });
+    const uncertainError = await desktop.rpc("agent.session.resume", { sessionId: nativeUncertain.id }).then(() => null, (error) => error);
+    assert(uncertainError && uncertainError.code === "uncertain_tool_result", "native checkpoint without a linked result refuses to resume");
+    const uncertainAfter = await desktop.rpc("agent.session.get", { sessionId: nativeUncertain.id });
+    assertEqual(uncertainAfter.messages.length, uncertainBefore.messages.length, "uncertain checkpoint performs no retry");
+    assert(!uncertainAfter.messages.some((message) => message.role === "tool"), "uncertain checkpoint appends no tool result");
+
+    const finishBefore = await desktop.rpc("agent.session.get", { sessionId: nativeFinish.id });
+    const finishTool = finishBefore.messages.find((message) => message.role === "tool");
+    assertEqual(JSON.parse(finishTool.content).value, { summary: finishSummary, caveats: finishCaveats }, "seeded finish result carries summary and caveats");
+    const finishResumed = await desktop.rpc("agent.session.resume", { sessionId: nativeFinish.id });
+    assert(finishResumed.status === "completed", "stale executing checkpoint with linked finish resumes to completed");
+    const finishAfterFirst = await desktop.rpc("agent.session.get", { sessionId: nativeFinish.id });
+    assert(finishAfterFirst.status === "completed" && finishAfterFirst.messages.length === finishBefore.messages.length, "linked finish recovery appends no messages");
+    const finishSecond = await desktop.rpc("agent.session.resume", { sessionId: nativeFinish.id });
+    assert(finishSecond.status === "completed", "second resume of linked finish stays completed");
+    const finishAfterSecond = await desktop.rpc("agent.session.get", { sessionId: nativeFinish.id });
+    assertEqual(finishAfterSecond.messages.map((message) => message.role), finishBefore.messages.map((message) => message.role), "second finish resume appends no assistant or tool message");
+    await desktop.close({ keepProfile: true });
+    const finishDb = new DatabaseSync(join(profile, "goofs.db"), { readOnly: true });
+    try {
+      const stored = finishDb.prepare("SELECT value FROM settings WHERE key = ?").get("agent.finish." + nativeFinish.id);
+      assertEqual(JSON.parse(stored.value), { summary: finishSummary, caveats: finishCaveats }, "linked finish recovery stores the finish report");
+    } finally {
+      finishDb.close();
     }
   } finally {
     await desktop.close();
