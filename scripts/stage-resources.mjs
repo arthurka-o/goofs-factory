@@ -42,6 +42,12 @@ function copyFile(source, target) {
   cpSync(real, target, { dereference: true });
 }
 
+function sameFile(source, target) {
+  if (!existsSync(target)) return false;
+  const real = existsSync(source) ? realpathSync(source) : source;
+  return readFileSync(real).equals(readFileSync(target));
+}
+
 const markerPath = join(out, ".staging.json");
 const sources = [
   join(repoRoot, "packages", "harness", "dist", "sidecar.mjs"),
@@ -92,6 +98,10 @@ if (
   marker.stageVersion === stageVersion &&
   marker.nodeVersion === nodeVersion &&
   marker.sourceMtime === sourceMtime &&
+  sameFile(
+    join(repoRoot, "packages", "harness", "dist", "sidecar.mjs"),
+    join(out, "sidecar.mjs"),
+  ) &&
   required.every((entry) => existsSync(join(out, entry)))
 ) {
   process.stderr.write("resources: up to date at " + out + "\n");
