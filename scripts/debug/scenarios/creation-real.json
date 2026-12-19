@@ -1,0 +1,13 @@
+{
+  "name": "creation-real",
+  "prompt": "Each chat message should be read with TTS. Each user should have 10 seconds internal cooldown.",
+  "platforms": [
+    "twitch"
+  ],
+  "model": {
+    "vendor": "minimax",
+    "model": "DeepSeek-Flash",
+    "baseUrl": "https://api.minimax.io/v1"
+  },
+  "timeoutMs": 480000
+}

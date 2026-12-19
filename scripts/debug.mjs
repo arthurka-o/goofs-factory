@@ -2,11 +2,15 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { readWavFile } from "./debug/audio.mjs";
+import { runCreate } from "./debug/create.mjs";
 import { defaultProfileDir, openDesktop, profileSecrets, serviceStatusReport } from "./debug/desktop.mjs";
 import { validateSource } from "./debug/goof.mjs";
 import { runLiveSmoke } from "./debug/live.mjs";
 import { runOverlay } from "./debug/overlay.mjs";
+import { runPackagedSmoke } from "./debug/packaged.mjs";
 import { redactValue } from "./debug/redact.mjs";
+import { runShot } from "./debug/shot.mjs";
+import { runTts } from "./debug/tts.mjs";
 import { runScenario } from "./debug/ui.mjs";
 
 const usage = `Usage: pnpm debug <command> [options]
@@ -14,11 +18,15 @@ const usage = `Usage: pnpm debug <command> [options]
 Commands:
   status [--profile DIR]
   rpc <method> [--params JSON] [--profile new|copy|DIR] [--keep]
-  ui --script <scenario> [--profile new|copy|DIR] [--keep] [--timeout MS]
+  ui --script <scenario> [--profile new|copy|DIR] [--keep] [--timeout MS] [--allow-network]
+  shot --preset NAME[,NAME] [--profile new|copy|DIR] [--out DIR] [--size WxH] [--keep]
   validate --source DIR [--keep]
+  create --prompt TEXT [--fixture FILE | --real-model --base-url URL --vendor NAME --model NAME] [--profile new|copy|DIR] [--keep] [--timeout MS]
+  tts [--scenario NAME] [--model ID] [--download] [--speak TEXT] [--expect-non-silent] [--wav PATH] [--profile new|copy|DIR] [--keep]
   overlay --instance ID [--live | --goof ID [--source DIR]] [--profile new|copy|DIR] [--eval EXPR] [--screenshot PATH] [--audio] [--keep]
-  audio --file PATH [--expect-silent | --expect-non-silent]
+  audio --file PATH [--expect-silent | --expect-non-silent] [--expect-clipped] [--expect-channels N] [--expect-rate N] [--expect-format pcm|float]
   live-smoke [--scenario NAME] [--instance ID] [--profile DIR] [--send-chat TEXT] [--wav PATH] [--timeout MS]
+  packaged-smoke (--bin PATH | --app PATH) [--timeout MS]
 `;
 
 function parseArgs(argv) {
@@ -140,9 +148,34 @@ async function uiCommand(options) {
     profile: options.profile,
     keep: Boolean(options.keep),
     timeoutMs: options.timeout !== undefined ? Number(options.timeout) : undefined,
+    allowNetwork: Boolean(options["allow-network"]),
   });
   console.log(JSON.stringify(report, null, 2));
   return 0;
+}
+
+async function shotCommand(options) {
+  const report = await runShot(options);
+  console.log(JSON.stringify(report, null, 2));
+  return 0;
+}
+
+async function createCommand(options) {
+  const { report, ok } = await runCreate(options);
+  console.log(JSON.stringify(report, null, 2));
+  return ok ? 0 : 1;
+}
+
+async function ttsCommand(options) {
+  const { report, ok } = await runTts(options);
+  console.log(JSON.stringify(report, null, 2));
+  return ok ? 0 : 1;
+}
+
+async function packagedCommand(options) {
+  const { report, ok } = await runPackagedSmoke(options);
+  console.log(JSON.stringify(report, null, 2));
+  return ok ? 0 : 1;
 }
 
 async function validateCommand(options) {
@@ -174,6 +207,22 @@ function audioCommand(positionals, options) {
     console.error("audio is silent");
     return 1;
   }
+  if (options["expect-clipped"] && !stats.clipped) {
+    console.error("audio is not clipped");
+    return 1;
+  }
+  if (options["expect-channels"] !== undefined && stats.channels !== Number(options["expect-channels"])) {
+    console.error("audio has " + stats.channels + " channels, expected " + options["expect-channels"]);
+    return 1;
+  }
+  if (options["expect-rate"] !== undefined && stats.sampleRate !== Number(options["expect-rate"])) {
+    console.error("audio sample rate is " + stats.sampleRate + ", expected " + options["expect-rate"]);
+    return 1;
+  }
+  if (options["expect-format"] !== undefined && stats.format !== options["expect-format"]) {
+    console.error("audio format is " + stats.format + ", expected " + options["expect-format"]);
+    return 1;
+  }
   return 0;
 }
 
@@ -194,10 +243,14 @@ async function main() {
     if (command === "status") return await statusCommand(options);
     if (command === "rpc") return await rpcCommand(positionals, options);
     if (command === "ui") return await uiCommand(options);
+    if (command === "shot") return await shotCommand(options);
     if (command === "validate") return await validateCommand(options);
+    if (command === "create") return await createCommand(options);
+    if (command === "tts") return await ttsCommand(options);
     if (command === "overlay") return await overlayCommand(options);
     if (command === "audio") return audioCommand(positionals, options);
     if (command === "live-smoke") return await liveSmokeCommand(options);
+    if (command === "packaged-smoke") return await packagedCommand(options);
     throw new Error("unknown command: " + command);
   } catch (error) {
     printError(error);

@@ -1,0 +1,12 @@
+{
+  "name": "tts-download",
+  "model": "piper-lessac-medium",
+  "download": true,
+  "speak": "Local speech works.",
+  "timeoutMs": 300000,
+  "expect": {
+    "audio": {
+      "nonSilent": true
+    }
+  }
+}
