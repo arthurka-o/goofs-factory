@@ -241,11 +241,66 @@ pub fn truncate_tool_output(text: &str) -> (String, bool) {
         out.push_str(line);
         kept_lines += 1;
     }
+    if kept_lines == 0 && !text.is_empty() {
+        let mut end = MAX_TOOL_OUTPUT_BYTES.min(text.len());
+        while end > 0 && !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        out.push_str(&text[..end]);
+        kept_lines = 1;
+    }
     let omitted_bytes = text.len().saturating_sub(out.len());
     out.push_str(&format!(
         "\n... [truncated: kept {kept_lines} of {lines} lines, omitted {omitted_bytes} bytes]"
     ));
     (out, true)
+}
+
+/// Keeps the agent-facing validation result small and free of embedded preview images.
+fn compact_validation_report(value: &Value) -> Value {
+    let report = value.get("report").unwrap_or(&Value::Null);
+    let checks = report.get("checks").unwrap_or(&Value::Null);
+    let preview = report.get("preview");
+    let preview_states: Vec<Value> = preview
+        .and_then(|capture| capture.get("states"))
+        .and_then(Value::as_array)
+        .map(|states| {
+            states
+                .iter()
+                .filter_map(|state| {
+                    let errors = state.get("errors").and_then(Value::as_array)?;
+                    (!errors.is_empty()).then(|| {
+                        json!({
+                            "label": state.get("label"),
+                            "errors": errors,
+                        })
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let preview_ok = preview
+        .and_then(|capture| capture.get("ok"))
+        .and_then(Value::as_bool);
+    json!({
+        "candidateId": value.get("candidateId"),
+        "goofId": value.get("goofId").or_else(|| value.get("id")),
+        "status": value.get("status"),
+        "checks": {
+            "sidecar": checks.get("sidecar"),
+            "validate": checks.get("validate"),
+            "typecheck": checks.get("typecheck"),
+            "lint": checks.get("lint"),
+            "errors": checks.get("errors"),
+        },
+        "testHost": report.get("testHost"),
+        "tests": report.get("tests"),
+        "preview": {
+            "status": report.get("previewStatus"),
+            "ok": preview_ok,
+            "states": preview_states,
+        },
+    })
 }
 
 /// The compact tool grammar the broker includes in a build prompt.
@@ -574,26 +629,18 @@ impl WorkspaceTools {
                 })?;
                 if let Some(scope) = ctx.scope {
                     let report = goofs.validate_candidate(&scope.candidate_id)?;
-                    return Ok(ToolOutcome::ok(report));
+                    return Ok(ToolOutcome::ok(compact_validation_report(&report)));
                 }
-                let report = goofs.validate(goof_id)?;
-                Ok(ToolOutcome::ok(serde_json::to_value(report)?))
+                let report = serde_json::to_value(goofs.validate(goof_id)?)?;
+                Ok(ToolOutcome::ok(compact_validation_report(&report)))
             }
             WorkspaceTool::TestGoof { goof_id } => {
                 let goofs = ctx.goofs.ok_or_else(|| {
                     AgentError::new("goofs_unavailable", "the goof layer is not loaded")
                 })?;
                 if let Some(scope) = ctx.scope {
-                    let report = goofs.test_candidate(&scope.candidate_id)?;
-                    let (text, truncated) = truncate_tool_output(&report.to_string());
-                    if truncated {
-                        return Ok(ToolOutcome::ok(json!({
-                            "goofId": scope.goof_id,
-                            "truncated": true,
-                            "preview": text,
-                        })));
-                    }
-                    return Ok(ToolOutcome::ok(report));
+                    let report = goofs.validate_candidate(&scope.candidate_id)?;
+                    return Ok(ToolOutcome::ok(compact_validation_report(&report)));
                 }
                 let candidates = goofs.candidates(Some(goof_id))?;
                 let candidate = candidates.into_iter().next().ok_or_else(|| {
