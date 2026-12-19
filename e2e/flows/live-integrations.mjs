@@ -48,6 +48,7 @@ async function startSlowLlm() {
   const gate = new Promise((resolve) => { release = resolve; });
   let started = false;
   let dsmlCalls = 0;
+  let wrappedDsmlCalls = 0;
   const calls = [];
   const ttsCalls = [];
   const ttsAudioBytes = makeToneWav();
@@ -72,7 +73,12 @@ async function startSlowLlm() {
       calls.push({ headers: req.headers, body });
       let content = "slow completion";
       if (body.includes("Goofs Factory agent")) {
-        if (body.includes("use dsml tool")) {
+        if (body.includes("use wrapped dsml tool")) {
+          wrappedDsmlCalls += 1;
+          content = wrappedDsmlCalls === 1
+            ? '<｜DSML｜ calls>\n<｜DSML｜ invoke name="tool_calls">\n<｜DSML｜ parameter name="tool_calls" string="true">[{"tool":"list_files","path":"."}]</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls>'
+            : JSON.stringify({ message: "wrapped dsml handled" });
+        } else if (body.includes("use dsml tool")) {
           dsmlCalls += 1;
           content = dsmlCalls === 1
             ? '<｜DSML｜ calls>\n<｜DSML｜ invoke name="list_files">\n<｜DSML｜ parameter name="path" string="true">.</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls>'
@@ -447,6 +453,9 @@ export default async function run() {
     assert(dsmlTurn.status === "completed" && dsmlTurn.messages.some((message) => message.role === "assistant" && message.content === "dsml tool handled"), "the release agent broker parses DSML tool calls");
     const dsmlHistory = await desktop.rpc("agent.session.get", { sessionId: dsmlSession.id });
     assert(dsmlHistory.messages.some((message) => message.role === "tool" && message.content.includes("workspace.list") && message.content.includes('\"ok\":true')), "the parsed DSML call runs the workspace tool");
+    const wrappedSession = await desktop.rpc("agent.session.create", { kind: "app", title: "wrapped dsml agent" });
+    const wrappedTurn = await desktop.rpc("agent.session.message", { sessionId: wrappedSession.id, content: "use wrapped dsml tool" });
+    assert(wrappedTurn.status === "completed" && wrappedTurn.messages.some((message) => message.role === "assistant" && message.content === "wrapped dsml handled"), "the release agent broker parses wrapped DSML tool calls");
 
     const contractSource = join(repoRoot, "e2e", "fixtures", "contract-violation");
     const contractDest = join(desktop.profile, "workspace", "goofs", "contract-violation");

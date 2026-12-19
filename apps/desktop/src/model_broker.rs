@@ -219,6 +219,34 @@ fn parse_dsml_parameters(
     Ok(out)
 }
 
+fn tool_calls_from_value(value: &Value) -> AgentResult<Vec<WorkspaceTool>> {
+    let items = match value {
+        Value::Array(items) => items.clone(),
+        Value::String(raw) => match serde_json::from_str::<Value>(raw) {
+            Ok(parsed) => return tool_calls_from_value(&parsed),
+            Err(error) => {
+                return Err(invalid_dsml(&format!(
+                    "invalid tool_calls payload: {error}"
+                )));
+            }
+        },
+        Value::Object(map) => {
+            if let Some(inner) = map.get("tool_calls").or_else(|| map.get("calls")) {
+                return tool_calls_from_value(inner);
+            }
+            vec![value.clone()]
+        }
+        _ => Vec::new(),
+    };
+    items
+        .into_iter()
+        .map(|item| {
+            serde_json::from_value::<WorkspaceTool>(item)
+                .map_err(|error| invalid_dsml(&format!("invalid tool_calls entry: {error}")))
+        })
+        .collect()
+}
+
 fn parse_dsml_tool_calls(text: &str) -> AgentResult<Option<Vec<WorkspaceTool>>> {
     let (prefix, close_prefix) = if text.contains("<｜DSML｜") {
         ("<｜DSML｜", "</｜DSML｜")
@@ -246,6 +274,32 @@ fn parse_dsml_tool_calls(text: &str) -> AgentResult<Option<Vec<WorkspaceTool>>> 
             .find(&invoke_close)
             .ok_or_else(|| invalid_dsml("an invoke body is not closed"))?;
         let body = &text[body_start..body_start + body_len];
+        if name == "tool_calls" || name == "calls" {
+            if let Ok(Some(nested)) = parse_dsml_tool_calls(body) {
+                calls.extend(nested);
+                cursor = body_start + body_len + invoke_close.len();
+                continue;
+            }
+            let mut found = None;
+            for (key, value) in parse_dsml_parameters(body, prefix, close_prefix)? {
+                if key == "tool_calls" || key == "calls" {
+                    found = Some(tool_calls_from_value(&value)?);
+                }
+            }
+            if found.is_none()
+                && let Ok(value) = serde_json::from_str::<Value>(body.trim())
+            {
+                let parsed = tool_calls_from_value(&value)?;
+                if !parsed.is_empty() {
+                    found = Some(parsed);
+                }
+            }
+            if let Some(parsed) = found {
+                calls.extend(parsed);
+                cursor = body_start + body_len + invoke_close.len();
+                continue;
+            }
+        }
         let params = parse_dsml_parameters(body, prefix, close_prefix)?;
         let mut object = serde_json::Map::new();
         object.insert("tool".to_string(), Value::String(name.to_string()));
