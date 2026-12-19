@@ -1,4 +1,4 @@
-import { cpSync, mkdirSync } from "node:fs";
+import { cpSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { repoRoot, startDesktop } from "../lib/desktop.mjs";
 import { launchBrowser } from "../lib/browser.mjs";
@@ -8,11 +8,26 @@ import { WsClient } from "../lib/ws.mjs";
 const SCENE_ID = "rps-battle-royale";
 const SCENE_ERROR_PATTERN = /invalid message|unknown scene spec field|generation mismatch|batch frame was rejected|built an invalid message/i;
 
+function missingResourceLabel(response) {
+  let path = "";
+  try { path = new URL(response.url()).pathname; } catch { path = ""; }
+  if (path === "/favicon.ico") return "missing favicon";
+  let route = "unmatched route";
+  if (path === "/health") route = "/health";
+  else if (path === "/pair") route = "/pair";
+  else if (/^\/obs\/[^/]+$/.test(path)) route = "/obs/:instance";
+  else if (/^\/obs\/[^/]+\/assets\/[^/]+$/.test(path)) route = "/obs/:instance/assets/:hash";
+  else if (/^\/ws\/obs\/[^/]+$/.test(path)) route = "/ws/obs/:instance";
+  let type = "unknown";
+  try { type = response.request().resourceType(); } catch {}
+  return "missing overlay resource (" + type + ", " + route + ")";
+}
+
 async function openOverlay(browser, url) {
   const page = await browser.newPage();
   const errors = [];
   page.on("response", response => {
-    if (response.status() === 404) errors.push(new URL(response.url()).pathname === "/favicon.ico" ? "missing favicon" : "missing overlay resource");
+    if (response.status() === 404) errors.push(missingResourceLabel(response));
   });
   page.on("pageerror", (error) => errors.push("pageerror: " + error.message));
   page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
@@ -358,12 +373,25 @@ export default async function run() {
     await browser.close();
     browser = null;
     await desktop.close({ keepProfile: true });
+    writeFileSync(join(profile, "workspace", "goofs", "audio-cue", "assets", "chime.wav"), Buffer.from("changed after shutdown"));
     desktop = await startDesktop({ profile });
     browser = await launchBrowser();
     const restarted = await desktop.rpc("instances.get", { instanceId: "ac" });
     const { page: restartPage, frame: restartFrame, errors: restartErrors } = await openOverlay(browser, desktop.ready.url + "/obs/ac?key=" + restarted.capability);
     const restartText = await restartFrame.evaluate(() => document.getElementById("root")?.innerText ?? "");
     assert(restartText.includes("Audio cue"), "a running overlay view still mounts after an app restart");
+    const restartConfig = await restartPage.evaluate(() => JSON.parse(document.getElementById("goofs-overlay-config")?.textContent ?? "{}"));
+    assert(restartConfig.assets && restartConfig.assets.chime && restartConfig.assets.chime.url, "the restarted overlay config still lists the chime asset");
+    assert(restartConfig.assets.chime.mime === acConfig.assets.chime.mime && restartConfig.assets.chime.sha256 === acConfig.assets.chime.sha256, "the restarted overlay keeps the pinned chime identity");
+    const restartAssetResponse = await fetch(desktop.ready.url + restartConfig.assets.chime.url);
+    assertEqual(restartAssetResponse.status, 200, "the restarted chime asset URL serves bytes");
+    const restartAssetBytes = Buffer.from(await restartAssetResponse.arrayBuffer());
+    assert(restartAssetBytes.equals(acAssetBytes), "the restarted chime asset serves the pinned bytes after a workspace change");
+    const restartPlayback = await waitFor(() => restartPage.evaluate(() => {
+      const events = window.__GOOFS_OVERLAY__ && window.__GOOFS_OVERLAY__.getAudioEvents();
+      return Array.isArray(events) ? events.find((event) => event.type === "play" && event.cue === "chime" && event.ok === true) ?? null : null;
+    }), { timeout: 8000, label: "the fixture view cue to play after restart" });
+    assertEqual(restartPlayback.code, "played", "the restarted chime asset plays successfully");
     assert(restartErrors.length === 0, "the restarted overlay produced no page or console errors: " + restartErrors.join("; "));
     await restartPage.close();
   } finally {
