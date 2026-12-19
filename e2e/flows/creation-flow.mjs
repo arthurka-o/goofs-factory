@@ -804,7 +804,8 @@ async function caseCreationUi() {
         assert(snap.a11y && Array.isArray(snap.a11y.unnamedInteractive) && snap.a11y.unnamedInteractive.length === 0, label + " names every interactive control: " + JSON.stringify(snap.a11y?.unnamedInteractive?.slice(0, 5)));
       };
       await desktop.rpc("ui.setInput", { key: "dashboard.prompt", value: "chats raise the score" });
-      await desktop.rpc("ui.click", { target: "Build it" });
+      await desktop.rpc("ui.click", { target: "key:dashboard.prompt" });
+      await desktop.rpc("ui.key", { key: "Enter" });
       const review = await waitUi(
         (snap) => snap.screen === "Creating a goof" && snap.creation.some((job) => job.mode === "create" && job.stage === "awaiting_contract"),
         "creation contract review",
