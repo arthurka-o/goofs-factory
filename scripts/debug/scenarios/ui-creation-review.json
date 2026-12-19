@@ -48,22 +48,6 @@
     },
     {
       "op": "click",
-      "target": "Save changes"
-    },
-    {
-      "op": "waitFor",
-      "label": "creation contract saved",
-      "expect": {
-        "creation": [
-          {
-            "id": "${jobId}",
-            "revision": 2
-          }
-        ]
-      }
-    },
-    {
-      "op": "click",
       "target": "Approve & build"
     },
     {

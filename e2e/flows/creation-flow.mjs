@@ -848,6 +848,17 @@ async function caseCreationUi() {
           outcome: "contract",
           items: [
             {
+              id: "item-2",
+              text: "When someone cheers, the goof adds five points.",
+              outward: false,
+              problem: "It contradicts sentence 1.",
+            },
+          ],
+        },
+        {
+          outcome: "contract",
+          items: [
+            {
               id: "item-1",
               text: "When someone chats, the goof adds one point.",
               outward: false,
@@ -896,22 +907,41 @@ async function caseCreationUi() {
       const job = review.creation.find((item) => item.mode === "create");
       assert(job.items.length === 1 && job.items[0].text === PROMPT_ITEM, "the creation UI shows the interpreted behaviour");
       assert(review.texts.includes("Check what your goof will do"), "the creation UI renders the contract review");
-      await desktop.rpc("ui.setInput", { key: "creation.item." + job.id + ".item-1", value: "When someone chats, the goof adds one point." });
-      await desktop.rpc("ui.click", { target: "Save changes" });
-      const edited = await waitUi(
-        (snap) => snap.creation.some((item) => item.id === job.id && item.revision === 2),
-        "creation contract saved",
+      await desktop.rpc("ui.click", { target: "Add sentence" });
+      const adding = await waitUi(
+        (snap) => snap.texts.includes("New sentence") && snap.creation.some((item) => item.id === job.id),
+        "add sentence field",
+        5000
+      );
+      assertA11y(adding, "Add sentence review");
+      const newKey = "creation.new." + job.id;
+      await desktop.rpc("ui.setInput", { key: newKey, value: "When someone cheers, the goof adds five points." });
+      await desktop.rpc("ui.click", { target: "Approve & build" });
+      const rejected = await waitUi(
+        (snap) =>
+          snap.creation.some((item) => item.id === job.id && item.stage === "awaiting_contract") &&
+          snap.texts.includes("It contradicts sentence 1."),
+        "sentence contradiction shown inline",
         15000
       );
-      const editedJob = edited.creation.find((item) => item.id === job.id);
-      assert(editedJob.items[0].text === "When someone chats, the goof adds one point.", "saving the edit updates the contract");
-      await waitUi((snap) => snap.toasts.some((toast) => toast.title === "Contract updated"), "contract edit notice", 5000);
+      const rejectedJob = rejected.creation.find((item) => item.id === job.id);
+      assert(rejectedJob.revision === 1, "a rejected sentence keeps the contract unchanged");
+      assert(
+        rejected.texts.includes("Fix the highlighted sentences, then approve again.") &&
+          !rejected.toasts.some((toast) => toast.title === "Some sentences need a change"),
+        "a rejected sentence shows inline instead of a toast"
+      );
+      await desktop.rpc("ui.click", { target: "Cancel adding" });
+      await waitUi((snap) => !snap.texts.includes("New sentence"), "add sentence field closed", 5000);
+      await desktop.rpc("ui.setInput", { key: "creation.item." + job.id + ".item-1", value: "When someone chats, the goof adds one point." });
       await desktop.rpc("ui.click", { target: "Approve & build" });
       const done = await waitUi(
         (snap) => snap.creation.some((item) => item.id === job.id && item.stage === "done"),
         "creation UI build done",
         45000
       );
+      const doneJob = done.creation.find((item) => item.id === job.id);
+      assert(doneJob.items[0].text === "When someone chats, the goof adds one point.", "approving checks and saves the edited sentence");
       assert(done.texts.includes("Your goof is ready"), "the creation UI shows the delivered goof");
       await desktop.rpc("ui.click", { target: "Open goof" });
       const studio = await waitUi(

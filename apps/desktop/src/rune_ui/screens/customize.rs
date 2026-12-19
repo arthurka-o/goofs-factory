@@ -267,7 +267,7 @@ pub fn contract_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
     if !problems.is_empty() {
         out = out.child(status_dot(
             pal,
-            "Some sentences need a change before saving.",
+            "Fix the highlighted sentences, then approve again.",
             Tone::Warning,
         ));
     }
@@ -333,49 +333,72 @@ pub fn contract_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
             ));
         }
     }
-    let new_key = format!("creation.new.{}", job.id);
-    let new_edit_key = new_key.clone();
-    let add_id = job_id.clone();
-    let add_pending = state.is_pending(&format!("creation-edit:{}", job.id));
-    out = out.child(
-        row()
-            .w_full()
-            .min_w(0.0)
-            .gap(8.0)
-            .items_center()
-            .flex_wrap()
-            .child(
-                text_input(state.input(&new_key), MD)
-                    .key(new_key.clone())
-                    .grow(1.0)
-                    .min_w(140.0)
-                    .min_h(48.0)
-                    .px(8.0)
-                    .py(6.0)
-                    .radius(ROW_RADIUS)
-                    .fill(pal.bg_base)
-                    .border(1.0, pal.border_base)
-                    .color(pal.text)
-                    .placeholder("Add another behaviour", pal.text_faint)
-                    .role("textbox")
-                    .label("Add a behaviour")
-                    .focus_ring(2.0, 1.0, pal.border_focus)
-                    .on_edit(move |s: &mut Ui| s.input_mut(&new_edit_key)),
-            )
-            .child(
-                neutral_button_state(pal, "Add sentence", add_pending).on_press(
-                    move |s: &mut Ui| {
-                        s.creation_save(&add_id, true);
-                    },
+    let adding = state.creation_adding.as_deref() == Some(job.id.as_str());
+    if adding {
+        let new_key = format!("creation.new.{}", job.id);
+        let new_edit_key = new_key.clone();
+        let cancel_add_id = job_id.clone();
+        let active_ids: Vec<&str> = job.active_items().map(|item| item.id.as_str()).collect();
+        let new_problem = job
+            .result
+            .get("problems")
+            .and_then(Value::as_array)
+            .and_then(|problems| {
+                problems.iter().find_map(|problem| {
+                    let id = problem.get("id").and_then(Value::as_str)?;
+                    if active_ids.contains(&id) {
+                        return None;
+                    }
+                    problem.get("reason").and_then(Value::as_str)
+                })
+            });
+        let mut block = col().w_full().min_w(0.0).gap(4.0).child(
+            row()
+                .w_full()
+                .min_w(0.0)
+                .gap(6.0)
+                .items_center()
+                .child(text("New sentence").font(UI_SMALL).color(pal.text_muted))
+                .child(el().grow(1.0))
+                .child(
+                    neutral_button(pal, "Cancel adding").on_press(move |s: &mut Ui| {
+                        s.creation_cancel_add(&cancel_add_id);
+                    }),
                 ),
-            ),
-    );
+        );
+        block = block.child(
+            text_input(state.input(&new_key), MD)
+                .key(new_key.clone())
+                .w_full()
+                .min_w(0.0)
+                .min_h(56.0)
+                .px(8.0)
+                .py(6.0)
+                .radius(ROW_RADIUS)
+                .fill(pal.bg_base)
+                .border(1.0, pal.border_base)
+                .color(pal.text)
+                .placeholder("Describe one behaviour", pal.text_faint)
+                .role("textbox")
+                .label("New behaviour sentence")
+                .focus_ring(2.0, 1.0, pal.border_focus)
+                .on_edit(move |s: &mut Ui| s.input_mut(&new_edit_key)),
+        );
+        if let Some(reason) = new_problem {
+            block = block.child(status_dot(pal, reason, Tone::Danger));
+        }
+        out = out.child(block);
+    } else {
+        let add_id = job_id.clone();
+        out = out.child(row().w_full().min_w(0.0).items_center().child(
+            neutral_button(pal, "Add sentence").on_press(move |s: &mut Ui| {
+                s.creation_begin_add(&add_id);
+            }),
+        ));
+    }
 
-    let dirty = state.creation_dirty(&job_id);
-    let save_id = job_id.clone();
     let approve_id = job_id.clone();
     let cancel_id = job_id.clone();
-    let save_pending = state.is_pending(&format!("creation-edit:{}", job.id));
     let approve_pending = state.is_pending(&format!("creation-approve:{}", job.id));
     let cancel_pending = state.is_pending(&format!("creation-cancel:{}", job.id));
     let approve_label = if revision {
@@ -383,12 +406,6 @@ pub fn contract_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
     } else {
         "Approve & build"
     };
-    let approve_button =
-        button_state(pal, approve_label, approve_pending).on_press(move |s: &mut Ui| {
-            if !s.creation_dirty(&approve_id) {
-                s.creation_approve(&approve_id);
-            }
-        });
     out = out.child(divider(pal)).child(
         row()
             .w_full()
@@ -396,28 +413,18 @@ pub fn contract_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
             .gap(8.0)
             .items_center()
             .flex_wrap()
-            .child(
-                neutral_button_state(pal, "Save changes", save_pending).on_press(
-                    move |s: &mut Ui| {
-                        s.creation_save(&save_id, false);
-                    },
-                ),
-            )
             .child(el().grow(1.0))
             .child(
                 neutral_button_state(pal, "Cancel", cancel_pending).on_press(move |s: &mut Ui| {
                     s.creation_cancel(&cancel_id);
                 }),
             )
-            .child(approve_button),
+            .child(button_state(pal, approve_label, approve_pending).on_press(
+                move |s: &mut Ui| {
+                    s.creation_approve(&approve_id);
+                },
+            )),
     );
-    if dirty {
-        out = out.child(status_dot(
-            pal,
-            "Save your sentence changes before approving.",
-            Tone::Warning,
-        ));
-    }
     out
 }
 
