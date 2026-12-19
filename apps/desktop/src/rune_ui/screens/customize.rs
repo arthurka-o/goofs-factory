@@ -1,7 +1,5 @@
 //! The creation view: one goof being described, approved and built from the Dashboard prompt.
 
-use std::collections::HashMap;
-
 use rune::{El, col, el, row, text, text_input};
 use serde_json::Value;
 
@@ -166,10 +164,9 @@ fn waiting_card(pal: &Pal, title: &str, hint: &str, key: impl Into<String>) -> E
     )
 }
 
-/// The editable behaviour list of one creation or revision job.
+/// The plain-language review of one creation or revision contract.
 pub fn contract_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
     let job_id = job.id.clone();
-    let problems = parked_problems(job);
     let revision = job.mode == "revise";
     let mut out = titled_card(
         pal,
@@ -179,61 +176,71 @@ pub fn contract_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
             "Check what your goof will do"
         },
         Some(if revision {
-            "Approve the updated sentences before the change is built. Clear a sentence to remove it."
+            "Tell me in your own words if anything should change, then approve the change."
         } else {
-            "These sentences are what your goof will do. Edit them, add one, or approve them to start building."
+            "This is what your goof will do. Add or change anything in your own words, then approve to build."
         }),
     );
-    if !problems.is_empty() {
-        out = out.child(status_dot(
-            pal,
-            "Fix the highlighted sentences, then approve again.",
-            Tone::Warning,
-        ));
+    if let Some(review) = job.result.get("review").and_then(Value::as_array) {
+        for message in review {
+            let role = message.get("role").and_then(Value::as_str).unwrap_or("");
+            let body = message.get("text").and_then(Value::as_str).unwrap_or("");
+            if body.trim().is_empty() {
+                continue;
+            }
+            let (label, tone) = if role == "user" {
+                ("You", Tone::Info)
+            } else {
+                ("Goofs", Tone::Success)
+            };
+            out = out.child(
+                col()
+                    .w_full()
+                    .min_w(0.0)
+                    .gap(3.0)
+                    .padding(8.0)
+                    .radius(ROW_RADIUS)
+                    .fill(pal.layer2)
+                    .border(1.0, pal.border_muted)
+                    .child(badge(pal, label, tone))
+                    .child(
+                        text(body.to_string())
+                            .font(UI_SMALL)
+                            .color(pal.text)
+                            .w_full()
+                            .min_w(0.0)
+                            .wrap(),
+                    ),
+            );
+        }
     }
+    out = out.child(divider(pal));
     let mut any = false;
-    for (index, item) in job.active_items().enumerate() {
+    for item in job.active_items() {
         any = true;
-        let key = format!("creation.item.{}.{}", job.id, item.id);
-        let label = format!("Behaviour sentence {}", index + 1);
-        let mut meta = row()
+        let mut row_item = row()
             .w_full()
             .min_w(0.0)
-            .gap(6.0)
-            .items_center()
-            .flex_wrap()
+            .gap(8.0)
+            .items_start()
             .child(
-                text(format!("Sentence {}", index + 1))
-                    .font(UI_SMALL)
-                    .color(pal.text_muted),
+                el().size(7.0, 7.0)
+                    .shrink()
+                    .radius(999.0)
+                    .fill(pal.text_accent),
             )
-            .child(el().grow(1.0));
+            .child(
+                text(item.text.clone())
+                    .font(MD)
+                    .color(pal.text)
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .wrap(),
+            );
         if let Some(marker) = change_marker(job, &item.id) {
-            meta = meta.child(badge(pal, marker, Tone::Info));
+            row_item = row_item.child(badge(pal, marker, Tone::Info));
         }
-        let edit_key = key.clone();
-        let mut block = col().w_full().min_w(0.0).gap(4.0).child(meta).child(
-            text_input(state.input(&key), MD)
-                .key(key.clone())
-                .w_full()
-                .min_w(0.0)
-                .min_h(56.0)
-                .px(8.0)
-                .py(6.0)
-                .radius(ROW_RADIUS)
-                .fill(pal.bg_base)
-                .border(1.0, pal.border_base)
-                .color(pal.text)
-                .placeholder("Describe one behaviour", pal.text_faint)
-                .role("textbox")
-                .label(label)
-                .focus_ring(2.0, 1.0, pal.border_focus)
-                .on_edit(move |s: &mut Ui| s.input_mut(&edit_key)),
-        );
-        if let Some(reason) = problems.get(&item.id) {
-            block = block.child(status_dot(pal, reason, Tone::Danger));
-        }
-        out = out.child(block);
+        out = out.child(row_item);
     }
     if !any {
         out = out.child(status_dot(pal, "No behaviour sentences yet.", Tone::Muted));
@@ -253,69 +260,52 @@ pub fn contract_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
             ));
         }
     }
-    let adding = state.creation_adding.as_deref() == Some(job.id.as_str());
-    if adding {
-        let new_key = format!("creation.new.{}", job.id);
-        let new_edit_key = new_key.clone();
-        let cancel_add_id = job_id.clone();
-        let active_ids: Vec<&str> = job.active_items().map(|item| item.id.as_str()).collect();
-        let new_problem = job
-            .result
-            .get("problems")
-            .and_then(Value::as_array)
-            .and_then(|problems| {
-                problems.iter().find_map(|problem| {
-                    let id = problem.get("id").and_then(Value::as_str)?;
-                    if active_ids.contains(&id) {
-                        return None;
-                    }
-                    problem.get("reason").and_then(Value::as_str)
-                })
-            });
-        let mut block = col().w_full().min_w(0.0).gap(4.0).child(
-            row()
-                .w_full()
-                .min_w(0.0)
-                .gap(6.0)
-                .items_center()
-                .child(text("New sentence").font(UI_SMALL).color(pal.text_muted))
-                .child(el().grow(1.0))
-                .child(
-                    neutral_button(pal, "Cancel adding").on_press(move |s: &mut Ui| {
-                        s.creation_cancel_add(&cancel_add_id);
-                    }),
-                ),
-        );
-        block = block.child(
-            text_input(state.input(&new_key), MD)
-                .key(new_key.clone())
-                .w_full()
-                .min_w(0.0)
-                .min_h(56.0)
-                .px(8.0)
-                .py(6.0)
-                .radius(ROW_RADIUS)
-                .fill(pal.bg_base)
-                .border(1.0, pal.border_base)
-                .color(pal.text)
-                .placeholder("Describe one behaviour", pal.text_faint)
-                .role("textbox")
-                .label("New behaviour sentence")
-                .focus_ring(2.0, 1.0, pal.border_focus)
-                .on_edit(move |s: &mut Ui| s.input_mut(&new_edit_key)),
-        );
-        if let Some(reason) = new_problem {
-            block = block.child(status_dot(pal, reason, Tone::Danger));
-        }
-        out = out.child(block);
-    } else {
-        let add_id = job_id.clone();
-        out = out.child(row().w_full().min_w(0.0).items_center().child(
-            neutral_button(pal, "Add sentence").on_press(move |s: &mut Ui| {
-                s.creation_begin_add(&add_id);
-            }),
-        ));
-    }
+    let feedback_key = format!("creation.feedback.{}", job.id);
+    let feedback_edit_key = feedback_key.clone();
+    let feedback_id = job_id.clone();
+    let feedback_pending = state.is_pending(&format!("creation-feedback:{}", job.id));
+    out = out.child(divider(pal)).child(
+        col()
+            .w_full()
+            .min_w(0.0)
+            .gap(6.0)
+            .child(
+                text_input(state.input(&feedback_key), MD)
+                    .key(feedback_key.clone())
+                    .w_full()
+                    .min_w(0.0)
+                    .min_h(56.0)
+                    .px(8.0)
+                    .py(6.0)
+                    .radius(ROW_RADIUS)
+                    .fill(pal.bg_base)
+                    .border(1.0, pal.border_base)
+                    .color(pal.text)
+                    .placeholder(
+                        "Tell me what else it should do, or what to change",
+                        pal.text_faint,
+                    )
+                    .role("textbox")
+                    .label("Tell me what to add or change")
+                    .focus_ring(2.0, 1.0, pal.border_focus)
+                    .on_edit(move |s: &mut Ui| s.input_mut(&feedback_edit_key)),
+            )
+            .child(
+                row()
+                    .w_full()
+                    .min_w(0.0)
+                    .gap(8.0)
+                    .items_center()
+                    .child(el().grow(1.0))
+                    .child(
+                        neutral_button_state(pal, "Update goof", feedback_pending).on_press(
+                            move |s: &mut Ui| {
+                                s.creation_feedback(&feedback_id);
+                            },
+                        ),
+                    ),
+            ),
+    );
 
     let approve_id = job_id.clone();
     let cancel_id = job_id.clone();
@@ -517,24 +507,6 @@ fn interrupted_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
                 },
             )),
     )
-}
-
-fn parked_problems(job: &CreationRow) -> HashMap<String, String> {
-    let mut out = HashMap::new();
-    let Some(problems) = job.result.get("problems").and_then(Value::as_array) else {
-        return out;
-    };
-    for problem in problems {
-        let Some(id) = problem.get("id").and_then(Value::as_str) else {
-            continue;
-        };
-        let reason = problem
-            .get("reason")
-            .and_then(Value::as_str)
-            .unwrap_or("This sentence needs a change.");
-        out.insert(id.to_string(), reason.to_string());
-    }
-    out
 }
 
 fn has_id(job: &CreationRow, key: &str, id: &str) -> bool {

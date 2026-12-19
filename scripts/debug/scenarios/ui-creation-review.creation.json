@@ -30,15 +30,17 @@
   ],
   "delta": [
     {
-      "outcome": "contract",
-      "items": [
+      "outcome": "delta",
+      "reply": "I updated the score rule.",
+      "changes": [
         {
           "id": "item-1",
           "text": "When someone chats, the goof adds one point.",
-          "outward": false,
-          "problem": ""
+          "outward": false
         }
-      ]
+      ],
+      "removals": [],
+      "additions": []
     }
   ],
   "acceptance": [

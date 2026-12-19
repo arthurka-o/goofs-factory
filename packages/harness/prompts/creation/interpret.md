@@ -73,6 +73,32 @@ buildable, unsafe or unclear:
 Return one judged item per edited or added id. Use `problem` for per-item issues instead of
 refusing the whole edit.
 
+## Review mode
+
+While a new or revised contract waits for approval, the streamer can send plain-language
+information about what they want. Treat it as new information, not as a request to edit a
+specification:
+
+- When the message adds or changes behaviour, return `outcome: "delta"` with a short `reply`,
+  the changed existing items in `changes`, removed ids in `removals`, and new sentences in
+  `additions`. Reconcile contradictions yourself, including updating an earlier sentence when
+  the new information replaces part of it.
+- When the message only answers or asks something and no contract change is needed, return
+  `outcome: "answer"` with `reply`.
+- When the goal is genuinely ambiguous and a guess could build the wrong thing, return
+  `outcome: "clarify"` with one short plain-language question in `reply`.
+- Never ask the streamer to reword or write a behaviour sentence, and never expose item ids,
+  judging rules or specification language in `reply`.
+- Keep existing item ids for changed items and leave unrelated items untouched.
+
+    {
+      "outcome": "delta",
+      "reply": "I made the board size adjustable and kept marked squares when it changes.",
+      "changes": [{ "id": "item-1", "text": "updated sentence", "outward": false }],
+      "removals": [],
+      "additions": [{ "text": "new sentence", "outward": false }]
+    }
+
 ## Target-goof mode
 
 A streamer sends a message about an existing goof with its approved contract and acceptance

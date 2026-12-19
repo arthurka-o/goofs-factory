@@ -25,7 +25,6 @@ use rune::{
 use serde_json::Value;
 
 use crate::core::AppState;
-use crate::creation::contract::ContractItemInput;
 
 pub use bridge::{Bridge, Command, Event, Level};
 pub use model::{CoreCtx, CreationRow, Focus, Snapshot};
@@ -218,10 +217,6 @@ pub struct Ui {
     pub rename_for: Option<String>,
     /// The goof whose rename field is open.
     pub renaming_goof: Option<String>,
-    /// The creation contract revision seeded into the item inputs per job.
-    creation_seeded: HashMap<String, u32>,
-    /// The creation job whose add-sentence field is open.
-    pub creation_adding: Option<String>,
     /// The history entry selected on the Workbench.
     pub workbench_selected: Option<String>,
     /// Decodes candidate preview screenshots off the window thread.
@@ -278,8 +273,6 @@ impl Ui {
             rename_title: TextEdit::default(),
             rename_for: None,
             renaming_goof: None,
-            creation_seeded: HashMap::new(),
-            creation_adding: None,
             workbench_selected: None,
             image_cache: None,
             preview_images: HashMap::new(),
@@ -607,61 +600,26 @@ impl Ui {
         });
     }
 
-    /// Opens the add-sentence field of one creation contract.
-    pub fn creation_begin_add(&mut self, job_id: &str) {
-        self.creation_adding = Some(job_id.to_string());
-    }
-
-    /// Closes the add-sentence field and clears its text.
-    pub fn creation_cancel_add(&mut self, job_id: &str) {
-        if self.creation_adding.as_deref() == Some(job_id) {
-            self.creation_adding = None;
-        }
-        self.inputs
-            .insert(format!("creation.new.{job_id}"), TextEdit::default());
-    }
-
-    /// Checks any edited sentences, then approves the contract and starts the build.
-    pub fn creation_approve(&mut self, job_id: &str) {
-        let Some(job) = self.creation_job(job_id) else {
+    /// Sends plain-language feedback about what to add or change in the contract.
+    pub fn creation_feedback(&mut self, job_id: &str) {
+        let key = format!("creation.feedback.{job_id}");
+        let message = self.input_text(&key).trim().to_string();
+        if message.is_empty() || !self.begin_action(format!("creation-feedback:{job_id}")) {
             return;
-        };
-        let active: Vec<(String, bool)> = job
-            .active_items()
-            .map(|item| (item.id.clone(), item.outward))
-            .collect();
-        let mut items = Vec::new();
-        for (id, outward) in active {
-            let text = self
-                .input_text(&format!("creation.item.{job_id}.{id}"))
-                .trim()
-                .to_string();
-            if !text.is_empty() {
-                items.push(ContractItemInput {
-                    id: Some(id),
-                    text,
-                    outward,
-                });
-            }
         }
-        if self.creation_adding.as_deref() == Some(job_id) {
-            let text = self
-                .input_text(&format!("creation.new.{job_id}"))
-                .trim()
-                .to_string();
-            if !text.is_empty() {
-                items.push(ContractItemInput {
-                    id: None,
-                    text,
-                    outward: false,
-                });
-            }
-        }
+        self.inputs.insert(key, TextEdit::default());
+        self.send(Command::CreationFeedback {
+            job_id: job_id.to_string(),
+            message,
+        });
+    }
+
+    /// Approves the contract of one creation or revision job.
+    pub fn creation_approve(&mut self, job_id: &str) {
         self.dispatch(
             format!("creation-approve:{job_id}"),
             Command::CreationApprove {
                 job_id: job_id.to_string(),
-                items,
             },
         );
     }
@@ -827,7 +785,6 @@ fn poll(state: &mut Ui, now: f64, tx: &mut Tx) -> bool {
                 state.focus = state.snapshot.focus.clone();
                 sync_rename_field(state);
                 seed_fields(state);
-                sync_creation_fields(state);
                 sync_preview_images(state);
                 changed = true;
             }
@@ -916,32 +873,6 @@ fn sync_rename_field(state: &mut Ui) {
     if state.rename_for.as_deref() != Some(session.id.as_str()) {
         state.rename_title = TextEdit::new(session.title.clone());
         state.rename_for = Some(session.id.clone());
-    }
-}
-
-/// Fills the creation item inputs when a job's contract revision changes.
-fn sync_creation_fields(state: &mut Ui) {
-    for job in &state.snapshot.creation {
-        if job.items.is_empty() {
-            continue;
-        }
-        if state.creation_seeded.get(&job.id).copied() == Some(job.revision) {
-            continue;
-        }
-        for item in &job.items {
-            if item.status != "active" {
-                continue;
-            }
-            let key = format!("creation.item.{}.{}", job.id, item.id);
-            state.inputs.insert(key, TextEdit::new(item.text.clone()));
-        }
-        state
-            .inputs
-            .insert(format!("creation.new.{}", job.id), TextEdit::default());
-        if state.creation_adding.as_deref() == Some(job.id.as_str()) {
-            state.creation_adding = None;
-        }
-        state.creation_seeded.insert(job.id.clone(), job.revision);
     }
 }
 

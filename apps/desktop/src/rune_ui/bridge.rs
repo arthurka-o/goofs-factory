@@ -13,7 +13,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 use crate::agent::service::AgentService;
 use crate::core::AppState;
-use crate::creation::contract::{ContractItemInput, ContractItemStatus};
+use crate::creation::contract::ContractItemStatus;
 use crate::creation::jobs::{CreationJob, CreationMode};
 use crate::creation::service::{StartCreationRequest, StartRevisionRequest};
 use crate::goofs::manifest::{GoofOrigin, GoofRecord};
@@ -61,9 +61,12 @@ pub enum Command {
     CreationStart {
         description: String,
     },
+    CreationFeedback {
+        job_id: String,
+        message: String,
+    },
     CreationApprove {
         job_id: String,
-        items: Vec<ContractItemInput>,
     },
     CreationNarrow {
         job_id: String,
@@ -513,7 +516,10 @@ impl Worker {
             Command::SetSetting { key, value } => self.set_setting(&key, &value),
             Command::CreateGoof { source_id } => self.create_goof(&source_id),
             Command::CreationStart { description } => self.creation_start(&description),
-            Command::CreationApprove { job_id, items } => self.creation_approve(&job_id, items),
+            Command::CreationFeedback { job_id, message } => {
+                self.creation_feedback(&job_id, &message)
+            }
+            Command::CreationApprove { job_id } => self.creation_approve(&job_id),
             Command::CreationNarrow { job_id } => self.creation_narrow(&job_id),
             Command::CreationCancel { job_id } => self.creation_cancel(&job_id),
             Command::CreationResume { job_id } => self.creation_resume(&job_id),
@@ -861,26 +867,28 @@ impl Worker {
         }
     }
 
-    fn creation_approve(&mut self, job_id: &str, items: Vec<ContractItemInput>) -> Vec<Notice> {
-        let check = self.state.services().creation.edit_contract(job_id, items);
-        match check {
-            Ok(edit) if !edit.problems.is_empty() => {
+    fn creation_feedback(&mut self, job_id: &str, message: &str) -> Vec<Notice> {
+        match self
+            .state
+            .services()
+            .creation
+            .refine_contract(job_id, message)
+        {
+            Ok(_) => {
                 self.invalidate();
-                return Vec::new();
-            }
-            Ok(edit) => {
-                if edit.changed() {
-                    self.invalidate();
-                }
+                Vec::new()
             }
             Err(error) => {
                 self.invalidate();
-                return vec![Notice::error(
-                    "The sentences were not checked",
+                vec![Notice::error(
+                    "The update was not applied",
                     error.to_string(),
-                )];
+                )]
             }
         }
+    }
+
+    fn creation_approve(&mut self, job_id: &str) -> Vec<Notice> {
         match self.state.services().creation.approve_contract(job_id) {
             Ok(_) => {
                 self.invalidate();
