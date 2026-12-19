@@ -11,6 +11,9 @@ const SCENE_ERROR_PATTERN = /invalid message|unknown scene spec field|generation
 async function openOverlay(browser, url) {
   const page = await browser.newPage();
   const errors = [];
+  page.on("response", response => {
+    if (response.status() === 404) errors.push(new URL(response.url()).pathname === "/favicon.ico" ? "missing favicon" : "missing overlay resource");
+  });
   page.on("pageerror", (error) => errors.push("pageerror: " + error.message));
   page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
   const response = await page.goto(url, { waitUntil: "load" });

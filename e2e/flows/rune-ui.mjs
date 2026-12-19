@@ -93,7 +93,7 @@ export default async function run() {
     assert(!palette.texts.join("\n").toLowerCase().includes("new session"), "the command palette has no session wording");
     assert(palette.paletteLabel === "Go to Dashboard", "the palette starts on its first command");
     const down = await desktop.rpc("ui.key", { key: "ArrowDown" });
-    assert(down.paletteSelected === 1 && down.paletteLabel === "Go to Library", "ArrowDown moves the palette selection");
+    assert(down.paletteSelected === 1 && down.paletteLabel === "Go to Workbench", "ArrowDown moves the palette selection");
     const up = await desktop.rpc("ui.key", { key: "ArrowUp" });
     assert(up.paletteSelected === 0 && up.paletteLabel === "Go to Dashboard", "ArrowUp moves the palette selection back");
     const end = await desktop.rpc("ui.key", { key: "End" });
