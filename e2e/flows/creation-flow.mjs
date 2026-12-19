@@ -899,7 +899,7 @@ async function caseCreationUi() {
       await desktop.rpc("ui.click", { target: "key:dashboard.prompt" });
       await desktop.rpc("ui.key", { key: "Enter" });
       const review = await waitUi(
-        (snap) => snap.screen === "Creating a goof" && snap.creation.some((job) => job.mode === "create" && job.stage === "awaiting_contract"),
+        (snap) => snap.screen === "Workbench" && snap.creation.some((job) => job.mode === "create" && job.stage === "awaiting_contract"),
         "creation contract review",
         15000
       );
@@ -907,24 +907,20 @@ async function caseCreationUi() {
       const job = review.creation.find((item) => item.mode === "create");
       assert(job.items.length === 1 && job.items[0].text === PROMPT_ITEM, "the creation UI shows the interpreted behaviour");
       assert(review.texts.includes("Check what your goof will do"), "the creation UI renders the contract review");
+      assert(!review.texts.includes("Continue review"), "review reuses the Workbench detail instead of a separate screen");
+      await desktop.rpc("ui.click", { target: "Dashboard" });
+      await waitUi((snap) => snap.screen === "Dashboard", "back to dashboard", 5000);
       await desktop.rpc("ui.click", { target: "Workbench" });
-      const workbench = await waitUi(
-        (snap) => snap.screen === "Workbench" && snap.texts.includes("Continue review"),
-        "workbench shows unfinished work",
+      const returned = await waitUi(
+        (snap) => snap.screen === "Workbench" && snap.texts.includes("Check what your goof will do"),
+        "workbench keeps the unfinished review",
         5000
       );
-      assertA11y(workbench, "Workbench");
+      assertA11y(returned, "Workbench");
       assert(
-        workbench.texts.includes("chats raise the score") && workbench.texts.includes("Goof creation"),
-        "the Workbench lists and describes the unfinished creation"
+        returned.texts.includes("chats raise the score"),
+        "the Workbench lists and shows the unfinished creation"
       );
-      await desktop.rpc("ui.click", { target: "Continue review" });
-      const resumed = await waitUi(
-        (snap) => snap.screen === "Creating a goof" && snap.texts.includes("Check what your goof will do"),
-        "workbench resumes the creation review",
-        5000
-      );
-      assertA11y(resumed, "Resumed creation review");
       await desktop.rpc("ui.click", { target: "Add sentence" });
       const adding = await waitUi(
         (snap) => snap.texts.includes("New sentence") && snap.creation.some((item) => item.id === job.id),
@@ -954,7 +950,7 @@ async function caseCreationUi() {
       await desktop.rpc("ui.setInput", { key: "creation.item." + job.id + ".item-1", value: "When someone chats, the goof adds one point." });
       await desktop.rpc("ui.click", { target: "Approve & build" });
       const done = await waitUi(
-        (snap) => snap.creation.some((item) => item.id === job.id && item.stage === "done"),
+        (snap) => snap.screen === "Workbench" && snap.creation.some((item) => item.id === job.id && item.stage === "done"),
         "creation UI build done",
         45000
       );

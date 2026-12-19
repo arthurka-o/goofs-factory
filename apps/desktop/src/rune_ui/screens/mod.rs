@@ -23,7 +23,6 @@ pub enum Screen {
     Workbench,
     Library,
     Studio,
-    Customize,
     Settings,
 }
 
@@ -35,7 +34,6 @@ impl Screen {
             Screen::Workbench => "Workbench",
             Screen::Library => "Library",
             Screen::Studio => "Goof Studio",
-            Screen::Customize => "Creating a goof",
             Screen::Settings => "Settings",
         }
     }
@@ -47,7 +45,6 @@ impl Screen {
             Screen::Workbench => "",
             Screen::Library => "",
             Screen::Studio => "",
-            Screen::Customize => "",
             Screen::Settings => "\u{2318},",
         }
     }
@@ -60,7 +57,6 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
         Screen::Workbench => workbench::view(state, pal, layout),
         Screen::Library => library::view(state, pal, layout),
         Screen::Studio => studio::view(state, pal, layout),
-        Screen::Customize => customize::view(state, pal, layout),
         Screen::Settings => settings::view(state, pal, layout),
     };
     page.key(state.screen.label())

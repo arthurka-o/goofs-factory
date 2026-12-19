@@ -471,7 +471,8 @@ impl Ui {
         self.focus.goof_id = None;
         self.focus.instance_id = None;
         self.focus.creation_id = None;
-        self.goto(Screen::Customize);
+        self.workbench_selected = None;
+        self.goto(Screen::Workbench);
         self.send(Command::CreationStart {
             description: prompt,
         });
@@ -505,11 +506,6 @@ impl Ui {
             .iter()
             .filter(|job| job.mode == "revise" && job.goof_id.as_deref() == Some(goof_id))
             .max_by_key(|job| job.updated_at)
-    }
-
-    /// Whether any creation job currently holds a target lock.
-    pub fn has_open_creation(&self) -> bool {
-        self.snapshot.creation.iter().any(CreationRow::is_open)
     }
 
     /// The latest creation job bound to one goof.
@@ -698,24 +694,6 @@ impl Ui {
                 job_id: job_id.to_string(),
             },
         );
-    }
-
-    /// Focuses one creation job and returns to its review or progress screen.
-    pub fn open_creation(&mut self, job_id: &str) {
-        let Some(job) = self.creation_job(job_id).cloned() else {
-            return;
-        };
-        let goof_id = job.goof_id.clone();
-        self.focus.creation_id = Some(job_id.to_string());
-        self.focus.goof_id = goof_id.clone();
-        self.focus.session_id = None;
-        self.send(Command::Focus {
-            session_id: None,
-            goof_id,
-            instance_id: self.focus.instance_id.clone(),
-            creation_id: Some(job_id.to_string()),
-        });
-        self.goto(Screen::Customize);
     }
 
     /// Selects one creation job in the Workbench history.

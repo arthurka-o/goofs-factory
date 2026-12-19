@@ -1,14 +1,12 @@
 //! The Workbench: history of goof work and agent sessions, with a way back into unfinished jobs.
 
 use rune::{El, col, el, row, text};
-use serde_json::Value;
 
 use crate::rune_ui::app::page_header;
 use crate::rune_ui::model::{CreationRow, SessionRow};
 use crate::rune_ui::theme::{BUBBLE, Pal, ROW_RADIUS, Tone, UI, UI_MED, UI_SMALL};
 use crate::rune_ui::widgets::{
-    Clickable, badge, button, divider, empty, neutral_button, prose, section, status_dot,
-    titled_card,
+    Clickable, badge, button, divider, empty, neutral_button, section, status_dot, titled_card,
 };
 use crate::rune_ui::{Layout, Screen, Ui};
 
@@ -43,12 +41,13 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
     } else {
         row()
             .w_full()
+            .h_full()
             .min_w(0.0)
             .min_h(0.0)
             .gap(10.0)
             .items_start()
-            .child(history.w(290.0).shrink())
-            .child(detail.grow(1.0).min_w(0.0))
+            .child(history.w(290.0).shrink().h_full().min_h(0.0))
+            .child(detail.grow(1.0).min_w(0.0).h_full().min_h(0.0))
     };
     col()
         .w_full()
@@ -238,144 +237,32 @@ fn detail_pane(
     sessions: &[&SessionRow],
     selected: Option<&str>,
 ) -> El {
-    let Some(key) = selected else {
-        return empty(
+    let content = if let Some(key) = selected {
+        if let Some(id) = key.strip_prefix("creation:")
+            && let Some(job) = jobs.iter().find(|job| job.id == id)
+        {
+            super::customize::detail(state, pal, job)
+        } else if let Some(id) = key.strip_prefix("session:")
+            && let Some(session) = sessions.iter().find(|session| session.id == id)
+        {
+            session_detail(state, pal, session)
+        } else {
+            empty(pal, "That item is no longer available.")
+        }
+    } else {
+        empty(
             pal,
             "Nothing in the Workbench yet. Ask for a goof on the Dashboard.",
-        );
+        )
     };
-    if let Some(id) = key.strip_prefix("creation:")
-        && let Some(job) = jobs.iter().find(|job| job.id == id)
-    {
-        return job_detail(state, pal, job);
-    }
-    if let Some(id) = key.strip_prefix("session:")
-        && let Some(session) = sessions.iter().find(|session| session.id == id)
-    {
-        return session_detail(state, pal, session);
-    }
-    empty(pal, "That item is no longer available.")
-}
-
-fn job_detail(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
-    let title = if job.mode == "revise" {
-        "Change request"
-    } else {
-        "Goof creation"
-    };
-    let description = if job.description.trim().is_empty() {
-        "No description saved.".to_string()
-    } else {
-        job.description.clone()
-    };
-    let mut out = titled_card(pal, title, Some(&description));
-    let mut meta = row()
+    col()
         .w_full()
+        .h_full()
         .min_w(0.0)
-        .gap(6.0)
+        .min_h(0.0)
         .items_center()
-        .flex_wrap()
-        .child(badge(pal, stage_label(&job.stage), stage_tone(&job.stage)))
-        .child(badge(pal, mode_label(&job.mode), Tone::Muted))
-        .child(
-            text(format!("Updated {}", age_label(state.now, job.updated_at)))
-                .font(UI_SMALL)
-                .color(pal.text_muted),
-        );
-    if let Some(goof_id) = job.goof_id.as_deref() {
-        meta = meta.child(
-            text(format!("Goof {goof_id}"))
-                .font(UI_SMALL)
-                .color(pal.text_muted),
-        );
-    }
-    out = out.child(meta);
-    if let Some(hint) = stage_hint(&job.stage) {
-        out = out.child(status_dot(pal, hint, stage_tone(&job.stage)));
-    }
-    if let Some(error) = job.error.as_deref() {
-        out = out.child(
-            text(error.to_string())
-                .font(UI_SMALL)
-                .color(pal.danger_fg)
-                .w_full()
-                .min_w(0.0)
-                .wrap(),
-        );
-    }
-    for key in ["summary", "reply", "reason", "missing", "buildable"] {
-        if let Some(value) = result_text(&job.result, key) {
-            out = out.child(section(pal, result_label(key)));
-            out = out.child(prose(pal, value));
-        }
-    }
-    let active: Vec<_> = job.active_items().collect();
-    if !active.is_empty() {
-        out = out.child(section(pal, "BEHAVIOUR SENTENCES"));
-        for (index, item) in active.iter().enumerate() {
-            out = out.child(
-                row()
-                    .w_full()
-                    .min_w(0.0)
-                    .gap(6.0)
-                    .items_start()
-                    .child(
-                        text(format!("{}", index + 1))
-                            .font(UI_SMALL)
-                            .color(pal.text_faint)
-                            .shrink(),
-                    )
-                    .child(
-                        text(item.text.clone())
-                            .font(UI_SMALL)
-                            .color(pal.text)
-                            .grow(1.0)
-                            .min_w(0.0)
-                            .wrap(),
-                    ),
-            );
-        }
-    }
-    let removed: Vec<_> = job
-        .items
-        .iter()
-        .filter(|item| item.status == "removed")
-        .collect();
-    if !removed.is_empty() {
-        out = out.child(section(pal, "REMOVED"));
-        for item in removed {
-            out = out.child(status_dot(
-                pal,
-                &format!("Removed: {}", snippet(&item.text, 72)),
-                Tone::Muted,
-            ));
-        }
-    }
-    let mut actions = row()
-        .w_full()
-        .min_w(0.0)
-        .gap(8.0)
-        .items_center()
-        .flex_wrap()
-        .child(el().grow(1.0));
-    let id = job.id.clone();
-    if let Some(label) = continue_label(&job.stage) {
-        actions = actions.child(button(pal, label).on_press(move |s: &mut Ui| {
-            s.open_creation(&id);
-        }));
-    }
-    if let Some(goof_id) = job.goof_id.clone() {
-        actions = actions.child(
-            neutral_button(pal, "Open goof").on_press(move |s: &mut Ui| s.open_goof(&goof_id)),
-        );
-    }
-    if continue_label(&job.stage).is_none() && job.goof_id.is_none() {
-        actions = actions.child(
-            neutral_button(pal, "Start a new goof")
-                .on_press(|s: &mut Ui| s.goto(Screen::Dashboard)),
-        );
-    }
-    out.child(divider(pal)).child(actions)
+        .scroll(rune::ScrollSpec::default())
+        .child(content.max_w(760.0).w_full().min_w(0.0))
 }
 
 fn session_detail(state: &Ui, pal: &Pal, session: &SessionRow) -> El {
@@ -483,25 +370,6 @@ fn session_detail(state: &Ui, pal: &Pal, session: &SessionRow) -> El {
     out
 }
 
-fn result_text<'a>(result: &'a Value, key: &str) -> Option<&'a str> {
-    result
-        .get(key)
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-}
-
-fn result_label(key: &str) -> &'static str {
-    match key {
-        "summary" => "SUMMARY",
-        "reply" => "REPLY",
-        "reason" => "REASON",
-        "missing" => "MISSING",
-        "buildable" => "WHAT CAN BE BUILT",
-        _ => "RESULT",
-    }
-}
-
 fn mode_label(mode: &str) -> &'static str {
     if mode == "revise" { "Change" } else { "Create" }
 }
@@ -539,30 +407,6 @@ fn session_tone(status: &str) -> Tone {
         "failed" | "error" => Tone::Danger,
         "running" | "active" => Tone::Info,
         _ => Tone::Muted,
-    }
-}
-
-fn stage_hint(stage: &str) -> Option<&'static str> {
-    match stage {
-        "awaiting_contract" => Some("Waiting for you to approve the behaviour sentences."),
-        "blocked" => Some("Waiting for you to choose a narrower request."),
-        "interrupted" => Some("The app closed before this finished. Continue to resume it."),
-        "interpreting" | "accepting" | "building" | "verifying" => {
-            Some("Still working in the background.")
-        }
-        "failed" => Some("This work stopped before it finished."),
-        "cancelled" => Some("This work was cancelled."),
-        _ => None,
-    }
-}
-
-fn continue_label(stage: &str) -> Option<&'static str> {
-    match stage {
-        "awaiting_contract" => Some("Continue review"),
-        "blocked" => Some("Review options"),
-        "interrupted" => Some("Continue interrupted work"),
-        "interpreting" | "accepting" | "building" | "verifying" => Some("View progress"),
-        _ => None,
     }
 }
 
