@@ -1,4 +1,4 @@
-import { AudioBridge, type AudioEvent } from "./audio.js";
+import { AudioBridge, type AudioEvent, type AudioVoiceState } from "./audio.js";
 import { generateNonce, parseBootConfig, readBootConfig, type OverlayBootConfig } from "./config.js";
 import {
   SHELL_CONFIG_ELEMENT_ID,
@@ -36,6 +36,7 @@ export interface OverlayShellApi {
   getBackend(): SceneBackendKind | null;
   getAudioCalls(): { cue: string; at: number }[];
   getAudioEvents(): AudioEvent[];
+  getAudioState(): { voiceCount: number; voices: AudioVoiceState[] };
   getRev(): number;
   isReady(): boolean;
   setState(state: JsonValue, rev?: number): void;
@@ -446,6 +447,10 @@ export async function bootShell(options: ShellOptions = {}): Promise<OverlayShel
     getBackend: () => renderer.backend,
     getAudioCalls: () => audio.calls.slice(),
     getAudioEvents: () => audioEvents.slice(),
+    getAudioState: () => ({
+      voiceCount: audio.voiceCount,
+      voices: audio.voiceStates(),
+    }),
     getRev: () => rev,
     isReady: () => ready,
     setState: (next: JsonValue, nextRev?: number) => publishState(next, nextRev ?? rev + 1),

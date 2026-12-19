@@ -96,6 +96,28 @@ function safeStateValue(value) {
   return "<object>";
 }
 
+function stateExpectations(expectState) {
+  if (!expectState) return [];
+  if (Array.isArray(expectState)) return expectState;
+  if (Array.isArray(expectState.paths)) return expectState.paths;
+  return [expectState];
+}
+
+function stateChecksPass(checks, baseline, latest) {
+  const target = (state, path) => (state ? (path ? getPath(state, path) : state) : undefined);
+  return checks.every((check) => {
+    const before = target(baseline, check.path);
+    const after = target(latest, check.path);
+    if (check.changes === true) return JSON.stringify(before) !== JSON.stringify(after);
+    if (check.increases === true) {
+      return typeof before === "number" && typeof after === "number" && after > before;
+    }
+    if ("equals" in check) return matches(after, check.equals);
+    if ("notEquals" in check) return !matches(after, check.notEquals);
+    return true;
+  });
+}
+
 export async function runLiveSmoke(options = {}) {
   const scenario = options.scenario ? JSON.parse(readFileSync(scenarioPath(options.scenario), "utf8")) : null;
   if (options["send-chat"] === true) throw new Error("--send-chat needs TEXT");
@@ -131,6 +153,11 @@ export async function runLiveSmoke(options = {}) {
   let stats = null;
   let failure = null;
   const seenTypes = new Set();
+  const checks = stateExpectations(
+    scenario?.expect?.state ?? (scenario?.expect?.changes ? [{ changes: true }] : null),
+  );
+  const requiredTypes = Array.isArray(scenario?.expect?.messageTypes) ? scenario.expect.messageTypes : [];
+  const requiredHealthKinds = Array.isArray(scenario?.expect?.healthKinds) ? scenario.expect.healthKinds : [];
   try {
     browser = await launchBrowser();
     opened = await openOverlayPage(browser, pageUrl, { timeoutMs: timeout, secrets });
@@ -204,28 +231,33 @@ export async function runLiveSmoke(options = {}) {
         }
       }
     }
-    if (!failure && sendChat !== undefined && scenario?.expect?.state?.path) {
-      const path = scenario.expect.state.path;
-      const expectation = scenario.expect.state;
-      const target = (state) => (state ? getPath(state, path) : undefined);
-      if (expectation.increases) {
-        const advanced = await waitUntil(() => {
-          const before = target(baselineState);
-          const after = target(latestState);
-          return typeof before === "number" && typeof after === "number" && after > before;
-        }, timeout);
-        if (!advanced) failure = "state " + path + " did not increase before timeout";
-      } else if ("equals" in expectation) {
-        const matched = await waitUntil(() => matches(target(latestState), expectation.equals), timeout);
-        if (!matched) failure = "state " + path + " did not equal the expected value before timeout";
+    if (!failure && (checks.length > 0 || requiredTypes.length > 0)) {
+      const ready = await waitUntil(
+        () => stateChecksPass(checks, baselineState, latestState) && requiredTypes.every((type) => seenTypes.has(type)),
+        timeout,
+      );
+      if (!ready) {
+        if (checks.length > 0 && !stateChecksPass(checks, baselineState, latestState)) {
+          failure = "state expectations were not met before timeout";
+        } else {
+          failure = "expected overlay messages were not observed before timeout";
+        }
       }
     }
     if (audioBuffer) {
       stats = parseWav(audioBuffer);
       const audioExpectation = scenario?.expect?.audio ?? { nonSilent: true };
-      if (sendChat !== undefined && audioExpectation.nonSilent !== false) {
+      if (sendChat !== undefined || scenario?.expect?.audio) {
         if (!stats.valid) failure = failure ?? "the received audio is not a readable WAV: " + stats.reason;
-        else if (stats.silent) failure = failure ?? "the received audio is silent";
+        else {
+          if (audioExpectation.format && audioExpectation.format !== "wav" && stats.format !== audioExpectation.format) {
+            failure = failure ?? "the received audio format is " + stats.format + ", expected " + audioExpectation.format;
+          }
+          if (audioExpectation.nonSilent !== false && stats.silent) failure = failure ?? "the received audio is silent";
+          if (typeof audioExpectation.minDurationSec === "number" && stats.durationSec < audioExpectation.minDurationSec) {
+            failure = failure ?? "the received audio is shorter than expected";
+          }
+        }
       }
       if (options.wav) {
         const wavPath = resolve(options.wav);
@@ -235,17 +267,26 @@ export async function runLiveSmoke(options = {}) {
       }
     }
     const info = await collectOverlay(opened.page, secrets).catch(() => ({}));
+    if (!failure && requiredTypes.length > 0) {
+      const missing = requiredTypes.filter((type) => !seenTypes.has(type));
+      if (missing.length > 0) failure = "expected overlay messages were not observed: " + missing.join(", ");
+    }
+    if (!failure && requiredHealthKinds.length > 0) {
+      const kinds = new Set((info.health ?? []).map((event) => event.kind));
+      const missing = requiredHealthKinds.filter((kind) => !kinds.has(kind));
+      if (missing.length > 0) failure = "expected overlay health kinds were not observed: " + missing.join(", ");
+    }
     const errors = [...opened.errors];
     if (info.overlayError) errors.push(redactText("overlay: " + info.overlayError, secrets));
     if (!failure && errors.length > 0) failure = "overlay reported errors";
     let stateSummary = null;
     if (baselineState || latestState) {
-      const path = scenario?.expect?.state?.path;
-      if (path) {
+      const single = scenario?.expect?.state?.path ? scenario.expect.state : null;
+      if (single?.path) {
         stateSummary = {
-          path,
-          before: safeStateValue(getPath(baselineState, path)),
-          after: safeStateValue(getPath(latestState, path)),
+          path: single.path,
+          before: safeStateValue(getPath(baselineState, single.path)),
+          after: safeStateValue(getPath(latestState, single.path)),
         };
       } else {
         const keys = Array.from(new Set([...Object.keys(baselineState ?? {}), ...Object.keys(latestState ?? {})])).sort();
@@ -262,7 +303,14 @@ export async function runLiveSmoke(options = {}) {
       overlayError: info.overlayError ?? opened.overlayError ?? null,
       phase: info.phase ?? null,
       errors: opened.errors,
+      console: opened.diagnostics?.console ?? [],
+      pageErrors: opened.diagnostics?.pageErrors ?? [],
+      requestFailures: opened.diagnostics?.requestFailures ?? [],
+      assetResponses: opened.diagnostics?.assetResponses ?? [],
+      config: info.config ?? null,
       health: info.health ?? [],
+      scenes: info.scenes ?? [],
+      audioState: info.audioState ?? null,
       audioEvents: info.audioEvents ?? [],
       audioCalls: info.audioCalls ?? [],
       audio: {

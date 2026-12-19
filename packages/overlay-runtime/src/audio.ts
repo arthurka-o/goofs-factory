@@ -24,9 +24,15 @@ export interface AudioEngineOptions {
   readonly onEvent?: (event: AudioEvent) => void;
 }
 
+export interface AudioVoiceState {
+  readonly cue: string;
+  readonly loop: boolean;
+}
+
 interface Voice {
   readonly id: number;
   readonly cue: string;
+  readonly loop: boolean;
   readonly source: AudioBufferSourceNode | HTMLAudioElement;
   readonly stop: () => void;
 }
@@ -48,6 +54,13 @@ export class AudioBridge {
 
   get voiceCount(): number {
     return this.#voices.size;
+  }
+
+  voiceStates(): AudioVoiceState[] {
+    return [...this.#voices.values()].map((voice) => ({
+      cue: voice.cue,
+      loop: voice.loop,
+    }));
   }
 
   async play(
@@ -72,45 +85,36 @@ export class AudioBridge {
     supplied: ArrayBuffer | null,
   ): Promise<AudioResult> {
     const at = Date.now();
-    if (!this.#options.enabled) {
-      this.#record(cue, at, false, "blocked");
-      return { ok: false, code: "blocked" };
-    }
-    if (cue.length === 0 || cue.length > 256) {
-      this.#record(cue, at, false, "bad_cue");
-      return { ok: false, code: "bad_cue" };
-    }
-    if (!supplied && !this.#options.cues.includes(cue)) {
-      this.#record(cue, at, false, "denied");
-      return { ok: false, code: "denied" };
-    }
+    if (!this.#options.enabled) return this.#fail(cue, at, "blocked");
+    if (cue.length === 0 || cue.length > 256) return this.#fail(cue, at, "bad_cue");
+    if (!supplied && !this.#options.cues.includes(cue)) return this.#fail(cue, at, "denied");
     const maxStarts = this.#options.maxStartsPerSecond ?? 8;
     const maxVoices = this.#options.maxConcurrentVoices ?? 4;
     this.#starts = this.#starts.filter((stamp) => at - stamp < 1000);
     if (this.#starts.length >= maxStarts || this.#voices.size >= maxVoices) {
-      this.#record(cue, at, false, "rate_limited");
-      return { ok: false, code: "rate_limited" };
+      return this.#fail(cue, at, "rate_limited");
     }
     this.#starts.push(at);
 
     const bytes = supplied ?? (await this.#options.fetchCue(cue));
-    if (!bytes) {
-      this.#record(cue, at, false, "not_found");
-      return { ok: false, code: "not_found" };
-    }
+    if (!bytes) return this.#fail(cue, at, "not_found");
     const volume = options.volume ?? this.#volumes.get(cue) ?? 1;
     const fadeMs = options.fadeMs ?? 0;
     try {
       await this.#start(cue, bytes, volume, options.loop === true, fadeMs, options.mime);
     } catch (error) {
-      this.#record(cue, at, false, "unsupported");
-      this.#options.onEvent?.({ type: "play", cue, at, ok: false, code: "unsupported" });
       void error;
-      return { ok: false, code: "unsupported" };
+      return this.#fail(cue, at, "unsupported");
     }
     this.#record(cue, at, true, "played");
     this.#options.onEvent?.({ type: "play", cue, at, ok: true, code: "played" });
     return { ok: true, code: "played" };
+  }
+
+  #fail(cue: string, at: number, code: AudioCode): AudioResult {
+    this.#record(cue, at, false, code);
+    this.#options.onEvent?.({ type: "play", cue, at, ok: false, code });
+    return { ok: false, code };
   }
 
   stop(cue: string): AudioResult {
@@ -191,6 +195,7 @@ export class AudioBridge {
       const voice: Voice = {
         id,
         cue,
+        loop,
         source,
         stop: () => {
           try {
@@ -220,6 +225,7 @@ export class AudioBridge {
     const voice: Voice = {
       id,
       cue,
+      loop,
       source: element,
       stop: () => {
         element.pause();
