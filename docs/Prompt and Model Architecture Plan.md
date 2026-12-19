@@ -99,16 +99,31 @@ for coding. Bring architecture changes back to Arthur.
 | W5 — evaluation | Partial | 16 scripted cases check real prompt assembly and result handling, not live model quality or all builds. |
 | W6 — independent review | Partial | Three excerpt reviews: approval identity, partial usage and unsupported continuation. Complete recovery and rollout checks below. |
 
-**Verification.** `pnpm check` passed on the implementation. The creation, live-integrations
-and server filters passed locally. The first full run passed 15/17. Both failing flows passed
-individually after aligning the palette assertion with Workbench and adding 404 diagnostics.
-The intermittent restarted-overlay 404 remains unexplained. Full rerun started before the
-UI test edits; check its result separately. Use isolated PostgreSQL 17 for server flows.
+**Verification.** Handoff `9fce63d`; implementation `c7087c1`; UI checks `a6f4ee3`;
+scoped recovery `670bcd7`; manual bingo `c5ee9ef`; pinned restart audio `079eaab`.
+Fresh single-job `/target` build and `node scripts/check.mjs` passed. Targeted fresh
+`agent-codemode` and `creation-flow` passed on `670bcd7`/`c5ee9ef`; `overlay-scene` passed
+on `079eaab` with audio before and after restart.
 
-**Next.** Exercise interruption at each durable boundary in a synthetic multi-call build,
-then add representative catalog builds and revisions with independent assertions. Verify
-gateway version and non-thinking mode only with permission. The desktop pins the configured
-route, not the upstream model behind the managed alias. No deployment or real provider run.
+**Full suite.** Fresh run 15/17. `security-behavior` failed with bubblewrap absent in the
+worker. `server` failed on a 404 from a stale Dec 17 server, then passed separately after
+rebuilding and selecting `GOOFS_SERVER_BIN=/target/debug/goofs-server` and
+`GOOFS_EMBEDDED_POSTGRES_DIR=/target/audit/pg/package`. `desktop-server` passed the full
+suite but failed a filtered rerun on the state contract; confirm in a fully provisioned
+environment. Require a clean full rerun under bubblewrap with fresh selected binaries
+before rollout.
+
+**Scope limits.** Seeded SQLite checkpoints and scripted restart tests cover seeded and
+scripted recovery paths, not native crash recovery. Scripted catalog tests check prompt
+assembly and result handling, not real model quality or all builds. Pending: interruption
+at each durable boundary in a synthetic multi-call build, representative catalog builds and
+revisions with independent assertions, and the rollout checks below.
+
+**Next.** Use browser test sandbox env `LD_LIBRARY_PATH=/target/audit/sysroot/usr/lib/x86_64-linux-gnu`,
+`PLAYWRIGHT_BROWSERS_PATH=/target/audit/pw-browsers`, `CARGO_HOME=/target/cargo-home`.
+Use isolated PostgreSQL 17 for server flows. Verify gateway version and non-thinking mode
+only with permission. The desktop pins the configured route, not the upstream model behind
+the managed alias. No deployment or real provider run.
 
 ### W0–W1: establish the boundaries first
 
