@@ -850,6 +850,7 @@ async function caseCreationUi() {
         },
         {
           outcome: "delta",
+          name: "Cheer Counter",
           reply: "I made every cheer add five points.",
           changes: [
             {
@@ -913,9 +914,11 @@ async function caseCreationUi() {
       );
       assertA11y(returned, "Workbench");
       assert(
-        returned.texts.includes("chats raise the score"),
-        "the Workbench lists and shows the unfinished creation"
+        returned.texts.includes("chats raise the score") && returned.texts.includes("Score Counter"),
+        "the Workbench lists the generated goof name and shows the unfinished creation"
       );
+      const namedJob = returned.creation.find((item) => item.id === job.id);
+      assert(namedJob.name === "Score Counter", "the creation snapshot carries the generated name");
       assert(!returned.texts.includes("Add sentence"), "review does not ask the streamer to edit specification sentences");
       const feedbackKey = "creation.feedback." + job.id;
       await desktop.rpc("ui.setInput", { key: feedbackKey, value: "also make every cheer add five points" });
@@ -944,9 +947,12 @@ async function caseCreationUi() {
         15000
       );
       assertA11y(refined, "Refined review");
+      const refinedJob = refined.creation.find((item) => item.id === job.id);
+      assert(refinedJob.name === "Cheer Counter", "feedback can update the generated name");
       assert(
-        refined.texts.includes("When someone chats or cheers, the goof raises its score."),
-        "the updated behaviour is shown as plain language"
+        refined.texts.includes("Cheer Counter") &&
+          refined.texts.includes("When someone chats or cheers, the goof raises its score."),
+        "the updated name and behaviour are shown as plain language"
       );
       await desktop.rpc("ui.click", { target: "Approve & build" });
       const done = await waitUi(
@@ -957,6 +963,8 @@ async function caseCreationUi() {
       const doneJob = done.creation.find((item) => item.id === job.id);
       assert(doneJob.items[0].text === "When someone chats or cheers, the goof raises its score.", "approving builds the updated contract");
       assert(done.texts.includes("Your goof is ready"), "the creation UI shows the delivered goof");
+      const namedManifest = JSON.parse(readFileSync(join(desktop.profile, "workspace", "goofs", "chats-raise-the-score", "goof.json"), "utf8"));
+      assert(namedManifest.name === "Cheer Counter", "the built goof uses the regenerated name");
       const feedbackEvents = await desktop.rpc("creation.events", { jobId: job.id });
       assert(
         feedbackEvents.events.some((event) => event.kind === "contract_clarified") &&

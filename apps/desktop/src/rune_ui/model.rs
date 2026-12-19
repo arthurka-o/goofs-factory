@@ -212,6 +212,7 @@ pub struct CreationRow {
     pub id: String,
     pub draft_id: String,
     pub goof_id: Option<String>,
+    pub name: Option<String>,
     pub mode: String,
     pub stage: String,
     pub revision: u32,

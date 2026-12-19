@@ -410,6 +410,7 @@ impl CreationService {
         let base = job.base_contract.clone().ok_or_else(|| {
             GoofError::new("invalid_job", "the revision job has no base contract").with_path(job_id)
         })?;
+        let proposed_name = super::contract::clean_generated_name(Some(answer.name.as_str()));
         let outcome = normalize_revision(&base, answer)?;
         let now = now_ms();
         match outcome {
@@ -423,11 +424,14 @@ impl CreationService {
                 self.add_event(job_id, "answered", json!({ "length": length }))?;
             }
             RevisionOutcome::Delta {
-                contract,
+                mut contract,
                 changed_ids,
                 added_ids,
                 removed_ids,
             } => {
+                if let Some(name) = proposed_name {
+                    contract.name = Some(name);
+                }
                 job.contract_revision = contract.revision;
                 job.contract = Some(*contract);
                 job.result = Some(json!({
@@ -736,6 +740,7 @@ impl CreationService {
         let answer = parse_revision_answer(&text)?;
         let outcome_name = answer.outcome.trim().to_ascii_lowercase();
         let reply = answer.reply.trim().to_string();
+        let proposed_name = super::contract::clean_generated_name(Some(answer.name.as_str()));
         if matches!(
             outcome_name.as_str(),
             "answer" | "answered" | "no_change" | "clarify" | "question"
@@ -763,11 +768,14 @@ impl CreationService {
         let normalized = normalize_revision(&base_contract, answer)?;
         match normalized {
             RevisionOutcome::Delta {
-                contract,
+                mut contract,
                 changed_ids,
                 added_ids,
                 removed_ids,
             } => {
+                if let Some(name) = proposed_name {
+                    contract.name = Some(name);
+                }
                 let _guard = self.lock();
                 let mut job = self.load_job(job_id)?;
                 if job.stage != JobStage::AwaitingContract {

@@ -2643,6 +2643,11 @@ fn creation_row(job: CreationJob) -> CreationRow {
                 .collect()
         })
         .unwrap_or_default();
+    let name = job
+        .contract
+        .as_ref()
+        .and_then(|contract| contract.name.clone())
+        .filter(|name| !name.trim().is_empty());
     let (error, error_tag) = match job.error.as_ref() {
         Some(error) => (Some(error.to_string()), Some(error.tag.clone())),
         None => (None, None),
@@ -2651,6 +2656,7 @@ fn creation_row(job: CreationJob) -> CreationRow {
         id: job.id,
         draft_id: job.draft_id,
         goof_id: job.goof_id,
+        name,
         mode: match job.mode {
             CreationMode::Create => "create".to_string(),
             CreationMode::Revise => "revise".to_string(),

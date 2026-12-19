@@ -86,6 +86,8 @@ pub struct RevisionChange {
 pub struct RevisionAnswer {
     #[serde(default)]
     pub outcome: String,
+    #[serde(default)]
+    pub name: String,
     #[serde(default, alias = "answer", alias = "text")]
     pub reply: String,
     #[serde(default)]

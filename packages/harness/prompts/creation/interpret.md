@@ -82,7 +82,8 @@ specification:
 - When the message adds or changes behaviour, return `outcome: "delta"` with a short `reply`,
   the changed existing items in `changes`, removed ids in `removals`, and new sentences in
   `additions`. Reconcile contradictions yourself, including updating an earlier sentence when
-  the new information replaces part of it.
+  the new information replaces part of it. If the change alters what the goof mainly is, return an
+  updated 2 to 5 word Title Case `name`; otherwise keep the current name.
 - When the message only answers or asks something and no contract change is needed, return
   `outcome: "answer"` with `reply`.
 - When the goal is genuinely ambiguous and a guess could build the wrong thing, return
@@ -93,6 +94,7 @@ specification:
 
     {
       "outcome": "delta",
+      "name": "Adjustable Bingo Board",
       "reply": "I made the board size adjustable and kept marked squares when it changes.",
       "changes": [{ "id": "item-1", "text": "updated sentence", "outward": false }],
       "removals": [],
@@ -106,5 +108,7 @@ tests. Decide whether the message is only a question or explanation (`outcome: "
 answer in `reply`; nothing changes and no version is created) or asks for a change
 (`outcome: "delta"`). For a delta return only the changed ids in `changes` (`id`, `text`,
 `outward`), removed ids in `removals`, and new sentences in `additions` (`text`, `outward`).
-Use `blocked` or `narrow` as in creation mode when the change cannot be built. Keep the rest of
-the contract untouched unless the message asks to change it.
+When the delta changes the goof’s main behaviour, include an updated 2 to 5 word Title Case
+`name`; otherwise keep the current name. Use `blocked` or `narrow` as in creation mode when
+the change cannot be built. Keep the rest of the contract untouched unless the message asks to
+change it.
