@@ -220,6 +220,8 @@ pub struct Ui {
     pub renaming_goof: Option<String>,
     /// The creation contract revision seeded into the item inputs per job.
     creation_seeded: HashMap<String, u32>,
+    /// The creation job whose add-sentence field is open.
+    pub creation_adding: Option<String>,
     /// Decodes candidate preview screenshots off the window thread.
     pub image_cache: Option<ImageCache>,
     /// Decoded thumbnails of candidate preview screenshots, keyed by file path.
@@ -275,6 +277,7 @@ impl Ui {
             rename_for: None,
             renaming_goof: None,
             creation_seeded: HashMap::new(),
+            creation_adding: None,
             image_cache: None,
             preview_images: HashMap::new(),
         }
@@ -605,26 +608,22 @@ impl Ui {
         });
     }
 
-    /// Whether the contract inputs differ from the saved contract.
-    pub fn creation_dirty(&self, job_id: &str) -> bool {
-        let Some(job) = self.creation_job(job_id) else {
-            return false;
-        };
-        if !self
-            .input_text(&format!("creation.new.{job_id}"))
-            .trim()
-            .is_empty()
-        {
-            return true;
-        }
-        job.active_items().any(|item| {
-            let text = self.input_text(&format!("creation.item.{job_id}.{}", item.id));
-            text.trim() != item.text.trim()
-        })
+    /// Opens the add-sentence field of one creation contract.
+    pub fn creation_begin_add(&mut self, job_id: &str) {
+        self.creation_adding = Some(job_id.to_string());
     }
 
-    /// Saves the edited behaviour sentences of a contract.
-    pub fn creation_save(&mut self, job_id: &str, add_new: bool) {
+    /// Closes the add-sentence field and clears its text.
+    pub fn creation_cancel_add(&mut self, job_id: &str) {
+        if self.creation_adding.as_deref() == Some(job_id) {
+            self.creation_adding = None;
+        }
+        self.inputs
+            .insert(format!("creation.new.{job_id}"), TextEdit::default());
+    }
+
+    /// Checks any edited sentences, then approves the contract and starts the build.
+    pub fn creation_approve(&mut self, job_id: &str) {
         let Some(job) = self.creation_job(job_id) else {
             return;
         };
@@ -638,51 +637,32 @@ impl Ui {
                 .input_text(&format!("creation.item.{job_id}.{id}"))
                 .trim()
                 .to_string();
-            if text.is_empty() {
-                continue;
+            if !text.is_empty() {
+                items.push(ContractItemInput {
+                    id: Some(id),
+                    text,
+                    outward,
+                });
             }
-            items.push(ContractItemInput {
-                id: Some(id),
-                text,
-                outward,
-            });
         }
-        let new_key = format!("creation.new.{job_id}");
-        if add_new {
-            let text = self.input_text(&new_key).trim().to_string();
-            if text.is_empty() {
-                return;
+        if self.creation_adding.as_deref() == Some(job_id) {
+            let text = self
+                .input_text(&format!("creation.new.{job_id}"))
+                .trim()
+                .to_string();
+            if !text.is_empty() {
+                items.push(ContractItemInput {
+                    id: None,
+                    text,
+                    outward: false,
+                });
             }
-            items.push(ContractItemInput {
-                id: None,
-                text,
-                outward: false,
-            });
-        }
-        if !add_new && !self.creation_dirty(job_id) {
-            return;
-        }
-        if !self.begin_action(format!("creation-edit:{job_id}")) {
-            return;
-        }
-        if add_new {
-            self.inputs.insert(new_key, TextEdit::default());
-        }
-        self.send(Command::CreationEdit {
-            job_id: job_id.to_string(),
-            items,
-        });
-    }
-
-    /// Approves the contract of one creation or revision job.
-    pub fn creation_approve(&mut self, job_id: &str) {
-        if self.creation_dirty(job_id) {
-            return;
         }
         self.dispatch(
             format!("creation-approve:{job_id}"),
             Command::CreationApprove {
                 job_id: job_id.to_string(),
+                items,
             },
         );
     }
@@ -932,6 +912,9 @@ fn sync_creation_fields(state: &mut Ui) {
         state
             .inputs
             .insert(format!("creation.new.{}", job.id), TextEdit::default());
+        if state.creation_adding.as_deref() == Some(job.id.as_str()) {
+            state.creation_adding = None;
+        }
         state.creation_seeded.insert(job.id.clone(), job.revision);
     }
 }

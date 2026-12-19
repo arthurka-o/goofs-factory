@@ -61,12 +61,9 @@ pub enum Command {
     CreationStart {
         description: String,
     },
-    CreationEdit {
-        job_id: String,
-        items: Vec<ContractItemInput>,
-    },
     CreationApprove {
         job_id: String,
+        items: Vec<ContractItemInput>,
     },
     CreationNarrow {
         job_id: String,
@@ -516,8 +513,7 @@ impl Worker {
             Command::SetSetting { key, value } => self.set_setting(&key, &value),
             Command::CreateGoof { source_id } => self.create_goof(&source_id),
             Command::CreationStart { description } => self.creation_start(&description),
-            Command::CreationEdit { job_id, items } => self.creation_edit(&job_id, items),
-            Command::CreationApprove { job_id } => self.creation_approve(&job_id),
+            Command::CreationApprove { job_id, items } => self.creation_approve(&job_id, items),
             Command::CreationNarrow { job_id } => self.creation_narrow(&job_id),
             Command::CreationCancel { job_id } => self.creation_cancel(&job_id),
             Command::CreationResume { job_id } => self.creation_resume(&job_id),
@@ -865,35 +861,26 @@ impl Worker {
         }
     }
 
-    fn creation_edit(&mut self, job_id: &str, items: Vec<ContractItemInput>) -> Vec<Notice> {
-        match self.state.services().creation.edit_contract(job_id, items) {
-            Ok(edit) => {
+    fn creation_approve(&mut self, job_id: &str, items: Vec<ContractItemInput>) -> Vec<Notice> {
+        let check = self.state.services().creation.edit_contract(job_id, items);
+        match check {
+            Ok(edit) if !edit.problems.is_empty() => {
                 self.invalidate();
-                if !edit.problems.is_empty() {
-                    let detail = edit
-                        .problems
-                        .iter()
-                        .map(|problem| format!("{}: {}", problem.id, problem.reason))
-                        .collect::<Vec<_>>()
-                        .join("; ");
-                    vec![Notice::warning("Some sentences need a change", detail)]
-                } else if edit.changed() {
-                    vec![Notice::success(
-                        "Contract updated",
-                        format!("Revision {}", edit.contract.revision),
-                    )]
-                } else {
-                    Vec::new()
+                return Vec::new();
+            }
+            Ok(edit) => {
+                if edit.changed() {
+                    self.invalidate();
                 }
             }
-            Err(error) => vec![Notice::error(
-                "The contract was not updated",
-                error.to_string(),
-            )],
+            Err(error) => {
+                self.invalidate();
+                return vec![Notice::error(
+                    "The sentences were not checked",
+                    error.to_string(),
+                )];
+            }
         }
-    }
-
-    fn creation_approve(&mut self, job_id: &str) -> Vec<Notice> {
         match self.state.services().creation.approve_contract(job_id) {
             Ok(_) => {
                 self.invalidate();
