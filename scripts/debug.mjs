@@ -21,7 +21,7 @@ Commands:
   ui --script <scenario> [--profile new|copy|DIR] [--keep] [--timeout MS] [--allow-network]
   shot --preset NAME[,NAME] [--profile new|copy|DIR] [--out DIR] [--size WxH] [--keep]
   validate --source DIR [--keep]
-  create --prompt TEXT [--fixture FILE | --real-model --base-url URL --vendor NAME --model NAME] [--profile new|copy|DIR] [--keep] [--timeout MS]
+  create --prompt TEXT [--fixture FILE | --real-model --base-url URL --vendor NAME --model NAME | --managed --profile copy] [--profile new|copy|DIR] [--keep] [--timeout MS]
   tts [--scenario NAME] [--model ID] [--download] [--speak TEXT] [--expect-non-silent] [--wav PATH] [--profile new|copy|DIR] [--keep]
   overlay --instance ID [--live | --goof ID [--source DIR]] [--profile new|copy|DIR] [--eval EXPR] [--screenshot PATH] [--audio] [--keep]
   audio --file PATH [--expect-silent | --expect-non-silent] [--expect-clipped] [--expect-channels N] [--expect-rate N] [--expect-format pcm|float]
