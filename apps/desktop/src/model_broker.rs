@@ -102,7 +102,14 @@ impl AgentModelBroker for DesktopAgentModelBroker {
                 prompt.push_str(&format!("{}: {}\n", turn.role, turn.content));
             }
         }
+        if !request.tools.is_empty() {
+            prompt.push_str(&format!("Tools allowed: {}\n", request.tools.join(", ")));
+        }
         prompt.push_str(&format!("\nUser: {}\n", request.prompt));
+        if !request.tools.is_empty() {
+            prompt.push('\n');
+            prompt.push_str(&crate::agent::tool_schema_reference(&request.tools));
+        }
         let response = complete_llm_with(
             &self.core,
             &self.usage,

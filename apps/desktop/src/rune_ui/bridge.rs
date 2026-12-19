@@ -2647,6 +2647,13 @@ fn creation_row(job: CreationJob) -> CreationRow {
         .contract
         .as_ref()
         .and_then(|contract| contract.name.clone())
+        .or_else(|| {
+            job.result
+                .as_ref()
+                .and_then(|result| result.get("title"))
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
         .filter(|name| !name.trim().is_empty());
     let (error, error_tag) = match job.error.as_ref() {
         Some(error) => (Some(error.to_string()), Some(error.tag.clone())),

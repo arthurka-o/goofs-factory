@@ -303,10 +303,10 @@ impl CreationService {
         Ok(job)
     }
 
-    /// Starts a creation job and its interpret worker when a model is configured.
+    /// Starts a creation job with its fast title worker before interpretation.
     pub fn start_creation(&self, request: StartCreationRequest) -> GoofResult<CreationJob> {
         let job = self.create_job(request)?;
-        self.spawn_interpret(&job.id);
+        self.spawn_title(&job.id);
         Ok(job)
     }
 
@@ -410,7 +410,6 @@ impl CreationService {
         let base = job.base_contract.clone().ok_or_else(|| {
             GoofError::new("invalid_job", "the revision job has no base contract").with_path(job_id)
         })?;
-        let proposed_name = super::contract::clean_generated_name(Some(answer.name.as_str()));
         let outcome = normalize_revision(&base, answer)?;
         let now = now_ms();
         match outcome {
@@ -424,14 +423,11 @@ impl CreationService {
                 self.add_event(job_id, "answered", json!({ "length": length }))?;
             }
             RevisionOutcome::Delta {
-                mut contract,
+                contract,
                 changed_ids,
                 added_ids,
                 removed_ids,
             } => {
-                if let Some(name) = proposed_name {
-                    contract.name = Some(name);
-                }
                 job.contract_revision = contract.revision;
                 job.contract = Some(*contract);
                 job.result = Some(json!({
@@ -511,6 +507,13 @@ impl CreationService {
         let now = now_ms();
         match outcome {
             InterpretOutcome::Contract { name, items } => {
+                let name = name.or_else(|| {
+                    job.result
+                        .as_ref()
+                        .and_then(|result| result.get("title"))
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                });
                 let contract = Contract::new(
                     format!("contract-{}", job.id),
                     name,
@@ -718,7 +721,7 @@ impl CreationService {
             );
         }
         let tts = self.tts_metadata();
-        let (base_contract, prompt, system) = {
+        let (base_contract, prompt, system, allow_name) = {
             let _guard = self.lock();
             let job = self.load_job(job_id)?;
             if job.stage != JobStage::AwaitingContract {
@@ -732,15 +735,18 @@ impl CreationService {
                 GoofError::new("invalid_job", "the job has no contract to refine").with_path(job_id)
             })?;
             let history = review_messages(&job.result);
-            let prompt = review_prompt(&job, &contract, &history, message, &tts);
+            let allow_name = job.mode == CreationMode::Create;
+            let prompt = review_prompt(&job, &contract, &history, message, &tts, allow_name);
             let system = self.interpret_system();
-            (contract, prompt, system)
+            (contract, prompt, system, allow_name)
         };
         let text = self.call_model(job_id, CreationModelKind::Delta, system, prompt, 16_384)?;
         let answer = parse_revision_answer(&text)?;
         let outcome_name = answer.outcome.trim().to_ascii_lowercase();
         let reply = answer.reply.trim().to_string();
-        let proposed_name = super::contract::clean_generated_name(Some(answer.name.as_str()));
+        let proposed_name = allow_name
+            .then(|| super::contract::clean_generated_name(Some(answer.name.as_str())))
+            .flatten();
         if matches!(
             outcome_name.as_str(),
             "answer" | "answered" | "no_change" | "clarify" | "question"
@@ -1366,6 +1372,21 @@ impl CreationService {
 
     // ----- workers --------------------------------------------------------
 
+    fn spawn_title(&self, job_id: &str) {
+        if self.model.is_none() {
+            self.spawn_interpret(job_id);
+            return;
+        }
+        let service = self.clone();
+        let job_id = job_id.to_string();
+        let _ = thread::Builder::new()
+            .name("creation-title".to_string())
+            .spawn(move || {
+                let _ = service.run_title(&job_id);
+                service.spawn_interpret(&job_id);
+            });
+    }
+
     fn spawn_interpret(&self, job_id: &str) {
         if self.model.is_none() {
             return;
@@ -1445,6 +1466,54 @@ impl CreationService {
             }),
         )
         .ok();
+    }
+
+    fn run_title(&self, job_id: &str) -> GoofResult<()> {
+        let job = self.job(job_id)?;
+        if job.stage != JobStage::Interpreting {
+            return Ok(());
+        }
+        let fallback = goof_title(&job.description);
+        let system = model::prompt(
+            &self.core,
+            "title.md",
+            include_str!("../../../../packages/harness/prompts/creation/title.md"),
+        );
+        let prompt = format!(
+            "Streamer idea:\n{}\n\nReturn only the goof name.",
+            job.description
+        );
+        let title = match self.call_model(job_id, CreationModelKind::Title, system, prompt, 96) {
+            Ok(text) => parse_generated_title(&text).unwrap_or(fallback),
+            Err(error) => {
+                self.add_event(
+                    job_id,
+                    "title_failed",
+                    json!({ "tag": error.tag, "message": error.message.to_string() }),
+                )
+                .ok();
+                fallback
+            }
+        };
+        let _guard = self.lock();
+        let mut job = self.load_job(job_id)?;
+        if job.stage != JobStage::Interpreting {
+            return Ok(());
+        }
+        let mut map = match job.result.take() {
+            Some(Value::Object(map)) => map,
+            _ => Map::new(),
+        };
+        map.insert("title".to_string(), Value::String(title.clone()));
+        job.result = Some(Value::Object(map));
+        job.updated_at = now_ms();
+        self.save_job(&job)?;
+        self.add_event(
+            job_id,
+            "title_ready",
+            json!({ "chars": title.chars().count() }),
+        )?;
+        Ok(())
     }
 
     fn run_interpret(&self, job_id: &str) -> GoofResult<()> {
@@ -2170,6 +2239,7 @@ fn review_prompt(
     history: &[Value],
     message: &str,
     tts: &Value,
+    allow_name: bool,
 ) -> String {
     let items = contract
         .active_items()
@@ -2183,14 +2253,19 @@ fn review_prompt(
         })
         .collect::<Vec<_>>();
     format!(
-        "Review mode. The streamer is approving or refining this contract before the goof is built.\n\nOriginal request:\n{}\nPlatforms: {}\n\nCurrent contract items:\n{}\n\nConversation so far:\n{}\n\nLatest streamer message:\n{}\n\nAvailable host bindings:\n{}\n\nAvailable TTS:\n{}\n\nUpdate the contract yourself using outcome \"delta\" with changes, removals, additions and a short reply. Use outcome \"answer\" with reply when nothing changes, or \"clarify\" with one concise plain-language question only when truly ambiguous. Do not ask the streamer to write or reword behaviour sentences. Keep ids for existing items. Return only the JSON object.",
+        "Review mode. The streamer is approving or refining this contract before the goof is built.\n\nOriginal request:\n{}\nPlatforms: {}\n\nCurrent contract items:\n{}\n\nConversation so far:\n{}\n\nLatest streamer message:\n{}\n\nAvailable host bindings:\n{}\n\nAvailable TTS:\n{}\n\nUpdate the contract yourself using outcome \"delta\" with changes, removals, additions and a short reply. Use outcome \"answer\" with reply when nothing changes, or \"clarify\" with one concise plain-language question only when truly ambiguous. Do not ask the streamer to write or reword behaviour sentences. Keep ids for existing items. {}\nReturn only the JSON object.",
         job.description,
         serde_json::to_string(&job.platforms).unwrap_or_else(|_| "[]".to_string()),
         serde_json::to_string_pretty(&items).unwrap_or_default(),
         serde_json::to_string_pretty(history).unwrap_or_default(),
         message,
         serde_json::to_string_pretty(&bindings_metadata()).unwrap_or_default(),
-        serde_json::to_string_pretty(tts).unwrap_or_default()
+        serde_json::to_string_pretty(tts).unwrap_or_default(),
+        if allow_name {
+            "If the change alters what the new goof mainly is, include an updated 2 to 5 word Title Case name; otherwise keep the current name."
+        } else {
+            "This is an existing goof. Do not change its name."
+        }
     )
 }
 
@@ -2328,6 +2403,19 @@ fn turn_called_finish(turn: &crate::agent::SessionTurn) -> bool {
             && message.content.contains("\"tool\":\"build.finish\"")
             && message.content.contains("\"ok\":true")
     })
+}
+
+fn parse_generated_title(text: &str) -> Option<String> {
+    let line = text.trim().lines().next().unwrap_or("").trim();
+    let line = line
+        .trim_matches(['"', '\'', '`', '*'])
+        .trim_end_matches(['.', '!', '?', ':'])
+        .trim();
+    if line.is_empty() {
+        None
+    } else {
+        super::contract::clean_generated_name(Some(line))
+    }
 }
 
 fn goof_title(description: &str) -> String {
