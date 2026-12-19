@@ -18,6 +18,8 @@ Write `logic.ts`. It is the only file that runs, and it runs in the host runner,
       },
     });
 
+`initialState` must be a static object literal: no function calls, spreads or computed values. Write arrays out literally or populate them inside `run` with `ctx.setState`.
+
 `run(ctx)` starts once per instance. Wait for events in a loop and handle them one at a time.
 Keep durable data in the state contract: read `ctx.state` and publish with `await ctx.setState(patch)`.
 A chat event is `{ type: "chat", atMs, message: { id, author, body } }`.
