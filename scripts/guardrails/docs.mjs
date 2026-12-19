@@ -16,6 +16,7 @@ const allowed = new Set([
   "docs/Goof Catalog.md",
   "docs/Implementation Contracts.md",
   "docs/OpenCode Design Reference.md",
+  "docs/Prompt and Model Architecture Plan.md",
   "docs/Testing and Debugging Plan.md",
 ]);
 const prompts = "packages/harness/prompts/";
