@@ -17,7 +17,8 @@ export async function runCreate(options = {}) {
   const scenario = loadScenario(options);
   const prompt = typeof options.prompt === "string" ? options.prompt : scenario?.prompt;
   if (!prompt) throw new Error("--prompt TEXT is required");
-  const realModel = Boolean(options["real-model"]);
+  const managed = Boolean(options.managed);
+  const realModel = Boolean(options["real-model"]) || managed;
   const platforms = Array.isArray(scenario?.platforms) ? scenario.platforms : ["twitch"];
   const timeoutMs = Number(options.timeout ?? scenario?.timeoutMs ?? (realModel ? 480000 : 60000));
   const autoApprove = !options["no-approve"] && !options["stop-at-contract"];
@@ -26,7 +27,9 @@ export async function runCreate(options = {}) {
   let agentFixturePath = null;
   const env = {};
   let testMode = true;
-  if (realModel) {
+  if (managed) {
+    testMode = false;
+  } else if (realModel) {
     const apiKey = process.env.LLM_API_KEY || process.env.GOOFS_BYOK_LLM_KEY;
     if (!apiKey) throw new Error("--real-model needs LLM_API_KEY in the environment");
     const baseUrl = options["base-url"] ?? scenario?.model?.baseUrl ?? process.env.GOOFS_BYOK_LLM_BASE_URL;
@@ -68,7 +71,7 @@ export async function runCreate(options = {}) {
     secrets.push(...profileSecrets(session.profile));
     if (env.GOOFS_TEST_BYOK_KEY) secrets.push(env.GOOFS_TEST_BYOK_KEY);
     const desktop = session.desktop;
-    if (realModel) {
+    if (realModel && !managed) {
       const vendor = options.vendor ?? scenario?.model?.vendor ?? "minimax";
       const model = options.model ?? scenario?.model?.model;
       await desktop.rpc("settings.set", { key: "integration.llm.mode", value: "byok" });
@@ -99,7 +102,7 @@ export async function runCreate(options = {}) {
     const verification = current.result?.verification;
     const report = {
       ok: current.stage === "done",
-      mode: realModel ? "real-model" : "scripted",
+      mode: managed ? "managed-model" : realModel ? "real-model" : "scripted",
       stage: current.stage,
       stages,
       events: (events.events ?? []).map((event) => event.kind),
