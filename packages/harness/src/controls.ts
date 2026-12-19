@@ -5,11 +5,9 @@ import { canonicalJson, isJsonObject, type JsonValue } from "./canonical";
 import { diagnostic, type Diagnostic } from "./diagnostics";
 import { fingerprint } from "./hash";
 
-export const CONTROL_KINDS = ["slider", "toggle", "select", "button", "text"] as const;
+import { CONTROL_KINDS, MAX_CONTROLS, MAX_CONTROL_OPTIONS } from "./metadata.generated";
+export { CONTROL_KINDS, MAX_CONTROLS, MAX_CONTROL_OPTIONS };
 export type ControlKind = (typeof CONTROL_KINDS)[number];
-
-export const MAX_CONTROLS = 64;
-export const MAX_CONTROL_OPTIONS = 64;
 
 export interface ControlDef {
   id: string;

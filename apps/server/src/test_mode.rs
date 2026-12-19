@@ -283,6 +283,27 @@ async fn fake_llm(State(state): State<Arc<AppState>>, req: Request) -> Response 
     let Ok(request) = serde_json::from_slice::<FakeLlmRequest>(&body) else {
         return StatusCode::BAD_REQUEST.into_response();
     };
+    if let Ok(wire) = serde_json::from_slice::<serde_json::Value>(&body)
+        && wire
+            .pointer("/tools/0/function/name")
+            .and_then(|v| v.as_str())
+            == Some("fixture_list")
+    {
+        let messages = &wire["messages"];
+        let call = json!({"id":"fixture_call","type":"function","function":{"name":"fixture_list","arguments":"{\"path\":\".\"}"}});
+        if request.messages.len() == 1 {
+            return Json(json!({"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[call]},"finish_reason":"tool_calls"}]})).into_response();
+        }
+        if request.messages.len() != 3
+            || messages[1]["role"] != "assistant"
+            || messages[1]["tool_calls"] != json!([call])
+            || messages[2]
+                != json!({"role":"tool","tool_call_id":"fixture_call","content":"listed"})
+        {
+            return StatusCode::BAD_REQUEST.into_response();
+        }
+        return Json(json!({"choices":[{"message":{"role":"assistant","content":"paired"},"finish_reason":"stop"}]})).into_response();
+    }
     let behavior = FakeBehavior::from_model(&request.model, &state);
     if behavior.fail {
         let body = json!({ "error": { "message": "fake vendor failure" } });

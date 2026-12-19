@@ -3204,9 +3204,23 @@ pub(crate) fn complete_llm_with(
     usage: &UsageLedger,
     params: &Value,
 ) -> GoofResult<Value> {
-    let prompt = param_text(params, &["prompt", "text", "message"]).ok_or_else(|| {
-        GoofError::new("invalid_request", "prompt is required").with_path("prompt")
-    })?;
+    complete_with_history(core, usage, params, Vec::new(), None)
+}
+
+pub(crate) fn complete_with_history(
+    core: &AppCore,
+    usage: &UsageLedger,
+    params: &Value,
+    history: Vec<goofs_protocol::GatewayMessage>,
+    session_id: Option<&str>,
+) -> GoofResult<Value> {
+    let prompt = match param_text(params, &["prompt", "text", "message"]) {
+        Some(text) => text,
+        None if !history.is_empty() => String::new(),
+        None => {
+            return Err(GoofError::new("invalid_request", "prompt is required").with_path("prompt"));
+        }
+    };
     let system = param_text(params, &["system", "systemPrompt", "system_prompt"]);
     let max_output_tokens = param_u64(
         params,
@@ -3226,7 +3240,7 @@ pub(crate) fn complete_llm_with(
                 .with_path("tools")
         })?,
     };
-    let mut conversation = LlmConversation::new(prompt.clone());
+    let mut conversation = LlmConversation::new(prompt).with_history(history);
     if let Some(system) = &system {
         conversation = conversation.with_system(system.clone());
     }
@@ -3244,7 +3258,7 @@ pub(crate) fn complete_llm_with(
         Option<LlmVendor>,
         Option<String>,
     ) = if managed {
-        ("managed".to_string(), "managed".to_string(), None, None)
+        ("managed".to_string(), "gateway".to_string(), None, None)
     } else {
         let setting_vendor = core
             .storage()
@@ -3282,11 +3296,25 @@ pub(crate) fn complete_llm_with(
         projected,
     )?;
 
+    let pin = |endpoint: Option<&str>, model: &str| -> GoofResult<()> {
+        if let Some(id) = session_id {
+            let route = json!([managed, usage_vendor, usage_account, endpoint, model]);
+            let digest = crate::contract::fingerprint_bytes(route.to_string().as_bytes());
+            if !core.storage().pin_session_route(id, &digest)? {
+                return Err(GoofError::new(
+                    "route_changed",
+                    "Restore the original model settings or start a new conversation.",
+                ));
+            }
+        }
+        Ok(())
+    };
     if managed {
         let server = server_client_for(core);
         let base_url = server.base_url().map_err(server_error)?;
-        server.ensure_session().map_err(server_error)?;
         let model = "default".to_string();
+        pin(Some(&base_url), &model)?;
+        server.ensure_session().map_err(server_error)?;
         let max_calls_per_run =
             param_u64(params, &["maxCallsPerRun", "max_calls_per_run", "maxCalls"])
                 .unwrap_or(64)
@@ -3359,6 +3387,7 @@ pub(crate) fn complete_llm_with(
                 .flatten()
         })
         .unwrap_or_else(|| vendor.default_model().to_string());
+    pin(base_url.as_deref(), &model)?;
     let max_calls_per_run = param_u64(params, &["maxCallsPerRun", "max_calls_per_run", "maxCalls"])
         .unwrap_or(64)
         .clamp(1, 65_535) as u32;

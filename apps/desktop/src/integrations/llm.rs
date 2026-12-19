@@ -6,8 +6,10 @@ use std::time::Duration;
 
 use goofs_protocol::{
     GatewayError as GatewayErrorDto, GatewayErrorTag, GatewayFinishReason, GatewayInput,
-    GatewayMessage, GatewayMessageRole, GatewayOperation, GatewayRequest, GatewayResult,
-    GatewayTool,
+    GatewayOperation, GatewayRequest, GatewayResult, GatewayTool,
+};
+pub use goofs_protocol::{
+    GatewayMessage as LlmMessage, GatewayMessageRole as LlmRole, GatewayToolCall as LlmToolCall,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -182,14 +184,6 @@ pub struct LlmTool {
     pub parameters: serde_json::Value,
 }
 
-/// One structured tool call returned by the model.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct LlmToolCall {
-    pub name: String,
-    #[serde(default)]
-    pub arguments: serde_json::Value,
-}
-
 /// One completion request.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LlmRequest {
@@ -198,6 +192,8 @@ pub struct LlmRequest {
     pub max_output_tokens: u32,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tools: Vec<LlmTool>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub history: Vec<LlmMessage>,
 }
 
 impl LlmRequest {
@@ -208,6 +204,7 @@ impl LlmRequest {
             system: None,
             max_output_tokens: 4096,
             tools: Vec::new(),
+            history: Vec::new(),
         }
     }
 
@@ -218,12 +215,31 @@ impl LlmRequest {
             system: Some(system.into()),
             max_output_tokens: 4096,
             tools: Vec::new(),
+            history: Vec::new(),
         }
     }
 
     /// The local estimate of the input units.
     pub fn estimate(&self) -> UsageEstimate {
-        UsageEstimate::from_request(&self.prompt, self.system.as_deref())
+        let mut input = 0u64;
+        if let Some(system) = &self.system {
+            input += estimate_tokens(system);
+        }
+        for message in &self.history {
+            input += estimate_message(message);
+        }
+        if !self.prompt.is_empty() || self.history.is_empty() {
+            input += estimate_tokens(&self.prompt);
+        }
+        for tool in &self.tools {
+            input += estimate_tokens(&tool.name);
+            input += estimate_tokens(&tool.description);
+            input += estimate_json(&tool.parameters);
+        }
+        UsageEstimate {
+            input_units: input,
+            output_units: 0,
+        }
     }
 }
 
@@ -245,51 +261,6 @@ pub trait LlmClient: Send + Sync {
     fn complete(&self, request: &LlmRequest) -> Result<LlmResponse, LlmError>;
     /// The model this client talks to.
     fn model(&self) -> &str;
-}
-
-/// The author of one conversation message.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum LlmRole {
-    System,
-    User,
-    Assistant,
-}
-
-impl LlmRole {
-    /// The wire name of the role.
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            LlmRole::System => "system",
-            LlmRole::User => "user",
-            LlmRole::Assistant => "assistant",
-        }
-    }
-
-    /// The gateway contract role of this message.
-    pub fn gateway_role(&self) -> GatewayMessageRole {
-        match self {
-            LlmRole::System => GatewayMessageRole::System,
-            LlmRole::User => GatewayMessageRole::User,
-            LlmRole::Assistant => GatewayMessageRole::Assistant,
-        }
-    }
-}
-
-/// One message of a conversation.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct LlmMessage {
-    pub role: LlmRole,
-    pub content: String,
-}
-
-impl LlmMessage {
-    /// Builds one message.
-    pub fn new(role: LlmRole, content: impl Into<String>) -> Self {
-        Self {
-            role,
-            content: content.into(),
-        }
-    }
 }
 
 /// A persona, a history and a prompt; the helpers turn it into one request.
@@ -383,7 +354,9 @@ impl LlmConversation {
             messages.push(LlmMessage::new(LlmRole::System, system));
         }
         messages.extend(self.history.iter().cloned());
-        messages.push(LlmMessage::new(LlmRole::User, self.prompt.clone()));
+        if !self.prompt.is_empty() || self.history.is_empty() {
+            messages.push(LlmMessage::new(LlmRole::User, self.prompt.clone()));
+        }
         messages
     }
 
@@ -394,6 +367,7 @@ impl LlmConversation {
             system: self.system_prompt(),
             max_output_tokens: self.max_output_tokens,
             tools: self.tools.clone(),
+            history: self.history.clone(),
         }
     }
 }
@@ -582,6 +556,9 @@ impl LlmService {
         request: &LlmRequest,
         messages: &[LlmMessage],
     ) -> Result<LlmResponse, LlmError> {
+        goofs_protocol::validate_conversation(messages).map_err(|error| {
+            LlmError::Invalid(format!("the conversation is not valid: {error}"))
+        })?;
         self.count_call()?;
         let (vendor, account) = self.usage_names();
         let idempotency_key = uuid::Uuid::new_v4().to_string();
@@ -612,6 +589,9 @@ impl LlmService {
                         ledger.settle_and_refund(reservation, response.usage.total_units())
                 {
                     tracing::warn!(%error, "settling model usage failed");
+                    return Err(LlmError::Vendor(
+                        "the model replied but usage could not be settled".into(),
+                    ));
                 }
                 Ok(response)
             }
@@ -704,7 +684,13 @@ impl LlmService {
         self.check_gateway_url(&managed.base_url)?;
         let token = self.secret(&managed.session_secret_key)?;
         let payload = gateway_request(&self.config.model, request, messages)?;
-        let url = join_url(&managed.base_url, "v1/gateway/llm/complete");
+        let versioned = !request.tools.is_empty() || messages.iter().any(uses_tool_fields);
+        let route = if versioned {
+            "v2/gateway/llm/complete"
+        } else {
+            "v1/gateway/llm/complete"
+        };
+        let url = join_url(&managed.base_url, route);
         let client = self.http.clone();
         let model = self.config.model.clone();
         let estimated = request.estimate();
@@ -717,6 +703,11 @@ impl LlmService {
                 .await
                 .map_err(|error| LlmError::Transport(transport_message(&error)))?;
             let status = response.status();
+            if versioned && status.as_u16() == 404 {
+                return Err(LlmError::Vendor(
+                    "the gateway does not support native tool conversations (v2)".into(),
+                ));
+            }
             let body: serde_json::Value = response.json().await.map_err(|error| {
                 LlmError::Transport(format!("the gateway answer is not json: {error}"))
             })?;
@@ -738,14 +729,7 @@ impl LlmService {
             let (text, tool_calls) = match result.output {
                 goofs_protocol::GatewayOutput::LlmComplete { text, tool_calls } => (
                     text,
-                    tool_calls
-                        .unwrap_or_default()
-                        .into_iter()
-                        .map(|call| LlmToolCall {
-                            name: call.name,
-                            arguments: call.arguments,
-                        })
-                        .collect::<Vec<_>>(),
+                    validate_tool_calls(tool_calls.unwrap_or_default(), "the gateway")?,
                 ),
                 _ => {
                     return Err(LlmError::Vendor(
@@ -753,15 +737,15 @@ impl LlmService {
                     ));
                 }
             };
-            let usage = match (result.usage.input_tokens, result.usage.output_tokens) {
-                (Some(input), Some(output)) => UsageEstimate {
-                    input_units: input.max(0) as u64,
-                    output_units: output.max(0) as u64,
-                },
-                _ => UsageEstimate {
-                    input_units: estimated.input_units,
-                    output_units: estimate_tokens(&text),
-                },
+            let usage = UsageEstimate {
+                input_units: result
+                    .usage
+                    .input_tokens
+                    .map_or(estimated.input_units, |n| n.max(0) as u64),
+                output_units: result.usage.output_tokens.map_or_else(
+                    || estimate_output(Some(&text), &tool_calls),
+                    |n| n.max(0) as u64,
+                ),
             };
             Ok(LlmResponse {
                 model,
@@ -784,7 +768,7 @@ impl LlmService {
         let key = self.secret(&byok.secret_key)?;
         let url = join_url(&byok.base_url, byok.vendor.path());
         let vendor = byok.vendor;
-        let body = vendor_body(vendor, &self.config.model, request, messages);
+        let body = vendor_body(vendor, &self.config.model, request, messages)?;
         let client = self.http.clone();
         let model = self.config.model.clone();
         let estimated = request.estimate();
@@ -808,8 +792,8 @@ impl LlmService {
                 LlmError::Vendor(format!("the vendor answer is not json: {error}"))
             })?;
             let finish_reason = read_vendor_finish_reason(vendor, &body);
-            let (text, usage) = read_vendor_answer(vendor, &body, estimated);
             let tool_calls = read_vendor_tool_calls(vendor, &body)?;
+            let (text, usage) = read_vendor_answer(vendor, &body, estimated, &tool_calls);
             let text = text.unwrap_or_default();
             if text.trim().is_empty() && tool_calls.is_empty() {
                 return Err(LlmError::Vendor(
@@ -840,7 +824,10 @@ impl LlmClient for LlmService {
         if let Some(system) = &request.system {
             messages.push(LlmMessage::new(LlmRole::System, system.clone()));
         }
-        messages.push(LlmMessage::new(LlmRole::User, request.prompt.clone()));
+        messages.extend(request.history.iter().cloned());
+        if !request.prompt.is_empty() || request.history.is_empty() {
+            messages.push(LlmMessage::new(LlmRole::User, request.prompt.clone()));
+        }
         self.complete_messages(request, &messages)
     }
 
@@ -919,7 +906,7 @@ impl FakeLlmClient {
         Ok(LlmResponse {
             model: self.model.clone(),
             usage: UsageEstimate {
-                input_units: estimate_tokens(&conversation.prompt),
+                input_units: conversation.to_request().estimate().input_units,
                 output_units: estimate_tokens(&text),
             },
             text,
@@ -934,7 +921,7 @@ impl LlmClient for FakeLlmClient {
         let conversation = LlmConversation {
             persona: None,
             system: request.system.clone(),
-            history: Vec::new(),
+            history: request.history.clone(),
             prompt: request.prompt.clone(),
             json_schema: None,
             max_output_tokens: request.max_output_tokens,
@@ -948,6 +935,81 @@ impl LlmClient for FakeLlmClient {
     }
 }
 
+/// Whether a message carries structured tool fields and must stay atomic.
+fn uses_tool_fields(message: &LlmMessage) -> bool {
+    message.tool_calls.is_some() || message.tool_call_id.is_some() || message.role == LlmRole::Tool
+}
+
+/// Estimates the serialized size of one JSON value.
+fn estimate_json(value: &serde_json::Value) -> u64 {
+    estimate_tokens(&value.to_string())
+}
+
+/// Estimates one conversation message, including call ids, names and arguments.
+fn estimate_message(message: &LlmMessage) -> u64 {
+    let mut units = estimate_tokens(&message.content);
+    if let Some(tool_call_id) = &message.tool_call_id {
+        units += estimate_tokens(tool_call_id);
+    }
+    if let Some(calls) = &message.tool_calls {
+        for call in calls {
+            if let Some(id) = &call.id {
+                units += estimate_tokens(id);
+            }
+            units += estimate_tokens(&call.name);
+            units += estimate_json(&call.arguments);
+        }
+    }
+    units
+}
+
+fn estimate_output(text: Option<&str>, calls: &[LlmToolCall]) -> u64 {
+    text.map(estimate_tokens).unwrap_or(0)
+        + calls
+            .iter()
+            .map(|call| {
+                estimate_tokens(&call.name)
+                    + estimate_tokens(call.id.as_deref().unwrap_or_default())
+                    + estimate_json(&call.arguments)
+            })
+            .sum::<u64>()
+}
+
+/// Rejects missing, malformed or duplicate call ids and non-object arguments.
+fn validate_tool_calls(
+    calls: Vec<LlmToolCall>,
+    origin: &str,
+) -> Result<Vec<LlmToolCall>, LlmError> {
+    let mut ids = std::collections::HashSet::new();
+    for call in &calls {
+        let Some(id) = call
+            .id
+            .as_deref()
+            .filter(|id| !id.trim().is_empty() && id.chars().count() <= 256)
+        else {
+            return Err(LlmError::Vendor(format!(
+                "{origin} returned a malformed or missing tool call id"
+            )));
+        };
+        if !ids.insert(id.to_string()) {
+            return Err(LlmError::Vendor(format!(
+                "{origin} returned duplicate tool call id"
+            )));
+        }
+        if call.name.trim().is_empty() || call.name.chars().count() > 64 {
+            return Err(LlmError::Vendor(format!(
+                "{origin} returned a malformed tool call name"
+            )));
+        }
+        if !call.arguments.is_object() {
+            return Err(LlmError::Vendor(format!(
+                "{origin} returned tool arguments that are not an object"
+            )));
+        }
+    }
+    Ok(calls)
+}
+
 /// Builds the managed gateway request; long messages are split to fit the contract bound.
 fn gateway_request(
     model: &str,
@@ -956,11 +1018,12 @@ fn gateway_request(
 ) -> Result<GatewayRequest, LlmError> {
     let mut wire = Vec::new();
     for message in messages {
-        for chunk in split_message(&message.content, GATEWAY_MESSAGE_CHARS) {
-            wire.push(GatewayMessage {
-                role: message.role.gateway_role(),
-                content: chunk,
-            });
+        if uses_tool_fields(message) {
+            wire.push(message.clone());
+        } else {
+            for chunk in split_message(&message.content, GATEWAY_MESSAGE_CHARS) {
+                wire.push(LlmMessage::new(message.role, chunk));
+            }
         }
     }
     let tools = if request.tools.is_empty() {
@@ -1003,8 +1066,8 @@ fn split_message(text: &str, limit: usize) -> Vec<String> {
     }
     let mut chunks = Vec::new();
     let mut current = String::new();
-    for character in text.chars() {
-        if current.chars().count() >= limit {
+    for (index, character) in text.chars().enumerate() {
+        if index != 0 && index % limit == 0 {
             chunks.push(std::mem::take(&mut current));
         }
         current.push(character);
@@ -1015,13 +1078,20 @@ fn split_message(text: &str, limit: usize) -> Vec<String> {
     chunks
 }
 
+/// Requires a usable tool call id in an outgoing structured message.
+fn request_tool_id(id: Option<&str>, context: &str) -> Result<String, LlmError> {
+    id.filter(|id| !id.trim().is_empty() && id.chars().count() <= 256)
+        .map(str::to_string)
+        .ok_or_else(|| LlmError::Invalid(format!("{context} requires a tool call id")))
+}
+
 /// Builds the vendor request body of one vendor style.
 fn vendor_body(
     vendor: LlmVendor,
     model: &str,
     request: &LlmRequest,
     messages: &[LlmMessage],
-) -> serde_json::Value {
+) -> Result<serde_json::Value, LlmError> {
     match vendor {
         LlmVendor::Anthropic => {
             let system = messages
@@ -1030,16 +1100,74 @@ fn vendor_body(
                 .map(|message| message.content.clone())
                 .collect::<Vec<_>>()
                 .join("\n\n");
-            let turns: Vec<serde_json::Value> = messages
+            let mut turns: Vec<serde_json::Value> = Vec::new();
+            let mut results: Vec<serde_json::Value> = Vec::new();
+            for message in messages
                 .iter()
                 .filter(|message| message.role != LlmRole::System)
-                .map(|message| {
-                    serde_json::json!({
+            {
+                if message.role == LlmRole::Tool {
+                    let id = request_tool_id(message.tool_call_id.as_deref(), "a tool result")?;
+                    results.push(serde_json::json!({
+                        "type": "tool_result",
+                        "tool_use_id": id,
+                        "content": message.content,
+                    }));
+                    continue;
+                }
+                if !results.is_empty() {
+                    turns.push(serde_json::json!({
+                        "role": "user",
+                        "content": std::mem::take(&mut results),
+                    }));
+                }
+                if message.role == LlmRole::Assistant {
+                    let calls = message.tool_calls.as_deref().unwrap_or(&[]);
+                    if calls.is_empty() {
+                        turns.push(serde_json::json!({
+                            "role": "assistant",
+                            "content": message.content,
+                        }));
+                    } else {
+                        let mut blocks = Vec::new();
+                        if !message.content.is_empty() {
+                            blocks.push(serde_json::json!({
+                                "type": "text",
+                                "text": message.content,
+                            }));
+                        }
+                        for call in calls {
+                            let id = request_tool_id(call.id.as_deref(), "a tool call")?;
+                            if !call.arguments.is_object() {
+                                return Err(LlmError::Invalid(
+                                    "a tool call requires object arguments".to_string(),
+                                ));
+                            }
+                            blocks.push(serde_json::json!({
+                                "type": "tool_use",
+                                "id": id,
+                                "name": call.name,
+                                "input": call.arguments,
+                            }));
+                        }
+                        turns.push(serde_json::json!({
+                            "role": "assistant",
+                            "content": blocks,
+                        }));
+                    }
+                } else {
+                    turns.push(serde_json::json!({
                         "role": message.role.as_str(),
                         "content": message.content,
-                    })
-                })
-                .collect();
+                    }));
+                }
+            }
+            if !results.is_empty() {
+                turns.push(serde_json::json!({
+                    "role": "user",
+                    "content": results,
+                }));
+            }
             let mut body = serde_json::json!({
                 "model": model,
                 "max_tokens": request.max_output_tokens.max(1),
@@ -1063,7 +1191,7 @@ fn vendor_body(
                         .collect(),
                 );
             }
-            body
+            Ok(body)
         }
         _ => {
             let limit_field = if vendor == LlmVendor::MiniMax {
@@ -1075,10 +1203,7 @@ fn vendor_body(
                 "model": model,
                 "messages": messages
                     .iter()
-                    .map(|message| serde_json::json!({
-                        "role": message.role.as_str(),
-                        "content": message.content,
-                    }))
+                    .map(goofs_protocol::openai_message)
                     .collect::<Vec<_>>(),
             });
             body[limit_field] = serde_json::Value::from(request.max_output_tokens.max(1));
@@ -1103,7 +1228,7 @@ fn vendor_body(
                         .collect(),
                 );
             }
-            body
+            Ok(body)
         }
     }
 }
@@ -1113,6 +1238,7 @@ fn read_vendor_answer(
     vendor: LlmVendor,
     body: &serde_json::Value,
     estimated: UsageEstimate,
+    calls: &[LlmToolCall],
 ) -> (Option<String>, UsageEstimate) {
     let text = match vendor {
         LlmVendor::Anthropic => body
@@ -1151,7 +1277,7 @@ fn read_vendor_answer(
                 .or_else(|| usage.get("output_tokens"))
                 .and_then(|value| value.as_u64())
         })
-        .unwrap_or_else(|| text.as_deref().map(estimate_tokens).unwrap_or(0));
+        .unwrap_or_else(|| estimate_output(text.as_deref(), calls));
     (
         text,
         UsageEstimate {
@@ -1167,65 +1293,107 @@ fn read_vendor_tool_calls(
     body: &serde_json::Value,
 ) -> Result<Vec<LlmToolCall>, LlmError> {
     match vendor {
-        LlmVendor::Anthropic => Ok(body
-            .get("content")
-            .and_then(|content| content.as_array())
-            .map(|blocks| {
-                blocks
-                    .iter()
-                    .filter(|block| {
-                        block.get("type").and_then(|kind| kind.as_str()) == Some("tool_use")
-                    })
-                    .filter_map(|block| {
-                        let name = block.get("name").and_then(|name| name.as_str())?;
-                        Some(LlmToolCall {
-                            name: name.to_string(),
-                            arguments: block.get("input").cloned().unwrap_or(serde_json::json!({})),
-                        })
-                    })
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default()),
+        LlmVendor::Anthropic => {
+            let mut calls = Vec::new();
+            let mut thinking = false;
+            if let Some(blocks) = body.get("content").and_then(|c| c.as_array()) {
+                for block in blocks {
+                    match block.get("type").and_then(|kind| kind.as_str()) {
+                        Some("thinking") | Some("redacted_thinking") => thinking = true,
+                        Some("tool_use") => {
+                            let id = block
+                                .get("id")
+                                .and_then(|id| id.as_str())
+                                .map(str::to_string);
+                            let name = block
+                                .get("name")
+                                .and_then(|name| name.as_str())
+                                .unwrap_or_default()
+                                .to_string();
+                            let input = block
+                                .get("input")
+                                .cloned()
+                                .unwrap_or(serde_json::Value::Null);
+                            calls.push(LlmToolCall {
+                                id,
+                                name,
+                                arguments: input,
+                            });
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            let calls = validate_tool_calls(calls, "anthropic")?;
+            if thinking && !calls.is_empty() {
+                return Err(LlmError::Vendor(
+                    "thinking continuation on tool turns is not supported".to_string(),
+                ));
+            }
+            Ok(calls)
+        }
         _ => {
-            let Some(calls) = body
+            let Some(message) = body
                 .get("choices")
                 .and_then(|choices| choices.as_array())
                 .and_then(|choices| choices.first())
                 .and_then(|choice| choice.get("message"))
-                .and_then(|message| message.get("tool_calls"))
-                .and_then(|calls| calls.as_array())
             else {
                 return Ok(Vec::new());
             };
+            let has_reasoning = ["reasoning_content", "reasoning"].iter().any(|key| {
+                message
+                    .get(*key)
+                    .and_then(|value| value.as_str())
+                    .is_some_and(|text| !text.trim().is_empty())
+            });
             let mut out = Vec::new();
-            for call in calls {
-                let Some(name) = call
-                    .get("function")
-                    .and_then(|function| function.get("name"))
-                    .and_then(|name| name.as_str())
-                else {
-                    continue;
-                };
-                let raw = call
-                    .get("function")
-                    .and_then(|function| function.get("arguments"))
-                    .cloned()
-                    .unwrap_or(serde_json::json!({}));
-                let arguments = match raw {
-                    serde_json::Value::String(text) if text.trim().is_empty() => {
-                        serde_json::json!({})
+            match message.get("tool_calls") {
+                None | Some(serde_json::Value::Null) => {}
+                Some(serde_json::Value::Array(calls)) => {
+                    for call in calls {
+                        let id = call
+                            .get("id")
+                            .and_then(|id| id.as_str())
+                            .map(str::to_string);
+                        let function = call.get("function").ok_or_else(|| {
+                            LlmError::Vendor(
+                                "the vendor returned a malformed tool call".to_string(),
+                            )
+                        })?;
+                        let name = function
+                            .get("name")
+                            .and_then(|name| name.as_str())
+                            .unwrap_or_default()
+                            .to_string();
+                        let raw = function.get("arguments").cloned().unwrap_or_default();
+                        let arguments = match raw {
+                            serde_json::Value::String(text) => serde_json::from_str::<
+                                serde_json::Value,
+                            >(&text)
+                            .map_err(|error| {
+                                LlmError::Vendor(format!("invalid tool arguments: {error}"))
+                            })?,
+                            other => other,
+                        };
+                        out.push(LlmToolCall {
+                            id,
+                            name,
+                            arguments,
+                        });
                     }
-                    serde_json::Value::String(text) => {
-                        serde_json::from_str::<serde_json::Value>(&text).map_err(|error| {
-                            LlmError::Vendor(format!("invalid tool arguments: {error}"))
-                        })?
-                    }
-                    other => other,
-                };
-                out.push(LlmToolCall {
-                    name: name.to_string(),
-                    arguments,
-                });
+                }
+                Some(_) => {
+                    return Err(LlmError::Vendor(
+                        "the vendor returned malformed tool calls".to_string(),
+                    ));
+                }
+            }
+            let out = validate_tool_calls(out, vendor.name())?;
+            if has_reasoning && !out.is_empty() {
+                return Err(LlmError::Vendor(
+                    "thinking continuation on tool turns is not supported".to_string(),
+                ));
             }
             Ok(out)
         }
@@ -1278,6 +1446,7 @@ fn read_vendor_finish_reason(vendor: LlmVendor, body: &serde_json::Value) -> Str
     };
     match raw {
         Some("length") | Some("max_tokens") => "length".to_string(),
+        Some("tool_calls") | Some("tool_use") => "tool_calls".to_string(),
         _ => "stop".to_string(),
     }
 }

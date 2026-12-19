@@ -117,6 +117,10 @@ impl MessageRole {
 /// One message of a session.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SessionMessage {
+    #[serde(skip)]
+    pub(crate) calls_json: Option<String>,
+    #[serde(skip)]
+    pub(crate) call_id: Option<String>,
     pub id: String,
     pub session_id: String,
     pub role: MessageRole,
@@ -159,6 +163,8 @@ impl Session {
     pub fn push_message(&mut self, role: MessageRole, content: impl Into<String>) {
         let now = now_ms();
         self.messages.push(SessionMessage {
+            calls_json: None,
+            call_id: None,
             id: uuid::Uuid::new_v4().to_string(),
             session_id: self.id.clone(),
             role,
@@ -267,6 +273,10 @@ pub struct QueuedMessage {
 /// The transcript of a turn, kept for the UI and the model context.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TurnContext {
+    #[serde(default)]
+    pub(crate) native_ids: Vec<String>,
+    #[serde(default)]
+    pub(crate) executing: bool,
     pub session_id: String,
     /// The tool batch of the model turn that is being executed.
     #[serde(default)]

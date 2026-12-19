@@ -170,6 +170,8 @@ pub struct SessionRecord {
 /// One message of a session.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MessageRecord {
+    pub calls_json: Option<String>,
+    pub call_id: Option<String>,
     pub id: String,
     pub session_id: String,
     pub role: String,
@@ -429,7 +431,13 @@ CREATE TABLE IF NOT EXISTS sessions (
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS session_routes (
+    session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+    digest TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS session_messages (
+    calls_json TEXT,
+    call_id TEXT,
     id TEXT PRIMARY KEY,
     session_id TEXT NOT NULL,
     role TEXT NOT NULL,
@@ -532,6 +540,18 @@ impl Storage {
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
         conn.execute_batch(SCHEMA)?;
+        for column in ["calls_json", "call_id"] {
+            if !conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('session_messages') WHERE name=?1)",
+                [column],
+                |row| row.get::<_, bool>(0),
+            )? {
+                conn.execute(
+                    &format!("ALTER TABLE session_messages ADD COLUMN {column} TEXT"),
+                    [],
+                )?;
+            }
+        }
         let _ = conn.execute("ALTER TABLE sessions ADD COLUMN goof_id TEXT", []);
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
@@ -1218,6 +1238,13 @@ impl Storage {
         })
     }
 
+    pub(crate) fn pin_session_route(&self, id: &str, digest: &str) -> StorageResult<bool> {
+        self.with_writer(|conn| {
+            conn.execute("INSERT INTO session_routes(session_id, digest) VALUES (?1, ?2) ON CONFLICT DO NOTHING", params![id,digest])?;
+            conn.query_row("SELECT digest = ?2 FROM session_routes WHERE session_id = ?1", params![id,digest], |row| row.get(0))
+        })
+    }
+
     /// Reads a session.
     pub fn session(&self, id: &str) -> StorageResult<Option<SessionRecord>> {
         self.with_writer(|conn| {
@@ -1268,14 +1295,16 @@ impl Storage {
     pub fn append_message(&self, record: &MessageRecord) -> StorageResult<()> {
         self.with_writer(|conn| {
             conn.execute(
-                "INSERT INTO session_messages (id, session_id, role, content, created_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                "INSERT INTO session_messages (id, session_id, role, content, created_at, calls_json, call_id)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                 params![
                     record.id,
                     record.session_id,
                     record.role,
                     record.content,
-                    record.created_at
+                    record.created_at,
+                    record.calls_json,
+                    record.call_id
                 ],
             )?;
             Ok(())
@@ -1286,11 +1315,13 @@ impl Storage {
     pub fn messages(&self, session_id: &str) -> StorageResult<Vec<MessageRecord>> {
         self.with_writer(|conn| {
             let mut stmt = conn.prepare(
-                "SELECT id, session_id, role, content, created_at FROM session_messages
+                "SELECT id, session_id, role, content, created_at, calls_json, call_id FROM session_messages
                  WHERE session_id = ?1 ORDER BY created_at, id",
             )?;
             let rows = stmt.query_map(params![session_id], |row| {
                 Ok(MessageRecord {
+                    calls_json: row.get(5)?,
+                    call_id: row.get(6)?,
                     id: row.get(0)?,
                     session_id: row.get(1)?,
                     role: row.get(2)?,

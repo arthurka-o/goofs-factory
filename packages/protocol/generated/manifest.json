@@ -3,20 +3,28 @@
   "generated": true,
   "files": {
     "../goof-sdk/src/metadata.generated.ts": {
-      "sha256": "7a1811fed780875268b9e02868b0d2490dd4b9daa808cd91c8b943e3e6da5e62",
-      "bytes": 11825
+      "sha256": "82f61c66c1ec00012ec77fc9c6f959f114e41e45572689561085a68967aaa686",
+      "bytes": 12522
     },
     "../harness/prompts/panel.md": {
       "sha256": "0821f1485df52ed44cd06cabe0e37c85b34829d96a9ad22ebcf8fad70f1393eb",
       "bytes": 2140
+    },
+    "../harness/prompts/surface.md": {
+      "sha256": "63924ff0319ee5957bd5cacb432baec402058e9707ec5b2d406b0bcee17d9a70",
+      "bytes": 8807
+    },
+    "../harness/prompts/testing.md": {
+      "sha256": "01315548813387e58172df4afdbd70921254ec5b4f0b434d56f5df14fc57d573",
+      "bytes": 1651
     },
     "../harness/prompts/view.md": {
       "sha256": "0ef1c3311e3b0d6cd8b16c3e388104f47b8bf661d58f9f74de180b00f7c40828",
       "bytes": 1436
     },
     "../harness/src/metadata.generated.ts": {
-      "sha256": "7a1811fed780875268b9e02868b0d2490dd4b9daa808cd91c8b943e3e6da5e62",
-      "bytes": 11825
+      "sha256": "82f61c66c1ec00012ec77fc9c6f959f114e41e45572689561085a68967aaa686",
+      "bytes": 12522
     },
     "generated/json-schema/GoofArtifacts.schema.json": {
       "sha256": "54b3e6636f6cef22a51bceaf7eb3dfada95a49e54683b5be88a29a3743ab181b",
@@ -35,20 +43,20 @@
       "bytes": 23347
     },
     "generated/json-schema/WireServer.schema.json": {
-      "sha256": "dc1876e4b54f280a919491b0ca0ecac87a49b9f4b470e95789a4576c9ff4d2ee",
-      "bytes": 30965
+      "sha256": "ca6062fdb1924329c5d1739d2222b6e31f87fb2fd52deb2f0464269cdc89532e",
+      "bytes": 31349
     },
     "generated/json-schema/WireSidecar.schema.json": {
       "sha256": "b9f31c324ea5c8edc7ebf8e19be5fd677f8248e475ced1a855bb4dfc332fba5b",
       "bytes": 13405
     },
     "generated/openapi/openapi.json": {
-      "sha256": "813e4e7d29a2dc471b4e84f41883513e0a4218b7ed6193a39d1ac0b15ad8a337",
-      "bytes": 136970
+      "sha256": "fe0886a87bb153e09a95693c4fe9d5f5f63c589b90bf91458ddd21b9252bb48c",
+      "bytes": 138694
     },
     "generated/ts/index.ts": {
-      "sha256": "1bb639b0bcda240d53423386e2141f963f09135ef73f7bd3e44e3a7748d3bd2e",
-      "bytes": 99905
+      "sha256": "0df8fd705f77b817e2f4f7a157eb73561e07670c164c66f6c9017eee1795a18d",
+      "bytes": 100351
     },
     "rust/src/generated/goof_artifacts.rs": {
       "sha256": "07d2b7d6880cbc4bd83aa690d9a0e4207e0d0d3b54b82127acfa74c12a3c4ff8",
@@ -75,8 +83,8 @@
       "bytes": 10401
     },
     "rust/src/generated/wire_server.rs": {
-      "sha256": "5aec8726f37592b257a063f3cd9123258f8e94e33fdde2f9bd3322d773a71bbc",
-      "bytes": 30507
+      "sha256": "1afdde3aba7ec6bab44104c1907f9e21ad4a9e01a1027a7b3503dc996f0f5064",
+      "bytes": 31309
     },
     "rust/src/generated/wire_sidecar.rs": {
       "sha256": "0abadeaabe2c5733412bc854fc8d18f72e070949bf4be0a6cc35b59ef34e7e57",

@@ -2,6 +2,7 @@
 //! confined to the workspace root: no traversal, no symlink, no internal app path.
 
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -46,40 +47,66 @@ pub const MAX_TOOL_FILE_BYTES: u64 = 1024 * 1024;
 /// The most entries one listing returns.
 pub const MAX_LIST_ENTRIES: usize = 2_000;
 
-/// One tool the agent may call.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "tool", rename_all = "snake_case")]
-pub enum WorkspaceTool {
-    /// Read one file of the workspace.
-    ReadFile { path: String },
-    /// Write one file of the workspace.
-    WriteFile { path: String, content: String },
-    /// List one directory of the workspace.
-    ListFiles { path: String },
-    /// Delete one file or directory of the workspace.
-    Delete { path: String },
-    /// Move or rename one path of the workspace.
-    Move { from: String, to: String },
-    /// Validate a goof of the workspace.
-    ValidateGoof { goof_id: String },
-    /// Run the approved scenarios of a staged goof.
-    TestGoof { goof_id: String },
-    /// Capture the preview of a staged goof.
-    PreviewGoof { goof_id: String },
-    /// Apply a staged goof and repin the live instances.
+macro_rules! workspace_tool_enum {
+    ($(
+        $(#[$doc:meta])*
+        $variant:ident { $($field:tt)* } => $name:literal, $availability:ident;
+    )*) => {
+        /// One tool the agent may call.
+        #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+        #[serde(tag = "tool", rename_all = "snake_case", deny_unknown_fields)]
+        pub enum WorkspaceTool {
+            $(
+                $(#[$doc])*
+                #[serde(rename = $name)]
+                $variant { $($field)* }
+            ),*
+        }
+
+        const WORKSPACE_TOOL_TABLE: &[(&str, ToolAvailability)] = &[
+            $(($name, ToolAvailability::$availability)),*
+        ];
+    };
+}
+
+#[derive(Clone, Copy)]
+enum ToolAvailability {
+    App,
+    Build,
+    Never,
+}
+
+workspace_tool_enum! {
+    /// Read one UTF-8 file from the goof workspace.
+    ReadFile { path: String } => "read_file", App;
+    /// Create or replace one file in the goof workspace.
+    WriteFile { path: String, content: String } => "write_file", Build;
+    /// List one directory of the goof workspace.
+    ListFiles { path: String } => "list_files", App;
+    /// Delete one file or directory from the goof workspace.
+    Delete { path: String } => "delete", Build;
+    /// Move or rename one path in the goof workspace.
+    Move { from: String, to: String } => "move", Build;
+    /// Validate the staged goof candidate.
+    ValidateGoof { goof_id: String } => "validate_goof", Build;
+    /// Run the approved scenarios against the staged goof.
+    TestGoof { goof_id: String } => "test_goof", Build;
+    /// Capture the preview states of the staged goof.
+    PreviewGoof { goof_id: String } => "preview_goof", Never;
+    /// Apply the staged goof candidate to the workspace.
     ApplyGoof {
         goof_id: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         candidate_id: Option<String>,
-    },
+    } => "apply_goof", Never;
     /// Ask the brokered model for a completion.
-    ModelComplete { prompt: String },
-    /// Report that a build session finished.
+    ModelComplete { prompt: String } => "model_complete", Never;
+    /// Report that the build finished, with a summary and caveats.
     Finish {
         summary: String,
         #[serde(default)]
         caveats: Vec<String>,
-    },
+    } => "finish", Build;
 }
 
 impl WorkspaceTool {
@@ -256,112 +283,94 @@ pub fn truncate_tool_output(text: &str) -> (String, bool) {
     (out, true)
 }
 
-/// The compact tool grammar the broker includes in a build prompt.
-pub fn tool_schema_reference(tools: &[String]) -> String {
-    let mut out = String::from(
-        "Reply with ONLY one JSON object: {\"message\": \"optional text\", \"tool_calls\": [ ... ]}.\nEach tool call is a JSON object. Available tools:\n",
-    );
-    for tool in tools {
-        let line = match tool.as_str() {
-            "read_file" => "- read_file: {\"tool\":\"read_file\",\"path\":\"logic.ts\"}",
-            "write_file" => {
-                "- write_file: {\"tool\":\"write_file\",\"path\":\"logic.ts\",\"content\":\"...\"}"
-            }
-            "list_files" => "- list_files: {\"tool\":\"list_files\",\"path\":\".\"}",
-            "delete" => "- delete: {\"tool\":\"delete\",\"path\":\"unused.ts\"}",
-            "move" => "- move: {\"tool\":\"move\",\"from\":\"a.ts\",\"to\":\"b.ts\"}",
-            "validate_goof" => {
-                "- validate_goof: {\"tool\":\"validate_goof\",\"goof_id\":\"<goof id>\"}"
-            }
-            "test_goof" => "- test_goof: {\"tool\":\"test_goof\",\"goof_id\":\"<goof id>\"}",
-            "finish" => "- finish: {\"tool\":\"finish\",\"summary\":\"...\",\"caveats\":[\"...\"]}",
-            _ => continue,
-        };
-        out.push_str(line);
-        out.push('\n');
-    }
-    out
+struct ToolSchema {
+    name: String,
+    description: String,
+    parameters: Value,
+}
+
+fn tool_schemas() -> &'static [ToolSchema] {
+    static SCHEMAS: OnceLock<Vec<ToolSchema>> = OnceLock::new();
+    SCHEMAS.get_or_init(|| {
+        let schema = serde_json::to_value(schemars::schema_for!(WorkspaceTool))
+            .unwrap_or_else(|_| json!({}));
+        let branches = schema
+            .get("oneOf")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        branches
+            .into_iter()
+            .filter_map(|mut branch| {
+                let name = branch
+                    .pointer("/properties/tool/const")
+                    .and_then(Value::as_str)?
+                    .to_string();
+                let description = branch
+                    .get("description")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string();
+                if let Some(object) = branch.as_object_mut() {
+                    object.remove("description");
+                }
+                if let Some(properties) =
+                    branch.get_mut("properties").and_then(Value::as_object_mut)
+                {
+                    properties.remove("tool");
+                }
+                if let Some(required) = branch.get_mut("required").and_then(Value::as_array_mut) {
+                    required.retain(|value| value.as_str() != Some("tool"));
+                }
+                Some(ToolSchema {
+                    name,
+                    description,
+                    parameters: branch,
+                })
+            })
+            .collect()
+    })
 }
 
 /// JSON-schema tool definitions for one allow-list of workspace tools.
 pub fn tool_definitions(tools: &[String]) -> Vec<Value> {
-    let string = json!({ "type": "string" });
-    let object = |properties: Value, required: &[&str]| {
-        json!({
-            "type": "object",
-            "properties": properties,
-            "required": required,
-            "additionalProperties": false,
-        })
-    };
     tools
         .iter()
         .filter_map(|tool| {
-            let (description, parameters) = match tool.as_str() {
-                "read_file" => (
-                    "Read one UTF-8 file from the goof workspace.",
-                    object(json!({ "path": string }), &["path"]),
-                ),
-                "write_file" => (
-                    "Create or replace one file in the goof workspace.",
-                    object(
-                        json!({ "path": string, "content": string }),
-                        &["path", "content"],
-                    ),
-                ),
-                "list_files" => (
-                    "List one directory of the goof workspace.",
-                    object(json!({ "path": string }), &["path"]),
-                ),
-                "delete" => (
-                    "Delete one file or directory from the goof workspace.",
-                    object(json!({ "path": string }), &["path"]),
-                ),
-                "move" => (
-                    "Move or rename one path in the goof workspace.",
-                    object(json!({ "from": string, "to": string }), &["from", "to"]),
-                ),
-                "validate_goof" => (
-                    "Validate the staged goof candidate.",
-                    object(json!({ "goof_id": string }), &["goof_id"]),
-                ),
-                "test_goof" => (
-                    "Run the approved scenarios against the staged goof.",
-                    object(json!({ "goof_id": string }), &["goof_id"]),
-                ),
-                "preview_goof" => (
-                    "Capture the preview states of the staged goof.",
-                    object(json!({ "goof_id": string }), &["goof_id"]),
-                ),
-                "apply_goof" => (
-                    "Apply the staged goof candidate to the workspace.",
-                    object(
-                        json!({ "goof_id": string, "candidate_id": string }),
-                        &["goof_id"],
-                    ),
-                ),
-                "model_complete" => (
-                    "Ask the brokered model for a completion.",
-                    object(json!({ "prompt": string }), &["prompt"]),
-                ),
-                "finish" => (
-                    "Report that the build finished, with a summary and caveats.",
-                    object(
-                        json!({
-                            "summary": string,
-                            "caveats": { "type": "array", "items": string },
-                        }),
-                        &["summary"],
-                    ),
-                ),
-                _ => return None,
-            };
-            Some(json!({
-                "name": tool,
-                "description": description,
-                "parameters": parameters,
-            }))
+            tool_schemas()
+                .iter()
+                .find(|schema| schema.name == *tool)
+                .map(|schema| {
+                    json!({
+                        "name": schema.name,
+                        "description": schema.description,
+                        "parameters": schema.parameters,
+                    })
+                })
         })
+        .collect()
+}
+
+/// The tool names a scoped build session may call.
+pub fn build_tool_names() -> Vec<String> {
+    WORKSPACE_TOOL_TABLE
+        .iter()
+        .filter(|(_, availability)| {
+            matches!(
+                availability,
+                ToolAvailability::App | ToolAvailability::Build
+            )
+        })
+        .map(|(name, _)| (*name).to_string())
+        .collect()
+}
+
+/// The tool names an in-app agent session may call.
+pub fn app_tool_names() -> Vec<String> {
+    WORKSPACE_TOOL_TABLE
+        .iter()
+        .filter(|(_, availability)| matches!(availability, ToolAvailability::App))
+        .map(|(name, _)| (*name).to_string())
         .collect()
 }
 

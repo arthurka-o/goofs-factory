@@ -336,6 +336,8 @@ impl AgentService {
             .messages(id)?
             .into_iter()
             .map(|message| SessionMessage {
+                calls_json: message.calls_json,
+                call_id: message.call_id,
                 id: message.id,
                 session_id: message.session_id,
                 role: MessageRole::parse(&message.role).unwrap_or(MessageRole::System),
@@ -425,6 +427,17 @@ impl AgentService {
         role: MessageRole,
         content: impl Into<String>,
     ) -> AgentResult<SessionMessage> {
+        self.append_turn_message(session_id, role, content.into(), None, None)
+    }
+
+    fn append_turn_message(
+        &self,
+        session_id: &str,
+        role: MessageRole,
+        content: String,
+        calls_json: Option<String>,
+        call_id: Option<String>,
+    ) -> AgentResult<SessionMessage> {
         let mut created_at = now_ms();
         if let Some(last) = self.inner.storage.messages(session_id)?.last()
             && last.created_at >= created_at
@@ -432,13 +445,17 @@ impl AgentService {
             created_at = last.created_at + 1;
         }
         let message = SessionMessage {
+            calls_json,
+            call_id,
             id: uuid::Uuid::new_v4().to_string(),
             session_id: session_id.to_string(),
             role,
-            content: content.into(),
+            content,
             created_at,
         };
         self.inner.storage.append_message(&MessageRecord {
+            calls_json: message.calls_json.clone(),
+            call_id: message.call_id.clone(),
             id: message.id.clone(),
             session_id: message.session_id.clone(),
             role: role.as_str().to_string(),
@@ -461,6 +478,8 @@ impl AgentService {
             &TurnContext {
                 session_id: session_id.to_string(),
                 batch: Vec::new(),
+                native_ids: Vec::new(),
+                executing: false,
                 index: 0,
                 approval_id: None,
                 cancelled: false,
@@ -574,15 +593,44 @@ impl AgentService {
                 });
             }
             let turn = self.load_turn(session_id)?;
-            let batch = if turn.batch.is_empty() {
-                vec![first.tool.clone()]
-            } else {
-                turn.batch.clone()
-            };
-            let index = if turn.batch.is_empty() { 0 } else { turn.index };
-            self.run_turn_checked(session_id, String::new(), batch, index)
+            if turn.approval_id.as_ref() != Some(&first.id)
+                || turn.batch.get(turn.index) != Some(&first.tool)
+            {
+                return Err(AgentError::new(
+                    "invalid_turn",
+                    "the saved turn does not match the pending decision",
+                ));
+            }
+            Ok(SessionTurn {
+                session_id: session_id.into(),
+                status: SessionStatus::WaitingApproval,
+                messages: Vec::new(),
+                pending,
+                codemodes: Vec::new(),
+                stopped: None,
+            })
         } else {
             let turn = self.load_turn(session_id)?;
+            if turn.executing {
+                let Some(last) = session.messages.last() else {
+                    return Err(AgentError::new("invalid_turn", "missing session history"));
+                };
+                if last.call_id.is_none()
+                    || last.call_id.as_ref() != turn.native_ids.get(turn.index)
+                {
+                    return Err(AgentError::new(
+                        "uncertain_tool_result",
+                        "check the workspace before continuing; the interrupted action may have completed",
+                    ));
+                }
+                let index = turn.index + 1;
+                return if index < turn.batch.len() {
+                    self.run_turn_checked(session_id, String::new(), turn.batch, index)
+                } else {
+                    self.clear_turn(session_id)?;
+                    self.run_turn_checked(session_id, String::new(), Vec::new(), 0)
+                };
+            }
             if !turn.batch.is_empty() && turn.index < turn.batch.len() {
                 self.lock().cancelled.remove(session_id);
                 self.set_status(session_id, SessionStatus::Running)?;
@@ -627,6 +675,11 @@ impl AgentService {
         let mut messages = Vec::new();
         let mut pending = Vec::new();
         let mut codemodes = Vec::new();
+        let mut native_ids = if batch.is_empty() {
+            Vec::new()
+        } else {
+            self.load_turn(session_id)?.native_ids
+        };
         let mut batch = batch;
         let mut index = index;
         let mut prompt = prompt;
@@ -650,7 +703,31 @@ impl AgentService {
                 prompt = steer;
             }
             if !batch.is_empty() {
-                let tool = batch[index.min(batch.len() - 1)].clone();
+                let tool = batch
+                    .get(index)
+                    .ok_or_else(|| AgentError::new("invalid_turn", "invalid saved tool index"))?
+                    .clone();
+                let call_id = native_ids.get(index).cloned();
+                if !native_ids.is_empty() {
+                    if native_ids.len() != batch.len() {
+                        return Err(AgentError::new(
+                            "invalid_turn",
+                            "tool batch does not match stored IDs",
+                        ));
+                    }
+                    self.save_turn(
+                        session_id,
+                        &TurnContext {
+                            session_id: session_id.into(),
+                            batch: batch.clone(),
+                            index,
+                            native_ids: native_ids.clone(),
+                            executing: true,
+                            approval_id: None,
+                            cancelled: false,
+                        },
+                    )?;
+                }
                 let tool_started = Instant::now();
                 match self.run_tool(session_id, &tool)? {
                     ToolFlow::Done(outcome) => {
@@ -665,10 +742,12 @@ impl AgentService {
                                 result_text.len(),
                             ),
                         );
-                        messages.push(self.append_message(
+                        messages.push(self.append_turn_message(
                             session_id,
                             MessageRole::Tool,
                             result_text,
+                            None,
+                            call_id,
                         )?);
                         if matches!(tool, WorkspaceTool::Finish { .. }) && outcome.ok {
                             if let Some(value) = &outcome.value {
@@ -713,6 +792,8 @@ impl AgentService {
                             &TurnContext {
                                 session_id: session_id.to_string(),
                                 batch: batch.clone(),
+                                native_ids: native_ids.clone(),
+                                executing: false,
                                 index,
                                 approval_id: Some(approval.id.clone()),
                                 cancelled: false,
@@ -740,10 +821,12 @@ impl AgentService {
                                 result_text.len(),
                             ),
                         );
-                        messages.push(self.append_message(
+                        messages.push(self.append_turn_message(
                             session_id,
                             MessageRole::Tool,
                             result_text,
+                            None,
+                            call_id,
                         )?);
                         index += 1;
                         if index >= batch.len() {
@@ -800,6 +883,12 @@ impl AgentService {
                 }
             }
             let model_started = Instant::now();
+            if self.inner.limits.is_none() && model_calls >= 24 {
+                return Err(AgentError::new(
+                    "step_budget",
+                    "the session reached its turn limit",
+                ));
+            }
             let (response, meta) = self.complete(session_id, &call_prompt, tools_enabled)?;
             model_calls = model_calls.saturating_add(1);
             self.record_step(
@@ -810,6 +899,7 @@ impl AgentService {
                     "model": response.model.as_deref(),
                     "promptChars": call_prompt.chars().count(),
                     "historyMessages": meta.history_messages,
+                    "toolProtocol": if tools_enabled { "native" } else { "none" },
                     "historyChars": meta.history_chars,
                     "systemChars": meta.system_chars,
                     "toolsCount": meta.tools_count,
@@ -946,7 +1036,25 @@ impl AgentService {
                     stopped: None,
                 });
             }
-            batch = response.tool_calls.clone();
+            native_ids = response
+                .native_calls
+                .iter()
+                .map(|call| {
+                    call.id
+                        .clone()
+                        .ok_or_else(|| AgentError::new("model_output", "missing call ID"))
+                })
+                .collect::<AgentResult<Vec<_>>>()?;
+            if !native_ids.is_empty() {
+                messages.push(self.append_turn_message(
+                    session_id,
+                    MessageRole::Assistant,
+                    response.message.unwrap_or_default(),
+                    Some(serde_json::to_string(&response.native_calls)?),
+                    None,
+                )?);
+            }
+            batch = response.tool_calls;
             index = 0;
             prompt = String::new();
         }
@@ -981,22 +1089,14 @@ impl AgentService {
         tools_enabled: bool,
     ) -> AgentResult<(AgentModelResponse, ModelCallMeta)> {
         let session = self.session(session_id)?;
-        let history_messages = session.messages.len();
-        let history_chars: usize = session
-            .messages
-            .iter()
-            .map(|message| message.content.chars().count())
-            .sum();
-        let history = session
-            .messages
-            .iter()
-            .map(|message| AgentModelTurn {
-                role: message.role.as_str().to_string(),
-                content: message.content.clone(),
-            })
-            .collect();
+        let history = model_history(&session.messages)?;
+        let history_messages = history.len();
+        let history_chars = serde_json::to_string(&history)?.chars().count();
         let tools = if tools_enabled {
-            self.inner.allowed_tools.clone().unwrap_or_default()
+            self.inner
+                .allowed_tools
+                .clone()
+                .unwrap_or_else(super::app_tool_names)
         } else {
             Vec::new()
         };
@@ -1268,6 +1368,15 @@ impl AgentService {
                 stopped: None,
             });
         }
+        let turn = self.load_turn(&pending.session_id)?;
+        if turn.approval_id.as_deref() != Some(approval_id)
+            || turn.batch.get(turn.index) != Some(&pending.tool)
+        {
+            return Err(AgentError::new(
+                "invalid_turn",
+                "the approval no longer matches the saved tool batch",
+            ));
+        }
         let digest = self.inner.tools.digest()?;
         let stale = digest != pending.workspace_digest;
         self.inner
@@ -1297,13 +1406,7 @@ impl AgentService {
                 })?;
         }
         self.mark_pending_decided(&pending.id, allow)?;
-        let turn = self.load_turn(&pending.session_id)?;
-        let (batch, index) =
-            if !turn.batch.is_empty() && turn.batch.get(turn.index) == Some(&pending.tool) {
-                (turn.batch, turn.index)
-            } else {
-                (vec![pending.tool.clone()], 0)
-            };
+        let (batch, index) = (turn.batch, turn.index);
         self.set_status(&pending.session_id, SessionStatus::Running)?;
         self.run_turn_checked(&pending.session_id, String::new(), batch, index)
     }
@@ -1458,6 +1561,8 @@ impl AgentService {
             return Ok(TurnContext {
                 session_id: session_id.to_string(),
                 batch: Vec::new(),
+                native_ids: Vec::new(),
+                executing: false,
                 index: 0,
                 approval_id: None,
                 cancelled: false,
@@ -1466,6 +1571,8 @@ impl AgentService {
         Ok(serde_json::from_str(&value).unwrap_or(TurnContext {
             session_id: session_id.to_string(),
             batch: Vec::new(),
+            native_ids: Vec::new(),
+            executing: false,
             index: 0,
             approval_id: None,
             cancelled: false,
@@ -2185,6 +2292,78 @@ fn tool_trace(
         "previewStatus": value.and_then(|value| value.get("preview")).and_then(|preview| preview.get("status")),
         "previewOk": value.and_then(|value| value.get("preview")).and_then(|preview| preview.get("ok")),
     })
+}
+
+fn model_history(messages: &[SessionMessage]) -> AgentResult<Vec<AgentModelTurn>> {
+    use goofs_protocol::GatewayMessageRole as Role;
+    let mut history = Vec::new();
+    let mut exchange: Option<(AgentModelTurn, Vec<AgentModelTurn>)> = None;
+    for message in messages {
+        let role = match message.role {
+            MessageRole::User => Role::User,
+            MessageRole::Assistant => Role::Assistant,
+            MessageRole::Tool => Role::Tool,
+            // Internal errors are diagnostics, not model instructions.
+            MessageRole::System => continue,
+        };
+        let mut turn = AgentModelTurn::new(role, message.content.clone());
+        if let Some(raw) = &message.calls_json {
+            turn.tool_calls = Some(serde_json::from_str(raw)?);
+            exchange = Some((turn, Vec::new()));
+        } else if role == Role::Tool {
+            // Legacy tool rows lack the original IDs. Never invent them for replay.
+            if let Some((assistant, results)) = &mut exchange
+                && message.call_id.is_some()
+            {
+                turn.tool_call_id = message.call_id.clone();
+                results.push(turn);
+                if assistant
+                    .tool_calls
+                    .as_ref()
+                    .is_some_and(|calls| calls.len() == results.len())
+                {
+                    let (assistant, results) = exchange.take().expect("active exchange");
+                    history.push(assistant);
+                    history.extend(results);
+                }
+            }
+        } else if !turn.content.trim().is_empty() {
+            history.push(turn);
+        }
+    }
+    // Retain the initiating request, latest user intent and complete exchanges.
+    let sizes = history
+        .iter()
+        .map(|m| serde_json::to_vec(m).map(|v| v.len()))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut bytes: usize = sizes.iter().sum();
+    let mut count = history.len();
+    let latest = history.iter().rposition(|m| m.role == Role::User);
+    let mut keep = vec![true; count];
+    let mut start = 0;
+    while count > 252 || bytes > 256 * 1024 {
+        let mut end = start + 1;
+        while end < history.len() && history[end].role == Role::Tool {
+            end += 1;
+        }
+        if end >= history.len() {
+            return Err(AgentError::new(
+                "context_limit",
+                "the required conversation exceeds the model context budget",
+            ));
+        }
+        if Some(start) != latest && !(start == 0 && history[start].role == Role::User) {
+            keep[start..end].fill(false);
+            count -= end - start;
+            bytes -= sizes[start..end].iter().sum::<usize>();
+        }
+        start = end;
+    }
+    Ok(history
+        .into_iter()
+        .zip(keep)
+        .filter_map(|(m, k)| k.then_some(m))
+        .collect())
 }
 
 fn tool_result_json(tool: &WorkspaceTool, outcome: &ToolOutcome) -> String {

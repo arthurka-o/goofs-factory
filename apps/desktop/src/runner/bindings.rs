@@ -89,25 +89,22 @@ fn safe_segment(value: &str) -> String {
         .collect()
 }
 
-/// The resource a call is authorized against.
-pub fn resource_for(id: &str, args: &Value) -> String {
-    let field = |key: &str| {
-        args.get(key)
-            .and_then(Value::as_str)
-            .map(safe_segment)
-            .unwrap_or_default()
-    };
+/// Keep the authoring surface and the runtime's resource paths together.
+fn resource_path(id: &str, field: impl Fn(&str) -> String) -> String {
     match id {
         "obs.scene.switch" => format!("obs/scene/{}", field("scene")),
         "obs.input.write" => format!("obs/input/{}", field("input")),
         "obs.filter.write" => format!("obs/filter/{}", field("filter")),
         "scene.draw" | "scene.emit" | "scene.batch" => {
-            let scene_id = if field("sceneId").is_empty() {
-                field("scene_id")
-            } else {
-                field("sceneId")
-            };
-            format!("scene/{scene_id}")
+            let scene = field("sceneId");
+            format!(
+                "scene/{}",
+                if scene.is_empty() {
+                    field("scene_id")
+                } else {
+                    scene
+                }
+            )
         }
         "audio.play" => format!("audio/{}", field("cue")),
         "controls.update" => format!("controls/{}", field("id")),
@@ -115,6 +112,19 @@ pub fn resource_for(id: &str, args: &Value) -> String {
             .map(|binding| binding.resource.to_string())
             .unwrap_or_else(|| "unknown".to_string()),
     }
+}
+
+pub(crate) fn resource_pattern(id: &str) -> String {
+    resource_path(id, |key| format!("<{key}>"))
+}
+
+pub fn resource_for(id: &str, args: &Value) -> String {
+    resource_path(id, |key| {
+        args.get(key)
+            .and_then(Value::as_str)
+            .map(safe_segment)
+            .unwrap_or_default()
+    })
 }
 
 fn string_field(args: &Value, key: &str) -> Result<String, BindingError> {

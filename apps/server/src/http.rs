@@ -270,6 +270,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/v1/account", get(auth::account))
         .route("/v1/gateway", post(gateway::gateway))
         .route("/v1/gateway/llm/complete", post(gateway::complete))
+        .route("/v2/gateway/llm/complete", post(gateway::complete))
         .route("/v1/gateway/tts/speak", post(gateway::speak))
         .route("/v1/gateway/cancel", post(gateway::cancel))
         .route("/v1/usage/reserve", post(gateway::usage_reserve))

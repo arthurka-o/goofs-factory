@@ -9,7 +9,6 @@ use crate::goofs::fsutil;
 use crate::goofs::service::GoofService;
 
 use super::contract::Contract;
-use super::model;
 
 /// The acceptance test file name frozen after approval.
 pub const ACCEPTANCE_TEST_FILE: &str = "logic.test.ts";
@@ -17,26 +16,12 @@ pub const ACCEPTANCE_TEST_FILE: &str = "logic.test.ts";
 pub const BUILD_MAX_STEPS: u32 = 24;
 /// The total output-token budget of one build session.
 pub const BUILD_MAX_OUTPUT_TOKENS: u64 = 96_000;
-/// The tools a build session may call.
-pub const BUILD_TOOLS: &[&str] = &[
-    "read_file",
-    "write_file",
-    "list_files",
-    "delete",
-    "move",
-    "validate_goof",
-    "test_goof",
-    "finish",
-];
 
-/// The build system prompt with the authoring reference and tool grammar.
-pub fn system_prompt(core: &crate::core::AppCore, revision: bool) -> String {
-    let mut prompt = model::system_prompt(
-        core,
-        "build.md",
-        include_str!("../../../../packages/harness/prompts/creation/build.md"),
-        "You are the Goofs Factory goof builder.",
-    );
+/// The staged workspace and the binary use the same release's authoring surface.
+pub fn system_prompt(revision: bool) -> String {
+    let policy = include_str!("../../../../packages/harness/prompts/creation/build.md");
+    let reference = crate::model_broker::authoring_reference();
+    let mut prompt = format!("You are the Goofs Factory goof builder.\n\n{policy}\n\n{reference}");
     if revision {
         prompt.push_str(
             "\n\n# Revision rules\n\nYou are revising an existing goof. The workspace starts from its current source. Keep unchanged behaviour and unrelated files working. You may change logic.test.ts only for changed or new contract item ids; scenario objects for unchanged ids must stay verbatim, and removed ids must leave the test file. Every active contract item needs its scenario to pass.",

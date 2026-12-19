@@ -30,6 +30,6 @@ pub use session::{
 };
 pub use snapshots::{DiffReport, SnapshotStore, UndoOutcome};
 pub use tools::{
-    BuildScope, ToolOutcome, WorkspaceTool, WorkspaceTools, tool_definitions,
-    tool_schema_reference, truncate_tool_output,
+    BuildScope, ToolOutcome, WorkspaceTool, WorkspaceTools, app_tool_names, build_tool_names,
+    tool_definitions, truncate_tool_output,
 };

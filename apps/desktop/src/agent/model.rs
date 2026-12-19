@@ -5,15 +5,10 @@ use serde::{Deserialize, Serialize};
 use super::error::{AgentError, AgentResult};
 use super::tools::WorkspaceTool;
 
-/// One turn of the transcript handed to the model.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AgentModelTurn {
-    pub role: String,
-    pub content: String,
-}
+pub type AgentModelTurn = goofs_protocol::GatewayMessage;
 
 /// What the agent asks the model for.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AgentModelRequest {
     pub session_id: String,
     pub prompt: String,
@@ -26,8 +21,10 @@ pub struct AgentModelRequest {
 }
 
 /// What the model answered.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct AgentModelResponse {
+    #[serde(skip)]
+    pub native_calls: Vec<goofs_protocol::GatewayToolCall>,
     /// The text the assistant says.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,

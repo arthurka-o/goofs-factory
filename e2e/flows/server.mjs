@@ -181,6 +181,36 @@ export default async function run() {
     assert(reserve.units >= settle.units && refund.units === reserve.units - settle.units, "reserve = settle + refund in the usage ledger");
     const ledgerCountAfterReplay = ledger.body.entries.length;
 
+    const nativeCall = (key, history, path = "/v2/gateway/llm/complete") => request("POST", path, {
+      headers: liveAuth,
+      body: {
+        ...llmBody, requestId: "req-native-" + key, idempotencyKey: "idem-native-" + key,
+        input: {
+          ...llmBody.input, messages: [...llmBody.input.messages, ...history],
+          tools: [{ name: "fixture_list", parameters: { type: "object", properties: { path: { type: "string" } } } }],
+        },
+      },
+    });
+    const native = await nativeCall("first", []);
+    assertEqual(native.status, 200, "native route accepts a tool-only response");
+    const calls = native.body.output.toolCalls;
+    assertEqual(calls, [{ id: "fixture_call", name: "fixture_list", arguments: { path: "." } }], "managed tool ID and arguments survive");
+    const assistant = { role: "assistant", content: "", toolCalls: calls };
+    const result = { role: "tool", content: "listed", toolCallId: calls[0].id };
+    const paired = await nativeCall("next", [assistant, result]);
+    assert(paired.status === 200 && paired.body.output.text === "paired", "upstream saw exact paired native messages");
+    assert(paired.body.usage.estimated && paired.body.usage.inputTokens > native.body.usage.inputTokens, "fallback usage includes history");
+    const legacy = await nativeCall("legacy", [], "/v1/gateway/llm/complete");
+    assert(legacy.status === 200 && !("id" in legacy.body.output.toolCalls[0]), "legacy responses preserve their strict schema");
+    for (const [key, history] of [
+      ["missing", [assistant]], ["orphan", [result]], ["wrong", [assistant, { ...result, toolCallId: "other" }]],
+      ["duplicate", [{ ...assistant, toolCalls: [...calls, ...calls] }, result, result]],
+    ]) {
+      const bad = await nativeCall(key, history);
+      assertEqual(bad.status, 400, "invalid native history refused: " + key);
+    }
+    const afterInvalid = await request("GET", "/v1/gateway/usage", { headers: liveAuth });
+    assert(!afterInvalid.body.entries.some(entry => /^req-native-(missing|orphan|wrong|duplicate)$/.test(entry.requestId)), "invalid history never reserves usage");
     const ttsBody = {
       requestId: "req-tts-e2e-1",
       idempotencyKey: "idem-tts-e2e-1",

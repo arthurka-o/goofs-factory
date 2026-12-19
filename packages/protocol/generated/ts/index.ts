@@ -512,8 +512,10 @@ export interface OverlayState {
 export type GatewayOperation = "llm.complete" | "tts.speak"
 
 export interface GatewayMessage {
-  readonly role: "system" | "user" | "assistant"
+  readonly role: "system" | "user" | "assistant" | "tool"
   readonly content: string
+  readonly toolCalls?: Array<GatewayToolCall>
+  readonly toolCallId?: string
 }
 
 export interface GatewayTool {
@@ -523,6 +525,7 @@ export interface GatewayTool {
 }
 
 export interface GatewayToolCall {
+  readonly id?: string
   readonly name: string
   readonly arguments: BoundedJsonValue
 }
@@ -1236,9 +1239,9 @@ export const schemas: Readonly<Record<string, SchemaDescriptor>> = {
   "OverlayControls": { kind: "object", fields: [{ name: "seq", schema: { kind: "number", minimum: 0, maximum: 4102444800000, integer: true, exclusiveMinimum: false, exclusiveMaximum: false }, optional: false }, { name: "values", schema: { kind: "array", items: { kind: "ref", name: "ControlValue" }, minItems: 0, maxItems: 64 }, optional: false }], maxProperties: 2 },
   "OverlayState": { kind: "object", fields: [{ name: "seq", schema: { kind: "number", minimum: 0, maximum: 4102444800000, integer: true, exclusiveMinimum: false, exclusiveMaximum: false }, optional: false }, { name: "state", schema: { kind: "ref", name: "BoundedJsonValue" }, optional: false }], maxProperties: 2 },
   "GatewayOperation": { kind: "enum", values: ["llm.complete","tts.speak"] },
-  "GatewayMessage": { kind: "object", fields: [{ name: "role", schema: { kind: "enum", values: ["system","user","assistant"] }, optional: false }, { name: "content", schema: { kind: "string", minLength: 1, maxLength: 65536 }, optional: false }], maxProperties: 2 },
+  "GatewayMessage": { kind: "object", fields: [{ name: "role", schema: { kind: "enum", values: ["system","user","assistant","tool"] }, optional: false }, { name: "content", schema: { kind: "string", minLength: 0, maxLength: 65536 }, optional: false }, { name: "toolCalls", schema: { kind: "array", items: { kind: "ref", name: "GatewayToolCall" }, minItems: 0, maxItems: 64 }, optional: true }, { name: "toolCallId", schema: { kind: "string", minLength: 1, maxLength: 256 }, optional: true }], maxProperties: 4 },
   "GatewayTool": { kind: "object", fields: [{ name: "name", schema: { kind: "string", minLength: 1, maxLength: 64 }, optional: false }, { name: "description", schema: { kind: "string", minLength: 1, maxLength: 1024 }, optional: true }, { name: "parameters", schema: { kind: "ref", name: "BoundedJsonValue" }, optional: false }], maxProperties: 3 },
-  "GatewayToolCall": { kind: "object", fields: [{ name: "name", schema: { kind: "string", minLength: 1, maxLength: 64 }, optional: false }, { name: "arguments", schema: { kind: "ref", name: "BoundedJsonValue" }, optional: false }], maxProperties: 2 },
+  "GatewayToolCall": { kind: "object", fields: [{ name: "id", schema: { kind: "string", minLength: 1, maxLength: 256 }, optional: true }, { name: "name", schema: { kind: "string", minLength: 1, maxLength: 64 }, optional: false }, { name: "arguments", schema: { kind: "ref", name: "BoundedJsonValue" }, optional: false }], maxProperties: 3 },
   "GatewayInput": { kind: "tagged", variants: [{ tag: "llm.complete", fields: [{ name: "messages", schema: { kind: "array", items: { kind: "ref", name: "GatewayMessage" }, minItems: 0, maxItems: 256 }, optional: false }, { name: "tools", schema: { kind: "array", items: { kind: "ref", name: "GatewayTool" }, minItems: 0, maxItems: 64 }, optional: true }] }, { tag: "tts.speak", fields: [{ name: "text", schema: { kind: "string", minLength: 1, maxLength: 1024 }, optional: false }, { name: "voice", schema: { kind: "string", minLength: 1, maxLength: 64 }, optional: true }] }] },
   "GatewayRequest": { kind: "object", fields: [{ name: "requestId", schema: { kind: "ref", name: "RequestId" }, optional: false }, { name: "idempotencyKey", schema: { kind: "ref", name: "IdempotencyKey" }, optional: false }, { name: "operation", schema: { kind: "ref", name: "GatewayOperation" }, optional: false }, { name: "model", schema: { kind: "string", minLength: 1, maxLength: 128 }, optional: false }, { name: "input", schema: { kind: "ref", name: "GatewayInput" }, optional: false }, { name: "maxTokens", schema: { kind: "number", minimum: 1, maximum: 1000000, integer: true, exclusiveMinimum: false, exclusiveMaximum: false }, optional: true }], maxProperties: 6 },
   "GatewayOutput": { kind: "tagged", variants: [{ tag: "llm.complete", fields: [{ name: "text", schema: { kind: "string", minLength: 0, maxLength: 65536 }, optional: false }, { name: "toolCalls", schema: { kind: "array", items: { kind: "ref", name: "GatewayToolCall" }, minItems: 0, maxItems: 64 }, optional: true }] }, { tag: "tts.speak", fields: [{ name: "audioUrl", schema: { kind: "string", minLength: 1, maxLength: 512 }, optional: true }, { name: "durationMs", schema: { kind: "number", minimum: 0, maximum: 600000, integer: true, exclusiveMinimum: false, exclusiveMaximum: false }, optional: true }] }] },

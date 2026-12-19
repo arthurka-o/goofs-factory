@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::goofs::error::{GoofError, GoofResult};
@@ -11,35 +12,53 @@ use super::contract::{
     NewContractItem, apply_edit, clean_generated_name, clean_new_items,
 };
 
+#[derive(Clone, Copy)]
+pub enum AnswerKind {
+    Create,
+    Revise,
+    Review,
+}
+
 /// One behaviour sentence as returned by the model.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct RawInterpretItem {
+    /// Existing item id to judge in delta mode.
     #[serde(default)]
     pub id: Option<String>,
+    /// One observable behaviour sentence for a streamer.
     pub text: String,
+    /// True when the sentence acts under the streamer's identity.
     #[serde(default)]
     pub outward: bool,
+    /// Per-item issue that parks this edit instead of refusing it.
     #[serde(default)]
     pub problem: Option<String>,
 }
 
 /// The structured answer of the interpret stage.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct InterpretAnswer {
     #[serde(default)]
+    #[schemars(!default)]
     pub outcome: String,
+    /// Short Title Case goof name for contract.
     #[serde(default)]
     pub name: String,
+    /// Why narrow or blocked; empty for contract.
     #[serde(default)]
     pub reason: String,
+    /// Missing capability when blocked for lack of one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub missing: Option<String>,
+    /// Dropped clause for narrow.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dropped: Option<String>,
+    /// Standalone buildable alternative for narrow.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub buildable: Option<String>,
+    /// Observable behaviour sentences for contract.
     #[serde(default)]
     pub items: Vec<RawInterpretItem>,
 }
@@ -70,39 +89,54 @@ pub struct DeltaValidation {
 }
 
 /// One changed sentence of a target-goof revision.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct RevisionChange {
+    /// Existing item id being replaced.
     #[serde(default)]
     pub id: String,
+    /// Replacement behaviour sentence.
     pub text: String,
+    /// True when the sentence acts under the streamer's identity.
     #[serde(default)]
     pub outward: bool,
 }
 
 /// The structured answer of target-goof interpretation.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct RevisionAnswer {
     #[serde(default)]
+    #[schemars(!default)]
     pub outcome: String,
+    /// Updated Title Case goof name during creation review when the main purpose changes.
     #[serde(default)]
     pub name: String,
+    /// Short plain-language reply for answer or delta.
     #[serde(default, alias = "answer", alias = "text")]
     pub reply: String,
+    /// Why narrow or blocked.
     #[serde(default)]
     pub reason: String,
+    /// Missing capability when blocked for lack of one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub missing: Option<String>,
+    /// Dropped clause for narrow.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dropped: Option<String>,
+    /// Standalone buildable alternative for narrow.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub buildable: Option<String>,
+    /// Changed existing items; keep their ids and leave unrelated items untouched.
     #[serde(default)]
     pub changes: Vec<RevisionChange>,
+    /// Ids of existing items to remove.
     #[serde(default, deserialize_with = "deserialize_removals")]
+    #[schemars(with = "Vec<String>")]
     pub removals: Vec<String>,
+    /// New behaviour sentences to add.
     #[serde(default, deserialize_with = "deserialize_additions")]
+    #[schemars(with = "Vec<NewContractItem>")]
     pub additions: Vec<NewContractItem>,
 }
 
@@ -203,6 +237,27 @@ fn clean_items(answer: &mut InterpretAnswer) -> GoofResult<Vec<NewContractItem>>
         }
     }
     Ok(items)
+}
+
+/// The JSON schema of the structured answer for creation or revision modes.
+pub fn answer_schema(kind: AnswerKind) -> serde_json::Value {
+    use super::contract::{MAX_ACTIVE_ITEMS, MAX_GENERATED_NAME_CHARS};
+    let mut schema = match kind {
+        AnswerKind::Create => schemars::schema_for!(InterpretAnswer),
+        AnswerKind::Revise | AnswerKind::Review => schemars::schema_for!(RevisionAnswer),
+    }
+    .to_value();
+    let outcomes: &[&str] = match kind {
+        AnswerKind::Create => &["contract", "narrow", "blocked"],
+        AnswerKind::Revise => &["answer", "delta", "narrow", "blocked"],
+        AnswerKind::Review => &["answer", "delta", "clarify"],
+    };
+    schema["properties"]["outcome"]["enum"] = serde_json::json!(outcomes);
+    schema["properties"]["name"]["maxLength"] = MAX_GENERATED_NAME_CHARS.into();
+    if let Some(items) = schema.pointer_mut("/properties/items") {
+        items["maxItems"] = MAX_ACTIVE_ITEMS.into();
+    }
+    schema
 }
 
 /// Normalizes a raw interpret answer into one of the three flow outcomes.

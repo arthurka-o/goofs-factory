@@ -34,6 +34,7 @@ tower-http = { workspace = true }
 
 serde = { workspace = true }
 serde_json = { workspace = true }
+schemars = "1.2"
 
 rusqlite = { workspace = true }
 psychoscript = { workspace = true }

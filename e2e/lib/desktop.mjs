@@ -93,7 +93,8 @@ export function ensureDesktopBuilt() {
     newestMtime(join(repoRoot, "apps/desktop/src")),
     newestMtime(join(repoRoot, "apps/desktop/Cargo.toml")),
     newestMtime(join(repoRoot, "Cargo.toml")),
-    newestMtime(join(repoRoot, "packages/protocol/rust/src/generated")),
+    newestMtime(join(repoRoot, "packages/protocol/rust/src")),
+    newestMtime(join(repoRoot, "packages/harness/prompts")),
   );
   const functional = existing
     ? spawnSync(existing, ["--test-mode", "--test-rpc", "--version"], { encoding: "utf8", timeout: 5000 }).status === 0

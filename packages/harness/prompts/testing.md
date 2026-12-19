@@ -1,0 +1,17 @@
+<!-- Generated from SDK declarations and protocol metadata. -->
+# Scenario and event types
+
+```ts
+export interface GoofEventBase { readonly type: string; readonly atMs: number; }
+export interface ChatMessage { readonly id: string; readonly author: string; readonly authorId?: string; readonly body: string; readonly atMs: number; readonly badges?: readonly string[]; readonly isMod?: boolean; readonly isSubscriber?: boolean; }
+export interface ChatEvent extends GoofEventBase { readonly type: "chat"; readonly message: ChatMessage; }
+export interface ControlEvent extends GoofEventBase { readonly type: "control"; readonly id: string; readonly value: JsonValue; }
+export interface TimerEvent extends GoofEventBase { readonly type: "timer"; readonly id: string; }
+export interface TickEvent extends GoofEventBase { readonly type: "tick"; }
+export interface SceneEvent extends GoofEventBase { readonly type: "scene"; readonly sceneId: string; readonly generation: number; }
+export interface GoofCustomEvent extends GoofEventBase { readonly type: "custom"; readonly name: string; readonly payload?: JsonValue; }
+export type GoofEvent = ChatEvent | ControlEvent | TimerEvent | TickEvent | SceneEvent | GoofCustomEvent;
+export interface Expectation { readonly path: string; readonly equals?: JsonValue; readonly exists?: boolean; readonly gt?: number; readonly lt?: number; }
+export interface ScenarioStep { readonly atMs?: number; readonly event?: GoofEvent; readonly expect?: readonly Expectation[]; }
+export interface Scenario { readonly id: string; readonly description?: string; readonly seed?: number; readonly steps: readonly ScenarioStep[]; }
+```

@@ -2,7 +2,8 @@ import type { JsonObject, JsonValue } from "./json.js";
 import type { IntegrationId, PermissionRequest } from "./permissions.js";
 import type { SceneCommand, SceneSpec } from "./scene.js";
 
-export type ControlKind = "slider" | "toggle" | "select" | "button" | "text";
+import type { CONTROL_KINDS } from "./metadata.generated.js";
+export type ControlKind = (typeof CONTROL_KINDS)[number];
 
 export interface ControlOption {
   readonly value: string;
