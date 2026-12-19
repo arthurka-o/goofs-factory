@@ -353,6 +353,7 @@ struct Worker {
     obs_retry_until: Option<i64>,
     server_pending: bool,
     update_manifest: Option<Value>,
+    reported_creations: std::collections::HashSet<String>,
 }
 
 impl Worker {
@@ -372,6 +373,7 @@ impl Worker {
             obs_retry_until: None,
             server_pending: false,
             update_manifest: None,
+            reported_creations: std::collections::HashSet::new(),
         }
     }
 
@@ -422,6 +424,62 @@ impl Worker {
         if creation_changed {
             self.goofs_at = 0;
             self.panels_at = 0;
+        }
+        let mut failed = Vec::new();
+        for job in &creation {
+            if job.stage != "failed" {
+                continue;
+            }
+            let key = format!("{}:{}", job.id, job.updated_at);
+            if self.reported_creations.insert(key) {
+                failed.push(job.clone());
+            }
+        }
+        for job in failed {
+            let detail = job
+                .error
+                .clone()
+                .unwrap_or_else(|| "The creation run failed.".to_string());
+            let label = job
+                .goof_id
+                .clone()
+                .or_else(|| {
+                    let text = job.description.trim();
+                    if text.is_empty() {
+                        None
+                    } else {
+                        Some(text.chars().take(48).collect::<String>())
+                    }
+                })
+                .unwrap_or_else(|| job.id.clone());
+            let session = job
+                .result
+                .get("sessionId")
+                .and_then(Value::as_str)
+                .unwrap_or("none");
+            let candidate = job
+                .result
+                .get("candidateId")
+                .and_then(Value::as_str)
+                .unwrap_or("none");
+            let context = format!(
+                "Creation job: {}\nMode: {}\nGoof: {}\nCandidate: {}\nAgent session: {}\nError tag: {}\nPlatforms: {}\nInspect: node scripts/debug.mjs creation show {}",
+                job.id,
+                job.mode,
+                job.goof_id.as_deref().unwrap_or("none"),
+                candidate,
+                session,
+                job.error_tag.as_deref().unwrap_or("unknown"),
+                job.platforms.join(", "),
+                job.id
+            );
+            crate::opencode_session::report(
+                "apps/desktop/src/creation/service.rs",
+                0,
+                &format!("Creation failed: {label}"),
+                &detail,
+                &context,
+            );
         }
         self.probe.creation = creation;
         if now - self.goofs_at > LIBRARY_TTL_MS {
