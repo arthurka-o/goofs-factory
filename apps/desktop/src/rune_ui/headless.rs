@@ -374,6 +374,7 @@ fn snapshot(rt: &mut Runtime<Ui>, wait_ms: u64) -> Value {
                 "id": job.id,
                 "draftId": job.draft_id,
                 "goofId": job.goof_id,
+                "name": job.name,
                 "mode": job.mode,
                 "stage": job.stage,
                 "revision": job.revision,

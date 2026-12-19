@@ -109,7 +109,13 @@ fn history_list(
     for job in jobs {
         let key = format!("creation:{}", job.id);
         let is_selected = selected == Some(key.as_str());
-        let title = snippet(&job.description, 56);
+        let generated = job
+            .name
+            .as_deref()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(|name| snippet(name, 56));
+        let title = generated.unwrap_or_else(|| snippet(&job.description, 56));
         let display = if title.is_empty() {
             "Untitled work".to_string()
         } else {
