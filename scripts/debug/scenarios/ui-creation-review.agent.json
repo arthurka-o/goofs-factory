@@ -1,0 +1,30 @@
+[
+  {
+    "tool_calls": [
+      {
+        "tool": "write_file",
+        "path": "logic.ts",
+        "content": "import { defineGoof } from \"@goofs/goof-sdk\";\nimport type { State } from \"./state\";\n\nexport default defineGoof<State>({\n  name: \"chat-score\",\n  initialState: { score: 0, label: \"idle\", active: false },\n  async run(ctx) {\n    for (;;) {\n      const event = await ctx.nextEvent();\n      if (!event) break;\n      if (event.type === \"chat\") {\n        await ctx.setState({ score: ctx.state.score + 1, label: \"counting\", active: true });\n      }\n    }\n  },\n});\n"
+      },
+      {
+        "tool": "finish",
+        "summary": "built the counter",
+        "caveats": []
+      }
+    ]
+  },
+  {
+    "tool_calls": [
+      {
+        "tool": "write_file",
+        "path": "logic.ts",
+        "content": "import { defineGoof } from \"@goofs/goof-sdk\";\nimport type { State } from \"./state\";\n\nexport default defineGoof<State>({\n  name: \"chat-score\",\n  initialState: { score: 0, label: \"idle\", active: false },\n  async run(ctx) {\n    for (;;) {\n      const event = await ctx.nextEvent();\n      if (!event) break;\n      if (event.type === \"chat\") {\n        await ctx.setState({ score: ctx.state.score + 2, label: \"counting\", active: true });\n      }\n    }\n  },\n});\n"
+      },
+      {
+        "tool": "finish",
+        "summary": "changed the counter",
+        "caveats": []
+      }
+    ]
+  }
+]

@@ -5,6 +5,7 @@ import { join, relative, sep } from "node:path";
 const allowed = new Set([
   "README.md",
   "AGENTS.md",
+  ".opencode/skills/goofs-dev/SKILL.md",
   "apps/desktop/AGENTS.md",
   "packages/goof-sdk/AGENTS.md",
   "packages/harness/AGENTS.md",
