@@ -354,6 +354,7 @@ struct Worker {
     server_pending: bool,
     update_manifest: Option<Value>,
     reported_creations: std::collections::HashSet<String>,
+    creation_failures_seeded: bool,
 }
 
 impl Worker {
@@ -374,6 +375,7 @@ impl Worker {
             server_pending: false,
             update_manifest: None,
             reported_creations: std::collections::HashSet::new(),
+            creation_failures_seeded: false,
         }
     }
 
@@ -425,13 +427,15 @@ impl Worker {
             self.goofs_at = 0;
             self.panels_at = 0;
         }
+        let first_creation_snapshot = !self.creation_failures_seeded;
+        self.creation_failures_seeded = true;
         let mut failed = Vec::new();
         for job in &creation {
             if job.stage != "failed" {
                 continue;
             }
             let key = format!("{}:{}", job.id, job.updated_at);
-            if self.reported_creations.insert(key) {
+            if self.reported_creations.insert(key) && !first_creation_snapshot {
                 failed.push(job.clone());
             }
         }
