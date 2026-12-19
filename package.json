@@ -17,6 +17,7 @@
     "build:resources": "node scripts/stage-resources.mjs",
     "build:overlay": "node packages/overlay-runtime/scripts/build.mjs",
     "e2e": "node e2e/run.mjs",
+    "debug": "node scripts/debug.mjs",
     "preview": "node scripts/preview.mjs",
     "test": "echo 'No generated unit tests. Run pnpm e2e instead.' && exit 1",
     "package:desktop": "node scripts/package-desktop.mjs"

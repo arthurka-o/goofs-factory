@@ -1,0 +1,192 @@
+{
+  "name": "ui-creation-review",
+  "profile": "new",
+  "timeoutMs": 20000,
+  "fixtures": {
+    "creation": "ui-creation-review.creation.json",
+    "agent": "ui-creation-review.agent.json"
+  },
+  "actions": [
+    {
+      "op": "setInput",
+      "key": "dashboard.prompt",
+      "value": "chats raise the score"
+    },
+    {
+      "op": "click",
+      "target": "Build it"
+    },
+    {
+      "op": "waitFor",
+      "label": "creation contract review",
+      "expect": {
+        "screen": "Creating a goof",
+        "creation": [
+          {
+            "mode": "create",
+            "stage": "awaiting_contract"
+          }
+        ],
+        "texts": [
+          "Check what your goof will do"
+        ]
+      }
+    },
+    {
+      "op": "let",
+      "name": "jobId",
+      "path": "creation",
+      "where": {
+        "mode": "create"
+      },
+      "field": "id"
+    },
+    {
+      "op": "setInput",
+      "key": "creation.item.${jobId}.item-1",
+      "value": "When someone chats, the goof adds one point."
+    },
+    {
+      "op": "click",
+      "target": "Save changes"
+    },
+    {
+      "op": "waitFor",
+      "label": "creation contract saved",
+      "expect": {
+        "creation": [
+          {
+            "id": "${jobId}",
+            "revision": 2
+          }
+        ]
+      }
+    },
+    {
+      "op": "click",
+      "target": "Approve & build"
+    },
+    {
+      "op": "waitFor",
+      "label": "creation build done",
+      "timeoutMs": 45000,
+      "expect": {
+        "creation": [
+          {
+            "id": "${jobId}",
+            "stage": "done"
+          }
+        ],
+        "texts": [
+          "Your goof is ready"
+        ]
+      }
+    },
+    {
+      "op": "click",
+      "target": "Open goof"
+    },
+    {
+      "op": "waitFor",
+      "label": "open created goof",
+      "expect": {
+        "screen": "Goof Studio",
+        "focus": {
+          "goofId": "chats-raise-the-score"
+        },
+        "texts": [
+          "Ask for a change"
+        ]
+      }
+    },
+    {
+      "op": "setInput",
+      "key": "studio.change",
+      "value": "make each chat add two"
+    },
+    {
+      "op": "click",
+      "target": "Send"
+    },
+    {
+      "op": "waitFor",
+      "label": "revision contract review",
+      "expect": {
+        "creation": [
+          {
+            "mode": "revise",
+            "stage": "awaiting_contract"
+          }
+        ],
+        "texts": [
+          "Check the change"
+        ]
+      }
+    },
+    {
+      "op": "let",
+      "name": "revisionJobId",
+      "path": "creation",
+      "where": {
+        "mode": "revise",
+        "stage": "awaiting_contract"
+      },
+      "field": "id"
+    },
+    {
+      "op": "click",
+      "target": "Approve change"
+    },
+    {
+      "op": "waitFor",
+      "label": "revision build done",
+      "timeoutMs": 45000,
+      "expect": {
+        "creation": [
+          {
+            "id": "${revisionJobId}",
+            "stage": "done"
+          }
+        ],
+        "texts": [
+          "The new version is ready"
+        ]
+      }
+    },
+    {
+      "op": "read",
+      "label": "goofId",
+      "path": "focus.goofId"
+    },
+    {
+      "op": "read",
+      "label": "screen",
+      "path": "screen"
+    },
+    {
+      "op": "setInput",
+      "key": "studio.change",
+      "value": "how does it work?"
+    },
+    {
+      "op": "click",
+      "target": "Send"
+    },
+    {
+      "op": "waitFor",
+      "label": "answer-only revision",
+      "expect": {
+        "creation": [
+          {
+            "mode": "revise",
+            "stage": "answered"
+          }
+        ],
+        "texts": [
+          "Answered — nothing changed",
+          "Each chat adds two to the score."
+        ]
+      }
+    }
+  ]
+}

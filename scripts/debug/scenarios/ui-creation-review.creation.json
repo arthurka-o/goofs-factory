@@ -1,0 +1,52 @@
+{
+  "interpret": [
+    {
+      "outcome": "contract",
+      "name": "Chat Score",
+      "reason": "",
+      "items": [
+        {
+          "text": "When a viewer chats, the goof raises its score by one.",
+          "outward": false
+        }
+      ]
+    },
+    {
+      "outcome": "delta",
+      "changes": [
+        {
+          "id": "item-1",
+          "text": "When a viewer chats, the goof raises its score by two.",
+          "outward": false
+        }
+      ],
+      "removals": [],
+      "additions": []
+    },
+    {
+      "outcome": "answer",
+      "reply": "Each chat adds two to the score."
+    }
+  ],
+  "delta": [
+    {
+      "outcome": "contract",
+      "items": [
+        {
+          "id": "item-1",
+          "text": "When someone chats, the goof adds one point.",
+          "outward": false,
+          "problem": ""
+        }
+      ]
+    }
+  ],
+  "acceptance": [
+    {
+      "source": "export const scenarios = [\n  {\n    id: \"item-1\",\n    description: \"Each chat message raises the score by one.\",\n    seed: 1,\n    steps: [\n      { atMs: 0, event: { type: \"chat\", message: { id: \"m1\", author: \"alice\", body: \"hello\" } }, expect: [{ path: \"score\", equals: 1 }] },\n      { atMs: 100, event: { type: \"chat\", message: { id: \"m2\", author: \"bob\", body: \"yo\" } }, expect: [{ path: \"score\", equals: 2 }] },\n    ],\n  },\n];\n"
+    },
+    {
+      "source": "export const scenarios = [\n  { id: \"item-1\", description: \"Each chat raises the score by two.\", seed: 1, steps: [{ atMs: 0, event: { type: \"chat\", message: { id: \"m1\", author: \"alice\", body: \"hello\" } }, expect: [{ path: \"score\", equals: 2 }] }] },\n];\n"
+    }
+  ]
+}

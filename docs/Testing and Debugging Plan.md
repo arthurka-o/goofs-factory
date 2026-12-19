@@ -1,6 +1,6 @@
 # Testing and Debugging Upgrade Plan
 
-Status: proposed. Slice A is the next implementation task; Slice B and Later are follow-ups.
+Status: Slice A implemented. Slice B and Later are follow-ups.
 
 Read with: `AGENTS.md`, `docs/Desktop Plan.md` (Testing), and `docs/Implementation Contracts.md` (Goofs and e2e).
 
@@ -29,7 +29,7 @@ Before release we ship the practical debugging and testing layer, not every Open
 
 | Path | Role |
 |---|---|
-| `e2e/run.mjs`, `e2e/flows/*.mjs` | Deterministic flow runner; fifteen guarded flows; plain JS e2e. |
+| `e2e/run.mjs`, `e2e/flows/*.mjs` | Deterministic flow runner; sixteen guarded flows; plain JS e2e. |
 | `e2e/lib/desktop.mjs` | Test-mode desktop launcher, test JSON-RPC client, build/resource staging, profile lifecycle. |
 | `e2e/lib/browser.mjs` | Playwright Chromium with software GL and autoplay flags. |
 | `e2e/lib/fake-services.mjs`, `fake-ws.mjs` | Fake OBS/Twitch/LLM/TTS/HTTP/WS endpoints. |

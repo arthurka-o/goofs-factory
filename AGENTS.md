@@ -8,6 +8,8 @@ Open-source desktop app for streamer goofs. Read `docs/Desktop Plan.md` for the 
 - Run `pnpm check` before pushing; it runs generated-contract drift, structural guardrails,
   TypeScript typecheck, and Rust fmt/clippy/check. A failure exits non-zero.
 - Run `pnpm e2e` for the end-to-end flows; add or extend a flow in `e2e/` when behavior changes.
+- Debug the app with `pnpm debug` (`scripts/debug.mjs`, scenarios in `scripts/debug/scenarios/`); use the
+  `goofs-dev` skill at `.opencode/skills/goofs-dev/SKILL.md` and `docs/Testing and Debugging Plan.md` for deferred tooling.
 - Run `pnpm generate` after changing a schema in `packages/protocol/src`; commit the generated
   artifacts. `pnpm generate:check` fails when they drift.
 - Keep generated files out of hand edits: `packages/protocol/generated/` and
