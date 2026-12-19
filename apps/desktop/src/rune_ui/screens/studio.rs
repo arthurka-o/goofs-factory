@@ -377,8 +377,14 @@ fn panel_card(state: &Ui, pal: &Pal, goof: &GoofRow) -> Option<El> {
         let value = panel_state(state, &entry.panel_id);
         if let Some(manifest) = entry.active.as_ref() {
             card = card.child(panel_host::render(state, pal, manifest, &value));
-        } else if let Some(candidate) = entry.candidate.as_ref() {
-            card = card.child(panel_host::render(state, pal, candidate, &value));
+        } else if entry.candidate.is_some() {
+            if entry.status == panel_host::PanelHostStatus::Rejected {
+                card = card.child(status_dot(
+                    pal,
+                    "The control panel is not applied",
+                    Tone::Muted,
+                ));
+            }
         } else {
             card = card.child(status_dot(pal, "This goof has no panel yet", Tone::Muted));
         }
