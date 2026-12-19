@@ -183,6 +183,8 @@ pub enum GoofImportDecision {
     KeepBoth,
     #[serde(rename = "fork")]
     Fork,
+    #[serde(rename = "decline")]
+    Decline,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

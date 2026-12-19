@@ -752,7 +752,7 @@ impl ExtensionStore {
             installed_at: now_ms(),
         })?;
         if let Some(panel) = self.accepted_panel(id, version)? {
-            self.panels.offer(&panel)?;
+            self.panels.activate(&panel)?;
         }
         Ok(())
     }
@@ -852,7 +852,7 @@ impl ExtensionStore {
             }
             // The panel of the pack is part of the consented bytes, so it contributes with them.
             if let Some(panel) = &inspected.panel {
-                self.panels.decide(panel, true)?;
+                self.panels.activate(panel)?;
             }
         } else if self.active_version(id)?.as_deref() == Some(version) {
             self.withdraw(id)?;

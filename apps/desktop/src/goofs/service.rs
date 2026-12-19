@@ -9,7 +9,7 @@ use base64::Engine as _;
 #[cfg(feature = "test-tooling")]
 use base64::engine::general_purpose::STANDARD as BASE64;
 use goofs_protocol::{
-    GoofConsentCheck, GoofImportDecision, GoofManifest, PanelTree, PermissionGrant,
+    GoofConsentCheck, GoofImportDecision, GoofManifest, PanelManifest, PanelTree, PermissionGrant,
     SignatureStatus, StateCompatibility,
 };
 use serde::{Deserialize, Serialize};
@@ -39,8 +39,9 @@ use super::manifest::{
 };
 use super::package::{
     self, ExportInput, ExportResult, ImportLimits, required_permissions_from_grants,
+    required_permissions_with_panel,
 };
-use super::panel::{self, PanelOffer, PanelOutcome, PanelStore};
+use super::panel::{self, PanelOffer, PanelStatus, PanelStore};
 use super::records::{
     ImportDecisionRequest, ImportOutcome, ImportSession, ImportStatus, InstallState, Records,
     accepted_consents, build_preview, missing_consents, needs_consent, package_tests,
@@ -217,26 +218,113 @@ impl GoofService {
             let Ok(record) = GoofRecord::load(&entry.path(), GoofOrigin::Workspace) else {
                 continue;
             };
+            if !self.panel_allowed(&record) {
+                let _ = self.inner.panels.withdraw(&id);
+                continue;
+            }
             let Some(panel_file) = record.authoring.files().panel else {
+                let _ = self.inner.panels.withdraw(&id);
                 continue;
             };
             let panel_path = record.path.join(&panel_file);
-            let compiled = record.path.join(panel::PANEL_FILE);
-            if record.read_only || !panel_path.is_file() || compiled.is_file() {
+            if !panel_path.is_file() {
                 continue;
             }
-            match self.compile_goof_panel(&record) {
-                Ok(manifest) => {
-                    if let Err(error) = panel::install_panel_file(&record.path, Some(&manifest)) {
-                        tracing::warn!(goof = %id, error = %error, "panel file was not installed");
+            let compiled = record.path.join(panel::PANEL_FILE);
+            let installed = if compiled.is_file() {
+                self.read_installed_panel(&record)
+            } else {
+                None
+            };
+            let manifest = match installed {
+                Some(manifest) => Some(manifest),
+                None => match self.compile_goof_panel(&record) {
+                    Ok(manifest) => {
+                        if let Err(error) = panel::install_panel_file(&record.path, Some(&manifest))
+                        {
+                            tracing::warn!(goof = %id, error = %error, "panel file was not installed");
+                        }
+                        Some(manifest)
                     }
-                    let _ = self.inner.panels.offer(&manifest);
-                }
-                Err(error) => {
-                    tracing::warn!(goof = %id, error = %error, "panel file was not compiled");
-                }
+                    Err(error) => {
+                        tracing::warn!(goof = %id, error = %error, "panel file was not compiled");
+                        None
+                    }
+                },
+            };
+            if let Some(manifest) = manifest {
+                let _ = self.inner.panels.activate(&manifest);
             }
         }
+    }
+
+    fn panel_allowed(&self, record: &GoofRecord) -> bool {
+        match self.inner.records.install_state(&record.id) {
+            Ok(Some(state)) => state.enabled && state.tree_sha256 == record.tree_sha256,
+            _ => true,
+        }
+    }
+
+    fn read_installed_panel(&self, record: &GoofRecord) -> Option<PanelManifest> {
+        if record.stale() {
+            return None;
+        }
+        let bytes =
+            fsutil::read_bounded(&record.path.join(panel::PANEL_FILE), fsutil::MAX_FILE_BYTES)
+                .ok()?;
+        let value: Value = serde_json::from_slice(&bytes).ok()?;
+        let tree = panel::parse_panel_tree(&value).ok()?;
+        let derived = panel::validate_panel_tree(&tree).ok()?;
+        let manifest = panel::panel_manifest(&record.id, tree, &derived).ok()?;
+        if let Some(expected) = record
+            .generated
+            .as_ref()
+            .and_then(|generated| generated.fingerprints.panel_tree_sha256.as_deref())
+            && super::fingerprint::normalize_digest(expected) != manifest.tree_fingerprint
+        {
+            return None;
+        }
+        Some(manifest)
+    }
+
+    fn sync_goof_panel(
+        &self,
+        goof_id: &str,
+        panel: Option<&PanelManifest>,
+        active: bool,
+    ) -> GoofResult<()> {
+        match (active, panel) {
+            (true, Some(panel)) => self.inner.panels.activate(panel),
+            _ => {
+                self.inner.panels.withdraw(goof_id)?;
+                Ok(())
+            }
+        }
+    }
+
+    fn required_permissions(
+        &self,
+        permissions: &[PermissionGrant],
+        panel: Option<&PanelManifest>,
+    ) -> Vec<PermissionGrant> {
+        required_permissions_with_panel(permissions, panel)
+    }
+
+    /// One staged import session.
+    pub fn import_session(&self, session_id: &str) -> GoofResult<ImportSession> {
+        self.inner.records.session(session_id)?.ok_or_else(|| {
+            GoofError::new("not_found", "import session is missing").with_path(session_id)
+        })
+    }
+
+    /// Whether a goof id exists in the workspace or the built-in sources.
+    pub fn goof_exists(&self, goof_id: &str) -> bool {
+        self.inner
+            .workspace
+            .goof_dir(goof_id)
+            .map(|dir| dir.exists())
+            .unwrap_or(false)
+            || self.inner.workspace.builtin_goof_dir(goof_id).is_some()
     }
 
     /// The workspace the service owns.
@@ -617,6 +705,7 @@ impl GoofService {
             package_tests(&candidate.report),
             signature,
             warnings,
+            candidate.report.checks.panel.as_ref(),
         )?;
         let ok = candidate.status == CandidateStatus::Ready;
         let session = ImportSession {
@@ -816,14 +905,30 @@ impl GoofService {
                     .with_path(session.id),
             );
         }
+        if matches!(request.decision, GoofImportDecision::Decline) {
+            let _ = fsutil::remove_tree(&self.inner.imports.join(&session.id));
+            session.status = ImportStatus::Declined;
+            self.inner.records.save_session(&session)?;
+            return Ok(ImportOutcome {
+                session_id: session.id,
+                status: session.status,
+                goof_id: String::new(),
+                path: PathBuf::new(),
+                tree_sha256: String::new(),
+                enabled: false,
+                consent: GoofConsentCheck {
+                    needs_consent: false,
+                    changes: Vec::new(),
+                },
+                backup: None,
+            });
+        }
         let manifest_id = session.manifest.id.clone();
-        let existing = self.inner.workspace.goof_dir(&manifest_id)?.is_dir()
-            || self
-                .inner
-                .workspace
-                .builtin_goof_dir(&manifest_id)
-                .is_some();
-        let required = package::required_permissions(&session.manifest);
+        let existing = self.goof_exists(&manifest_id);
+        let required = self.required_permissions(
+            &session.manifest.permissions,
+            session.report.checks.panel.as_ref(),
+        );
         let mut enabled = false;
         let chosen_id = |service: &Self| -> GoofResult<String> {
             match &request.new_id {
@@ -895,6 +1000,7 @@ impl GoofService {
                 enabled = true;
                 manifest_id.clone()
             }
+            GoofImportDecision::Decline => unreachable!("the decline decision returns early"),
             GoofImportDecision::KeepBoth | GoofImportDecision::Fork => {
                 let suffix =
                     session.package_digest[..8.min(session.package_digest.len())].to_string();
@@ -1029,9 +1135,7 @@ impl GoofService {
             ));
         }
         panel::install_panel_file(&target, session.report.checks.panel.as_ref())?;
-        if let Some(panel) = &session.report.checks.panel {
-            let _ = self.inner.panels.offer(panel);
-        }
+        self.sync_goof_panel(&target_id, session.report.checks.panel.as_ref(), enabled)?;
         self.record_pin(
             &target_id,
             &authoring.version_or_default(),
@@ -1093,6 +1197,7 @@ impl GoofService {
         session.status = match request.decision {
             GoofImportDecision::ReplaceArchive => ImportStatus::Replaced,
             GoofImportDecision::InstallEnabled => ImportStatus::InstalledEnabled,
+            GoofImportDecision::Decline => ImportStatus::Declined,
             _ => ImportStatus::InstalledDisabled,
         };
         session.installed_id = Some(target_id.clone());
@@ -1128,11 +1233,15 @@ impl GoofService {
             )
             .with_path(goof_id));
         }
-        let required = if state.required_capabilities.is_empty() {
-            required_permissions_from_grants(&record.authoring.permissions)
+        let panel = if record.authoring.files().panel.is_some() {
+            self.compile_goof_panel(&record).ok()
         } else {
-            state.required_capabilities.clone()
+            None
         };
+        let mut required = self.required_permissions(&record.authoring.permissions, panel.as_ref());
+        if required.is_empty() && !state.required_capabilities.is_empty() {
+            required = state.required_capabilities.clone();
+        }
         self.require_consents(&required, consents)?;
         let accepted = accepted_consents(&required, consents);
         state.required_capabilities = required;
@@ -1141,6 +1250,10 @@ impl GoofService {
         state.accepted_at = Some(now_ms());
         self.inner.records.set_install_state(&state)?;
         self.record_consents(goof_id, package_digest, &accepted)?;
+        if !record.read_only {
+            panel::install_panel_file(&record.path, panel.as_ref())?;
+        }
+        self.sync_goof_panel(goof_id, panel.as_ref(), true)?;
         Ok(state)
     }
 
@@ -1533,19 +1646,11 @@ impl GoofService {
                 },
             )?;
         }
-        panel::install_panel_file(&target, candidate.report.checks.panel.as_ref())?;
-        if let Some(panel) = &candidate.report.checks.panel {
-            if matches!(
-                candidate.kind,
-                CandidateKind::Draft | CandidateKind::Regeneration
-            ) {
-                self.inner.panels.decide(panel, true)?;
-            } else {
-                self.inner.panels.offer(panel)?;
-            }
-        }
+        let panel = candidate.report.checks.panel.clone();
+        panel::install_panel_file(&target, panel.as_ref())?;
+        self.sync_goof_panel(&candidate.goof_id, panel.as_ref(), true)?;
         let previous_install = self.inner.records.install_state(&candidate.goof_id)?;
-        let required = required_permissions_from_grants(&authoring.permissions);
+        let required = self.required_permissions(&authoring.permissions, panel.as_ref());
         // A packaged goof keeps its package digest; a local one is pinned by its tree.
         let (package_digest, signature) = match &previous_install {
             Some(state) => (state.package_digest.clone(), state.signature),
@@ -2100,35 +2205,29 @@ impl GoofService {
         panel::panel_manifest(&record.id, tree, &derived)
     }
 
-    /// Compiles the panel of a goof and offers it to the plugin host. A failed compile
+    /// Compiles the panel of an accepted goof and makes it contribute. A failed compile
     /// never replaces the panel that currently contributes.
     pub fn panel_compile(&self, goof_id: &str) -> GoofResult<PanelOffer> {
         let record = self.record(goof_id)?;
+        if !self.panel_allowed(&record) {
+            return Err(GoofError::new(
+                "consent_required",
+                "the goof must be enabled before its panel contributes",
+            )
+            .with_path(goof_id));
+        }
         let manifest = self.compile_goof_panel(&record)?;
         if !record.read_only {
             panel::install_panel_file(&record.path, Some(&manifest))?;
         }
-        self.inner.panels.offer(&manifest)
-    }
-
-    /// Records a consent decision for the exact tree of a panel.
-    pub fn panel_consent(
-        &self,
-        goof_id: &str,
-        tree_fingerprint: &str,
-        granted: bool,
-    ) -> GoofResult<PanelOutcome> {
-        let record = self.record(goof_id)?;
-        let manifest = self.compile_goof_panel(&record)?;
-        if manifest.tree_fingerprint != tree_fingerprint {
-            return Err(GoofError::new(
-                "consent_mismatch",
-                "the panel changed since it was offered; review the new tree",
-            )
-            .with_path(goof_id)
-            .with_expected(manifest.tree_fingerprint));
-        }
-        self.inner.panels.decide(&manifest, granted)
+        self.inner.panels.activate(&manifest)?;
+        Ok(PanelOffer {
+            status: PanelStatus::Active,
+            manifest: manifest.clone(),
+            active: Some(manifest),
+            needs_consent: false,
+            changes: Vec::new(),
+        })
     }
 
     /// Lists the cached curated artifacts.
@@ -2474,15 +2573,6 @@ pub fn register_test_methods(registry: &mut crate::test_rpc::MethodRegistry, ser
         Ok(serde_json::to_value(
             service.panel_compile(&param_str(&params, "goofId")?)?,
         )?)
-    });
-    register(registry, &service, "panel.consent", |service, params| {
-        let id = param_str(&params, "goofId")?;
-        let tree = param_str(&params, "treeFingerprint")?;
-        Ok(serde_json::to_value(service.panel_consent(
-            &id,
-            &tree,
-            param_bool(&params, "granted"),
-        )?)?)
     });
     register(registry, &service, "panel.dispatch", |service, params| {
         let panel_id = param_str(&params, "panelId").or_else(|_| param_str(&params, "goofId"))?;

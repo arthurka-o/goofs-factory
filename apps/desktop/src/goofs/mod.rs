@@ -32,7 +32,7 @@ pub use extensions::{ExtensionStatus, ExtensionStore, ExtensionVersion};
 pub use hooks::{GoofTestHost, Hooks, PanelScriptValidator};
 pub use manifest::{AuthoringManifest, GoofOrigin, GoofRecord, Lineage};
 pub use package::{ExportResult, ImportLimits};
-pub use panel::{PanelOffer, PanelOutcome, PanelStatus, PanelStore};
+pub use panel::{PanelOffer, PanelStatus, PanelStore};
 pub use records::{
     ImportDecisionRequest, ImportOutcome, ImportSession, ImportStatus, InstallState,
 };

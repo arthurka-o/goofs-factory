@@ -27,8 +27,8 @@
       "bytes": 10022
     },
     "generated/json-schema/Package.schema.json": {
-      "sha256": "4ecc45752edbcc22517676b98ef34fe6eed89978b022929d37519441d70e1b50",
-      "bytes": 15090
+      "sha256": "788630c4622bd885a3c21c60317af8760e8a93a0c8cdc04cddfb4ff6a9719203",
+      "bytes": 15109
     },
     "generated/json-schema/WireDesktop.schema.json": {
       "sha256": "fff4708947567f49025a15d74b3f7933e6f4eb8101bbfa2515f4e1c4fd2bc4d8",
@@ -43,12 +43,12 @@
       "bytes": 13405
     },
     "generated/openapi/openapi.json": {
-      "sha256": "5c312eb27a5bb4cb6dfd82d98d332b8d7e1049f4d0d4e41f8779335c95de0931",
-      "bytes": 135517
+      "sha256": "f6051e640f34eafbc38e7eda24a0b69e6a489b3016b6790cc61096878822b136",
+      "bytes": 135538
     },
     "generated/ts/index.ts": {
-      "sha256": "a8238944c5b0add4405535799f1dad2e5ac3cfd54e17e91fe3806ded549efe0f",
-      "bytes": 98691
+      "sha256": "833c16e220607c8ec0348d909a58e39cc8d877725b48e9b133b2f9f21f6cf0fd",
+      "bytes": 98713
     },
     "rust/src/generated/goof_artifacts.rs": {
       "sha256": "07d2b7d6880cbc4bd83aa690d9a0e4207e0d0d3b54b82127acfa74c12a3c4ff8",
@@ -71,8 +71,8 @@
       "bytes": 9228
     },
     "rust/src/generated/wire_package.rs": {
-      "sha256": "3c640878ab174aa55393da65ff7498051e321e38d49fa7cd271583080bb6f039",
-      "bytes": 10355
+      "sha256": "34943dc92923d086e353ee46f66d774f02544a9227c419833e3884c1c599bb66",
+      "bytes": 10401
     },
     "rust/src/generated/wire_server.rs": {
       "sha256": "7120f270cdcfb279cac56d2fbf07daf87391491abb73979d481948ca3c980981",

@@ -378,69 +378,13 @@ fn panel_card(state: &Ui, pal: &Pal, goof: &GoofRow) -> Option<El> {
         if let Some(manifest) = entry.active.as_ref() {
             card = card.child(panel_host::render(state, pal, manifest, &value));
         } else if entry.candidate.is_some() {
-            if entry.status == panel_host::PanelHostStatus::Rejected {
-                card = card.child(status_dot(
-                    pal,
-                    "The control panel is not applied",
-                    Tone::Muted,
-                ));
-            }
+            card = card.child(status_dot(
+                pal,
+                "The control panel is not applied",
+                Tone::Muted,
+            ));
         } else {
             card = card.child(status_dot(pal, "This goof has no panel yet", Tone::Muted));
-        }
-        if entry.status == panel_host::PanelHostStatus::PendingConsent && entry.candidate.is_some()
-        {
-            let (title, detail) = if entry.active.is_some() {
-                (
-                    "The control panel changed.",
-                    "Apply the new panel to replace the one the Studio shows now.",
-                )
-            } else {
-                (
-                    "This goof includes a control panel.",
-                    "Apply it to show the goof's controls and status in the Studio.",
-                )
-            };
-            card = card.child(status_dot(pal, title, Tone::Warning));
-            card = card.child(text(detail).font(UI_SMALL).color(pal.text_muted).wrap());
-            let panel_id = entry.panel_id.clone();
-            let apply_id = panel_id.clone();
-            let deny_id = panel_id.clone();
-            let apply_key = format!("panel-apply:{panel_id}");
-            let deny_key = format!("panel-deny:{panel_id}");
-            let actions = row()
-                .w_full()
-                .min_w(0.0)
-                .gap(8.0)
-                .items_center()
-                .flex_wrap()
-                .child(
-                    button_state(pal, "Apply panel", state.is_pending(&apply_key)).on_press(
-                        move |s: &mut Ui| {
-                            s.dispatch(
-                                format!("panel-apply:{}", apply_id),
-                                Command::PanelDecide {
-                                    panel_id: apply_id.clone(),
-                                    granted: true,
-                                },
-                            );
-                        },
-                    ),
-                )
-                .child(
-                    neutral_button_state(pal, "Deny", state.is_pending(&deny_key)).on_press(
-                        move |s: &mut Ui| {
-                            s.dispatch(
-                                format!("panel-deny:{}", deny_id),
-                                Command::PanelDecide {
-                                    panel_id: deny_id.clone(),
-                                    granted: false,
-                                },
-                            );
-                        },
-                    ),
-                );
-            card = card.child(actions);
         }
         if let Some(error) = entry.error.as_ref() {
             card = card.child(status_dot(pal, error, Tone::Danger));

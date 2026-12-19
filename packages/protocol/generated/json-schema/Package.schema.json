@@ -253,7 +253,8 @@
         "install_enabled",
         "replace_archive",
         "keep_both",
-        "fork"
+        "fork",
+        "decline"
       ]
     },
     "GoofImportPreview": {

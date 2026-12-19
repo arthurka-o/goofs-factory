@@ -332,6 +332,16 @@ fn import_card(state: &Ui, pal: &Pal, pending: &ImportRow) -> El {
         "Checks",
         if pending.ok { "passed" } else { "failed" },
     ));
+    if !pending.integrations.is_empty() {
+        out = out.child(section(pal, "INTEGRATIONS"));
+        for integration in &pending.integrations {
+            out = out.child(
+                text(integration.clone())
+                    .font(UI_SMALL)
+                    .color(pal.text_muted),
+            );
+        }
+    }
     if !pending.permissions.is_empty() {
         out = out.child(section(pal, "PERMISSIONS"));
         for permission in &pending.permissions {
@@ -356,50 +366,69 @@ fn import_card(state: &Ui, pal: &Pal, pending: &ImportRow) -> El {
     let session = pending.session_id.clone();
     let pending_name = pending.name.clone();
     let pending_id = pending.goof_id.clone();
-    let mut buttons = row().w_full().min_w(0.0).gap(8.0).flex_wrap();
-    for (decision, label) in [
-        ("install_disabled", "Install disabled"),
-        ("keep_both", "Keep both"),
-        ("replace_archive", "Replace"),
-        ("fork", "Fork"),
-    ] {
-        let session_id = session.clone();
-        let decision = decision.to_string();
-        let action_key = format!("import-decide:{session}:{decision}");
-        let pending_now = state.is_pending(&action_key);
-        let action_key_click = action_key.clone();
-        let session_click = session_id.clone();
-        let decision_click = decision.clone();
-        let name = pending_name.clone();
-        let goof_id = pending_id.clone();
-        let replace = decision == "replace_archive";
-        buttons = buttons.child(
-            neutral_button_state(pal, label, pending_now).on_press(move |s: &mut Ui| {
-                if replace {
-                    s.open_confirm(
-                        "Replace the installed goof?",
-                        format!(
-                            "{name} ({goof_id}) is replaced in the workspace. A backup is kept for rollback."
-                        ),
-                        "Confirm replace",
-                        action_key_click.clone(),
-                        Command::ImportDecide {
-                            session_id: session_click.clone(),
-                            decision: decision_click.clone(),
-                        },
-                    );
-                } else {
+    let existing = pending.existing;
+    let approve_decision = if existing {
+        "replace_archive"
+    } else {
+        "install_enabled"
+    };
+    let approve_label = if existing {
+        "Approve and replace"
+    } else {
+        "Approve and add"
+    };
+    let approve_key = format!("import-decide:{session}:{approve_decision}");
+    let decline_key = format!("import-decide:{session}:decline");
+    let session_approve = session.clone();
+    let session_decline = session.clone();
+    let name = pending_name.clone();
+    let goof_id = pending_id.clone();
+    let buttons = row()
+        .w_full()
+        .min_w(0.0)
+        .gap(8.0)
+        .flex_wrap()
+        .child(
+            neutral_button_state(pal, approve_label, state.is_pending(&approve_key)).on_press(
+                move |s: &mut Ui| {
+                    if existing {
+                        s.open_confirm(
+                            "Replace the installed goof?",
+                            format!(
+                                "{name} ({goof_id}) is replaced in the workspace. A backup is kept for rollback."
+                            ),
+                            "Confirm replace",
+                            approve_key.clone(),
+                            Command::ImportDecide {
+                                session_id: session_approve.clone(),
+                                decision: "replace_archive".to_string(),
+                            },
+                        );
+                    } else {
+                        s.dispatch(
+                            approve_key.clone(),
+                            Command::ImportDecide {
+                                session_id: session_approve.clone(),
+                                decision: "install_enabled".to_string(),
+                            },
+                        );
+                    }
+                },
+            ),
+        )
+        .child(
+            neutral_button_state(pal, "Decline", state.is_pending(&decline_key)).on_press(
+                move |s: &mut Ui| {
                     s.dispatch(
-                        action_key_click.clone(),
+                        decline_key.clone(),
                         Command::ImportDecide {
-                            session_id: session_click.clone(),
-                            decision: decision_click.clone(),
+                            session_id: session_decline.clone(),
+                            decision: "decline".to_string(),
                         },
                     );
-                }
-            }),
+                },
+            ),
         );
-    }
     out.child(buttons)
 }
 
