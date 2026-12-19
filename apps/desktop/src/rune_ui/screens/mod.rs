@@ -6,6 +6,7 @@ mod library;
 mod obs;
 mod settings;
 mod studio;
+mod workbench;
 
 use rune::{El, col, el, row, text};
 
@@ -19,6 +20,7 @@ pub use settings::SettingsPage;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Screen {
     Dashboard,
+    Workbench,
     Library,
     Studio,
     Customize,
@@ -30,6 +32,7 @@ impl Screen {
     pub fn label(self) -> &'static str {
         match self {
             Screen::Dashboard => "Dashboard",
+            Screen::Workbench => "Workbench",
             Screen::Library => "Library",
             Screen::Studio => "Goof Studio",
             Screen::Customize => "Creating a goof",
@@ -41,6 +44,7 @@ impl Screen {
     pub fn hint(self) -> &'static str {
         match self {
             Screen::Dashboard => "",
+            Screen::Workbench => "",
             Screen::Library => "",
             Screen::Studio => "",
             Screen::Customize => "",
@@ -53,6 +57,7 @@ impl Screen {
 pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
     let page = match state.screen {
         Screen::Dashboard => dashboard::view(state, pal, layout),
+        Screen::Workbench => workbench::view(state, pal, layout),
         Screen::Library => library::view(state, pal, layout),
         Screen::Studio => studio::view(state, pal, layout),
         Screen::Customize => customize::view(state, pal, layout),

@@ -907,6 +907,24 @@ async function caseCreationUi() {
       const job = review.creation.find((item) => item.mode === "create");
       assert(job.items.length === 1 && job.items[0].text === PROMPT_ITEM, "the creation UI shows the interpreted behaviour");
       assert(review.texts.includes("Check what your goof will do"), "the creation UI renders the contract review");
+      await desktop.rpc("ui.click", { target: "Workbench" });
+      const workbench = await waitUi(
+        (snap) => snap.screen === "Workbench" && snap.texts.includes("Continue review"),
+        "workbench shows unfinished work",
+        5000
+      );
+      assertA11y(workbench, "Workbench");
+      assert(
+        workbench.texts.includes("chats raise the score") && workbench.texts.includes("Goof creation"),
+        "the Workbench lists and describes the unfinished creation"
+      );
+      await desktop.rpc("ui.click", { target: "Continue review" });
+      const resumed = await waitUi(
+        (snap) => snap.screen === "Creating a goof" && snap.texts.includes("Check what your goof will do"),
+        "workbench resumes the creation review",
+        5000
+      );
+      assertA11y(resumed, "Resumed creation review");
       await desktop.rpc("ui.click", { target: "Add sentence" });
       const adding = await waitUi(
         (snap) => snap.texts.includes("New sentence") && snap.creation.some((item) => item.id === job.id),

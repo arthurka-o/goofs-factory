@@ -800,9 +800,15 @@ pub fn overlay_url(ctx: &CoreCtx, instance_id: &str) -> String {
 }
 
 pub(super) fn session_rows(ctx: &CoreCtx) -> Vec<SessionRow> {
-    let Ok(records) = ctx.storage.sessions() else {
+    let Ok(mut records) = ctx.storage.sessions() else {
         return Vec::new();
     };
+    records.sort_by(|left, right| {
+        right
+            .updated_at
+            .cmp(&left.updated_at)
+            .then_with(|| right.created_at.cmp(&left.created_at))
+    });
     records
         .into_iter()
         .take(MAX_SESSIONS)

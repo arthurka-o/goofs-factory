@@ -401,7 +401,7 @@ impl Worker {
             .unwrap_or_default()
             .into_iter()
             .rev()
-            .take(16)
+            .take(64)
             .map(creation_row)
             .collect();
         let creation_changed = creation.len() != self.probe.creation.len()

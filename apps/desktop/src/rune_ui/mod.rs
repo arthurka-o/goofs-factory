@@ -222,6 +222,8 @@ pub struct Ui {
     creation_seeded: HashMap<String, u32>,
     /// The creation job whose add-sentence field is open.
     pub creation_adding: Option<String>,
+    /// The history entry selected on the Workbench.
+    pub workbench_selected: Option<String>,
     /// Decodes candidate preview screenshots off the window thread.
     pub image_cache: Option<ImageCache>,
     /// Decoded thumbnails of candidate preview screenshots, keyed by file path.
@@ -278,6 +280,7 @@ impl Ui {
             renaming_goof: None,
             creation_seeded: HashMap::new(),
             creation_adding: None,
+            workbench_selected: None,
             image_cache: None,
             preview_images: HashMap::new(),
         }
@@ -695,6 +698,51 @@ impl Ui {
                 job_id: job_id.to_string(),
             },
         );
+    }
+
+    /// Focuses one creation job and returns to its review or progress screen.
+    pub fn open_creation(&mut self, job_id: &str) {
+        let Some(job) = self.creation_job(job_id).cloned() else {
+            return;
+        };
+        let goof_id = job.goof_id.clone();
+        self.focus.creation_id = Some(job_id.to_string());
+        self.focus.goof_id = goof_id.clone();
+        self.focus.session_id = None;
+        self.send(Command::Focus {
+            session_id: None,
+            goof_id,
+            instance_id: self.focus.instance_id.clone(),
+            creation_id: Some(job_id.to_string()),
+        });
+        self.goto(Screen::Customize);
+    }
+
+    /// Selects one creation job in the Workbench history.
+    pub fn workbench_select_job(&mut self, job_id: &str) {
+        self.workbench_selected = Some(format!("creation:{job_id}"));
+    }
+
+    /// Selects one agent session in the Workbench and loads its messages.
+    pub fn workbench_select_session(&mut self, session_id: &str) {
+        self.workbench_selected = Some(format!("session:{session_id}"));
+        let session = self
+            .snapshot
+            .sessions
+            .iter()
+            .find(|session| session.id == session_id)
+            .cloned();
+        let goof_id = session.and_then(|session| session.goof_id);
+        let creation_id = goof_id.as_deref().and_then(|id| self.creation_for_goof(id));
+        self.focus.session_id = Some(session_id.to_string());
+        self.focus.goof_id = goof_id.clone();
+        self.focus.creation_id = creation_id.clone();
+        self.send(Command::Focus {
+            session_id: Some(session_id.to_string()),
+            goof_id,
+            instance_id: self.focus.instance_id.clone(),
+            creation_id,
+        });
     }
 
     /// Focuses one session and opens the screen it belongs to.

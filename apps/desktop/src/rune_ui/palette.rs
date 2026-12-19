@@ -89,6 +89,7 @@ fn all_entries(state: &Ui) -> Vec<Entry> {
     let mut entries = Vec::new();
     for (label, shortcut, action) in [
         ("Go to Dashboard", None, Action::Goto(Screen::Dashboard)),
+        ("Go to Workbench", None, Action::Goto(Screen::Workbench)),
         ("Go to Library", None, Action::Goto(Screen::Library)),
         ("Go to Goof Studio", None, Action::Goto(Screen::Studio)),
         ("Open alerts", None, Action::OpenAlerts),
