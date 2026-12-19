@@ -16,7 +16,9 @@ use crate::goofs::hooks::{
 use crate::goofs::manifest::AuthoringManifest;
 use crate::goofs::service::GoofService;
 use crate::instances::{InstanceManager, IntegrationCall, LiveIntegrations};
-use crate::integrations::keychain::secret_key;
+#[cfg(feature = "test-tooling")]
+use crate::integrations::keychain::MemorySecretStore;
+use crate::integrations::keychain::{SecretStore, secret_key};
 use crate::integrations::llm::{
     ByokLlmConfig, LlmConfig, LlmConversation, LlmError, LlmProvider, LlmService, LlmTool,
     LlmVendor, ManagedLlmConfig,
@@ -3141,6 +3143,7 @@ fn tts_error(error: TtsError) -> GoofError {
     GoofError::new(tag, error.to_string())
 }
 
+#[cfg(feature = "test-tooling")]
 fn parse_llm_vendor(raw: Option<&str>) -> GoofResult<LlmVendor> {
     let normalized: String = raw
         .unwrap_or(DEFAULT_LLM_VENDOR)
@@ -3158,6 +3161,175 @@ fn parse_llm_vendor(raw: Option<&str>) -> GoofResult<LlmVendor> {
                 .with_path("vendor"),
         ),
     }
+}
+
+const LOOPBACK_LLM_KEY_MISSING: &str = "a loopback test LLM endpoint needs GOOFS_TEST_BYOK_KEY; stored keys are not sent to test endpoints";
+
+enum SelectedLlmRoute {
+    Managed {
+        base_url: String,
+    },
+    Byok {
+        vendor: LlmVendor,
+        account: String,
+        model: String,
+        base_url: String,
+        allow_loopback: bool,
+        secrets: Arc<dyn SecretStore>,
+        restricted: bool,
+    },
+}
+
+fn llm_account(core: &AppCore) -> String {
+    core.storage()
+        .setting("integration.llm.account")
+        .ok()
+        .flatten()
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| DEFAULT_BYOK_ACCOUNT.to_string())
+}
+
+fn missing_minimax_key(account: &str) -> GoofError {
+    GoofError::new(
+        "not_configured",
+        format!("MiniMax API key is missing for account {account}. Open Settings → AI service."),
+    )
+}
+
+fn restricted_llm_route(core: &AppCore) -> GoofResult<SelectedLlmRoute> {
+    let vendor = LlmVendor::MiniMax;
+    let account = llm_account(core);
+    let model = vendor.default_model().to_string();
+    let default_base_url = vendor.default_base_url().to_string();
+    #[cfg(feature = "test-tooling")]
+    if let Some(loopback) =
+        env_text(&["GOOFS_TEST_LLM_BASE_URL"]).filter(|url| is_loopback_url(url))
+    {
+        let store = MemorySecretStore::new();
+        let secret_key = ByokLlmConfig::new(vendor, account.clone()).secret_key;
+        if let Some(key) = env_text(&["GOOFS_TEST_BYOK_KEY"]) {
+            store
+                .set(&secret_key, &key)
+                .map_err(|error| GoofError::new("not_configured", error.to_string()))?;
+        }
+        return Ok(SelectedLlmRoute::Byok {
+            vendor,
+            account,
+            model,
+            base_url: loopback,
+            allow_loopback: true,
+            secrets: Arc::new(store),
+            restricted: true,
+        });
+    }
+    #[cfg(feature = "test-tooling")]
+    if let Some(key) = env_text(&["GOOFS_TEST_BYOK_KEY"]) {
+        let store = MemorySecretStore::new();
+        let secret_key = ByokLlmConfig::new(vendor, account.clone()).secret_key;
+        store
+            .set(&secret_key, &key)
+            .map_err(|error| GoofError::new("not_configured", error.to_string()))?;
+        return Ok(SelectedLlmRoute::Byok {
+            vendor,
+            account,
+            model,
+            base_url: default_base_url,
+            allow_loopback: false,
+            secrets: Arc::new(store),
+            restricted: true,
+        });
+    }
+    Ok(SelectedLlmRoute::Byok {
+        vendor,
+        account,
+        model,
+        base_url: default_base_url,
+        allow_loopback: false,
+        secrets: core.secrets().clone(),
+        restricted: true,
+    })
+}
+
+#[cfg(feature = "test-tooling")]
+fn test_llm_routes_enabled() -> bool {
+    std::env::var("GOOFS_TEST_LLM_ROUTES").ok().as_deref() == Some("1")
+}
+
+#[cfg(feature = "test-tooling")]
+fn legacy_llm_route(core: &AppCore, params: &Value) -> GoofResult<Option<SelectedLlmRoute>> {
+    if !test_llm_routes_enabled() {
+        return Ok(None);
+    }
+    let mode = integration_mode(core, "integration.llm.mode", params);
+    if mode.eq_ignore_ascii_case("managed") {
+        let server = server_client_for(core);
+        if let Ok(base_url) = server.base_url()
+            && is_loopback_url(&base_url)
+        {
+            return Ok(Some(SelectedLlmRoute::Managed { base_url }));
+        }
+        return Ok(None);
+    }
+    let endpoint = param_text(params, &["baseUrl", "base_url", "endpoint"])
+        .or_else(|| env_text(&["GOOFS_TEST_LLM_BASE_URL", "GOOFS_BYOK_LLM_BASE_URL"]));
+    let Some(base_url) = endpoint.filter(|url| is_loopback_url(url)) else {
+        return Ok(None);
+    };
+    let setting_vendor = core
+        .storage()
+        .setting("integration.llm.vendor")
+        .ok()
+        .flatten();
+    let vendor = parse_llm_vendor(
+        param_text(params, &["vendor", "provider"])
+            .as_deref()
+            .or(setting_vendor.as_deref())
+            .or(env_text(&["GOOFS_TEST_LLM_VENDOR"]).as_deref()),
+    )?;
+    let setting_account = core
+        .storage()
+        .setting("integration.llm.account")
+        .ok()
+        .flatten();
+    let account = param_text(params, &["account", "byokAccount"])
+        .or(setting_account)
+        .unwrap_or_else(|| DEFAULT_BYOK_ACCOUNT.to_string());
+    let model = param_text(params, &["model"])
+        .or_else(|| {
+            core.storage()
+                .setting("integration.llm.model")
+                .ok()
+                .flatten()
+        })
+        .unwrap_or_else(|| vendor.default_model().to_string());
+    let secret_key = ByokLlmConfig::new(vendor, account.clone()).secret_key;
+    let provided_key = param_text(params, &["apiKey", "api_key", "key", "token"])
+        .or_else(|| env_text(&["GOOFS_TEST_BYOK_KEY", "GOOFS_TEST_LLM_API_KEY"]));
+    let store = MemorySecretStore::new();
+    if let Some(key) = &provided_key {
+        store
+            .set(&secret_key, key)
+            .map_err(|error| GoofError::new("not_configured", error.to_string()))?;
+    }
+    Ok(Some(SelectedLlmRoute::Byok {
+        vendor,
+        account,
+        model,
+        base_url,
+        allow_loopback: true,
+        secrets: Arc::new(store),
+        restricted: false,
+    }))
+}
+
+fn select_llm_route(core: &AppCore, params: &Value) -> GoofResult<SelectedLlmRoute> {
+    #[cfg(feature = "test-tooling")]
+    if let Some(route) = legacy_llm_route(core, params)? {
+        return Ok(route);
+    }
+    #[cfg(not(feature = "test-tooling"))]
+    let _ = params;
+    restricted_llm_route(core)
 }
 
 fn parse_tts_vendor_kind(raw: Option<&str>) -> GoofResult<TtsVendorKind> {
@@ -3250,41 +3422,28 @@ pub(crate) fn complete_with_history(
         .to_request()
         .estimate()
         .worst_case(max_output_tokens);
-    let managed =
-        integration_mode(core, "integration.llm.mode", params).eq_ignore_ascii_case("managed");
-    let (usage_vendor, usage_account, byok_vendor, byok_account): (
-        String,
-        String,
-        Option<LlmVendor>,
-        Option<String>,
-    ) = if managed {
-        ("managed".to_string(), "gateway".to_string(), None, None)
-    } else {
-        let setting_vendor = core
-            .storage()
-            .setting("integration.llm.vendor")
-            .ok()
-            .flatten();
-        let vendor = parse_llm_vendor(
-            param_text(params, &["vendor", "provider"])
-                .as_deref()
-                .or(setting_vendor.as_deref())
-                .or(env_text(&["GOOFS_TEST_LLM_VENDOR"]).as_deref()),
-        )?;
-        let setting_account = core
-            .storage()
-            .setting("integration.llm.account")
-            .ok()
-            .flatten();
-        let account = param_text(params, &["account", "byokAccount"])
-            .or(setting_account)
-            .unwrap_or_else(|| DEFAULT_BYOK_ACCOUNT.to_string());
-        (
+    let route = select_llm_route(core, params)?;
+    let (managed, usage_vendor, usage_account, route_model, route_endpoint) = match &route {
+        SelectedLlmRoute::Managed { base_url } => (
+            true,
+            "managed".to_string(),
+            "gateway".to_string(),
+            "default".to_string(),
+            Some(base_url.as_str()),
+        ),
+        SelectedLlmRoute::Byok {
+            vendor,
+            account,
+            model,
+            base_url,
+            ..
+        } => (
+            false,
             vendor.name().to_string(),
             account.clone(),
-            Some(vendor),
-            Some(account),
-        )
+            model.clone(),
+            Some(base_url.as_str()),
+        ),
     };
     let usage = usage.clone();
     check_local_usage_limits(
@@ -3309,117 +3468,129 @@ pub(crate) fn complete_with_history(
         }
         Ok(())
     };
-    if managed {
-        let server = server_client_for(core);
-        let base_url = server.base_url().map_err(server_error)?;
-        let model = "default".to_string();
-        pin(Some(&base_url), &model)?;
-        server.ensure_session().map_err(server_error)?;
-        let max_calls_per_run =
-            param_u64(params, &["maxCallsPerRun", "max_calls_per_run", "maxCalls"])
-                .unwrap_or(64)
-                .clamp(1, 65_535) as u32;
-        let config = LlmConfig {
-            provider: LlmProvider::Managed,
-            model: model.clone(),
-            max_output_tokens,
-            max_calls_per_run,
-        };
-        let allow = is_loopback_url(&base_url);
-        let build = || {
-            LlmService::managed(
-                config.clone(),
-                ManagedLlmConfig::new(base_url.clone()),
-                core.secrets().clone(),
-                Some(Arc::new(usage.clone())),
-            )
-            .map(|service| service.allow_loopback(allow))
-            .map_err(llm_error)
-        };
-        let service = build()?;
-        let response = match service.complete_conversation(&conversation) {
-            Ok(response) => response,
-            Err(LlmError::Unauthorized) | Err(LlmError::NotConfigured(_)) => {
-                server.refresh().map_err(server_error)?;
-                build()?
-                    .complete_conversation(&conversation)
-                    .map_err(llm_error)?
+    pin(route_endpoint, &route_model)?;
+    match route {
+        SelectedLlmRoute::Managed { base_url } => {
+            let server = server_client_for(core);
+            let model = "default".to_string();
+            server.ensure_session().map_err(server_error)?;
+            let max_calls_per_run =
+                param_u64(params, &["maxCallsPerRun", "max_calls_per_run", "maxCalls"])
+                    .unwrap_or(64)
+                    .clamp(1, 65_535) as u32;
+            let config = LlmConfig {
+                provider: LlmProvider::Managed,
+                model,
+                max_output_tokens,
+                max_calls_per_run,
+            };
+            let allow = is_loopback_url(&base_url);
+            let build = || {
+                LlmService::managed(
+                    config.clone(),
+                    ManagedLlmConfig::new(base_url.clone()),
+                    core.secrets().clone(),
+                    Some(Arc::new(usage.clone())),
+                )
+                .map(|service| service.allow_loopback(allow))
+                .map_err(llm_error)
+            };
+            let service = build()?;
+            let response = match service.complete_conversation(&conversation) {
+                Ok(response) => response,
+                Err(LlmError::Unauthorized) | Err(LlmError::NotConfigured(_)) => {
+                    server.refresh().map_err(server_error)?;
+                    build()?
+                        .complete_conversation(&conversation)
+                        .map_err(llm_error)?
+                }
+                Err(error) => return Err(llm_error(error)),
+            };
+            Ok(json!({
+                "model": response.model,
+                "text": response.text,
+                "chars": response.text.chars().count(),
+                "finishReason": response.finish_reason,
+                "toolCalls": response.tool_calls,
+                "usage": response.usage,
+                "vendor": "managed",
+                "provider": "managed",
+                "mode": "managed",
+                "baseUrl": base_url,
+                "callsThisRun": service.calls_this_run(),
+                "snapshot": usage.snapshot(),
+            }))
+        }
+        SelectedLlmRoute::Byok {
+            vendor,
+            account,
+            model,
+            base_url,
+            allow_loopback,
+            secrets,
+            restricted,
+        } => {
+            let mut byok = ByokLlmConfig::new(vendor, account.clone());
+            if base_url != byok.base_url {
+                byok = byok.with_base_url(base_url);
             }
-            Err(error) => return Err(llm_error(error)),
-        };
-        return Ok(json!({
-            "model": response.model,
-            "text": response.text,
-            "chars": response.text.chars().count(),
-            "finishReason": response.finish_reason,
-            "toolCalls": response.tool_calls,
-            "usage": response.usage,
-            "vendor": "managed",
-            "provider": "managed",
-            "mode": "managed",
-            "baseUrl": base_url,
-            "callsThisRun": service.calls_this_run(),
-            "snapshot": usage.snapshot(),
-        }));
+            let effective_base_url = byok.base_url.clone();
+            let secret_key = byok.secret_key.clone();
+            let key_available = match secrets.get(&secret_key) {
+                Ok(Some(value)) => !value.trim().is_empty(),
+                Ok(None) => false,
+                Err(error) => {
+                    return Err(GoofError::new(
+                        "not_configured",
+                        format!(
+                            "could not read the MiniMax API key for account {account}: {error}. Open Settings → AI service."
+                        ),
+                    ));
+                }
+            };
+            if !key_available {
+                if restricted && !allow_loopback {
+                    return Err(missing_minimax_key(&account));
+                }
+                return Err(GoofError::new("not_configured", LOOPBACK_LLM_KEY_MISSING));
+            }
+            let max_calls_per_run =
+                param_u64(params, &["maxCallsPerRun", "max_calls_per_run", "maxCalls"])
+                    .unwrap_or(64)
+                    .clamp(1, 65_535) as u32;
+            let config = LlmConfig {
+                provider: LlmProvider::Byok,
+                model: model.clone(),
+                max_output_tokens,
+                max_calls_per_run,
+            };
+            let service = LlmService::byok(config, byok, secrets, Some(Arc::new(usage.clone())))
+                .map_err(llm_error)?
+                .allow_loopback(allow_loopback);
+            let response = service
+                .complete_conversation(&conversation)
+                .map_err(|error| {
+                    if restricted && !allow_loopback && matches!(error, LlmError::NotConfigured(_))
+                    {
+                        missing_minimax_key(&account)
+                    } else {
+                        llm_error(error)
+                    }
+                })?;
+            Ok(json!({
+                "model": response.model,
+                "text": response.text,
+                "chars": response.text.chars().count(),
+                "finishReason": response.finish_reason,
+                "toolCalls": response.tool_calls,
+                "usage": response.usage,
+                "vendor": vendor.name(),
+                "baseUrl": effective_base_url,
+                "callsThisRun": service.calls_this_run(),
+                "snapshot": usage.snapshot(),
+            }))
+        }
     }
-
-    let vendor = byok_vendor.expect("the byok vendor was resolved before the budget check");
-    let account = byok_account.expect("the byok account was resolved before the budget check");
-    let mut byok = ByokLlmConfig::new(vendor, account);
-    let base_url = param_text(params, &["baseUrl", "base_url", "endpoint"])
-        .or_else(|| env_text(&["GOOFS_TEST_LLM_BASE_URL", "GOOFS_BYOK_LLM_BASE_URL"]));
-    if let Some(base_url) = &base_url {
-        byok = byok.with_base_url(base_url.clone());
-    }
-    let secret_key = byok.secret_key.clone();
-    let api_key = param_text(params, &["apiKey", "api_key", "key", "token"])
-        .or_else(|| env_text(&["GOOFS_TEST_BYOK_KEY", "GOOFS_TEST_LLM_API_KEY"]));
-    if let Some(api_key) = &api_key {
-        core.secrets()
-            .set(&secret_key, api_key)
-            .map_err(|error| GoofError::new("not_configured", error.to_string()))?;
-    }
-    let model = param_text(params, &["model"])
-        .or_else(|| {
-            core.storage()
-                .setting("integration.llm.model")
-                .ok()
-                .flatten()
-        })
-        .unwrap_or_else(|| vendor.default_model().to_string());
-    pin(base_url.as_deref(), &model)?;
-    let max_calls_per_run = param_u64(params, &["maxCallsPerRun", "max_calls_per_run", "maxCalls"])
-        .unwrap_or(64)
-        .clamp(1, 65_535) as u32;
-    let config = LlmConfig {
-        provider: LlmProvider::Byok,
-        model: model.clone(),
-        max_output_tokens,
-        max_calls_per_run,
-    };
-    let service = LlmService::byok(
-        config,
-        byok,
-        core.secrets().clone(),
-        Some(Arc::new(usage.clone())),
-    )
-    .map_err(llm_error)?
-    .allow_loopback(true);
-    let response = service
-        .complete_conversation(&conversation)
-        .map_err(llm_error)?;
-    Ok(json!({
-        "model": response.model,
-        "text": response.text,
-        "chars": response.text.chars().count(),
-        "finishReason": response.finish_reason,
-        "toolCalls": response.tool_calls,
-        "usage": response.usage,
-        "vendor": vendor.name(),
-        "baseUrl": base_url,
-        "callsThisRun": service.calls_this_run(),
-        "snapshot": usage.snapshot(),
-    }))
 }
 
 fn speak_tts_rpc(state: &AppState, params: &Value) -> GoofResult<Value> {

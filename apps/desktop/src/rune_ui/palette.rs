@@ -236,15 +236,15 @@ fn all_entries(state: &Ui) -> Vec<Entry> {
         ),
         (
             "Open AI service",
-            "ai service account managed self-hosted sign in sign out",
+            "ai service minimax deepseek flash api key credentials model provider account managed self-hosted sign in sign out",
             SettingsPage::Models,
             format!(
-                "Integration · {} {}",
-                integrations.server.mode,
-                if integrations.server.connected {
-                    "signed in"
+                "AI · MiniMax {} · {}",
+                integrations.llm.model,
+                if integrations.llm.key_set {
+                    "key stored"
                 } else {
-                    "signed out"
+                    "no key"
                 }
             ),
         ),

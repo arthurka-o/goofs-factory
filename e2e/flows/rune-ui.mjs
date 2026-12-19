@@ -127,7 +127,7 @@ export default async function run() {
       ["Shortcuts", "Command palette"],
       ["Twitch", "Channel"],
       ["OBS", "Manual connection"],
-      ["AI service", "Account"],
+      ["AI service", "MiniMax"],
       ["TTS", "Current engine"],
       ["Library & Updates", "Library sync"],
       ["Extensions", "Install pack"],
@@ -165,7 +165,12 @@ export default async function run() {
     const ttsBack = await waitSnapshot((snap) => snap.ttsCatalogOpen === false && snap.settingsPage === "TTS" ? snap : null, "TTS catalog returns to the TTS page");
     assert(ttsBack.texts.includes("Current engine"), "Back to TTS restores the TTS page");
     const aiPage = await openSettings("AI service");
-    assert(aiPage.texts.includes("Sign out"), "AI service exposes the account actions");
+    const aiText = aiPage.texts.join("\n");
+    assert(aiText.includes("MiniMax") && aiText.includes("DeepSeek-Flash"), "AI service shows the fixed MiniMax DeepSeek-Flash provider and model");
+    assert(aiText.includes("No MiniMax API key is stored yet"), "AI service reports MiniMax key availability without a stored key");
+    assert(!aiText.includes("Models, provider keys and reasoning stay on the server"), "AI service does not claim language model calls stay on the server");
+    assert(!aiPage.elements.some((element) => element.role === "button" && ["OpenAI", "Anthropic", "OpenRouter", "gpt-4o-mini"].includes(element.name)), "AI service offers no alternate LLM provider or model selection");
+    assert(aiPage.texts.includes("Sign out"), "AI service exposes the separate server account actions");
     await desktop.rpc("ui.click", { target: "Sign out" });
     const signOutConfirm = await waitSnapshot((snap) => snap.confirm && snap.confirm.title.includes("Sign out") ? snap : null, "Sign out confirmation");
     assert(signOutConfirm.toasts.filter((toast) => toast.title === "Signed out").length === 0, "Sign out waits for confirmation before sending the command");

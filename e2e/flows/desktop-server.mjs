@@ -254,6 +254,7 @@ export default async function run() {
       GOOFS_SERVER_URL: base,
       GOOFS_LIBRARY_PUBKEY: publicHex,
       GOOFS_UPDATE_PUBKEY: publicHex,
+      GOOFS_TEST_LLM_ROUTES: "1",
     },
   });
   try {

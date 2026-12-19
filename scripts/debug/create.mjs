@@ -4,9 +4,22 @@ import { openDesktop, profileSecrets } from "./desktop.mjs";
 import { redactText, redactValue } from "./redact.mjs";
 import { scenarioPath } from "./ui.mjs";
 
+const MINIMAX_VENDOR = "minimax";
+const MINIMAX_MODEL = "DeepSeek-Flash";
+const MINIMAX_BASE_URL = "https://api.minimax.io/v1";
+
 function loadScenario(options) {
   if (!options.scenario || options.scenario === true) return null;
   return JSON.parse(readFileSync(scenarioPath(options.scenario), "utf8"));
+}
+
+function isAllowedRealModelBaseUrl(value) {
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" && String(value).replace(/\/+$/, "").toLowerCase() === MINIMAX_BASE_URL;
+  } catch {
+    return false;
+  }
 }
 
 function sleep(ms) {
@@ -14,11 +27,14 @@ function sleep(ms) {
 }
 
 export async function runCreate(options = {}) {
+  if (options.managed) {
+    throw new Error("--managed is unsupported: the desktop only calls direct MiniMax DeepSeek-Flash; use --real-model");
+  }
   const scenario = loadScenario(options);
   const prompt = typeof options.prompt === "string" ? options.prompt : scenario?.prompt;
   if (!prompt) throw new Error("--prompt TEXT is required");
-  const managed = Boolean(options.managed);
-  const realModel = Boolean(options["real-model"]) || managed;
+  const realModel = Boolean(options["real-model"]);
+  const providerOptionsPresent = ["base-url", "vendor", "model"].some((name) => options[name] !== undefined);
   const platforms = Array.isArray(scenario?.platforms) ? scenario.platforms : ["twitch"];
   const timeoutMs = Number(options.timeout ?? scenario?.timeoutMs ?? (realModel ? 480000 : 60000));
   const autoApprove = !options["no-approve"] && !options["stop-at-contract"];
@@ -26,21 +42,31 @@ export async function runCreate(options = {}) {
   let fixturePath = null;
   let agentFixturePath = null;
   const env = {};
+  let vendor = null;
+  let model = null;
   let testMode = true;
-  if (managed) {
-    testMode = false;
-  } else if (realModel) {
+  if (realModel) {
+    vendor = options.vendor ?? scenario?.model?.vendor ?? MINIMAX_VENDOR;
+    model = options.model ?? scenario?.model?.model ?? MINIMAX_MODEL;
+    const baseUrl = options["base-url"] ?? scenario?.model?.baseUrl ?? process.env.GOOFS_BYOK_LLM_BASE_URL;
+    if (String(vendor).trim().toLowerCase() !== MINIMAX_VENDOR) {
+      throw new Error("--real-model only supports vendor minimax (got " + vendor + ")");
+    }
+    if (String(model).trim().toLowerCase() !== MINIMAX_MODEL.toLowerCase()) {
+      throw new Error("--real-model only supports model DeepSeek-Flash (got " + model + ")");
+    }
+    if (baseUrl && !isAllowedRealModelBaseUrl(String(baseUrl))) {
+      throw new Error("--real-model only supports base URL " + MINIMAX_BASE_URL + " (got " + baseUrl + ")");
+    }
     const apiKey = process.env.LLM_API_KEY || process.env.GOOFS_BYOK_LLM_KEY;
     if (!apiKey) throw new Error("--real-model needs LLM_API_KEY in the environment");
-    const baseUrl = options["base-url"] ?? scenario?.model?.baseUrl ?? process.env.GOOFS_BYOK_LLM_BASE_URL;
-    const vendor = options.vendor ?? scenario?.model?.vendor ?? "minimax";
-    const model = options.model ?? scenario?.model?.model;
     if (!baseUrl) throw new Error("--real-model needs --base-url or scenario.model.baseUrl");
     env.GOOFS_BYOK_LLM_BASE_URL = String(baseUrl);
     env.GOOFS_TEST_BYOK_KEY = apiKey;
     env.GOOFS_TEST_LLM_VENDOR = String(vendor);
     testMode = false;
   } else {
+    if (providerOptionsPresent) throw new Error("--vendor, --model and --base-url require --real-model");
     const fixtureName = options.fixture ?? scenario?.fixture ?? "ui-creation-review.creation.json";
     const agentName = options["agent-fixture"] ?? scenario?.agentFixture ?? "ui-creation-review.agent.json";
     fixturePath = resolve(dirname(scenarioPath(fixtureName)), fixtureName);
@@ -71,12 +97,10 @@ export async function runCreate(options = {}) {
     secrets.push(...profileSecrets(session.profile));
     if (env.GOOFS_TEST_BYOK_KEY) secrets.push(env.GOOFS_TEST_BYOK_KEY);
     const desktop = session.desktop;
-    if (realModel && !managed) {
-      const vendor = options.vendor ?? scenario?.model?.vendor ?? "minimax";
-      const model = options.model ?? scenario?.model?.model;
+    if (realModel) {
       await desktop.rpc("settings.set", { key: "integration.llm.mode", value: "byok" });
       await desktop.rpc("settings.set", { key: "integration.llm.vendor", value: String(vendor) });
-      if (model) await desktop.rpc("settings.set", { key: "integration.llm.model", value: String(model) });
+      await desktop.rpc("settings.set", { key: "integration.llm.model", value: String(model) });
     }
     const job = await desktop.rpc("creation.start", { description: prompt, platforms });
     const stages = [job.stage];
@@ -102,7 +126,7 @@ export async function runCreate(options = {}) {
     const verification = current.result?.verification;
     const report = {
       ok: current.stage === "done",
-      mode: managed ? "managed-model" : realModel ? "real-model" : "scripted",
+      mode: realModel ? "real-model" : "scripted",
       stage: current.stage,
       stages,
       events: (events.events ?? []).map((event) => event.kind),

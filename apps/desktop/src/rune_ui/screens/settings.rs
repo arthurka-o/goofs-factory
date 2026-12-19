@@ -64,7 +64,11 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
         SettingsPage::Shortcuts => cards = cards.child(shortcuts_card(state, pal)),
         SettingsPage::Twitch => cards = cards.child(twitch_card(state, pal)),
         SettingsPage::Obs => cards = cards.child(obs_card(state, pal)),
-        SettingsPage::Models => cards = cards.child(server_account_card(state, pal)),
+        SettingsPage::Models => {
+            cards = cards
+                .child(llm_card(state, pal))
+                .child(server_account_card(state, pal));
+        }
         SettingsPage::Tts => cards = cards.child(tts_settings_card(state, pal)),
         SettingsPage::Updates => {
             cards = cards
@@ -455,13 +459,82 @@ fn twitch_card(state: &Ui, pal: &Pal) -> El {
     out
 }
 
+fn llm_card(state: &Ui, pal: &Pal) -> El {
+    let llm = &state.snapshot.integrations.llm;
+    let mut out = titled_card(
+        pal,
+        "AI service",
+        Some(
+            "In-app language model calls use MiniMax DeepSeek-Flash with a direct MiniMax API key",
+        ),
+    );
+    out = out.child(key_value(pal, "Provider", "MiniMax"));
+    out = out.child(key_value(pal, "Model", &llm.model));
+    out = out.child(
+        col()
+            .w_full()
+            .gap(4.0)
+            .child(text("MiniMax API key").font(UI_SMALL).color(pal.text_muted))
+            .child(
+                field(pal, state.input("llm.key"), "your MiniMax API key")
+                    .secure()
+                    .test_id("secure-field")
+                    .on_edit(|s: &mut Ui| s.input_mut("llm.key")),
+            ),
+    );
+    out = out.child(
+        row()
+            .w_full()
+            .min_w(0.0)
+            .gap(8.0)
+            .items_center()
+            .flex_wrap()
+            .child(status_dot(
+                pal,
+                if llm.key_set {
+                    "A MiniMax API key is stored in the keychain"
+                } else {
+                    "No MiniMax API key is stored yet"
+                },
+                if llm.key_set {
+                    Tone::Success
+                } else {
+                    Tone::Muted
+                },
+            ))
+            .child(el().grow(1.0))
+            .child(
+                neutral_button_state(pal, "Save key", state.is_pending("llm-key-save")).on_press(
+                    |s: &mut Ui| {
+                        let key = s.input_text("llm.key");
+                        let account = s.snapshot.integrations.llm.account.clone();
+                        if s.dispatch(
+                            "llm-key-save",
+                            Command::SetByokKey {
+                                kind: "llm".to_string(),
+                                vendor: crate::integrations::DEFAULT_LLM_VENDOR.to_string(),
+                                account,
+                                key,
+                            },
+                        ) {
+                            s.input_mut("llm.key").text.clear();
+                        }
+                    },
+                ),
+            ),
+    );
+    out
+}
+
 fn server_account_card(state: &Ui, pal: &Pal) -> El {
     let server = &state.snapshot.integrations.server;
     let self_hosted = server.mode == crate::integrations::SERVER_MODE_SELF_HOSTED;
     let mut out = titled_card(
         pal,
-        "AI service",
-        Some("Models, provider keys and reasoning stay on the server"),
+        "Server account",
+        Some(
+            "Sign in for the curated library and managed TTS; separate from the in-app AI service",
+        ),
     );
     out = out.child(
         row()
@@ -592,7 +665,7 @@ fn server_account_card(state: &Ui, pal: &Pal) -> El {
                 |s: &mut Ui| {
                     s.open_confirm(
                         "Sign out of the server account?",
-                        "The window stops using the managed gateway and the curated library until you sign in again.",
+                        "The window stops using managed TTS and the curated library until you sign in again.",
                         "Confirm sign out",
                         "server-sign-out",
                         Command::ServerSignOut,

@@ -36,10 +36,7 @@ pub const KEY_THEME: &str = "ui.theme";
 pub const KEY_TWITCH_IDENTITY: &str = "integration.twitch.identity";
 pub const KEY_OBS_URL: &str = "integration.obs.url";
 pub const KEY_OBS_MODE: &str = "integration.obs.write_mode";
-pub const KEY_LLM_MODE: &str = "integration.llm.mode";
-pub const KEY_LLM_VENDOR: &str = "integration.llm.vendor";
 pub const KEY_LLM_ACCOUNT: &str = "integration.llm.account";
-pub const KEY_LLM_MODEL: &str = "integration.llm.model";
 pub const KEY_LLM_BUDGET: &str = "integration.llm.budget";
 pub const KEY_TTS_MODE: &str = "integration.tts.mode";
 pub const KEY_TTS_VENDOR: &str = "integration.tts.vendor";
@@ -1174,17 +1171,15 @@ fn integrations(ctx: &CoreCtx, probe: &Probe, focus: &Focus) -> Integrations {
         subscription_status: server_status.subscription_status.unwrap_or_default(),
         error: probe.server_error.clone(),
     };
-    let llm_vendor = setting_or(ctx, KEY_LLM_VENDOR, crate::integrations::DEFAULT_LLM_VENDOR);
-    let llm_account = setting_or(
-        ctx,
-        KEY_LLM_ACCOUNT,
-        crate::integrations::DEFAULT_BYOK_ACCOUNT,
-    );
-    let llm_model = setting_or(
-        ctx,
-        KEY_LLM_MODEL,
-        crate::integrations::default_model_for(&llm_vendor),
-    );
+    let llm_vendor = crate::integrations::DEFAULT_LLM_VENDOR.to_string();
+    let llm_account = ctx
+        .setting(KEY_LLM_ACCOUNT)
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| crate::integrations::DEFAULT_BYOK_ACCOUNT.to_string());
+    let llm_model = crate::integrations::llm::LlmVendor::MiniMax
+        .default_model()
+        .to_string();
     let tts_vendor = setting_or(ctx, KEY_TTS_VENDOR, crate::integrations::DEFAULT_TTS_VENDOR);
     let tts_account = setting_or(
         ctx,
@@ -1292,7 +1287,7 @@ fn integrations(ctx: &CoreCtx, probe: &Probe, focus: &Focus) -> Integrations {
         server,
         service,
         llm: ModelRow {
-            mode: setting_or(ctx, KEY_LLM_MODE, "managed"),
+            mode: "byok".to_string(),
             key_set: key_set(&llm_vendor, &llm_account),
             vendor: llm_vendor.clone(),
             model: llm_model,

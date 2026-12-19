@@ -310,13 +310,51 @@ async function caseCreate() {
     rmSync(keptProfile, { recursive: true, force: true });
   }
 
-  const missingKey = runDebug(["create", "--prompt", "real prompt", "--real-model", "--base-url", "http://127.0.0.1:9", "--timeout", "5000"], {
+  const missingKey = runDebug(["create", "--prompt", "real prompt", "--real-model", "--base-url", "https://api.minimax.io/v1", "--timeout", "5000"], {
     timeout: 30000,
     env: { LLM_API_KEY: "", GOOFS_BYOK_LLM_KEY: "" },
   });
   assert(missingKey.status !== 0, "debug create --real-model requires an explicit API key");
   const refused = parseJson(missingKey.stderr, "debug create missing key");
   assert(refused.error.message.includes("LLM_API_KEY"), "debug create names the missing API key environment variable without printing a key");
+
+  const loopback = runDebug(["create", "--prompt", "loopback prompt", "--real-model", "--base-url", "http://127.0.0.1:9/v1", "--timeout", "5000"], {
+    timeout: 30000,
+    env: { LLM_API_KEY: "synthetic-key-must-not-be-used", GOOFS_BYOK_LLM_KEY: "" },
+  });
+  assert(loopback.status !== 0, "debug create rejects a loopback --real-model endpoint");
+  const loopbackFailure = parseJson(loopback.stderr, "debug create loopback refusal");
+  assert(loopbackFailure.error.message.includes("base URL") && !loopback.stderr.includes("synthetic-key-must-not-be-used"), "debug create refuses loopback before forwarding any API key");
+
+  const managed = runDebug(["create", "--prompt", "managed prompt", "--managed", "--profile", "copy", "--timeout", "5000"], {
+    timeout: 30000,
+    env: { LLM_API_KEY: "", GOOFS_BYOK_LLM_KEY: "" },
+  });
+  assert(managed.status !== 0, "debug create rejects the unsupported managed model mode");
+  const managedFailure = parseJson(managed.stderr, "debug create managed refusal");
+  assert(managedFailure.error.message.includes("--managed") && managedFailure.error.message.includes("unsupported") && !managedFailure.error.message.includes("LLM_API_KEY"), "debug create refuses --managed before launching or reading keys");
+
+  for (const [label, args, expected] of [
+    ["vendor", ["--vendor", "openai"], "vendor minimax"],
+    ["model", ["--model", "gpt-4o-mini"], "model DeepSeek-Flash"],
+    ["base-url", ["--base-url", "https://api.openai.com/v1"], "base URL"],
+  ]) {
+    const conflict = runDebug(["create", "--prompt", "conflict prompt", "--real-model", ...args, "--timeout", "5000"], {
+      timeout: 30000,
+      env: { LLM_API_KEY: "", GOOFS_BYOK_LLM_KEY: "" },
+    });
+    assert(conflict.status !== 0, "debug create rejects a conflicting " + label + " option");
+    const failure = parseJson(conflict.stderr, "debug create " + label + " conflict");
+    assert(failure.error.message.includes(expected) && !failure.error.message.includes("LLM_API_KEY"), "debug create rejects a conflicting " + label + " before reading keys");
+  }
+
+  const scriptedConflict = runDebug(["create", "--prompt", "scripted prompt", "--vendor", "minimax", "--timeout", "5000"], {
+    timeout: 30000,
+    env: { LLM_API_KEY: "", GOOFS_BYOK_LLM_KEY: "" },
+  });
+  assert(scriptedConflict.status !== 0, "debug create rejects provider options without --real-model");
+  const scriptedFailure = parseJson(scriptedConflict.stderr, "debug create scripted provider conflict");
+  assert(scriptedFailure.error.message.includes("require --real-model"), "debug create points scripted provider conflicts at --real-model");
 }
 
 async function caseTts() {

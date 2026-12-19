@@ -6,7 +6,12 @@ import { startDesktop, repoRoot } from "../lib/desktop.mjs";
 import { assert, assertEqual, waitFor } from "../lib/util.mjs";
 
 export default async function run() {
-  const desktop = await startDesktop();
+  const profile = mkdtempSync(join(tmpdir(), "goofs-obs-twitch-usage-"));
+  const storedKey = "test-byok-key";
+  writeFileSync(join(profile, "secrets.json"), JSON.stringify({
+    secrets: { "goofs/byok/openai/local/key": storedKey },
+  }));
+  const desktop = await startDesktop({ profile, env: { GOOFS_TEST_LLM_ROUTES: "1" } });
   const vendorHits = [];
   let vendorServer = null;
   try {
@@ -260,17 +265,19 @@ export default async function run() {
 
     const usageBeforeByok = await desktop.rpc("usage.read", {});
     const byokKey = "test-byok-key";
+    const llmKey = "test-loopback-llm-key";
     const llm = await desktop.rpc("integrations.llm.complete", {
       mode: "byok", prompt: "hello vendor", system: "be brief", vendor: "openai",
-      baseUrl: vendorUrl, apiKey: byokKey, model: "fake-model", maxOutputTokens: 32,
+      baseUrl: vendorUrl, apiKey: llmKey, model: "fake-model", maxOutputTokens: 32,
     });
     assert(llm.text === "vendor says hello" && llm.model === "fake-model", "BYOK llm.complete returns the fake vendor text");
     assert(llm.usage && llm.usage.input_units > 0 && llm.usage.output_units > 0, "BYOK llm.complete returns vendor usage");
     const llmHit = vendorHits.find((hit) => hit.url.endsWith("/chat/completions"));
-    assert(llmHit && llmHit.authorization === "Bearer " + byokKey, "BYOK llm.complete authenticates to the local vendor with the stored key");
+    assert(llmHit && llmHit.authorization === "Bearer " + llmKey, "BYOK llm.complete authenticates to the local vendor with the synthetic test key");
     assert(llmHit.body.includes("hello vendor"), "BYOK llm.complete sends the prompt to the local vendor");
     const secrets = JSON.parse(readFileSync(join(desktop.profile, "secrets.json"), "utf8"));
-    assert(JSON.stringify(secrets).includes(byokKey), "BYOK key is stored in the profile FileSecretStore");
+    assert(!JSON.stringify(secrets).includes(llmKey), "loopback synthetic LLM key is not persisted to the profile FileSecretStore");
+    assert(JSON.stringify(secrets).includes(byokKey), "the stored usage BYOK key remains in the profile FileSecretStore");
 
     const spoken = await desktop.rpc("integrations.tts.speak", {
       mode: "byok", text: "hello speech", vendor: "openai", baseUrl: vendorUrl, apiKey: byokKey,
@@ -325,7 +332,7 @@ export default async function run() {
     assert(budgetLoaded.budget.llm_units === 1, "the settings budget is loaded into the usage ledger");
     const hitsAfterUI = vendorHits.length;
     const uiBudgetDenied = await desktop.rpc("llm.complete", {
-      mode: "byok", prompt: "over the configured budget", baseUrl: vendorUrl, apiKey: byokKey,
+      mode: "byok", prompt: "over the configured budget", baseUrl: vendorUrl, apiKey: llmKey,
     }).then(() => null, (error) => error);
     assert(uiBudgetDenied && uiBudgetDenied.code === "budget_exceeded", "the saved UI budget denies a call over the configured limit");
     assertEqual(vendorHits.length, hitsAfterUI, "a call denied by the saved UI budget never reaches the vendor");
@@ -335,7 +342,7 @@ export default async function run() {
 
     const hitsAfterSuccess = vendorHits.length;
     const budgetDenied = await desktop.rpc("llm.complete", {
-      mode: "byok", prompt: "this cannot fit", baseUrl: vendorUrl, apiKey: byokKey, maxUnits: 1,
+      mode: "byok", prompt: "this cannot fit", baseUrl: vendorUrl, apiKey: llmKey, maxUnits: 1,
     }).then(() => null, (error) => error);
     assert(budgetDenied && budgetDenied.code === "budget_exceeded", "local budget denies an over-budget LLM call");
     const ttsBudgetDenied = await desktop.rpc("tts.speak", {
@@ -343,7 +350,7 @@ export default async function run() {
     }).then(() => null, (error) => error);
     assert(ttsBudgetDenied && ttsBudgetDenied.code === "budget_exceeded", "local budget denies an over-budget TTS call");
     const runDenied = await desktop.rpc("llm.complete", {
-      mode: "byok", prompt: "run limit", baseUrl: vendorUrl, apiKey: byokKey, maxCallsPerRun: 1,
+      mode: "byok", prompt: "run limit", baseUrl: vendorUrl, apiKey: llmKey, maxCallsPerRun: 1,
     }).then(() => null, (error) => error);
     assert(runDenied && runDenied.code === "run_limit_reached", "local run limit denies another LLM call");
     assertEqual(vendorHits.length, hitsAfterSuccess, "denied LLM/TTS calls never reach the vendor");
