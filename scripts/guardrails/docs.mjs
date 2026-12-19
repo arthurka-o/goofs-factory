@@ -10,14 +10,17 @@ const allowed = new Set([
   "packages/goof-sdk/AGENTS.md",
   "packages/harness/AGENTS.md",
   "packages/overlay-primitives/AGENTS.md",
+  "docs/Business Model.md",
   "docs/CI Workflows.md",
   "docs/Creation Flow Plan.md",
   "docs/Desktop Plan.md",
   "docs/Goof Catalog.md",
   "docs/Implementation Contracts.md",
   "docs/OpenCode Design Reference.md",
+  "docs/Product Principles.md",
   "docs/Prompt and Model Architecture Plan.md",
   "docs/Testing and Debugging Plan.md",
+  "docs/Vision.md",
 ]);
 const prompts = "packages/harness/prompts/";
 const skip = new Set([".git", "node_modules", "target", "dist", "resources", "build", ".agent-tmp", "data", "generated"]);

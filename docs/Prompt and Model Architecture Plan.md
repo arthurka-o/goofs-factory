@@ -1,159 +1,165 @@
-# Prompt and Model Architecture Plan
+# Prompt and model architecture — implementation handoff
 
-Status: analysis complete; implementation deferred to the next session.
+**Resume here.** Research and design reviewed. Implementation starts at W0 below.
+Branch `overnight/desktop-rewrite`, baseline `8988d55`, web reference `8300f57`.
+Check `git status -sb` and the ledger before assigning work. At each wave boundary and
+before compaction record commits, checks actually run, blockers and next unclaimed task here.
+This file is the handoff; temporary swarm reports and chat transcripts are optional.
 
-Read with: `AGENTS.md`, `docs/Creation Flow Plan.md`, `docs/Implementation Contracts.md`, and `packages/harness/AGENTS.md`.
+Read [Product Principles](Product%20Principles.md), [Goof Catalog](Goof%20Catalog.md),
+[Desktop Plan](Desktop%20Plan.md), [Implementation Contracts](Implementation%20Contracts.md)
+and [Creation Flow Plan](Creation%20Flow%20Plan.md). Follow `AGENTS.md` and package instructions.
+Use desktop code for available features, catalog entries for intended behaviour and the
+[business draft](Business%20Model.md) for product questions, not quota constants.
 
-## 1. Current state
+## Decisions the orchestrator owns
 
-### What exists now
+- **Two operations.** Ask for a typed answer or plain text; take an agent turn with native tools.
+  Structured answers and tool support are independent. Use a schema footer only for a
+  text-based structured answer. Native calls alone trigger actions. Treat DSML, fenced JSON
+  and prose as text. Unsupported routes fail clearly.
+- **Two callers.** Creation may edit a staged workspace. Running goofs use restricted host
+  bindings. Share transport, validation machinery and accounting; isolate rights, histories,
+  budgets and cancellation. The Rust host checks every outward invocation.
+- **Provider ownership.** Desktop translates BYOK calls; the server translates managed calls.
+  Select behaviour from explicit route configuration before the first call. Require a versioned
+  managed contract that detects incompatible servers. Pin the route per conversation.
+  `default` is an alias, not a capability. Keep the server stateless for user conversations.
+- **Durable history.** Store ordered messages with assistant text, original call IDs, names,
+  arguments and matching results. Isolate provider-required continuation data from displayed
+  text, diagnostics and goof exports. Support only modes compatible with local privacy rules.
+- **One tool definition.** Derive names, input schemas, descriptions and eligibility from
+  executable Rust types and attached metadata. Intersect eligibility with session scope.
+  Frozen tests stay read-only and live apply stays outside builder scope. `finish` requests
+  verification; the deterministic verifier decides acceptance.
+- **Typed Rust composition.** Generate technical facts from code. Keep handwritten instructions
+  for tone, judgement and design policy. Use the same API definitions for tests and builds.
+  Package matching assets with the binary so stale profile files cannot change contracts.
+- **Product invariants.** Preserve Workbench, quick titles, read-only behaviour and plain
+  feedback. New titles can evolve; existing names change only by explicit rename. Keep
+  approval, frozen acceptance, unchanged-scenario guards, scoped repair and candidate delivery.
+  Keep TSX views flexible. Playback belongs exclusively to the overlay/OBS.
 
-- Prompt text lives in `packages/harness/prompts/`:
-  - static markdown: `manifest.md`, `state-controls.md`, `logic.md`, `creation/interpret.md`, `creation/acceptance.md`, `creation/build.md`, `creation/title.md`
-  - generated markdown: `view.md` and `panel.md` from `packages/protocol/src/metadata.ts`
-- Desktop embeds the prompts with `include_str!`, prefers staged profile copies under `resources/prompts/`, and concatenates the authoring reference into the interpret, acceptance, and build system prompts.
-- Runtime context is assembled in Rust with `format!` in `creation/service.rs`, `creation/build.rs`, and `model_broker.rs`.
-- Tool information is duplicated across:
-  - `WorkspaceTool` in `apps/desktop/src/agent/tools.rs`
-  - `tool_definitions()` in `apps/desktop/src/agent/tools.rs`
-  - `tool_schema_reference()` in `apps/desktop/src/agent/tools.rs`
-  - `BUILD_TOOLS` in `apps/desktop/src/creation/build.rs`
-  - prose in `prompts/creation/build.md` and `prompts/creation/interpret.md`
-- Model history in `DesktopAgentModelBroker` is flattened into one text block:
-  `Earlier messages (context only): ...`, followed by `Tools allowed`, `User: ...`, and the JSON tool grammar.
-- Native structured tools exist in the protocol, desktop LLM layer, and server gateway, but the prompt still carries a parallel JSON tool grammar and the parser still has a DSML fallback.
-- Managed gateway responses identify the model as `default`, which makes model-name capability checks unreliable.
-- Output schemas are Rust serde structs; their field guidance lives separately in prompt markdown, and parsers/normalizers are hand-written next to them.
+## Evidence and open questions
 
-### Problems this causes
+Bingo job `2cb7802a-45f8-4881-9582-594f99b518fe` on `5883a30` had six model steps,
+zero executed tools and a textual `bash` request. Matching verifier signatures prove
+repetition, not why the first response was wrong. The JSON grammar restored in `3097a66`
+came **after** this failure. Missing history affects later turns; it cannot explain a first
+turn by itself. Deployment version, upstream model, thinking mode and actual forwarding
+remain unverified. Separate these unknowns from local findings.
 
-- Volatile facts (tool names, event names, binding names, controls, state-schema keywords, path rules, prompt field lists) are copied into prose and drift from code.
-- Prompt shape is assembled with ad hoc `format!` calls; missing or renamed context has no compile-time or check-time contract.
-- Models see competing instructions (native tools + JSON `tool_calls` prose + DSML fallback). DeepSeek can follow the wrong contract and invent tools such as `bash`.
-- Flattened history loses assistant/tool message structure and tool-call ids, so a provider cannot continue a native tool conversation.
-- Model capability checks depend on display/model aliases rather than an explicit provider/model capability.
+- Trace `apps/desktop/src/{model_broker.rs,agent/service.rs,integrations/llm.rs}`,
+  `packages/protocol/src/server.ts`, `apps/server/src/{config.rs,gateway.rs}`. Check
+  `parse_native_tool_calls`, `run_turn`, `call_gateway`, model override and both token estimates.
+  The baseline loses call IDs, flattens history and counts message content without call arguments.
+- Check [DeepSeek tools](https://api-docs.deepseek.com/guides/tool_calls) and
+  [thinking mode](https://api-docs.deepseek.com/guides/thinking_mode) for the actual route.
+  Thinking with tools can require replay of `reasoning_content`; counting characters is
+  insufficient. Keep the provider's private fields out of reports and user-facing history.
+- Web comparisons: `git show 8300f57:packages/harness/src/model.ts` separates answers from
+  chat; `prompts.ts` rejects missing inputs. See `docs/harness/{knowledge-base,use-cases}.md`
+  and `apps/runtime/scripts/batteries/` at that revision. Borrow the behaviour, not the web
+  stack, one-shot build, approval order or assumptions about OBS and polls.
 
-## 2. Reference: master web version
+## What each stage gets
 
-Inspected branch: `master`, files under `apps/runtime/`, `packages/harness/`, and `packages/integrations/llm/`.
+| Stage | Required input and output |
+| --- | --- |
+| Title | Idea only; short text, bounded, safe fallback. |
+| Interpret / review | Idea or feedback, current behaviour, compact capability overview including new integrations. Ask one plain question when needed. Validate typed answers. |
+| Acceptance | Approved items, test surface and relevant simulated effects. Validate and freeze source. |
+| Build | Approved scope, starter identity, frozen tests, relevant SDK and view/panel surface. Tools travel in the API. |
+| Repair / revise | Continue complete exchanges with concise verifier failures. For a cold revision use approved contract, tests, source and requested change. Reassess capabilities before narrowing. |
 
-What it does well:
+Trace `creation/{model,interpret,build,service}.rs`, `agent/tools.rs`, `runner/{bindings,sim}.rs`,
+`packages/goof-sdk/src/logic.ts`, `packages/protocol/{src/metadata.ts,scripts/generate.ts}`,
+`packages/harness/prompts/` and `scripts/stage-resources.mjs`. Generate guidance from the
+actual answer types, including optional fields and valid outcome combinations. Keep domain
+validation authoritative. Distinguish supported, connected, permitted and simulated.
+Expose real limits; treat unmeasured scale as unknown.
 
-- **Typed prompt slots:** `packages/harness/src/prompts.ts` resolves `{{slot}}` placeholders from a `PromptSlots` interface and throws when a prompt needs a slot that was not supplied.
-- **Tests keep slot contracts honest:** `packages/harness/test/prompts.test.ts` renders every prompt with a full slot fixture, checks missing slots throw, and checks no placeholder remains.
-- **Computed context:** surface/type surfaces, scenarios, files, problems, examples, and formatted prompts are generated from code (`deriveSurface`, `formatScenarios`, `formatFiles`, `formatProblemList`).
-- **Generated prompt fragments:** `view.md` and `panel.md` are generated by the protocol generator from metadata.
-- **Schemas carry field guidance:** Zod schemas use `.describe(...)`; for JSON-text vendors, `schemaFooter` appends `z.toJSONSchema(schema)` to the prompt. Normalization and validation live in TypeScript beside the schemas.
-- **Native tool loop:** `packages/harness/src/model.ts` calls `generateText` with `tools` as `tool()` definitions, maintains real message/tool history, bounds steps and output tokens, and records usage.
-- **Explicit vendor capability:** `packages/integrations/llm/src/vendor.ts` chooses `answer: "json"` (schema footer in text) or `answer: "tool"` (native AI SDK tools), with vendor-specific reasoning/schema positioning.
+## Execution and handoff ledger
 
-Its limits to avoid copying:
+The orchestrator fixes interfaces, owns integration and checks diffs. Give each worker exact
+allowed files, types/signatures, error behaviour, scope, check command and pass condition.
+A worker encountering a missing decision reports it and stops. Assign each shared file to
+one owner. Use `minimax-coding-plan/DeepSeek-Flash` only for workers, at most three concurrent,
+fewer when tasks overlap. Preserve quota: zero automatic retries; pause on limits and ask
+before switching models. Phase 1 used ten short excerpt-based responses, not a cost estimate
+for coding. Bring architecture changes back to Arthur.
 
-- It is TypeScript/AI-SDK-shaped and cannot be ported one-to-one into the Rust desktop.
-- Prompt markdown is still substantial prose and can restate platform rules outside code; generated slots reduce drift but do not eliminate all prose duplication.
-- The web harness has its own artifact model and loop, not the desktop durable creation/agent sessions.
+| Wave | Status | Exit evidence required |
+| --- | --- | --- |
+| W0 — baseline, orchestrator | Next | Map both routes and pin request/response, storage and error contracts. Separate local evidence from deployment unknowns. |
+| W1 — foundations | Pending | Generated protocol, tool definitions and typed answer schema agree with real parsers. |
+| W2 — persistence and inputs | Pending | Recovery, stage context and a recording fake provider ready independently. |
+| W3 — transport | Pending | Direct and managed adapters pass identical multi-turn wire checks and metering checks. |
+| W4 — creation | Pending | Real stages use new calls; remove parallel grammar, alias heuristics and DSML execution. |
+| W5 — evaluation | Pending | Catalog cases, drift checks and existing end-to-end flows verified. |
+| W6 — independent review | Pending | Review findings resolved, remaining live checks and rollout conditions reported. |
 
-## 3. Target architecture for desktop
+### W0–W1: establish the boundaries first
 
-### 3.1 Single source of truth for tool contracts
+1. Reproduce the baseline with synthetic fixtures through committed `e2e/` tooling. Record
+   field presence, counts, finish reason, route/protocol version and error category only.
+   Distinguish unsupported tools, malformed replies, missing IDs and ordinary final text.
+2. Before delegating, write the exact interfaces and ownership split into the ledger.
+   `packages/protocol` owns cross-boundary contracts. Specify request bounds, call IDs,
+   assistant text plus calls, result linkage, incompatible-version response and provider
+   continuation handling. Plan a server-first rollout with old-client coverage.
+3. Derive native schemas and build scope from `WorkspaceTool`. Verify valid arguments round
+   trip, malformed arguments fail, and a restricted tool stays denied even if requested.
+   Derive answer guidance from `InterpretAnswer` and `RevisionAnswer`. Run `pnpm generate`
+   for schema changes and commit generator outputs together.
 
-Create one Rust tool specification registry per workspace tool containing:
+### W2–W4: prove a complete loop
 
-- tool name
-- description
-- input JSON schema or schema builder
-- whether it is included in build sessions
-- result shape documentation where needed
+1. Persist the assistant batch before execution. Track each call through approval, execution
+   and result. Resume by ID, including denials, cancellation, partial batches and an early
+   finish. Reconcile uncertain effects before retrying. Keep legacy sessions readable; start
+   fresh from verified artifacts when old call IDs are absent. Trim complete exchanges only
+   in the request view. Preserve required context and never send orphan results.
+2. Record synthetic outbound requests in memory. Assert on turn two: original assistant calls,
+   matching tool results exactly once, same eligible tools, required provider fields, no
+   duplicated user turn or JSON tool instructions. Exercise parallel calls, interruption,
+   denied and unknown tools, invalid IDs, text pretending to be calls, truncation and old gateways.
+3. Count tool schemas, arguments, results and any billable continuation data in limits,
+   reservations and fallback usage. Reconcile provider usage. Bound retries, total tokens,
+   time and spend. Stop incomplete builds before repeatedly verifying untouched source.
+   Keep invalid transport, no progress, budget exhaustion and real test failures distinct.
+4. Switch creation stages and repair to the verified path. Test an unsupported route as an
+   explicit error. Confirm deployed compatibility before enabling managed rollout. Keep
+   diagnostics to safe metadata, including a version of static prompt assets.
 
-Generate from that registry:
+### W5–W6: prove the product, not just serialization
 
-- native `tools` definitions sent to the LLM/gateway
-- fallback textual tool grammar if a provider/model needs text tool calls
-- tool allowlist for build sessions (`BUILD_TOOLS` derived, not copied)
-- validation/error messages and tool descriptions where practical
+Use all 16 [catalog](Goof%20Catalog.md) entries as interpretation cases. Assert expected
+mechanics and honest limitations rather than exact prose. Treat catalog videos as references
+for original goofs. Exercise representative builds and revisions with independent assertions:
 
-Remove duplicated `tool_schema_reference` and hardcoded tool lists from prompt markdown. Keep prompt prose to behavior rules that cannot be derived.
+- Chat aggregation and AI General: timed collection, one decision, optional speech.
+- Invasion, D&D, debate, Jokebot and scripted scenes: manual shortlist and override, separate
+  characters, typed scores, stop controls and sequential speech. Flag missing runtime support.
+- Chess, mass simulation and viewer web games: persistent identity versus unproven throughput
+  versus a separate viewer application. Offer realistic alternatives before building.
+- Curtain, bingo and OBS: both threshold directions; chat suggestions with manual pick,
+  placement, marking and reset; permissions, cooldown and recovery for OBS changes.
+- Rewriting, training and stream direction: bounded costs, distinguish inference from training,
+  require human control over consequential actions. Run two different instances in isolation.
 
-### 3.2 Typed prompt renderer
+Use `pnpm check`, `node e2e/run.mjs creation-flow`, `node e2e/run.mjs live-integrations`,
+`node e2e/run.mjs server` and the full `pnpm e2e` before completion. Check PostgreSQL
+`initdb`/`pg_ctl` availability for server tests. Register new flows with the security guardrail.
+Use the `goofs-dev` skill and committed `pnpm debug` scenarios. Keep live profiles read-only,
+use isolated test workspaces and leave app restart to Arthur. Real provider calls, live
+integrations and deployment require explicit approval; real Twitch posting additionally
+requires `--send-chat TEXT`. Keep secrets, prompts, chat, speech and instance data private.
 
-Add a Rust prompt module with:
+## Separate follow-up work
 
-- a `PromptKind` enum / per-prompt typed slot structs
-- `{{slot}}` templates for the text that must stay human-authored
-- a renderer that errors on a missing slot and rejects unknown placeholders
-- a check/e2e contract that renders every prompt with a full slot fixture, matching the useful part of the master harness
-
-Prompt templates hold only stable wording. Render slots for:
-- tool grammar and allowed tool names (from the tool registry)
-- platforms/bindings/TTS metadata (existing metadata builders)
-- state/control/event/schema constraints (from Rust contract/runner constants)
-- contract items, acceptance source, files, problems, review history, etc. (existing typed values formatted by code)
-- authoring surface fragments generated from protocol/runner metadata
-
-Extend the protocol generator to emit the authoring surface/component/control/capability fragments rather than maintaining hand-written lists in prompt prose. Keep static prose only for tone, decision policy, and language rules.
-
-### 3.3 Output schemas with generated guidance
-
-For model output structs used by creation/agent stages:
-
-- derive/export a JSON schema from the Rust type (or define one schema spec beside the type)
-- generate prompt field guidance from that schema instead of writing output JSON examples/field lists in markdown
-- keep normalization/validation as the authority
-- ensure prompt examples and schema field names cannot drift independently
-
-### 3.4 Structured conversation and tool loop
-
-Replace flattened agent history with structured model messages:
-
-- system, user, assistant (with tool calls), tool result (with call id) roles
-- preserve tool-call/tool-result pairing across turns
-- send native tool definitions only when the provider/model capability is native tools
-- inject tool results through proper tool messages, not `Earlier messages` text
-
-Use one explicit tool protocol per call via a capability layer:
-
-- `NativeTools`: structured `tools` in request and structured `tool_calls` in response; no JSON tool grammar in prompt
-- `JsonText`: schema footer + parsed JSON object for providers that only answer text
-- `DeepSeekDsml`: explicit DeepSeek-family fallback adapter only; unknown tool names become bounded tool-error feedback, not blind build loops
-
-The managed gateway must forward tools/tool history and return the actual model identity or a declared capability so desktop selection is not based on `default`.
-
-### 3.5 Prompt hygiene checks
-
-Add checks/e2e coverage, not repository unit tests:
-
-- every prompt template renders with all required slots and leaves no placeholder
-- missing slots fail loudly
-- prompt facts that duplicate code lists (tools, events, controls, bindings, paths) are generated or asserted equal to their source
-- tool registry definitions, native JSON schemas, and fallback grammar agree
-- provider capability matrix covers native, JSON-text, and DeepSeek fallback paths
-- managed gateway end-to-end path forwards tools and tool results once the server is deployed
-
-## 4. Implementation order
-
-1. **Inventory and freeze drift sources**
-   - List every prompt fact and point it at its Rust/protocol source.
-   - Move tool names/grammar and platform/binding/event/control/state facts out of hand-written prompt prose into computable slots.
-2. **Tool registry**
-   - Introduce one tool spec registry; derive native definitions, build allowlist, fallback grammar, and descriptions.
-3. **Prompt renderer**
-   - Add typed slots and fail-fast rendering; add prompt render contract check.
-4. **Structured message loop**
-   - Extend agent/LLM/gateway message types for tool calls/results and stop flattening history.
-   - Verify managed gateway deployment and real model capability reporting.
-5. **One protocol per call**
-   - Keep native tools as default; use JSON schema footer only for text-answer vendors; isolate DeepSeek DSML fallback and give unknown-tool feedback.
-6. **Schema-derived output guidance**
-   - Generate field guidance from model output schemas; shrink static prompt files.
-7. **Cleanup**
-   - Remove the emergency JSON grammar/DSML compatibility paths from the normal build path where native tools are confirmed; keep only explicit adapters.
-   - Update telemetry/events with tool protocol source, model/provider, and prompt version/hash.
-
-## 5. Verification
-
-- `node scripts/check.mjs`
-- prompt render contract check (all templates, missing/unknown slots, generated fragments)
-- `node e2e/run.mjs creation-flow`
-- `node e2e/run.mjs live-integrations` (native structured tools, DeepSeek fallback, non-DeepSeek non-execution, tool loop history)
-- managed gateway test with tools/tool history once server Postgres e2e can run locally or in CI
-- no repository unit tests; add checks/e2e/integration coverage only
+Provide restricted runtime structured answers, bounded per-character memories, turn cancellation,
+spend limits and overlay playback completion/skip/failure signals. A synthesized clip is not
+proof of playback. Keep game rules, casting and manual curation in generated goofs.
+Treat large simulations, viewer-hosted pages and dataset training as separate product decisions.
+The current work must describe these limits honestly rather than promise those features.
