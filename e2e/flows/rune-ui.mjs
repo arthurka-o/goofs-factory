@@ -46,9 +46,28 @@ export default async function run() {
     assert(live.instances.find((row) => row.id === "ui-ccm").state.commands === 1, "the Rune UI reflects runtime events through the bridge");
     assert(live.texts.includes("LIVE") && live.texts.includes("Live Meter"), "the sidebar lists the live instance in a LIVE section");
 
+    await desktop.rpc("goofs.edit", { goofId: "chat-chaos-meter" });
+    const pendingPanel = await desktop.rpc("panel.compile", { goofId: "chat-chaos-meter" });
+    assert(pendingPanel.status === "pending_consent" && pendingPanel.needsConsent === true, "the compiled Studio panel waits for consent");
+    await desktop.rpc("ui.key", { key: "cmd+p" });
+    await waitSnapshot((snap) => snap.palette === true ? snap : null, "palette opens to reload panels");
+    await desktop.rpc("ui.setInput", { key: "palette", value: "Reload the panels" });
+    await waitSnapshot((snap) => snap.paletteQuery === "Reload the panels" && snap.paletteLabel === "Reload the panels" ? snap : null, "palette filters to reload panels");
+    await desktop.rpc("ui.key", { key: "Enter" });
+    await waitSnapshot((snap) => snap.palette === false ? snap : null, "reloading panels closes the palette");
+
     const studio = await clickWait("Live Meter", (snap) => snap.screen === "Goof Studio" && snap.focus.instanceId === "ui-ccm" && snap.focus.goofId === "chat-chaos-meter", "clicking a live instance opens its control surface");
     assert(studio.texts.includes("Control panel") && studio.texts.includes("Ask for a change"), "the Studio shows the control panel and the change card");
+    assert(studio.texts.join("\n").includes("This goof includes a control panel."), "the Studio asks to apply a new control panel");
+    assert(!studio.elements.some((element) => element.role === "button" && ["Reset", "Threshold down"].includes(element.name)), "an unconsented panel exposes no working controls");
     assertA11y(studio, "Studio");
+    await desktop.rpc("ui.click", { target: "Apply panel" });
+    const activePanel = await waitSnapshot((snap) => snap.elements.some((element) => element.role === "button" && element.name === "Reset") ? snap : null, "applying the Studio panel exposes its controls");
+    assert(activePanel.texts.join("\n").includes("Chat Chaos Meter") && !activePanel.toasts.some((toast) => toast.title === "The action was refused"), "the applied panel renders without a refusal");
+    await desktop.rpc("ui.click", { target: "Reset" });
+    const panelAction = await waitSnapshot((snap) => snap.toasts.some((toast) => ["Action applied", "Action queued"].includes(toast.title)) ? snap : null, "an applied panel action reaches the instance");
+    assert(!panelAction.toasts.some((toast) => toast.title === "The action was refused"), "a panel action from the Studio is accepted");
+    await desktop.rpc("ui.click", { target: "Dismiss" });
     await desktop.rpc("ui.click", { target: "Open overlay" });
     const overlay = await waitSnapshot((snap) => snap.toast && snap.toast.title === "Overlay ready" ? snap : null, "Studio open overlay notice");
     assert(overlay.toast.detail.includes("/obs/ui-ccm"), "opening the overlay in test mode reports its URL without spawning a browser");
