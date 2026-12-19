@@ -22,7 +22,8 @@ Commands:
   ui --script <scenario> [--profile new|copy|DIR] [--keep] [--timeout MS] [--allow-network]
   shot --preset NAME[,NAME] [--profile new|copy|DIR] [--out DIR] [--size WxH] [--keep]
   validate --source DIR [--keep]
-  create --prompt TEXT [--fixture FILE | --real-model --base-url URL --vendor NAME --model NAME | --managed --profile copy] [--profile new|copy|DIR] [--keep] [--timeout MS]
+  create --prompt TEXT [--fixture FILE | --real-model --base-url URL] [--profile new|copy|DIR] [--keep] [--timeout MS]
+    --real-model uses direct MiniMax DeepSeek-Flash only (--vendor minimax --model DeepSeek-Flash --base-url https://api.minimax.io/v1)
   creation list [--profile DIR] [--limit N]
   creation show [JOB_ID|latest] [--profile DIR] [--trace]
   creation replay [JOB_ID|latest] [--profile DIR] [--keep]

@@ -396,11 +396,7 @@ fn integration_rows(state: &Ui) -> Vec<(&'static str, bool, SettingsPage)> {
             integrations.twitch.connected,
             SettingsPage::Twitch,
         ),
-        (
-            "AI service",
-            integrations.server.connected,
-            SettingsPage::Models,
-        ),
+        ("AI service", integrations.llm.key_set, SettingsPage::Models),
         ("TTS", tts_ready(integrations), SettingsPage::Tts),
         ("Local service", true, SettingsPage::Service),
     ]

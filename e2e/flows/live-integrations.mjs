@@ -67,6 +67,14 @@ const catalog = [
   ["Train on past videos and direct my stream.", "obs.scene.switch", "Suggest scene changes for human approval.", "video training"],
 ];
 
+function assertFixedRouteWire(call, label) {
+  const body = JSON.parse(call.body);
+  assertEqual(body.model, "DeepSeek-Flash", label + " sends the fixed MiniMax model on the wire");
+  assertEqual(body.reasoning_effort, "none", label + " sends reasoning_effort none on the wire");
+  assertEqual(call.headers.authorization, "Bearer live-byok-key", label + " uses the synthetic test key");
+  return body;
+}
+
 async function checkCatalog(desktop, calls) {
   for (const [description, binding, text, dropped] of catalog) {
     const job = await desktop.rpc("creation.start", { description });
@@ -74,8 +82,12 @@ async function checkCatalog(desktop, calls) {
       const current = await desktop.rpc("creation.get", { jobId: job.id });
       return ["failed", "blocked", "awaiting_contract"].includes(current.stage) ? current : null;
     }, { label: description });
-    const request = calls.map(call => JSON.parse(call.body)).find(body =>
-      body.messages?.some(m => m.content?.includes("Streamer request:\n" + description)));
+    const call = calls.find(call => {
+      const body = JSON.parse(call.body);
+      return body.messages?.some(m => m.content?.includes("Streamer request:\n" + description));
+    });
+    assert(call, "catalog creation request captured: " + description);
+    const request = assertFixedRouteWire(call, "catalog creation");
     assert(request && !request.tools?.length, "interpretation is tool-free: " + description);
     const system = request.messages.find(m => m.role === "system").content;
     const schema = JSON.parse(system.split("Return a JSON object matching this schema:\n").at(-1));
@@ -121,26 +133,29 @@ async function startSlowLlm() {
       started = true;
       const body = rawBody;
       calls.push({ headers: req.headers, body });
+      const parsed = JSON.parse(rawBody);
+      const userMessage = [...(parsed.messages || [])].reverse().find((message) => message.role === "user");
+      const intent = typeof userMessage?.content === "string" ? userMessage.content : JSON.stringify(userMessage?.content ?? "");
       let content = "slow completion";
       let toolCalls = null;
       let finishReason = "stop";
-      const sample = catalog.find(([description]) => body.includes(description));
+      const sample = catalog.find(([description]) => intent.includes(description));
       if (sample) {
         const [, binding, text, dropped] = sample;
-        content = !body.includes("Streamer request:") ? "Catalog Example" : JSON.stringify(dropped
+        content = !intent.includes("Streamer request:") ? "Catalog Example" : JSON.stringify(dropped
           ? { outcome: "narrow", reason: "Unavailable: " + dropped, dropped, buildable: text }
           : { outcome: "contract", name: "Catalog Example", items: [{ text, outward: !["controls.update", "state.write"].includes(binding) }] });
       } else if (body.includes("Goofs Factory agent")) {
-        if (body.includes("invalid batch:")) {
+        if (intent.includes("invalid batch:")) {
           const call = { id: "original", type: "function", function: { name: "list_files", arguments: '{"path":"."}' } };
           const second = structuredClone(call);
-          if (body.includes("invalid batch: scope")) second.function.name = "delete";
-          if (body.includes("invalid batch: arguments")) second.function.arguments = "[]";
-          if (!body.includes("invalid batch: duplicate")) second.id = "second";
+          if (intent.includes("invalid batch: scope")) second.function.name = "delete";
+          if (intent.includes("invalid batch: arguments")) second.function.arguments = "[]";
+          if (!intent.includes("invalid batch: duplicate")) second.id = "second";
           toolCalls = [call, second];
           content = null;
           finishReason = "tool_calls";
-        } else if (body.includes("use native tool")) {
+        } else if (intent.includes("use native tool")) {
           nativeCalls += 1;
           if (nativeCalls === 1) {
             content = null;
@@ -160,18 +175,18 @@ async function startSlowLlm() {
           } else {
             content = "native tool handled";
           }
-        } else if (body.includes("use raw dsml tool")) {
+        } else if (intent.includes("use raw dsml tool")) {
           content = RAW_DSML_CALL;
-        } else if (body.includes("use wrapped dsml tool")) {
+        } else if (intent.includes("use wrapped dsml tool")) {
           content = WRAPPED_DSML_CALL;
-        } else if (body.includes("use json tool calls")) {
+        } else if (intent.includes("use json tool calls")) {
           content = JSON_TOOL_CALLS_TEXT;
-        } else if (body.includes("use codemode text")) {
+        } else if (intent.includes("use codemode text")) {
           content = CODEMODE_TEXT;
         } else {
           content = "broker agent reply";
         }
-      } else if (body.includes("direct tool probe")) {
+      } else if (intent.includes("direct tool probe")) {
         content = null;
         toolCalls = [{
           id: "call_direct",
@@ -236,15 +251,17 @@ export default async function run() {
       GOOFS_TWITCH_OAUTH_URL: twitch.oauthUrl,
       GOOFS_TWITCH_HELIX_URL: twitch.helixUrl,
       GOOFS_TWITCH_EVENTSUB_URL: twitch.eventSubUrl,
-      GOOFS_BYOK_LLM_BASE_URL: slowLlm.url,
+      GOOFS_TEST_LLM_BASE_URL: slowLlm.url,
       GOOFS_TEST_BYOK_KEY: "live-byok-key",
-      GOOFS_TEST_LLM_VENDOR: "openai",
+      GOOFS_TEST_LLM_ROUTES: "",
       GOOFS_TEST_TTS_VENDOR: "openai-speech",
       GOOFS_TEST_TTS_BASE_URL: slowLlm.url,
     },
   });
   try {
-    await desktop.rpc("settings.set", { key: "integration.llm.mode", value: "byok" });
+    await desktop.rpc("settings.set", { key: "integration.llm.mode", value: "managed" });
+    await desktop.rpc("settings.set", { key: "integration.llm.vendor", value: "openai" });
+    await desktop.rpc("settings.set", { key: "integration.llm.model", value: "gpt-4o-mini" });
     await desktop.rpc("settings.set", { key: "integration.tts.mode", value: "byok" });
     const scopes = await desktop.rpc("twitch.scopes", {});
     const allScopes = scopes.all;
@@ -504,7 +521,8 @@ export default async function run() {
     }, { timeout: 8000, label: "slow LLM effect completes" });
     const slowFinal = await desktop.rpc("instances.state", { instanceId: "slow" });
     assert(slowFinal.state.chatCount === 1 && slowFinal.state.lastChat === "during slow" && slowFinal.state.error === "", "the async effect preserves chat state and has no error");
-    assert(slowLlm.calls.length === 1 && slowLlm.calls[0].headers.authorization === "Bearer live-byok-key", "the slow LLM effect reached the BYOK vendor");
+    assert(slowLlm.calls.length === 1 && slowLlm.calls[0].headers.authorization === "Bearer live-byok-key", "the slow LLM effect reached the fixed loopback endpoint");
+    assertFixedRouteWire(slowLlm.calls[0], "ordinary completion");
 
     const ttsSource = join(repoRoot, "e2e", "fixtures", "tts-audio");
     const ttsDest = join(desktop.profile, "workspace", "goofs", "tts-audio");
@@ -542,7 +560,9 @@ export default async function run() {
       content: "hello from the live agent",
     });
     assert(brokerTurn.status === "completed" && brokerTurn.messages.some((message) => message.role === "assistant" && message.content === "broker agent reply"), "the release agent broker completes a session turn");
-    assert(slowLlm.calls.some((call) => call.body.includes("Goofs Factory agent") && call.body.includes("hello from the live agent")), "the agent turn reached the configured model with its prompt");
+    const brokerCall = slowLlm.calls.find((call) => call.body.includes("Goofs Factory agent") && call.body.includes("hello from the live agent"));
+    assert(brokerCall, "the agent turn reached the fixed endpoint with its prompt");
+    assertFixedRouteWire(brokerCall, "agent turn");
     await desktop.rpc("settings.set", { key: "integration.llm.model", value: "deepseek-v3.2" });
     const nativeSession = await desktop.rpc("agent.session.create", { kind: "app", title: "native tool agent" });
     const nativeTurn = await desktop.rpc("agent.session.message", { sessionId: nativeSession.id, content: "use native tool" });
@@ -591,6 +611,7 @@ export default async function run() {
     }
     const directTools = await desktop.rpc("llm.complete", {
       prompt: "direct tool probe",
+      model: "gpt-4o-mini",
       tools: [
         {
           name: "list_files",
@@ -607,6 +628,9 @@ export default async function run() {
         directTools.toolCalls[0].arguments.path === ".",
       "structured provider tool calls cross the LLM boundary with their call ID"
     );
+    const directCall = slowLlm.calls.find((call) => call.body.includes("direct tool probe"));
+    assert(directCall, "direct completion request captured");
+    assertFixedRouteWire(directCall, "ordinary completion with per-call model");
     assert(
       slowLlm.calls.some((call) => call.body.includes('"tools"') && call.body.includes('"list_files"')),
       "tool definitions are sent to the vendor in native format"
@@ -625,15 +649,20 @@ export default async function run() {
       assertEqual(inertHistory.messages.map((message) => message.role), ["user", "assistant"], "DeepSeek inert text runs no tools or codemode: " + item.prompt);
     }
     await desktop.rpc("settings.set", { key: "integration.llm.model", value: "gpt-4o-mini" });
-    const plainSession = await desktop.rpc("agent.session.create", { kind: "app", title: "plain dsml agent" });
+    const plainSession = await desktop.rpc("agent.session.create", { kind: "app", title: "conflicting model setting dsml agent" });
     const plainTurn = await desktop.rpc("agent.session.message", { sessionId: plainSession.id, content: "use raw dsml tool" });
-    assert(plainTurn.status === "completed" && plainTurn.messages.some((message) => message.role === "assistant" && message.content === RAW_DSML_CALL), "non-DeepSeek models keep DSML text as a plain message");
+    assert(plainTurn.status === "completed" && plainTurn.messages.some((message) => message.role === "assistant" && message.content === RAW_DSML_CALL), "conflicting model settings keep DSML text as a plain message");
     const plainHistory = await desktop.rpc("agent.session.get", { sessionId: plainSession.id });
-    assert(!plainHistory.messages.some((message) => message.role === "tool" && message.content.includes("workspace.list")), "non-DeepSeek models do not execute leaked DSML as tools");
-    const changed = await desktop.rpc("agent.session.message", {sessionId: nativeSession.id, content: "route change probe"}).catch(error => error);
-    assert(changed.code === "route_changed", "a session stays on its original route");
-    assert(!slowLlm.calls.some(c => c.body.includes("route change probe")), "route mismatch stops before forwarding history");
+    assert(!plainHistory.messages.some((message) => message.role === "tool" && message.content.includes("workspace.list")), "conflicting model settings do not execute leaked DSML as tools");
+    const changed = await desktop.rpc("agent.session.message", {sessionId: nativeSession.id, content: "route change probe"});
+    assert(changed.status === "completed" && changed.messages.some((message) => message.role === "assistant" && message.content === "broker agent reply"), "changing the model setting cannot override the fixed route");
+    const routeProbeCall = slowLlm.calls.find(c => c.body.includes("route change probe"));
+    assert(routeProbeCall, "the route-change session still forwards to the fixed endpoint");
+    assertFixedRouteWire(routeProbeCall, "route-change session");
     await checkCatalog(desktop, slowLlm.calls);
+    for (const [index, call] of slowLlm.calls.entries()) {
+      assertFixedRouteWire(call, "captured completion " + index);
+    }
     const contractSource = join(repoRoot, "e2e", "fixtures", "contract-violation");
     const contractDest = join(desktop.profile, "workspace", "goofs", "contract-violation");
     mkdirSync(contractDest, { recursive: true });
