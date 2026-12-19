@@ -1,0 +1,13 @@
+{
+  "name": "live-obs-event",
+  "timeoutMs": 30000,
+  "expect": {
+    "changes": true,
+    "messageTypes": [
+      "state"
+    ],
+    "healthKinds": [
+      "scene"
+    ]
+  }
+}

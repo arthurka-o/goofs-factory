@@ -1,8 +1,9 @@
-const SECRET_KEY = /(token|secret|password|passphrase|authorization|capability|ticket|api_?key|private_?key|lastspokenbody|lastchatbody|spokenbody|chatbody|ttstext|speechtext|prompttext|promptbody|dashboardprompt|composertext)/i;
+const SECRET_KEY = /(token|secret|password|passphrase|authorization|cookie|capability|ticket|api_?key|private_?key|device_?code|client_?secret|lastspokenbody|lastchatbody|spokenbody|chatbody|chattext|ttstext|speechtext|prompttext|promptbody|dashboardprompt|composertext)/i;
 const PROMPT_KEY = /^(prompt|prompt_?text|prompt_?body)$/i;
-const ENV_SECRET_KEY = /KEY|TOKEN|SECRET|PASSWORD|CAPABILITY|TICKET|AUTH/i;
+const ENV_SECRET_KEY = /KEY|TOKEN|SECRET|PASSWORD|CAPABILITY|TICKET|AUTH|COOKIE/i;
 const HEX_CAPABILITY = /\b[0-9a-fA-F]{48}\b/g;
 const BEARER = /\bBearer\s+[A-Za-z0-9._~+\/-]+=*/gi;
+const HEADER_SECRET = /\b((?:proxy-)?authorization|cookie|set-cookie|x-api-key|x-auth-token)\s*:\s*[^\r\n]+/gi;
 const URL_SECRET = /([?&](?:key|ticket|code|token|access_token|refresh_token)=)[^&\s"'<>]+/gi;
 
 export function redactText(value, secrets = []) {
@@ -13,8 +14,21 @@ export function redactText(value, secrets = []) {
   }
   return text
     .replace(HEX_CAPABILITY, "<redacted>")
+    .replace(HEADER_SECRET, "$1: <redacted>")
     .replace(BEARER, "Bearer <redacted>")
     .replace(URL_SECRET, "$1<redacted>");
+}
+
+export function redactHeaders(headers, secrets = []) {
+  const out = {};
+  for (const [key, value] of Object.entries(headers ?? {})) {
+    if (/^(?:proxy-)?authorization$|^cookie$|^set-cookie$|^x-api-key$|^x-auth-token$/i.test(key)) {
+      out[key] = "<redacted>";
+    } else {
+      out[key] = typeof value === "string" ? redactText(value, secrets) : value;
+    }
+  }
+  return out;
 }
 
 export function redactValue(value, secrets = [], key = "") {

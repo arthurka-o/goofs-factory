@@ -1,4 +1,4 @@
-export { AudioBridge, type AudioEngineOptions, type AudioEvent } from "./audio.js";
+export { AudioBridge, type AudioEngineOptions, type AudioEvent, type AudioVoiceState } from "./audio.js";
 export {
   buildShellDocument,
   buildViewDocument,
