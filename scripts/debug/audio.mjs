@@ -14,11 +14,13 @@ export function parseWav(input) {
   let sampleRate = null;
   let bitsPerSample = null;
   let data = null;
+  const chunks = [];
   let offset = 12;
   while (offset + 8 <= buffer.length) {
     const id = buffer.toString("ascii", offset, offset + 4);
     const size = buffer.readUInt32LE(offset + 4);
     const body = offset + 8;
+    chunks.push(id);
     if (id === "fmt ") {
       if (size < 16 || body + 16 > buffer.length) return { valid: false, reason: "truncated fmt chunk" };
       formatTag = buffer.readUInt16LE(body);
@@ -50,6 +52,7 @@ export function parseWav(input) {
   const samples = frames * channels;
   let sum = 0;
   let peak = 0;
+  let clippedSamples = 0;
   for (let index = 0; index < samples; index += 1) {
     const position = index * bytesPerSample;
     let value;
@@ -62,6 +65,7 @@ export function parseWav(input) {
     } else value = data.readInt32LE(position) / 2147483648;
     const magnitude = Math.abs(value);
     if (magnitude > peak) peak = magnitude;
+    if (magnitude >= 0.999) clippedSamples += 1;
     sum += value * value;
   }
   const rms = samples ? Math.sqrt(sum / samples) : 0;
@@ -79,6 +83,9 @@ export function parseWav(input) {
     peak: Math.round(peak * 32768),
     rmsNormalized: round(rms, 6),
     peakNormalized: round(peak, 6),
+    chunks,
+    clippedSamples,
+    clipped: clippedSamples > 0,
     silent: peak * 32768 < 50,
   };
 }

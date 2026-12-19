@@ -113,6 +113,8 @@ export async function openDesktop(options = {}) {
       args: options.args,
       port,
       readyTimeoutMs: options.readyTimeoutMs,
+      ...(options.testMode === false ? { testMode: false } : {}),
+      ...(options.bin ? { bin: options.bin } : {}),
     });
     return {
       desktop,

@@ -1,0 +1,54 @@
+{
+  "presets": {
+    "dashboard": {
+      "query": null
+    },
+    "library": {
+      "query": "Go to Library"
+    },
+    "studio": {
+      "query": "Chat Chaos Meter"
+    },
+    "creation-review": {
+      "seed": "creation",
+      "fixture": "ui-creation-review.creation.json",
+      "prompt": "Each chat message should be read with TTS. Each user should have 10 seconds internal cooldown.",
+      "platforms": [
+        "twitch"
+      ]
+    },
+    "settings-general": {
+      "query": "Settings: General"
+    },
+    "settings-appearance": {
+      "query": "Settings: Appearance"
+    },
+    "settings-shortcuts": {
+      "query": "Settings: Shortcuts"
+    },
+    "settings-twitch": {
+      "query": "Settings: Twitch"
+    },
+    "settings-obs": {
+      "query": "Settings: OBS"
+    },
+    "settings-models": {
+      "query": "Settings: AI service"
+    },
+    "settings-tts": {
+      "query": "Settings: TTS"
+    },
+    "settings-updates": {
+      "query": "Settings: Library & Updates"
+    },
+    "settings-extensions": {
+      "query": "Settings: Extensions"
+    },
+    "settings-service": {
+      "query": "Settings: Local service"
+    },
+    "settings-workspace": {
+      "query": "Settings: Workspace"
+    }
+  }
+}

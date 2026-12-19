@@ -3996,6 +3996,44 @@ pub fn register_test_methods(registry: &mut crate::test_rpc::MethodRegistry, sta
             }))
         });
     }
+    {
+        let rpc_state = state.clone();
+        registry.register("tts.download", move |params| {
+            let params = params.unwrap_or_else(|| json!({}));
+            let id = param_text(&params, &["modelId", "model_id", "id"])
+                .ok_or_else(|| RpcError::new("invalid_request", "modelId is required"))?;
+            let core = rpc_state.core();
+            let spec =
+                crate::integrations::local_tts::start_install(core.paths().root.clone(), &id)
+                    .map_err(|error| RpcError::new("tts_install_failed", error.to_string()))?;
+            Ok(json!({
+                "started": true,
+                "model": spec.id,
+                "name": spec.name,
+                "sizeMb": spec.size_mb,
+            }))
+        });
+    }
+    {
+        registry.register("tts.downloadProgress", move |params| {
+            let params = params.unwrap_or_else(|| json!({}));
+            let id = param_text(&params, &["modelId", "model_id", "id"]);
+            let progress = id
+                .as_deref()
+                .and_then(crate::integrations::local_tts::download_progress);
+            Ok(match progress {
+                Some(item) => json!({
+                    "active": true,
+                    "model": item.model_id,
+                    "phase": item.phase,
+                    "percent": item.percent,
+                    "downloadedBytes": item.downloaded_bytes,
+                    "totalBytes": item.total_bytes,
+                }),
+                None => json!({ "active": false }),
+            })
+        });
+    }
     for method in ["account.status", "server.status"] {
         let rpc_state = state.clone();
         registry.register(method, move |_| Ok(rpc_state.services().server_status()));

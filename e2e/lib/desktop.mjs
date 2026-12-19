@@ -63,7 +63,7 @@ export function ensureResourcesStaged() {
   return stagedResourcesRoot();
 }
 
-function linkProfileResources(profile) {
+export function linkProfileResources(profile) {
   const source = ensureResourcesStaged();
   const target = join(profile, "resources");
   mkdirSync(target, { recursive: true });
