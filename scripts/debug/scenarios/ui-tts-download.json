@@ -5,6 +5,14 @@
   "timeoutMs": 20000,
   "actions": [
     {
+      "op": "rpc",
+      "method": "settings.set",
+      "params": {
+        "key": "ui.shortcut.palette",
+        "value": "mod+p"
+      }
+    },
+    {
       "op": "key",
       "key": "cmd+p"
     },
