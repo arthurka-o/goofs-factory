@@ -42,9 +42,6 @@ pub fn system_prompt(core: &crate::core::AppCore, revision: bool) -> String {
             "\n\n# Revision rules\n\nYou are revising an existing goof. The workspace starts from its current source. Keep unchanged behaviour and unrelated files working. You may change logic.test.ts only for changed or new contract item ids; scenario objects for unchanged ids must stay verbatim, and removed ids must leave the test file. Every active contract item needs its scenario to pass.",
         );
     }
-    let tools: Vec<String> = BUILD_TOOLS.iter().map(|tool| (*tool).to_string()).collect();
-    prompt.push_str("\n\n# Tool grammar\n");
-    prompt.push_str(&crate::agent::tool_schema_reference(&tools));
     prompt
 }
 

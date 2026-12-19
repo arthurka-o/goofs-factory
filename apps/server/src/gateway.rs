@@ -12,9 +12,9 @@ use axum::response::{IntoResponse, Response};
 use goofs_protocol::{
     GatewayError, GatewayErrorTag, GatewayFinishReason, GatewayInput, GatewayMessage,
     GatewayMessageRole, GatewayOperation, GatewayOutput, GatewayRequest, GatewayResult,
-    GatewayUsage, ProtocolErrorTag, QuotaStatusResponse, UsageLedgerEntry, UsageLedgerKind,
-    UsageRefundRequest, UsageReserveRequest, UsageReserveResponse, UsageSettleRequest,
-    check_string,
+    GatewayTool, GatewayToolCall, GatewayUsage, ProtocolErrorTag, QuotaStatusResponse,
+    UsageLedgerEntry, UsageLedgerKind, UsageRefundRequest, UsageReserveRequest,
+    UsageReserveResponse, UsageSettleRequest, check_string,
 };
 use serde::Deserialize;
 use tokio::sync::{oneshot, watch};
@@ -288,6 +288,7 @@ enum Outcome {
 enum UpstreamOutput {
     Llm {
         text: String,
+        tool_calls: Vec<GatewayToolCall>,
         finish: GatewayFinishReason,
         input_tokens: Option<i64>,
         output_tokens: Option<i64>,
@@ -377,6 +378,22 @@ struct LlmMessage {
     content: Option<String>,
     #[serde(default)]
     reasoning_content: Option<String>,
+    #[serde(default)]
+    tool_calls: Vec<LlmRawToolCall>,
+}
+
+#[derive(Deserialize)]
+struct LlmRawToolCall {
+    #[serde(default)]
+    function: Option<LlmRawFunction>,
+}
+
+#[derive(Deserialize)]
+struct LlmRawFunction {
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    arguments: Option<serde_json::Value>,
 }
 
 #[derive(Deserialize)]
@@ -1588,11 +1605,24 @@ pub(crate) fn estimate_tokens(text: &str) -> i64 {
 /// Worst-case units of a call and their price. Input tokens are over-estimated on purpose.
 fn estimate_units(request: &GatewayRequest, config: &Config) -> (i64, i64) {
     let (units, price) = match &request.input {
-        GatewayInput::LlmComplete { messages } => {
+        GatewayInput::LlmComplete { messages, tools } => {
+            let tool_chars: usize = tools
+                .as_deref()
+                .unwrap_or_default()
+                .iter()
+                .map(|tool| {
+                    tool.name.chars().count()
+                        + tool.description.as_deref().unwrap_or("").chars().count()
+                        + serde_json::to_string(&tool.parameters)
+                            .map(|text| text.chars().count())
+                            .unwrap_or(0)
+                })
+                .sum();
             let input: i64 = messages
                 .iter()
                 .map(|message| estimate_tokens(&message.content))
-                .sum();
+                .sum::<i64>()
+                + (tool_chars as i64 + 2) / 3;
             let output = request
                 .max_tokens
                 .unwrap_or(config.llm_max_output_tokens)
@@ -1616,11 +1646,12 @@ fn build_result(
         (
             UpstreamOutput::Llm {
                 text,
+                tool_calls,
                 finish,
                 input_tokens,
                 output_tokens,
             },
-            GatewayInput::LlmComplete { messages },
+            GatewayInput::LlmComplete { messages, tools },
         ) => {
             let (text, finish) = if text.chars().count() > MAX_LLM_OUTPUT_CHARS {
                 (
@@ -1630,20 +1661,47 @@ fn build_result(
             } else {
                 (text, finish)
             };
+            let tool_chars: usize = tool_calls
+                .iter()
+                .map(|call| {
+                    call.name.chars().count()
+                        + serde_json::to_string(&call.arguments)
+                            .map(|text| text.chars().count())
+                            .unwrap_or(0)
+                })
+                .sum();
             let (input, output_tokens, estimated) = match (input_tokens, output_tokens) {
                 (Some(input), Some(output)) => (input, output, false),
-                _ => (
-                    messages
+                _ => {
+                    let tool_input: usize = tools
+                        .as_deref()
+                        .unwrap_or_default()
                         .iter()
-                        .map(|message| estimate_tokens(&message.content))
-                        .sum(),
-                    estimate_tokens(&text),
-                    true,
-                ),
+                        .map(|tool| {
+                            tool.name.chars().count()
+                                + tool.description.as_deref().unwrap_or("").chars().count()
+                                + serde_json::to_string(&tool.parameters)
+                                    .map(|text| text.chars().count())
+                                    .unwrap_or(0)
+                        })
+                        .sum();
+                    (
+                        messages
+                            .iter()
+                            .map(|message| estimate_tokens(&message.content))
+                            .sum::<i64>()
+                            + (tool_input as i64 + 2) / 3,
+                        estimate_tokens(&text) + (tool_chars as i64 + 2) / 3,
+                        true,
+                    )
+                }
             };
             let units = input + output_tokens;
             (
-                GatewayOutput::LlmComplete { text },
+                GatewayOutput::LlmComplete {
+                    text,
+                    tool_calls: (!tool_calls.is_empty()).then_some(tool_calls),
+                },
                 GatewayUsage {
                     input_tokens: Some(input),
                     output_tokens: Some(output_tokens),
@@ -1720,7 +1778,15 @@ async fn call_upstream(
     request: &GatewayRequest,
 ) -> Result<UpstreamOutput, UpstreamError> {
     match &request.input {
-        GatewayInput::LlmComplete { messages } => call_llm(state, request, messages).await,
+        GatewayInput::LlmComplete { messages, tools } => {
+            call_llm(
+                state,
+                request,
+                messages,
+                tools.as_deref().unwrap_or_default(),
+            )
+            .await
+        }
         GatewayInput::TtsSpeak { text, voice } => {
             call_tts(state, request, text, voice.as_deref()).await
         }
@@ -1731,6 +1797,7 @@ async fn call_llm(
     state: &AppState,
     request: &GatewayRequest,
     messages: &[GatewayMessage],
+    tools: &[GatewayTool],
 ) -> Result<UpstreamOutput, UpstreamError> {
     let vendor = &state.config.llm;
     let url = vendor_url(vendor, state, "/test/upstream/llm", "/v1/chat/completions")?;
@@ -1749,6 +1816,23 @@ async fn call_llm(
     });
     if let Some(effort) = &state.config.llm_reasoning_effort {
         body["reasoning_effort"] = serde_json::Value::String(effort.clone());
+    }
+    if !tools.is_empty() {
+        body["tools"] = serde_json::Value::Array(
+            tools
+                .iter()
+                .map(|tool| {
+                    serde_json::json!({
+                        "type": "function",
+                        "function": {
+                            "name": tool.name,
+                            "description": tool.description.clone().unwrap_or_default(),
+                            "parameters": tool.parameters,
+                        }
+                    })
+                })
+                .collect(),
+        );
     }
     let mut call = state.http.post(url).json(&body);
     if let Some(key) = &vendor.api_key {
@@ -1804,20 +1888,58 @@ async fn call_llm(
         .and_then(|message| message.reasoning_content.as_deref())
         .map(|text| text.chars().count())
         .unwrap_or(0);
+    let mut tool_calls = Vec::new();
+    if let Some(message) = choice.message.as_ref() {
+        for raw in &message.tool_calls {
+            let Some(name) = raw
+                .function
+                .as_ref()
+                .and_then(|function| function.name.as_ref())
+                .filter(|name| !name.trim().is_empty())
+            else {
+                continue;
+            };
+            let arguments = match raw
+                .function
+                .as_ref()
+                .and_then(|function| function.arguments.as_ref())
+            {
+                None | Some(serde_json::Value::Null) => serde_json::json!({}),
+                Some(serde_json::Value::String(text)) if text.trim().is_empty() => {
+                    serde_json::json!({})
+                }
+                Some(serde_json::Value::String(text)) => {
+                    serde_json::from_str::<serde_json::Value>(text).map_err(|error| {
+                        tracing::warn!(
+                            request_id = %request.request_id,
+                            error = %error,
+                            "upstream llm tool arguments are not json"
+                        );
+                        UpstreamError::invalid()
+                    })?
+                }
+                Some(other) => other.clone(),
+            };
+            tool_calls.push(GatewayToolCall {
+                name: name.clone(),
+                arguments,
+            });
+        }
+    }
     let text = choice
         .message
         .and_then(|message| message.content)
-        .filter(|text| !text.trim().is_empty())
-        .ok_or_else(|| {
-            tracing::warn!(
-                request_id = %request.request_id,
-                bytes = bytes.len(),
-                finish_reason = finish_reason.as_deref().unwrap_or(""),
-                reasoning_chars,
-                "upstream llm response has no content"
-            );
-            UpstreamError::invalid()
-        })?;
+        .unwrap_or_default();
+    if text.trim().is_empty() && tool_calls.is_empty() {
+        tracing::warn!(
+            request_id = %request.request_id,
+            bytes = bytes.len(),
+            finish_reason = finish_reason.as_deref().unwrap_or(""),
+            reasoning_chars,
+            "upstream llm response has no content or tool calls"
+        );
+        return Err(UpstreamError::invalid());
+    }
     let finish = match finish_reason.as_deref() {
         Some("length") => GatewayFinishReason::Length,
         _ => GatewayFinishReason::Stop,
@@ -1828,6 +1950,7 @@ async fn call_llm(
     };
     Ok(UpstreamOutput::Llm {
         text,
+        tool_calls,
         finish,
         input_tokens,
         output_tokens,

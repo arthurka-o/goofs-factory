@@ -32,10 +32,49 @@ impl GatewayMessage {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct GatewayTool {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    pub parameters: serde_json::Value,
+}
+
+impl GatewayTool {
+    pub fn validate(&self) -> Result<(), ContractError> {
+        check_string(&self.name, "name", 1, 64)?;
+        if let Some(value) = &self.description {
+            check_string(value, "description", 1, 1024)?;
+        }
+        check_json_value(&self.parameters, "parameters")?;
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct GatewayToolCall {
+    pub name: String,
+    pub arguments: serde_json::Value,
+}
+
+impl GatewayToolCall {
+    pub fn validate(&self) -> Result<(), ContractError> {
+        check_string(&self.name, "name", 1, 64)?;
+        check_json_value(&self.arguments, "arguments")?;
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "_tag", rename_all_fields = "camelCase")]
 pub enum GatewayInput {
     #[serde(rename = "llm.complete")]
-    LlmComplete { messages: Vec<GatewayMessage> },
+    LlmComplete {
+        messages: Vec<GatewayMessage>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tools: Option<Vec<GatewayTool>>,
+    },
     #[serde(rename = "tts.speak")]
     TtsSpeak {
         text: String,
@@ -47,10 +86,16 @@ pub enum GatewayInput {
 impl GatewayInput {
     pub fn validate(&self) -> Result<(), ContractError> {
         match self {
-            Self::LlmComplete { messages } => {
+            Self::LlmComplete { messages, tools } => {
                 check_array_len(&messages, "messages", 256)?;
                 for item in messages.iter() {
                     item.validate().map_err(|error| error.prefix("messages"))?;
+                }
+                if let Some(value) = &tools {
+                    check_array_len(&value, "tools", 64)?;
+                    for item in value.iter() {
+                        item.validate().map_err(|error| error.prefix("tools"))?;
+                    }
                 }
             }
             Self::TtsSpeak { text, voice } => {
@@ -95,7 +140,11 @@ impl GatewayRequest {
 #[serde(tag = "_tag", rename_all_fields = "camelCase")]
 pub enum GatewayOutput {
     #[serde(rename = "llm.complete")]
-    LlmComplete { text: String },
+    LlmComplete {
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tool_calls: Option<Vec<GatewayToolCall>>,
+    },
     #[serde(rename = "tts.speak")]
     TtsSpeak {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -108,8 +157,14 @@ pub enum GatewayOutput {
 impl GatewayOutput {
     pub fn validate(&self) -> Result<(), ContractError> {
         match self {
-            Self::LlmComplete { text } => {
-                check_string(&text, "text", 1, 65536)?;
+            Self::LlmComplete { text, tool_calls } => {
+                check_string(&text, "text", 0, 65536)?;
+                if let Some(value) = &tool_calls {
+                    check_array_len(&value, "toolCalls", 64)?;
+                    for item in value.iter() {
+                        item.validate().map_err(|error| error.prefix("toolCalls"))?;
+                    }
+                }
             }
             Self::TtsSpeak {
                 audio_url,

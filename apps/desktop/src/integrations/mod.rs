@@ -25,8 +25,8 @@ pub use keychain::{
 };
 pub use llm::{
     ByokLlmConfig, FakeLlmClient, LlmBackend, LlmClient, LlmConfig, LlmConversation, LlmError,
-    LlmMessage, LlmProvider, LlmRequest, LlmResponse, LlmRole, LlmService, LlmVendor,
-    ManagedLlmConfig, default_model_for, extract_json,
+    LlmMessage, LlmProvider, LlmRequest, LlmResponse, LlmRole, LlmService, LlmTool, LlmToolCall,
+    LlmVendor, ManagedLlmConfig, default_model_for, extract_json,
 };
 pub use local_tts::{TtsInstall, TtsModelSpec};
 pub use obs::{

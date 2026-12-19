@@ -394,6 +394,13 @@
                 "$ref": "#/$defs/GatewayMessage"
               },
               "maxItems": 256
+            },
+            "tools": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/GatewayTool"
+              },
+              "maxItems": 64
             }
           },
           "required": [
@@ -401,7 +408,7 @@
             "messages"
           ],
           "additionalProperties": false,
-          "maxProperties": 2
+          "maxProperties": 3
         },
         {
           "type": "object",
@@ -472,8 +479,14 @@
             },
             "text": {
               "type": "string",
-              "maxLength": 65536,
-              "minLength": 1
+              "maxLength": 65536
+            },
+            "toolCalls": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/GatewayToolCall"
+              },
+              "maxItems": 64
             }
           },
           "required": [
@@ -481,7 +494,7 @@
             "text"
           ],
           "additionalProperties": false,
-          "maxProperties": 2
+          "maxProperties": 3
         },
         {
           "type": "object",
@@ -569,6 +582,49 @@
       ],
       "additionalProperties": false,
       "maxProperties": 4
+    },
+    "GatewayTool": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 1024,
+          "minLength": 1
+        },
+        "parameters": {
+          "$ref": "#/$defs/BoundedJsonValue"
+        }
+      },
+      "required": [
+        "name",
+        "parameters"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 3
+    },
+    "GatewayToolCall": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "arguments": {
+          "$ref": "#/$defs/BoundedJsonValue"
+        }
+      },
+      "required": [
+        "name",
+        "arguments"
+      ],
+      "additionalProperties": false,
+      "maxProperties": 2
     },
     "GatewayUsage": {
       "type": "object",
