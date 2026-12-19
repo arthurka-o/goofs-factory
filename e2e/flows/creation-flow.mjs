@@ -827,10 +827,12 @@ async function caseNonRetryableFailure() {
 async function caseCreationUi() {
   await withDesktop(
     {
+      title: ["Score Counter"],
       interpret: [
-        contractAnswer(),
+        { ...contractAnswer(), delayMs: 2500 },
         {
           outcome: "delta",
+          name: "Wrong Rename",
           changes: [
             {
               id: "item-1",
@@ -894,6 +896,14 @@ async function caseCreationUi() {
       await desktop.rpc("ui.setInput", { key: "dashboard.prompt", value: "chats raise the score" });
       await desktop.rpc("ui.click", { target: "key:dashboard.prompt" });
       await desktop.rpc("ui.key", { key: "Enter" });
+      const titled = await waitUi(
+        (snap) =>
+          snap.screen === "Workbench" &&
+          snap.creation.some((job) => job.mode === "create" && job.stage === "interpreting" && job.name === "Score Counter"),
+        "fast title while interpreting",
+        5000
+      );
+      assert(titled.texts.includes("Score Counter"), "the Workbench shows the generated title before interpretation finishes");
       const review = await waitUi(
         (snap) => snap.screen === "Workbench" && snap.creation.some((job) => job.mode === "create" && job.stage === "awaiting_contract"),
         "creation contract review",
@@ -971,6 +981,12 @@ async function caseCreationUi() {
           feedbackEvents.events.some((event) => event.kind === "contract_refined"),
         "review feedback and updates are traced"
       );
+      assert(
+        feedbackEvents.events.some(
+          (event) => event.kind === "model_call" && event.payload.stage === "title"
+        ),
+        "the fast title call is traced before interpretation"
+      );
       await desktop.rpc("ui.click", { target: "Open goof" });
       const studio = await waitUi(
         (snap) => snap.screen === "Goof Studio" && snap.focus.goofId === "chats-raise-the-score",
@@ -1019,6 +1035,8 @@ async function caseCreationUi() {
       assert(revisionDone.texts.includes("The new version is ready"), "the studio shows the delivered revision");
       const goofDir = join(desktop.profile, "workspace", "goofs", "chats-raise-the-score");
       assert(readFileSync(join(goofDir, "logic.ts"), "utf8").includes("score + 2"), "the revision UI installs the updated logic");
+      const revisionManifest = JSON.parse(readFileSync(join(goofDir, "goof.json"), "utf8"));
+      assert(revisionManifest.name === "Score Keeper", "revising an existing goof keeps its user-visible name");
       await desktop.rpc("ui.setInput", { key: "studio.change", value: "how does it work?" });
       await desktop.rpc("ui.click", { target: "Send" });
       const answered = await waitUi(

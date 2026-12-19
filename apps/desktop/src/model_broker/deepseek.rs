@@ -10,10 +10,13 @@ fn invalid(message: &str) -> AgentError {
 }
 
 pub(super) fn is_model(model: Option<&str>) -> bool {
-    model.is_some_and(|name| {
-        let lower = name.to_ascii_lowercase();
-        lower.contains("deepseek")
-    })
+    match model {
+        None => true,
+        Some(name) => {
+            let lower = name.trim().to_ascii_lowercase();
+            lower.is_empty() || lower == "default" || lower.contains("deepseek")
+        }
+    }
 }
 
 fn tool_calls_from_value(value: &Value) -> AgentResult<Vec<WorkspaceTool>> {

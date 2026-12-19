@@ -16,6 +16,7 @@ use crate::model_broker::authoring_reference;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CreationModelKind {
+    Title,
     Interpret,
     Delta,
     Acceptance,
@@ -25,6 +26,7 @@ impl CreationModelKind {
     /// Stable stage name of the model kind.
     pub fn as_str(self) -> &'static str {
         match self {
+            Self::Title => "title",
             Self::Interpret => "interpret",
             Self::Delta => "delta",
             Self::Acceptance => "acceptance",
@@ -33,6 +35,7 @@ impl CreationModelKind {
 
     fn script_key(self) -> &'static str {
         match self {
+            Self::Title => "title",
             Self::Interpret => "interpret",
             Self::Delta => "delta",
             Self::Acceptance => "acceptance",
@@ -163,6 +166,15 @@ impl CreationModelBroker for ScriptedCreationModelBroker {
             }
         };
         let Some(entry) = entry else {
+            if request.kind == CreationModelKind::Title {
+                return Ok(CreationModelReply {
+                    text: scripted_title(&request.prompt),
+                    input_units: 10.0,
+                    output_units: 4.0,
+                    finish_reason: "stop".to_string(),
+                    model: Some("scripted".to_string()),
+                });
+            }
             return Err(GoofError::new(
                 "script_exhausted",
                 format!("the scripted creation broker has no {key} answer left"),
@@ -214,6 +226,34 @@ impl CreationModelBroker for ScriptedCreationModelBroker {
             finish_reason,
             model: Some("scripted".to_string()),
         })
+    }
+}
+
+fn scripted_title(prompt: &str) -> String {
+    let idea = prompt
+        .split("Streamer idea:\n")
+        .nth(1)
+        .unwrap_or(prompt)
+        .lines()
+        .next()
+        .unwrap_or("")
+        .trim();
+    let words = idea
+        .split(|character: char| !character.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .take(4)
+        .map(|word| {
+            let mut chars = word.chars();
+            match chars.next() {
+                Some(first) => format!("{}{}", first.to_uppercase(), chars.as_str()),
+                None => String::new(),
+            }
+        })
+        .collect::<Vec<_>>();
+    if words.is_empty() {
+        "New Goof".to_string()
+    } else {
+        words.join(" ")
     }
 }
 
