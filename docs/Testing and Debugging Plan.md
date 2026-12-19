@@ -1,6 +1,6 @@
 # Testing and Debugging Upgrade Plan
 
-Status: Slice A implemented. Slice B and Later are follow-ups.
+Status: Slice A and Slice B implemented. Later remains the roadmap backlog.
 
 Read with: `AGENTS.md`, `docs/Desktop Plan.md` (Testing), and `docs/Implementation Contracts.md` (Goofs and e2e).
 
@@ -29,7 +29,7 @@ Before release we ship the practical debugging and testing layer, not every Open
 
 | Path | Role |
 |---|---|
-| `e2e/run.mjs`, `e2e/flows/*.mjs` | Deterministic flow runner; sixteen guarded flows; plain JS e2e. |
+| `e2e/run.mjs`, `e2e/flows/*.mjs` | Deterministic flow runner; seventeen guarded flows; plain JS e2e. |
 | `e2e/lib/desktop.mjs` | Test-mode desktop launcher, test JSON-RPC client, build/resource staging, profile lifecycle. |
 | `e2e/lib/browser.mjs` | Playwright Chromium with software GL and autoplay flags. |
 | `e2e/lib/fake-services.mjs`, `fake-ws.mjs` | Fake OBS/Twitch/LLM/TTS/HTTP/WS endpoints. |
@@ -158,7 +158,7 @@ Each scenario declares its profile mode, actions, waits, assertions and kept art
 
 ## 5. Slice B — remaining practical work before release
 
-Not in the next session; finish before release unless priorities move.
+Implemented. The Later section remains the roadmap backlog.
 
 - Migrate every remaining ad-hoc script category: `test-real-prompt`, `test-error-bridge*`, `test-tts-progress`, `test-local-tts`, review-shot preparation, overlay probes; stop recreating them.
 - Add `pnpm debug shot --preset <name>` on top of `scripts/ui-shot.mjs` with committed presets for dashboard, library, studio, creation review, and settings pages; parameterise fixture profile when needed.

@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { redactEnv, redactText, redactValue } from "../../scripts/debug/redact.mjs";
 import { repoRoot, startDesktop } from "../lib/desktop.mjs";
 import { assert, freePort, tempDir } from "../lib/util.mjs";
 
@@ -10,8 +11,29 @@ function runDebug(args, options = {}) {
     encoding: "utf8",
     timeout: options.timeout ?? 150000,
     input: options.input,
+    env: options.env ? { ...process.env, ...options.env } : process.env,
     maxBuffer: 10 * 1024 * 1024,
   });
+}
+
+function treeOf(dir) {
+  const out = [];
+  const walk = (current) => {
+    if (!existsSync(current)) return;
+    for (const name of readdirSync(current).sort()) {
+      const path = join(current, name);
+      const stat = statSync(path);
+      const rel = path.slice(dir.length + 1);
+      if (stat.isDirectory()) {
+        out.push("d:" + rel);
+        walk(path);
+      } else {
+        out.push("f:" + rel + ":" + stat.size + ":" + readFileSync(path).toString("base64").slice(0, 64));
+      }
+    }
+  };
+  walk(dir);
+  return out.join("\n");
 }
 
 function parseJson(text, label) {
@@ -93,6 +115,11 @@ async function caseUiScenarios() {
   const importReport = parseJson(importError.stdout, "debug ui import");
   assert(importReport.reads.toast.title === "The package could not be read" && importReport.reads.toast.detail.length > 0, "debug ui import scenario reports the error toast");
 
+  const selectors = runDebug(["ui", "--script", "ui-selectors"]);
+  assert(selectors.status === 0, "debug ui runs the selector scenario: " + selectors.stderr);
+  const selectorReport = parseJson(selectors.stdout, "debug ui selectors");
+  assert(selectorReport.ok === true && selectorReport.reads.screen === "Library", "debug ui targets buttons by role and waits on element predicates");
+
   const creation = runDebug(["ui", "--script", "ui-creation-review"], { timeout: 180000 });
   assert(creation.status === 0, "debug ui runs the creation review scenario: " + creation.stderr);
   const creationReport = parseJson(creation.stdout, "debug ui creation");
@@ -148,6 +175,13 @@ async function caseOverlayAndAudio() {
     assert(report.ok === true && report.ready === true && report.httpStatus === 200, "debug overlay reports a ready overlay page");
     assert(report.errors.length === 0 && report.overlayError === null, "debug overlay reports no console or page errors");
     assert(Array.isArray(report.health) && report.health.some((event) => event.kind === "scene"), "debug overlay reports health events");
+    assert(report.config && report.config.instanceId === "ac" && report.config.audioEnabled === true, "debug overlay reports the redacted boot config summary");
+    assert(Array.isArray(report.config.audioCues) && report.config.audioCues.includes("chime"), "debug overlay config lists the allowlisted cues");
+    assert(Array.isArray(report.config.assets) && report.config.assets.some((asset) => asset.id === "chime" && asset.hasSha256 && asset.hasUrl), "debug overlay config summarises staged assets");
+    assert(report.configError === null && report.config.hasWsUrl === true && report.config.hasViewScript === true, "debug overlay reports config health without exposing URLs");
+    assert(Array.isArray(report.console) && Array.isArray(report.pageErrors) && Array.isArray(report.requestFailures) && Array.isArray(report.assetResponses), "debug overlay collects structured console, page error, request failure and asset responses");
+    assert(report.assetResponses.some((entry) => entry.status === 200 && entry.contentType.startsWith("audio/wav")), "debug overlay records the served audio asset response");
+    assert(Array.isArray(report.scenes) && report.audioState && typeof report.audioState.voiceCount === "number", "debug overlay reports scene summaries and audio state");
     assert(report.audioPlayed === true && report.audioEvents.some((event) => event.type === "play" && event.cue === "chime" && event.ok === true), "debug overlay observes the fixture audio cue");
     assert(report.eval >= 1, "debug overlay evaluates an expression in the page");
     assert(report.url.includes("key=<redacted>") && !report.url.includes("key=null"), "debug overlay redacts the capability in its URL");
@@ -169,6 +203,26 @@ async function caseOverlayAndAudio() {
 
   const mismatch = runDebug(["audio", "--file", join(repoRoot, "scripts", "debug", "scenarios", "fixtures", "tone.wav"), "--expect-silent"]);
   assert(mismatch.status !== 0, "debug audio exits nonzero when the silence expectation fails");
+
+  const fixtures = join(repoRoot, "scripts", "debug", "scenarios", "fixtures");
+  const clipped = runDebug(["audio", "--file", join(fixtures, "clipped.wav"), "--expect-clipped", "--expect-channels", "1", "--expect-rate", "8000", "--expect-format", "pcm", "--expect-non-silent"]);
+  assert(clipped.status === 0, "debug audio accepts the clipped fixture: " + clipped.stderr);
+  const clippedReport = parseJson(clipped.stdout, "debug audio clipped");
+  assert(clippedReport.clipped === true && clippedReport.clippedSamples === clippedReport.samples && clippedReport.peakNormalized >= 0.999, "debug audio detects clipped samples");
+
+  const stereo = runDebug(["audio", "--file", join(fixtures, "stereo-44k.wav"), "--expect-channels", "2", "--expect-rate", "44100", "--expect-non-silent"]);
+  assert(stereo.status === 0, "debug audio accepts the stereo 44k fixture: " + stereo.stderr);
+  const stereoReport = parseJson(stereo.stdout, "debug audio stereo");
+  assert(stereoReport.channels === 2 && stereoReport.sampleRate === 44100 && stereoReport.durationSec === 0.1 && stereoReport.silent === false && stereoReport.clipped === false, "debug audio reports stereo channel count and rate");
+
+  const chunked = runDebug(["audio", "--file", join(fixtures, "chunked.wav"), "--expect-channels", "1", "--expect-rate", "16000", "--expect-non-silent"]);
+  assert(chunked.status === 0, "debug audio accepts the odd-chunk padded fixture: " + chunked.stderr);
+  const chunkedReport = parseJson(chunked.stdout, "debug audio chunked");
+  assert(chunkedReport.chunks.includes("JUNK") && chunkedReport.chunks.includes("fmt ") && chunkedReport.chunks.includes("data"), "debug audio walks padded chunks");
+  assert(chunkedReport.sampleRate === 16000 && chunkedReport.frames === 1600 && chunkedReport.valid === true, "debug audio decodes after an odd-sized chunk");
+
+  const badFormat = runDebug(["audio", "--file", join(fixtures, "tone.wav"), "--expect-format", "float"]);
+  assert(badFormat.status !== 0, "debug audio exits nonzero when a format expectation fails");
 }
 
 async function caseLiveSmokeAttach() {
@@ -183,15 +237,159 @@ async function caseLiveSmokeAttach() {
     assert(validation.ok === true, "the live-smoke fixture validates");
     const instance = await desktop.rpc("instances.create", { goofId: "audio-cue", id: "live-ac" });
     await desktop.rpc("instances.start", { instanceId: "live-ac" });
-    const live = runDebug(["live-smoke", "--profile", profile, "--instance", "live-ac"], { timeout: 150000 });
+    const live = runDebug(["live-smoke", "--profile", profile, "--instance", "live-ac", "--scenario", "live-scene-health"], { timeout: 150000 });
     assert(live.status === 0, "debug live-smoke attaches to a running profile: " + live.stderr + live.stdout.slice(-800));
     const report = parseJson(live.stdout, "debug live-smoke");
     assert(report.ok === true && report.overlayReady === true && report.chatSent === false, "debug live-smoke reports the running overlay without posting chat");
     assert(report.url.includes("key=<redacted>") && !report.url.includes(instance.capability), "debug live-smoke redacts the overlay capability");
     assert(report.state && Array.isArray(report.audioEvents), "debug live-smoke reports state and overlay audio data");
+    assert(report.config && report.config.instanceId === "live-ac" && report.config.audioEnabled === true, "debug live-smoke reports the overlay boot config summary");
+    assert(Array.isArray(report.console) && Array.isArray(report.pageErrors) && Array.isArray(report.requestFailures) && report.audioState, "debug live-smoke reports overlay diagnostics and audio state");
   } finally {
     if (desktop) await desktop.close();
     rmSync(profile, { recursive: true, force: true });
+  }
+}
+
+async function caseNetworkAndShot() {
+  const blocked = runDebug(["ui", "--script", "ui-tts-download"], { timeout: 30000 });
+  assert(blocked.status !== 0, "debug ui refuses a network scenario without --allow-network");
+  const failure = parseJson(blocked.stderr, "debug ui network gate");
+  assert(failure.ok === false && failure.error.tag === "network_required" && failure.error.message.includes("--allow-network"), "the network gate reports a structured error");
+
+  const outDir = tempDir("goofs-debug-shot-out-");
+  try {
+    const shot = runDebug(["shot", "--preset", "dashboard,settings-tts", "--profile", "new", "--out", outDir, "--size", "1024x700"], { timeout: 300000 });
+    assert(shot.status === 0, "debug shot captures presets on a fresh profile: " + shot.stderr + shot.stdout.slice(-800));
+    const report = parseJson(shot.stdout, "debug shot");
+    assert(report.ok === true && report.mode === "new" && report.shots.length === 2, "debug shot reports each captured preset");
+    for (const entry of report.shots) {
+      assert(existsSync(entry.path) && statSync(entry.path).size > 1000, "debug shot wrote " + entry.preset);
+    }
+    assert(!existsSync(report.profile), "debug shot removes its temp profile without --keep");
+  } finally {
+    rmSync(outDir, { recursive: true, force: true });
+  }
+
+  const unknown = runDebug(["shot", "--preset", "no-such-preset", "--profile", "new"], { timeout: 30000 });
+  assert(unknown.status !== 0, "debug shot rejects an unknown preset");
+}
+
+async function caseCreate() {
+  const scripted = runDebug(["create", "--prompt", "chats raise the score", "--timeout", "60000"], { timeout: 120000 });
+  assert(scripted.status === 0, "debug create runs a scripted creation to delivery: " + scripted.stderr + scripted.stdout.slice(-1200));
+  const report = parseJson(scripted.stdout, "debug create");
+  assert(report.ok === true && report.mode === "scripted" && report.stage === "done", "debug create reports a delivered scripted goof");
+  assert(report.goofId === "chats-raise-the-score" && report.verification && report.verification.ok === true && report.verification.testsOk === true, "debug create reports the verifier result");
+  assert(report.events.includes("contract_approved") && report.events.includes("delivered"), "debug create reports the creation event kinds");
+  assert(!scripted.stdout.includes("When a viewer chats"), "debug create does not print contract prompt text");
+
+  const missingKey = runDebug(["create", "--prompt", "real prompt", "--real-model", "--base-url", "http://127.0.0.1:9", "--timeout", "5000"], {
+    timeout: 30000,
+    env: { LLM_API_KEY: "", GOOFS_BYOK_LLM_KEY: "" },
+  });
+  assert(missingKey.status !== 0, "debug create --real-model requires an explicit API key");
+  const refused = parseJson(missingKey.stderr, "debug create missing key");
+  assert(refused.error.message.includes("LLM_API_KEY"), "debug create names the missing API key environment variable without printing a key");
+}
+
+async function caseTts() {
+  const profile = tempDir("goofs-debug-tts-fixture-");
+  const wavOut = join(tempDir("goofs-debug-tts-wav-"), "spoken.wav");
+  try {
+    const localRoot = join(profile, "tts");
+    mkdirSync(join(localRoot, "piper", "espeak-ng-data"), { recursive: true });
+    mkdirSync(join(localRoot, "models", "piper-lessac-medium"), { recursive: true });
+    const wavSource = join(repoRoot, "scripts", "debug", "scenarios", "fixtures", "tone.wav");
+    const fakePiper = join(localRoot, "piper", "piper");
+    writeFileSync(fakePiper, "#!/bin/sh\nout=\"\"\nwhile [ \"$#\" -gt 0 ]; do\n  if [ \"$1\" = \"-f\" ]; then out=\"$2\"; shift 2; else shift; fi\ndone\ncat >/dev/null\ncp \"" + wavSource + "\" \"$out\"\n");
+    chmodSync(fakePiper, 0o755);
+    writeFileSync(join(localRoot, "models", "piper-lessac-medium", "en_US-lessac-medium.onnx"), "fake-model");
+    writeFileSync(join(localRoot, "models", "piper-lessac-medium", "en_US-lessac-medium.onnx.json"), "{}");
+    const tts = runDebug(["tts", "--profile", profile, "--model", "piper-lessac-medium", "--speak", "secret spoken phrase", "--expect-non-silent", "--wav", wavOut], { timeout: 150000 });
+    assert(tts.status === 0, "debug tts speaks through an installed local model: " + tts.stderr + tts.stdout.slice(-1000));
+    const report = parseJson(tts.stdout, "debug tts");
+    assert(report.ok === true && report.model === "piper-lessac-medium" && report.installed === true && report.active === true && report.mode === "local", "debug tts reports the local model state");
+    assert(report.spoken && report.spoken.mode === "local" && report.spoken.mime === "audio/wav" && report.spoken.stats.valid === true && report.spoken.stats.silent === false, "debug tts decodes the spoken WAV");
+    assert(existsSync(wavOut) && statSync(wavOut).size === report.spoken.audioBytes && report.spoken.stats.durationSec === 0.2, "debug tts writes the requested WAV capture");
+    assert(!tts.stdout.includes("secret spoken phrase") && !tts.stderr.includes("secret spoken phrase"), "debug tts never prints the spoken text");
+  } finally {
+    rmSync(profile, { recursive: true, force: true });
+    rmSync(join(wavOut, ".."), { recursive: true, force: true });
+  }
+}
+
+async function caseRedactionAndCleanup() {
+  const secret = "s3cr3t-value-for-redaction";
+  const capability = "a".repeat(48);
+  const text = redactText("url ?key=" + capability + "\nAuthorization: Bearer abc.def.ghi\nCookie: session=" + secret + "\nvalue " + secret, [secret]);
+  assert(!text.includes(capability) && !text.includes("abc.def.ghi") && !text.includes(secret), "redactText hides capabilities, bearer tokens, cookies and known secrets");
+  assert(text.includes("key=<redacted>") && text.includes("Authorization: <redacted>") && text.includes("Cookie: <redacted>"), "redactText keeps the secret-bearing labels visible");
+  const value = redactValue({
+    token: "tok-value",
+    installCapabilityPresent: true,
+    prompt: "hidden prompt",
+    lastChatBody: "hidden chat",
+    nested: { count: 2, chatText: "hidden tts" },
+  }, [secret]);
+  assert(value.token === "<redacted>" && value.prompt === "<redacted>" && value.lastChatBody === "<redacted>" && value.nested.chatText === "<redacted>", "redactValue hides secret and prompt-keyed strings");
+  assert(value.installCapabilityPresent === true && value.nested.count === 2, "redactValue preserves boolean and numeric flags");
+  const env = redactEnv({ API_KEY: "hidden", GH_TOKEN: "hidden", NORMAL: "visible" });
+  assert(env.API_KEY === "<redacted>" && env.GH_TOKEN === "<redacted>" && env.NORMAL === "visible", "redactEnv masks secret-looking environment variables");
+
+  const tmpRoot = tempDir("goofs-debug-tmp-root-");
+  try {
+    const run = runDebug(["rpc", "ping", "--profile", "new"], { timeout: 45000, env: { TMPDIR: tmpRoot } });
+    assert(run.status === 0, "debug rpc runs with a private TMPDIR: " + run.stderr);
+    assert(readdirSync(tmpRoot).filter((name) => name.startsWith("goofs-debug-")).length === 0, "debug rpc removes its temp profile");
+    const kept = runDebug(["rpc", "ping", "--profile", "new", "--keep"], { timeout: 45000, env: { TMPDIR: tmpRoot } });
+    assert(kept.status === 0, "debug rpc --keep succeeds");
+    const match = kept.stderr.match(/kept profile: (.+)/);
+    assert(match && existsSync(match[1].trim()), "debug rpc --keep reports and keeps the temp profile");
+    rmSync(match[1].trim(), { recursive: true, force: true });
+    const ui = runDebug(["ui", "--script", "ui-import-error"], { timeout: 45000, env: { TMPDIR: tmpRoot } });
+    assert(ui.status === 0, "debug ui runs with private TMPDIR: " + ui.stderr);
+    assert(readdirSync(tmpRoot).filter((name) => name.startsWith("goofs-debug-")).length === 0, "debug ui removes its temp profile");
+  } finally {
+    rmSync(tmpRoot, { recursive: true, force: true });
+  }
+
+  const home = tempDir("goofs-debug-home-");
+  try {
+    const live = join(home, ".local", "share", "goofs-factory");
+    mkdirSync(live, { recursive: true });
+    const installCapability = "b".repeat(48);
+    const ticketSecret = "c".repeat(48);
+    writeFileSync(join(live, "service.json"), JSON.stringify({
+      version: 1,
+      port: await freePort(),
+      install_capability: installCapability,
+      ticket_secret: ticketSecret,
+      instances: { "live-shaped": capability },
+      re_pair_required: false,
+      updated_at: 1797000000000,
+    }));
+    writeFileSync(join(live, "marker.txt"), "untouched");
+    const before = treeOf(live);
+    const status = runDebug(["status"], { timeout: 30000, env: { HOME: home } });
+    assert(status.status === 0, "debug status reads the default live profile: " + status.stderr);
+    const output = status.stdout + status.stderr;
+    assert(!output.includes(capability) && !output.includes(installCapability) && !output.includes(ticketSecret), "debug status prints no live profile secrets");
+    const statusReport = parseJson(status.stdout, "debug status default profile");
+    assert(statusReport.profile === live && statusReport.installCapabilityPresent === true && statusReport.ticketSecretPresent === true, "debug status discovers the default profile without printing secrets");
+    assert(treeOf(live) === before, "debug status leaves the live profile untouched");
+
+    for (const args of [
+      ["rpc", "ping", "--profile", live],
+      ["ui", "--script", "ui-palette-settings", "--profile", live],
+    ]) {
+      const refused = runDebug(args, { timeout: 30000, env: { HOME: home } });
+      assert(refused.status !== 0, "debug refuses to launch on the live profile: " + args[0]);
+      assert((refused.stderr + refused.stdout).includes("refusing to launch a test desktop on the live profile"), "the refusal names the live profile guard");
+      assert(treeOf(live) === before, "a refused launch leaves the live profile untouched");
+    }
+  } finally {
+    rmSync(home, { recursive: true, force: true });
   }
 }
 
@@ -202,4 +400,8 @@ export default async function run() {
   await caseValidate();
   await caseOverlayAndAudio();
   await caseLiveSmokeAttach();
+  await caseNetworkAndShot();
+  await caseCreate();
+  await caseTts();
+  await caseRedactionAndCleanup();
 }
