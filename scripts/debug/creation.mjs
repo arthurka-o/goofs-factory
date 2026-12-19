@@ -150,6 +150,7 @@ function modelTotals(calls) {
     calls: calls.length,
     inputTokens: 0,
     outputTokens: 0,
+    totalTokens: 0,
     durationMs: 0,
     byStage: {},
     byModel: {},
@@ -161,6 +162,7 @@ function modelTotals(calls) {
     const durationMs = Number(payload.durationMs ?? 0) || 0;
     out.inputTokens += input;
     out.outputTokens += output;
+    out.totalTokens += input + output;
     out.durationMs += durationMs;
     const stage = String(payload.stage ?? call.stage ?? "build");
     const model = String(payload.model ?? "unknown");
@@ -181,7 +183,7 @@ function modelTotals(calls) {
 }
 
 function toolTotals(steps) {
-  const out = { calls: 0, failures: 0, durationMs: 0, byTool: {}, errors: [] };
+  const out = { calls: 0, failures: 0, durationMs: 0, inputBytes: 0, resultBytes: 0, byTool: {}, errors: [] };
   for (const step of steps) {
     if (step.kind !== "tool_call") continue;
     const payload = step.payload ?? {};
@@ -189,6 +191,8 @@ function toolTotals(steps) {
     const durationMs = Number(payload.durationMs ?? 0) || 0;
     out.calls += 1;
     out.durationMs += durationMs;
+    out.inputBytes += Number(payload.inputBytes ?? 0) || 0;
+    out.resultBytes += Number(payload.resultBytes ?? 0) || 0;
     if (payload.ok === false) out.failures += 1;
     const entry = out.byTool[tool] ?? { count: 0, failures: 0, durationMs: 0 };
     entry.count += 1;

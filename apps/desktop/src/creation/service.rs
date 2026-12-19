@@ -293,7 +293,12 @@ impl CreationService {
         self.add_event(
             &job.id,
             "job_created",
-            json!({ "stage": job.stage.as_str() }),
+            json!({
+                "stage": job.stage.as_str(),
+                "mode": "create",
+                "descriptionChars": job.description.chars().count(),
+                "platformCount": job.platforms.len(),
+            }),
         )?;
         Ok(job)
     }
@@ -373,6 +378,8 @@ impl CreationService {
                 "stage": job.stage.as_str(),
                 "mode": "revise",
                 "goofId": goof_id,
+                "descriptionChars": job.description.chars().count(),
+                "platformCount": job.platforms.len(),
             }),
         )?;
         Ok(job)
@@ -514,12 +521,24 @@ impl CreationService {
                 job.error = None;
                 job.transition(JobStage::AwaitingContract, now)?;
                 self.save_job(&job)?;
+                let outward_count = job
+                    .contract
+                    .as_ref()
+                    .map(|contract| {
+                        contract
+                            .active_items()
+                            .into_iter()
+                            .filter(|item| item.outward)
+                            .count()
+                    })
+                    .unwrap_or(0);
                 self.add_event(
                     &job.id,
                     "contract_ready",
                     json!({
                         "revision": job.contract_revision,
                         "items": active_count,
+                        "outwardItems": outward_count,
                     }),
                 )?;
             }
@@ -1079,6 +1098,7 @@ impl CreationService {
                     "textChars": reply.text.chars().count(),
                     "inputTokens": reply.input_units.round() as i64,
                     "outputTokens": reply.output_units.round() as i64,
+                    "totalTokens": reply.input_units.round() as i64 + reply.output_units.round() as i64,
                     "units": units,
                     "durationMs": duration_ms,
                     "finishReason": &reply.finish_reason,
@@ -1189,6 +1209,8 @@ impl CreationService {
             return;
         }
         let now = now_ms();
+        let previous_stage = job.stage.as_str();
+        let elapsed_ms = now.saturating_sub(job.created_at);
         if job.transition(JobStage::Failed, now).is_err() {
             return;
         }
@@ -1196,8 +1218,17 @@ impl CreationService {
         let message = error.message.to_string();
         job.error = Some(error);
         self.save_job(&job).ok();
-        self.add_event(job_id, "failed", json!({ "tag": tag, "message": message }))
-            .ok();
+        self.add_event(
+            job_id,
+            "failed",
+            json!({
+                "tag": tag,
+                "message": message,
+                "stage": previous_stage,
+                "elapsedMs": elapsed_ms,
+            }),
+        )
+        .ok();
     }
 
     fn run_interpret(&self, job_id: &str) -> GoofResult<()> {
@@ -1289,6 +1320,16 @@ impl CreationService {
                         }
                         Err(error) => {
                             last_errors = error.message.to_string();
+                            self.add_event(
+                                job_id,
+                                "acceptance_rejected",
+                                json!({
+                                    "attempt": attempt,
+                                    "reason": "revision_merge",
+                                    "messageChars": last_errors.chars().count(),
+                                }),
+                            )
+                            .ok();
                             continue;
                         }
                     }
@@ -1297,6 +1338,16 @@ impl CreationService {
                     Ok(_) => proposed,
                     Err(error) => {
                         last_errors = error.message.to_string();
+                        self.add_event(
+                            job_id,
+                            "acceptance_rejected",
+                            json!({
+                                "attempt": attempt,
+                                "reason": "source_invalid",
+                                "messageChars": last_errors.chars().count(),
+                            }),
+                        )
+                        .ok();
                         continue;
                     }
                 },
@@ -1342,6 +1393,17 @@ impl CreationService {
             let errors = self.goofs.check_candidate_static(&candidate_id)?;
             if !errors.is_empty() {
                 last_errors = errors.join("\n");
+                self.add_event(
+                    job_id,
+                    "acceptance_rejected",
+                    json!({
+                        "attempt": attempt,
+                        "reason": "static_checks",
+                        "errorCount": errors.len(),
+                        "messageChars": last_errors.chars().count(),
+                    }),
+                )
+                .ok();
                 continue;
             }
             self.finish_acceptance(
@@ -1398,7 +1460,10 @@ impl CreationService {
         self.add_event(
             job_id,
             "acceptance_frozen",
-            json!({ "revision": job.contract_revision }),
+            json!({
+                "revision": job.contract_revision,
+                "sourceChars": source.chars().count(),
+            }),
         )?;
         drop(_guard);
         self.spawn_build(job_id);
@@ -1431,7 +1496,15 @@ impl CreationService {
         } else {
             None
         };
-        self.add_event(job_id, "build_started", json!({})).ok();
+        self.add_event(
+            job_id,
+            "build_started",
+            json!({
+                "revision": revision,
+                "contractItems": contract.active_count(),
+            }),
+        )
+        .ok();
         let result = job.result.clone().unwrap_or_else(|| json!({}));
         let goof_id = job
             .goof_id
@@ -1573,7 +1646,9 @@ impl CreationService {
                     "checksOk": report.checks_ok,
                     "testsOk": report.tests_ok,
                     "missing": report.missing,
+                    "missingCount": report.missing.len(),
                     "failures": report.failures,
+                    "failureCount": report.failures.len(),
                 }),
             )
             .ok();
@@ -1722,6 +1797,8 @@ impl CreationService {
                 "goofId": goof_id,
                 "version": outcome.version,
                 "treeSha256": outcome.tree_sha256,
+                "candidateId": candidate_id,
+                "elapsedMs": now.saturating_sub(job.created_at),
             }),
         )?;
         Ok(())
