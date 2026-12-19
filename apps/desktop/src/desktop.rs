@@ -18,8 +18,8 @@ use crate::goofs::service::GoofService;
 use crate::instances::{InstanceManager, IntegrationCall, LiveIntegrations};
 use crate::integrations::keychain::secret_key;
 use crate::integrations::llm::{
-    ByokLlmConfig, LlmConfig, LlmConversation, LlmError, LlmProvider, LlmService, LlmVendor,
-    ManagedLlmConfig,
+    ByokLlmConfig, LlmConfig, LlmConversation, LlmError, LlmProvider, LlmService, LlmTool,
+    LlmVendor, ManagedLlmConfig,
 };
 use crate::integrations::obs::{
     FakeObsClient, ObsClient, ObsConfig, ObsError, ObsEventHook, ObsRequest, ObsResult,
@@ -3219,11 +3219,19 @@ pub(crate) fn complete_llm_with(
     )
     .unwrap_or(256)
     .clamp(1, 32_768) as u32;
+    let tools: Vec<LlmTool> = match params.get("tools") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(value) => serde_json::from_value(value.clone()).map_err(|error| {
+            GoofError::new("invalid_request", format!("tools are invalid: {error}"))
+                .with_path("tools")
+        })?,
+    };
     let mut conversation = LlmConversation::new(prompt.clone());
     if let Some(system) = &system {
         conversation = conversation.with_system(system.clone());
     }
     conversation = conversation.with_max_output_tokens(max_output_tokens);
+    conversation = conversation.with_tools(tools);
     let projected = conversation
         .to_request()
         .estimate()
@@ -3316,6 +3324,7 @@ pub(crate) fn complete_llm_with(
             "text": response.text,
             "chars": response.text.chars().count(),
             "finishReason": response.finish_reason,
+            "toolCalls": response.tool_calls,
             "usage": response.usage,
             "vendor": "managed",
             "provider": "managed",
@@ -3375,6 +3384,7 @@ pub(crate) fn complete_llm_with(
         "text": response.text,
         "chars": response.text.chars().count(),
         "finishReason": response.finish_reason,
+        "toolCalls": response.tool_calls,
         "usage": response.usage,
         "vendor": vendor.name(),
         "baseUrl": base_url,

@@ -283,6 +283,88 @@ pub fn tool_schema_reference(tools: &[String]) -> String {
     out
 }
 
+/// JSON-schema tool definitions for one allow-list of workspace tools.
+pub fn tool_definitions(tools: &[String]) -> Vec<Value> {
+    let string = json!({ "type": "string" });
+    let object = |properties: Value, required: &[&str]| {
+        json!({
+            "type": "object",
+            "properties": properties,
+            "required": required,
+            "additionalProperties": false,
+        })
+    };
+    tools
+        .iter()
+        .filter_map(|tool| {
+            let (description, parameters) = match tool.as_str() {
+                "read_file" => (
+                    "Read one UTF-8 file from the goof workspace.",
+                    object(json!({ "path": string }), &["path"]),
+                ),
+                "write_file" => (
+                    "Create or replace one file in the goof workspace.",
+                    object(
+                        json!({ "path": string, "content": string }),
+                        &["path", "content"],
+                    ),
+                ),
+                "list_files" => (
+                    "List one directory of the goof workspace.",
+                    object(json!({ "path": string }), &["path"]),
+                ),
+                "delete" => (
+                    "Delete one file or directory from the goof workspace.",
+                    object(json!({ "path": string }), &["path"]),
+                ),
+                "move" => (
+                    "Move or rename one path in the goof workspace.",
+                    object(json!({ "from": string, "to": string }), &["from", "to"]),
+                ),
+                "validate_goof" => (
+                    "Validate the staged goof candidate.",
+                    object(json!({ "goof_id": string }), &["goof_id"]),
+                ),
+                "test_goof" => (
+                    "Run the approved scenarios against the staged goof.",
+                    object(json!({ "goof_id": string }), &["goof_id"]),
+                ),
+                "preview_goof" => (
+                    "Capture the preview states of the staged goof.",
+                    object(json!({ "goof_id": string }), &["goof_id"]),
+                ),
+                "apply_goof" => (
+                    "Apply the staged goof candidate to the workspace.",
+                    object(
+                        json!({ "goof_id": string, "candidate_id": string }),
+                        &["goof_id"],
+                    ),
+                ),
+                "model_complete" => (
+                    "Ask the brokered model for a completion.",
+                    object(json!({ "prompt": string }), &["prompt"]),
+                ),
+                "finish" => (
+                    "Report that the build finished, with a summary and caveats.",
+                    object(
+                        json!({
+                            "summary": string,
+                            "caveats": { "type": "array", "items": string },
+                        }),
+                        &["summary"],
+                    ),
+                ),
+                _ => return None,
+            };
+            Some(json!({
+                "name": tool,
+                "description": description,
+                "parameters": parameters,
+            }))
+        })
+        .collect()
+}
+
 /// The workspace the tools work on.
 #[derive(Debug, Clone)]
 pub struct WorkspaceTools {

@@ -49,6 +49,7 @@ async function startSlowLlm() {
   let started = false;
   let dsmlCalls = 0;
   let wrappedDsmlCalls = 0;
+  let nativeCalls = 0;
   const calls = [];
   const ttsCalls = [];
   const ttsAudioBytes = makeToneWav();
@@ -72,8 +73,25 @@ async function startSlowLlm() {
       const body = rawBody;
       calls.push({ headers: req.headers, body });
       let content = "slow completion";
+      let toolCalls = null;
+      let finishReason = "stop";
       if (body.includes("Goofs Factory agent")) {
-        if (body.includes("use wrapped dsml tool")) {
+        if (body.includes("use native tool")) {
+          nativeCalls += 1;
+          if (nativeCalls === 1) {
+            content = null;
+            toolCalls = [{
+              id: "call_1",
+              type: "function",
+              function: { name: "list_files", arguments: JSON.stringify({ path: "." }) },
+            }];
+            finishReason = "tool_calls";
+          } else {
+            content = JSON.stringify({ message: "native tool handled" });
+          }
+        } else if (body.includes("use raw dsml tool")) {
+          content = '<｜DSML｜ calls>\n<｜DSML｜ invoke name="list_files">\n<｜DSML｜ parameter name="path" string="true">.</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls>';
+        } else if (body.includes("use wrapped dsml tool")) {
           wrappedDsmlCalls += 1;
           content = wrappedDsmlCalls === 1
             ? '<｜DSML｜ calls>\n<｜DSML｜ invoke name="tool_calls">\n<｜DSML｜ parameter name="tool_calls" string="true">[{"tool":"list_files","path":"."}]</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls>'
@@ -86,13 +104,23 @@ async function startSlowLlm() {
         } else {
           content = JSON.stringify({ message: "broker agent reply" });
         }
+      } else if (body.includes("direct tool probe")) {
+        content = null;
+        toolCalls = [{
+          id: "call_direct",
+          type: "function",
+          function: { name: "list_files", arguments: JSON.stringify({ path: "." }) },
+        }];
+        finishReason = "tool_calls";
       }
       await gate;
       res.writeHead(200, { "content-type": "application/json" });
+      const message = { role: "assistant", content };
+      if (toolCalls) message.tool_calls = toolCalls;
       res.end(JSON.stringify({
         id: "slow-llm",
         object: "chat.completion",
-        choices: [{ index: 0, message: { role: "assistant", content }, finish_reason: "stop" }],
+        choices: [{ index: 0, message, finish_reason: finishReason }],
         usage: { prompt_tokens: 5, completion_tokens: 2, total_tokens: 7 },
       }));
     });
@@ -448,15 +476,46 @@ export default async function run() {
     });
     assert(brokerTurn.status === "completed" && brokerTurn.messages.some((message) => message.role === "assistant" && message.content === "broker agent reply"), "the release agent broker completes a session turn");
     assert(slowLlm.calls.some((call) => call.body.includes("Goofs Factory agent") && call.body.includes("hello from the live agent")), "the agent turn reached the configured model with its prompt");
+    await desktop.rpc("settings.set", { key: "integration.llm.model", value: "deepseek-v3.2" });
+    const nativeSession = await desktop.rpc("agent.session.create", { kind: "app", title: "native tool agent" });
+    const nativeTurn = await desktop.rpc("agent.session.message", { sessionId: nativeSession.id, content: "use native tool" });
+    assert(nativeTurn.status === "completed" && nativeTurn.messages.some((message) => message.role === "assistant" && message.content === "native tool handled"), "the release agent broker handles structured provider tool calls");
+    const nativeHistory = await desktop.rpc("agent.session.get", { sessionId: nativeSession.id });
+    assert(nativeHistory.messages.some((message) => message.role === "tool" && message.content.includes("workspace.list") && message.content.includes('"ok":true')), "the structured tool call runs the workspace tool");
+    const directTools = await desktop.rpc("llm.complete", {
+      prompt: "direct tool probe",
+      tools: [
+        {
+          name: "list_files",
+          description: "List files",
+          parameters: { type: "object", properties: { path: { type: "string" } }, required: ["path"] },
+        },
+      ],
+    });
+    assert(
+      Array.isArray(directTools.toolCalls) &&
+        directTools.toolCalls[0].name === "list_files" &&
+        directTools.toolCalls[0].arguments.path === ".",
+      "structured provider tool calls cross the LLM boundary"
+    );
+    assert(
+      slowLlm.calls.some((call) => call.body.includes('"tools"') && call.body.includes('"list_files"')),
+      "tool definitions are sent to the vendor in native format"
+    );
     const dsmlSession = await desktop.rpc("agent.session.create", { kind: "app", title: "dsml agent" });
     const dsmlTurn = await desktop.rpc("agent.session.message", { sessionId: dsmlSession.id, content: "use dsml tool" });
-    assert(dsmlTurn.status === "completed" && dsmlTurn.messages.some((message) => message.role === "assistant" && message.content === "dsml tool handled"), "the release agent broker parses DSML tool calls");
+    assert(dsmlTurn.status === "completed" && dsmlTurn.messages.some((message) => message.role === "assistant" && message.content === "dsml tool handled"), "the DeepSeek fallback parses DSML tool calls");
     const dsmlHistory = await desktop.rpc("agent.session.get", { sessionId: dsmlSession.id });
-    assert(dsmlHistory.messages.some((message) => message.role === "tool" && message.content.includes("workspace.list") && message.content.includes('\"ok\":true')), "the parsed DSML call runs the workspace tool");
+    assert(dsmlHistory.messages.some((message) => message.role === "tool" && message.content.includes("workspace.list") && message.content.includes('"ok":true')), "the parsed DSML call runs the workspace tool");
     const wrappedSession = await desktop.rpc("agent.session.create", { kind: "app", title: "wrapped dsml agent" });
     const wrappedTurn = await desktop.rpc("agent.session.message", { sessionId: wrappedSession.id, content: "use wrapped dsml tool" });
-    assert(wrappedTurn.status === "completed" && wrappedTurn.messages.some((message) => message.role === "assistant" && message.content === "wrapped dsml handled"), "the release agent broker parses wrapped DSML tool calls");
-
+    assert(wrappedTurn.status === "completed" && wrappedTurn.messages.some((message) => message.role === "assistant" && message.content === "wrapped dsml handled"), "the DeepSeek fallback parses wrapped DSML tool calls");
+    await desktop.rpc("settings.set", { key: "integration.llm.model", value: "gpt-4o-mini" });
+    const plainSession = await desktop.rpc("agent.session.create", { kind: "app", title: "plain dsml agent" });
+    const plainTurn = await desktop.rpc("agent.session.message", { sessionId: plainSession.id, content: "use raw dsml tool" });
+    assert(plainTurn.status === "completed" && plainTurn.messages.some((message) => message.role === "assistant" && message.content.includes("<｜DSML｜")), "non-DeepSeek models keep DSML text as a plain message");
+    const plainHistory = await desktop.rpc("agent.session.get", { sessionId: plainSession.id });
+    assert(!plainHistory.messages.some((message) => message.role === "tool" && message.content.includes("workspace.list")), "non-DeepSeek models do not execute leaked DSML as tools");
     const contractSource = join(repoRoot, "e2e", "fixtures", "contract-violation");
     const contractDest = join(desktop.profile, "workspace", "goofs", "contract-violation");
     mkdirSync(contractDest, { recursive: true });

@@ -23,6 +23,22 @@ export const GatewayOperation = Schema.Literals(["llm.complete", "tts.speak"]).a
 /** Longest managed gateway text; goof builds return whole source-file maps. */
 const GatewayText = () => BoundedString(65_536)
 
+/** Gateway output text may be empty when the reply only carries tool calls. */
+const GatewayOutputText = () => Schema.String.check(Schema.isMaxLength(65_536))
+
+/** One structured tool the managed gateway may call. */
+export const GatewayTool = Schema.Struct({
+  name: BoundedString(64),
+  description: Optional(Text()),
+  parameters: BoundedJsonValue,
+}).annotate({ identifier: "GatewayTool" })
+
+/** One structured tool call returned by the managed gateway. */
+export const GatewayToolCall = Schema.Struct({
+  name: BoundedString(64),
+  arguments: BoundedJsonValue,
+}).annotate({ identifier: "GatewayToolCall" })
+
 /** One chat message sent to the managed gateway. */
 export const GatewayMessage = Schema.Struct({
   role: Schema.Literals(["system", "user", "assistant"]),
@@ -33,6 +49,7 @@ export const GatewayMessage = Schema.Struct({
 export const GatewayInput = Schema.TaggedUnion({
   "llm.complete": {
     messages: BoundedArray(GatewayMessage, 256),
+    tools: Optional(BoundedArray(GatewayTool, 64)),
   },
   "tts.speak": {
     text: Text(),
@@ -53,7 +70,8 @@ export const GatewayRequest = Schema.Struct({
 /** Output of a managed gateway call. */
 export const GatewayOutput = Schema.TaggedUnion({
   "llm.complete": {
-    text: GatewayText(),
+    text: GatewayOutputText(),
+    toolCalls: Optional(BoundedArray(GatewayToolCall, 64)),
   },
   "tts.speak": {
     audioUrl: Optional(BoundedString(512)),

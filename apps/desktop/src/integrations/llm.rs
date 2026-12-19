@@ -7,6 +7,7 @@ use std::time::Duration;
 use goofs_protocol::{
     GatewayError as GatewayErrorDto, GatewayErrorTag, GatewayFinishReason, GatewayInput,
     GatewayMessage, GatewayMessageRole, GatewayOperation, GatewayRequest, GatewayResult,
+    GatewayTool,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -171,12 +172,32 @@ impl Default for LlmConfig {
     }
 }
 
+/// One structured tool the model may call.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LlmTool {
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub parameters: serde_json::Value,
+}
+
+/// One structured tool call returned by the model.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LlmToolCall {
+    pub name: String,
+    #[serde(default)]
+    pub arguments: serde_json::Value,
+}
+
 /// One completion request.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LlmRequest {
     pub prompt: String,
     pub system: Option<String>,
     pub max_output_tokens: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tools: Vec<LlmTool>,
 }
 
 impl LlmRequest {
@@ -186,6 +207,7 @@ impl LlmRequest {
             prompt: prompt.into(),
             system: None,
             max_output_tokens: 4096,
+            tools: Vec::new(),
         }
     }
 
@@ -195,6 +217,7 @@ impl LlmRequest {
             prompt: prompt.into(),
             system: Some(system.into()),
             max_output_tokens: 4096,
+            tools: Vec::new(),
         }
     }
 
@@ -212,6 +235,8 @@ pub struct LlmResponse {
     pub usage: UsageEstimate,
     #[serde(default)]
     pub finish_reason: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tool_calls: Vec<LlmToolCall>,
 }
 
 /// The model client used by the host.
@@ -276,6 +301,8 @@ pub struct LlmConversation {
     pub prompt: String,
     pub json_schema: Option<String>,
     pub max_output_tokens: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tools: Vec<LlmTool>,
 }
 
 impl LlmConversation {
@@ -288,6 +315,7 @@ impl LlmConversation {
             prompt: prompt.into(),
             json_schema: None,
             max_output_tokens: 4096,
+            tools: Vec::new(),
         }
     }
 
@@ -318,6 +346,12 @@ impl LlmConversation {
     /// Sets the output limit.
     pub fn with_max_output_tokens(mut self, max_output_tokens: u32) -> Self {
         self.max_output_tokens = max_output_tokens.max(1);
+        self
+    }
+
+    /// Adds the structured tools the model may call.
+    pub fn with_tools(mut self, tools: Vec<LlmTool>) -> Self {
+        self.tools = tools;
         self
     }
 
@@ -359,6 +393,7 @@ impl LlmConversation {
             prompt: self.prompt.clone(),
             system: self.system_prompt(),
             max_output_tokens: self.max_output_tokens,
+            tools: self.tools.clone(),
         }
     }
 }
@@ -700,8 +735,18 @@ impl LlmService {
                 GatewayFinishReason::Cancelled => "cancelled",
                 GatewayFinishReason::Error => "error",
             };
-            let text = match result.output {
-                goofs_protocol::GatewayOutput::LlmComplete { text } => text,
+            let (text, tool_calls) = match result.output {
+                goofs_protocol::GatewayOutput::LlmComplete { text, tool_calls } => (
+                    text,
+                    tool_calls
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|call| LlmToolCall {
+                            name: call.name,
+                            arguments: call.arguments,
+                        })
+                        .collect::<Vec<_>>(),
+                ),
                 _ => {
                     return Err(LlmError::Vendor(
                         "the gateway answered another operation".to_string(),
@@ -723,6 +768,7 @@ impl LlmService {
                 text,
                 usage,
                 finish_reason: finish_reason.to_string(),
+                tool_calls,
             })
         })
         .map_err(LlmError::Transport)?
@@ -763,13 +809,19 @@ impl LlmService {
             })?;
             let finish_reason = read_vendor_finish_reason(vendor, &body);
             let (text, usage) = read_vendor_answer(vendor, &body, estimated);
-            let text = text
-                .ok_or_else(|| LlmError::Vendor("the vendor answer carried no text".to_string()))?;
+            let tool_calls = read_vendor_tool_calls(vendor, &body)?;
+            let text = text.unwrap_or_default();
+            if text.trim().is_empty() && tool_calls.is_empty() {
+                return Err(LlmError::Vendor(
+                    "the vendor answer carried no text or tool calls".to_string(),
+                ));
+            }
             Ok(LlmResponse {
                 model,
                 text,
                 usage,
                 finish_reason,
+                tool_calls,
             })
         })
         .map_err(LlmError::Transport)?
@@ -872,6 +924,7 @@ impl FakeLlmClient {
             },
             text,
             finish_reason: "stop".to_string(),
+            tool_calls: Vec::new(),
         })
     }
 }
@@ -885,6 +938,7 @@ impl LlmClient for FakeLlmClient {
             prompt: request.prompt.clone(),
             json_schema: None,
             max_output_tokens: request.max_output_tokens,
+            tools: request.tools.clone(),
         };
         self.complete_conversation(&conversation)
     }
@@ -909,12 +963,31 @@ fn gateway_request(
             });
         }
     }
+    let tools = if request.tools.is_empty() {
+        None
+    } else {
+        Some(
+            request
+                .tools
+                .iter()
+                .map(|tool| GatewayTool {
+                    name: tool.name.clone(),
+                    description: (!tool.description.trim().is_empty())
+                        .then(|| tool.description.clone()),
+                    parameters: tool.parameters.clone(),
+                })
+                .collect::<Vec<_>>(),
+        )
+    };
     let payload = GatewayRequest {
         request_id: uuid::Uuid::new_v4().to_string(),
         idempotency_key: uuid::Uuid::new_v4().to_string(),
         operation: GatewayOperation::LlmComplete,
         model: model.to_string(),
-        input: GatewayInput::LlmComplete { messages: wire },
+        input: GatewayInput::LlmComplete {
+            messages: wire,
+            tools,
+        },
         max_tokens: Some(i64::from(request.max_output_tokens.max(1))),
     };
     payload
@@ -975,6 +1048,21 @@ fn vendor_body(
             if !system.is_empty() {
                 body["system"] = serde_json::Value::String(system);
             }
+            if !request.tools.is_empty() {
+                body["tools"] = serde_json::Value::Array(
+                    request
+                        .tools
+                        .iter()
+                        .map(|tool| {
+                            serde_json::json!({
+                                "name": tool.name,
+                                "description": tool.description,
+                                "input_schema": tool.parameters,
+                            })
+                        })
+                        .collect(),
+                );
+            }
             body
         }
         _ => {
@@ -996,6 +1084,24 @@ fn vendor_body(
             body[limit_field] = serde_json::Value::from(request.max_output_tokens.max(1));
             if vendor == LlmVendor::MiniMax && model.to_ascii_lowercase().contains("deepseek") {
                 body["reasoning_effort"] = serde_json::Value::String("none".to_string());
+            }
+            if !request.tools.is_empty() {
+                body["tools"] = serde_json::Value::Array(
+                    request
+                        .tools
+                        .iter()
+                        .map(|tool| {
+                            serde_json::json!({
+                                "type": "function",
+                                "function": {
+                                    "name": tool.name,
+                                    "description": tool.description,
+                                    "parameters": tool.parameters,
+                                }
+                            })
+                        })
+                        .collect(),
+                );
             }
             body
         }
@@ -1055,6 +1161,77 @@ fn read_vendor_answer(
     )
 }
 
+/// Reads structured tool calls from one vendor answer.
+fn read_vendor_tool_calls(
+    vendor: LlmVendor,
+    body: &serde_json::Value,
+) -> Result<Vec<LlmToolCall>, LlmError> {
+    match vendor {
+        LlmVendor::Anthropic => Ok(body
+            .get("content")
+            .and_then(|content| content.as_array())
+            .map(|blocks| {
+                blocks
+                    .iter()
+                    .filter(|block| {
+                        block.get("type").and_then(|kind| kind.as_str()) == Some("tool_use")
+                    })
+                    .filter_map(|block| {
+                        let name = block.get("name").and_then(|name| name.as_str())?;
+                        Some(LlmToolCall {
+                            name: name.to_string(),
+                            arguments: block.get("input").cloned().unwrap_or(serde_json::json!({})),
+                        })
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default()),
+        _ => {
+            let Some(calls) = body
+                .get("choices")
+                .and_then(|choices| choices.as_array())
+                .and_then(|choices| choices.first())
+                .and_then(|choice| choice.get("message"))
+                .and_then(|message| message.get("tool_calls"))
+                .and_then(|calls| calls.as_array())
+            else {
+                return Ok(Vec::new());
+            };
+            let mut out = Vec::new();
+            for call in calls {
+                let Some(name) = call
+                    .get("function")
+                    .and_then(|function| function.get("name"))
+                    .and_then(|name| name.as_str())
+                else {
+                    continue;
+                };
+                let raw = call
+                    .get("function")
+                    .and_then(|function| function.get("arguments"))
+                    .cloned()
+                    .unwrap_or(serde_json::json!({}));
+                let arguments = match raw {
+                    serde_json::Value::String(text) if text.trim().is_empty() => {
+                        serde_json::json!({})
+                    }
+                    serde_json::Value::String(text) => {
+                        serde_json::from_str::<serde_json::Value>(&text).map_err(|error| {
+                            LlmError::Vendor(format!("invalid tool arguments: {error}"))
+                        })?
+                    }
+                    other => other,
+                };
+                out.push(LlmToolCall {
+                    name: name.to_string(),
+                    arguments,
+                });
+            }
+            Ok(out)
+        }
+    }
+}
+
 /// The deterministic answer of the fake backend.
 fn fake_response(model: &str, request: &LlmRequest, messages: &[LlmMessage]) -> LlmResponse {
     let wants_json = messages.iter().any(|message| {
@@ -1073,6 +1250,7 @@ fn fake_response(model: &str, request: &LlmRequest, messages: &[LlmMessage]) -> 
         },
         text,
         finish_reason: "stop".to_string(),
+        tool_calls: Vec::new(),
     }
 }
 
