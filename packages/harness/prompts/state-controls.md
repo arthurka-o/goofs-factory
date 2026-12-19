@@ -23,11 +23,8 @@ is the contract the host validates every publish against, so it must be exact:
       },
     };
 
-Allowed schema keywords: `type`, `properties`, `required`, `additionalProperties` (false only),
-`items`, `enum`, `const`, `default`, `description`, `title`, `minimum`, `maximum`,
-`exclusiveMinimum`, `exclusiveMaximum`, `minLength`, `maxLength`, `nullable`. Any other
-keyword is rejected. There are no regular expressions and no formats. Store lists and per-item
-records as arrays of objects with fixed keys; object schemas are closed and reject dynamic keys.
+Use the generated state constraints, with additionalProperties: false for objects.
+Represent changing collections as arrays of records.
 
 `controls.ts` exports the streamer-facing controls:
 
@@ -37,7 +34,5 @@ records as arrays of objects with fixed keys; object schemas are closed and reje
       { id: "mode", label: "Mode", kind: "select", options: ["calm", "loud"], default: "calm" },
     ];
 
-Kinds: `slider` (needs `min` and `max`), `toggle`, `select` (needs `options`), `button`,
-`text`. Control ids match `^[a-z0-9][a-z0-9_]{0,63}$`. A control changes state through the host:
-logic receives a `control` event and publishes the value into its own state field when the panel
-or overlay shows it.
+Use stable control ids. Provide numeric slider bounds and a non-empty list of strings for
+select options. Keep editable values in controls and rendered values in state.

@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::goofs::error::{GoofError, GoofResult};
@@ -16,10 +17,12 @@ pub const MAX_DESCRIPTION_CHARS: usize = 4_000;
 pub const MAX_GENERATED_NAME_CHARS: usize = 48;
 
 /// A behaviour proposed by the interpreter before the server assigns an id.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct NewContractItem {
+    /// One observable behaviour sentence for a streamer.
     pub text: String,
+    /// True when the sentence acts under the streamer's identity.
     #[serde(default)]
     pub outward: bool,
 }

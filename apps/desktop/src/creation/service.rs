@@ -26,8 +26,8 @@ use super::contract::{
     Contract, ContractEdit, ContractItemInput, apply_edit, validate_description,
 };
 use super::interpret::{
-    InterpretAnswer, InterpretOutcome, RevisionAnswer, RevisionOutcome, normalize, normalize_delta,
-    normalize_revision,
+    AnswerKind, InterpretAnswer, InterpretOutcome, RevisionAnswer, RevisionOutcome, normalize,
+    normalize_delta, normalize_revision,
 };
 use super::jobs::{CreationEvent, CreationJob, CreationMode, CreationRequest, JobStage};
 use super::model::{self, CreationModelKind, CreationModelRequest, SharedCreationModel};
@@ -617,7 +617,7 @@ impl CreationService {
                 .cloned()
                 .collect();
             if !judged.is_empty() {
-                let system = self.interpret_system();
+                let system = model::interpret_system(AnswerKind::Create);
                 let prompt = delta_prompt(&base_contract, &edit.contract, &judged);
                 let text =
                     self.call_model(job_id, CreationModelKind::Delta, system, prompt, 16_384)?;
@@ -737,7 +737,7 @@ impl CreationService {
             let history = review_messages(&job.result);
             let allow_name = job.mode == CreationMode::Create;
             let prompt = review_prompt(&job, &contract, &history, message, &tts, allow_name);
-            let system = self.interpret_system();
+            let system = model::interpret_system(AnswerKind::Review);
             (contract, prompt, system, allow_name)
         };
         let text = self.call_model(job_id, CreationModelKind::Delta, system, prompt, 16_384)?;
@@ -1278,16 +1278,17 @@ impl CreationService {
                         job_id,
                         "model_error",
                         json!({
-                            "stage": kind.as_str(),
-                            "attempt": attempt,
-                            "retryable": error.retryable,
-                            "tag": error.tag,
-                            "message": error.message.to_string(),
-                            "durationMs": started.elapsed().as_millis() as u64,
-                            "promptChars": current_prompt.chars().count(),
-                            "systemChars": system.chars().count(),
-                            "maxOutputTokens": max_output_tokens,
-                        }),
+                                "stage": kind.as_str(),
+                                "attempt": attempt,
+                                "retryable": error.retryable,
+                                "tag": error.tag,
+                                "message": error.message.to_string(),
+                                "durationMs": started.elapsed().as_millis() as u64,
+                                "promptChars": current_prompt.chars().count(),
+                                "systemChars": system.chars().count(),
+                        "policyDigest": crate::contract::fingerprint_bytes(system.as_bytes()),
+                                "maxOutputTokens": max_output_tokens,
+                            }),
                     )
                     .ok();
                     if error.retryable && retries < MODEL_MAX_RETRIES {
@@ -1350,24 +1351,6 @@ impl CreationService {
             }
             return Ok(reply.text);
         }
-    }
-
-    fn interpret_system(&self) -> String {
-        model::system_prompt(
-            &self.core,
-            "interpret.md",
-            include_str!("../../../../packages/harness/prompts/creation/interpret.md"),
-            "You are the Goofs Factory creation interpreter.",
-        )
-    }
-
-    fn acceptance_system(&self) -> String {
-        model::system_prompt(
-            &self.core,
-            "acceptance.md",
-            include_str!("../../../../packages/harness/prompts/creation/acceptance.md"),
-            "You author the frozen acceptance tests of a goof.",
-        )
     }
 
     // ----- workers --------------------------------------------------------
@@ -1474,11 +1457,8 @@ impl CreationService {
             return Ok(());
         }
         let fallback = goof_title(&job.description);
-        let system = model::prompt(
-            &self.core,
-            "title.md",
-            include_str!("../../../../packages/harness/prompts/creation/title.md"),
-        );
+        let system =
+            include_str!("../../../../packages/harness/prompts/creation/title.md").to_string();
         let prompt = format!(
             "Streamer idea:\n{}\n\nReturn only the goof name.",
             job.description
@@ -1524,7 +1504,11 @@ impl CreationService {
         if job.stage != JobStage::Interpreting {
             return Ok(());
         }
-        let system = self.interpret_system();
+        let system = model::interpret_system(if job.mode == CreationMode::Revise {
+            AnswerKind::Revise
+        } else {
+            AnswerKind::Create
+        });
         let tts = self.tts_metadata();
         if job.mode == CreationMode::Revise {
             let base = job.base_contract.clone().ok_or_else(|| {
@@ -1575,7 +1559,7 @@ impl CreationService {
             } else {
                 Some(last_errors.as_str())
             };
-            let system = self.acceptance_system();
+            let system = model::acceptance_system();
             let prompt = match &base_contract {
                 Some(base) => revision_acceptance_prompt(&contract, base, &job, correction),
                 None => acceptance_prompt(&contract, &job, correction),
@@ -1816,11 +1800,8 @@ impl CreationService {
         } else {
             vec![build::ACCEPTANCE_TEST_FILE.to_string()]
         };
-        let system_prompt = Some(build::system_prompt(&self.core, revision));
-        let allowed_tools: Vec<String> = build::BUILD_TOOLS
-            .iter()
-            .map(|tool| (*tool).to_string())
-            .collect();
+        let system_prompt = Some(build::system_prompt(revision));
+        let allowed_tools = crate::agent::build_tool_names();
         let agent = AgentService::build_scoped(
             &self.core,
             self.agent_model.clone(),
@@ -2006,6 +1987,15 @@ impl CreationService {
                 .send_message(session_id, BUILD_CONTINUE_PROMPT)
                 .map_err(agent_error)?;
             nudges += 1;
+        }
+        if turn.status == crate::agent::SessionStatus::Completed
+            && turn.stopped.is_none()
+            && !turn_called_finish(&turn)
+        {
+            return Err(GoofError::new(
+                "incomplete_build",
+                "the builder stopped without submitting its work for verification",
+            ));
         }
         Ok(turn)
     }
@@ -2343,7 +2333,7 @@ fn acceptance_prompt(contract: &Contract, job: &CreationJob, correction: Option<
     if let Some(errors) = correction {
         prompt.push_str("\n\nYour previous acceptance source was rejected:\n");
         prompt.push_str(errors);
-        prompt.push_str("\nReturn a corrected JSON object with the full source.");
+        prompt.push_str("\nReturn the corrected TypeScript source only.");
     }
     prompt
 }
@@ -2380,7 +2370,7 @@ fn revision_acceptance_prompt(
         .chain(plan.added_ids.iter())
         .collect();
     let mut prompt = format!(
-        "Revision acceptance mode. Goof revision request: {}\nPlatforms: {}\n\nApproved contract items (scenario id must equal item id):\n{}\n\nCurrent accepted logic.test.ts:\n\n{}\n\nScenario ids that changed or are new (write or update these): {}\nScenario ids that are unchanged (copy these scenario objects verbatim; whitespace aside, do not change them): {}\nScenario ids that were removed (drop them): {}\n\nWrite the full logic.test.ts covering every active item id exactly once. Keep unchanged scenario objects exactly as they appear in the current accepted file. Return a JSON object with the full source.",
+        "Revision acceptance mode. Goof revision request: {}\nPlatforms: {}\n\nApproved contract items (scenario id must equal item id):\n{}\n\nCurrent accepted logic.test.ts:\n\n{}\n\nScenario ids that changed or are new (write or update these): {}\nScenario ids that are unchanged (copy these scenario objects verbatim; whitespace aside, do not change them): {}\nScenario ids that were removed (drop them): {}\n\nWrite the full logic.test.ts covering every active item id exactly once. Keep unchanged scenario objects exactly as they appear in the current accepted file. Return the complete TypeScript source only.",
         job.description,
         serde_json::to_string(&job.platforms).unwrap_or_else(|_| "[]".to_string()),
         serde_json::to_string_pretty(&items).unwrap_or_default(),
@@ -2392,7 +2382,7 @@ fn revision_acceptance_prompt(
     if let Some(errors) = correction {
         prompt.push_str("\n\nYour previous acceptance source was rejected:\n");
         prompt.push_str(errors);
-        prompt.push_str("\nReturn a corrected JSON object with the full source.");
+        prompt.push_str("\nReturn the corrected TypeScript source only.");
     }
     prompt
 }
@@ -2400,8 +2390,8 @@ fn revision_acceptance_prompt(
 fn turn_called_finish(turn: &crate::agent::SessionTurn) -> bool {
     turn.messages.iter().any(|message| {
         message.role == crate::agent::MessageRole::Tool
-            && message.content.contains("\"tool\":\"build.finish\"")
-            && message.content.contains("\"ok\":true")
+            && serde_json::from_str::<Value>(&message.content)
+                .is_ok_and(|value| value["tool"] == "build.finish" && value["ok"] == true)
     })
 }
 

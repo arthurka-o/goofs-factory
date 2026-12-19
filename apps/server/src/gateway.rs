@@ -11,10 +11,10 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use goofs_protocol::{
     GatewayError, GatewayErrorTag, GatewayFinishReason, GatewayInput, GatewayMessage,
-    GatewayMessageRole, GatewayOperation, GatewayOutput, GatewayRequest, GatewayResult,
-    GatewayTool, GatewayToolCall, GatewayUsage, ProtocolErrorTag, QuotaStatusResponse,
-    UsageLedgerEntry, UsageLedgerKind, UsageRefundRequest, UsageReserveRequest,
-    UsageReserveResponse, UsageSettleRequest, check_string,
+    GatewayOperation, GatewayOutput, GatewayRequest, GatewayResult, GatewayTool, GatewayToolCall,
+    GatewayUsage, ProtocolErrorTag, QuotaStatusResponse, UsageLedgerEntry, UsageLedgerKind,
+    UsageRefundRequest, UsageReserveRequest, UsageReserveResponse, UsageSettleRequest,
+    check_string, openai_message, validate_conversation,
 };
 use serde::Deserialize;
 use tokio::sync::{oneshot, watch};
@@ -344,6 +344,15 @@ impl UpstreamError {
             upstream_status: None,
         }
     }
+
+    fn unsupported_continuation() -> Self {
+        Self {
+            status: StatusCode::BAD_GATEWAY,
+            retryable: false,
+            reason: "unsupported_continuation",
+            upstream_status: None,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -384,6 +393,8 @@ struct LlmMessage {
 
 #[derive(Deserialize)]
 struct LlmRawToolCall {
+    #[serde(default)]
+    id: Option<String>,
     #[serde(default)]
     function: Option<LlmRawFunction>,
 }
@@ -426,16 +437,24 @@ pub async fn gateway(
     headers: HeaderMap,
     req: Request,
 ) -> Response {
-    handle(&state, &headers, req, None).await
+    handle(&state, &headers, req, None, false).await
 }
 
-/// `POST /v1/gateway/llm/complete`
+/// `POST /v1/gateway/llm/complete` and `POST /v2/gateway/llm/complete`
 pub async fn complete(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     req: Request,
 ) -> Response {
-    handle(&state, &headers, req, Some(GatewayOperation::LlmComplete)).await
+    let native = req.uri().path() == "/v2/gateway/llm/complete";
+    handle(
+        &state,
+        &headers,
+        req,
+        Some(GatewayOperation::LlmComplete),
+        native,
+    )
+    .await
 }
 
 /// `POST /v1/gateway/tts/speak`
@@ -444,7 +463,14 @@ pub async fn speak(
     headers: HeaderMap,
     req: Request,
 ) -> Response {
-    handle(&state, &headers, req, Some(GatewayOperation::TtsSpeak)).await
+    handle(
+        &state,
+        &headers,
+        req,
+        Some(GatewayOperation::TtsSpeak),
+        false,
+    )
+    .await
 }
 
 /// `POST /v1/gateway/cancel`: abort an in-flight call of this account by request id.
@@ -688,8 +714,9 @@ async fn handle(
     headers: &HeaderMap,
     req: Request,
     expected: Option<GatewayOperation>,
+    native: bool,
 ) -> Response {
-    match run(state, headers, req, expected).await {
+    match run(state, headers, req, expected, native).await {
         Ok(result) => (
             StatusCode::OK,
             [(header::CACHE_CONTROL, "no-store")],
@@ -705,6 +732,7 @@ async fn run(
     headers: &HeaderMap,
     req: Request,
     expected: Option<GatewayOperation>,
+    native: bool,
 ) -> Result<GatewayResult, GatewayFailure> {
     let body = read_body(req, state.config.gateway_max_request_bytes)
         .await
@@ -768,6 +796,9 @@ async fn run(
             false,
         ));
     }
+    if let GatewayInput::LlmComplete { messages, .. } = &request.input {
+        validate_conversation(messages).map_err(ApiError::invalid_request)?;
+    }
     let key = format!("{}\n{}", session.account_id, request.idempotency_key);
     if let Some(result) = state.gateway.replayed(&key) {
         return Ok(result);
@@ -819,6 +850,7 @@ async fn run(
         &session.account_id,
         request,
         key,
+        native,
         in_flight,
         concurrency,
     )
@@ -830,6 +862,7 @@ async fn execute(
     account_id: &str,
     request: GatewayRequest,
     key: String,
+    native: bool,
     in_flight: InFlightGuard,
     concurrency: ConcurrencyGuard,
 ) -> Result<GatewayResult, GatewayFailure> {
@@ -869,12 +902,19 @@ async fn execute(
     tokio::spawn(async move {
         let mut cancel_rx = cancel_rx;
         let outcome = tokio::select! {
-            result = call_upstream(&task_state, &request) => Outcome::Finished(result),
+            result = call_upstream(&task_state, &request, native) => Outcome::Finished(result),
             _ = result_tx.closed() => Outcome::ClientGone,
             signal = cancel_rx.changed() => if signal.is_ok() { Outcome::Cancelled } else { Outcome::ClientGone },
         };
-        let response =
-            finish_call(&task_state, &task_account, &request, &reservation, outcome).await;
+        let response = finish_call(
+            &task_state,
+            &task_account,
+            &request,
+            &reservation,
+            outcome,
+            native,
+        )
+        .await;
         lock(&task_state.gateway.cancel).remove(&cancel_key);
         drop(reservation_guard);
         drop(in_flight);
@@ -898,10 +938,11 @@ async fn finish_call(
     request: &GatewayRequest,
     reservation: &Reservation,
     outcome: Outcome,
+    native: bool,
 ) -> Result<GatewayResult, GatewayFailure> {
     let meta = LedgerMeta::from_request(account_id, request);
     let settled = match outcome {
-        Outcome::Finished(Ok(upstream)) => match build_result(request, upstream) {
+        Outcome::Finished(Ok(upstream)) => match build_result(request, upstream, native) {
             Some((result, units, vendor_reported)) => {
                 settle(
                     state,
@@ -1602,27 +1643,55 @@ pub(crate) fn estimate_tokens(text: &str) -> i64 {
     (text.chars().count() as i64 + 2) / 3 + 4
 }
 
+fn json_chars(value: &serde_json::Value) -> usize {
+    serde_json::to_string(value)
+        .map(|text| text.chars().count())
+        .unwrap_or(0)
+}
+
+fn tool_call_chars(call: &GatewayToolCall) -> usize {
+    call.id.as_deref().map_or(0, |id| id.chars().count())
+        + call.name.chars().count()
+        + json_chars(&call.arguments)
+}
+
+fn tool_schema_chars(tools: &[GatewayTool]) -> usize {
+    tools
+        .iter()
+        .map(|tool| {
+            tool.name.chars().count()
+                + tool.description.as_deref().unwrap_or("").chars().count()
+                + json_chars(&tool.parameters)
+        })
+        .sum()
+}
+
+fn estimate_llm_input(messages: &[GatewayMessage], tools: &[GatewayTool]) -> i64 {
+    let message_tokens: i64 = messages
+        .iter()
+        .map(|message| {
+            let linkage: usize = message
+                .tool_call_id
+                .as_deref()
+                .map_or(0, |id| id.chars().count())
+                + message
+                    .tool_calls
+                    .as_deref()
+                    .unwrap_or_default()
+                    .iter()
+                    .map(tool_call_chars)
+                    .sum::<usize>();
+            estimate_tokens(&message.content) + (linkage as i64 + 2) / 3
+        })
+        .sum();
+    message_tokens + (tool_schema_chars(tools) as i64 + 2) / 3
+}
+
 /// Worst-case units of a call and their price. Input tokens are over-estimated on purpose.
 fn estimate_units(request: &GatewayRequest, config: &Config) -> (i64, i64) {
     let (units, price) = match &request.input {
         GatewayInput::LlmComplete { messages, tools } => {
-            let tool_chars: usize = tools
-                .as_deref()
-                .unwrap_or_default()
-                .iter()
-                .map(|tool| {
-                    tool.name.chars().count()
-                        + tool.description.as_deref().unwrap_or("").chars().count()
-                        + serde_json::to_string(&tool.parameters)
-                            .map(|text| text.chars().count())
-                            .unwrap_or(0)
-                })
-                .sum();
-            let input: i64 = messages
-                .iter()
-                .map(|message| estimate_tokens(&message.content))
-                .sum::<i64>()
-                + (tool_chars as i64 + 2) / 3;
+            let input = estimate_llm_input(messages, tools.as_deref().unwrap_or_default());
             let output = request
                 .max_tokens
                 .unwrap_or(config.llm_max_output_tokens)
@@ -1641,6 +1710,7 @@ fn estimate_units(request: &GatewayRequest, config: &Config) -> (i64, i64) {
 fn build_result(
     request: &GatewayRequest,
     upstream: UpstreamOutput,
+    native: bool,
 ) -> Option<(GatewayResult, i64, Option<i64>)> {
     let (output, usage, units, vendor_reported, finish_reason) = match (upstream, &request.input) {
         (
@@ -1653,6 +1723,14 @@ fn build_result(
             },
             GatewayInput::LlmComplete { messages, tools },
         ) => {
+            let estimated = input_tokens.is_none() || output_tokens.is_none();
+            let input = input_tokens.unwrap_or_else(|| {
+                estimate_llm_input(messages, tools.as_deref().unwrap_or_default())
+            });
+            let output_tokens = output_tokens.unwrap_or_else(|| {
+                let tool_chars: usize = tool_calls.iter().map(tool_call_chars).sum();
+                estimate_tokens(&text) + (tool_chars as i64 + 2) / 3
+            });
             let (text, finish) = if text.chars().count() > MAX_LLM_OUTPUT_CHARS {
                 (
                     text.chars().take(MAX_LLM_OUTPUT_CHARS).collect::<String>(),
@@ -1661,42 +1739,16 @@ fn build_result(
             } else {
                 (text, finish)
             };
-            let tool_chars: usize = tool_calls
-                .iter()
-                .map(|call| {
-                    call.name.chars().count()
-                        + serde_json::to_string(&call.arguments)
-                            .map(|text| text.chars().count())
-                            .unwrap_or(0)
-                })
-                .sum();
-            let (input, output_tokens, estimated) = match (input_tokens, output_tokens) {
-                (Some(input), Some(output)) => (input, output, false),
-                _ => {
-                    let tool_input: usize = tools
-                        .as_deref()
-                        .unwrap_or_default()
-                        .iter()
-                        .map(|tool| {
-                            tool.name.chars().count()
-                                + tool.description.as_deref().unwrap_or("").chars().count()
-                                + serde_json::to_string(&tool.parameters)
-                                    .map(|text| text.chars().count())
-                                    .unwrap_or(0)
-                        })
-                        .sum();
-                    (
-                        messages
-                            .iter()
-                            .map(|message| estimate_tokens(&message.content))
-                            .sum::<i64>()
-                            + (tool_input as i64 + 2) / 3,
-                        estimate_tokens(&text) + (tool_chars as i64 + 2) / 3,
-                        true,
-                    )
+            let mut tool_calls = tool_calls;
+            if !native {
+                for call in &mut tool_calls {
+                    call.id = None;
                 }
-            };
-            let units = input + output_tokens;
+            }
+            if input < 0 || output_tokens < 0 {
+                return None;
+            }
+            let units = input.checked_add(output_tokens)?;
             (
                 GatewayOutput::LlmComplete {
                     text,
@@ -1776,6 +1828,7 @@ fn vendor_url(
 async fn call_upstream(
     state: &AppState,
     request: &GatewayRequest,
+    native: bool,
 ) -> Result<UpstreamOutput, UpstreamError> {
     match &request.input {
         GatewayInput::LlmComplete { messages, tools } => {
@@ -1784,6 +1837,7 @@ async fn call_upstream(
                 request,
                 messages,
                 tools.as_deref().unwrap_or_default(),
+                native,
             )
             .await
         }
@@ -1798,6 +1852,7 @@ async fn call_llm(
     request: &GatewayRequest,
     messages: &[GatewayMessage],
     tools: &[GatewayTool],
+    native: bool,
 ) -> Result<UpstreamOutput, UpstreamError> {
     let vendor = &state.config.llm;
     let url = vendor_url(vendor, state, "/test/upstream/llm", "/v1/chat/completions")?;
@@ -1807,10 +1862,7 @@ async fn call_llm(
         .clamp(1, state.config.llm_max_output_tokens);
     let mut body = serde_json::json!({
         "model": request.model,
-        "messages": messages
-            .iter()
-            .map(|message| serde_json::json!({ "role": role_name(message.role), "content": message.content }))
-            .collect::<Vec<_>>(),
+        "messages": messages.iter().map(openai_message).collect::<Vec<_>>(),
         "max_tokens": max_tokens,
         "stream": false,
     });
@@ -1888,26 +1940,50 @@ async fn call_llm(
         .and_then(|message| message.reasoning_content.as_deref())
         .map(|text| text.chars().count())
         .unwrap_or(0);
+    if native && reasoning_chars > 0 {
+        tracing::warn!(
+            request_id = %request.request_id,
+            reasoning_chars,
+            "native llm response requires unsupported reasoning continuation"
+        );
+        return Err(UpstreamError::unsupported_continuation());
+    }
     let mut tool_calls = Vec::new();
+    let mut seen_ids = HashSet::new();
     if let Some(message) = choice.message.as_ref() {
         for raw in &message.tool_calls {
+            if tool_calls.len() >= 64 {
+                return Err(UpstreamError::invalid());
+            }
+            let id = match raw.id.as_deref() {
+                Some(id) if !id.trim().is_empty() && id.chars().count() <= 256 => {
+                    Some(id.to_string())
+                }
+                Some(_) => return Err(UpstreamError::invalid()),
+                None => None,
+            };
+            if native && id.is_none() {
+                return Err(UpstreamError::invalid());
+            }
+            if let Some(id) = id.as_deref()
+                && !seen_ids.insert(id.to_string())
+            {
+                return Err(UpstreamError::invalid());
+            }
             let Some(name) = raw
                 .function
                 .as_ref()
-                .and_then(|function| function.name.as_ref())
+                .and_then(|function| function.name.as_deref())
                 .filter(|name| !name.trim().is_empty())
             else {
-                continue;
+                return Err(UpstreamError::invalid());
             };
             let arguments = match raw
                 .function
                 .as_ref()
                 .and_then(|function| function.arguments.as_ref())
             {
-                None | Some(serde_json::Value::Null) => serde_json::json!({}),
-                Some(serde_json::Value::String(text)) if text.trim().is_empty() => {
-                    serde_json::json!({})
-                }
+                None => return Err(UpstreamError::invalid()),
                 Some(serde_json::Value::String(text)) => {
                     serde_json::from_str::<serde_json::Value>(text).map_err(|error| {
                         tracing::warn!(
@@ -1920,8 +1996,12 @@ async fn call_llm(
                 }
                 Some(other) => other.clone(),
             };
+            if !arguments.is_object() {
+                return Err(UpstreamError::invalid());
+            }
             tool_calls.push(GatewayToolCall {
-                name: name.clone(),
+                id,
+                name: name.to_string(),
                 arguments,
             });
         }
@@ -1930,6 +2010,9 @@ async fn call_llm(
         .message
         .and_then(|message| message.content)
         .unwrap_or_default();
+    if native && finish_reason.as_deref() == Some("tool_calls") && tool_calls.is_empty() {
+        return Err(UpstreamError::invalid());
+    }
     if text.trim().is_empty() && tool_calls.is_empty() {
         tracing::warn!(
             request_id = %request.request_id,
@@ -2013,12 +2096,4 @@ async fn read_upstream(response: reqwest::Response) -> Result<axum::body::Bytes,
         return Err(UpstreamError::invalid());
     }
     Ok(bytes)
-}
-
-fn role_name(role: GatewayMessageRole) -> &'static str {
-    match role {
-        GatewayMessageRole::System => "system",
-        GatewayMessageRole::User => "user",
-        GatewayMessageRole::Assistant => "assistant",
-    }
 }

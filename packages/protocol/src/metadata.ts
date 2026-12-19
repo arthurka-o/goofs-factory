@@ -146,3 +146,34 @@ export const COMPONENT_CATALOG: readonly ComponentCatalogEntry[] = [
   { name: "AudioPlayer", category: "media", props: ["cue", "volume", "loop", "autoplay", "fadeMs", "onEnd", "children"], description: "Proxy to the host audio engine." },
   { name: "WebcamFrame", category: "media", props: ["source", "width", "height", "radius", "border", "mirror", "placeholder", "children"], description: "Camera feed behind a capability grant." },
 ]
+
+export const STATE_KEYWORDS = [
+  "type",
+  "properties",
+  "required",
+  "additionalProperties",
+  "items",
+  "enum",
+  "const",
+  "default",
+  "description",
+  "title",
+  "minimum",
+  "maximum",
+  "exclusiveMinimum",
+  "exclusiveMaximum",
+  "minLength",
+  "maxLength",
+  "nullable",
+] as const;
+
+export const STATE_TYPES = ["object", "array", "string", "number", "integer", "boolean", "null"] as const;
+
+export const MAX_SCHEMA_PROPERTIES = 128;
+export const MAX_SCHEMA_DEPTH = 12;
+export const MAX_ENUM_ITEMS = 64;
+export const MAX_STRING_LENGTH = 4096;
+export const CONTROL_KINDS = ["slider", "toggle", "select", "button", "text"] as const;
+
+export const MAX_CONTROLS = 64;
+export const MAX_CONTROL_OPTIONS = 64;

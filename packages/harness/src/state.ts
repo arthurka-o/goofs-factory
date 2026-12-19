@@ -5,32 +5,10 @@ import { canonicalJson, isJsonObject, type JsonValue } from "./canonical";
 import { diagnostic, type Diagnostic } from "./diagnostics";
 import { fingerprint } from "./hash";
 
-export const STATE_SCHEMA_KEYWORDS = new Set([
-  "type",
-  "properties",
-  "required",
-  "additionalProperties",
-  "items",
-  "enum",
-  "const",
-  "default",
-  "description",
-  "title",
-  "minimum",
-  "maximum",
-  "exclusiveMinimum",
-  "exclusiveMaximum",
-  "minLength",
-  "maxLength",
-  "nullable",
-]);
-
-export const SCHEMA_TYPES = new Set(["object", "array", "string", "number", "integer", "boolean", "null"]);
-
-export const MAX_SCHEMA_PROPERTIES = 128;
-export const MAX_SCHEMA_DEPTH = 12;
-export const MAX_ENUM_ITEMS = 64;
-export const MAX_STRING_LENGTH = 4096;
+import { STATE_KEYWORDS, STATE_TYPES, MAX_SCHEMA_PROPERTIES, MAX_SCHEMA_DEPTH, MAX_ENUM_ITEMS, MAX_STRING_LENGTH } from "./metadata.generated";
+export { MAX_SCHEMA_PROPERTIES, MAX_SCHEMA_DEPTH, MAX_ENUM_ITEMS, MAX_STRING_LENGTH };
+export const STATE_SCHEMA_KEYWORDS = new Set<string>(STATE_KEYWORDS);
+export const SCHEMA_TYPES = new Set<string>(STATE_TYPES);
 
 export interface StateContract {
   id?: string;

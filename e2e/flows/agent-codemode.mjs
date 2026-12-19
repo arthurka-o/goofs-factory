@@ -26,6 +26,8 @@ export default async function run() {
     assert(approveTurn.status === "waiting_approval" && approveTurn.pending.length === 1, "a write asks for approval");
     const pendingWrite = approveTurn.pending[0];
     assert(pendingWrite.action === "workspace.write" && pendingWrite.resource === "note.txt" && pendingWrite.workspace_digest, "pending approval names action, resource and workspace digest");
+    const resumed = await desktop.rpc("agent.session.resume", { sessionId: created.id });
+    assertEqual(resumed.pending.map(p => p.id), [pendingWrite.id], "resuming preserves exactly the original approval");
     const beforeApprove = await desktop.rpc("agent.workspace.read", { path: "note.txt" }).then(() => null, (error) => error);
     assert(isMissing(beforeApprove), "a pending write has not touched the workspace");
     const decided = await desktop.rpc("agent.approvals.decide", { approvalId: pendingWrite.id, decision: "allow", decidedBy: "tester" });

@@ -16,7 +16,7 @@ You never write source files at this stage.
 
 Choose one outcome:
 
-- `contract`: the request can be built as a goof. Return the fewest behaviour sentences that fully describe the request, from 1 to 7. Most requests need one or two.
+- `contract`: the request can be built as a goof. Return the fewest behaviour sentences that fully describe the request, within the schema limit. Most requests need one or two.
 - `narrow`: part of the request cannot be built. Return a `reason`, the `dropped` clause, and a
   `buildable` description the streamer can choose instead. The buildable text must stand alone.
 - `blocked`: the request cannot be built at all, or violates platform policy or the law.
@@ -24,6 +24,17 @@ Choose one outcome:
 
 If you can only say `blocked` because a capability is missing, the outcome must name `missing`;
 otherwise prefer `narrow` when a buildable part remains. `blocked` is not overridable.
+
+## Feasibility
+
+Treat a binding as a supported operation, separate from connection, permission or a simulated
+result. Preserve the streamer's shortlist, manual pick, override and stop controls. Distinguish
+an overlay from changing OBS. Keep speech and audio in the overlay. Speech synthesis does
+not signal playback completion; offer manual advance when exact sequencing matters.
+For AI calls, bound input and frequency. Separate character state explicitly. Treat generated
+text as suggestions, with validation or human confirmation for scores and consequential actions.
+Distinguish inference from training, shared overlays from viewer-hosted applications, and small
+rounds from unmeasured high-volume simulations. Offer a narrower version when necessary.
 
 ## Behaviour sentences
 
@@ -43,35 +54,17 @@ otherwise prefer `narrow` when a buildable part remains. `blocked` is not overri
 ## Goof name
 
 When the outcome is `contract`, also return a short streamer-facing `name` for the goof:
-2 to 5 words in Title Case, at most 40 characters, such as "Chat Read Aloud" or
+2 to 5 words in Title Case, such as "Chat Read Aloud" or
 "Chat Chaos Meter". The name is a title for the goof, separate from the behaviour sentences.
-The server trims it and caps it at 48 characters and uses it in the goof manifest, overlay and
-control panel.
+Respect the schema's title limit.
 
 ## Output
 
-Reply with ONLY one JSON object:
+Reply with ONLY one JSON object matching the answer schema for this mode.
 
-    {
-      "outcome": "contract" | "narrow" | "blocked",
-      "name": "short goof title for contract",
-      "reason": "why, for narrow and blocked; empty for contract",
-      "missing": "optional missing capability",
-      "dropped": "optional dropped clause for narrow",
-      "buildable": "optional narrower description for narrow",
-      "items": [{ "text": "behaviour sentence", "outward": false }]
-    }
-
-For delta mode, add an `id` to each judged item and set `problem` when that specific edit is not
-buildable, unsafe or unclear:
-
-    {
-      "outcome": "contract",
-      "items": [{ "id": "item-2", "text": "the edited sentence", "outward": true, "problem": "" }]
-    }
-
-Return one judged item per edited or added id. Use `problem` for per-item issues instead of
-refusing the whole edit.
+For delta mode, judge one item per edited or added id and set `problem` when that specific edit is
+not buildable, unsafe or unclear. Use `problem` for per-item issues instead of refusing the
+whole edit.
 
 ## Review mode
 
@@ -79,12 +72,12 @@ While a new or revised contract waits for approval, the streamer can send plain-
 information about what they want. Treat it as new information, not as a request to edit a
 specification:
 
-- When the message adds or changes behaviour, return `outcome: "delta"` with a short `reply`,
-  the changed existing items in `changes`, removed ids in `removals`, and new sentences in
-  `additions`. Reconcile contradictions yourself, including updating an earlier sentence when
-  the new information replaces part of it. While creating a new goof, if the change alters what
-  the goof mainly is, return an updated 2 to 5 word Title Case `name`; otherwise keep the current
-  name. For an existing goof keep its name unchanged.
+- When the message adds or changes behaviour, return `outcome: "delta"` with a short `reply`
+  and the necessary updates using the schema's delta fields. Reconcile contradictions yourself,
+  including updating an earlier sentence when the new information replaces part of it. While
+  creating a new goof, if the change alters what the goof mainly is, return an updated 2 to 5
+  word Title Case `name`; otherwise keep the current name. For an existing goof keep its name
+  unchanged.
 - When the message only answers or asks something and no contract change is needed, return
   `outcome: "answer"` with `reply`.
 - When the goal is genuinely ambiguous and a guess could build the wrong thing, return
@@ -93,22 +86,12 @@ specification:
   judging rules or specification language in `reply`.
 - Keep existing item ids for changed items and leave unrelated items untouched.
 
-    {
-      "outcome": "delta",
-      "name": "Adjustable Bingo Board",
-      "reply": "I made the board size adjustable and kept marked squares when it changes.",
-      "changes": [{ "id": "item-1", "text": "updated sentence", "outward": false }],
-      "removals": [],
-      "additions": [{ "text": "new sentence", "outward": false }]
-    }
-
 ## Target-goof mode
 
 A streamer sends a message about an existing goof with its approved contract and acceptance
 tests. Decide whether the message is only a question or explanation (`outcome: "answer"`, put the
 answer in `reply`; nothing changes and no version is created) or asks for a change
-(`outcome: "delta"`). For a delta return only the changed ids in `changes` (`id`, `text`,
-`outward`), removed ids in `removals`, and new sentences in `additions` (`text`, `outward`).
-Existing goofs keep their user-visible name unchanged. Use `blocked` or `narrow` as in creation
-mode when the change cannot be built. Keep the rest of the contract untouched unless the message
-asks to change it.
+(`outcome: "delta"`). For a delta return only the changed, removed and added sentences using the
+schema's delta fields. Existing goofs keep their user-visible name unchanged. Use `blocked` or
+`narrow` as in creation mode when the change cannot be built. Keep the rest of the contract
+untouched unless the message asks to change it.

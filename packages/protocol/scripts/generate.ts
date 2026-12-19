@@ -4,9 +4,11 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSy
 import { dirname, join, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
+import { sdkSurface } from "./sdkSurface.ts"
 import { walkSchema } from "../src/bounded.ts"
 import { httpEndpoints } from "../src/http.ts"
 import {
+  STATE_KEYWORDS, STATE_TYPES, MAX_SCHEMA_PROPERTIES, MAX_SCHEMA_DEPTH, MAX_ENUM_ITEMS, CONTROL_KINDS, MAX_CONTROLS, MAX_CONTROL_OPTIONS,
   COMPONENT_CATALOG,
   HOST_ACTIONS,
   HOST_BINDINGS,
@@ -235,6 +237,22 @@ const buildArtifacts = (): Map<string, string> => {
   artifacts.set("../harness/prompts/view.md", emitViewPrompt(COMPONENT_CATALOG))
   artifacts.set("../harness/prompts/panel.md", emitPanelPrompt(PANEL_NODE_KINDS))
 
+  const sdk = (file: string) => readFileSync(join(packageRoot, "../goof-sdk/src", file + ".ts"), "utf8")
+  const logic = sdk("logic")
+  const header = "<!-- Generated from SDK declarations and protocol metadata. -->\n"
+  artifacts.set("../harness/prompts/testing.md",
+    header + "# Scenario and event types\n\n```ts\n" +
+    sdkSurface([logic, sdk("testing")], ["Scenario"]) + "\n```\n")
+  artifacts.set("../harness/prompts/surface.md", [
+    header + "# Host contracts",
+    "State schema keywords: " + STATE_KEYWORDS.join(", "),
+    "State types: " + STATE_TYPES.join(", "),
+    `Maximum depth ${MAX_SCHEMA_DEPTH}, properties ${MAX_SCHEMA_PROPERTIES}, enum entries ${MAX_ENUM_ITEMS}.`,
+    `Control kinds: ${CONTROL_KINDS.join(", ")}. Maximum controls ${MAX_CONTROLS}, options ${MAX_CONTROL_OPTIONS}.`,
+    "```ts",
+    sdkSurface([logic], ["GoofContext"]),
+    "```", "",
+  ].join("\n"))
   const manifest: Record<string, unknown> = {
     generator: "packages/protocol/scripts/generate.ts",
     generated: true,

@@ -493,6 +493,22 @@ async function caseValidationFeedbackAndMetrics() {
   );
 }
 
+async function caseIncompleteBuild() {
+  await withDesktop(
+    { interpret: [contractAnswer()], acceptance: [TWO_CHAT_TEST] },
+    Array.from({ length: 3 }, () => ({ message: "I am done" })),
+    async (desktop) => {
+      const job = await desktop.rpc("creation.start", { description: "chats raise the score" });
+      await waitStage(desktop, job.id, "awaiting_contract");
+      await desktop.rpc("creation.approve", { jobId: job.id });
+      const failed = await waitStage(desktop, job.id, "failed");
+      assertEqual(failed.error?.tag, "incomplete_build", "text-only stops do not masquerade as verifier failures");
+      const { events } = await desktop.rpc("creation.events", { jobId: job.id });
+      assert(!events.some(event => event.kind === "verification"), "the untouched starter never goes to verification");
+    }
+  );
+}
+
 async function caseStuck() {
   await withDesktop(
     { interpret: [contractAnswer()], acceptance: [{ source: TWO_CHAT_TEST }] },
@@ -1054,6 +1070,7 @@ export default async function run() {
   await caseAcceptanceRetryFailure();
   await caseBuildRepairAndDeniedTestWrite();
   await caseValidationFeedbackAndMetrics();
+  await caseIncompleteBuild();
   await caseStuck();
   await caseBudgetStop();
   await caseCancel();

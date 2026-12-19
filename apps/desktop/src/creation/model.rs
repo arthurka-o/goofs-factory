@@ -10,7 +10,6 @@ use crate::core::AppCore;
 use crate::desktop::complete_llm_with;
 use crate::goofs::error::{GoofError, GoofResult};
 use crate::integrations::usage::UsageLedger;
-use crate::model_broker::authoring_reference;
 
 /// The model stage that is asking.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -257,17 +256,18 @@ fn scripted_title(prompt: &str) -> String {
     }
 }
 
-/// Reads a creation prompt, preferring the staged profile resources.
-pub fn prompt(core: &AppCore, file: &str, bundled: &str) -> String {
-    let path = core.paths().resources.join("prompts/creation").join(file);
-    std::fs::read_to_string(path).unwrap_or_else(|_| bundled.to_string())
+pub fn interpret_system(kind: super::interpret::AnswerKind) -> String {
+    let policy = include_str!("../../../../packages/harness/prompts/creation/interpret.md");
+    let schema = super::interpret::answer_schema(kind);
+    format!(
+        "You are the Goofs Factory creation interpreter.\n\n{policy}\n\nReturn a JSON object matching this schema:\n{schema}"
+    )
 }
 
-/// The system prompt of one creation stage, including the authoring reference.
-pub fn system_prompt(core: &AppCore, file: &str, bundled: &str, header: &str) -> String {
-    let stage = prompt(core, file, bundled);
-    let reference = authoring_reference(core);
-    format!("{header}\n\n{stage}\n\n# Authoring reference\n{reference}")
+pub fn acceptance_system() -> String {
+    let policy = include_str!("../../../../packages/harness/prompts/creation/acceptance.md");
+    let testing = include_str!("../../../../packages/harness/prompts/testing.md");
+    format!("You author the frozen acceptance tests of a goof.\n\n{policy}\n\n{testing}")
 }
 
 /// Extracts the first JSON object from a model reply.

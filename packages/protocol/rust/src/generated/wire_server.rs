@@ -22,11 +22,24 @@ pub enum GatewayOperation {
 pub struct GatewayMessage {
     pub role: GatewayMessageRole,
     pub content: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_calls: Option<Vec<GatewayToolCall>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_call_id: Option<String>,
 }
 
 impl GatewayMessage {
     pub fn validate(&self) -> Result<(), ContractError> {
-        check_string(&self.content, "content", 1, 65536)?;
+        check_string(&self.content, "content", 0, 65536)?;
+        if let Some(value) = &self.tool_calls {
+            check_array_len(&value, "toolCalls", 64)?;
+            for item in value.iter() {
+                item.validate().map_err(|error| error.prefix("toolCalls"))?;
+            }
+        }
+        if let Some(value) = &self.tool_call_id {
+            check_string(value, "toolCallId", 1, 256)?;
+        }
         Ok(())
     }
 }
@@ -54,12 +67,17 @@ impl GatewayTool {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct GatewayToolCall {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
     pub name: String,
     pub arguments: serde_json::Value,
 }
 
 impl GatewayToolCall {
     pub fn validate(&self) -> Result<(), ContractError> {
+        if let Some(value) = &self.id {
+            check_string(value, "id", 1, 256)?;
+        }
         check_string(&self.name, "name", 1, 64)?;
         check_json_value(&self.arguments, "arguments")?;
         Ok(())
@@ -907,6 +925,8 @@ pub enum GatewayMessageRole {
     User,
     #[serde(rename = "assistant")]
     Assistant,
+    #[serde(rename = "tool")]
+    Tool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

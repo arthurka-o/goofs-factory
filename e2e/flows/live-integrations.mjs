@@ -42,13 +42,62 @@ function makeToneWav(freq = 440, seconds = 0.1, rate = 8000) {
   return bytes;
 }
 
+const RAW_DSML_CALL = '<｜DSML｜ calls>\n<｜DSML｜ invoke name="list_files">\n<｜DSML｜ parameter name="path" string="true">.</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls>';
+const WRAPPED_DSML_CALL = '<｜DSML｜ calls>\n<｜DSML｜ invoke name="tool_calls">\n<｜DSML｜ parameter name="tool_calls" string="true">[{"tool":"list_files","path":"."}]</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls>';
+const JSON_TOOL_CALLS_TEXT = JSON.stringify({ message: "json tool handled", tool_calls: [{ tool: "list_files", path: "." }] });
+const CODEMODE_TEXT = JSON.stringify({ codemode: "workspace.list({ path: \".\" })" });
+
+// In catalog order. These fixtures test production prompt assembly and answer handling, not model judgment.
+const catalog = [
+  ["Collect guesses for 30 seconds, then pick once with AI.", "llm.complete", "After 30 seconds AI commits one guess."],
+  ["Turn army suggestions into one spoken AI order.", "tts.speak", "The general speaks one order per round."],
+  ["Let me shortlist invasion plans and override the vote.", "controls.update", "The host can override the voted shortlist."],
+  ["Run three adventurers with guaranteed private character memory.", "llm.complete", "Track three separate character summaries.", "guaranteed private memory"],
+  ["Wait for playback to finish before the next debater speaks.", "tts.speak", "The host advances or stops each speaker.", "playback completion signal"],
+  ["Guarantee typed AI scores for each joke.", "llm.complete", "Show a suggested score for host approval.", "guaranteed typed runtime scores"],
+  ["Run a comic script with automatic speech completion cues.", "tts.speak", "Advance each line manually.", "speech completion cues"],
+  ["Remember who owns each chess piece across turns.", "state.write", "Each piece retains its viewer owner."],
+  ["Simulate 100000 simultaneous players at 60 fps.", "state.write", "Run a small bracket in rounds.", "unmeasured throughput"],
+  ["Host a separate web page per player for a password race.", "state.write", "Run a shared chat puzzle with a scoreboard.", "viewer web hosting"],
+  ["Close a curtain above 8000 viewers and reopen below 8000.", "twitch.stream.read", "Close above 8000 and reopen below 8000."],
+  ["Let me pick chat suggestions, place bingo squares, mark and reset.", "controls.update", "The host picks, places, marks and resets squares."],
+  ["Let chat switch OBS scenes with host approval, cooldown and undo.", "obs.scene.switch", "The host approves scene switches with cooldown and undo."],
+  ["Rewrite one chat message per minute with AI.", "llm.complete", "Rewrite at most one message each minute."],
+  ["Train a model on my chat archive.", "llm.complete", "Rewrite selected samples at inference time.", "model training"],
+  ["Train on past videos and direct my stream.", "obs.scene.switch", "Suggest scene changes for human approval.", "video training"],
+];
+
+async function checkCatalog(desktop, calls) {
+  for (const [description, binding, text, dropped] of catalog) {
+    const job = await desktop.rpc("creation.start", { description });
+    const ready = await waitFor(async () => {
+      const current = await desktop.rpc("creation.get", { jobId: job.id });
+      return ["failed", "blocked", "awaiting_contract"].includes(current.stage) ? current : null;
+    }, { label: description });
+    const request = calls.map(call => JSON.parse(call.body)).find(body =>
+      body.messages?.some(m => m.content?.includes("Streamer request:\n" + description)));
+    assert(request && !request.tools?.length, "interpretation is tool-free: " + description);
+    const system = request.messages.find(m => m.role === "system").content;
+    const schema = JSON.parse(system.split("Return a JSON object matching this schema:\n").at(-1));
+    assertEqual(schema.properties.outcome.enum, ["contract", "narrow", "blocked"], "creation outcomes");
+    const prompt = request.messages.find(m => m.role === "user").content;
+    const bindings = JSON.parse(prompt.split("Available host bindings:\n")[1].split("\n\nAvailable TTS:")[0]);
+    assert(bindings.some(b => b.id === binding && b.surface), "available capability: " + binding);
+    assertEqual(ready.stage, dropped ? "blocked" : "awaiting_contract", description);
+    if (dropped) {
+      assert(!ready.contract && ready.result.dropped === dropped && ready.result.buildable === text, "narrowing needs a choice");
+    } else {
+      assertEqual(ready.contract.items.map(i => i.text), [text], "approved mechanics stay distinct");
+    }
+    await desktop.rpc("creation.cancel", { jobId: job.id });
+  }
+}
+
 async function startSlowLlm() {
   const port = await freePort();
   let release = () => {};
   const gate = new Promise((resolve) => { release = resolve; });
   let started = false;
-  let dsmlCalls = 0;
-  let wrappedDsmlCalls = 0;
   let nativeCalls = 0;
   const calls = [];
   const ttsCalls = [];
@@ -75,34 +124,52 @@ async function startSlowLlm() {
       let content = "slow completion";
       let toolCalls = null;
       let finishReason = "stop";
-      if (body.includes("Goofs Factory agent")) {
-        if (body.includes("use native tool")) {
+      const sample = catalog.find(([description]) => body.includes(description));
+      if (sample) {
+        const [, binding, text, dropped] = sample;
+        content = !body.includes("Streamer request:") ? "Catalog Example" : JSON.stringify(dropped
+          ? { outcome: "narrow", reason: "Unavailable: " + dropped, dropped, buildable: text }
+          : { outcome: "contract", name: "Catalog Example", items: [{ text, outward: !["controls.update", "state.write"].includes(binding) }] });
+      } else if (body.includes("Goofs Factory agent")) {
+        if (body.includes("invalid batch:")) {
+          const call = { id: "original", type: "function", function: { name: "list_files", arguments: '{"path":"."}' } };
+          const second = structuredClone(call);
+          if (body.includes("invalid batch: scope")) second.function.name = "delete";
+          if (body.includes("invalid batch: arguments")) second.function.arguments = "[]";
+          if (!body.includes("invalid batch: duplicate")) second.id = "second";
+          toolCalls = [call, second];
+          content = null;
+          finishReason = "tool_calls";
+        } else if (body.includes("use native tool")) {
           nativeCalls += 1;
           if (nativeCalls === 1) {
             content = null;
-            toolCalls = [{
-              id: "call_1",
-              type: "function",
-              function: { name: "list_files", arguments: JSON.stringify({ path: "." }) },
-            }];
+            toolCalls = [
+              {
+                id: "call_batch_1",
+                type: "function",
+                function: { name: "list_files", arguments: JSON.stringify({ path: "." }) },
+              },
+              {
+                id: "call_batch_2",
+                type: "function",
+                function: { name: "list_files", arguments: JSON.stringify({ path: "." }) },
+              },
+            ];
             finishReason = "tool_calls";
           } else {
-            content = JSON.stringify({ message: "native tool handled" });
+            content = "native tool handled";
           }
         } else if (body.includes("use raw dsml tool")) {
-          content = '<｜DSML｜ calls>\n<｜DSML｜ invoke name="list_files">\n<｜DSML｜ parameter name="path" string="true">.</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls>';
+          content = RAW_DSML_CALL;
         } else if (body.includes("use wrapped dsml tool")) {
-          wrappedDsmlCalls += 1;
-          content = wrappedDsmlCalls === 1
-            ? '<｜DSML｜ calls>\n<｜DSML｜ invoke name="tool_calls">\n<｜DSML｜ parameter name="tool_calls" string="true">[{"tool":"list_files","path":"."}]</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls>'
-            : JSON.stringify({ message: "wrapped dsml handled" });
-        } else if (body.includes("use dsml tool")) {
-          dsmlCalls += 1;
-          content = dsmlCalls === 1
-            ? '<｜DSML｜ calls>\n<｜DSML｜ invoke name="list_files">\n<｜DSML｜ parameter name="path" string="true">.</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls>'
-            : JSON.stringify({ message: "dsml tool handled" });
+          content = WRAPPED_DSML_CALL;
+        } else if (body.includes("use json tool calls")) {
+          content = JSON_TOOL_CALLS_TEXT;
+        } else if (body.includes("use codemode text")) {
+          content = CODEMODE_TEXT;
         } else {
-          content = JSON.stringify({ message: "broker agent reply" });
+          content = "broker agent reply";
         }
       } else if (body.includes("direct tool probe")) {
         content = null;
@@ -481,7 +548,47 @@ export default async function run() {
     const nativeTurn = await desktop.rpc("agent.session.message", { sessionId: nativeSession.id, content: "use native tool" });
     assert(nativeTurn.status === "completed" && nativeTurn.messages.some((message) => message.role === "assistant" && message.content === "native tool handled"), "the release agent broker handles structured provider tool calls");
     const nativeHistory = await desktop.rpc("agent.session.get", { sessionId: nativeSession.id });
-    assert(nativeHistory.messages.some((message) => message.role === "tool" && message.content.includes("workspace.list") && message.content.includes('"ok":true')), "the structured tool call runs the workspace tool");
+    const nativeResults = nativeHistory.messages.filter((message) => message.role === "tool");
+    assert(nativeResults.length === 2, "both calls in one assistant batch run and persist results");
+    assert(nativeResults.every((message) => message.content.includes("workspace.list") && message.content.includes('"ok":true')), "the structured tool calls run the workspace tool");
+    const nativeRequests = slowLlm.calls.filter((call) => call.body.includes("use native tool")).map((call) => JSON.parse(call.body));
+    assert(nativeRequests.length === 2, "one assistant batch leads to one follow-up request");
+    const firstNativeMessages = nativeRequests[0].messages;
+    assertEqual(firstNativeMessages.map((message) => message.role), ["system", "user"], "the first native request carries the system and initial user message");
+    const firstUserMessages = firstNativeMessages.filter((message) => message.role === "user");
+    assert(firstUserMessages.length === 1 && firstUserMessages[0].content === "use native tool", "the first native request carries the initial user once");
+    const secondNativeMessages = nativeRequests[1].messages;
+    assertEqual(secondNativeMessages.map((message) => message.role), ["system", "user", "assistant", "tool", "tool"], "the follow-up keeps the assistant batch and both results in native roles");
+    const secondUserMessages = secondNativeMessages.filter((message) => message.role === "user");
+    assert(secondUserMessages.length === 1 && secondUserMessages[0].content === "use native tool", "the follow-up keeps a single initial user message");
+    const assistantBatch = secondNativeMessages.find((message) => message.role === "assistant");
+    const secondCallIds = assistantBatch.tool_calls.map((call) => call.id);
+    assert(secondCallIds.length === 2 && secondCallIds[0] !== secondCallIds[1], "the follow-up preserves two distinct call IDs in one assistant batch");
+    for (const call of assistantBatch.tool_calls) {
+      assert(call.type === "function" && call.function?.name === "list_files" && JSON.parse(call.function.arguments).path === ".", "both batched calls are list_files for the root path");
+    }
+    const assistantIndex = secondNativeMessages.indexOf(assistantBatch);
+    const forwardedResults = secondNativeMessages.slice(assistantIndex + 1, assistantIndex + 3);
+    assert(forwardedResults.every((message) => message.role === "tool"), "the forwarded results use native tool roles");
+    assertEqual(forwardedResults.map((message) => message.tool_call_id), secondCallIds, "the follow-up links each result to its call ID in order");
+    assert(forwardedResults.every((message, index) => message.content === nativeResults[index].content), "the follow-up forwards exact tool results in order");
+    assert(forwardedResults.every((message) => {
+      const result = JSON.parse(message.content);
+      return result.tool === "workspace.list" && result.resource === "." && result.ok === true && result.value?.path === ".";
+    }), "the forwarded results are the exact workspace listings");
+    const serializedNativeMessages = JSON.stringify(secondNativeMessages);
+    assert(!serializedNativeMessages.includes("Earlier messages (context only):") && !serializedNativeMessages.includes("Tools allowed:") && !serializedNativeMessages.includes("Reply with ONLY one JSON object") && !serializedNativeMessages.includes("Each tool call is a JSON object"), "the follow-up uses native history without flattened history or JSON tool grammar");
+    const nativeToolNames = (request) => (request.tools || []).map((tool) => tool.function?.name).sort();
+    assertEqual(nativeToolNames(nativeRequests[0]), ["list_files", "read_file"], "the app agent sends only read_file and list_files tool definitions");
+    assertEqual(nativeToolNames(nativeRequests[1]), nativeToolNames(nativeRequests[0]), "the follow-up sends the same eligible tools");
+    assertEqual(nativeRequests[1].tools, nativeRequests[0].tools, "the follow-up sends the same tool definitions");
+    for (const [kind, code] of [["scope", "tool_unavailable"], ["arguments", "vendor_error"], ["duplicate", "vendor_error"]]) {
+      const session = await desktop.rpc("agent.session.create", { kind: "app", title: "invalid batch" });
+      const result = await desktop.rpc("agent.session.message", { sessionId: session.id, content: "invalid batch: " + kind }).catch(error => error);
+      assertEqual(result.code, code, "reject malformed batch: " + kind);
+      const saved = await desktop.rpc("agent.session.get", { sessionId: session.id });
+      assert(!saved.messages.some(m => m.role === "tool"), "invalid second call prevents the first from executing");
+    }
     const directTools = await desktop.rpc("llm.complete", {
       prompt: "direct tool probe",
       tools: [
@@ -494,28 +601,39 @@ export default async function run() {
     });
     assert(
       Array.isArray(directTools.toolCalls) &&
+        directTools.toolCalls.length === 1 &&
+        directTools.toolCalls[0].id === "call_direct" &&
         directTools.toolCalls[0].name === "list_files" &&
         directTools.toolCalls[0].arguments.path === ".",
-      "structured provider tool calls cross the LLM boundary"
+      "structured provider tool calls cross the LLM boundary with their call ID"
     );
     assert(
       slowLlm.calls.some((call) => call.body.includes('"tools"') && call.body.includes('"list_files"')),
       "tool definitions are sent to the vendor in native format"
     );
-    const dsmlSession = await desktop.rpc("agent.session.create", { kind: "app", title: "dsml agent" });
-    const dsmlTurn = await desktop.rpc("agent.session.message", { sessionId: dsmlSession.id, content: "use dsml tool" });
-    assert(dsmlTurn.status === "completed" && dsmlTurn.messages.some((message) => message.role === "assistant" && message.content === "dsml tool handled"), "the DeepSeek fallback parses DSML tool calls");
-    const dsmlHistory = await desktop.rpc("agent.session.get", { sessionId: dsmlSession.id });
-    assert(dsmlHistory.messages.some((message) => message.role === "tool" && message.content.includes("workspace.list") && message.content.includes('"ok":true')), "the parsed DSML call runs the workspace tool");
-    const wrappedSession = await desktop.rpc("agent.session.create", { kind: "app", title: "wrapped dsml agent" });
-    const wrappedTurn = await desktop.rpc("agent.session.message", { sessionId: wrappedSession.id, content: "use wrapped dsml tool" });
-    assert(wrappedTurn.status === "completed" && wrappedTurn.messages.some((message) => message.role === "assistant" && message.content === "wrapped dsml handled"), "the DeepSeek fallback parses wrapped DSML tool calls");
+    const inertCases = [
+      { title: "raw dsml agent", prompt: "use raw dsml tool", text: RAW_DSML_CALL },
+      { title: "wrapped dsml agent", prompt: "use wrapped dsml tool", text: WRAPPED_DSML_CALL },
+      { title: "json tool calls agent", prompt: "use json tool calls", text: JSON_TOOL_CALLS_TEXT },
+      { title: "codemode text agent", prompt: "use codemode text", text: CODEMODE_TEXT },
+    ];
+    for (const item of inertCases) {
+      const inertSession = await desktop.rpc("agent.session.create", { kind: "app", title: item.title });
+      const inertTurn = await desktop.rpc("agent.session.message", { sessionId: inertSession.id, content: item.prompt });
+      assert(inertTurn.status === "completed" && (inertTurn.codemodes || []).length === 0 && inertTurn.messages.some((message) => message.role === "assistant" && message.content === item.text), "DeepSeek keeps " + item.prompt + " as literal assistant text");
+      const inertHistory = await desktop.rpc("agent.session.get", { sessionId: inertSession.id });
+      assertEqual(inertHistory.messages.map((message) => message.role), ["user", "assistant"], "DeepSeek inert text runs no tools or codemode: " + item.prompt);
+    }
     await desktop.rpc("settings.set", { key: "integration.llm.model", value: "gpt-4o-mini" });
     const plainSession = await desktop.rpc("agent.session.create", { kind: "app", title: "plain dsml agent" });
     const plainTurn = await desktop.rpc("agent.session.message", { sessionId: plainSession.id, content: "use raw dsml tool" });
-    assert(plainTurn.status === "completed" && plainTurn.messages.some((message) => message.role === "assistant" && message.content.includes("<｜DSML｜")), "non-DeepSeek models keep DSML text as a plain message");
+    assert(plainTurn.status === "completed" && plainTurn.messages.some((message) => message.role === "assistant" && message.content === RAW_DSML_CALL), "non-DeepSeek models keep DSML text as a plain message");
     const plainHistory = await desktop.rpc("agent.session.get", { sessionId: plainSession.id });
     assert(!plainHistory.messages.some((message) => message.role === "tool" && message.content.includes("workspace.list")), "non-DeepSeek models do not execute leaked DSML as tools");
+    const changed = await desktop.rpc("agent.session.message", {sessionId: nativeSession.id, content: "route change probe"}).catch(error => error);
+    assert(changed.code === "route_changed", "a session stays on its original route");
+    assert(!slowLlm.calls.some(c => c.body.includes("route change probe")), "route mismatch stops before forwarding history");
+    await checkCatalog(desktop, slowLlm.calls);
     const contractSource = join(repoRoot, "e2e", "fixtures", "contract-violation");
     const contractDest = join(desktop.profile, "workspace", "goofs", "contract-violation");
     mkdirSync(contractDest, { recursive: true });

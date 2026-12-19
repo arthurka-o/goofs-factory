@@ -445,12 +445,24 @@
           "enum": [
             "system",
             "user",
-            "assistant"
+            "assistant",
+            "tool"
           ]
         },
         "content": {
           "type": "string",
-          "maxLength": 65536,
+          "maxLength": 65536
+        },
+        "toolCalls": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GatewayToolCall"
+          },
+          "maxItems": 64
+        },
+        "toolCallId": {
+          "type": "string",
+          "maxLength": 256,
           "minLength": 1
         }
       },
@@ -459,7 +471,7 @@
         "content"
       ],
       "additionalProperties": false,
-      "maxProperties": 2
+      "maxProperties": 4
     },
     "GatewayOperation": {
       "type": "string",
@@ -610,6 +622,11 @@
     "GatewayToolCall": {
       "type": "object",
       "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 256,
+          "minLength": 1
+        },
         "name": {
           "type": "string",
           "maxLength": 64,
@@ -624,7 +641,7 @@
         "arguments"
       ],
       "additionalProperties": false,
-      "maxProperties": 2
+      "maxProperties": 3
     },
     "GatewayUsage": {
       "type": "object",

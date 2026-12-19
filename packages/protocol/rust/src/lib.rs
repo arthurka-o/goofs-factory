@@ -1,5 +1,7 @@
 //! Goofs Factory protocol contracts.
 
+mod conversation;
+pub use conversation::{openai_message, validate_conversation};
 pub mod error;
 pub mod generated;
 
