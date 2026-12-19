@@ -28,6 +28,10 @@ export default async function run() {
 
     const loaded = await waitSnapshot((snap) => snap.goofs.length >= 2, "Rune UI bridge initial snapshot");
     assert(loaded.goofs.some((goof) => goof.id === "chat-chaos-meter" && goof.origin === "curated" && goof.readOnly), "the Rune UI lists curated goofs as read-only");
+    assert(Array.isArray(loaded.elements) && loaded.elements.length > 0, "the snapshot carries structured element rows");
+    const libraryRow = loaded.elements.find((element) => element.role === "button" && element.name === "Library");
+    assert(libraryRow && libraryRow.path && Array.isArray(libraryRow.rect) && libraryRow.focusable === true && libraryRow.disabled === false, "element rows carry stable selectors, roles and state");
+    assert(loaded.a11y && Array.isArray(loaded.a11y.issues) && loaded.a11y.issues.length === 0, "the snapshot carries a clean structured a11y audit");
     assert(loaded.texts.join("\n").includes("Goofs Factory") && loaded.texts.join("\n").includes("Library"), "the Rune runtime renders the window chrome and sidebar");
     assert(loaded.texts.join("\n").includes("Hello! Ask me to create something for you"), "the dashboard shows the turtle hero prompt");
     assertA11y(loaded, "Dashboard");
@@ -50,7 +54,7 @@ export default async function run() {
     assert(overlay.toast.detail.includes("/obs/ui-ccm"), "opening the overlay in test mode reports its URL without spawning a browser");
     await desktop.rpc("ui.click", { target: "Dismiss" });
 
-    await desktop.rpc("ui.click", { target: "Alerts" });
+    await desktop.rpc("ui.click", { target: "key:alerts-toggle" });
     const alertsOpen = await waitSnapshot((snap) => snap.alertsOpen === true ? snap : null, "alerts bell opens the popover");
     assert(alertsOpen.texts.includes("Alerts"), "the alerts popover renders its title");
     await desktop.rpc("ui.click", { target: "Close alerts" });
@@ -163,7 +167,7 @@ export default async function run() {
     await desktop.rpc("ui.click", { target: "Cancel" });
     await waitSnapshot((snap) => snap.confirm === null ? snap : null, "rotate key cancelled");
 
-    const library = await clickWait("Library", (snap) => snap.screen === "Library", "sidebar Library");
+    const library = await clickWait("role:button:Library", (snap) => snap.screen === "Library", "sidebar Library by role selector");
     assert(library.texts.includes("Import"), "Library exposes the import action");
     const importOpen = await clickWait("Import", (snap) => snap.texts.includes("Import a goof") ? snap : null, "Library opens the import form");
     assert(importOpen.texts.includes("Import goof"), "Library import form exposes the path action");

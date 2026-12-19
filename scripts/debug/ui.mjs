@@ -85,7 +85,55 @@ function dumpUiState(snapshot, secrets) {
       status: instance.status,
       state: instance.state,
     })),
+    elements: (snapshot.elements ?? []).slice(0, 120).map((element) => ({
+      key: element.key ?? null,
+      role: element.role ?? null,
+      testId: element.testId ?? null,
+      name: element.name ?? null,
+      focused: Boolean(element.focused),
+      disabled: Boolean(element.disabled),
+      rect: element.rect ?? null,
+    })),
+    a11y: snapshot.a11y ?? null,
   }, secrets);
+}
+
+function elementChecks(snapshot, spec) {
+  const matchers = Array.isArray(spec) ? spec : [spec];
+  const elements = snapshot.elements ?? [];
+  return matchers.every((matcher) => elements.some((element) => matches(element, matcher)));
+}
+
+function matchesWait(snapshot, action) {
+  if (action.expect !== undefined && !matches(snapshot, action.expect)) return false;
+  if (action.notExpect !== undefined && matches(snapshot, action.notExpect)) return false;
+  if (action.textsInclude !== undefined) {
+    const wanted = Array.isArray(action.textsInclude) ? action.textsInclude : [action.textsInclude];
+    const texts = snapshot.texts ?? [];
+    for (const expected of wanted) {
+      if (!texts.some((text) => String(text).includes(String(expected)))) return false;
+    }
+  }
+  if (action.textsExclude !== undefined) {
+    const banned = Array.isArray(action.textsExclude) ? action.textsExclude : [action.textsExclude];
+    const texts = snapshot.texts ?? [];
+    for (const expected of banned) {
+      if (texts.some((text) => String(text).includes(String(expected)))) return false;
+    }
+  }
+  if (action.element !== undefined && !elementChecks(snapshot, action.element)) return false;
+  if (action.elementsAbsent !== undefined) {
+    const matchers = Array.isArray(action.elementsAbsent) ? action.elementsAbsent : [action.elementsAbsent];
+    const elements = snapshot.elements ?? [];
+    for (const matcher of matchers) {
+      if (elements.some((element) => matches(element, matcher))) return false;
+    }
+  }
+  if (action.a11yClean === true) {
+    const issues = snapshot.a11y?.issues ?? [];
+    if (issues.length > 0) return false;
+  }
+  return true;
 }
 
 function fixtureEnv(scenario, scenarioDir, profile) {
@@ -110,6 +158,11 @@ function fixtureEnv(scenario, scenarioDir, profile) {
 export async function runScenario(script, options = {}) {
   const file = scenarioPath(script);
   const scenario = JSON.parse(readFileSync(file, "utf8"));
+  if (scenario.network === true && !options.allowNetwork) {
+    const error = new Error("scenario " + (scenario.name ?? basename(file)) + " uses the network; pass --allow-network to run it");
+    error.code = "network_required";
+    throw error;
+  }
   const scenarioDir = dirname(file);
   const actions = Array.isArray(scenario.actions) ? scenario.actions : [];
   const profileMode = options.profile ?? scenario.profile ?? "new";
@@ -170,13 +223,15 @@ export async function runScenario(script, options = {}) {
           vars[action.name] = value;
         } else if (op === "waitFor") {
           await ensureUi();
-          if (!action.expect || typeof action.expect !== "object") throw new Error("waitFor needs an expect object");
+          const hasPredicate = ["expect", "notExpect", "textsInclude", "textsExclude", "element", "elementsAbsent", "a11yClean"].some((key) => action[key] !== undefined);
+          if (!hasPredicate) throw new Error("waitFor needs expect or another wait predicate");
+          if (action.expect !== undefined && (action.expect === null || typeof action.expect !== "object")) throw new Error("waitFor expect must be an object");
           const timeoutMs = action.timeoutMs ?? defaultTimeout;
           const started = Date.now();
           let matched = false;
           for (;;) {
             lastSnapshot = await desktop.rpc("ui.snapshot", { waitMs: action.waitMs ?? 100 });
-            if (matches(lastSnapshot, action.expect)) {
+            if (matchesWait(lastSnapshot, action)) {
               matched = true;
               break;
             }
@@ -184,7 +239,15 @@ export async function runScenario(script, options = {}) {
             await new Promise((resolvePromise) => setTimeout(resolvePromise, action.intervalMs ?? 25));
           }
           if (!matched) {
-            const error = new Error("timed out waiting for " + (action.label ?? JSON.stringify(action.expect)) + " after " + timeoutMs + "ms");
+            const label = action.label ?? JSON.stringify({
+              expect: action.expect,
+              textsInclude: action.textsInclude,
+              textsExclude: action.textsExclude,
+              element: action.element,
+              elementsAbsent: action.elementsAbsent,
+              a11yClean: action.a11yClean,
+            });
+            const error = new Error("timed out waiting for " + label + " after " + timeoutMs + "ms");
             error.state = dumpUiState(lastSnapshot, secrets);
             throw error;
           }

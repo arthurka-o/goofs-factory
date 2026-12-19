@@ -271,6 +271,40 @@ fn snapshot(rt: &mut Runtime<Ui>, wait_ms: u64) -> Value {
         .take(20)
         .collect();
     let interactive_count = interactive.len();
+    let element_rows: Vec<Value> = elements
+        .iter()
+        .filter(|element| {
+            !element.exiting
+                && element.rect[2] > 0.0
+                && element.rect[3] > 0.0
+                && element.test_id.as_deref() != Some("secure-field")
+        })
+        .take(400)
+        .map(|element| {
+            json!({
+                "key": element.key,
+                "path": element.path,
+                "role": element.role,
+                "testId": element.test_id,
+                "label": element.label,
+                "accessibleName": element.accessible_name,
+                "name": element
+                    .accessible_name
+                    .clone()
+                    .or_else(|| element.label.clone())
+                    .or_else(|| element.text.clone()),
+                "text": element.text,
+                "rect": element.rect,
+                "visible": element.visible,
+                "focused": element.focused,
+                "focusable": element.focusable,
+                "disabled": element.disabled,
+                "selected": element.item_selected,
+                "expanded": element.expanded,
+                "busy": element.busy,
+            })
+        })
+        .collect();
     let issues: Vec<Value> = rt
         .a11y_audit()
         .into_iter()
@@ -490,6 +524,7 @@ fn snapshot(rt: &mut Runtime<Ui>, wait_ms: u64) -> Value {
             "rollbackAvailable": update.rollback_available,
         })),
         "texts": texts,
+        "elements": element_rows,
         "controls": elements.iter().filter(|element| !element.exiting && element.focusable).map(|element| json!({
             "role": element.role,
             "name": element.accessible_name.clone().or_else(|| element.label.clone()).or_else(|| element.text.clone()),
@@ -591,12 +626,52 @@ fn resize_viewport(rt: &mut Runtime<Ui>, width: f32, height: f32) -> Result<Valu
     Ok(snapshot(rt, 20))
 }
 
-fn click_target(rt: &mut Runtime<Ui>, target: &str) -> Result<(), String> {
-    let elements = rt.elements();
+fn element_name_matches(element: &rune::ElementInfo, name: &str) -> bool {
+    element.text.as_deref() == Some(name)
+        || element.label.as_deref() == Some(name)
+        || element.accessible_name.as_deref() == Some(name)
+        || element
+            .text
+            .as_deref()
+            .is_some_and(|text| text.contains(name))
+        || element
+            .label
+            .as_deref()
+            .is_some_and(|label| label.contains(name))
+        || element
+            .accessible_name
+            .as_deref()
+            .is_some_and(|value| value.contains(name))
+}
+
+fn selector_index(elements: &[rune::ElementInfo], target: &str) -> Option<usize> {
     let visible = |element: &rune::ElementInfo| {
         !element.disabled && !element.exiting && element.rect[2] > 0.0 && element.rect[3] > 0.0
     };
-    let index = elements
+    if let Some(rest) = target.strip_prefix("testid:") {
+        return elements
+            .iter()
+            .position(|element| visible(element) && element.test_id.as_deref() == Some(rest));
+    }
+    if let Some(rest) = target.strip_prefix("key:") {
+        return elements
+            .iter()
+            .position(|element| visible(element) && element.key.as_deref() == Some(rest));
+    }
+    if let Some(rest) = target.strip_prefix("path:") {
+        return elements
+            .iter()
+            .position(|element| visible(element) && element.path == rest);
+    }
+    if let Some(rest) = target.strip_prefix("role:") {
+        let (role, name) = rest.split_once(':').unwrap_or((rest, ""));
+        return elements.iter().position(|element| {
+            visible(element)
+                && element.role == role
+                && (name.is_empty() || element_name_matches(element, name))
+        });
+    }
+    elements
         .iter()
         .position(|element| visible(element) && element.text.as_deref() == Some(target))
         .or_else(|| {
@@ -607,23 +682,16 @@ fn click_target(rt: &mut Runtime<Ui>, target: &str) -> Result<(), String> {
             })
         })
         .or_else(|| {
-            elements.iter().position(|element| {
-                visible(element)
-                    && (element
-                        .text
-                        .as_deref()
-                        .is_some_and(|text| text.contains(target))
-                        || element
-                            .label
-                            .as_deref()
-                            .is_some_and(|label| label.contains(target))
-                        || element
-                            .accessible_name
-                            .as_deref()
-                            .is_some_and(|name| name.contains(target)))
-            })
+            elements
+                .iter()
+                .position(|element| visible(element) && element_name_matches(element, target))
         })
-        .ok_or_else(|| format!("no visible Rune element carries {target}"))?;
+}
+
+fn click_target(rt: &mut Runtime<Ui>, target: &str) -> Result<(), String> {
+    let elements = rt.elements();
+    let index = selector_index(&elements, target)
+        .ok_or_else(|| format!("no visible Rune element matches {target}"))?;
     let target_path = elements[index].path.clone();
     scroll_into_view(rt, &target_path);
     let elements = rt.elements();
