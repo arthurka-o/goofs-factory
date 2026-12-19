@@ -13,7 +13,7 @@ use crate::agent::permissions::PermissionPolicy;
 use crate::agent::service::{BuildConfig, TurnLimits};
 use crate::agent::session::SessionKind;
 use crate::agent::tools::BuildScope;
-use crate::agent::{AgentModelBroker, AgentService};
+use crate::agent::{AgentModelBroker, AgentService, MessageRole, Session, SessionStatus};
 use crate::core::AppCore;
 use crate::goofs::error::{GoofError, GoofResult};
 use crate::goofs::jobs::{slugify, starter_files_for};
@@ -85,6 +85,7 @@ struct JobMeter {
 struct ActiveBuild {
     agent: AgentService,
     session_id: String,
+    token: Arc<()>,
 }
 
 /// The creation service of the desktop core.
@@ -1003,27 +1004,23 @@ impl CreationService {
 
     /// Cancels a non-terminal creation job and any live build session.
     pub fn cancel_job(&self, job_id: &str) -> GoofResult<CreationJob> {
-        let job = {
-            let _guard = self.lock();
-            let mut job = self.load_job(job_id)?;
-            if job.stage.is_terminal() {
-                return Err(
-                    GoofError::new("conflict", "the creation job has already finished")
-                        .with_path("stage"),
-                );
-            }
-            let now = now_ms();
-            job.transition(JobStage::Cancelled, now)?;
-            self.save_job(&job)?;
-            self.add_event(&job.id, "cancelled", json!({ "stage": "cancelled" }))?;
-            job
-        };
+        let _guard = self.lock();
+        let mut job = self.load_job(job_id)?;
+        if job.stage.is_terminal() {
+            return Err(
+                GoofError::new("conflict", "the creation job has already finished")
+                    .with_path("stage"),
+            );
+        }
+        let now = now_ms();
+        job.transition(JobStage::Cancelled, now)?;
+        self.save_job(&job)?;
+        self.add_event(&job.id, "cancelled", json!({ "stage": "cancelled" }))?;
         let active = self
             .active_builds
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .get(job_id)
-            .cloned();
+            .remove(job_id);
         if let Some(active) = active {
             let _ = active.agent.cancel_session(&active.session_id);
         }
@@ -1740,15 +1737,29 @@ impl CreationService {
     }
 
     fn run_build(&self, job_id: &str) -> GoofResult<()> {
-        let outcome = self.run_build_inner(job_id);
-        self.active_builds
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .remove(job_id);
+        let token = Arc::new(());
+        let outcome = self.run_build_inner(job_id, &token);
+        let _guard = self.lock();
+        let paused = outcome.is_ok()
+            && self
+                .load_job(job_id)
+                .is_ok_and(|job| job.stage == JobStage::Interrupted);
+        if !paused {
+            let mut active = self
+                .active_builds
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if active
+                .get(job_id)
+                .is_some_and(|entry| Arc::ptr_eq(&entry.token, &token))
+            {
+                active.remove(job_id);
+            }
+        }
         outcome
     }
 
-    fn run_build_inner(&self, job_id: &str) -> GoofResult<()> {
+    fn run_build_inner(&self, job_id: &str, token: &Arc<()>) -> GoofResult<()> {
         let job = self.job(job_id)?;
         if !matches!(job.stage, JobStage::Building | JobStage::Verifying) {
             return Ok(());
@@ -1830,7 +1841,8 @@ impl CreationService {
         let (session_id, fresh) = match existing_session {
             Some(id) => match agent.session(&id) {
                 Ok(session) => {
-                    let fresh = session.messages.is_empty();
+                    let fresh =
+                        session.status == SessionStatus::Idle && session.messages.is_empty();
                     (id, fresh)
                 }
                 Err(_) => {
@@ -1849,36 +1861,131 @@ impl CreationService {
                 (session.id, true)
             }
         };
-        self.merge_result(job_id, json!({ "sessionId": session_id }))?;
-        self.active_builds
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .insert(
-                job_id.to_string(),
-                ActiveBuild {
-                    agent: agent.clone(),
-                    session_id: session_id.clone(),
-                },
-            );
-        let mut turn_stopped: Option<String> = None;
+        {
+            let _guard = self.lock();
+            let mut job = self.load_job(job_id)?;
+            if !matches!(job.stage, JobStage::Building | JobStage::Verifying) {
+                return Ok(());
+            }
+            merge_result_value(&mut job.result, json!({ "sessionId": session_id }));
+            job.updated_at = now_ms();
+            self.save_job(&job)?;
+            self.active_builds
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .insert(
+                    job_id.to_string(),
+                    ActiveBuild {
+                        agent: agent.clone(),
+                        session_id: session_id.clone(),
+                        token: Arc::clone(token),
+                    },
+                );
+        }
+        let mut turn_stopped: Option<String>;
+        let mut turn_finished;
         if fresh {
             let source = build::read_acceptance(&candidate.source)?;
             let prompt = match &base_contract {
                 Some(base) => build::revision_user_prompt(&contract, base, &goof_id, &source),
                 None => build::user_prompt(&contract, &goof_id, &source),
             };
-            let turn = self.send_build_turn(&agent, &session_id, &prompt)?;
-            if turn.status == crate::agent::SessionStatus::Cancelled {
+            let Some(turn) = self.send_build_turn(job_id, &agent, &session_id, &prompt)? else {
+                return Ok(());
+            };
+            if turn.status == SessionStatus::Cancelled {
                 return Ok(());
             }
+            if turn.status == SessionStatus::WaitingApproval {
+                self.pause_build_for_approval(job_id)?;
+                return Ok(());
+            }
+            if turn.status == SessionStatus::Failed {
+                return Err(GoofError::new(
+                    "incomplete_build",
+                    "the builder session failed before submitting its work",
+                ));
+            }
+            turn_finished = turn_called_finish(&turn);
             turn_stopped = turn.stopped;
+        } else {
+            let turn = agent.resume(&session_id).map_err(agent_error)?;
+            match turn.status {
+                SessionStatus::Cancelled => return Ok(()),
+                SessionStatus::WaitingApproval => {
+                    self.pause_build_for_approval(job_id)?;
+                    return Ok(());
+                }
+                SessionStatus::Failed => {
+                    return Err(GoofError::new(
+                        "incomplete_build",
+                        "the builder session failed before submitting its work",
+                    ));
+                }
+                SessionStatus::Running if turn.messages.is_empty() => {
+                    return Err(GoofError::new(
+                        "uncertain_tool_result",
+                        "the builder session is still marked running; its last action may have completed",
+                    ));
+                }
+                _ => {}
+            }
+            if self.build_send_blocked(job_id, &agent, &session_id)? {
+                return Ok(());
+            }
+            turn_stopped = turn.stopped.clone();
+            turn_finished =
+                turn_called_finish(&turn) || self.build_finish_evidenced(&agent, &session_id)?;
+            if !turn_finished
+                && turn_stopped.is_none()
+                && !agent.budget_exhausted(&session_id).map_err(agent_error)?
+            {
+                if turn.status != SessionStatus::Completed {
+                    return Err(GoofError::new(
+                        "incomplete_build",
+                        "the builder stopped without submitting its work for verification",
+                    ));
+                }
+                let Some(nudged) =
+                    self.send_build_turn(job_id, &agent, &session_id, BUILD_CONTINUE_PROMPT)?
+                else {
+                    return Ok(());
+                };
+                if nudged.status == SessionStatus::Cancelled {
+                    return Ok(());
+                }
+                if nudged.status == SessionStatus::WaitingApproval {
+                    self.pause_build_for_approval(job_id)?;
+                    return Ok(());
+                }
+                if nudged.status == SessionStatus::Failed {
+                    return Err(GoofError::new(
+                        "incomplete_build",
+                        "the builder session failed before submitting its work",
+                    ));
+                }
+                turn_finished = turn_called_finish(&nudged);
+                turn_stopped = nudged.stopped;
+            }
         }
         let mut last_signature: Option<String> = None;
         let mut verification_round = 0u32;
         loop {
             let current = self.job(job_id)?;
-            if matches!(current.stage, JobStage::Cancelled | JobStage::Interrupted) {
+            if matches!(current.stage, JobStage::Cancelled | JobStage::Interrupted)
+                || agent.session(&session_id).map_err(agent_error)?.status
+                    == SessionStatus::Cancelled
+            {
                 return Ok(());
+            }
+            if !turn_finished
+                && turn_stopped.is_none()
+                && !agent.budget_exhausted(&session_id).map_err(agent_error)?
+            {
+                return Err(GoofError::new(
+                    "incomplete_build",
+                    "the builder stopped without submitting its work for verification",
+                ));
             }
             if current.stage == JobStage::Building {
                 let moved = self.move_stage(
@@ -1960,20 +2067,90 @@ impl CreationService {
                 return Ok(());
             }
             last_signature = Some(report.signature.clone());
-            let turn = self.send_build_turn(&agent, &session_id, &report.feedback())?;
-            if turn.status == crate::agent::SessionStatus::Cancelled {
+            let Some(turn) =
+                self.send_build_turn(job_id, &agent, &session_id, &report.feedback())?
+            else {
+                return Ok(());
+            };
+            if turn.status == SessionStatus::Cancelled {
                 return Ok(());
             }
+            if turn.status == SessionStatus::WaitingApproval {
+                self.pause_build_for_approval(job_id)?;
+                return Ok(());
+            }
+            if turn.status == SessionStatus::Failed {
+                return Err(GoofError::new(
+                    "incomplete_build",
+                    "the builder session failed before submitting its work",
+                ));
+            }
+            turn_finished = turn_called_finish(&turn);
             turn_stopped = turn.stopped;
         }
     }
 
+    fn build_finish_evidenced(&self, agent: &AgentService, session_id: &str) -> GoofResult<bool> {
+        if agent.finish_of(session_id).map_err(agent_error)?.is_none() {
+            return Ok(false);
+        }
+        let session = agent.session(session_id).map_err(agent_error)?;
+        Ok(session_called_finish(&session))
+    }
+
+    fn pause_build_for_approval(&self, job_id: &str) -> GoofResult<()> {
+        let _guard = self.lock();
+        let mut job = self.load_job(job_id)?;
+        if !matches!(job.stage, JobStage::Building | JobStage::Verifying) {
+            return Ok(());
+        }
+        let now = now_ms();
+        let previous = job.stage.as_str().to_string();
+        let mut map = match job.result.take() {
+            Some(Value::Object(map)) => map,
+            _ => Map::new(),
+        };
+        map.insert(
+            "interruptedStage".to_string(),
+            Value::String(previous.clone()),
+        );
+        job.result = Some(Value::Object(map));
+        job.transition(JobStage::Interrupted, now)?;
+        job.updated_at = now;
+        self.save_job(&job)?;
+        self.add_event(
+            job_id,
+            "interrupted",
+            json!({ "previousStage": previous, "reason": "waiting_approval" }),
+        )?;
+        Ok(())
+    }
+
+    fn build_send_blocked(
+        &self,
+        job_id: &str,
+        agent: &AgentService,
+        session_id: &str,
+    ) -> GoofResult<bool> {
+        let _guard = self.lock();
+        let job = self.load_job(job_id)?;
+        if !matches!(job.stage, JobStage::Building | JobStage::Verifying) {
+            return Ok(true);
+        }
+        let session = agent.session(session_id).map_err(agent_error)?;
+        Ok(session.status == SessionStatus::Cancelled)
+    }
+
     fn send_build_turn(
         &self,
+        job_id: &str,
         agent: &AgentService,
         session_id: &str,
         prompt: &str,
-    ) -> GoofResult<crate::agent::SessionTurn> {
+    ) -> GoofResult<Option<crate::agent::SessionTurn>> {
+        if self.build_send_blocked(job_id, agent, session_id)? {
+            return Ok(None);
+        }
         let mut turn = agent
             .send_message(session_id, prompt)
             .map_err(agent_error)?;
@@ -1983,6 +2160,9 @@ impl CreationService {
             && nudges < BUILD_CONTINUE_NUDGES
             && !turn_called_finish(&turn)
         {
+            if self.build_send_blocked(job_id, agent, session_id)? {
+                return Ok(None);
+            }
             turn = agent
                 .send_message(session_id, BUILD_CONTINUE_PROMPT)
                 .map_err(agent_error)?;
@@ -1997,7 +2177,7 @@ impl CreationService {
                 "the builder stopped without submitting its work for verification",
             ));
         }
-        Ok(turn)
+        Ok(Some(turn))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2077,14 +2257,6 @@ impl CreationService {
             }),
         )?;
         Ok(())
-    }
-
-    fn merge_result(&self, job_id: &str, update: Value) -> GoofResult<()> {
-        let _guard = self.lock();
-        let mut job = self.load_job(job_id)?;
-        merge_result_value(&mut job.result, update);
-        job.updated_at = now_ms();
-        self.save_job(&job)
     }
 
     fn move_stage(
@@ -2387,12 +2559,23 @@ fn revision_acceptance_prompt(
     prompt
 }
 
+fn message_called_finish(message: &crate::agent::SessionMessage) -> bool {
+    message.role == MessageRole::Tool
+        && serde_json::from_str::<Value>(&message.content)
+            .is_ok_and(|value| value["tool"] == "build.finish" && value["ok"] == true)
+}
+
 fn turn_called_finish(turn: &crate::agent::SessionTurn) -> bool {
-    turn.messages.iter().any(|message| {
-        message.role == crate::agent::MessageRole::Tool
-            && serde_json::from_str::<Value>(&message.content)
-                .is_ok_and(|value| value["tool"] == "build.finish" && value["ok"] == true)
-    })
+    turn.messages.iter().any(message_called_finish)
+}
+
+fn session_called_finish(session: &Session) -> bool {
+    let start = session
+        .messages
+        .iter()
+        .rposition(|message| message.role == MessageRole::User)
+        .map_or(0, |index| index + 1);
+    session.messages[start..].iter().any(message_called_finish)
 }
 
 fn parse_generated_title(text: &str) -> Option<String> {

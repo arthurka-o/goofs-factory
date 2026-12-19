@@ -12,7 +12,9 @@ use serde_json::{Value, json};
 use crate::core::AppCore;
 use crate::goofs::locks::Locks;
 use crate::goofs::service::GoofService;
-use crate::storage::{MessageRecord, SessionRecord, now_ms};
+use crate::storage::{
+    MessageRecord, SessionRecord, insert_message, now_ms, upsert_session_record, upsert_setting,
+};
 
 use super::codemode::{
     self, CodeModeBatch, CodeModeContext, CodeModeEnvelope, CodeModeOutcome, CodeModeStatus,
@@ -22,7 +24,7 @@ use super::error::{AgentError, AgentResult};
 use super::model::{
     AgentModelBroker, AgentModelRequest, AgentModelResponse, AgentModelTurn, FakeModelBroker,
 };
-use super::permissions::PermissionPolicy;
+use super::permissions::{ACTION_FINISH, PermissionPolicy};
 use super::session::{
     ApprovalDecision, MessageRole, PendingApproval, QueuedMessage, Session, SessionKind,
     SessionMessage, SessionStatus, TurnContext,
@@ -266,13 +268,20 @@ impl AgentService {
         Ok(state.steps >= limits.max_steps || state.output_tokens >= limits.max_output_tokens)
     }
 
-    /// The finish report a build session stored, when it called finish.
+    /// The finish report of the current turn, when it called finish.
     pub fn finish_of(&self, session_id: &str) -> AgentResult<Option<Value>> {
         let key = format!("{FINISH_PREFIX}{session_id}");
         let Some(raw) = self.inner.storage.setting(&key)? else {
             return Ok(None);
         };
-        Ok(serde_json::from_str(&raw).ok())
+        let session = self.session(session_id)?;
+        let Some(value) = current_finish_value(&session.messages) else {
+            return Ok(None);
+        };
+        if value.is_null() {
+            return Ok(serde_json::from_str(&raw).ok());
+        }
+        Ok(Some(value))
     }
 
     /// The core the agent runs in.
@@ -297,6 +306,27 @@ impl AgentService {
 
     fn lock(&self) -> MutexGuard<'_, AgentState> {
         self.inner.state.lock().expect("agent state mutex poisoned")
+    }
+
+    fn ensure_session_scope(&self, session: &Session) -> AgentResult<()> {
+        if session.kind != SessionKind::Build {
+            return Ok(());
+        }
+        let Some(scope) = &self.inner.scope else {
+            return Err(AgentError::new(
+                "scope_mismatch",
+                "a build session can only run in its scoped agent",
+            )
+            .with_path(session.id.clone()));
+        };
+        if session.goof_id.as_deref() != Some(scope.goof_id.as_str()) {
+            return Err(AgentError::new(
+                "scope_mismatch",
+                "the build session belongs to another goof scope",
+            )
+            .with_path(session.id.clone()));
+        }
+        Ok(())
     }
 
     // ----- sessions -------------------------------------------------------
@@ -390,16 +420,9 @@ impl AgentService {
     }
 
     fn store_session(&self, session: &Session) -> AgentResult<()> {
-        self.inner.storage.upsert_session(&SessionRecord {
-            id: session.id.clone(),
-            kind: session.kind.as_str().to_string(),
-            title: session.title.clone(),
-            status: session.status.as_str().to_string(),
-            model: session.model.clone(),
-            goof_id: session.goof_id.clone(),
-            created_at: session.created_at,
-            updated_at: session.updated_at,
-        })?;
+        self.inner
+            .storage
+            .upsert_session(&session_record(session))?;
         Ok(())
     }
 
@@ -430,14 +453,14 @@ impl AgentService {
         self.append_turn_message(session_id, role, content.into(), None, None)
     }
 
-    fn append_turn_message(
+    fn prepare_turn_message(
         &self,
         session_id: &str,
         role: MessageRole,
         content: String,
         calls_json: Option<String>,
         call_id: Option<String>,
-    ) -> AgentResult<SessionMessage> {
+    ) -> AgentResult<(SessionMessage, MessageRecord)> {
         let mut created_at = now_ms();
         if let Some(last) = self.inner.storage.messages(session_id)?.last()
             && last.created_at >= created_at
@@ -453,7 +476,7 @@ impl AgentService {
             content,
             created_at,
         };
-        self.inner.storage.append_message(&MessageRecord {
+        let record = MessageRecord {
             calls_json: message.calls_json.clone(),
             call_id: message.call_id.clone(),
             id: message.id.clone(),
@@ -461,6 +484,40 @@ impl AgentService {
             role: role.as_str().to_string(),
             content: message.content.clone(),
             created_at: message.created_at,
+        };
+        Ok((message, record))
+    }
+
+    fn append_turn_message(
+        &self,
+        session_id: &str,
+        role: MessageRole,
+        content: String,
+        calls_json: Option<String>,
+        call_id: Option<String>,
+    ) -> AgentResult<SessionMessage> {
+        let (message, record) =
+            self.prepare_turn_message(session_id, role, content, calls_json, call_id)?;
+        self.inner.storage.append_message(&record)?;
+        Ok(message)
+    }
+
+    fn append_turn_message_with_turn(
+        &self,
+        session_id: &str,
+        role: MessageRole,
+        content: String,
+        calls_json: Option<String>,
+        call_id: Option<String>,
+        turn: &TurnContext,
+    ) -> AgentResult<SessionMessage> {
+        let (message, record) =
+            self.prepare_turn_message(session_id, role, content, calls_json, call_id)?;
+        let (key, value) = turn_entry(session_id, turn)?;
+        self.inner.storage.with_transaction(|conn| {
+            insert_message(conn, &record)?;
+            upsert_setting(conn, &key, &value)?;
+            Ok(())
         })?;
         Ok(message)
     }
@@ -473,25 +530,68 @@ impl AgentService {
     }
 
     fn clear_turn(&self, session_id: &str) -> AgentResult<()> {
-        self.save_turn(
-            session_id,
-            &TurnContext {
-                session_id: session_id.to_string(),
-                batch: Vec::new(),
-                native_ids: Vec::new(),
-                executing: false,
-                index: 0,
-                approval_id: None,
-                cancelled: false,
-            },
-        )
+        self.save_turn(session_id, &empty_turn(session_id))
+    }
+
+    fn commit_terminal_finish(
+        &self,
+        session_id: &str,
+        message: Option<&MessageRecord>,
+        finish_value: Option<&Value>,
+    ) -> AgentResult<()> {
+        let mut session = self.session(session_id)?;
+        session.status = SessionStatus::Completed;
+        session.updated_at = now_ms();
+        let session_record = session_record(&session);
+        let (finish_key, finish_json) = finish_entry(session_id, finish_value)?;
+        let (turn_key, turn_json) = turn_entry(session_id, &empty_turn(session_id))?;
+        let (queue_key, queue_json) = queue_entry(session_id, &[])?;
+        self.inner.storage.with_transaction(|conn| {
+            if let Some(record) = message {
+                insert_message(conn, record)?;
+            }
+            if let Some(value) = &finish_json {
+                upsert_setting(conn, &finish_key, value)?;
+            }
+            upsert_session_record(conn, &session_record)?;
+            upsert_setting(conn, &turn_key, &turn_json)?;
+            upsert_setting(conn, &queue_key, &queue_json)?;
+            Ok(())
+        })?;
+        Ok(())
+    }
+
+    fn restore_linked_finish(
+        &self,
+        session_id: &str,
+        session: &Session,
+    ) -> AgentResult<Option<SessionTurn>> {
+        if !matches!(
+            session.status,
+            SessionStatus::Running | SessionStatus::Completed
+        ) {
+            return Ok(None);
+        }
+        let Some(finish_value) = linked_finish_value(&session.messages) else {
+            return Ok(None);
+        };
+        self.commit_terminal_finish(session_id, None, Some(&finish_value))?;
+        Ok(Some(SessionTurn {
+            session_id: session_id.to_string(),
+            status: SessionStatus::Completed,
+            messages: Vec::new(),
+            pending: Vec::new(),
+            codemodes: Vec::new(),
+            stopped: None,
+        }))
     }
 
     // ----- messages -------------------------------------------------------
 
     /// Sends a message to a session and runs the turn it starts.
     pub fn send_message(&self, session_id: &str, content: &str) -> AgentResult<SessionTurn> {
-        let _ = self.session(session_id)?;
+        let session = self.session(session_id)?;
+        self.ensure_session_scope(&session)?;
         self.lock().cancelled.remove(session_id);
         self.append_message(session_id, MessageRole::User, content)?;
         self.set_status(session_id, SessionStatus::Running)?;
@@ -501,6 +601,7 @@ impl AgentService {
     /// Queues a message; a queued message runs when the session is free again.
     pub fn queue_message(&self, session_id: &str, content: &str) -> AgentResult<QueuedMessage> {
         let session = self.session(session_id)?;
+        self.ensure_session_scope(&session)?;
         let message = QueuedMessage {
             id: uuid::Uuid::new_v4().to_string(),
             session_id: session_id.to_string(),
@@ -551,7 +652,8 @@ impl AgentService {
 
     /// Steers a running session: the text joins the transcript and the next model call.
     pub fn steer_session(&self, session_id: &str, content: &str) -> AgentResult<()> {
-        let _ = self.session(session_id)?;
+        let session = self.session(session_id)?;
+        self.ensure_session_scope(&session)?;
         self.append_message(session_id, MessageRole::User, content)?;
         self.lock()
             .steers
@@ -562,6 +664,7 @@ impl AgentService {
     /// Resumes a session at its saved turn boundary; pending decisions stay pending until decided.
     pub fn resume(&self, session_id: &str) -> AgentResult<SessionTurn> {
         let session = self.session(session_id)?;
+        self.ensure_session_scope(&session)?;
         let pending = self.pending_approvals(Some(session_id))?;
         if let Some(first) = pending.first() {
             if let Some(codemode_id) = &first.codemode_id {
@@ -610,6 +713,9 @@ impl AgentService {
                 stopped: None,
             })
         } else {
+            if let Some(turn) = self.restore_linked_finish(session_id, &session)? {
+                return Ok(turn);
+            }
             let turn = self.load_turn(session_id)?;
             if turn.executing {
                 let Some(last) = session.messages.last() else {
@@ -742,23 +848,20 @@ impl AgentService {
                                 result_text.len(),
                             ),
                         );
-                        messages.push(self.append_turn_message(
-                            session_id,
-                            MessageRole::Tool,
-                            result_text,
-                            None,
-                            call_id,
-                        )?);
                         if matches!(tool, WorkspaceTool::Finish { .. }) && outcome.ok {
-                            if let Some(value) = &outcome.value {
-                                self.inner.storage.set_setting(
-                                    &format!("{FINISH_PREFIX}{session_id}"),
-                                    &value.to_string(),
-                                )?;
-                            }
-                            self.set_status(session_id, SessionStatus::Completed)?;
-                            self.clear_turn(session_id)?;
-                            self.store_queue(session_id, &[])?;
+                            let (message, record) = self.prepare_turn_message(
+                                session_id,
+                                MessageRole::Tool,
+                                result_text,
+                                None,
+                                call_id,
+                            )?;
+                            self.commit_terminal_finish(
+                                session_id,
+                                Some(&record),
+                                outcome.value.as_ref(),
+                            )?;
+                            messages.push(message);
                             return Ok(SessionTurn {
                                 session_id: session_id.to_string(),
                                 status: SessionStatus::Completed,
@@ -768,6 +871,13 @@ impl AgentService {
                                 stopped: None,
                             });
                         }
+                        messages.push(self.append_turn_message(
+                            session_id,
+                            MessageRole::Tool,
+                            result_text,
+                            None,
+                            call_id,
+                        )?);
                         index += 1;
                         if index >= batch.len() {
                             batch = Vec::new();
@@ -1045,18 +1155,28 @@ impl AgentService {
                         .ok_or_else(|| AgentError::new("model_output", "missing call ID"))
                 })
                 .collect::<AgentResult<Vec<_>>>()?;
+            batch = response.tool_calls;
+            index = 0;
+            prompt = String::new();
             if !native_ids.is_empty() {
-                messages.push(self.append_turn_message(
+                let turn = TurnContext {
+                    session_id: session_id.to_string(),
+                    batch: batch.clone(),
+                    native_ids: native_ids.clone(),
+                    executing: false,
+                    index: 0,
+                    approval_id: None,
+                    cancelled: false,
+                };
+                messages.push(self.append_turn_message_with_turn(
                     session_id,
                     MessageRole::Assistant,
                     response.message.unwrap_or_default(),
                     Some(serde_json::to_string(&response.native_calls)?),
                     None,
+                    &turn,
                 )?);
             }
-            batch = response.tool_calls;
-            index = 0;
-            prompt = String::new();
         }
     }
 
@@ -1357,6 +1477,8 @@ impl AgentService {
                 AgentError::new("not_found", "the decision does not exist")
                     .with_path(approval_id.to_string())
             })?;
+        let session = self.session(&pending.session_id)?;
+        self.ensure_session_scope(&session)?;
         if let Some(codemode_id) = &pending.codemode_id {
             let batch = self.approve_codemode(codemode_id, allow, decided_by)?;
             return Ok(SessionTurn {
@@ -1580,10 +1702,8 @@ impl AgentService {
     }
 
     fn save_turn(&self, session_id: &str, turn: &TurnContext) -> AgentResult<()> {
-        self.inner.storage.set_setting(
-            &format!("{TURN_PREFIX}{session_id}"),
-            &serde_json::to_string(turn)?,
-        )?;
+        let (key, value) = turn_entry(session_id, turn)?;
+        self.inner.storage.set_setting(&key, &value)?;
         Ok(())
     }
 
@@ -1599,10 +1719,8 @@ impl AgentService {
     }
 
     fn store_queue(&self, session_id: &str, queue: &[QueuedMessage]) -> AgentResult<()> {
-        self.inner.storage.set_setting(
-            &format!("{QUEUE_PREFIX}{session_id}"),
-            &serde_json::to_string(queue)?,
-        )?;
+        let (key, value) = queue_entry(session_id, queue)?;
+        self.inner.storage.set_setting(&key, &value)?;
         Ok(())
     }
 
@@ -1659,6 +1777,10 @@ impl AgentService {
         session_id: Option<&str>,
         tool: WorkspaceTool,
     ) -> AgentResult<Value> {
+        if let Some(session_id) = session_id {
+            let session = self.session(session_id)?;
+            self.ensure_session_scope(&session)?;
+        }
         match self.inner.policy.decide(tool.action(), &tool.resource()) {
             crate::runner::GateDecision::Deny => Err(AgentError::new(
                 "denied",
@@ -1690,6 +1812,7 @@ impl AgentService {
     /// Starts a codemode batch in a session.
     pub fn start_codemode(&self, session_id: &str, program: &str) -> AgentResult<CodeModeBatch> {
         let session = self.session(session_id)?;
+        self.ensure_session_scope(&session)?;
         codemode::validate_program(program)?;
         self.lock().cancelled.remove(session_id);
         let id = uuid::Uuid::new_v4().to_string();
@@ -1949,6 +2072,8 @@ impl AgentService {
                 AgentError::new("not_found", "the codemode batch does not exist")
                     .with_path(codemode_id.to_string())
             })?;
+        let session = self.session(&session_id)?;
+        self.ensure_session_scope(&session)?;
         if !envelope.is_current() {
             if status != CodeModeStatus::Expired {
                 self.expire_codemode(&session_id, codemode_id, &envelope)?;
@@ -2191,6 +2316,8 @@ impl AgentService {
                 AgentError::new("not_found", "the codemode batch does not exist")
                     .with_path(codemode_id.to_string())
             })?;
+        let session = self.session(&session_id)?;
+        self.ensure_session_scope(&session)?;
         let mut next = envelope.clone();
         next.pending = None;
         next.vm_b64 = None;
@@ -2364,6 +2491,143 @@ fn model_history(messages: &[SessionMessage]) -> AgentResult<Vec<AgentModelTurn>
         .zip(keep)
         .filter_map(|(m, k)| k.then_some(m))
         .collect())
+}
+
+fn empty_turn(session_id: &str) -> TurnContext {
+    TurnContext {
+        session_id: session_id.to_string(),
+        batch: Vec::new(),
+        native_ids: Vec::new(),
+        executing: false,
+        index: 0,
+        approval_id: None,
+        cancelled: false,
+    }
+}
+
+fn session_record(session: &Session) -> SessionRecord {
+    SessionRecord {
+        id: session.id.clone(),
+        kind: session.kind.as_str().to_string(),
+        title: session.title.clone(),
+        status: session.status.as_str().to_string(),
+        model: session.model.clone(),
+        goof_id: session.goof_id.clone(),
+        created_at: session.created_at,
+        updated_at: session.updated_at,
+    }
+}
+
+fn turn_entry(session_id: &str, turn: &TurnContext) -> AgentResult<(String, String)> {
+    Ok((
+        format!("{TURN_PREFIX}{session_id}"),
+        serde_json::to_string(turn)?,
+    ))
+}
+
+fn queue_entry(session_id: &str, queue: &[QueuedMessage]) -> AgentResult<(String, String)> {
+    Ok((
+        format!("{QUEUE_PREFIX}{session_id}"),
+        serde_json::to_string(queue)?,
+    ))
+}
+
+fn finish_entry(session_id: &str, value: Option<&Value>) -> AgentResult<(String, Option<String>)> {
+    Ok((
+        format!("{FINISH_PREFIX}{session_id}"),
+        value.filter(|value| !value.is_null()).map(Value::to_string),
+    ))
+}
+
+fn current_turn_messages(messages: &[SessionMessage]) -> &[SessionMessage] {
+    let start = messages
+        .iter()
+        .rposition(|message| message.role == MessageRole::User)
+        .map_or(0, |index| index + 1);
+    &messages[start..]
+}
+
+fn successful_finish_result(message: &SessionMessage) -> Option<Value> {
+    if message.role != MessageRole::Tool {
+        return None;
+    }
+    let result = serde_json::from_str::<Value>(&message.content).ok()?;
+    if result.get("tool").and_then(Value::as_str) != Some(ACTION_FINISH)
+        || result.get("ok").and_then(Value::as_bool) != Some(true)
+    {
+        return None;
+    }
+    Some(
+        result
+            .get("value")
+            .filter(|value| !value.is_null())
+            .cloned()
+            .unwrap_or(Value::Null),
+    )
+}
+
+fn current_finish_value(messages: &[SessionMessage]) -> Option<Value> {
+    current_turn_messages(messages)
+        .iter()
+        .rev()
+        .find_map(successful_finish_result)
+}
+
+fn linked_finish_value(messages: &[SessionMessage]) -> Option<Value> {
+    let mut calls: HashMap<String, Value> = HashMap::new();
+    let mut finish = None;
+    for message in current_turn_messages(messages) {
+        match message.role {
+            MessageRole::System => continue,
+            MessageRole::User => {
+                calls.clear();
+                finish = None;
+            }
+            MessageRole::Assistant => {
+                finish = None;
+                calls.clear();
+                if let Some(raw) = &message.calls_json
+                    && let Ok(Value::Array(items)) = serde_json::from_str::<Value>(raw)
+                {
+                    for item in items {
+                        if item.get("name").and_then(Value::as_str) == Some("finish")
+                            && let Some(id) = item.get("id").and_then(Value::as_str)
+                        {
+                            calls.insert(
+                                id.to_string(),
+                                item.get("arguments").cloned().unwrap_or(Value::Null),
+                            );
+                        }
+                    }
+                }
+            }
+            MessageRole::Tool => {
+                let Some(call_id) = message.call_id.as_deref() else {
+                    continue;
+                };
+                let Some(arguments) = calls.get(call_id) else {
+                    continue;
+                };
+                let Ok(result) = serde_json::from_str::<Value>(&message.content) else {
+                    continue;
+                };
+                if result.get("tool").and_then(Value::as_str) == Some(ACTION_FINISH)
+                    && result.get("ok").and_then(Value::as_bool) == Some(true)
+                {
+                    let value = result
+                        .get("value")
+                        .filter(|value| !value.is_null())
+                        .cloned()
+                        .or_else(|| Some(arguments.clone()).filter(|value| !value.is_null()))
+                        .unwrap_or(Value::Null);
+                    finish = Some(value);
+                } else {
+                    finish = None;
+                }
+            }
+        }
+    }
+    finish
 }
 
 fn tool_result_json(tool: &WorkspaceTool, outcome: &ToolOutcome) -> String {
