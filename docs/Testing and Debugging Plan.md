@@ -33,7 +33,7 @@ Read with: `AGENTS.md`, `docs/Desktop Plan.md` (Testing), and `docs/Implementati
 | `e2e/lib/{ws,util,zip,postgres,server}.mjs` | WebSocket client, waits/assertions, zip, Postgres and server helpers. |
 | `scripts/debug.mjs`, `scripts/debug/*.mjs` | Debug CLI and modules: desktop, ui, goof, creation, overlay, audio, live, shot, create, tts, packaged, redact. |
 | `scripts/debug/scenarios/` | Committed UI, creation, live, TTS, shot scenarios and fixtures. |
-| `scripts/ui-shot.mjs`, `scripts/preview.mjs`, `scripts/dev-desktop.mjs` | Copied-profile Rune screenshots, headless preview, watch/rebuild/restart loop. |
+| `scripts/ui-shot.mjs`, `scripts/preview.mjs` | Copied-profile Rune screenshots and headless preview. |
 | `apps/desktop/src/test_rpc.rs`, `rune_ui/headless.rs` | Feature-gated JSON-RPC and `ui.*` snapshot/click/key/setInput bridge. |
 | `.opencode/skills/goofs-dev/SKILL.md` | Agent-facing command map and debug rules. |
 | `creation_events`, `agent_steps` tables | Durable model-call/tool-call/verification metrics and traces for benchmark/debug. |
