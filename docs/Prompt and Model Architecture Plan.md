@@ -1,6 +1,6 @@
 # Prompt and model architecture — implementation handoff
 
-**Resume here.** Research and design reviewed. Implementation starts at W0 below.
+**Resume here.** Implementation `c7087c1`, UI checks `a6f4ee3`. Continue from the ledger.
 Branch `overnight/desktop-rewrite`, baseline `8988d55`, web reference `8300f57`.
 Check `git status -sb` and the ledger before assigning work. At each wave boundary and
 before compaction record commits, checks actually run, blockers and next unclaimed task here.
@@ -84,22 +84,41 @@ Expose real limits; treat unmeasured scale as unknown.
 The orchestrator fixes interfaces, owns integration and checks diffs. Give each worker exact
 allowed files, types/signatures, error behaviour, scope, check command and pass condition.
 A worker encountering a missing decision reports it and stops. Assign each shared file to
-one owner. Use `minimax-coding-plan/DeepSeek-Flash` only for workers, at most three concurrent,
+one owner. Use `minimax-coding-plan/DeepSeek-Flash` only for workers, at most five concurrent,
 fewer when tasks overlap. Preserve quota: zero automatic retries; pause on limits and ask
 before switching models. Phase 1 used ten short excerpt-based responses, not a cost estimate
 for coding. Bring architecture changes back to Arthur.
 
 | Wave | Status | Exit evidence required |
 | --- | --- | --- |
-| W0 — baseline, orchestrator | Next | Map both routes and pin request/response, storage and error contracts. Separate local evidence from deployment unknowns. |
-| W1 — foundations | Pending | Generated protocol, tool definitions and typed answer schema agree with real parsers. |
-| W2 — persistence and inputs | Pending | Recovery, stage context and a recording fake provider ready independently. |
-| W3 — transport | Pending | Direct and managed adapters pass identical multi-turn wire checks and metering checks. |
-| W4 — creation | Pending | Real stages use new calls; remove parallel grammar, alias heuristics and DSML execution. |
-| W5 — evaluation | Pending | Catalog cases, drift checks and existing end-to-end flows verified. |
-| W6 — independent review | Pending | Review findings resolved, remaining live checks and rollout conditions reported. |
+| W0 — baseline, orchestrator | Reproduced | Synthetic live-integrations run: two native requests, zero tool-role messages on the second. Deployed gateway unknown. |
+| W1 — foundations | Integrated | See `agent/tools.rs`, `creation/interpret.rs` and `packages/protocol/scripts/generate.ts`. |
+| W2 — persistence and inputs | Integrated | SQLite linkage and route pinning. Still exercise process death during a native batch. |
+| W3 — transport | Local checks passed | Synthetic direct and managed replay, v1 compatibility and billing. Verify deployed route before rollout. |
+| W4 — creation | Local checks passed | Creation, revision, inert text and missing finish checks. |
+| W5 — evaluation | Partial | 16 scripted cases check real prompt assembly and result handling, not live model quality or all builds. |
+| W6 — independent review | Partial | Three excerpt reviews: approval identity, partial usage and unsupported continuation. Complete recovery and rollout checks below. |
+
+**Verification.** `pnpm check` passed on the implementation. The creation, live-integrations
+and server filters passed locally. The first full run passed 15/17. Both failing flows passed
+individually after aligning the palette assertion with Workbench and adding 404 diagnostics.
+The intermittent restarted-overlay 404 remains unexplained. Full rerun started before the
+UI test edits; check its result separately. Use isolated PostgreSQL 17 for server flows.
+
+**Next.** Exercise interruption at each durable boundary in a synthetic multi-call build,
+then add representative catalog builds and revisions with independent assertions. Verify
+gateway version and non-thinking mode only with permission. The desktop pins the configured
+route, not the upstream model behind the managed alias. No deployment or real provider run.
 
 ### W0–W1: establish the boundaries first
+
+First slice: orchestrator owns protocol, broker, persistence and wiring. Use `GatewayMessage`
+with optional `toolCalls` and `toolCallId`. Call IDs optional only for legacy v1; require
+unique nonempty IDs per batch on `/v2/gateway/llm/complete`. Bound IDs to 256 characters,
+calls to 64 and messages to 256. Reject incomplete pairs before forwarding. Use ordinary
+non-thinking tool routes; reject modes requiring unsupported continuation. Store linkage
+beside local session messages. Workers own tool schemas, answer schemas, direct transport,
+managed transport and synthetic wire checks separately.
 
 1. Reproduce the baseline with synthetic fixtures through committed `e2e/` tooling. Record
    field presence, counts, finish reason, route/protocol version and error category only.
