@@ -195,7 +195,7 @@ impl InstanceManager {
     }
 
     fn ensure_view_asset(&self, instance_id: &str, boot: &mut BootInfo) -> GoofResult<()> {
-        let Some(hash) = boot.view_hash.clone() else {
+        let Some(view_hash) = boot.view_hash.clone() else {
             return Ok(());
         };
         {
@@ -203,33 +203,207 @@ impl InstanceManager {
                 .assets
                 .read()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            if assets.get(&hash).is_some() {
+            if assets.get(&view_hash).is_some()
+                && boot
+                    .assets
+                    .values()
+                    .all(|asset| assets.get(&asset.hash).is_some())
+            {
                 return Ok(());
             }
         }
-        let staged = self
+        let identities = boot_asset_identities(boot)?;
+        if self.restore_pinned_view_assets(instance_id, &view_hash, &identities)? {
+            self.prune_staged_assets(instance_id, boot);
+            return Ok(());
+        }
+        let record = self.goofs.record(&boot.goof_id)?;
+        let built = self.bundle_view(instance_id, &record)?;
+        if !bundled_matches_boot(&built, boot) {
+            return Err(GoofError::new(
+                "invalid_asset",
+                "the live view does not match the pinned boot assets",
+            ));
+        }
+        self.stage_bundled_view(instance_id, &built)?;
+        self.prune_staged_assets(instance_id, boot);
+        Ok(())
+    }
+
+    fn prune_staged_assets(&self, instance_id: &str, boot: &BootInfo) {
+        if let Err(error) = self.prune_staged_assets_inner(instance_id, boot) {
+            tracing::warn!(instance = %instance_id, error = %error, "staged assets could not be pruned");
+        }
+    }
+
+    fn prune_staged_assets_inner(&self, instance_id: &str, boot: &BootInfo) -> GoofResult<()> {
+        let assets_dir = self
             .core
             .paths()
             .root
             .join("instances")
             .join(instance_id)
-            .join("view.js");
-        if let Ok(bytes) = std::fs::read(&staged)
-            && fingerprint_bytes(&bytes) == hash
-        {
-            let mut assets = self
-                .assets
-                .write()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            assets.insert_file(&hash, staged, "text/javascript; charset=utf-8");
-            return Ok(());
+            .join("assets");
+        let entries = match std::fs::read_dir(&assets_dir) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error.into()),
+        };
+        let mut referenced = HashSet::new();
+        for asset in boot.assets.values() {
+            referenced.insert(asset.hash.clone());
         }
-        let record = self.goofs.record(&boot.goof_id)?;
-        let built = self.bundle_view(instance_id, &record)?;
-        boot.view_hash = Some(built.hash);
-        boot.assets = built.assets;
-        boot.audio_cues = built.audio_cues;
-        self.store_boot(boot)?;
+        for (key, raw) in self.core.storage().settings()? {
+            if !key.starts_with("instance.boot.") || raw.trim().is_empty() {
+                continue;
+            }
+            let stored: BootInfo = serde_json::from_str(&raw)
+                .map_err(|error| GoofError::new("invalid_instance", error.to_string()))?;
+            for asset in stored.assets.values() {
+                referenced.insert(asset.hash.clone());
+            }
+        }
+        for entry in entries {
+            let entry = entry?;
+            let file_type = entry.file_type()?;
+            if !file_type.is_file() {
+                continue;
+            }
+            let file_name = entry.file_name();
+            let Some(name) = file_name.to_str() else {
+                continue;
+            };
+            if !is_sha256_digest(name) || referenced.contains(name) {
+                continue;
+            }
+            let path = entry.path();
+            let catalog_references = {
+                let assets = self
+                    .assets
+                    .read()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                assets
+                    .get(name)
+                    .is_some_and(|entry| entry.file.as_path() == path.as_path())
+            };
+            if catalog_references {
+                continue;
+            }
+            if let Err(error) = std::fs::remove_file(&path)
+                && error.kind() != std::io::ErrorKind::NotFound
+            {
+                return Err(error.into());
+            }
+        }
+        Ok(())
+    }
+
+    fn restore_pinned_view_assets(
+        &self,
+        instance_id: &str,
+        view_hash: &str,
+        identities: &BTreeMap<String, (String, u64)>,
+    ) -> GoofResult<bool> {
+        if !is_sha256_digest(view_hash) {
+            return Err(GoofError::new(
+                "invalid_asset",
+                "the pinned view hash is not safe",
+            ));
+        }
+        let out_dir = self.core.paths().root.join("instances").join(instance_id);
+        let view_path = out_dir.join("view.js");
+        let view_bytes = match std::fs::read(&view_path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(error.into()),
+        };
+        if fingerprint_bytes(&view_bytes) != view_hash {
+            return Ok(false);
+        }
+        let mut staged_assets = Vec::with_capacity(identities.len());
+        for (hash, (mime, bytes)) in identities {
+            if !is_sha256_digest(hash) {
+                return Err(GoofError::new(
+                    "invalid_asset",
+                    "the pinned asset hash is not safe",
+                ));
+            }
+            let path = out_dir.join("assets").join(hash);
+            let contents = match std::fs::read(&path) {
+                Ok(contents) => contents,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+                Err(error) => return Err(error.into()),
+            };
+            if contents.len() as u64 > MAX_GOOF_ASSET_BYTES
+                || contents.len() as u64 != *bytes
+                || fingerprint_bytes(&contents) != *hash
+            {
+                return Ok(false);
+            }
+            staged_assets.push((hash.clone(), path, mime.clone()));
+        }
+        let mut assets = self
+            .assets
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if !assets.insert_file(view_hash, view_path, "text/javascript; charset=utf-8") {
+            return Err(GoofError::new("invalid_asset", "the view hash is not safe"));
+        }
+        for (hash, path, mime) in staged_assets {
+            if !assets.insert_file(&hash, path, &mime) {
+                return Err(GoofError::new(
+                    "invalid_asset",
+                    "the asset hash is not safe",
+                ));
+            }
+        }
+        Ok(true)
+    }
+
+    fn stage_bundled_view(&self, instance_id: &str, built: &BundledView) -> GoofResult<()> {
+        if !is_sha256_digest(&built.hash)
+            || built.asset_bytes.keys().any(|hash| !is_sha256_digest(hash))
+        {
+            return Err(GoofError::new(
+                "invalid_asset",
+                "the view asset hash is not safe",
+            ));
+        }
+        let out_dir = self.core.paths().root.join("instances").join(instance_id);
+        let assets_dir = out_dir.join("assets");
+        std::fs::create_dir_all(&assets_dir)?;
+        let view_path = out_dir.join("view.js");
+        if !staged_bytes_match(&view_path, &built.hash, built.bytes.len() as u64) {
+            crate::goofs::fsutil::write_atomic(&view_path, &built.bytes)?;
+        }
+        let mut staged_assets = Vec::with_capacity(built.asset_bytes.len());
+        for (hash, bytes) in &built.asset_bytes {
+            let path = assets_dir.join(hash);
+            if !staged_bytes_match(&path, hash, bytes.len() as u64) {
+                crate::goofs::fsutil::write_atomic(&path, bytes)?;
+            }
+            let mime = built
+                .asset_mimes
+                .get(hash)
+                .ok_or_else(|| GoofError::new("invalid_asset", "the asset MIME type is missing"))?
+                .clone();
+            staged_assets.push((hash.clone(), path, mime));
+        }
+        let mut assets = self
+            .assets
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if !assets.insert_file(&built.hash, view_path, "text/javascript; charset=utf-8") {
+            return Err(GoofError::new("invalid_asset", "the view hash is not safe"));
+        }
+        for (hash, path, mime) in staged_assets {
+            if !assets.insert_file(&hash, path, &mime) {
+                return Err(GoofError::new(
+                    "invalid_asset",
+                    "the asset hash is not safe",
+                ));
+            }
+        }
         Ok(())
     }
 
@@ -424,6 +598,7 @@ impl InstanceManager {
         let (view_hash, boot_assets, audio_cues) =
             if record.path.join(&record.authoring.files().view).is_file() {
                 let built = self.bundle_view(&instance_id, &record)?;
+                self.stage_bundled_view(&instance_id, &built)?;
                 (Some(built.hash), built.assets, built.audio_cues)
             } else {
                 (None, BTreeMap::new(), Vec::new())
@@ -442,6 +617,7 @@ impl InstanceManager {
             assets: boot_assets,
         };
         self.store_boot(&boot)?;
+        self.prune_staged_assets(&instance_id, &boot);
         let capability = self
             .core
             .instance_capability(&instance_id)
@@ -1632,9 +1808,6 @@ impl InstanceManager {
         let launcher = SidecarLauncher::resolve(&paths.resources, &paths.workspace);
         let dir = record.path.clone();
         let entry = record.authoring.files().view;
-        let out_dir = self.core.paths().root.join("instances").join(instance_id);
-        std::fs::create_dir_all(&out_dir)?;
-        let out = out_dir.join("view.js");
         let scratch = crate::sidecar::create_scratch_dir(
             &self.core.paths().scratch,
             &format!(
@@ -1644,6 +1817,7 @@ impl InstanceManager {
             ),
         )
         .map_err(|error| GoofError::new("io_error", error.to_string()))?;
+        let out = scratch.join("view.js");
         let dir_for_job = dir.clone();
         let out_for_job = out.clone();
         let scratch_for_job = scratch.clone();
@@ -1664,19 +1838,9 @@ impl InstanceManager {
         let path = artifact.out_file;
         let bytes = std::fs::read(&path)?;
         let hash = fingerprint_bytes(&bytes);
-        {
-            let mut assets = self
-                .assets
-                .write()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            if !assets.insert_file(&hash, path.clone(), "text/javascript; charset=utf-8") {
-                return Err(GoofError::new(
-                    "invalid_asset",
-                    "the view bundle hash is not safe",
-                ));
-            }
-        }
         let mut boot_assets = BTreeMap::new();
+        let mut asset_bytes = BTreeMap::new();
+        let mut asset_mimes = BTreeMap::new();
         let mut cues: std::collections::BTreeSet<String> =
             artifact.audio_cues.iter().cloned().collect();
         if let Some(list) = artifact.assets.as_ref().and_then(Value::as_array) {
@@ -1697,7 +1861,7 @@ impl InstanceManager {
                 }
                 let digest = fingerprint_bytes(&contents);
                 if let Some(declared) = item.get("sha256").and_then(Value::as_str) {
-                    let declared = declared.strip_prefix("sha256:").unwrap_or(declared);
+                    let declared = crate::goofs::fingerprint::normalize_digest(declared);
                     if declared != digest {
                         return Err(GoofError::new(
                             "invalid_asset",
@@ -1713,22 +1877,24 @@ impl InstanceManager {
                     .and_then(Value::as_str)
                     .map(str::to_string)
                     .unwrap_or_else(|| crate::overlay::content_type_for(relative));
-                {
-                    let mut catalog = self
-                        .assets
-                        .write()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner());
-                    if !catalog.insert_file(&digest, file.clone(), &mime) {
+                match asset_mimes.get(&digest) {
+                    Some(existing) if existing != &mime => {
                         return Err(GoofError::new(
                             "invalid_asset",
-                            "the view asset hash is not safe",
+                            "the view asset MIME type conflicts",
                         )
                         .with_path(relative));
                     }
+                    Some(_) => {}
+                    None => {
+                        asset_mimes.insert(digest.clone(), mime.clone());
+                    }
                 }
+                let size = contents.len() as u64;
+                asset_bytes.entry(digest.clone()).or_insert(contents);
                 let entry = BootAsset {
                     mime: mime.clone(),
-                    bytes: contents.len() as u64,
+                    bytes: size,
                     sha256: digest.clone(),
                     hash: digest,
                 };
@@ -1749,7 +1915,10 @@ impl InstanceManager {
         let _ = scratch;
         Ok(BundledView {
             hash,
+            bytes,
             assets: boot_assets,
+            asset_bytes,
+            asset_mimes,
             audio_cues,
         })
     }
@@ -1758,8 +1927,92 @@ impl InstanceManager {
 /// A built view bundle and the manifest-listed assets and audio cues it reaches.
 struct BundledView {
     hash: String,
+    bytes: Vec<u8>,
     assets: BTreeMap<String, BootAsset>,
+    asset_bytes: BTreeMap<String, Vec<u8>>,
+    asset_mimes: BTreeMap<String, String>,
     audio_cues: Vec<String>,
+}
+
+fn is_sha256_digest(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn staged_bytes_match(path: &std::path::Path, hash: &str, length: u64) -> bool {
+    match std::fs::read(path) {
+        Ok(bytes) => bytes.len() as u64 == length && fingerprint_bytes(&bytes) == hash,
+        Err(_) => false,
+    }
+}
+
+fn boot_asset_identities(boot: &BootInfo) -> GoofResult<BTreeMap<String, (String, u64)>> {
+    let mut identities = BTreeMap::new();
+    for asset in boot.assets.values() {
+        if !is_sha256_digest(&asset.hash) {
+            return Err(GoofError::new(
+                "invalid_asset",
+                "the boot asset hash is not safe",
+            ));
+        }
+        if crate::goofs::fingerprint::normalize_digest(&asset.sha256) != asset.hash {
+            return Err(GoofError::new(
+                "invalid_asset",
+                "the boot asset digest does not match its hash",
+            ));
+        }
+        if asset.bytes > MAX_GOOF_ASSET_BYTES {
+            return Err(GoofError::new(
+                "invalid_asset",
+                "the boot asset exceeds the size budget",
+            ));
+        }
+        if asset.mime.trim().is_empty() {
+            return Err(GoofError::new(
+                "invalid_asset",
+                "the boot asset MIME type is missing",
+            ));
+        }
+        match identities.get(&asset.hash) {
+            Some((mime, bytes)) if mime == &asset.mime && *bytes == asset.bytes => {}
+            Some(_) => {
+                return Err(GoofError::new(
+                    "invalid_asset",
+                    "the boot asset identity conflicts",
+                ));
+            }
+            None => {
+                identities.insert(asset.hash.clone(), (asset.mime.clone(), asset.bytes));
+            }
+        }
+    }
+    Ok(identities)
+}
+
+fn bundled_matches_boot(built: &BundledView, boot: &BootInfo) -> bool {
+    let Some(pinned_view) = boot.view_hash.as_deref() else {
+        return false;
+    };
+    if built.hash != pinned_view || built.assets.len() != boot.assets.len() {
+        return false;
+    }
+    for (key, pinned) in &boot.assets {
+        let Some(candidate) = built.assets.get(key) else {
+            return false;
+        };
+        let pinned_sha = crate::goofs::fingerprint::normalize_digest(&pinned.sha256);
+        if candidate.hash != pinned.hash
+            || candidate.hash != pinned_sha
+            || candidate.sha256 != pinned_sha
+            || candidate.mime != pinned.mime
+            || candidate.bytes != pinned.bytes
+        {
+            return false;
+        }
+    }
+    true
 }
 
 /// The lookup keys an asset's relative path answers to.
