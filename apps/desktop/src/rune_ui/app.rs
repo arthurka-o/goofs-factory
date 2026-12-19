@@ -185,6 +185,7 @@ fn compact_nav(state: &Ui, pal: &Pal) -> El {
         .label("Main navigation");
     for (screen, label, icon) in [
         (Screen::Dashboard, "Dashboard", IconName::Dashboard),
+        (Screen::Workbench, "Workbench", IconName::Workbench),
         (Screen::Library, "Library", IconName::Library),
         (Screen::Settings, "Settings", IconName::Settings),
     ] {
@@ -282,6 +283,23 @@ fn sidebar(state: &Ui, pal: &Pal, _layout: Layout) -> El {
         .on_press(|s: &mut Ui| s.goto(Screen::Library)),
     );
     out = out.child(section(pal, "WORKSPACE"));
+    let work_count = state.snapshot.creation.len().to_string();
+    let work_trailing = if state.snapshot.creation.is_empty() {
+        None
+    } else {
+        Some((work_count.as_str(), Tone::Muted))
+    };
+    out = out.child(
+        nav_row_icon(
+            pal,
+            IconName::Workbench,
+            "Workbench",
+            state.screen == Screen::Workbench,
+            None,
+            work_trailing,
+        )
+        .on_press(|s: &mut Ui| s.goto(Screen::Workbench)),
+    );
     if state.has_open_creation() || state.screen == Screen::Customize {
         out = out.child(
             nav_row_icon(

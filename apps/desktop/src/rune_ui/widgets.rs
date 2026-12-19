@@ -12,6 +12,7 @@ use super::theme::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IconName {
     Dashboard,
+    Workbench,
     Library,
     Studio,
     Customize,
@@ -47,6 +48,10 @@ const fn icon16(name: &'static str, body: &'static str) -> Icon {
 static ICON_DASHBOARD: Icon = icon16(
     "dashboard",
     r##"<g fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="5" height="5" rx="1"/><rect x="9" y="2" width="5" height="5" rx="1"/><rect x="2" y="9" width="5" height="5" rx="1"/><rect x="9" y="9" width="5" height="5" rx="1"/></g>"##,
+);
+static ICON_WORKBENCH: Icon = icon16(
+    "workbench",
+    r##"<g fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4h11M2.5 8h7M2.5 12h11"/><circle cx="11.5" cy="8" r="1.5"/></g>"##,
 );
 static ICON_LIBRARY: Icon = icon16(
     "library",
@@ -138,6 +143,7 @@ impl IconName {
     pub fn glyph(self) -> &'static Icon {
         match self {
             IconName::Dashboard => &ICON_DASHBOARD,
+            IconName::Workbench => &ICON_WORKBENCH,
             IconName::Library => &ICON_LIBRARY,
             IconName::Studio => &ICON_STUDIO,
             IconName::Customize => &ICON_CUSTOMIZE,
@@ -167,6 +173,7 @@ impl IconName {
         let lower = label.trim().to_ascii_lowercase();
         let name = match lower.as_str() {
             "dashboard" | "go to dashboard" => IconName::Dashboard,
+            "workbench" | "go to workbench" => IconName::Workbench,
             "library" | "go to library" => IconName::Library,
             "goof studio" | "go to goof studio" => IconName::Studio,
             "customize ai" | "go to customize ai" => IconName::Customize,
