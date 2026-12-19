@@ -1,4 +1,4 @@
-//! Streamer panels: declarative `ui.*` trees, their capabilities and hash-bound consent.
+//! Streamer panels: declarative `ui.*` trees, their capabilities and active contributions.
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
@@ -7,12 +7,12 @@ use goofs_protocol::{
     Effect, GoofConsentChange, PANEL_NODE_SPECS, PanelAction, PanelManifest, PanelNodeKind,
     PanelNodeSpec, PanelPropValue, PanelTree, PermissionAction, PermissionGrant,
 };
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::Value;
 
 use crate::contract::fingerprint;
 use crate::runner::{CapabilityGate, GrantSet};
-use crate::storage::{ConsentRecord, Storage, now_ms};
+use crate::storage::Storage;
 
 use super::error::{GoofError, GoofResult};
 
@@ -30,8 +30,6 @@ pub const MAX_PANEL_DEPTH: usize = 16;
 pub const MAX_PANEL_CHILDREN: usize = 64;
 /// Settings key prefix of the active panel manifest.
 pub const PANEL_ACTIVE_PREFIX: &str = "panel.active.";
-/// Settings key prefix of the panel consent.
-pub const PANEL_CONSENT_PREFIX: &str = "panel.consent.";
 
 /// The wire name of a node kind.
 pub fn kind_name(kind: PanelNodeKind) -> &'static str {
@@ -287,25 +285,14 @@ pub fn panel_manifest(
     Ok(manifest)
 }
 
-/// A consent pinned to the bytes and the capabilities of a panel.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PanelConsent {
-    pub panel_id: String,
-    pub tree_fingerprint: String,
-    pub capabilities: Vec<PermissionGrant>,
-    pub granted_at: i64,
-}
-
-/// Whether a panel contributes or waits for consent.
+/// Whether a panel contributes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PanelStatus {
     Active,
-    PendingConsent,
 }
 
-/// The result of offering a compiled panel to the plugin host.
+/// The result of compiling and activating a panel.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PanelOffer {
@@ -316,14 +303,7 @@ pub struct PanelOffer {
     pub changes: Vec<GoofConsentChange>,
 }
 
-/// What a consent decision changed.
-#[derive(Debug, Clone, Serialize)]
-pub struct PanelOutcome {
-    pub active: Option<PanelManifest>,
-    pub withdrawn: Option<PanelManifest>,
-}
-
-/// The accepted panel of every goof, with the consent that authorizes it.
+/// The active panel of every goof or extension; consent is held by the owning package.
 #[derive(Debug, Clone)]
 pub struct PanelStore {
     storage: Storage,
@@ -341,110 +321,30 @@ impl PanelStore {
         let Some(raw) = self.storage.setting(&key)? else {
             return Ok(None);
         };
+        if raw.is_empty() {
+            return Ok(None);
+        }
         let manifest: PanelManifest = serde_json::from_str(&raw)
             .map_err(|error| GoofError::new("invalid_panel", error.to_string()).with_path(key))?;
         manifest.validate()?;
         Ok(Some(manifest))
     }
 
-    /// The recorded consent of a panel.
-    pub fn consent(&self, panel_id: &str) -> GoofResult<Option<PanelConsent>> {
-        let key = format!("{PANEL_CONSENT_PREFIX}{panel_id}");
-        let Some(raw) = self.storage.setting(&key)? else {
-            return Ok(None);
-        };
-        let consent: PanelConsent = serde_json::from_str(&raw)
-            .map_err(|error| GoofError::new("invalid_consent", error.to_string()).with_path(key))?;
-        Ok(Some(consent))
-    }
-
-    /// Offers a compiled panel: it becomes active only when the consent covers its bytes and
-    /// capabilities; otherwise it waits and the previous panel keeps contributing.
-    pub fn offer(&self, manifest: &PanelManifest) -> GoofResult<PanelOffer> {
+    /// Makes one accepted panel tree contribute; the owning package already holds consent.
+    pub fn activate(&self, manifest: &PanelManifest) -> GoofResult<()> {
         manifest.validate()?;
-        let consent = self.consent(&manifest.panel_id)?;
-        let covered = consent.as_ref().is_some_and(|consent| {
-            consent.tree_fingerprint == manifest.tree_fingerprint
-                && consent.capabilities == manifest.capabilities
+        let unchanged = self.active(&manifest.panel_id)?.is_some_and(|current| {
+            current.tree_fingerprint == manifest.tree_fingerprint
+                && current.capabilities == manifest.capabilities
+                && current.tree == manifest.tree
         });
-        let active = self.active(&manifest.panel_id)?;
-        if covered {
-            let unchanged = active
-                .as_ref()
-                .is_some_and(|current| current.tree_fingerprint == manifest.tree_fingerprint);
-            if !unchanged {
-                self.set_active(manifest)?;
-            }
-            return Ok(PanelOffer {
-                status: PanelStatus::Active,
-                manifest: manifest.clone(),
-                active: Some(manifest.clone()),
-                needs_consent: false,
-                changes: Vec::new(),
-            });
+        if !unchanged {
+            self.storage.set_setting(
+                &format!("{PANEL_ACTIVE_PREFIX}{}", manifest.panel_id),
+                &serde_json::to_string(manifest)?,
+            )?;
         }
-        let mut changes = Vec::new();
-        if let Some(consent) = &consent {
-            if consent.tree_fingerprint != manifest.tree_fingerprint {
-                changes.push(GoofConsentChange::Bytes);
-            }
-            if consent.capabilities != manifest.capabilities {
-                changes.push(GoofConsentChange::Capabilities);
-            }
-        }
-        Ok(PanelOffer {
-            status: PanelStatus::PendingConsent,
-            manifest: manifest.clone(),
-            active,
-            needs_consent: true,
-            changes,
-        })
-    }
-
-    /// Records a consent decision for the exact tree of a manifest.
-    pub fn decide(&self, manifest: &PanelManifest, granted: bool) -> GoofResult<PanelOutcome> {
-        manifest.validate()?;
-        let previous = self.active(&manifest.panel_id)?;
-        if !granted {
-            return Ok(PanelOutcome {
-                active: None,
-                withdrawn: self.withdraw(&manifest.panel_id)?,
-            });
-        }
-        let consent = PanelConsent {
-            panel_id: manifest.panel_id.clone(),
-            tree_fingerprint: manifest.tree_fingerprint.clone(),
-            capabilities: manifest.capabilities.clone(),
-            granted_at: now_ms(),
-        };
-        self.storage.set_setting(
-            &format!("{PANEL_CONSENT_PREFIX}{}", manifest.panel_id),
-            &serde_json::to_string(&consent)?,
-        )?;
-        for capability in &manifest.capabilities {
-            self.storage.record_consent(&ConsentRecord {
-                id: uuid::Uuid::new_v4().to_string(),
-                subject_type: "panel".to_string(),
-                subject_id: manifest.panel_id.clone(),
-                digest: manifest.tree_fingerprint.clone(),
-                action: serde_json::to_value(capability.action)
-                    .ok()
-                    .and_then(|value| value.as_str().map(str::to_string))
-                    .unwrap_or_default(),
-                resource: capability.resource.clone(),
-                effect: "allow".to_string(),
-                granted_at: consent.granted_at,
-            })?;
-        }
-        let withdrawn = previous.filter(|current| {
-            current.tree_fingerprint != manifest.tree_fingerprint
-                || current.capabilities != manifest.capabilities
-        });
-        self.set_active(manifest)?;
-        Ok(PanelOutcome {
-            active: Some(manifest.clone()),
-            withdrawn,
-        })
+        Ok(())
     }
 
     /// Withdraws the contribution of a panel.
@@ -455,14 +355,6 @@ impl PanelStore {
                 .set_setting(&format!("{PANEL_ACTIVE_PREFIX}{panel_id}"), "")?;
         }
         Ok(previous)
-    }
-
-    fn set_active(&self, manifest: &PanelManifest) -> GoofResult<()> {
-        self.storage.set_setting(
-            &format!("{PANEL_ACTIVE_PREFIX}{}", manifest.panel_id),
-            &serde_json::to_string(manifest)?,
-        )?;
-        Ok(())
     }
 }
 

@@ -60,9 +60,16 @@ export default async function run() {
 
     const duplicate = await desktop.rpc("goofs.import", { bytesBase64: first.bytesBase64 });
     assert(duplicate.status === "staged" && duplicate.ok === true, "duplicate package stages cleanly");
-    assert(duplicate.preview.requiredPermissions.length === 1 && duplicate.preview.requiredPermissions[0].action === "twitch.chat.read", "import preview lists required permissions");
+    const previewKeys = duplicate.preview.requiredPermissions.map((permission) => permission.action + ":" + permission.resource).sort();
+    assert(previewKeys.length === 3 && previewKeys.includes("twitch.chat.read:twitch/chat") && previewKeys.includes("state.read:state") && previewKeys.includes("controls.update:controls"), "import preview lists the goof and panel capabilities together");
     assert(duplicate.preview.tests.length >= 3 && duplicate.preview.tests.every((test) => test.status === "passed"), "import preview runs approved scenarios in the test host");
     assert(duplicate.preview.warnings.some((warning) => warning.includes("not a signed curated artifact")), "unsigned import warns about provenance");
+    const declineImport = await desktop.rpc("goofs.import", { bytesBase64: first.bytesBase64 });
+    const declined = await desktop.rpc("goofs.importDecide", { sessionId: declineImport.id, decision: "decline", consents: [] });
+    assert(declined.status === "declined" && declined.enabled === false && !declined.goofId, "Decline adds nothing to the workspace");
+    assert(!existsSync(join(profile, "imports", declineImport.id)), "Decline removes the staged import files");
+    const declinedAgain = await desktop.rpc("goofs.importDecide", { sessionId: declineImport.id, decision: "install_disabled", consents: [], newId: "declined-goof" }).then(() => null, (error) => error);
+    assert(declinedAgain && declinedAgain.code === "import_not_staged", "a declined package cannot be installed later");
     const keepBoth = await desktop.rpc("goofs.importDecide", { sessionId: duplicate.id, decision: "keep_both", consents: [] });
     assert(keepBoth.status === "installed_disabled" && keepBoth.enabled === false, "Keep both installs disabled by default");
     assert(keepBoth.goofId !== "chat-chaos-meter" && keepBoth.goofId.startsWith("chat-chaos-meter-"), "Keep both chooses a new id");
@@ -85,11 +92,16 @@ export default async function run() {
     assert(partial && partial.code === "consent_required", "enabling needs every permission consented");
     const blockedCreate = await desktop.rpc("instances.create", { goofId: "consent-goof", id: "consent-blocked" }).then(() => null, (error) => error);
     assert(blockedCreate && blockedCreate.code === "consent_required", "a disabled imported goof cannot create an instance before consent");
+    const disabledPanel = await desktop.rpc("panel.dispatch", { panelId: "consent-goof", actionId: "action.reset" }).then(() => null, (error) => error);
+    assert(disabledPanel && disabledPanel.code === "panel_inactive", "a disabled import contributes no panel");
     const enabled = await desktop.rpc("goofs.consent", {
       goofId: "consent-goof", packageDigest: disabledImport.packageDigest,
       consents: consentAll(disabledImport.preview.requiredPermissions),
     });
     assert(enabled.enabled === true && enabled.packageDigest === disabledImport.packageDigest && enabled.capabilities.length === disabledImport.preview.requiredPermissions.length, "consent enables the install pinned to the digest");
+    const enabledPanelAction = await desktop.rpc("panel.dispatch", { panelId: "consent-goof", actionId: "action.reset" });
+    assert(enabledPanelAction.queued === true, "approving the package activates its panel with the same consent");
+    await desktop.rpc("panel.drainActions", { panelId: "consent-goof" });
     const consentInstance = await desktop.rpc("instances.create", { goofId: "consent-goof", id: "consent-inst" });
     assert(consentInstance.goofId === "consent-goof", "a consented import can create an instance");
 
@@ -146,15 +158,12 @@ export default async function run() {
     assert(changedReplace.consent.changes.includes("bytes"), "the consent outcome reports the changed bytes");
 
     const panel = await desktop.rpc("panel.compile", { goofId: "chat-chaos-meter" });
-    assert(panel.status === "pending_consent" && panel.needsConsent === true, "compiled panel waits for consent");
+    assert(panel.status === "active" && panel.needsConsent === false, "a compiled workspace panel activates with its goof");
     assert(panel.manifest.tree.nodes.length > 0 && panel.manifest.treeFingerprint, "panel compile returns a declarative tree and fingerprint");
     assert(panel.manifest.capabilities.some((capability) => capability.action === "state.read"), "panel declares state read capability");
-    const wrongPanel = await desktop.rpc("panel.consent", { goofId: "chat-chaos-meter", treeFingerprint: "0".repeat(64), granted: true }).then(() => null, (error) => error);
-    assert(wrongPanel && wrongPanel.code === "consent_mismatch", "panel consent is bound to its tree fingerprint");
-    const panelConsent = await desktop.rpc("panel.consent", { goofId: "chat-chaos-meter", treeFingerprint: panel.manifest.treeFingerprint, granted: true });
-    assert(panelConsent.active && panelConsent.active.treeFingerprint === panel.manifest.treeFingerprint, "panel consent activates the exact tree");
+    assert(panel.active && panel.active.treeFingerprint === panel.manifest.treeFingerprint, "the active panel matches the compiled tree");
     const recompiled = await desktop.rpc("panel.compile", { goofId: "chat-chaos-meter" });
-    assert(recompiled.status === "active" && recompiled.needsConsent === false, "a consented unchanged panel stays active");
+    assert(recompiled.status === "active" && recompiled.needsConsent === false, "an unchanged compiled panel stays active");
     const panelGoofDir = join(profile, "workspace", "goofs", "chat-chaos-meter");
     assert(existsSync(join(panelGoofDir, "panel.json")), "the compiled panel tree is installed in the workspace goof");
     await desktop.rpc("instances.create", { goofId: "chat-chaos-meter", id: "panel-inst" });

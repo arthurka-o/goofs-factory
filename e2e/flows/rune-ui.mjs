@@ -1,5 +1,8 @@
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { startDesktop } from "../lib/desktop.mjs";
-import { assert, waitFor } from "../lib/util.mjs";
+import { assert, sha256Hex, waitFor } from "../lib/util.mjs";
+import { buildZip, readZip } from "../lib/zip.mjs";
 
 export default async function run() {
   const desktop = await startDesktop();
@@ -47,8 +50,8 @@ export default async function run() {
     assert(live.texts.includes("LIVE") && live.texts.includes("Live Meter"), "the sidebar lists the live instance in a LIVE section");
 
     await desktop.rpc("goofs.edit", { goofId: "chat-chaos-meter" });
-    const pendingPanel = await desktop.rpc("panel.compile", { goofId: "chat-chaos-meter" });
-    assert(pendingPanel.status === "pending_consent" && pendingPanel.needsConsent === true, "the compiled Studio panel waits for consent");
+    const compiledPanel = await desktop.rpc("panel.compile", { goofId: "chat-chaos-meter" });
+    assert(compiledPanel.status === "active" && compiledPanel.needsConsent === false, "a workspace panel activates with its goof without a consent step");
     await desktop.rpc("ui.key", { key: "cmd+p" });
     await waitSnapshot((snap) => snap.palette === true ? snap : null, "palette opens to reload panels");
     await desktop.rpc("ui.setInput", { key: "palette", value: "Reload the panels" });
@@ -58,14 +61,12 @@ export default async function run() {
 
     const studio = await clickWait("Live Meter", (snap) => snap.screen === "Goof Studio" && snap.focus.instanceId === "ui-ccm" && snap.focus.goofId === "chat-chaos-meter", "clicking a live instance opens its control surface");
     assert(studio.texts.includes("Control panel") && studio.texts.includes("Ask for a change"), "the Studio shows the control panel and the change card");
-    assert(studio.texts.join("\n").includes("This goof includes a control panel."), "the Studio asks to apply a new control panel");
-    assert(!studio.elements.some((element) => element.role === "button" && ["Reset", "Threshold down"].includes(element.name)), "an unconsented panel exposes no working controls");
+    assert(studio.texts.join("\n").includes("Chat Chaos Meter"), "the Studio renders the active panel immediately");
+    assert(!studio.texts.join("\n").includes("This goof includes a control panel.") && !studio.texts.includes("Apply panel"), "the Studio asks for no separate panel consent");
+    assert(studio.elements.some((element) => element.role === "button" && element.name === "Reset"), "the active panel exposes its controls");
     assertA11y(studio, "Studio");
-    await desktop.rpc("ui.click", { target: "Apply panel" });
-    const activePanel = await waitSnapshot((snap) => snap.elements.some((element) => element.role === "button" && element.name === "Reset") ? snap : null, "applying the Studio panel exposes its controls");
-    assert(activePanel.texts.join("\n").includes("Chat Chaos Meter") && !activePanel.toasts.some((toast) => toast.title === "The action was refused"), "the applied panel renders without a refusal");
     await desktop.rpc("ui.click", { target: "Reset" });
-    const panelAction = await waitSnapshot((snap) => snap.toasts.some((toast) => ["Action applied", "Action queued"].includes(toast.title)) ? snap : null, "an applied panel action reaches the instance");
+    const panelAction = await waitSnapshot((snap) => snap.toasts.some((toast) => ["Action applied", "Action queued"].includes(toast.title)) ? snap : null, "a panel action reaches the instance");
     assert(!panelAction.toasts.some((toast) => toast.title === "The action was refused"), "a panel action from the Studio is accepted");
     await desktop.rpc("ui.click", { target: "Dismiss" });
     await desktop.rpc("ui.click", { target: "Open overlay" });
@@ -191,6 +192,45 @@ export default async function run() {
     const importOpen = await clickWait("Import", (snap) => snap.texts.includes("Import a goof") ? snap : null, "Library opens the import form");
     assert(importOpen.texts.includes("Import goof"), "Library import form exposes the path action");
     assertA11y(importOpen, "Library");
+    const exported = await desktop.rpc("goofs.export", { goofId: "chat-chaos-meter" });
+    const packageEntries = readZip(Buffer.from(exported.bytesBase64, "base64")).map((entry) => ({ name: entry.name, data: Buffer.from(entry.data) }));
+    const packageManifestEntry = packageEntries.find((entry) => entry.name === "manifest.json");
+    const packageManifest = JSON.parse(packageManifestEntry.data.toString("utf8"));
+    packageManifest.id = "ui-imported-goof";
+    packageManifest.name = "UI Imported Goof";
+    const authoringEntry = packageEntries.find((entry) => entry.name === "goof.json");
+    const authoring = JSON.parse(authoringEntry.data.toString("utf8"));
+    authoring.id = "ui-imported-goof";
+    authoring.name = "UI Imported Goof";
+    authoringEntry.data = Buffer.from(JSON.stringify(authoring, null, 2));
+    const authoringMeta = packageManifest.files.find((file) => file.path === "goof.json");
+    authoringMeta.digest = sha256Hex(authoringEntry.data);
+    authoringMeta.sizeBytes = authoringEntry.data.length;
+    packageManifestEntry.data = Buffer.from(JSON.stringify(packageManifest, null, 2));
+    const packagePath = join(desktop.profile, "ui-import.goof");
+    writeFileSync(packagePath, buildZip(packageEntries));
+    const reviewImport = async () => {
+      await desktop.rpc("ui.setInput", { key: "library.importPath", value: packagePath });
+      await desktop.rpc("ui.click", { target: "Import goof" });
+      return waitSnapshot((snap) => snap.pendingImport && snap.pendingImport.goofId === "ui-imported-goof" ? snap : null, "import review opens");
+    };
+    const review = await reviewImport();
+    const reviewText = review.texts.join("\n");
+    assert(reviewText.includes("Review import") && reviewText.includes("INTEGRATIONS") && reviewText.includes("twitch"), "the import review lists the integrations the goof uses");
+    for (const permission of ["twitch.chat.read twitch/chat (allow)", "state.read state (allow)", "controls.update controls (allow)"]) {
+      assert(reviewText.includes(permission), "the import review lists capability " + permission);
+    }
+    assert(review.elements.some((element) => element.role === "button" && element.name === "Approve and add"), "the import review offers Approve and add");
+    assert(review.elements.some((element) => element.role === "button" && element.name === "Decline"), "the import review offers Decline");
+    await desktop.rpc("ui.click", { target: "Decline" });
+    const declinedImport = await waitSnapshot((snap) => snap.toasts.some((toast) => toast.title === "Import declined") ? snap : null, "declining the import closes it");
+    assert(!declinedImport.goofs.some((goof) => goof.id === "ui-imported-goof"), "declining an import adds no goof");
+    await desktop.rpc("ui.click", { target: "Dismiss" });
+    await reviewImport();
+    await desktop.rpc("ui.click", { target: "Approve and add" });
+    const approvedImport = await waitSnapshot((snap) => snap.goofs.some((goof) => goof.id === "ui-imported-goof") ? snap : null, "approving the import installs the goof");
+    assert(approvedImport.toasts.some((toast) => toast.title === "Import installed"), "approving an import installs it with one consent");
+    assertA11y(approvedImport, "Library");
 
     const paletteGo = async (label, screen, timeout = 12000) => {
       await desktop.rpc("ui.key", { key: "cmd+p" });

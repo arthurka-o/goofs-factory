@@ -6,7 +6,7 @@ use std::path::Path;
 
 use goofs_protocol::{
     GoofPackageFile, GoofPackageManifest, GoofProvenance, GoofProvenanceKind, GoofScenario,
-    IntegrationId, PermissionGrant, StateContract, UsedSurfaceFingerprint,
+    IntegrationId, PanelManifest, PermissionGrant, StateContract, UsedSurfaceFingerprint,
 };
 use serde_json::Value;
 use zip::write::SimpleFileOptions;
@@ -682,6 +682,28 @@ pub fn required_permissions_from_grants(permissions: &[PermissionGrant]) -> Vec<
         .filter(|grant| grant.effect != goofs_protocol::Effect::Deny)
         .cloned()
         .collect()
+}
+
+/// The full capabilities of one goof: logic permissions plus the panel's own binds and actions.
+pub fn required_permissions_with_panel(
+    permissions: &[PermissionGrant],
+    panel: Option<&PanelManifest>,
+) -> Vec<PermissionGrant> {
+    let mut out = required_permissions_from_grants(permissions);
+    let Some(panel) = panel else {
+        return out;
+    };
+    for capability in &panel.capabilities {
+        let present = out.iter().any(|grant| {
+            grant.action == capability.action
+                && grant.resource == capability.resource
+                && grant.effect != goofs_protocol::Effect::Deny
+        });
+        if !present {
+            out.push(capability.clone());
+        }
+    }
+    out
 }
 
 fn permission_keys(permissions: &[PermissionGrant]) -> Vec<String> {

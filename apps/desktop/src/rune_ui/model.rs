@@ -510,10 +510,12 @@ pub struct ImportRow {
     pub goof_id: String,
     pub name: String,
     pub version: String,
+    pub integrations: Vec<String>,
     pub permissions: Vec<String>,
     pub warnings: Vec<String>,
     pub ok: bool,
     pub signature: String,
+    pub existing: bool,
 }
 
 /// One captured preview state of a staged candidate.
@@ -648,7 +650,7 @@ pub fn grant_label(grant: &PermissionGrant) -> String {
     format!("{action} {} ({effect})", grant.resource)
 }
 
-fn wire_name<T: serde::Serialize>(value: &T) -> String {
+pub fn wire_name<T: serde::Serialize>(value: &T) -> String {
     serde_json::to_value(value)
         .ok()
         .and_then(|value| value.as_str().map(str::to_string))

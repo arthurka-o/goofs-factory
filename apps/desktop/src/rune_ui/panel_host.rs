@@ -9,9 +9,7 @@ use rune::{El, ScrollSpec, col, el, row, spacer, text, text_input};
 use serde_json::{Value, json};
 
 pub use crate::goofs::panel::PANEL_FILE;
-use crate::goofs::panel::{
-    PanelStatus, PanelStore, panel_manifest, parse_panel_tree, validate_panel_tree,
-};
+use crate::goofs::panel::{PanelStore, panel_manifest, parse_panel_tree, validate_panel_tree};
 
 use super::Ui;
 use super::model::CoreCtx;
@@ -29,11 +27,11 @@ const MAX_RENDER_DEPTH: usize = 24;
 /// Deepest state path the host resolves.
 const MAX_PATH_SEGMENTS: usize = 8;
 
-/// Whether a panel contributes, waits for a decision or was rejected.
+/// Whether a panel contributes or was rejected.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PanelHostStatus {
     Active,
-    PendingConsent,
+    Inactive,
     Rejected,
     #[default]
     Empty,
@@ -44,7 +42,7 @@ impl PanelHostStatus {
     pub fn label(self) -> &'static str {
         match self {
             PanelHostStatus::Active => "Contributing",
-            PanelHostStatus::PendingConsent => "Needs consent",
+            PanelHostStatus::Inactive => "Not applied",
             PanelHostStatus::Rejected => "Rejected",
             PanelHostStatus::Empty => "No panel",
         }
@@ -54,7 +52,7 @@ impl PanelHostStatus {
     pub fn tone(self) -> Tone {
         match self {
             PanelHostStatus::Active => Tone::Success,
-            PanelHostStatus::PendingConsent => Tone::Warning,
+            PanelHostStatus::Inactive => Tone::Muted,
             PanelHostStatus::Rejected => Tone::Danger,
             PanelHostStatus::Empty => Tone::Muted,
         }
@@ -70,7 +68,6 @@ pub struct PanelEntry {
     pub active: Option<PanelManifest>,
     pub candidate: Option<PanelManifest>,
     pub status: PanelHostStatus,
-    pub changes: Vec<String>,
     pub error: Option<String>,
     pub actions: Vec<String>,
     pub binds: Vec<String>,
@@ -191,8 +188,8 @@ fn tree_title(tree: &PanelTree) -> Option<String> {
     }
 }
 
-/// Reads the candidates of the workspace and offers them to the consent store; a failing
-/// candidate keeps the active manifest and reports its error.
+/// Reads the candidates of the workspace and reports the active panel; a failing candidate
+/// keeps the active manifest and reports its error.
 pub fn discover(ctx: &CoreCtx) -> Vec<PanelEntry> {
     let store = PanelStore::new(ctx.storage.clone());
     let mut entries: BTreeMap<String, PanelEntry> = BTreeMap::new();
@@ -227,69 +224,16 @@ pub fn discover(ctx: &CoreCtx) -> Vec<PanelEntry> {
             entry.binds = derived.binds;
             entry.node_count = derived.node_count;
         }
-        match store.offer(&candidate) {
-            Ok(offer) => {
-                entry.active = offer.active;
-                entry.changes = offer
-                    .changes
-                    .iter()
-                    .map(|change| match change {
-                        goofs_protocol::GoofConsentChange::Bytes => "bytes".to_string(),
-                        goofs_protocol::GoofConsentChange::Capabilities => {
-                            "capabilities".to_string()
-                        }
-                    })
-                    .collect();
-                entry.status = match offer.status {
-                    PanelStatus::Active => PanelHostStatus::Active,
-                    PanelStatus::PendingConsent => PanelHostStatus::PendingConsent,
-                };
-            }
-            Err(error) => {
-                entry.error = Some(error.to_string());
-                entry.status = PanelHostStatus::Rejected;
-            }
-        }
+        entry.status = if entry.active.is_some() {
+            PanelHostStatus::Active
+        } else if entry.error.is_some() {
+            PanelHostStatus::Rejected
+        } else {
+            PanelHostStatus::Inactive
+        };
     }
     out.sort_by(|left, right| left.panel_id.cmp(&right.panel_id));
     out
-}
-
-/// Records a consent decision for the exact bytes and capabilities on disk.
-pub fn decide(ctx: &CoreCtx, panel_id: &str, granted: bool) -> Result<String, String> {
-    let path = candidate_paths(ctx)
-        .into_iter()
-        .find(|(id, _, _)| id == panel_id)
-        .map(|(_, _, path)| path)
-        .ok_or_else(|| format!("no panel file for {panel_id}"))?;
-    let manifest = load_candidate(panel_id, &path)?;
-    let store = PanelStore::new(ctx.storage.clone());
-    let outcome = store
-        .decide(&manifest, granted)
-        .map_err(|error| error.to_string())?;
-    Ok(if granted {
-        match outcome.withdrawn {
-            Some(previous) => format!(
-                "accepted {}; the previous tree {} was withdrawn",
-                manifest.tree_fingerprint, previous.tree_fingerprint
-            ),
-            None => format!("accepted {}", manifest.tree_fingerprint),
-        }
-    } else {
-        "denied; the panel contributes nothing".to_string()
-    })
-}
-
-/// Withdraws the contribution of one panel; the files stay.
-pub fn withdraw(ctx: &CoreCtx, panel_id: &str) -> Result<String, String> {
-    let store = PanelStore::new(ctx.storage.clone());
-    let previous = store
-        .withdraw(panel_id)
-        .map_err(|error| error.to_string())?;
-    Ok(match previous {
-        Some(manifest) => format!("withdrew {}", manifest.tree_fingerprint),
-        None => "nothing was contributing".to_string(),
-    })
 }
 
 /// The core callback a panel action resolves to: the gate decides, then the action is queued.

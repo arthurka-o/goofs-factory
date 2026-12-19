@@ -101,12 +101,15 @@ JSON-RPC, kill tree), `core` (application state/service facade), `rune_ui` (Rune
   pending effects carry idempotency ids.
 - Panel compile: sidecar statically lowers `panel.tsx` JSX AST to `PanelTree` (no execution);
   Rust validates against generated schema and Rune UI plugin host renders declarative `ui.*`.
+  A goof panel is part of its package: its state/control capabilities join the goof's consent and
+  it activates whenever the owning goof is accepted or approved.
 - Extensions: local versioned packs with manifest capabilities, tree SHA-256, hash-bound consent;
   hot reload with candidate rollback; Rune UI panel plugins only declarative; overlay React
   component packs bundled by sidecar into view artifact; no native/dylib/WASM/npm plugins.
 - Sharing: deterministic `.goof` ZIP export/import; bounded unpack, digest check, confined sidecar
-  compile, tests in Rust test host, capability-free preview, disabled until per-permission consent
-  pinned to digest; Keep both default; Replace archives backup; forks preserve lineage.
+  compile, tests in Rust test host; one preview lists logic permissions, integrations and panel
+  capabilities; one approval installs enabled pinned to the package digest; decline adds nothing;
+  changed bytes re-ask; Replace archives backup; forks preserve lineage.
 - Integrations in Rust: Twitch OAuth loopback PKCE + device code fallback, token in keychain,
   multiplexed EventSub WS, Helix calls for polls/predictions/channel points/chat/etc, explicit
   scopes; OBS obs-websocket 5 client (`ws://127.0.0.1:4455` configurable, password local),
@@ -127,7 +130,7 @@ JSON-RPC, kill tree), `core` (application state/service facade), `rune_ui` (Rune
   snapshot/restore`, `workspace.tree/read/write/apply`, `session.create/message/approve/
   resume/cancel`, `codemode.approve/list`, `obs.connect/read/write/revert/confirm/pending/status`,
   `twitch.connect/status/scopes/emit/chatRead/authBegin/authPoll`, `extensions.install/list/reload/consent`,
-  `panel.compile/consent`, `library.*`, `usage.read`, `usage.vendor`, `settings.set`,
+  `panel.compile`, `library.*`, `usage.read`, `usage.vendor`, `settings.set`,
   `account.authBegin/authPoll/cancel/sync/logout/status`, `server.library.sync`,
   `server.updates.check/download/install/rollback/status`, `ui.start/snapshot/key/click/stop`,
   `sidecar.confinementProbe`, `overlay.pair/rotate`, `shutdown`. Responses

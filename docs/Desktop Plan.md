@@ -270,8 +270,9 @@ Hot reload follows OpenCode: editing a workspace plugin or panel reloads it live
 capabilities, withdraws old contributions, and re-asks consent on byte/capability change; failed
 candidates never replace a working version. Goof streamer control panels are generated as
 goof-scoped Rune UI panel plugins, hot-reloaded in preview and applied atomically after acceptance;
-they bind goof state/controls and dispatch actions, with no arbitrary Rust/native code, host
-services, secrets or direct network. Goofs pin exact extension id/version/tree hash; when compiling
+their bytes and capabilities are part of the goof package consent, so they activate with the goof
+and need no separate prompt. They bind goof state/controls and dispatch actions, with no arbitrary
+Rust/native code, host services, secrets or direct network. Goofs pin exact extension id/version/tree hash; when compiling
 a goof, the sidecar bundles needed installed overlay extension component code/assets into its view
 artifact so live goofs do not change when an extension updates. Overlay extension code runs only in
 the sandboxed view iframe; Rune UI plugins are declarative/confined and cannot widen a goof's
@@ -453,7 +454,8 @@ Rune to an exact revision.
 
 - **Desktop UI and in-app sessions:** Rune views for Dashboard, Library, creation, Studio,
   Settings and control panels; goof streamer control panels are generated hot-reloaded Rune UI
-  panel plugins (declarative ui.* trees, capability/hash consent, no generated Rust/native code).
+  panel plugins (declarative ui.* trees whose capabilities join goof package consent, no generated
+  Rust/native code).
   Native control stays in-process. No Tauri, Electron or React dashboard. The feature-gated test
   JSON-RPC and Rune headless tooling drive UI in e2e and captures; release excludes test-tooling.
   The Rust session engine is durable, uses the desktop model broker (managed gateway or keychain
@@ -520,8 +522,9 @@ Rune to an exact revision.
   assets, view.tsx, panel.tsx, scene specs, permissions, license/provenance, fingerprints; no state,
   voice bindings, credentials or tokens). v1 local export/import + signed curated downloads; no gallery/
   URL/git fetch/moderation/relay. Import: bounded unpack, digests, confined sidecar compile,
-  Rust test host with simulated bindings, capability-free preview, disabled install until
-  per-permission consent pinned to digest; changed bytes re-ask. Keep both by default; replace
+  Rust test host with simulated bindings; one review lists logic permissions, integrations and
+  panel capabilities; approve installs enabled pinned to digest, decline adds nothing; changed
+  bytes re-ask. Keep both by default; replace
   archives old definition/state backup; forks preserve lineage; curated updates never overwrite
   forks. Extension dependencies are declarations only and never auto-installed by import.
 - **Integrations:** Twitch, TTS, LLM and OBS calls live in Rust. Twitch is Tier A across chat, viewer

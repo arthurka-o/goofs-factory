@@ -139,13 +139,6 @@ pub enum Command {
     LibrarySync,
     UpdatesCheck,
     PanelReload,
-    PanelDecide {
-        panel_id: String,
-        granted: bool,
-    },
-    PanelWithdraw {
-        panel_id: String,
-    },
     PanelAction {
         panel_id: String,
         action_id: String,
@@ -608,20 +601,6 @@ impl Worker {
                 self.panels_at = 0;
                 Vec::new()
             }
-            Command::PanelDecide { panel_id, granted } => {
-                self.invalidate_panels();
-                match panel_host::decide(&self.ctx, &panel_id, granted) {
-                    Ok(detail) => vec![Notice::success("Panel consent recorded", detail)],
-                    Err(error) => vec![Notice::error("The panel decision failed", error)],
-                }
-            }
-            Command::PanelWithdraw { panel_id } => {
-                self.invalidate_panels();
-                match panel_host::withdraw(&self.ctx, &panel_id) {
-                    Ok(detail) => vec![Notice::info("Panel withdrawn", detail)],
-                    Err(error) => vec![Notice::error("The panel could not be withdrawn", error)],
-                }
-            }
             Command::OverlayPair { instance_id } => self.overlay_pair(instance_id),
             Command::OverlayRotate { instance_id } => self.overlay_rotate(instance_id),
             Command::GoofExport { goof_id } => self.goof_export(&goof_id),
@@ -692,10 +671,6 @@ impl Worker {
                 Err(error) => vec![Notice::error("The action was refused", error)],
             },
         }
-    }
-
-    fn invalidate_panels(&mut self) {
-        self.panels_at = 0;
     }
 
     fn tts_install(&mut self, model_id: &str) -> Vec<Notice> {
@@ -2241,7 +2216,8 @@ impl Worker {
             Ok(session) => {
                 let ok = session.ok;
                 let id = session.manifest.id.clone();
-                self.probe.pending_import = Some(import_row(session));
+                let existing = self.state.services().goofs.goof_exists(&id);
+                self.probe.pending_import = Some(import_row(session, existing));
                 if ok {
                     vec![Notice::info("Package staged", id)]
                 } else {
@@ -2263,20 +2239,54 @@ impl Worker {
                     return vec![Notice::error("Unknown import decision", error.to_string())];
                 }
             };
+        let service = self.state.services().goofs.clone();
+        let consents = if matches!(
+            decision,
+            goofs_protocol::GoofImportDecision::InstallEnabled
+                | goofs_protocol::GoofImportDecision::ReplaceArchive
+        ) {
+            match service.import_session(session_id) {
+                Ok(session) => session
+                    .preview
+                    .required_permissions
+                    .into_iter()
+                    .map(|permission| goofs_protocol::PermissionGrant {
+                        action: permission.action,
+                        resource: permission.resource,
+                        effect: goofs_protocol::Effect::Allow,
+                    })
+                    .collect(),
+                Err(error) => {
+                    return vec![Notice::error(
+                        "The import was not installed",
+                        error.to_string(),
+                    )];
+                }
+            }
+        } else {
+            Vec::new()
+        };
         let request = crate::goofs::records::ImportDecisionRequest {
             session_id: session_id.to_string(),
             decision,
-            consents: Vec::new(),
+            consents,
             new_id: None,
         };
-        match self.state.services().goofs.decide_import(request) {
+        match service.decide_import(request) {
             Ok(outcome) => {
                 self.probe.pending_import = None;
                 self.invalidate();
-                vec![Notice::success(
-                    "Import installed",
-                    format!("{} · enabled={}", outcome.goof_id, outcome.enabled),
-                )]
+                if outcome.status == crate::goofs::ImportStatus::Declined {
+                    vec![Notice::info(
+                        "Import declined",
+                        "The package was not added".to_string(),
+                    )]
+                } else {
+                    vec![Notice::success(
+                        "Import installed",
+                        format!("{} · enabled={}", outcome.goof_id, outcome.enabled),
+                    )]
+                }
             }
             Err(error) => vec![Notice::error(
                 "The import was not installed",
@@ -2289,7 +2299,8 @@ impl Worker {
         match self.state.services().goofs.library_install(id) {
             Ok(session) => {
                 let goof_id = session.manifest.id.clone();
-                self.probe.pending_import = Some(import_row(session));
+                let existing = self.state.services().goofs.goof_exists(&goof_id);
+                self.probe.pending_import = Some(import_row(session, existing));
                 vec![Notice::info("Curated goof staged", goof_id)]
             }
             Err(error) => vec![Notice::error(
@@ -2521,7 +2532,7 @@ impl Worker {
     }
 }
 
-fn import_row(session: crate::goofs::records::ImportSession) -> ImportRow {
+fn import_row(session: crate::goofs::records::ImportSession, existing: bool) -> ImportRow {
     let mut warnings = session.preview.warnings.clone();
     for error in &session.report.checks.errors {
         if !warnings.contains(error) {
@@ -2533,9 +2544,15 @@ fn import_row(session: crate::goofs::records::ImportSession) -> ImportRow {
         goof_id: session.manifest.id,
         name: session.manifest.name,
         version: String::new(),
-        permissions: session
+        integrations: session
             .manifest
-            .permissions
+            .integrations
+            .iter()
+            .map(model::wire_name)
+            .collect(),
+        permissions: session
+            .preview
+            .required_permissions
             .iter()
             .map(model::grant_label)
             .collect(),
@@ -2545,6 +2562,7 @@ fn import_row(session: crate::goofs::records::ImportSession) -> ImportRow {
             .ok()
             .and_then(|value| value.as_str().map(str::to_string))
             .unwrap_or_else(|| format!("{:?}", session.signature)),
+        existing,
     }
 }
 

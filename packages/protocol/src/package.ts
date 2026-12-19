@@ -68,6 +68,7 @@ export const GoofImportDecision = Schema.Literals([
   "replace_archive",
   "keep_both",
   "fork",
+  "decline",
 ]).annotate({ identifier: "GoofImportDecision" })
 
 /** Consent granted for one package digest. */

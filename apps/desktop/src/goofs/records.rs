@@ -16,7 +16,7 @@ use crate::storage::{Storage, WorkspaceSnapshotRecord, now_ms};
 use super::candidate::{AcceptedContract, CandidateReport};
 use super::error::{GoofError, GoofResult};
 use super::fsutil::truncate_chars;
-use super::package::{UnpackedPackage, required_permissions};
+use super::package::{UnpackedPackage, required_permissions_with_panel};
 
 /// Settings prefix of one import session.
 pub const IMPORT_PREFIX: &str = "goof.import.";
@@ -38,6 +38,7 @@ pub enum ImportStatus {
     InstalledDisabled,
     InstalledEnabled,
     Replaced,
+    Declined,
 }
 
 /// An untrusted package that was unpacked, checked and previewed.
@@ -367,13 +368,14 @@ pub fn build_preview(
     tests: Vec<GoofPackageTest>,
     signature: SignatureStatus,
     warnings: Vec<String>,
+    panel: Option<&goofs_protocol::PanelManifest>,
 ) -> GoofResult<GoofImportPreview> {
     let preview = GoofImportPreview {
         package_digest: package.package_digest.clone(),
         manifest: package.manifest.clone(),
         signature_status: signature,
         tests,
-        required_permissions: required_permissions(&package.manifest),
+        required_permissions: required_permissions_with_panel(&package.manifest.permissions, panel),
         warnings: warnings
             .into_iter()
             .filter(|warning| !warning.is_empty())
