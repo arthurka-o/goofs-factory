@@ -860,6 +860,52 @@ impl CreationService {
         Ok(events)
     }
 
+    /// Returns the job, events, agent step trace and budgets for diagnostics.
+    pub fn trace(&self, job_id: &str) -> GoofResult<Value> {
+        let job = self.job(job_id)?;
+        let events = self.events(job_id)?;
+        let session_id = job
+            .result
+            .as_ref()
+            .and_then(|result| result.get("sessionId"))
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        let steps: Vec<Value> = match &session_id {
+            Some(id) => self
+                .storage()
+                .agent_steps(id)?
+                .into_iter()
+                .map(|step| {
+                    json!({
+                        "seq": step.seq,
+                        "kind": step.kind,
+                        "payload": serde_json::from_str::<Value>(&step.payload_json)
+                            .unwrap_or(Value::String(step.payload_json)),
+                        "createdAt": step.created_at,
+                    })
+                })
+                .collect(),
+            None => Vec::new(),
+        };
+        let agent_budget = session_id
+            .as_ref()
+            .and_then(|id| {
+                self.storage()
+                    .setting(&format!("agent.budget.{id}"))
+                    .ok()
+                    .flatten()
+            })
+            .and_then(|raw| serde_json::from_str::<Value>(&raw).ok());
+        let creation_meter = serde_json::to_value(self.load_meter(job_id)?).ok();
+        Ok(json!({
+            "job": job,
+            "events": events,
+            "agentSteps": steps,
+            "agentBudget": agent_budget,
+            "creationMeter": creation_meter,
+        }))
+    }
+
     /// Stores a contract snapshot for an accepted goof version.
     pub fn store_contract_for_goof(
         &self,
@@ -965,6 +1011,7 @@ impl CreationService {
         };
         let mut retries = 0u32;
         let mut continuations = 0u32;
+        let mut attempt_number = 0u32;
         let mut current_prompt = prompt;
         loop {
             let meter = self.load_meter(job_id)?;
@@ -974,6 +1021,9 @@ impl CreationService {
                     "the creation job reached its model budget",
                 ));
             }
+            let started = std::time::Instant::now();
+            let attempt = attempt_number;
+            attempt_number = attempt_number.saturating_add(1);
             let reply = match model.complete(&CreationModelRequest {
                 job_id: job_id.to_string(),
                 kind,
@@ -982,20 +1032,59 @@ impl CreationService {
                 max_output_tokens,
             }) {
                 Ok(reply) => reply,
-                Err(error) if error.retryable && retries < MODEL_MAX_RETRIES => {
-                    retries += 1;
-                    std::thread::sleep(std::time::Duration::from_millis(
-                        MODEL_RETRY_DELAY_MS * u64::from(retries),
-                    ));
-                    continue;
+                Err(error) => {
+                    self.add_event(
+                        job_id,
+                        "model_error",
+                        json!({
+                            "stage": kind.as_str(),
+                            "attempt": attempt,
+                            "retryable": error.retryable,
+                            "tag": error.tag,
+                            "message": error.message.to_string(),
+                            "durationMs": started.elapsed().as_millis() as u64,
+                            "promptChars": current_prompt.chars().count(),
+                            "systemChars": system.chars().count(),
+                            "maxOutputTokens": max_output_tokens,
+                        }),
+                    )
+                    .ok();
+                    if error.retryable && retries < MODEL_MAX_RETRIES {
+                        retries += 1;
+                        std::thread::sleep(std::time::Duration::from_millis(
+                            MODEL_RETRY_DELAY_MS * u64::from(retries),
+                        ));
+                        continue;
+                    }
+                    return Err(error);
                 }
-                Err(error) => return Err(error),
             };
+            let duration_ms = started.elapsed().as_millis() as u64;
             let mut units = reply.input_units + reply.output_units;
             if units <= 0.0 {
                 units =
                     ((system.len() + current_prompt.len() + reply.text.len()) as f64 / 4.0).ceil();
             }
+            self.add_event(
+                job_id,
+                "model_call",
+                json!({
+                    "stage": kind.as_str(),
+                    "model": reply.model.as_deref(),
+                    "attempt": attempt,
+                    "continuation": continuations,
+                    "maxOutputTokens": max_output_tokens,
+                    "promptChars": current_prompt.chars().count(),
+                    "systemChars": system.chars().count(),
+                    "textChars": reply.text.chars().count(),
+                    "inputTokens": reply.input_units.round() as i64,
+                    "outputTokens": reply.output_units.round() as i64,
+                    "units": units,
+                    "durationMs": duration_ms,
+                    "finishReason": &reply.finish_reason,
+                }),
+            )
+            .ok();
             self.save_meter(
                 job_id,
                 &JobMeter {
@@ -1342,6 +1431,7 @@ impl CreationService {
         } else {
             None
         };
+        self.add_event(job_id, "build_started", json!({})).ok();
         let result = job.result.clone().unwrap_or_else(|| json!({}));
         let goof_id = job
             .goof_id
@@ -1445,6 +1535,7 @@ impl CreationService {
             turn_stopped = turn.stopped;
         }
         let mut last_signature: Option<String> = None;
+        let mut verification_round = 0u32;
         loop {
             let current = self.job(job_id)?;
             if matches!(current.stage, JobStage::Cancelled | JobStage::Interrupted) {
@@ -1462,12 +1553,30 @@ impl CreationService {
                     return Ok(());
                 }
             }
+            let verify_started = std::time::Instant::now();
             let report = build::verify_candidate_for(
                 &self.goofs,
                 &candidate_id,
                 &contract,
                 base_contract.as_ref(),
             )?;
+            verification_round = verification_round.saturating_add(1);
+            self.add_event(
+                job_id,
+                "verification",
+                json!({
+                    "round": verification_round,
+                    "ok": report.ok,
+                    "durationMs": verify_started.elapsed().as_millis() as u64,
+                    "signature": report.signature,
+                    "digestMatches": report.digest_matches,
+                    "checksOk": report.checks_ok,
+                    "testsOk": report.tests_ok,
+                    "missing": report.missing,
+                    "failures": report.failures,
+                }),
+            )
+            .ok();
             if report.ok {
                 return self.deliver_build(
                     job_id,
@@ -1998,6 +2107,15 @@ pub fn register_test_methods(
             let job_id = param_str(&params, "jobId")?;
             let events = service.events(&job_id).map_err(to_rpc)?;
             serde_json::to_value(json!({ "events": events }))
+                .map_err(|error| RpcError::new("invalid_json", error.to_string()))
+        });
+    }
+    {
+        let service = service.clone();
+        registry.register("creation.trace", move |params| {
+            let job_id = param_str(&params, "jobId")?;
+            let trace = service.trace(&job_id).map_err(to_rpc)?;
+            serde_json::to_value(trace)
                 .map_err(|error| RpcError::new("invalid_json", error.to_string()))
         });
     }

@@ -121,13 +121,23 @@ impl AgentModelBroker for DesktopAgentModelBroker {
             .and_then(Value::as_str)
             .ok_or_else(|| AgentError::new("model_output", "the model returned no text"))?;
         let usage = response.get("usage").cloned().unwrap_or(Value::Null);
+        let input_tokens = usage
+            .get("input_units")
+            .or_else(|| usage.get("inputUnits"))
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
         let output_tokens = usage
             .get("output_units")
             .or_else(|| usage.get("outputUnits"))
             .and_then(Value::as_u64)
             .unwrap_or(0);
         let mut parsed = parse_agent_response(text)?;
+        parsed.input_tokens = input_tokens;
         parsed.output_tokens = output_tokens;
+        parsed.model = response
+            .get("model")
+            .and_then(Value::as_str)
+            .map(str::to_string);
         parsed.finish_reason = finish_reason;
         Ok(parsed)
     }
@@ -255,11 +265,8 @@ fn parse_dsml_tool_calls(text: &str) -> AgentResult<Option<Vec<WorkspaceTool>>> 
 
 fn tool_only_response(tool_calls: Vec<WorkspaceTool>) -> AgentModelResponse {
     AgentModelResponse {
-        message: None,
         tool_calls,
-        codemode: None,
-        output_tokens: 0,
-        finish_reason: None,
+        ..Default::default()
     }
 }
 
@@ -312,10 +319,7 @@ fn parse_agent_response(text: &str) -> AgentResult<AgentModelResponse> {
         }
         return Ok(AgentModelResponse {
             message: Some(message.to_string()),
-            tool_calls: Vec::new(),
-            codemode: None,
-            output_tokens: 0,
-            finish_reason: None,
+            ..Default::default()
         });
     };
     if let Some(array) = value.as_array() {
@@ -354,7 +358,6 @@ fn parse_agent_response(text: &str) -> AgentResult<AgentModelResponse> {
         message,
         tool_calls,
         codemode,
-        output_tokens: 0,
-        finish_reason: None,
+        ..Default::default()
     })
 }

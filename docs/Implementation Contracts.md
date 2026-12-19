@@ -78,9 +78,12 @@ JSON-RPC, kill tree), `core` (application state/service facade), `rune_ui` (Rune
 
 - SQLite (rusqlite bundled, WAL, one writer mutex, fresh schema, no migrations): tables
   `settings`, `instances`, `durable_state`, `goof_workspace`, `generation_jobs`,
-  `scenarios`, `checkpoints`, `sessions`, `session_messages`, `codemode_snapshots`,
-  `approvals`, `extension_installs`, `consents`, `obs_revert_journal`, `library_cache`,
-  `usage_local`, `twitch_tokens` (metadata only; secret in keychain), `workspace_snapshots`.
+  `scenarios`, `creation_jobs`, `creation_events` (job milestones, model_call/model_error,
+  verification and failure metrics), `goof_contracts`, `checkpoints`, `sessions`,
+  `session_messages`, `agent_steps` (per-session model_call/tool_call/model_retry traces),
+  `codemode_snapshots`, `approvals`, `extension_installs`, `consents`,
+  `obs_revert_journal`, `library_cache`, `usage_local`, `twitch_tokens` (metadata only;
+  secret in keychain), `workspace_snapshots`.
 - Keychain abstraction `SecretStore` (OS keychain in release; file/mock store under profile in
   `--test-mode`). No secrets in SQLite, logs, or sidecar env.
 - Workspace `~/Goofs` layout: `goofs/<id>/`, `components/`, `themes/`, `prompts/`,
@@ -125,12 +128,14 @@ JSON-RPC, kill tree), `core` (application state/service facade), `rune_ui` (Rune
 - Test-only control (compiled only with test-tooling feature; release rejects
   `--test-mode`/`--test-rpc`): `goofs-factory --headless --test-mode --profile <dir> --port 0
   --test-rpc` reads newline-delimited JSON-RPC on stdin and writes responses/events on stdout.
-  Methods include `ping`, `service.status`, `goofs.list/import/export/validate/edit`,
+  Methods include `ping`, `service.status`, `goofs.list/import/export/validate/validateCandidate/edit`,
   `instances.create/start/stop/delete/event/controls/preview`, `runner.scenario/fork/step/
   snapshot/restore`, `workspace.tree/read/write/apply`, `session.create/message/approve/
   resume/cancel`, `codemode.approve/list`, `obs.connect/read/write/revert/confirm/pending/status`,
   `twitch.connect/status/scopes/emit/chatRead/authBegin/authPoll`, `extensions.install/list/reload/consent`,
-  `panel.compile`, `library.*`, `usage.read`, `usage.vendor`, `settings.set`,
+  `creation.start/create/revise/reviseCreate/get/list/events/trace/edit/approve/narrow/cancel/
+  resume/contract/freezeAcceptance`, `agent.session.*`, `panel.compile`, `library.*`,
+  `usage.read`, `usage.vendor`, `settings.set`,
   `account.authBegin/authPoll/cancel/sync/logout/status`, `server.library.sync`,
   `server.updates.check/download/install/rollback/status`, `ui.start/snapshot/key/click/stop`,
   `sidecar.confinementProbe`, `overlay.pair/rotate`, `shutdown`. Responses

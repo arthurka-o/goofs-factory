@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { readWavFile } from "./debug/audio.mjs";
 import { runCreate } from "./debug/create.mjs";
+import { runCreation } from "./debug/creation.mjs";
 import { defaultProfileDir, openDesktop, profileSecrets, serviceStatusReport } from "./debug/desktop.mjs";
 import { validateSource } from "./debug/goof.mjs";
 import { runLiveSmoke } from "./debug/live.mjs";
@@ -22,6 +23,9 @@ Commands:
   shot --preset NAME[,NAME] [--profile new|copy|DIR] [--out DIR] [--size WxH] [--keep]
   validate --source DIR [--keep]
   create --prompt TEXT [--fixture FILE | --real-model --base-url URL --vendor NAME --model NAME | --managed --profile copy] [--profile new|copy|DIR] [--keep] [--timeout MS]
+  creation list [--profile DIR] [--limit N]
+  creation show [JOB_ID|latest] [--profile DIR] [--trace]
+  creation replay [JOB_ID|latest] [--profile DIR] [--keep]
   tts [--scenario NAME] [--model ID] [--download] [--speak TEXT] [--expect-non-silent] [--wav PATH] [--profile new|copy|DIR] [--keep]
   overlay --instance ID [--live | --goof ID [--source DIR]] [--profile new|copy|DIR] [--eval EXPR] [--screenshot PATH] [--audio] [--keep]
   audio --file PATH [--expect-silent | --expect-non-silent] [--expect-clipped] [--expect-channels N] [--expect-rate N] [--expect-format pcm|float]
@@ -166,6 +170,12 @@ async function createCommand(options) {
   return ok ? 0 : 1;
 }
 
+async function creationCommand(positionals, options) {
+  const { report, ok } = await runCreation(positionals, options);
+  console.log(JSON.stringify(report, null, 2));
+  return ok ? 0 : 1;
+}
+
 async function ttsCommand(options) {
   const { report, ok } = await runTts(options);
   console.log(JSON.stringify(report, null, 2));
@@ -246,6 +256,7 @@ async function main() {
     if (command === "shot") return await shotCommand(options);
     if (command === "validate") return await validateCommand(options);
     if (command === "create") return await createCommand(options);
+    if (command === "creation") return await creationCommand(positionals, options);
     if (command === "tts") return await ttsCommand(options);
     if (command === "overlay") return await overlayCommand(options);
     if (command === "audio") return audioCommand(positionals, options);

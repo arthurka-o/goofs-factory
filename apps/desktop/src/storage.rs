@@ -118,6 +118,16 @@ pub struct CreationEventRecord {
     pub created_at: i64,
 }
 
+/// One append-only metric or trace step of an agent session.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AgentStepRecord {
+    pub session_id: String,
+    pub seq: i64,
+    pub kind: String,
+    pub payload_json: String,
+    pub created_at: i64,
+}
+
 /// An accepted contract snapshot of one goof version.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GoofContractRecord {
@@ -380,6 +390,14 @@ CREATE TABLE IF NOT EXISTS creation_events (
     created_at INTEGER NOT NULL,
     PRIMARY KEY (job_id, seq)
 );
+CREATE TABLE IF NOT EXISTS agent_steps (
+    session_id TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (session_id, seq)
+);
 CREATE TABLE IF NOT EXISTS goof_contracts (
     goof_id TEXT NOT NULL,
     version TEXT NOT NULL,
@@ -495,6 +513,7 @@ CREATE TABLE IF NOT EXISTS workspace_snapshots (
 );
 CREATE INDEX IF NOT EXISTS idx_checkpoints_instance ON checkpoints (instance_id);
 CREATE INDEX IF NOT EXISTS idx_messages_session ON session_messages (session_id);
+CREATE INDEX IF NOT EXISTS idx_agent_steps_session ON agent_steps (session_id);
 CREATE INDEX IF NOT EXISTS idx_consents_subject ON consents (subject_id);
 CREATE INDEX IF NOT EXISTS idx_usage_vendor ON usage_local (vendor, account);
 CREATE INDEX IF NOT EXISTS idx_creation_jobs_draft ON creation_jobs (draft_id);
@@ -933,6 +952,55 @@ impl Storage {
             let rows = stmt.query_map(params![job_id], |row| {
                 Ok(CreationEventRecord {
                     job_id: row.get(0)?,
+                    seq: row.get(1)?,
+                    kind: row.get(2)?,
+                    payload_json: row.get(3)?,
+                    created_at: row.get(4)?,
+                })
+            })?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()
+        })
+    }
+
+    /// Appends one metric or trace step to an agent session.
+    pub fn append_agent_step(
+        &self,
+        session_id: &str,
+        kind: &str,
+        payload_json: &str,
+        created_at: i64,
+    ) -> StorageResult<AgentStepRecord> {
+        self.with_writer(|conn| {
+            let seq: i64 = conn.query_row(
+                "SELECT COALESCE(MAX(seq), 0) + 1 FROM agent_steps WHERE session_id = ?1",
+                params![session_id],
+                |row| row.get(0),
+            )?;
+            conn.execute(
+                "INSERT INTO agent_steps (session_id, seq, kind, payload_json, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![session_id, seq, kind, payload_json, created_at],
+            )?;
+            Ok(AgentStepRecord {
+                session_id: session_id.to_string(),
+                seq,
+                kind: kind.to_string(),
+                payload_json: payload_json.to_string(),
+                created_at,
+            })
+        })
+    }
+
+    /// Lists the metric and trace steps of an agent session, oldest first.
+    pub fn agent_steps(&self, session_id: &str) -> StorageResult<Vec<AgentStepRecord>> {
+        self.with_writer(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT session_id, seq, kind, payload_json, created_at
+                 FROM agent_steps WHERE session_id = ?1 ORDER BY seq",
+            )?;
+            let rows = stmt.query_map(params![session_id], |row| {
+                Ok(AgentStepRecord {
+                    session_id: row.get(0)?,
                     seq: row.get(1)?,
                     kind: row.get(2)?,
                     payload_json: row.get(3)?,

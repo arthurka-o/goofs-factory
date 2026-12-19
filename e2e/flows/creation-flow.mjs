@@ -45,6 +45,28 @@ export default defineGoof<State>({
 `;
 
 
+const MALFORMED_LOGIC = `import { defineGoof } from "@goofs/goof-sdk";
+import type { State } from "./state";
+
+function initialActive(): boolean {
+  return false;
+}
+
+export default defineGoof<State>({
+  name: "chat-score",
+  initialState: { score: 0, label: "idle", active: initialActive() },
+  async run(ctx) {
+    for (;;) {
+      const event = await ctx.nextEvent();
+      if (!event) break;
+      if (event.type === "chat") {
+        await ctx.setState({ score: ctx.state.score + 1, label: "counting", active: true });
+      }
+    }
+  },
+});
+`;
+
 const ITEM1_BODY = `{
     id: "item-1",
     description: "Each chat message raises the score by one.",
@@ -408,6 +430,65 @@ async function caseBuildRepairAndDeniedTestWrite() {
       assert(readFileSync(join(goofDir, "logic.ts"), "utf8").includes("for (;;)"), "the repaired logic was installed");
       const validation = await desktop.rpc("goofs.validate", { goofId: "chats-raise-the-score" });
       assert(validation.ok === true, "the delivered goof validates");
+    }
+  );
+}
+
+async function caseValidationFeedbackAndMetrics() {
+  await withDesktop(
+    { interpret: [contractAnswer()], acceptance: [{ source: TWO_CHAT_TEST }] },
+    [
+      {
+        tool_calls: [
+          { tool: "write_file", path: "logic.ts", content: MALFORMED_LOGIC },
+          { tool: "validate_goof", goof_id: "chats-raise-the-score" },
+          { tool: "test_goof", goof_id: "chats-raise-the-score" },
+          { tool: "finish", summary: "first malformed attempt", caveats: [] },
+        ],
+      },
+      {
+        tool_calls: [
+          { tool: "write_file", path: "logic.ts", content: FIXED_LOGIC },
+          { tool: "validate_goof", goof_id: "chats-raise-the-score" },
+          { tool: "finish", summary: "fixed static initialState", caveats: [] },
+        ],
+      },
+    ],
+    async (desktop) => {
+      const started = await desktop.rpc("creation.start", { description: "chats raise the score" });
+      await waitStage(desktop, started.id, "awaiting_contract");
+      await desktop.rpc("creation.approve", { jobId: started.id });
+      const done = await waitStage(desktop, started.id, "done");
+      const trace = await desktop.rpc("creation.trace", { jobId: started.id });
+      const events = trace.events;
+      const failedVerification = events.filter((event) => event.kind === "verification" && !event.payload.ok);
+      assert(failedVerification.length === 1, "the malformed initialState fails one verifier round");
+      assert(
+        failedVerification[0].payload.failures.some((failure) => failure.includes("initial_state_not_static") && failure.includes("initialState.active") && failure.includes("function call")),
+        "the verifier error names the bad initialState path and call"
+      );
+      assert(events.some((event) => event.kind === "verification" && event.payload.ok), "the repaired build passes verification");
+      const modelCalls = events.filter((event) => event.kind === "model_call");
+      assert(modelCalls.some((event) => event.payload.stage === "interpret" && event.payload.inputTokens > 0 && event.payload.outputTokens > 0), "creation events record interpret model tokens");
+      assert(modelCalls.some((event) => event.payload.stage === "acceptance" && event.payload.inputTokens > 0 && event.payload.outputTokens > 0), "creation events record acceptance model tokens");
+      assert(modelCalls.every((event) => typeof event.payload.durationMs === "number" && event.payload.model), "creation model calls record model and duration");
+      const buildCalls = trace.agentSteps.filter((step) => step.kind === "model_call");
+      assert(buildCalls.length >= 2 && buildCalls.every((step) => typeof step.payload.durationMs === "number" && typeof step.payload.outputTokens === "number"), "agent steps record build model calls per step");
+      const toolSteps = trace.agentSteps.filter((step) => step.kind === "tool_call");
+      const validateStep = toolSteps.find((step) => step.payload.tool === "goof.validate");
+      assert(
+        validateStep && validateStep.payload.errors.some((error) => error.includes("initial_state_not_static") && error.includes("initialState.active")) && validateStep.payload.resultBytes < 5000,
+        "the build trace records a compact validate_goof result with the error"
+      );
+      assert(toolSteps.some((step) => step.payload.tool === "goof.test" && step.payload.errors.length > 0), "the build trace records goof.test errors");
+      assert(trace.agentBudget && trace.agentBudget.steps > 0 && trace.creationMeter && trace.creationMeter.calls >= 2, "the trace exposes agent and creation budgets");
+      const session = await desktop.rpc("agent.session.get", { sessionId: done.result.sessionId });
+      const validateMessages = session.messages.filter((message) => message.role === "tool" && message.content.includes('"tool":"goof.validate"'));
+      assert(
+        validateMessages.length >= 1 && validateMessages[0].content.includes("initial_state_not_static") && validateMessages[0].content.includes("initialState.active") && validateMessages[0].content.length < 5000,
+        "the builder sees the compact initialState error in its tool result"
+      );
+      assert(!validateMessages.some((message) => message.content.includes("data:image")), "validation tool results carry no embedded preview images");
     }
   );
 }
@@ -896,6 +977,7 @@ export default async function run() {
   await caseInterpretAndEdits();
   await caseAcceptanceRetryFailure();
   await caseBuildRepairAndDeniedTestWrite();
+  await caseValidationFeedbackAndMetrics();
   await caseStuck();
   await caseBudgetStop();
   await caseCancel();

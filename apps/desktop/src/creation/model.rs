@@ -22,6 +22,15 @@ pub enum CreationModelKind {
 }
 
 impl CreationModelKind {
+    /// Stable stage name of the model kind.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Interpret => "interpret",
+            Self::Delta => "delta",
+            Self::Acceptance => "acceptance",
+        }
+    }
+
     fn script_key(self) -> &'static str {
         match self {
             Self::Interpret => "interpret",
@@ -51,6 +60,8 @@ pub struct CreationModelReply {
     pub output_units: f64,
     #[serde(default)]
     pub finish_reason: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
 }
 
 /// The model seam of the creation workers.
@@ -104,6 +115,10 @@ impl CreationModelBroker for DesktopCreationModelBroker {
                 .and_then(Value::as_f64)
                 .unwrap_or(0.0),
             finish_reason,
+            model: response
+                .get("model")
+                .and_then(Value::as_str)
+                .map(str::to_string),
         })
     }
 }
@@ -197,6 +212,7 @@ impl CreationModelBroker for ScriptedCreationModelBroker {
             input_units: 100.0,
             output_units: 200.0,
             finish_reason,
+            model: Some("scripted".to_string()),
         })
     }
 }

@@ -37,9 +37,15 @@ pub struct AgentModelResponse {
     /// A codemode program the model wants to run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub codemode: Option<String>,
+    /// The input tokens the vendor reported or the broker estimated.
+    #[serde(default)]
+    pub input_tokens: u64,
     /// The output tokens the vendor reported or the broker estimated.
     #[serde(default)]
     pub output_tokens: u64,
+    /// The vendor model name, when the broker knows it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
     /// The vendor finish reason, such as stop or length.
     #[serde(
         default,

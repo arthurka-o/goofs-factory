@@ -7,8 +7,8 @@ use serde_json::{Map, Number, Value};
 /// The deepest literal the reader follows.
 const MAX_DEPTH: usize = 16;
 
-/// Reads the `initialState` object literal of a logic source.
-pub fn extract_initial_state(source: &str) -> Option<Value> {
+/// Reads the `initialState` object literal of a logic source and reports the first bad path.
+pub fn extract_initial_state(source: &str) -> Result<Value, String> {
     let consts = collect_consts(source);
     let bytes = source.as_bytes();
     let mut from = 0usize;
@@ -26,14 +26,22 @@ pub fn extract_initial_state(source: &str) -> Option<Value> {
             parser.skip_trivia();
             if parser.peek() == Some(b':') {
                 parser.pos += 1;
-                if let Some(Value::Object(map)) = parser.value(0) {
-                    return Some(Value::Object(map));
+                match parser.value(0) {
+                    Some(Value::Object(map)) => return Ok(Value::Object(map)),
+                    Some(_) => {
+                        return Err("initialState: expected a static object literal".to_string());
+                    }
+                    None => {
+                        return Err(parser.error.unwrap_or_else(|| {
+                            "initialState: expected a static object literal".to_string()
+                        }));
+                    }
                 }
             }
         }
         from = start + "initialState".len();
     }
-    None
+    Err("initialState: logic.ts needs a static initialState object".to_string())
 }
 
 /// Parses one static literal; anything computed is rejected.
@@ -123,6 +131,8 @@ struct Parser<'a> {
     bytes: &'a [u8],
     pos: usize,
     consts: HashMap<String, Value>,
+    path: Vec<String>,
+    error: Option<String>,
 }
 
 impl<'a> Parser<'a> {
@@ -132,6 +142,8 @@ impl<'a> Parser<'a> {
             bytes: text.as_bytes(),
             pos,
             consts: HashMap::new(),
+            path: Vec::new(),
+            error: None,
         }
     }
 
@@ -141,7 +153,25 @@ impl<'a> Parser<'a> {
             bytes: text.as_bytes(),
             pos,
             consts,
+            path: Vec::new(),
+            error: None,
         }
+    }
+
+    fn fail(&mut self, message: impl Into<String>) {
+        if self.error.is_some() {
+            return;
+        }
+        let mut path = String::from("initialState");
+        for segment in &self.path {
+            if segment.starts_with('[') {
+                path.push_str(segment);
+            } else {
+                path.push('.');
+                path.push_str(segment);
+            }
+        }
+        self.error = Some(format!("{path}: {}", message.into()));
     }
 
     fn peek(&self) -> Option<u8> {
@@ -193,10 +223,31 @@ impl<'a> Parser<'a> {
                     "true" => Some(Value::Bool(true)),
                     "false" => Some(Value::Bool(false)),
                     "null" => Some(Value::Null),
-                    _ => self.consts.get(&name).cloned(),
+                    _ => match self.consts.get(&name).cloned() {
+                        Some(value) => Some(value),
+                        None => {
+                            self.skip_trivia();
+                            if self.peek() == Some(b'(') {
+                                self.fail(format!(
+                                    "expected a static literal, found function call `{name}(...)`"
+                                ));
+                            } else {
+                                self.fail(format!(
+                                    "expected a static literal, found identifier `{name}`"
+                                ));
+                            }
+                            None
+                        }
+                    },
                 }
             }
-            _ => None,
+            other => {
+                self.fail(format!(
+                    "expected a static literal, found `{}`",
+                    other as char
+                ));
+                None
+            }
         }
     }
 
@@ -222,16 +273,34 @@ impl<'a> Parser<'a> {
             };
             self.skip_trivia();
             if self.peek()? != b':' {
+                self.path.push(key);
+                self.fail("expected ':' after the property name");
                 return None;
             }
             self.pos += 1;
-            let value = self.value(depth + 1)?;
+            self.path.push(key.clone());
+            let value = self.value(depth + 1);
+            self.path.pop();
+            let value = match value {
+                Some(value) => value,
+                None => {
+                    if self.error.is_none() {
+                        self.path.push(key);
+                        self.fail("expected a static literal");
+                        self.path.pop();
+                    }
+                    return None;
+                }
+            };
             map.insert(key, value);
             self.skip_trivia();
             match self.peek()? {
                 b',' => self.pos += 1,
                 b'}' => {}
-                _ => return None,
+                _ => {
+                    self.fail("expected ',' or '}'");
+                    return None;
+                }
             }
         }
     }
@@ -252,12 +321,25 @@ impl<'a> Parser<'a> {
                 }
                 _ => {}
             }
-            items.push(self.value(depth + 1)?);
+            let index = items.len();
+            self.path.push(format!("[{index}]"));
+            let value = self.value(depth + 1);
+            self.path.pop();
+            let Some(value) = value else {
+                if self.error.is_none() {
+                    self.fail("expected a static literal");
+                }
+                return None;
+            };
+            items.push(value);
             self.skip_trivia();
             match self.peek()? {
                 b',' => self.pos += 1,
                 b']' => {}
-                _ => return None,
+                _ => {
+                    self.fail("expected ',' or ']'");
+                    return None;
+                }
             }
         }
     }
@@ -307,6 +389,7 @@ impl<'a> Parser<'a> {
                 return Some(out);
             }
             if quote == b'`' && byte == b'$' && self.bytes.get(self.pos + 1) == Some(&b'{') {
+                self.fail("template interpolation is not a static literal");
                 return None;
             }
             let rest = self.text.get(self.pos..)?;

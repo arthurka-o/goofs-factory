@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::goofs::fsutil::{self, Skip};
-use crate::goofs::service::GoofService;
+use crate::goofs::service::{GoofService, compact_validation_report};
 
 use super::error::{AgentError, AgentResult};
 use super::model::{AgentModelBroker, AgentModelRequest};
@@ -254,53 +254,6 @@ pub fn truncate_tool_output(text: &str) -> (String, bool) {
         "\n... [truncated: kept {kept_lines} of {lines} lines, omitted {omitted_bytes} bytes]"
     ));
     (out, true)
-}
-
-/// Keeps the agent-facing validation result small and free of embedded preview images.
-fn compact_validation_report(value: &Value) -> Value {
-    let report = value.get("report").unwrap_or(&Value::Null);
-    let checks = report.get("checks").unwrap_or(&Value::Null);
-    let preview = report.get("preview");
-    let preview_states: Vec<Value> = preview
-        .and_then(|capture| capture.get("states"))
-        .and_then(Value::as_array)
-        .map(|states| {
-            states
-                .iter()
-                .filter_map(|state| {
-                    let errors = state.get("errors").and_then(Value::as_array)?;
-                    (!errors.is_empty()).then(|| {
-                        json!({
-                            "label": state.get("label"),
-                            "errors": errors,
-                        })
-                    })
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    let preview_ok = preview
-        .and_then(|capture| capture.get("ok"))
-        .and_then(Value::as_bool);
-    json!({
-        "candidateId": value.get("candidateId"),
-        "goofId": value.get("goofId").or_else(|| value.get("id")),
-        "status": value.get("status"),
-        "checks": {
-            "sidecar": checks.get("sidecar"),
-            "validate": checks.get("validate"),
-            "typecheck": checks.get("typecheck"),
-            "lint": checks.get("lint"),
-            "errors": checks.get("errors"),
-        },
-        "testHost": report.get("testHost"),
-        "tests": report.get("tests"),
-        "preview": {
-            "status": report.get("previewStatus"),
-            "ok": preview_ok,
-            "states": preview_states,
-        },
-    })
 }
 
 /// The compact tool grammar the broker includes in a build prompt.
@@ -650,8 +603,10 @@ impl WorkspaceTools {
                 Ok(ToolOutcome::ok(json!({
                     "goofId": goof_id,
                     "candidateId": candidate.id,
+                    "status": candidate.status,
                     "testHost": candidate.report.test_host,
                     "tests": candidate.report.tests,
+                    "errors": candidate.report.checks.errors,
                 })))
             }
             WorkspaceTool::PreviewGoof { goof_id } => {
@@ -663,11 +618,29 @@ impl WorkspaceTools {
                     AgentError::new("not_found", "the goof has no staged candidate to preview")
                         .with_path(goof_id.clone())
                 })?;
+                let preview = candidate.report.preview.as_ref();
+                let states: Vec<Value> = preview
+                    .map(|capture| {
+                        capture
+                            .states
+                            .iter()
+                            .map(|state| {
+                                json!({
+                                    "label": state.label,
+                                    "source": state.source,
+                                    "hasScreenshot": state.screenshot.as_deref().is_some_and(|shot| !shot.is_empty()),
+                                    "errors": state.errors,
+                                })
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
                 Ok(ToolOutcome::ok(json!({
                     "goofId": goof_id,
                     "candidateId": candidate.id,
                     "previewStatus": candidate.report.preview_status,
-                    "preview": candidate.report.preview,
+                    "previewOk": preview.map(|capture| capture.ok),
+                    "states": states,
                 })))
             }
             WorkspaceTool::ApplyGoof {

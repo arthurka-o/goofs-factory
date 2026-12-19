@@ -163,6 +163,7 @@ Implemented. The Later section remains the roadmap backlog.
 - Migrate every remaining ad-hoc script category: `test-real-prompt`, `test-error-bridge*`, `test-tts-progress`, `test-local-tts`, review-shot preparation, overlay probes; stop recreating them.
 - Add `pnpm debug shot --preset <name>` on top of `scripts/ui-shot.mjs` with committed presets for dashboard, library, studio, creation review, and settings pages; parameterise fixture profile when needed.
 - Expand `debug live-smoke`/scenarios for OBS events, Twitch non-chat events, local TTS catalog download/progress, and opt-in real-model creation; keep all live/network actions explicit.
+- Add creation diagnostics: `pnpm debug creation list|show|replay`, test RPC `creation.trace`, durable `creation_events` model-call/verification metrics and `agent_steps` model/tool traces, and compact agent-visible validation results without embedded preview images.
 - Improve `ui.snapshot` semantics: stable element IDs/roles for scripts, richer waiting predicates, structured state/a11y dumps; keep existing `rune-ui` RPC compatibility.
 - Expand overlay diagnostics collection: console messages, page errors, config/asset errors, audio lifecycle, scene health; redact capabilities and headers in output.
 - Commit audio fixtures (silence, tone, clipped, stereo/mono, differing rates/chunking) and assertions for cue allowlist/deny, rate limiting, max voices, fade, loop, stop, dispose and no leaked voices.
