@@ -1,6 +1,6 @@
 //! The dashboard: the workspace landing page.
 
-use rune::{El, Icon, TextStyle, col, el, row, text, text_input};
+use rune::{El, Icon, Key, TextStyle, col, el, row, text, text_input};
 
 use crate::rune_ui::cards::{self, CONTENT_MAX_W, CardData, GRID_GAP, PAGE_PAD_X};
 use crate::rune_ui::model::MAX_GOOFS;
@@ -71,7 +71,17 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
                 .role("textbox")
                 .label("Describe the goof you want")
                 .focus_ring(2.0, 1.0, pal.border_focus)
-                .on_edit(|s: &mut Ui| &mut s.dashboard_prompt),
+                .on_edit(|s: &mut Ui| &mut s.dashboard_prompt)
+                .on_input_key(|s: &mut Ui, event, _tx| {
+                    if s.dashboard_prompt.is_composing() {
+                        return false;
+                    }
+                    if event.key == Key::Enter && event.mods.is_empty() {
+                        s.build_goof();
+                        return true;
+                    }
+                    false
+                }),
         )
         .child(
             row()
