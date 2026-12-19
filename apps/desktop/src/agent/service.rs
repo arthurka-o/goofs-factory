@@ -52,6 +52,14 @@ const AGENT_RETRY_DELAY_MS: u64 = 50;
 /// The guidance sent after a response cut off by the output limit.
 const CONTINUE_AFTER_OUTPUT_LIMIT: &str = "Your last response hit the output token limit (stop reason: length). Do not apologize, recap, or repeat yourself. Break the remaining work into smaller pieces.";
 
+/// Metadata about the model request context recorded with each call.
+struct ModelCallMeta {
+    history_messages: usize,
+    history_chars: usize,
+    system_chars: usize,
+    tools_count: usize,
+}
+
 /// The step and output-token limits of one budgeted build session.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TurnLimits {
@@ -624,6 +632,7 @@ impl AgentService {
         let mut prompt = prompt;
         let mut length_continuations = 0u32;
         let mut model_calls = 0u32;
+        let turn_started = Instant::now();
         loop {
             if self.take_cancel(session_id) {
                 self.set_status(session_id, SessionStatus::Cancelled)?;
@@ -791,7 +800,7 @@ impl AgentService {
                 }
             }
             let model_started = Instant::now();
-            let response = self.complete(session_id, &call_prompt, tools_enabled)?;
+            let (response, meta) = self.complete(session_id, &call_prompt, tools_enabled)?;
             model_calls = model_calls.saturating_add(1);
             self.record_step(
                 session_id,
@@ -800,12 +809,19 @@ impl AgentService {
                     "step": model_calls,
                     "model": response.model.as_deref(),
                     "promptChars": call_prompt.chars().count(),
+                    "historyMessages": meta.history_messages,
+                    "historyChars": meta.history_chars,
+                    "systemChars": meta.system_chars,
+                    "toolsCount": meta.tools_count,
                     "toolsEnabled": tools_enabled,
+                    "turnElapsedMs": turn_started.elapsed().as_millis() as u64,
                     "inputTokens": response.input_tokens,
                     "outputTokens": response.output_tokens,
                     "durationMs": model_started.elapsed().as_millis() as u64,
                     "finishReason": response.finish_reason.as_deref(),
                     "messageChars": response.message.as_deref().map(str::len).unwrap_or(0),
+                    "responseChars": response.message.as_deref().map(str::len).unwrap_or(0)
+                        + response.tool_calls.iter().map(|tool| serde_json::to_string(tool).map(|text| text.len()).unwrap_or(0)).sum::<usize>(),
                     "toolCallCount": response.tool_calls.len(),
                     "tools": response.tool_calls.iter().map(|tool| tool.action()).collect::<Vec<_>>(),
                     "codemode": response.codemode.is_some(),
@@ -963,8 +979,14 @@ impl AgentService {
         session_id: &str,
         prompt: &str,
         tools_enabled: bool,
-    ) -> AgentResult<AgentModelResponse> {
+    ) -> AgentResult<(AgentModelResponse, ModelCallMeta)> {
         let session = self.session(session_id)?;
+        let history_messages = session.messages.len();
+        let history_chars: usize = session
+            .messages
+            .iter()
+            .map(|message| message.content.chars().count())
+            .sum();
         let history = session
             .messages
             .iter()
@@ -978,6 +1000,13 @@ impl AgentService {
         } else {
             Vec::new()
         };
+        let tools_count = tools.len();
+        let system_chars = self
+            .inner
+            .system_prompt
+            .as_deref()
+            .map(|system| system.chars().count())
+            .unwrap_or(0);
         let request = AgentModelRequest {
             session_id: session_id.to_string(),
             prompt: prompt.to_string(),
@@ -1003,7 +1032,15 @@ impl AgentService {
                     .sum::<usize>();
             response.output_tokens = (estimate as u64).div_ceil(4);
         }
-        Ok(response)
+        Ok((
+            response,
+            ModelCallMeta {
+                history_messages,
+                history_chars,
+                system_chars,
+                tools_count,
+            },
+        ))
     }
 
     fn complete_model(&self, request: &AgentModelRequest) -> AgentResult<AgentModelResponse> {
@@ -1028,7 +1065,20 @@ impl AgentService {
                         AGENT_RETRY_DELAY_MS * u64::from(attempt),
                     ));
                 }
-                Err(error) => return Err(error),
+                Err(error) => {
+                    self.record_step(
+                        &request.session_id,
+                        "model_error",
+                        json!({
+                            "attempt": attempt + 1,
+                            "tag": error.tag,
+                            "message": error.message.to_string(),
+                            "retryable": error.retryable,
+                            "durationMs": started.elapsed().as_millis() as u64,
+                        }),
+                    );
+                    return Err(error);
+                }
             }
         }
     }
@@ -2090,15 +2140,30 @@ fn tool_trace(
     result_bytes: usize,
 ) -> Value {
     let errors = tool_errors(outcome);
-    let status = outcome
-        .value
-        .as_ref()
+    let value = outcome.value.as_ref();
+    let status = value
         .and_then(|value| value.get("status"))
         .and_then(Value::as_str)
         .map(str::to_string);
+    let tests = value
+        .and_then(|value| value.get("tests"))
+        .and_then(Value::as_array);
+    let tests_total = tests.map(Vec::len).unwrap_or(0);
+    let tests_passed = tests
+        .map(|items| {
+            items
+                .iter()
+                .filter(|test| test.get("status").and_then(Value::as_str) == Some("passed"))
+                .count()
+        })
+        .unwrap_or(0);
+    let checks = value
+        .and_then(|value| value.get("checks"))
+        .unwrap_or(&Value::Null);
     json!({
         "tool": tool.action(),
         "resource": tool.resource(),
+        "inputBytes": serde_json::to_string(tool).map(|text| text.len()).unwrap_or(0),
         "ok": outcome.ok,
         "tag": outcome.tag,
         "message": outcome.message,
@@ -2106,6 +2171,19 @@ fn tool_trace(
         "durationMs": duration_ms,
         "resultBytes": result_bytes,
         "errors": errors,
+        "errorCount": errors.len(),
+        "contentChars": value.and_then(|value| value.get("content")).and_then(Value::as_str).map(|text| text.chars().count()),
+        "truncated": value.and_then(|value| value.get("truncated")).and_then(Value::as_bool),
+        "entries": value.and_then(|value| value.get("entries")).and_then(Value::as_array).map(Vec::len),
+        "bytes": value.and_then(|value| value.get("bytes")).and_then(Value::as_u64),
+        "testsTotal": tests_total,
+        "testsPassed": tests_passed,
+        "testsFailed": tests_total.saturating_sub(tests_passed),
+        "validateOk": checks.get("validate").and_then(|value| value.get("ok")).and_then(Value::as_bool),
+        "typecheckOk": checks.get("typecheck").and_then(|value| value.get("ok")).and_then(Value::as_bool),
+        "lintOk": checks.get("lint").and_then(|value| value.get("ok")).and_then(Value::as_bool),
+        "previewStatus": value.and_then(|value| value.get("preview")).and_then(|preview| preview.get("status")),
+        "previewOk": value.and_then(|value| value.get("preview")).and_then(|preview| preview.get("ok")),
     })
 }
 
