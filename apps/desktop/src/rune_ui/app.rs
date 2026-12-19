@@ -300,19 +300,6 @@ fn sidebar(state: &Ui, pal: &Pal, _layout: Layout) -> El {
         )
         .on_press(|s: &mut Ui| s.goto(Screen::Workbench)),
     );
-    if state.has_open_creation() || state.screen == Screen::Customize {
-        out = out.child(
-            nav_row_icon(
-                pal,
-                IconName::Customize,
-                "Creating a goof",
-                state.screen == Screen::Customize,
-                None,
-                None,
-            )
-            .on_press(|s: &mut Ui| s.goto(Screen::Customize)),
-        );
-    }
     let settings_hint = state.shortcut_label(KEY_SHORTCUT_SETTINGS);
     out = out.child(
         nav_row_icon(

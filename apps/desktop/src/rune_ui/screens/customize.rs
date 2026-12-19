@@ -12,35 +12,12 @@ use crate::rune_ui::widgets::{
     badge, button, button_state, divider, neutral_button, neutral_button_state, prose, status_dot,
     titled_card, waiting_dots,
 };
-use crate::rune_ui::{Command, Layout, Ui};
+use crate::rune_ui::{Command, Ui};
 
 const COL_W: f32 = 760.0;
 
-/// The creation view of the focused creation job.
-pub fn view(state: &Ui, pal: &Pal, _layout: Layout) -> El {
-    let Some(job) = state.focused_creation() else {
-        if state.creating_title.is_some() {
-            return creating_waiting(state, pal);
-        }
-        return col()
-            .w_full()
-            .h_full()
-            .min_w(0.0)
-            .min_h(0.0)
-            .items_center()
-            .justify_center()
-            .gap(10.0)
-            .child(text("Nothing is being created").font(H1).color(pal.text))
-            .child(
-                text("Describe what you want from the Dashboard and the build starts here.")
-                    .font(MD)
-                    .color(pal.text_muted)
-                    .wrap(),
-            )
-            .child(
-                button(pal, "Back to Dashboard").on_press(|s: &mut Ui| s.goto(Screen::Dashboard)),
-            );
-    };
+/// The interactive creation detail reused by the Workbench right pane.
+pub(super) fn detail(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
     let job = job.clone();
     let mut body = col().w_full().min_w(0.0).gap(10.0);
     let title = if job.mode == "revise" {
@@ -174,64 +151,7 @@ pub fn view(state: &Ui, pal: &Pal, _layout: Layout) -> El {
                 ),
         );
     }
-    col()
-        .w_full()
-        .h_full()
-        .min_w(0.0)
-        .min_h(0.0)
-        .items_center()
-        .child(
-            body.max_w(COL_W)
-                .w_full()
-                .min_w(0.0)
-                .shrink()
-                .scroll(rune::ScrollSpec::default())
-                .min_h(0.0)
-                .grow(1.0),
-        )
-}
-
-fn creating_waiting(state: &Ui, pal: &Pal) -> El {
-    let mut out = col()
-        .w_full()
-        .h_full()
-        .min_w(0.0)
-        .min_h(0.0)
-        .items_center()
-        .justify_center()
-        .gap(10.0)
-        .padding(24.0)
-        .child(
-            row()
-                .gap(10.0)
-                .items_center()
-                .child(waiting_dots(pal, "creating-dots"))
-                .child(
-                    text("Creating your goof…")
-                        .font(H1)
-                        .color(pal.text)
-                        .role("heading")
-                        .level(1),
-                ),
-        );
-    if let Some(title) = state.creating_title.as_ref() {
-        out = out.child(
-            text(title.clone())
-                .font(UI_SMALL)
-                .color(pal.text_muted)
-                .max_w(520.0)
-                .min_w(0.0)
-                .wrap(),
-        );
-    }
-    out.child(
-        text("The model is preparing the behaviour list. The review opens here next.")
-            .font(MD)
-            .color(pal.text_muted)
-            .max_w(460.0)
-            .min_w(0.0)
-            .wrap(),
-    )
+    body.max_w(COL_W).w_full().min_w(0.0)
 }
 
 fn waiting_card(pal: &Pal, title: &str, hint: &str, key: impl Into<String>) -> El {

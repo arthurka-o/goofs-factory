@@ -20,7 +20,7 @@
       "op": "waitFor",
       "label": "creation contract review",
       "expect": {
-        "screen": "Creating a goof",
+        "screen": "Workbench",
         "creation": [
           {
             "mode": "create",
