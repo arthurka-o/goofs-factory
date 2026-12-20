@@ -236,17 +236,29 @@ fn all_entries(state: &Ui) -> Vec<Entry> {
         ),
         (
             "Open AI service",
-            "ai service minimax deepseek flash api key credentials model provider account managed self-hosted sign in sign out",
+            "ai service managed direct minimax deepseek flash api key credentials model provider account managed self-hosted sign in sign out",
             SettingsPage::Models,
-            format!(
-                "AI · MiniMax {} · {}",
-                integrations.llm.model,
-                if integrations.llm.key_set {
-                    "key stored"
-                } else {
-                    "no key"
-                }
-            ),
+            if integrations.llm.mode.eq_ignore_ascii_case("managed") {
+                format!(
+                    "AI · Managed MiniMax {} · {}",
+                    integrations.llm.model,
+                    if integrations.server.connected {
+                        "signed in"
+                    } else {
+                        "signed out"
+                    }
+                )
+            } else {
+                format!(
+                    "AI · Direct MiniMax {} · {}",
+                    integrations.llm.model,
+                    if integrations.llm.key_set {
+                        "key stored"
+                    } else {
+                        "no key"
+                    }
+                )
+            },
         ),
         (
             "Open TTS settings",

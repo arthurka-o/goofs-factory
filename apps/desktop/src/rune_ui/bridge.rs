@@ -90,6 +90,10 @@ pub enum Command {
     InstanceStop {
         instance_id: String,
     },
+    InstanceStreamStop {
+        instance_id: String,
+        armed: bool,
+    },
     OpenOverlay {
         instance_id: String,
     },
@@ -467,7 +471,7 @@ impl Worker {
                 .and_then(Value::as_str)
                 .unwrap_or("none");
             let context = format!(
-                "Creation job: {}\nMode: {}\nGoof: {}\nCandidate: {}\nAgent session: {}\nError tag: {}\nPlatforms: {}\nInspect: node scripts/debug.mjs creation show {}",
+                "Creation job: {}\nMode: {}\nGoof: {}\nCandidate: {}\nAgent session: {}\nError tag: {}\nPlatforms: {}\nInspect: node scripts/debug.mjs creation show {}\nDiagnostics: node scripts/debug.mjs diagnostics {}",
                 job.id,
                 job.mode,
                 job.goof_id.as_deref().unwrap_or("none"),
@@ -475,6 +479,7 @@ impl Worker {
                 session,
                 job.error_tag.as_deref().unwrap_or("unknown"),
                 job.platforms.join(", "),
+                job.id,
                 job.id
             );
             crate::opencode_session::report(
@@ -539,14 +544,20 @@ impl Worker {
         self.probe.extensions = extensions;
         self.probe.curated = curated;
         self.refresh_obs_pending();
-        model::build(
+        let mut snapshot = model::build(
             &self.ctx,
             &self.focus,
             &self.probe,
             self.goofs.clone(),
             self.recommended.clone(),
             self.panels.clone(),
-        )
+        );
+        let instances = self.state.services().instances.clone();
+        for instance in &mut snapshot.instances {
+            instance.stream_stop_armed = instances.stream_stop_armed(&instance.id);
+            instance.can_arm_stream_stop = instances.can_arm_stream_stop(&instance.id);
+        }
+        snapshot
     }
 
     fn workspace(&self) -> Result<Workspace, String> {
@@ -566,6 +577,12 @@ impl Worker {
                 instance_id,
                 creation_id,
             } => {
+                if goof_id
+                    .as_ref()
+                    .is_some_and(|id| !self.goofs.iter().any(|goof| &goof.id == id))
+                {
+                    self.invalidate();
+                }
                 self.focus = Focus {
                     session_id,
                     goof_id,
@@ -591,6 +608,9 @@ impl Worker {
             Command::GoofValidate { goof_id } => self.validate_goof(&goof_id),
             Command::InstanceStart { goof_id } => self.start_instance(&goof_id),
             Command::InstanceStop { instance_id } => self.stop_instance(&instance_id),
+            Command::InstanceStreamStop { instance_id, armed } => {
+                self.set_stream_stop_armed(&instance_id, armed)
+            }
             Command::OpenOverlay { instance_id } => self.open_overlay(&instance_id),
             Command::ApprovalDecide { id, allow } => self.decide_approval(&id, allow),
             Command::CodemodeDecide { codemode_id, allow } => {
@@ -1054,6 +1074,32 @@ impl Worker {
             }
             Err(error) => vec![Notice::error(
                 "The goof did not stop",
+                error.message.to_string(),
+            )],
+        }
+    }
+
+    fn set_stream_stop_armed(&mut self, instance_id: &str, armed: bool) -> Vec<Notice> {
+        match self
+            .state
+            .services()
+            .instances
+            .set_stream_stop_armed(instance_id, armed)
+        {
+            Ok(()) => vec![Notice::success(
+                if armed {
+                    "Stream stop armed"
+                } else {
+                    "Stream stop disarmed"
+                },
+                instance_id.to_string(),
+            )],
+            Err(error) => vec![Notice::error(
+                if armed {
+                    "The stream stop was not armed"
+                } else {
+                    "The stream stop was not disarmed"
+                },
                 error.message.to_string(),
             )],
         }

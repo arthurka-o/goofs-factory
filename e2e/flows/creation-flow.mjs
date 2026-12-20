@@ -1,7 +1,7 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { startDesktop } from "../lib/desktop.mjs";
-import { assert, assertEqual, expectRpcError, tempDir, waitFor } from "../lib/util.mjs";
+import { linkProfileResources, startDesktop } from "../lib/desktop.mjs";
+import { assert, assertEqual, assertNoOverflow, expectRpcError, tempDir, waitFor } from "../lib/util.mjs";
 
 const PROMPT_ITEM = "When a viewer chats, the goof raises its score by one.";
 
@@ -382,6 +382,172 @@ export default function Panel() {
   );
 }
 `;
+
+const NARROW_REQUEST = "Read my chat out loud and describe what is on my screen while I stream";
+const NARROW_REASON =
+  "Reading your chat is something this goof can do safely, because it only uses messages that are already arriving for the stream. Looking at your screen is a different matter, since it would need a new screen-capture capability to inspect windows on your computer. This app does not grant that kind of access from a goof description alone, so I can only build the chat part right now.";
+const NARROW_DROPPED =
+  "watching my screen while I stream, keeping a running note of which window is visible, and using those notes to answer questions from chat";
+const NARROW_BUILDABLE =
+  "When a viewer sends a chat message, the goof reads it aloud in a natural voice and raises its score by one. It keeps the latest score and the most recent message in its panel so you can see what it heard.";
+const LAYOUT_TOLERANCE = 0.75;
+
+function narrowAnswer() {
+  return {
+    outcome: "narrow",
+    reason: NARROW_REASON,
+    dropped: NARROW_DROPPED,
+    buildable: NARROW_BUILDABLE,
+    items: [],
+  };
+}
+
+// Rune ElementInfo exports target as [x, y, width, height] and inset as [left, top, right, bottom].
+function elementTargetBounds(element) {
+  const [x, y, width, height] = element.target;
+  return { x0: x, y0: y, x1: x + width, y1: y + height };
+}
+
+function elementContentBounds(element) {
+  const target = elementTargetBounds(element);
+  const [left, top, right, bottom] = element.inset;
+  return {
+    x0: target.x0 + left,
+    y0: target.y0 + top,
+    x1: target.x1 - right,
+    y1: target.y1 - bottom,
+  };
+}
+
+function hasElementKey(snapshot, key) {
+  return Array.isArray(snapshot.elements) && snapshot.elements.some((element) => element.key === key);
+}
+
+function isElementWithin(snapshot, ancestor, element) {
+  const byIndex = new Map(snapshot.elements.map((row) => [row.index, row]));
+  let current = element;
+  const seen = new Set();
+  while (current) {
+    if (current.index === ancestor.index) return true;
+    if (seen.has(current.index)) return false;
+    seen.add(current.index);
+    if (current.parent === null || current.parent === undefined) return false;
+    current = byIndex.get(current.parent);
+  }
+  return false;
+}
+
+function narrowElement(snapshot, key) {
+  assert(Array.isArray(snapshot.elements), "the narrow outcome snapshot carries elements");
+  const element = snapshot.elements.find((row) => row.key === key);
+  assert(element, "the narrow outcome snapshot has element key " + key);
+  return element;
+}
+
+function cardElement(snapshot, card, key) {
+  const element = snapshot.elements.find(
+    (row) => row.key === key && isElementWithin(snapshot, card, row)
+  );
+  assert(element, "the narrow outcome card contains element key " + key);
+  return element;
+}
+
+function cardAction(snapshot, card, actionLabel) {
+  return snapshot.elements.find(
+    (element) =>
+      isElementWithin(snapshot, card, element) &&
+      element.role === "button" &&
+      (element.name === actionLabel || element.label === actionLabel)
+  );
+}
+
+function assertBoundsWithin(inner, outer, message) {
+  assert(
+    inner.x0 >= outer.x0 - LAYOUT_TOLERANCE &&
+      inner.y0 >= outer.y0 - LAYOUT_TOLERANCE &&
+      inner.x1 <= outer.x1 + LAYOUT_TOLERANCE &&
+      inner.y1 <= outer.y1 + LAYOUT_TOLERANCE,
+    message + " (inner " + JSON.stringify(inner) + ", outer " + JSON.stringify(outer) + ")"
+  );
+}
+
+function assertTextFitsCard(card, element, label, multiline) {
+  assert(element.wrap === true, label + " wraps its text");
+  assert(element.truncate === false, label + " is not truncated");
+  assert(element.textCut === false, label + " is not cut");
+  assert(!element.text.includes("\u2026") && !element.text.trim().endsWith("..."), label + " shows no ellipsis");
+  assert(
+    Array.isArray(element.textSize) &&
+      element.textSize.length === 2 &&
+      element.textSize.every(Number.isFinite) &&
+      element.textSize[0] > 0 &&
+      element.textSize[1] > 0,
+    label + " reports a laid-out textSize: " + JSON.stringify(element.textSize)
+  );
+  const [textWidth, textHeight] = element.textSize;
+  const content = elementContentBounds(element);
+  const cardContent = elementContentBounds(card);
+  const target = elementTargetBounds(element);
+  assert(
+    textWidth <= content.x1 - content.x0 + LAYOUT_TOLERANCE,
+    label + " text width " + textWidth + " fits its content width " + (content.x1 - content.x0)
+  );
+  assert(
+    textHeight <= content.y1 - content.y0 + LAYOUT_TOLERANCE,
+    label + " text height " + textHeight + " fits its content height " + (content.y1 - content.y0)
+  );
+  assertBoundsWithin(target, cardContent, label + " target fits inside card content bounds");
+  assertBoundsWithin(content, cardContent, label + " content fits inside card content bounds");
+  if (multiline) {
+    assert(textHeight > 24, label + " spans multiple lines at narrow width (height " + textHeight + ")");
+  }
+}
+
+function assertNarrowOutcomeCard(snapshot, label, narrowWidth) {
+  assert(snapshot.screen === "Workbench", label + " shows the Workbench");
+  const card = narrowElement(snapshot, "creation-narrow-card");
+  const reason = cardElement(snapshot, card, "creation-narrow-reason");
+  const dropped = cardElement(snapshot, card, "creation-narrow-dropped");
+  assert(reason.text === NARROW_REASON, label + " shows the full reason");
+  assert(dropped.text.includes(NARROW_DROPPED), label + " shows the full dropped clause");
+  assert(!dropped.text.includes("\u2026"), label + " dropped clause has no ellipsis");
+  const buildable = snapshot.elements.find(
+    (element) => element.text === NARROW_BUILDABLE && isElementWithin(snapshot, card, element)
+  );
+  assert(buildable, label + " shows the full buildable request inside the narrow card");
+  const cardTarget = elementTargetBounds(card);
+  assert(
+    cardTarget.x0 >= -LAYOUT_TOLERANCE && cardTarget.x1 <= snapshot.viewport.width + LAYOUT_TOLERANCE,
+    label + " card fits the viewport width"
+  );
+  if (narrowWidth) {
+    assert(snapshot.viewport.width < 760, label + " uses a supported narrow width");
+  }
+  assertTextFitsCard(card, reason, label + " reason", narrowWidth);
+  assertTextFitsCard(card, dropped, label + " dropped", narrowWidth);
+  assertTextFitsCard(card, buildable, label + " buildable", narrowWidth);
+  const cardContent = elementContentBounds(card);
+  for (const actionLabel of ["Cancel", "Use that instead"]) {
+    const action = cardAction(snapshot, card, actionLabel);
+    assert(action, label + " has the " + actionLabel + " action inside the card");
+    assert(action.focusable === true && action.disabled === false, label + " " + actionLabel + " is enabled and focusable");
+    const bounds = elementTargetBounds(action);
+    assertBoundsWithin(bounds, cardContent, label + " " + actionLabel + " fits inside card content bounds");
+    assert(
+      bounds.x0 >= -LAYOUT_TOLERANCE && bounds.x1 <= snapshot.viewport.width + LAYOUT_TOLERANCE,
+      label + " " + actionLabel + " fits the viewport width"
+    );
+    assert(
+      Array.isArray(action.visible) &&
+        action.visible.length === 4 &&
+        action.visible.every(Number.isFinite) &&
+        action.visible[2] >= -LAYOUT_TOLERANCE &&
+        action.visible[3] >= -LAYOUT_TOLERANCE,
+      label + " " + actionLabel + " reports its clipped visible area"
+    );
+  }
+  assertNoOverflow(snapshot, label, "creation-narrow-card");
+}
 
 function contractAnswer(items = [{ text: PROMPT_ITEM, outward: false }], name = "Score Counter") {
   return { outcome: "contract", name, reason: "", items };
@@ -1045,6 +1211,89 @@ async function caseManualBingoControl() {
   );
 }
 
+async function caseCreationNarrowLayout() {
+  await withDesktop(
+    {
+      title: ["Screen Reader"],
+      interpret: [narrowAnswer(), narrowAnswer()],
+    },
+    null,
+    async (desktop) => {
+      const initial = await desktop.rpc("ui.start");
+      assert(initial.screen === "Dashboard", "the headless UI starts on the Dashboard");
+      const snapshot = async (waitMs = 120) => desktop.rpc("ui.snapshot", { waitMs });
+      const waitUi = (predicate, label, timeout = 30000) =>
+        waitFor(async () => {
+          const current = await snapshot();
+          return predicate(current) ? current : null;
+        }, { timeout, interval: 100, label });
+      await desktop.rpc("ui.click", { target: "Workbench" });
+      await waitUi((snap) => snap.screen === "Workbench", "Workbench opens for the narrow outcome", 10000);
+      const started = await desktop.rpc("creation.start", { description: NARROW_REQUEST });
+      const parked = await waitStage(desktop, started.id, "blocked");
+      assert(parked.result.outcome === "narrow", "the scripted narrow request parks as blocked");
+      assert(
+        parked.result.buildable === NARROW_BUILDABLE && parked.result.dropped === NARROW_DROPPED,
+        "the narrow outcome carries the scripted buildable and dropped text"
+      );
+      const cardReady = (snap) => {
+        const job = Array.isArray(snap.creation) && snap.creation.find((item) => item.id === started.id);
+        return Boolean(
+          snap.screen === "Workbench" &&
+            job &&
+            job.stage === "blocked" &&
+            hasElementKey(snap, "creation-narrow-card") &&
+            hasElementKey(snap, "creation-narrow-reason") &&
+            hasElementKey(snap, "creation-narrow-dropped")
+        );
+      };
+      const visible = await waitUi(cardReady, "narrow outcome card with stable keys", 15000);
+      assertNarrowOutcomeCard(visible, "narrow outcome card at the initial width", false);
+      for (const size of [
+        { width: 480, height: 700 },
+        { width: 900, height: 700 },
+        { width: 1280, height: 800 },
+      ]) {
+        await desktop.rpc("ui.resize", size);
+        const settled = await waitUi(
+          (snap) => snap.viewport?.width === size.width && cardReady(snap),
+          "narrow outcome card at " + size.width + "x" + size.height,
+          10000
+        );
+        assertNarrowOutcomeCard(
+          settled,
+          "narrow outcome card at " + size.width + "x" + size.height,
+          size.width < 760
+        );
+      }
+      await desktop.rpc("ui.resize", { width: 480, height: 700 });
+      const returned = await waitUi(
+        (snap) => snap.viewport?.width === 480 && cardReady(snap),
+        "narrow outcome card returns at 480x700",
+        10000
+      );
+      assertNarrowOutcomeCard(returned, "narrow outcome card at 480x700 before actions", true);
+      const returnedCard = narrowElement(returned, "creation-narrow-card");
+      const useNarrow = cardAction(returned, returnedCard, "Use that instead");
+      assert(useNarrow, "the narrow card exposes the Use that instead action for the narrow click");
+      await desktop.rpc("ui.click", { target: "path:" + useNarrow.path });
+      const narrowed = await waitUi((snap) => {
+        const job = Array.isArray(snap.creation) && snap.creation.find((item) => item.id === started.id);
+        return job && job.stage === "blocked" && job.description === NARROW_BUILDABLE && cardReady(snap);
+      }, "narrow action scrolls into view and reinterprets", 15000);
+      assertNarrowOutcomeCard(narrowed, "renarrowed outcome card at 480x700", true);
+      const renarrowedCard = narrowElement(narrowed, "creation-narrow-card");
+      const cancelNarrow = cardAction(narrowed, renarrowedCard, "Cancel");
+      assert(cancelNarrow, "the renarrowed narrow card exposes the Cancel action for the cancel click");
+      await desktop.rpc("ui.click", { target: "path:" + cancelNarrow.path });
+      await waitUi((snap) => {
+        const job = Array.isArray(snap.creation) && snap.creation.find((item) => item.id === started.id);
+        return job && job.stage === "cancelled";
+      }, "cancel action is reachable via scroll and cancels the job", 10000);
+    }
+  );
+}
+
 async function caseCreationUi() {
   await withDesktop(
     {
@@ -1270,7 +1519,133 @@ async function caseCreationUi() {
   );
 }
 
+function leftoverCandidateDirs(root) {
+  const found = [];
+  if (!existsSync(root)) return found;
+  const walk = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
+      const path = join(dir, entry.name);
+      if (entry.name === "source" || entry.name === "artifacts" || entry.name === "scratch") found.push(path);
+      walk(path);
+    }
+  };
+  walk(root);
+  return found;
+}
+
+async function caseDiagnosticPrivacy() {
+  for (const enabled of ["0", "1"]) {
+    const profile = tempDir("goofs-e2e-private-diagnostics-");
+    const env = writeScripts(profile, { interpret: [contractAnswer(), contractAnswer()] }, null);
+    const desktop = await startDesktop({ profile, env: {
+      ...env, GOOFS_DIAGNOSTICS: enabled, GOOFS_DIAGNOSTIC_CONTENT: "1",
+    } });
+    try {
+      const brief = "Display a silver counter with three stars";
+      const marker = "sensitive-test-value";
+      for (const description of [brief, "The password is " + marker]) {
+        const job = await desktop.rpc("creation.start", { description });
+        await waitStage(desktop, job.id, "awaiting_contract");
+        await desktop.rpc("creation.cancel", { jobId: job.id });
+      }
+      const dir = join(profile, "diagnostics");
+      const files = existsSync(dir) ? readdirSync(dir).filter(name => name.endsWith(".jsonl")) : [];
+      if (enabled === "0") {
+        assert(files.length === 0, "disabling diagnostics also disables private excerpts");
+        continue;
+      }
+      const content = files.filter(name => name.startsWith("content-"));
+      assert(content.length > 0, "opt-in brief capture writes a separate stream");
+      for (const file of files) {
+        const data = readFileSync(join(dir, file), "utf8");
+        assert(!data.includes(marker), "sensitive briefs are skipped");
+        assert(data.includes(brief) === content.includes(file), "only private capture contains the ordinary brief");
+      }
+    } finally {
+      await desktop.close();
+    }
+  }
+}
+
+async function caseBrokenEarlyExitingSidecar() {
+  const profile = tempDir("goofs-e2e-creation-broken-sidecar-");
+  linkProfileResources(profile);
+  const sidecarPath = join(profile, "resources", "sidecar.mjs");
+  const sidecarStat = lstatSync(sidecarPath);
+  assert(
+    sidecarStat.isFile() && !sidecarStat.isSymbolicLink(),
+    "the disposable profile sidecar is a regular file, not a symlink"
+  );
+  assert(sidecarStat.nlink === 1, "the disposable profile sidecar is not a shared hard link");
+  const realProfile = realpathSync(profile);
+  assert(
+    realpathSync(sidecarPath) === join(realProfile, "resources", "sidecar.mjs"),
+    "the disposable profile sidecar resolves inside the test profile"
+  );
+  const markerPath = join(profile, "candidates", "broken-sidecar-spawns.log");
+  writeFileSync(
+    sidecarPath,
+    `import { appendFileSync } from "node:fs";\nappendFileSync(${JSON.stringify(markerPath)}, "spawn\\n");\nprocess.stderr.write("broken sidecar exits before answering");\nprocess.exit(7);\n`
+  );
+  const env = writeScripts(
+    profile,
+    {
+      interpret: [contractAnswer()],
+      acceptance: [{ source: TWO_CHAT_TEST }, { source: TWO_CHAT_TEST }],
+    },
+    null
+  );
+  const desktop = await startDesktop({ profile, env: { ...env, GOOFS_DIAGNOSTICS: "1" } });
+  try {
+    const started = await desktop.rpc("creation.start", { description: "chats raise the score" });
+    await waitStage(desktop, started.id, "awaiting_contract");
+    await desktop.rpc("creation.approve", { jobId: started.id });
+    const failed = await waitStage(desktop, started.id, "failed");
+    assertEqual(failed.error?.tag, "sidecar_failed", "an early exiting sidecar fails the job as sidecar_failed");
+    const message = String(failed.error?.message ?? "");
+    assert(!message.includes("\n"), "the sidecar failure reports one failure instead of cascading calls on a dead child");
+    assert((message.match(/sidecar/g) ?? []).length <= 1, "the sidecar failure carries no dead child reuse symptoms");
+
+    const { events } = await desktop.rpc("creation.events", { jobId: started.id });
+    const acceptanceCalls = events.filter(
+      (event) => event.kind === "model_call" && event.payload.stage === "acceptance"
+    );
+    assertEqual(acceptanceCalls.length, 1, "a sidecar failure does not regenerate the acceptance tests");
+    assert(!events.some((event) => event.kind === "acceptance_rejected"), "a sidecar failure is not recorded as an acceptance rejection");
+    assert(!events.some((event) => event.kind === "acceptance_frozen"), "no acceptance is frozen after the sidecar fails");
+    assert(!events.some((event) => event.kind === "build_started"), "no build starts after the sidecar fails");
+
+    const spawns = existsSync(markerPath)
+      ? readFileSync(markerPath, "utf8").trim().split("\n").filter(Boolean)
+      : [];
+    assertEqual(spawns.length, 1, "the broken sidecar is spawned once and not reused after exiting");
+    const dir = join(profile, "diagnostics");
+    const metadata = readdirSync(dir).filter(name => name.startsWith("events-"))
+      .map(name => readFileSync(join(dir, name), "utf8")).join("\n");
+    assert(!metadata.includes("broken sidecar exits before answering"), "the checker stderr is private");
+    const rows = metadata.split("\n").filter(Boolean).map(line => JSON.parse(line));
+    const candidate = rows.find(row => row.jobId === started.id && row.candidateId)?.candidateId;
+    const checker = rows.filter(row => row.candidateId === candidate);
+    assert(candidate && checker.some(row => row.event === "sidecar.request" && row.outcome === "error" &&
+      row.sidecarRequestId && !row.requestId), "the failed checker request is scoped to the job candidate");
+    assert(checker.some(row => row.event === "sidecar.exit" && !row.success &&
+      (row.exitCode === 7 || row.signal === 9)), "the checker exit or sandbox shutdown is recorded");
+
+    assertEqual(leftoverCandidateDirs(join(profile, "candidates")), [], "the failed acceptance candidate files are cleaned up");
+    const candidates = await desktop.rpc("goofs.candidates", { goofId: "chats-raise-the-score" });
+    assert(
+      Array.isArray(candidates) && candidates.every((candidate) => candidate.status === "rejected"),
+      "the failed acceptance candidate is not left staging or ready"
+    );
+  } finally {
+    await desktop.close();
+  }
+}
+
 export default async function run() {
+  await caseDiagnosticPrivacy();
+  await caseBrokenEarlyExitingSidecar();
   await caseInterpretAndEdits();
   await caseAcceptanceRetryFailure();
   await caseBuildRepairAndDeniedTestWrite();
@@ -1284,5 +1659,6 @@ export default async function run() {
   await caseModelRetryAndLength();
   await caseNonRetryableFailure();
   await caseManualBingoControl();
+  await caseCreationNarrowLayout();
   await caseCreationUi();
 }

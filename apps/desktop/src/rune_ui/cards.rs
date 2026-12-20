@@ -150,6 +150,7 @@ fn card_shell(
         .h(COVER_H)
         .radius(ROW_RADIUS)
         .clip_rounded(ROW_RADIUS)
+        .clip_x()
         .fill(top)
         .gradient(top, bottom)
         .center()

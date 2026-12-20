@@ -273,15 +273,18 @@ fn snapshot(rt: &mut Runtime<Ui>, wait_ms: u64) -> Value {
     let interactive_count = interactive.len();
     let element_rows: Vec<Value> = elements
         .iter()
-        .filter(|element| {
+        .enumerate()
+        .filter(|(_, element)| {
             !element.exiting
                 && element.rect[2] > 0.0
                 && element.rect[3] > 0.0
                 && element.test_id.as_deref() != Some("secure-field")
         })
         .take(400)
-        .map(|element| {
+        .map(|(index, element)| {
             json!({
+                "index": index,
+                "parent": element.parent,
                 "key": element.key,
                 "path": element.path,
                 "role": element.role,
@@ -295,13 +298,47 @@ fn snapshot(rt: &mut Runtime<Ui>, wait_ms: u64) -> Value {
                     .or_else(|| element.text.clone()),
                 "text": element.text,
                 "rect": element.rect,
+                "target": element.target,
                 "visible": element.visible,
+                "textSize": element.text_size,
+                "inset": element.inset,
+                "wrap": element.wrap,
+                "truncate": element.truncate,
+                "textCut": element.text_cut,
                 "focused": element.focused,
                 "focusable": element.focusable,
                 "disabled": element.disabled,
                 "selected": element.item_selected,
                 "expanded": element.expanded,
                 "busy": element.busy,
+            })
+        })
+        .collect();
+    let overflow_warnings: Vec<Value> = rt
+        .overflow_warnings()
+        .into_iter()
+        .map(|warning| {
+            let mut ancestor_keys = Vec::new();
+            let mut cursor = elements
+                .iter()
+                .position(|element| element.path == warning.path);
+            let mut seen = Vec::new();
+            while let Some(index) = cursor {
+                if index >= elements.len() || seen.contains(&index) {
+                    break;
+                }
+                seen.push(index);
+                if let Some(key) = elements[index].key.as_deref().filter(|key| !key.is_empty()) {
+                    ancestor_keys.push(key.to_string());
+                }
+                cursor = elements[index].parent;
+            }
+            ancestor_keys.reverse();
+            json!({
+                "path": warning.path,
+                "ancestorKeys": ancestor_keys,
+                "kind": format!("{:?}", warning.kind),
+                "overflowPt": warning.overflow_pt,
             })
         })
         .collect();
@@ -489,6 +526,8 @@ fn snapshot(rt: &mut Runtime<Ui>, wait_ms: u64) -> Value {
             "goofId": instance.goof_id,
             "status": instance.status,
             "state": instance.state,
+            "streamStopArmed": instance.stream_stop_armed,
+            "canArmStreamStop": instance.can_arm_stream_stop,
         })).collect::<Vec<_>>(),
         "curated": ui.snapshot.curated.iter().map(|row| row.id.clone()).collect::<Vec<_>>(),
         "candidates": ui.snapshot.candidates.len(),
@@ -526,6 +565,7 @@ fn snapshot(rt: &mut Runtime<Ui>, wait_ms: u64) -> Value {
         })),
         "texts": texts,
         "elements": element_rows,
+        "overflowWarnings": overflow_warnings,
         "controls": elements.iter().filter(|element| !element.exiting && element.focusable).map(|element| json!({
             "role": element.role,
             "name": element.accessible_name.clone().or_else(|| element.label.clone()).or_else(|| element.text.clone()),

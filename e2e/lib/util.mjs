@@ -14,6 +14,50 @@ export function assertEqual(actual, expected, message) {
   if (left !== right) throw new Error("assertion failed: " + message + " (got " + left + ", expected " + right + ")");
 }
 
+export function assertNoOverflow(snapshot, label = "snapshot", rootKey) {
+  assert(snapshot && typeof snapshot === "object", label + " has a UI snapshot");
+  assert(
+    Array.isArray(snapshot.overflowWarnings),
+    label + " carries the Rune overflowWarnings diagnostic array"
+  );
+  for (const warning of snapshot.overflowWarnings) {
+    assert(
+      warning &&
+        typeof warning === "object" &&
+        typeof warning.path === "string" &&
+        typeof warning.kind === "string" &&
+        Number.isFinite(warning.overflowPt) &&
+        Array.isArray(warning.ancestorKeys),
+      label + " carries structured Rune overflow warnings"
+    );
+  }
+  const warnings =
+    rootKey === undefined
+      ? snapshot.overflowWarnings
+      : snapshot.overflowWarnings.filter((warning) => warning.ancestorKeys.includes(rootKey));
+  if (warnings.length === 0) return;
+  const detail = warnings
+    .map(
+      (warning) =>
+        warning.kind +
+        " " +
+        warning.path +
+        " " +
+        warning.overflowPt.toFixed(1) +
+        "pt" +
+        (rootKey === undefined ? "" : " [" + warning.ancestorKeys.join(" > ") + "]")
+    )
+    .join("; ");
+  throw new Error(
+    "assertion failed: " +
+      label +
+      " has no Rune overflow warnings" +
+      (rootKey === undefined ? "" : " under " + rootKey) +
+      ": " +
+      detail
+  );
+}
+
 export async function waitFor(fn, options = {}) {
   const timeout = options.timeout ?? 15_000;
   const interval = options.interval ?? 25;

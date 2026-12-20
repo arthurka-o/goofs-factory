@@ -4,7 +4,7 @@ use rune::{El, col, el, row, text, text_input};
 use serde_json::Value;
 
 use crate::rune_ui::app::page_header;
-use crate::rune_ui::model::{CreationRow, GoofRow};
+use crate::rune_ui::model::{CreationRow, GoofRow, InstanceRow};
 use crate::rune_ui::theme::{BUBBLE, MD, Pal, ROW_RADIUS, Tone, UI_MED, UI_SMALL};
 use crate::rune_ui::widgets::{
     Clickable, button_state, divider, empty, neutral_button, neutral_button_state, prose,
@@ -24,12 +24,7 @@ pub fn view(state: &Ui, pal: &Pal, _layout: Layout) -> El {
     };
 
     let start_id = goof.id.clone();
-    let instance = state
-        .snapshot
-        .instances
-        .iter()
-        .find(|instance| instance.goof_id == goof.id)
-        .cloned();
+    let instance = focused_instance(state, &goof.id).cloned();
     let running = instance
         .as_ref()
         .map(|instance| instance.status == "running")
@@ -98,9 +93,14 @@ pub fn view(state: &Ui, pal: &Pal, _layout: Layout) -> El {
     }
     let header = page_header(pal, &goof.name, &goof.version, actions);
 
-    let mut body = col().w_full().gap(8.0);
+    let mut body = col().w_full().min_w(0.0).gap(8.0);
     if state.renaming_goof.as_deref() == Some(goof.id.as_str()) {
         body = body.child(rename_card(state, pal, goof));
+    }
+    if let Some(instance) = instance.as_ref()
+        && (instance.can_arm_stream_stop || instance.stream_stop_armed)
+    {
+        body = body.child(stream_stop_card(state, pal, instance));
     }
     if let Some(card) = panel_card(state, pal, goof) {
         body = body.child(card);
@@ -110,12 +110,98 @@ pub fn view(state: &Ui, pal: &Pal, _layout: Layout) -> El {
         body = body.child(card);
     }
 
-    col().w_full().h_full().gap(8.0).child(header).child(
-        body.scroll(rune::ScrollSpec::default())
-            .shrink()
-            .min_h(0.0)
-            .grow(1.0),
-    )
+    col()
+        .w_full()
+        .h_full()
+        .min_w(0.0)
+        .gap(8.0)
+        .child(header)
+        .child(
+            body.scroll(rune::ScrollSpec::default())
+                .w_full()
+                .min_w(0.0)
+                .shrink()
+                .min_h(0.0)
+                .grow(1.0),
+        )
+}
+
+fn stream_stop_card(state: &Ui, pal: &Pal, instance: &InstanceRow) -> El {
+    let action_key = format!("stream-stop:{}", instance.id);
+    let mut out = titled_card(
+        pal,
+        "Stream stop",
+        Some("Allow this goof to end your live OBS broadcast once."),
+    );
+    out = out.child(
+        status_dot(
+            pal,
+            if instance.stream_stop_armed {
+                "Stream stop is armed for this goof"
+            } else {
+                "Stream stop is not armed"
+            },
+            if instance.stream_stop_armed {
+                Tone::Warning
+            } else {
+                Tone::Muted
+            },
+        )
+        .test_id("stream-stop-status"),
+    );
+    let pending = state.is_pending(&action_key);
+    let instance_id = instance.id.clone();
+    if instance.stream_stop_armed {
+        out = out.child(
+            row()
+                .w_full()
+                .min_w(0.0)
+                .gap(8.0)
+                .items_center()
+                .flex_wrap()
+                .child(
+                    neutral_button_state(pal, "Disarm stream stop", pending)
+                        .test_id("stream-stop-disarm")
+                        .on_press(move |s: &mut Ui| {
+                            s.dispatch(
+                                format!("stream-stop:{}", instance_id),
+                                Command::InstanceStreamStop {
+                                    instance_id: instance_id.clone(),
+                                    armed: false,
+                                },
+                            );
+                        }),
+                ),
+        );
+    } else {
+        out = out.child(
+            row()
+                .w_full()
+                .min_w(0.0)
+                .gap(8.0)
+                .items_center()
+                .flex_wrap()
+                .child(
+                    button_state(pal, "Arm stream stop", pending)
+                        .test_id("stream-stop-arm")
+                        .on_press(move |s: &mut Ui| {
+                            let action_key = format!("stream-stop:{}", instance_id);
+                            let id = instance_id.clone();
+                            s.open_confirm(
+                                "Arm stream stop for this goof?",
+                                "This goof can end your live OBS broadcast once. This can’t be undone.",
+                                "Arm stream stop",
+                                action_key,
+                                Command::InstanceStreamStop {
+                                    instance_id: id,
+                                    armed: true,
+                                },
+                            );
+                        }),
+                ),
+        );
+    }
+    out
 }
 
 fn rename_card(state: &Ui, pal: &Pal, goof: &GoofRow) -> El {
@@ -169,7 +255,7 @@ fn change_card(state: &Ui, pal: &Pal, goof: &GoofRow) -> El {
         Some("Describe what should be different; nothing changes until you approve it."),
     );
     if let Some(job) = job {
-        out = message_bubble(pal, &job.description);
+        out = out.child(message_bubble(pal, &job.description));
         match job.stage.as_str() {
             "interpreting" | "accepting" | "building" | "verifying" => {
                 out = out.child(
@@ -274,7 +360,7 @@ fn change_card(state: &Ui, pal: &Pal, goof: &GoofRow) -> El {
 }
 
 fn message_bubble(pal: &Pal, body: &str) -> El {
-    col().w_full().items_end().child(
+    col().w_full().min_w(0.0).items_end().child(
         row()
             .max_w(560.0)
             .min_w(0.0)
@@ -283,7 +369,13 @@ fn message_bubble(pal: &Pal, body: &str) -> El {
             .py(6.0)
             .radius(10.0)
             .fill(pal.layer2)
-            .child(text(body.to_string()).font(BUBBLE).color(pal.text).wrap()),
+            .child(
+                text(body.to_string())
+                    .font(BUBBLE)
+                    .color(pal.text)
+                    .min_w(0.0)
+                    .wrap(),
+            ),
     )
 }
 
@@ -351,12 +443,19 @@ fn primary_action(pal: &Pal, label: &str, enabled: bool, pending: bool) -> El {
 /// The goof the studio shows.
 fn focused_goof(state: &Ui) -> Option<&GoofRow> {
     let id = state.focus.goof_id.as_deref()?;
-    state
+    state.snapshot.goofs.iter().find(|goof| goof.id == id)
+}
+
+fn focused_instance<'a>(state: &'a Ui, goof_id: &str) -> Option<&'a InstanceRow> {
+    let mut matching = state
         .snapshot
-        .goofs
+        .instances
         .iter()
-        .find(|goof| goof.id == id)
-        .or_else(|| state.snapshot.goofs.first())
+        .filter(|row| row.goof_id == goof_id);
+    match state.focus.instance_id.as_deref() {
+        Some(id) => matching.find(|row| row.id == id),
+        None => matching.next(),
+    }
 }
 
 fn panel_card(state: &Ui, pal: &Pal, goof: &GoofRow) -> Option<El> {
@@ -489,11 +588,7 @@ fn pending_change_card(state: &Ui, pal: &Pal, goof: &GoofRow) -> Option<El> {
 
 /// The state the panel binds to: the projection of the instance of the panel.
 fn panel_state(state: &Ui, panel_id: &str) -> Value {
-    state
-        .snapshot
-        .instances
-        .iter()
-        .find(|instance| instance.goof_id == panel_id)
+    focused_instance(state, panel_id)
         .map(|instance| instance.state.clone())
         .unwrap_or(Value::Null)
 }

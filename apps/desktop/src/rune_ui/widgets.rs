@@ -237,6 +237,7 @@ impl Clickable for El {
 pub fn card(pal: &Pal) -> El {
     col()
         .w_full()
+        .min_w(0.0)
         .gap(8.0)
         .padding(12.0)
         .radius(CARD_RADIUS)
@@ -249,7 +250,14 @@ pub fn titled_card(pal: &Pal, title: &str, subtitle: Option<&str>) -> El {
     let mut out = card(pal);
     out = out.child(text(title).font(H3).color(pal.text));
     if let Some(subtitle) = subtitle {
-        out = out.child(text(subtitle).font(UI_SMALL).color(pal.text_muted));
+        out = out.child(
+            text(subtitle)
+                .font(UI_SMALL)
+                .color(pal.text_muted)
+                .w_full()
+                .min_w(0.0)
+                .wrap(),
+        );
     }
     out
 }
@@ -387,20 +395,34 @@ pub fn key_value(pal: &Pal, key: &str, value: &str) -> El {
 pub fn empty(pal: &Pal, message: &str) -> El {
     col()
         .w_full()
+        .min_w(0.0)
         .gap(4.0)
         .padding(32.0)
         .items_center()
-        .child(text(message).font(MD).color(pal.text_muted))
+        .child(
+            text(message)
+                .font(MD)
+                .color(pal.text_muted)
+                .min_w(0.0)
+                .wrap(),
+        )
 }
 
 /// The empty state of a list with a primary action.
 pub fn empty_action(pal: &Pal, message: &str, action: El) -> El {
     col()
         .w_full()
+        .min_w(0.0)
         .gap(10.0)
         .padding(32.0)
         .items_center()
-        .child(text(message).font(MD).color(pal.text_muted))
+        .child(
+            text(message)
+                .font(MD)
+                .color(pal.text_muted)
+                .min_w(0.0)
+                .wrap(),
+        )
         .child(action)
 }
 

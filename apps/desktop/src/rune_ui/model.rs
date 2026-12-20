@@ -36,6 +36,7 @@ pub const KEY_THEME: &str = "ui.theme";
 pub const KEY_TWITCH_IDENTITY: &str = "integration.twitch.identity";
 pub const KEY_OBS_URL: &str = "integration.obs.url";
 pub const KEY_OBS_MODE: &str = "integration.obs.write_mode";
+pub const KEY_LLM_MODE: &str = "integration.llm.mode";
 pub const KEY_LLM_ACCOUNT: &str = "integration.llm.account";
 pub const KEY_LLM_BUDGET: &str = "integration.llm.budget";
 pub const KEY_TTS_MODE: &str = "integration.tts.mode";
@@ -192,6 +193,8 @@ pub struct InstanceRow {
     pub updated_at: i64,
     pub overlay_url: String,
     pub state: Value,
+    pub stream_stop_armed: bool,
+    pub can_arm_stream_stop: bool,
 }
 
 /// One behaviour sentence of a creation contract.
@@ -784,6 +787,8 @@ fn instance_rows(ctx: &CoreCtx) -> Vec<InstanceRow> {
             status: record.status,
             fingerprint: record.state_fingerprint,
             updated_at: record.updated_at,
+            stream_stop_armed: false,
+            can_arm_stream_stop: false,
         })
         .collect()
 }
@@ -1172,6 +1177,14 @@ fn integrations(ctx: &CoreCtx, probe: &Probe, focus: &Focus) -> Integrations {
         error: probe.server_error.clone(),
     };
     let llm_vendor = crate::integrations::DEFAULT_LLM_VENDOR.to_string();
+    let llm_mode = if ctx
+        .setting(KEY_LLM_MODE)
+        .is_some_and(|value| value.trim().eq_ignore_ascii_case("byok"))
+    {
+        "byok".to_string()
+    } else {
+        "managed".to_string()
+    };
     let llm_account = ctx
         .setting(KEY_LLM_ACCOUNT)
         .map(|value| value.trim().to_string())
@@ -1287,7 +1300,7 @@ fn integrations(ctx: &CoreCtx, probe: &Probe, focus: &Focus) -> Integrations {
         server,
         service,
         llm: ModelRow {
-            mode: "byok".to_string(),
+            mode: llm_mode,
             key_set: key_set(&llm_vendor, &llm_account),
             vendor: llm_vendor.clone(),
             model: llm_model,
