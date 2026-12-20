@@ -10,6 +10,8 @@ pub type AgentModelTurn = goofs_protocol::GatewayMessage;
 /// What the agent asks the model for.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AgentModelRequest {
+    #[serde(skip)]
+    pub model_attempt: u32,
     pub session_id: String,
     pub prompt: String,
     pub history: Vec<AgentModelTurn>,

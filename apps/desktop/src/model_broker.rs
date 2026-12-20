@@ -7,7 +7,8 @@ use crate::agent::error::{AgentError, AgentResult};
 use crate::agent::model::{AgentModelBroker, AgentModelRequest, AgentModelResponse};
 use crate::agent::tools::WorkspaceTool;
 use crate::core::AppCore;
-use crate::desktop::complete_with_history;
+use crate::desktop::{ModelCallOutcome, complete_with_context};
+use crate::integrations::llm::{ModelCallContext, safe_diagnostic_token};
 use crate::integrations::usage::UsageLedger;
 
 const PROMPT_FILES: &[(&str, &str)] = &[
@@ -104,7 +105,14 @@ impl AgentModelBroker for DesktopAgentModelBroker {
         {
             prompt = suffix.trim().to_owned();
         }
-        let response = complete_with_history(
+        let started = std::time::Instant::now();
+        let context = ModelCallContext {
+            model_attempt: Some(request.model_attempt),
+            session_id: Some(request.session_id.clone()),
+            stage: Some("agent".to_string()),
+            ..Default::default()
+        };
+        let ModelCallOutcome { response, context } = complete_with_context(
             &self.core,
             &self.usage,
             &llm_params(
@@ -114,7 +122,7 @@ impl AgentModelBroker for DesktopAgentModelBroker {
                 crate::agent::tool_definitions(&request.tools),
             ),
             history,
-            Some(&request.session_id),
+            context,
         )
         .map_err(AgentError::from)?;
         let finish_reason = response
@@ -128,19 +136,35 @@ impl AgentModelBroker for DesktopAgentModelBroker {
         let text = response.get("text").and_then(Value::as_str).unwrap_or("");
         let native_calls: Vec<GatewayToolCall> = match response.get("toolCalls") {
             None | Some(Value::Null) => Vec::new(),
-            Some(value) => serde_json::from_value(value.clone())
-                .map_err(|_| AgentError::new("model_output", "invalid native tool response"))?,
+            Some(value) => match serde_json::from_value(value.clone()) {
+                Ok(calls) => calls,
+                Err(_) => {
+                    record_agent_model_error(&context, started, "model_output", Some(&response));
+                    return Err(AgentError::new(
+                        "model_output",
+                        "invalid native tool response",
+                    ));
+                }
+            },
         };
         if matches!(finish_reason.as_deref(), Some("cancelled" | "error")) {
+            record_agent_model_error(&context, started, "model_output", Some(&response));
             return Err(AgentError::new(
                 "model_output",
                 "the gateway did not complete the turn",
             ));
         }
-        let tool_calls = parse_native_tool_calls(&native_calls, &request.tools)?;
+        let tool_calls = match parse_native_tool_calls(&native_calls, &request.tools) {
+            Ok(calls) => calls,
+            Err(error) => {
+                record_agent_model_error(&context, started, &error.tag, Some(&response));
+                return Err(error);
+            }
+        };
         if tool_calls.is_empty()
             && (text.trim().is_empty() || finish_reason.as_deref() == Some("tool_calls"))
         {
+            record_agent_model_error(&context, started, "model_output", Some(&response));
             return Err(AgentError::new(
                 "model_output",
                 "the provider returned no usable text or tool calls",
@@ -169,6 +193,30 @@ impl AgentModelBroker for DesktopAgentModelBroker {
         parsed.finish_reason = finish_reason;
         Ok(parsed)
     }
+}
+
+fn record_agent_model_error(
+    context: &ModelCallContext,
+    started: std::time::Instant,
+    category: &str,
+    response: Option<&Value>,
+) {
+    let safe_meta = |key: &str, max: usize| {
+        response
+            .and_then(|value| value.get(key))
+            .and_then(Value::as_str)
+            .and_then(|value| safe_diagnostic_token(value, max))
+    };
+    let mut fields = json!({
+        "model": safe_meta("model", 128),
+        "vendor": safe_meta("vendor", 64),
+        "mode": safe_meta("mode", 32),
+        "finishReason": safe_meta("finishReason", 32),
+        "errorCategory": safe_diagnostic_token(category, 64).unwrap_or_else(|| "model_output".to_string()),
+        "elapsedMs": started.elapsed().as_millis() as u64,
+    });
+    context.attach(&mut fields, context.request_id.as_deref());
+    crate::diagnostics::record("model.error", fields);
 }
 
 fn parse_native_tool_calls(

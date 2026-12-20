@@ -15,13 +15,13 @@ use crate::goofs::hooks::{
 };
 use crate::goofs::manifest::AuthoringManifest;
 use crate::goofs::service::GoofService;
-use crate::instances::{InstanceManager, IntegrationCall, LiveIntegrations};
+use crate::instances::{InstanceManager, IntegrationCall, LiveIntegrations, StreamStopArm};
 #[cfg(feature = "test-tooling")]
 use crate::integrations::keychain::MemorySecretStore;
 use crate::integrations::keychain::{SecretStore, secret_key};
 use crate::integrations::llm::{
     ByokLlmConfig, LlmConfig, LlmConversation, LlmError, LlmProvider, LlmService, LlmTool,
-    LlmVendor, ManagedLlmConfig,
+    LlmVendor, ManagedLlmConfig, ModelCallContext, safe_diagnostic_token,
 };
 use crate::integrations::obs::{
     FakeObsClient, ObsClient, ObsConfig, ObsError, ObsEventHook, ObsRequest, ObsResult,
@@ -220,12 +220,21 @@ struct ObsPendingWrite {
     created_at: i64,
 }
 
+struct ObsPendingStreamStop {
+    id: String,
+    instance_id: String,
+    arm: Arc<StreamStopArm>,
+    generation: u64,
+    created_at: i64,
+}
+
 /// The OBS integration of one desktop process.
 pub struct ObsRuntime {
     core: AppCore,
     config: RwLock<ObsConfig>,
     backend: RwLock<ObsBackend>,
     pending: Mutex<Vec<ObsPendingWrite>>,
+    stream_stop_pending: Mutex<Vec<ObsPendingStreamStop>>,
     event_sink: Arc<RwLock<Option<ObsEventHook>>>,
 }
 
@@ -321,6 +330,7 @@ impl ObsRuntime {
             config: RwLock::new(config),
             backend: RwLock::new(backend),
             pending: Mutex::new(Vec::new()),
+            stream_stop_pending: Mutex::new(Vec::new()),
             event_sink,
         }
     }
@@ -604,6 +614,10 @@ impl ObsRuntime {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clear();
+        self.stream_stop_pending
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clear();
         Ok(json!({ "reset": true }))
     }
 
@@ -691,25 +705,48 @@ impl ObsRuntime {
     }
 
     fn pending_json(&self, instance: Option<&str>) -> Vec<Value> {
+        let mut rows: Vec<Value> = {
+            let guard = self
+                .pending
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            guard
+                .iter()
+                .filter(|pending| instance.is_none_or(|id| pending.instance_id == id))
+                .map(|pending| {
+                    json!({
+                        "id": pending.id,
+                        "instanceId": pending.instance_id,
+                        "operation": pending.entry.operation,
+                        "target": pending.entry.target,
+                        "before": pending.entry.before,
+                        "after": pending.entry.after,
+                        "createdAt": pending.created_at,
+                    })
+                })
+                .collect()
+        };
         let guard = self
-            .pending
+            .stream_stop_pending
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        guard
-            .iter()
-            .filter(|pending| instance.is_none_or(|id| pending.instance_id == id))
-            .map(|pending| {
-                json!({
-                    "id": pending.id,
-                    "instanceId": pending.instance_id,
-                    "operation": pending.entry.operation,
-                    "target": pending.entry.target,
-                    "before": pending.entry.before,
-                    "after": pending.entry.after,
-                    "createdAt": pending.created_at,
-                })
-            })
-            .collect()
+        rows.extend(
+            guard
+                .iter()
+                .filter(|pending| instance.is_none_or(|id| pending.instance_id == id))
+                .map(|pending| {
+                    json!({
+                        "id": pending.id,
+                        "instanceId": pending.instance_id,
+                        "operation": "stream.stop",
+                        "target": "stream",
+                        "before": "true",
+                        "after": "false",
+                        "createdAt": pending.created_at,
+                    })
+                }),
+        );
+        rows
     }
 
     fn record_write(&self, instance_id: &str, entry: &ObsWrite) {
@@ -1132,6 +1169,97 @@ impl ObsRuntime {
         }))
     }
 
+    pub(crate) fn stream_stop(
+        &self,
+        instance_id: &str,
+        arm: Arc<StreamStopArm>,
+    ) -> GoofResult<Value> {
+        let mode = self.mode_for(Some(instance_id));
+        if mode == ObsWriteMode::ReadOnly {
+            return Ok(json!({
+                "ok": false,
+                "result": ObsResult::Rejected {
+                    reason: "the instance is read only".to_string(),
+                },
+                "writeMode": mode,
+            }));
+        }
+        if mode == ObsWriteMode::Confirm {
+            let Some(generation) = arm.armed_generation() else {
+                return Ok(json!({
+                    "ok": false,
+                    "result": ObsResult::Rejected {
+                        reason: "the stream stop is not armed".to_string(),
+                    },
+                    "writeMode": mode,
+                }));
+            };
+            let id = {
+                let mut pending = self
+                    .stream_stop_pending
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                pending.retain(|item| item.arm.armed_generation() == Some(item.generation));
+                if let Some(item) = pending
+                    .iter()
+                    .find(|item| Arc::ptr_eq(&item.arm, &arm) && item.generation == generation)
+                {
+                    item.id.clone()
+                } else {
+                    let id = format!("obs-{}", uuid::Uuid::new_v4());
+                    pending.push(ObsPendingStreamStop {
+                        id: id.clone(),
+                        instance_id: instance_id.to_string(),
+                        arm,
+                        generation,
+                        created_at: now_ms(),
+                    });
+                    id
+                }
+            };
+            return Ok(json!({
+                "ok": false,
+                "result": ObsResult::Pending { id: id.clone() },
+                "pendingId": id,
+                "pending": self.pending_json(Some(instance_id)),
+                "writeMode": mode,
+            }));
+        }
+        if !arm.consume() {
+            return Ok(json!({
+                "ok": false,
+                "result": ObsResult::Rejected {
+                    reason: "the stream stop is not armed".to_string(),
+                },
+                "writeMode": mode,
+            }));
+        }
+        self.dispatch_stream_stop(instance_id)
+    }
+
+    fn dispatch_stream_stop(&self, instance_id: &str) -> GoofResult<Value> {
+        let mode = self.mode_for(Some(instance_id));
+        if mode == ObsWriteMode::ReadOnly {
+            return Ok(json!({
+                "ok": false,
+                "result": ObsResult::Rejected {
+                    reason: "the instance is read only".to_string(),
+                },
+                "writeMode": mode,
+            }));
+        }
+        let result = match self.backend() {
+            ObsBackend::Fake(client) => client.stop_stream(),
+            ObsBackend::Live(client) => client.stop_stream(),
+        }
+        .map_err(obs_error)?;
+        Ok(json!({
+            "ok": result == ObsResult::Applied,
+            "result": result,
+            "writeMode": mode,
+        }))
+    }
+
     pub(crate) fn confirm(&self, params: &Value) -> GoofResult<Value> {
         let id = params
             .get("id")
@@ -1150,6 +1278,62 @@ impl ObsRuntime {
                 .pending
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
+            guard
+                .iter()
+                .position(|item| item.id == id)
+                .map(|index| guard.remove(index))
+        };
+        if let Some(pending) = pending {
+            let mode = self.mode_for(Some(&pending.instance_id));
+            if !allow {
+                return Ok(json!({
+                    "id": id,
+                    "confirmed": true,
+                    "denied": true,
+                    "result": ObsResult::Rejected {
+                        reason: "the write was denied".to_string(),
+                    },
+                    "journal": self.journal_json(None),
+                    "pending": self.pending_json(None),
+                    "writeMode": mode,
+                }));
+            }
+            if mode == ObsWriteMode::ReadOnly {
+                return Ok(json!({
+                    "id": id,
+                    "confirmed": true,
+                    "result": ObsResult::Rejected {
+                        reason: "the instance is read only".to_string(),
+                    },
+                    "journal": self.journal_json(None),
+                    "pending": self.pending_json(None),
+                    "writeMode": mode,
+                }));
+            }
+            let result = self.apply_write_kind(&pending.kind).map_err(obs_error)?;
+            if result == ObsResult::Applied {
+                self.record_write(&pending.instance_id, &pending.entry);
+            }
+            return Ok(json!({
+                "id": id,
+                "confirmed": true,
+                "entry": {
+                    "target": pending.entry.target,
+                    "operation": pending.entry.operation,
+                    "before": pending.entry.before,
+                    "after": pending.entry.after,
+                },
+                "result": result,
+                "journal": self.journal_json(None),
+                "pending": self.pending_json(None),
+                "writeMode": mode,
+            }));
+        }
+        let pending = {
+            let mut guard = self
+                .stream_stop_pending
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
             let Some(index) = guard.iter().position(|item| item.id == id) else {
                 return Err(
                     GoofError::new("not_found", "the pending OBS write is missing").with_path("id"),
@@ -1166,7 +1350,6 @@ impl ObsRuntime {
                 "result": ObsResult::Rejected {
                     reason: "the write was denied".to_string(),
                 },
-                "journal": self.journal_json(None),
                 "pending": self.pending_json(None),
                 "writeMode": mode,
             }));
@@ -1178,29 +1361,29 @@ impl ObsRuntime {
                 "result": ObsResult::Rejected {
                     reason: "the instance is read only".to_string(),
                 },
-                "journal": self.journal_json(None),
                 "pending": self.pending_json(None),
                 "writeMode": mode,
             }));
         }
-        let result = self.apply_write_kind(&pending.kind).map_err(obs_error)?;
-        if result == ObsResult::Applied {
-            self.record_write(&pending.instance_id, &pending.entry);
+        if !pending.arm.consume_generation(pending.generation) {
+            return Ok(json!({
+                "id": id,
+                "confirmed": true,
+                "stale": true,
+                "result": ObsResult::Rejected {
+                    reason: "the stream stop arming is no longer valid".to_string(),
+                },
+                "pending": self.pending_json(None),
+                "writeMode": mode,
+            }));
         }
-        Ok(json!({
-            "id": id,
-            "confirmed": true,
-            "entry": {
-                "target": pending.entry.target,
-                "operation": pending.entry.operation,
-                "before": pending.entry.before,
-                "after": pending.entry.after,
-            },
-            "result": result,
-            "journal": self.journal_json(None),
-            "pending": self.pending_json(None),
-            "writeMode": mode,
-        }))
+        let mut response = self.dispatch_stream_stop(&pending.instance_id)?;
+        if let Some(object) = response.as_object_mut() {
+            object.insert("id".to_string(), json!(id));
+            object.insert("confirmed".to_string(), Value::Bool(true));
+            object.insert("pending".to_string(), json!(self.pending_json(None)));
+        }
+        Ok(response)
     }
 
     fn revert(&self, params: &Value) -> GoofResult<Value> {
@@ -3322,6 +3505,14 @@ fn legacy_llm_route(core: &AppCore, params: &Value) -> GoofResult<Option<Selecte
     }))
 }
 
+fn direct_llm_selected(core: &AppCore) -> bool {
+    core.storage()
+        .setting("integration.llm.mode")
+        .ok()
+        .flatten()
+        .is_some_and(|value| value.trim().eq_ignore_ascii_case("byok"))
+}
+
 fn select_llm_route(core: &AppCore, params: &Value) -> GoofResult<SelectedLlmRoute> {
     #[cfg(feature = "test-tooling")]
     if let Some(route) = legacy_llm_route(core, params)? {
@@ -3329,7 +3520,13 @@ fn select_llm_route(core: &AppCore, params: &Value) -> GoofResult<SelectedLlmRou
     }
     #[cfg(not(feature = "test-tooling"))]
     let _ = params;
-    restricted_llm_route(core)
+    if direct_llm_selected(core) {
+        restricted_llm_route(core)
+    } else {
+        let server = server_client_for(core);
+        let base_url = server.base_url().map_err(server_error)?;
+        Ok(SelectedLlmRoute::Managed { base_url })
+    }
 }
 
 fn parse_tts_vendor_kind(raw: Option<&str>) -> GoofResult<TtsVendorKind> {
@@ -3371,21 +3568,95 @@ fn server_error(error: crate::integrations::server::ServerError) -> GoofError {
     GoofError::new(error.tag(), error.to_string())
 }
 
+fn route_changed_error() -> GoofError {
+    GoofError::new(
+        "route_changed",
+        "Restore the original model settings or start a new conversation.",
+    )
+}
+
+pub(crate) struct ModelCallOutcome {
+    pub(crate) response: Value,
+    pub(crate) context: ModelCallContext,
+}
+
 pub(crate) fn complete_llm_with(
     core: &AppCore,
     usage: &UsageLedger,
     params: &Value,
 ) -> GoofResult<Value> {
-    complete_with_history(core, usage, params, Vec::new(), None)
+    complete_with_context(core, usage, params, Vec::new(), ModelCallContext::default())
+        .map(|outcome| outcome.response)
 }
 
-pub(crate) fn complete_with_history(
+pub(crate) fn complete_llm_with_context(
+    core: &AppCore,
+    usage: &UsageLedger,
+    params: &Value,
+    context: ModelCallContext,
+) -> GoofResult<ModelCallOutcome> {
+    complete_with_context(core, usage, params, Vec::new(), context)
+}
+
+struct ModelCallDiagnostics {
+    context: ModelCallContext,
+    mode: Option<&'static str>,
+    vendor: Option<String>,
+    model: Option<String>,
+    max_output_tokens: Option<u32>,
+    service_called: bool,
+}
+
+pub(crate) fn complete_with_context(
     core: &AppCore,
     usage: &UsageLedger,
     params: &Value,
     history: Vec<goofs_protocol::GatewayMessage>,
-    session_id: Option<&str>,
-) -> GoofResult<Value> {
+    context: ModelCallContext,
+) -> GoofResult<ModelCallOutcome> {
+    let started = std::time::Instant::now();
+    let mut state = ModelCallDiagnostics {
+        context: ModelCallContext {
+            request_id: Some(uuid::Uuid::new_v4().to_string()),
+            ..context
+        },
+        mode: None,
+        vendor: None,
+        model: None,
+        max_output_tokens: None,
+        service_called: false,
+    };
+    let outcome = complete_with_context_inner(core, usage, params, history, &mut state);
+    match outcome {
+        Ok(outcome) => Ok(outcome),
+        Err(error) => {
+            if !state.service_called {
+                let mut fields = serde_json::json!({
+                    "mode": state.mode,
+                    "vendor": state.vendor.as_deref().and_then(|value| safe_diagnostic_token(value, 64)),
+                    "model": state.model.as_deref().and_then(|value| safe_diagnostic_token(value, 128)),
+                    "maxOutputTokens": state.max_output_tokens,
+                    "errorCategory": safe_diagnostic_token(&error.tag, 64).unwrap_or_else(|| "unknown".to_string()),
+                    "retryable": error.retryable,
+                    "elapsedMs": started.elapsed().as_millis() as u64,
+                });
+                state
+                    .context
+                    .attach(&mut fields, state.context.request_id.as_deref());
+                crate::diagnostics::record("model.error", fields);
+            }
+            Err(error)
+        }
+    }
+}
+
+fn complete_with_context_inner(
+    core: &AppCore,
+    usage: &UsageLedger,
+    params: &Value,
+    history: Vec<goofs_protocol::GatewayMessage>,
+    state: &mut ModelCallDiagnostics,
+) -> GoofResult<ModelCallOutcome> {
     let prompt = match param_text(params, &["prompt", "text", "message"]) {
         Some(text) => text,
         None if !history.is_empty() => String::new(),
@@ -3423,27 +3694,25 @@ pub(crate) fn complete_with_history(
         .estimate()
         .worst_case(max_output_tokens);
     let route = select_llm_route(core, params)?;
-    let (managed, usage_vendor, usage_account, route_model, route_endpoint) = match &route {
-        SelectedLlmRoute::Managed { base_url } => (
-            true,
-            "managed".to_string(),
-            "gateway".to_string(),
-            "default".to_string(),
-            Some(base_url.as_str()),
-        ),
+    state.max_output_tokens = Some(max_output_tokens);
+    let (managed, usage_vendor, usage_account) = match &route {
+        SelectedLlmRoute::Managed { .. } => {
+            state.mode = Some("managed");
+            state.vendor = Some("managed".to_string());
+            state.model = Some("default".to_string());
+            (true, "managed".to_string(), "gateway".to_string())
+        }
         SelectedLlmRoute::Byok {
             vendor,
             account,
             model,
-            base_url,
             ..
-        } => (
-            false,
-            vendor.name().to_string(),
-            account.clone(),
-            model.clone(),
-            Some(base_url.as_str()),
-        ),
+        } => {
+            state.mode = Some("byok");
+            state.vendor = Some(vendor.name().to_string());
+            state.model = Some(model.clone());
+            (false, vendor.name().to_string(), account.clone())
+        }
     };
     let usage = usage.clone();
     check_local_usage_limits(
@@ -3455,24 +3724,36 @@ pub(crate) fn complete_with_history(
         projected,
     )?;
 
+    let route_digest = |endpoint: Option<&str>, model: &str| -> String {
+        let route = json!([managed, usage_vendor, usage_account, endpoint, model]);
+        crate::contract::fingerprint_bytes(route.to_string().as_bytes())
+    };
+    let context = state.context.clone();
+    let check_pin = |endpoint: Option<&str>, model: &str| -> GoofResult<()> {
+        let Some(id) = context.session_id.as_deref() else {
+            return Ok(());
+        };
+        let digest = route_digest(endpoint, model);
+        if let Some(existing) = core.storage().session_route_digest(id)?
+            && existing != digest
+        {
+            return Err(route_changed_error());
+        }
+        Ok(())
+    };
     let pin = |endpoint: Option<&str>, model: &str| -> GoofResult<()> {
-        if let Some(id) = session_id {
-            let route = json!([managed, usage_vendor, usage_account, endpoint, model]);
-            let digest = crate::contract::fingerprint_bytes(route.to_string().as_bytes());
+        if let Some(id) = context.session_id.as_deref() {
+            let digest = route_digest(endpoint, model);
             if !core.storage().pin_session_route(id, &digest)? {
-                return Err(GoofError::new(
-                    "route_changed",
-                    "Restore the original model settings or start a new conversation.",
-                ));
+                return Err(route_changed_error());
             }
         }
         Ok(())
     };
-    pin(route_endpoint, &route_model)?;
     match route {
         SelectedLlmRoute::Managed { base_url } => {
             let server = server_client_for(core);
-            let model = "default".to_string();
+            check_pin(Some(&base_url), "default")?;
             server.ensure_session().map_err(server_error)?;
             let max_calls_per_run =
                 param_u64(params, &["maxCallsPerRun", "max_calls_per_run", "maxCalls"])
@@ -3480,46 +3761,57 @@ pub(crate) fn complete_with_history(
                     .clamp(1, 65_535) as u32;
             let config = LlmConfig {
                 provider: LlmProvider::Managed,
-                model,
+                model: "default".to_string(),
                 max_output_tokens,
                 max_calls_per_run,
             };
             let allow = is_loopback_url(&base_url);
-            let build = || {
+            let build = |attempt_context: ModelCallContext| {
                 LlmService::managed(
                     config.clone(),
                     ManagedLlmConfig::new(base_url.clone()),
                     core.secrets().clone(),
                     Some(Arc::new(usage.clone())),
                 )
-                .map(|service| service.allow_loopback(allow))
+                .map(|service| service.allow_loopback(allow).with_context(attempt_context))
                 .map_err(llm_error)
             };
-            let service = build()?;
+            let service = build(context.clone())?;
+            pin(Some(&base_url), "default")?;
+            state.service_called = true;
             let response = match service.complete_conversation(&conversation) {
                 Ok(response) => response,
                 Err(LlmError::Unauthorized) | Err(LlmError::NotConfigured(_)) => {
+                    state.service_called = false;
+                    state.context.attempt = Some(2);
+                    state.context.refresh = true;
+                    state.context.request_id = Some(uuid::Uuid::new_v4().to_string());
                     server.refresh().map_err(server_error)?;
-                    build()?
+                    let retry_service = build(state.context.clone())?;
+                    state.service_called = true;
+                    retry_service
                         .complete_conversation(&conversation)
                         .map_err(llm_error)?
                 }
                 Err(error) => return Err(llm_error(error)),
             };
-            Ok(json!({
-                "model": response.model,
-                "text": response.text,
-                "chars": response.text.chars().count(),
-                "finishReason": response.finish_reason,
-                "toolCalls": response.tool_calls,
-                "usage": response.usage,
-                "vendor": "managed",
-                "provider": "managed",
-                "mode": "managed",
-                "baseUrl": base_url,
-                "callsThisRun": service.calls_this_run(),
-                "snapshot": usage.snapshot(),
-            }))
+            Ok(ModelCallOutcome {
+                response: json!({
+                    "model": response.model,
+                    "text": response.text,
+                    "chars": response.text.chars().count(),
+                    "finishReason": response.finish_reason,
+                    "toolCalls": response.tool_calls,
+                    "usage": response.usage,
+                    "vendor": "managed",
+                    "provider": "managed",
+                    "mode": "managed",
+                    "baseUrl": base_url,
+                    "callsThisRun": service.calls_this_run(),
+                    "snapshot": usage.snapshot(),
+                }),
+                context: state.context.clone(),
+            })
         }
         SelectedLlmRoute::Byok {
             vendor,
@@ -3536,6 +3828,7 @@ pub(crate) fn complete_with_history(
             }
             let effective_base_url = byok.base_url.clone();
             let secret_key = byok.secret_key.clone();
+            check_pin(Some(&effective_base_url), &model)?;
             let key_available = match secrets.get(&secret_key) {
                 Ok(Some(value)) => !value.trim().is_empty(),
                 Ok(None) => false,
@@ -3566,7 +3859,10 @@ pub(crate) fn complete_with_history(
             };
             let service = LlmService::byok(config, byok, secrets, Some(Arc::new(usage.clone())))
                 .map_err(llm_error)?
-                .allow_loopback(allow_loopback);
+                .allow_loopback(allow_loopback)
+                .with_context(context.clone());
+            pin(Some(&effective_base_url), &model)?;
+            state.service_called = true;
             let response = service
                 .complete_conversation(&conversation)
                 .map_err(|error| {
@@ -3577,18 +3873,21 @@ pub(crate) fn complete_with_history(
                         llm_error(error)
                     }
                 })?;
-            Ok(json!({
-                "model": response.model,
-                "text": response.text,
-                "chars": response.text.chars().count(),
-                "finishReason": response.finish_reason,
-                "toolCalls": response.tool_calls,
-                "usage": response.usage,
-                "vendor": vendor.name(),
-                "baseUrl": effective_base_url,
-                "callsThisRun": service.calls_this_run(),
-                "snapshot": usage.snapshot(),
-            }))
+            Ok(ModelCallOutcome {
+                response: json!({
+                    "model": response.model,
+                    "text": response.text,
+                    "chars": response.text.chars().count(),
+                    "finishReason": response.finish_reason,
+                    "toolCalls": response.tool_calls,
+                    "usage": response.usage,
+                    "vendor": vendor.name(),
+                    "baseUrl": effective_base_url,
+                    "callsThisRun": service.calls_this_run(),
+                    "snapshot": usage.snapshot(),
+                }),
+                context,
+            })
         }
     }
 }
@@ -3854,6 +4153,21 @@ pub fn register_test_methods(registry: &mut crate::test_rpc::MethodRegistry, sta
         let instances = services.instances.clone();
         registry.register("instances.start", move |params| {
             instances.start(&instance_id(&params)?).map_err(to_rpc)
+        });
+    }
+    {
+        let instances = services.instances.clone();
+        registry.register("instances.armStreamStop", move |params| {
+            let value = params.unwrap_or_else(|| json!({}));
+            let id = instance_id(&Some(value.clone()))?;
+            let armed = value
+                .get("armed")
+                .and_then(Value::as_bool)
+                .ok_or_else(|| RpcError::new("invalid_request", "armed must be a boolean"))?;
+            instances
+                .set_stream_stop_armed(&id, armed)
+                .map_err(to_rpc)?;
+            Ok(json!({ "armed": instances.stream_stop_armed(&id) }))
         });
     }
     {

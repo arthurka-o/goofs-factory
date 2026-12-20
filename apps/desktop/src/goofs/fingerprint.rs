@@ -112,7 +112,9 @@ pub fn scan_used_bindings(source: &str) -> BTreeSet<String> {
             }
             continue;
         };
-        if BINDING_IDS.contains(&remainder) {
+        if remainder == "obs.stopStream" {
+            used.insert("obs.stream.stop".to_string());
+        } else if BINDING_IDS.contains(&remainder) {
             used.insert(remainder.to_string());
         } else if remainder == "state" || remainder.starts_with("state.") {
             used.insert("state.read".to_string());

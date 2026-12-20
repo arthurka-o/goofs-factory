@@ -779,6 +779,7 @@ impl WorkspaceTools {
                     ));
                 }
                 let request = AgentModelRequest {
+                    model_attempt: 1,
                     session_id: "codemode".to_string(),
                     prompt: prompt.clone(),
                     history: Vec::new(),

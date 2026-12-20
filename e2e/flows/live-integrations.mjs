@@ -245,6 +245,7 @@ export default async function run() {
     env: {
       GOOFS_WORKSPACE: workspace,
       GOOFS_FILE_SECRETS: "1",
+      GOOFS_SERVER_URL: slowLlm.url,
       GOOFS_OBS_CONFIG_DIR: obsConfigDir,
       GOOFS_OBS_RUNNING: "1",
       GOOFS_TWITCH_CLIENT_ID: twitch.clientId,
@@ -259,7 +260,7 @@ export default async function run() {
     },
   });
   try {
-    await desktop.rpc("settings.set", { key: "integration.llm.mode", value: "managed" });
+    await desktop.rpc("settings.set", { key: "integration.llm.mode", value: "byok" });
     await desktop.rpc("settings.set", { key: "integration.llm.vendor", value: "openai" });
     await desktop.rpc("settings.set", { key: "integration.llm.model", value: "gpt-4o-mini" });
     await desktop.rpc("settings.set", { key: "integration.tts.mode", value: "byok" });
@@ -406,6 +407,122 @@ export default async function run() {
     const confirmedGoof = await desktop.rpc("obs.confirm", { id: pendingScene.id, allow: true });
     assert(confirmedGoof.result === "Applied" && obs.state.current_scene === "Break", "confirming the pending goof OBS write applies it");
     assert((await desktop.rpc("obs.status", {})).journal.length > confirmJournal, "confirmed goof OBS write is journaled");
+
+    const stopFixtureSource = join(repoRoot, "e2e", "fixtures", "obs-stream-stop");
+    const stopFixtureDest = join(desktop.profile, "workspace", "goofs", "obs-stream-stop");
+    mkdirSync(stopFixtureDest, { recursive: true });
+    cpSync(stopFixtureSource, stopFixtureDest, { recursive: true });
+    const stopValidation = await desktop.rpc("goofs.validate", { goofId: "obs-stream-stop" });
+    assert(stopValidation.ok === true, "the OBS stream stop fixture validates with obs.stream.stop on obs/stream");
+    const deniedStopDest = join(desktop.profile, "workspace", "goofs", "obs-stream-stop-denied");
+    mkdirSync(deniedStopDest, { recursive: true });
+    cpSync(stopFixtureSource, deniedStopDest, { recursive: true });
+    for (const file of ["goof.json", "logic.ts", "state.ts"]) {
+      const filePath = join(deniedStopDest, file);
+      writeFileSync(filePath, readFileSync(filePath, "utf8").replaceAll("obs-stream-stop", "obs-stream-stop-denied"));
+    }
+    const deniedStopManifestPath = join(deniedStopDest, "goof.json");
+    const deniedStopManifest = JSON.parse(readFileSync(deniedStopManifestPath, "utf8"));
+    deniedStopManifest.permissions = [];
+    writeFileSync(deniedStopManifestPath, JSON.stringify(deniedStopManifest, null, 2));
+    const deniedStopValidation = await desktop.rpc("goofs.validate", { goofId: "obs-stream-stop-denied" });
+    assert(deniedStopValidation.ok === true, "the ungranted OBS stream stop fixture validates");
+    await desktop.rpc("instances.create", { goofId: "obs-stream-stop", id: "stream-stop" });
+    await desktop.rpc("instances.start", { instanceId: "stream-stop" });
+    await desktop.rpc("instances.create", { goofId: "obs-stream-stop-denied", id: "stream-stop-denied" });
+    await desktop.rpc("instances.start", { instanceId: "stream-stop-denied" });
+    const STOP_SECRET = "obs-stop-secret";
+    const sendStopChat = async (instanceId, body) => {
+      const before = (await desktop.rpc("instances.state", { instanceId })).state;
+      await desktop.rpc("instances.event", {
+        instanceId,
+        event: { type: "chat", message: { author: "viewer", body } },
+      });
+      return waitFor(async () => {
+        const current = (await desktop.rpc("instances.state", { instanceId })).state;
+        return current.chats > before.chats ? current : null;
+      }, { timeout: 8000, interval: 25, label: "stream-stop chat handled on " + instanceId });
+    };
+    obs.state.streaming = true;
+    const stopJournalBefore = (await desktop.rpc("obs.status", {})).journal.length;
+    const nonmatchStop = await sendStopChat("stream-stop", "not the secret " + STOP_SECRET);
+    assert(nonmatchStop.chats >= 1 && nonmatchStop.matched === 0 && nonmatchStop.attempts === 0, "a non-matching synthetic chat does not attempt a stream stop");
+    assertEqual(obs.state.stopStreams, 0, "a non-matching chat sends no StopStream request");
+    const disarmedStop = await sendStopChat("stream-stop", STOP_SECRET);
+    assert(disarmedStop.matched === 1 && disarmedStop.attempts === 1 && disarmedStop.ok === false && disarmedStop.result.includes("Rejected") && disarmedStop.result.includes("not armed"), "a matching chat is refused while stream stop is disarmed");
+    assertEqual(obs.state.stopStreams, 0, "a disarmed matching chat sends no StopStream request");
+    assert(obs.state.streaming === true, "a disarmed matching chat leaves the fake stream active");
+    const armedStop = await desktop.rpc("instances.armStreamStop", { instanceId: "stream-stop", armed: true });
+    assert(armedStop.armed === true, "the explicit streamer arm arms the running instance");
+    const stoppedChat = await sendStopChat("stream-stop", STOP_SECRET);
+    assert(stoppedChat.matched === 2 && stoppedChat.attempts === 2 && stoppedChat.ok === true && stoppedChat.result.includes('"ok":true') && stoppedChat.error === "", "an armed matching chat stops the active stream");
+    assert(obs.state.streaming === false, "the fake OBS stream becomes inactive after StopStream");
+    assertEqual(obs.state.stopStreams, 1, "exactly one successful StopStream request reaches fake OBS");
+    assertEqual(obs.requests.filter((request) => request.requestType === "StopStream").length, 1, "exactly one StopStream request is recorded by fake OBS");
+    const stopJournalAfter = (await desktop.rpc("obs.status", {})).journal;
+    assertEqual(stopJournalAfter.length, stopJournalBefore, "stream stop adds no OBS undo journal entry");
+    assert(!stopJournalAfter.some((entry) => entry.operation === "stream.stop" || entry.target === "stream"), "stream stop is not exposed as an OBS undo entry");
+    obs.state.streaming = true;
+    const consumedStop = await sendStopChat("stream-stop", STOP_SECRET);
+    assert(consumedStop.matched === 3 && consumedStop.attempts === 3 && consumedStop.ok === false && consumedStop.result.includes("Rejected") && consumedStop.result.includes("not armed"), "a successful stream stop consumes the arm");
+    assertEqual(obs.state.stopStreams, 1, "the consumed arm sends no second StopStream request");
+    assert(obs.state.streaming === true, "the consumed arm leaves a newly active stream running");
+    assert((await desktop.rpc("instances.armStreamStop", { instanceId: "stream-stop", armed: true })).armed === true, "stream stop can be armed again after consumption");
+    const explicitDisarm = await desktop.rpc("instances.armStreamStop", { instanceId: "stream-stop", armed: false });
+    assert(explicitDisarm.armed === false, "an explicit streamer disarm clears the arm");
+    const refusedDisarm = await sendStopChat("stream-stop", STOP_SECRET);
+    assert(refusedDisarm.ok === false && refusedDisarm.attempts === 4 && refusedDisarm.result.includes("Rejected") && refusedDisarm.result.includes("not armed"), "a disarmed matching chat does not stop the stream");
+    assertEqual(obs.state.stopStreams, 1, "the deliberate disarm sends no StopStream request");
+    assert(obs.state.streaming === true, "the deliberate disarm leaves the fake stream active");
+    assert((await desktop.rpc("instances.armStreamStop", { instanceId: "stream-stop", armed: true })).armed === true, "stream stop can be armed before an instance restart");
+    const stoppedInstance = await desktop.rpc("instances.stop", { instanceId: "stream-stop" });
+    assert(stoppedInstance.status === "stopped", "the stream stop instance stops");
+    const restartedInstance = await desktop.rpc("instances.start", { instanceId: "stream-stop" });
+    assert(restartedInstance.status === "running", "the stream stop instance restarts");
+    const clearedArm = await sendStopChat("stream-stop", STOP_SECRET);
+    assert(clearedArm.ok === false && clearedArm.result.includes("Rejected") && clearedArm.result.includes("not armed"), "stopping and starting the instance clears the stream stop arm");
+    assertEqual(obs.state.stopStreams, 1, "the cleared arm sends no StopStream request");
+    assert(obs.state.streaming === true, "the cleared arm leaves the fake stream active");
+    await desktop.rpc("obs.setWriteMode", { instanceId: "stream-stop", writeMode: "ReadOnly" });
+    assert((await desktop.rpc("instances.armStreamStop", { instanceId: "stream-stop", armed: true })).armed === true, "the read-only instance accepts an explicit arm");
+    const readOnlyStop = await sendStopChat("stream-stop", STOP_SECRET);
+    assert(readOnlyStop.ok === false && readOnlyStop.result.includes("Rejected") && readOnlyStop.result.includes("read only"), "a read-only instance refuses the stream stop without calling StopStream");
+    assertEqual(obs.state.stopStreams, 1, "the read-only refusal sends no StopStream request");
+    assert(obs.state.streaming === true, "the read-only refusal leaves the fake stream active");
+    await desktop.rpc("instances.armStreamStop", { instanceId: "stream-stop", armed: false });
+    await desktop.rpc("obs.setWriteMode", { instanceId: "stream-stop", writeMode: "Live" });
+    const deniedArm = await desktop.rpc("instances.armStreamStop", { instanceId: "stream-stop-denied", armed: true }).then(() => null, (error) => error);
+    assert(deniedArm && deniedArm.code === "goofs_denied", "an instance without the obs.stream.stop grant cannot be armed");
+    const deniedStop = await sendStopChat("stream-stop-denied", STOP_SECRET);
+    assert(deniedStop.ok === false && deniedStop.error.includes("not granted"), "an ungranted matching chat is denied at the runner gate");
+    assertEqual(obs.state.stopStreams, 1, "the ungranted instance sends no StopStream request");
+    assert(obs.state.streaming === true, "the ungranted instance leaves the fake stream active");
+    const genericStopWrite = await desktop.rpc("obs.write", { instanceId: "stream-stop", operation: "stream.stop", target: "stream" }).then(() => null, (error) => error);
+    assert(genericStopWrite && genericStopWrite.code === "invalid_request", "generic obs.write does not expose stream.stop");
+    const genericStopRead = await desktop.rpc("obs.read", { instanceId: "stream-stop", request: "StopStream" }).then(() => null, (error) => error);
+    assert(genericStopRead && genericStopRead.code === "obs_write_not_allowed", "generic obs.read does not expose StopStream");
+    assertEqual(obs.state.stopStreams, 1, "generic OBS passthrough never sends StopStream");
+    const stopId = { instanceId: "stream-stop" };
+    await desktop.rpc("obs.setWriteMode", { ...stopId, writeMode: "Confirm" });
+    await desktop.rpc("instances.armStreamStop", { ...stopId, armed: true });
+    await sendStopChat(stopId.instanceId, STOP_SECRET);
+    const pendingStops = async () => (await desktop.rpc("obs.status", stopId)).pending
+      .filter(item => item.operation === "stream.stop" && item.instanceId === stopId.instanceId);
+    const [pendingStop] = await pendingStops();
+    assert(pendingStop && obs.state.streaming, "a stop in Confirm mode waits for approval");
+    await sendStopChat(stopId.instanceId, STOP_SECRET);
+    assertEqual((await pendingStops()).map(item => item.id), [pendingStop.id],
+      "repeated matches share one confirmation for this arm");
+    await desktop.rpc("instances.armStreamStop", { ...stopId, armed: false });
+    await desktop.rpc("instances.armStreamStop", { ...stopId, armed: true });
+    const stale = await desktop.rpc("obs.confirm", { id: pendingStop.id, allow: true });
+    assert(stale.stale && obs.state.stopStreams === 1, "a previous confirmation cannot consume a fresh arm");
+    await sendStopChat(stopId.instanceId, STOP_SECRET);
+    const [freshStop] = await pendingStops();
+    assert(freshStop && freshStop.id !== pendingStop.id, "the current arm still accepts a new trigger");
+    const denied = await desktop.rpc("obs.confirm", { id: freshStop.id, allow: false });
+    assert(denied.denied && obs.state.streaming && obs.state.stopStreams === 1, "denying a stop leaves OBS streaming");
+    await desktop.rpc("instances.armStreamStop", { ...stopId, armed: false });
 
     const runTwitchOp = async (op, args) => {
       const before = await desktop.rpc("instances.state", { instanceId: "live-obs" });
@@ -611,6 +728,7 @@ export default async function run() {
     }
     const directTools = await desktop.rpc("llm.complete", {
       prompt: "direct tool probe",
+      vendor: "openai",
       model: "gpt-4o-mini",
       tools: [
         {

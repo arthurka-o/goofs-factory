@@ -10,7 +10,7 @@ use serde_json::{Map, Value, json};
 
 use crate::agent::error::AgentError;
 use crate::agent::permissions::PermissionPolicy;
-use crate::agent::service::{BuildConfig, TurnLimits};
+use crate::agent::service::{BuildConfig, TurnLimits, safe_error_label, safe_finish_reason};
 use crate::agent::session::SessionKind;
 use crate::agent::tools::BuildScope;
 use crate::agent::{AgentModelBroker, AgentService, MessageRole, Session, SessionStatus};
@@ -181,6 +181,25 @@ impl CreationService {
         CreationJob::from_record(record)
     }
 
+    fn record_acceptance_rejected(
+        job: &CreationJob,
+        candidate_id: Option<&str>,
+        attempt: u32,
+        reason: &str,
+    ) {
+        let mut fields = job.diagnostic_fields();
+        if let Some(object) = fields.as_object_mut() {
+            object.insert("stage".to_string(), json!("acceptance"));
+            object.insert("category".to_string(), json!(reason));
+            object.insert("attempt".to_string(), json!(attempt + 1));
+            object.insert("fatal".to_string(), json!(false));
+            if let Some(candidate_id) = candidate_id {
+                object.insert("candidateId".to_string(), json!(candidate_id));
+            }
+        }
+        crate::diagnostics::record("creation.error", fields);
+    }
+
     fn recover_interrupted(&self) -> GoofResult<()> {
         let _guard = self.lock();
         for record in self.storage().creation_jobs()? {
@@ -301,6 +320,12 @@ impl CreationService {
                 "platformCount": job.platforms.len(),
             }),
         )?;
+        if crate::diagnostics::capture_enabled() {
+            crate::diagnostics::capture(
+                "creation.brief",
+                json!({ "jobId": job.id, "brief": job.description }),
+            );
+        }
         Ok(job)
     }
 
@@ -591,7 +616,7 @@ impl CreationService {
         job_id: &str,
         inputs: Vec<ContractItemInput>,
     ) -> GoofResult<ContractEdit> {
-        let (base_contract, mut edit) = {
+        let (base_contract, mut edit, base_fields) = {
             let _guard = self.lock();
             let job = self.load_job(job_id)?;
             if job.stage != JobStage::AwaitingContract {
@@ -608,7 +633,7 @@ impl CreationService {
             if !edit.changed() {
                 return Ok(edit);
             }
-            (contract, edit)
+            (contract, edit, job.diagnostic_fields())
         };
         if self.model.is_some() {
             let judged: Vec<String> = edit
@@ -620,8 +645,14 @@ impl CreationService {
             if !judged.is_empty() {
                 let system = model::interpret_system(AnswerKind::Create);
                 let prompt = delta_prompt(&base_contract, &edit.contract, &judged);
-                let text =
-                    self.call_model(job_id, CreationModelKind::Delta, system, prompt, 16_384)?;
+                let text = self.call_model(
+                    job_id,
+                    base_fields,
+                    CreationModelKind::Delta,
+                    system,
+                    prompt,
+                    16_384,
+                )?;
                 let answer = parse_interpret_answer(&text)?;
                 let validation = normalize_delta(&edit.contract, &judged, answer)?;
                 if !validation.problems.is_empty() {
@@ -722,7 +753,7 @@ impl CreationService {
             );
         }
         let tts = self.tts_metadata();
-        let (base_contract, prompt, system, allow_name) = {
+        let (base_contract, prompt, system, allow_name, base_fields) = {
             let _guard = self.lock();
             let job = self.load_job(job_id)?;
             if job.stage != JobStage::AwaitingContract {
@@ -739,9 +770,22 @@ impl CreationService {
             let allow_name = job.mode == CreationMode::Create;
             let prompt = review_prompt(&job, &contract, &history, message, &tts, allow_name);
             let system = model::interpret_system(AnswerKind::Review);
-            (contract, prompt, system, allow_name)
+            (
+                contract,
+                prompt,
+                system,
+                allow_name,
+                job.diagnostic_fields(),
+            )
         };
-        let text = self.call_model(job_id, CreationModelKind::Delta, system, prompt, 16_384)?;
+        let text = self.call_model(
+            job_id,
+            base_fields,
+            CreationModelKind::Delta,
+            system,
+            prompt,
+            16_384,
+        )?;
         let answer = parse_revision_answer(&text)?;
         let outcome_name = answer.outcome.trim().to_ascii_lowercase();
         let reply = answer.reply.trim().to_string();
@@ -1236,6 +1280,7 @@ impl CreationService {
     fn call_model(
         &self,
         job_id: &str,
+        base_fields: Value,
         kind: CreationModelKind,
         system: String,
         prompt: String,
@@ -1262,15 +1307,57 @@ impl CreationService {
             let started = std::time::Instant::now();
             let attempt = attempt_number;
             attempt_number = attempt_number.saturating_add(1);
+            let prompt_chars = current_prompt.chars().count();
+            let system_chars = system.chars().count();
+            let attempt_fields = |outcome: &str, category: &str, duration_ms: u64| {
+                let mut fields = base_fields.clone();
+                if let Some(object) = fields.as_object_mut() {
+                    object.insert("stage".to_string(), json!(kind.as_str()));
+                    object.insert("attempt".to_string(), json!(attempt + 1));
+                    object.insert("continuation".to_string(), json!(continuations));
+                    object.insert("durationMs".to_string(), json!(duration_ms));
+                    object.insert("outcome".to_string(), json!(outcome));
+                    object.insert("category".to_string(), json!(category));
+                    object.insert("promptChars".to_string(), json!(prompt_chars));
+                    object.insert("systemChars".to_string(), json!(system_chars));
+                    object.insert("maxOutputTokens".to_string(), json!(max_output_tokens));
+                }
+                fields
+            };
             let reply = match model.complete(&CreationModelRequest {
+                model_attempt: attempt + 1,
                 job_id: job_id.to_string(),
                 kind,
                 system: system.clone(),
                 prompt: current_prompt.clone(),
                 max_output_tokens,
             }) {
-                Ok(reply) => reply,
+                Ok(reply) => {
+                    let duration_ms = started.elapsed().as_millis() as u64;
+                    let finish_reason = safe_finish_reason(Some(reply.finish_reason.as_str()));
+                    let mut fields = attempt_fields("ok", finish_reason, duration_ms);
+                    if let Some(object) = fields.as_object_mut() {
+                        object.insert("finishReason".to_string(), json!(finish_reason));
+                        object.insert(
+                            "inputTokens".to_string(),
+                            json!(reply.input_units.round() as i64),
+                        );
+                        object.insert(
+                            "outputTokens".to_string(),
+                            json!(reply.output_units.round() as i64),
+                        );
+                    }
+                    crate::diagnostics::record("creation.model.attempt", fields);
+                    reply
+                }
                 Err(error) => {
+                    let duration_ms = started.elapsed().as_millis() as u64;
+                    let error_tag = safe_error_label(error.tag.as_str());
+                    let mut fields = attempt_fields("error", error_tag, duration_ms);
+                    if let Some(object) = fields.as_object_mut() {
+                        add_error_metadata(object, &error);
+                    }
+                    crate::diagnostics::record("creation.model.attempt", fields);
                     self.add_event(
                         job_id,
                         "model_error",
@@ -1280,7 +1367,7 @@ impl CreationService {
                                 "retryable": error.retryable,
                                 "tag": error.tag,
                                 "message": error.message.to_string(),
-                                "durationMs": started.elapsed().as_millis() as u64,
+                                "durationMs": duration_ms,
                                 "promptChars": current_prompt.chars().count(),
                                 "systemChars": system.chars().count(),
                         "policyDigest": crate::contract::fingerprint_bytes(system.as_bytes()),
@@ -1290,9 +1377,19 @@ impl CreationService {
                     .ok();
                     if error.retryable && retries < MODEL_MAX_RETRIES {
                         retries += 1;
-                        std::thread::sleep(std::time::Duration::from_millis(
-                            MODEL_RETRY_DELAY_MS * u64::from(retries),
-                        ));
+                        let delay_ms = MODEL_RETRY_DELAY_MS * u64::from(retries);
+                        let mut retry_fields = base_fields.clone();
+                        if let Some(object) = retry_fields.as_object_mut() {
+                            object.insert("stage".to_string(), json!(kind.as_str()));
+                            object.insert("attempt".to_string(), json!(attempt + 1));
+                            object.insert("retry".to_string(), json!(retries));
+                            object.insert("category".to_string(), json!(error_tag));
+                            object.insert("retryable".to_string(), json!(error.retryable));
+                            object.insert("delayMs".to_string(), json!(delay_ms));
+                            object.insert("durationMs".to_string(), json!(duration_ms));
+                        }
+                        crate::diagnostics::record("creation.model.retry", retry_fields);
+                        std::thread::sleep(std::time::Duration::from_millis(delay_ms));
                         continue;
                     }
                     return Err(error);
@@ -1433,6 +1530,15 @@ impl CreationService {
         }
         let tag = error.tag.clone();
         let message = error.message.to_string();
+
+        let mut fields = job.diagnostic_fields();
+        if let Some(object) = fields.as_object_mut() {
+            object.insert("previousStage".to_string(), json!(previous_stage));
+            add_error_metadata(object, &error);
+            object.insert("elapsedMs".to_string(), json!(elapsed_ms));
+            object.insert("fatal".to_string(), json!(true));
+        }
+        crate::diagnostics::record("creation.error", fields);
         job.error = Some(error);
         self.save_job(&job).ok();
         self.add_event(
@@ -1460,9 +1566,24 @@ impl CreationService {
             "Streamer idea:\n{}\n\nReturn only the goof name.",
             job.description
         );
-        let title = match self.call_model(job_id, CreationModelKind::Title, system, prompt, 96) {
+        let title = match self.call_model(
+            job_id,
+            job.diagnostic_fields(),
+            CreationModelKind::Title,
+            system,
+            prompt,
+            96,
+        ) {
             Ok(text) => parse_generated_title(&text).unwrap_or(fallback),
             Err(error) => {
+                let mut fields = job.diagnostic_fields();
+                if let Some(object) = fields.as_object_mut() {
+                    object.insert("stage".to_string(), json!("title"));
+                    add_error_metadata(object, &error);
+                    object.insert("fallback".to_string(), json!(true));
+                    object.insert("fatal".to_string(), json!(false));
+                }
+                crate::diagnostics::record("creation.error", fields);
                 self.add_event(
                     job_id,
                     "title_failed",
@@ -1513,14 +1634,27 @@ impl CreationService {
                     .with_path(job_id)
             })?;
             let prompt = revision_interpret_prompt(&job, &base, &tts);
-            let text =
-                self.call_model(job_id, CreationModelKind::Interpret, system, prompt, 16_384)?;
+            let text = self.call_model(
+                job_id,
+                job.diagnostic_fields(),
+                CreationModelKind::Interpret,
+                system,
+                prompt,
+                16_384,
+            )?;
             let answer = parse_revision_answer(&text)?;
             self.apply_revision_interpret(job_id, answer)?;
             return Ok(());
         }
         let prompt = interpret_prompt(&job, &tts);
-        let text = self.call_model(job_id, CreationModelKind::Interpret, system, prompt, 16_384)?;
+        let text = self.call_model(
+            job_id,
+            job.diagnostic_fields(),
+            CreationModelKind::Interpret,
+            system,
+            prompt,
+            16_384,
+        )?;
         let answer = parse_interpret_answer(&text)?;
         self.apply_interpret(job_id, answer)?;
         Ok(())
@@ -1550,6 +1684,7 @@ impl CreationService {
         let mut candidate_id: Option<String> = None;
         let mut allocated_goof_id: Option<String> = job.goof_id.clone();
         let mut revision_plan: Option<RevisionPlan> = None;
+        let mut model_fields = job.diagnostic_fields();
         for attempt in 0..2 {
             let correction = if attempt == 0 || last_errors.is_empty() {
                 None
@@ -1563,6 +1698,7 @@ impl CreationService {
             };
             let text = self.call_model(
                 job_id,
+                model_fields.clone(),
                 CreationModelKind::Acceptance,
                 system,
                 prompt,
@@ -1586,6 +1722,12 @@ impl CreationService {
                         }
                         Err(error) => {
                             last_errors = error.message.to_string();
+                            Self::record_acceptance_rejected(
+                                &job,
+                                candidate_id.as_deref(),
+                                attempt,
+                                "revision_merge",
+                            );
                             self.add_event(
                                 job_id,
                                 "acceptance_rejected",
@@ -1604,6 +1746,12 @@ impl CreationService {
                     Ok(_) => proposed,
                     Err(error) => {
                         last_errors = error.message.to_string();
+                        Self::record_acceptance_rejected(
+                            &job,
+                            candidate_id.as_deref(),
+                            attempt,
+                            "source_invalid",
+                        );
                         self.add_event(
                             job_id,
                             "acceptance_rejected",
@@ -1656,9 +1804,39 @@ impl CreationService {
                     candidate.id
                 }
             };
-            let errors = self.goofs.check_candidate_static(&candidate_id)?;
+            if let Some(object) = model_fields.as_object_mut() {
+                object.insert("candidateId".to_string(), json!(candidate_id.as_str()));
+            }
+            let mut candidate_fields = job.diagnostic_fields();
+            if let Some(object) = candidate_fields.as_object_mut() {
+                object.insert("stage".to_string(), json!("acceptance"));
+                object.insert("candidateId".to_string(), json!(candidate_id.as_str()));
+                object.insert("attempt".to_string(), json!(attempt + 1));
+            }
+            crate::diagnostics::record("creation.candidate", candidate_fields);
+            let errors = match self.goofs.check_candidate_static(&candidate_id) {
+                Ok(errors) => errors,
+                Err(error) => {
+                    let mut fields = job.diagnostic_fields();
+                    if let Some(object) = fields.as_object_mut() {
+                        object.insert("stage".to_string(), json!("acceptance"));
+                        object.insert("candidateId".to_string(), json!(candidate_id.as_str()));
+                        add_error_metadata(object, &error);
+                        object.insert("fatal".to_string(), json!(true));
+                    }
+                    crate::diagnostics::record("creation.error", fields);
+                    let _ = self.goofs.reject(&candidate_id);
+                    return Err(error);
+                }
+            };
             if !errors.is_empty() {
                 last_errors = errors.join("\n");
+                Self::record_acceptance_rejected(
+                    &job,
+                    Some(&candidate_id),
+                    attempt,
+                    "static_checks",
+                );
                 self.add_event(
                     job_id,
                     "acceptance_rejected",
@@ -1870,6 +2048,14 @@ impl CreationService {
             merge_result_value(&mut job.result, json!({ "sessionId": session_id }));
             job.updated_at = now_ms();
             self.save_job(&job)?;
+            crate::diagnostics::record(
+                "creation.session",
+                json!({
+                    "jobId": job_id,
+                    "sessionId": session_id,
+                    "candidateId": candidate_id,
+                }),
+            );
             self.active_builds
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -2284,6 +2470,15 @@ impl CreationService {
         }
         Ok(Some(job))
     }
+}
+
+fn add_error_metadata(fields: &mut Map<String, Value>, error: &GoofError) {
+    let category = safe_error_label(&error.tag);
+    if category != "other" {
+        fields.insert("tag".into(), json!(error.tag));
+    }
+    fields.insert("category".into(), json!(category));
+    fields.insert("retryable".into(), json!(error.retryable));
 }
 
 fn merge_result_value(result: &mut Option<Value>, update: Value) {

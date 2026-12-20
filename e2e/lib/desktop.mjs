@@ -72,6 +72,11 @@ export function linkProfileResources(profile) {
     const dest = join(target, name);
     if (existsSync(dest)) continue;
     const from = join(source, name);
+    // The confined checker sees the profile resources mount, not the staged goofs symlink target.
+    if (name === "goofs") {
+      cpSync(from, dest, { recursive: true });
+      continue;
+    }
     if (name === "sidecar.mjs") {
       try {
         copyFileSync(from, dest, constants.COPYFILE_EXCL);
@@ -99,6 +104,7 @@ export function ensureDesktopBuilt() {
   const existing = desktopBin();
   const sourceMtime = Math.max(
     newestMtime(join(repoRoot, "apps/desktop/src")),
+    newestMtime(join(repoRoot, "apps/diagnostics.rs")),
     newestMtime(join(repoRoot, "apps/desktop/Cargo.toml")),
     newestMtime(join(repoRoot, "Cargo.toml")),
     newestMtime(join(repoRoot, "packages/protocol/rust/src")),

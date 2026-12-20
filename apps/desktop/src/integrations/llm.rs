@@ -2,7 +2,7 @@
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use goofs_protocol::{
     GatewayError as GatewayErrorDto, GatewayErrorTag, GatewayFinishReason, GatewayInput,
@@ -25,6 +25,101 @@ use crate::integrations::usage::{UsageError, UsageEstimate, UsageLedger, estimat
 const GATEWAY_MESSAGE_CHARS: usize = 64_000;
 /// Longest error text copied out of a gateway answer.
 const ERROR_CHARS: usize = 200;
+/// Route pin, correlation and retry context attached to one model call.
+#[derive(Debug, Clone, Default)]
+pub struct ModelCallContext {
+    pub model_attempt: Option<u32>,
+    pub request_id: Option<String>,
+    pub job_id: Option<String>,
+    pub session_id: Option<String>,
+    pub stage: Option<String>,
+    pub attempt: Option<u32>,
+    pub refresh: bool,
+}
+
+impl ModelCallContext {
+    /// Adds safe identity metadata without exposing raw values.
+    pub(crate) fn attach(&self, fields: &mut serde_json::Value, request_id: Option<&str>) {
+        let Some(object) = fields.as_object_mut() else {
+            return;
+        };
+        object.insert(
+            "requestId".into(),
+            serde_json::json!(request_id.and_then(|value| safe_diagnostic_token(value, 64))),
+        );
+        object.insert(
+            "jobId".into(),
+            serde_json::json!(
+                self.job_id
+                    .as_deref()
+                    .and_then(|value| safe_diagnostic_token(value, 128))
+            ),
+        );
+        object.insert(
+            "sessionId".into(),
+            serde_json::json!(
+                self.session_id
+                    .as_deref()
+                    .and_then(|value| safe_diagnostic_token(value, 128))
+            ),
+        );
+        object.insert(
+            "stage".into(),
+            serde_json::json!(
+                self.stage
+                    .as_deref()
+                    .and_then(|value| safe_diagnostic_token(value, 64))
+            ),
+        );
+        object.insert(
+            "attempt".into(),
+            serde_json::json!(self.attempt.unwrap_or(1)),
+        );
+        object.insert("refresh".into(), serde_json::json!(self.refresh));
+        if let Some(attempt) = self.model_attempt {
+            object.insert("modelAttempt".into(), serde_json::json!(attempt));
+        }
+    }
+}
+
+fn extend_json(target: &mut serde_json::Value, extra: serde_json::Value) {
+    if let (Some(target), serde_json::Value::Object(extra)) = (target.as_object_mut(), extra) {
+        target.extend(extra);
+    }
+}
+
+/// Keeps a diagnostic identifier or label to a safe, bounded token.
+pub(crate) fn safe_diagnostic_token(raw: &str, max: usize) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > max {
+        return None;
+    }
+    let safe = trimmed
+        .chars()
+        .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.' | ':' | '/' | '@'));
+    safe.then(|| trimmed.to_string())
+}
+
+fn allowlisted_tool_names<'a>(names: impl Iterator<Item = &'a str>) -> Vec<String> {
+    let allowed = crate::agent::build_tool_names();
+    names
+        .filter(|name| allowed.iter().any(|allowed| allowed == name))
+        .map(str::to_string)
+        .collect()
+}
+
+fn message_chars(message: &LlmMessage) -> u64 {
+    let mut total = message.content.chars().count() as u64;
+    if let Some(calls) = &message.tool_calls {
+        for call in calls {
+            total += call.name.chars().count() as u64;
+            total += serde_json::to_string(&call.arguments)
+                .map(|encoded| encoded.chars().count() as u64)
+                .unwrap_or(0);
+        }
+    }
+    total
+}
 
 /// Failures of the model integration.
 #[derive(Debug, Error)]
@@ -439,6 +534,7 @@ pub struct LlmService {
     http: reqwest::Client,
     calls: Arc<Mutex<u32>>,
     allow_loopback: bool,
+    context: ModelCallContext,
 }
 
 impl std::fmt::Debug for LlmService {
@@ -492,12 +588,19 @@ impl LlmService {
             http,
             calls: Arc::new(Mutex::new(0)),
             allow_loopback: false,
+            context: ModelCallContext::default(),
         })
     }
 
     /// Allows a loopback base URL; only a test mode build passes this.
     pub fn allow_loopback(mut self, allow: bool) -> Self {
         self.allow_loopback = allow;
+        self
+    }
+
+    /// Attaches correlation and route pin context to this service call.
+    pub fn with_context(mut self, context: ModelCallContext) -> Self {
+        self.context = context;
         self
     }
 
@@ -556,32 +659,49 @@ impl LlmService {
         request: &LlmRequest,
         messages: &[LlmMessage],
     ) -> Result<LlmResponse, LlmError> {
-        goofs_protocol::validate_conversation(messages).map_err(|error| {
-            LlmError::Invalid(format!("the conversation is not valid: {error}"))
-        })?;
-        self.count_call()?;
+        let started = Instant::now();
+        let request_id = self
+            .context
+            .request_id
+            .as_deref()
+            .and_then(|value| safe_diagnostic_token(value, 64))
+            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+        let base = self.diagnostic_base(&request_id, request, messages);
+        if let Err(error) = goofs_protocol::validate_conversation(messages) {
+            let error = LlmError::Invalid(format!("the conversation is not valid: {error}"));
+            self.emit_error(&base, &error, started);
+            return Err(error);
+        }
+        crate::diagnostics::record("model.request", base.clone());
+        if let Err(error) = self.count_call() {
+            self.emit_error(&base, &error, started);
+            return Err(error);
+        }
         let (vendor, account) = self.usage_names();
         let idempotency_key = uuid::Uuid::new_v4().to_string();
         let reservation = match &self.usage {
-            Some(ledger) => Some(
-                ledger
-                    .reserve(
-                        &vendor,
-                        &account,
-                        "llm.complete",
-                        request.estimate(),
-                        request.max_output_tokens,
-                        &idempotency_key,
-                    )
-                    .map_err(|error| match error {
+            Some(ledger) => match ledger.reserve(
+                &vendor,
+                &account,
+                "llm.complete",
+                request.estimate(),
+                request.max_output_tokens,
+                &idempotency_key,
+            ) {
+                Ok(reservation) => Some(reservation),
+                Err(error) => {
+                    let error = match error {
                         UsageError::BudgetExceeded => LlmError::BudgetExceeded,
                         other => LlmError::Transport(other.to_string()),
-                    })?,
-            ),
+                    };
+                    self.emit_error(&base, &error, started);
+                    return Err(error);
+                }
+            },
             None => None,
         };
 
-        match self.dispatch(request, messages) {
+        match self.dispatch(request, messages, &request_id) {
             Ok(response) => {
                 if let Some(reservation) = reservation.as_ref()
                     && let Some(ledger) = self.usage.as_ref()
@@ -589,10 +709,28 @@ impl LlmService {
                         ledger.settle_and_refund(reservation, response.usage.total_units())
                 {
                     tracing::warn!(%error, "settling model usage failed");
-                    return Err(LlmError::Vendor(
-                        "the model replied but usage could not be settled".into(),
-                    ));
+                    let error =
+                        LlmError::Vendor("the model replied but usage could not be settled".into());
+                    self.emit_error(&base, &error, started);
+                    return Err(error);
                 }
+                let mut fields = base;
+                extend_json(
+                    &mut fields,
+                    serde_json::json!({
+                        "inputTokens": response.usage.input_units,
+                        "outputTokens": response.usage.output_units,
+                        "totalTokens": response.usage.total_units(),
+                        "finishReason": safe_diagnostic_token(&response.finish_reason, 32),
+                        "responseChars": response.text.chars().count() as u64,
+                        "responseToolCalls": response.tool_calls.len(),
+                        "responseToolNames": allowlisted_tool_names(
+                            response.tool_calls.iter().map(|call| call.name.as_str()),
+                        ),
+                        "elapsedMs": started.elapsed().as_millis() as u64,
+                    }),
+                );
+                crate::diagnostics::record("model.response", fields);
                 Ok(response)
             }
             Err(error) => {
@@ -602,19 +740,97 @@ impl LlmService {
                 {
                     tracing::warn!(%release, "releasing a model reservation failed");
                 }
+                self.emit_error(&base, &error, started);
                 Err(error)
             }
         }
+    }
+
+    fn diagnostic_mode(&self) -> &'static str {
+        match &self.backend {
+            LlmBackend::Managed(_) => "managed",
+            LlmBackend::Byok(_) => "byok",
+            LlmBackend::Fake => "fake",
+        }
+    }
+
+    fn diagnostic_vendor(&self) -> &'static str {
+        match &self.backend {
+            LlmBackend::Managed(_) => "managed",
+            LlmBackend::Byok(byok) => byok.vendor.name(),
+            LlmBackend::Fake => "fake",
+        }
+    }
+
+    fn diagnostic_base(
+        &self,
+        request_id: &str,
+        request: &LlmRequest,
+        messages: &[LlmMessage],
+    ) -> serde_json::Value {
+        let tool_results: Vec<&LlmMessage> = messages
+            .iter()
+            .filter(|message| message.role == LlmRole::Tool)
+            .collect();
+        let tool_result_chars = tool_results
+            .iter()
+            .map(|message| message.content.chars().count() as u64)
+            .sum::<u64>();
+        let tool_schema_chars = request
+            .tools
+            .iter()
+            .map(|tool| {
+                tool.description.chars().count() as u64
+                    + serde_json::to_string(&tool.parameters)
+                        .map(|encoded| encoded.chars().count() as u64)
+                        .unwrap_or(0)
+            })
+            .sum::<u64>();
+        let mut fields = serde_json::json!({
+            "mode": self.diagnostic_mode(),
+            "vendor": self.diagnostic_vendor(),
+            "model": safe_diagnostic_token(&self.config.model, 128),
+            "maxOutputTokens": request.max_output_tokens,
+            "maxCallsPerRun": self.config.max_calls_per_run,
+            "inputMessages": messages.len(),
+            "inputChars": messages.iter().map(message_chars).sum::<u64>(),
+            "inputTools": request.tools.len(),
+            "toolNames": allowlisted_tool_names(
+                request.tools.iter().map(|tool| tool.name.as_str()),
+            ),
+            "toolResults": tool_results.len(),
+            "toolResultChars": tool_result_chars,
+            "toolSchemaChars": tool_schema_chars,
+            "estimatedInputTokens": request.estimate().input_units,
+        });
+        self.context.attach(&mut fields, Some(request_id));
+        fields
+    }
+
+    fn emit_error(&self, base: &serde_json::Value, error: &LlmError, started: Instant) {
+        let mut fields = base.clone();
+        extend_json(
+            &mut fields,
+            serde_json::json!({
+                "errorCategory": llm_error_category(error),
+                "retryable": error.retryable(),
+                "elapsedMs": started.elapsed().as_millis() as u64,
+            }),
+        );
+        crate::diagnostics::record("model.error", fields);
     }
 
     fn dispatch(
         &self,
         request: &LlmRequest,
         messages: &[LlmMessage],
+        request_id: &str,
     ) -> Result<LlmResponse, LlmError> {
         match &self.backend {
             LlmBackend::Fake => Ok(fake_response(&self.config.model, request, messages)),
-            LlmBackend::Managed(managed) => self.call_gateway(managed, request, messages),
+            LlmBackend::Managed(managed) => {
+                self.call_gateway(managed, request, messages, request_id)
+            }
             LlmBackend::Byok(byok) => self.call_vendor(byok, request, messages),
         }
     }
@@ -680,10 +896,11 @@ impl LlmService {
         managed: &ManagedLlmConfig,
         request: &LlmRequest,
         messages: &[LlmMessage],
+        request_id: &str,
     ) -> Result<LlmResponse, LlmError> {
         self.check_gateway_url(&managed.base_url)?;
         let token = self.secret(&managed.session_secret_key)?;
-        let payload = gateway_request(&self.config.model, request, messages)?;
+        let payload = gateway_request(&self.config.model, request, messages, request_id)?;
         let versioned = !request.tools.is_empty() || messages.iter().any(uses_tool_fields);
         let route = if versioned {
             "v2/gateway/llm/complete"
@@ -1015,6 +1232,7 @@ fn gateway_request(
     model: &str,
     request: &LlmRequest,
     messages: &[LlmMessage],
+    request_id: &str,
 ) -> Result<GatewayRequest, LlmError> {
     let mut wire = Vec::new();
     for message in messages {
@@ -1043,7 +1261,7 @@ fn gateway_request(
         )
     };
     let payload = GatewayRequest {
-        request_id: uuid::Uuid::new_v4().to_string(),
+        request_id: request_id.to_string(),
         idempotency_key: uuid::Uuid::new_v4().to_string(),
         operation: GatewayOperation::LlmComplete,
         model: model.to_string(),
@@ -1057,6 +1275,23 @@ fn gateway_request(
         .validate()
         .map_err(|error| LlmError::Invalid(format!("the gateway request is not valid: {error}")))?;
     Ok(payload)
+}
+
+/// Maps a model error variant to a stable category without its message.
+fn llm_error_category(error: &LlmError) -> &'static str {
+    match error {
+        LlmError::NoProvider => "no_provider",
+        LlmError::NotConfigured(_) => "not_configured",
+        LlmError::Denied => "denied",
+        LlmError::Unauthorized => "unauthorized",
+        LlmError::Vendor(_) => "vendor",
+        LlmError::Retryable(_) => "retryable",
+        LlmError::BudgetExceeded => "budget_exceeded",
+        LlmError::RunLimitReached => "run_limit",
+        LlmError::Invalid(_) => "invalid_request",
+        LlmError::Transport(message) if is_certificate_failure(message) => "transport_certificate",
+        LlmError::Transport(_) => "transport",
+    }
 }
 
 /// Splits a text into chunks of at most `limit` characters.

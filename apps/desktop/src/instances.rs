@@ -83,6 +83,79 @@ struct Active {
     control_defs: Value,
     status: String,
     in_flight: HashSet<String>,
+    stream_stop_arm: Arc<StreamStopArm>,
+}
+
+/// One running-lifetime arming token for the irreversible stream stop.
+#[derive(Debug)]
+pub(crate) struct StreamStopArm {
+    state: Mutex<StreamStopArmState>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct StreamStopArmState {
+    generation: u64,
+    armed: bool,
+}
+
+impl StreamStopArm {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            state: Mutex::new(StreamStopArmState {
+                generation: 1,
+                armed: false,
+            }),
+        })
+    }
+
+    fn lock(&self) -> MutexGuard<'_, StreamStopArmState> {
+        self.state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    pub(crate) fn set_armed(&self, armed: bool) {
+        let mut state = self.lock();
+        if state.armed != armed {
+            state.armed = armed;
+            state.generation = state.generation.saturating_add(1);
+        }
+    }
+
+    pub(crate) fn is_armed(&self) -> bool {
+        self.lock().armed
+    }
+
+    pub(crate) fn armed_generation(&self) -> Option<u64> {
+        let state = self.lock();
+        state.armed.then_some(state.generation)
+    }
+
+    pub(crate) fn consume_generation(&self, generation: u64) -> bool {
+        let mut state = self.lock();
+        if !state.armed || state.generation != generation {
+            return false;
+        }
+        state.armed = false;
+        state.generation = state.generation.saturating_add(1);
+        true
+    }
+
+    pub(crate) fn consume(&self) -> bool {
+        let mut state = self.lock();
+        if !state.armed {
+            return false;
+        }
+        state.armed = false;
+        state.generation = state.generation.saturating_add(1);
+        true
+    }
+
+    fn revoke(&self) {
+        let mut state = self.lock();
+        state.armed = false;
+        state.generation = state.generation.saturating_add(1);
+    }
 }
 
 struct ActiveOutput {
@@ -494,6 +567,43 @@ impl InstanceManager {
         self.get(instance_id)
     }
 
+    /// Arms or disarms the next stream stop of one running instance.
+    pub fn set_stream_stop_armed(&self, instance_id: &str, armed: bool) -> GoofResult<()> {
+        let map = self.lock();
+        let active = map
+            .get(instance_id)
+            .filter(|active| active.status == "running")
+            .ok_or_else(|| {
+                GoofError::new("instance_not_running", "the instance is not running")
+                    .with_path(instance_id)
+            })?;
+        if armed && !stream_stop_granted(&active.grants) {
+            return Err(GoofError::new(
+                "goofs_denied",
+                "obs.stream.stop on obs/stream is not granted",
+            )
+            .with_path(instance_id));
+        }
+        active.stream_stop_arm.set_armed(armed);
+        Ok(())
+    }
+
+    /// Whether the next stream stop of one running instance is armed.
+    pub fn stream_stop_armed(&self, instance_id: &str) -> bool {
+        let map = self.lock();
+        map.get(instance_id)
+            .filter(|active| active.status == "running")
+            .is_some_and(|active| active.stream_stop_arm.is_armed())
+    }
+
+    /// Whether one running instance may expose the streamer arm control.
+    pub fn can_arm_stream_stop(&self, instance_id: &str) -> bool {
+        let map = self.lock();
+        map.get(instance_id)
+            .filter(|active| active.status == "running")
+            .is_some_and(|active| stream_stop_granted(&active.grants))
+    }
+
     fn record(&self, instance_id: &str) -> GoofResult<InstanceRecord> {
         self.core.storage().instance(instance_id)?.ok_or_else(|| {
             GoofError::new("not_found", "instance is missing").with_path(instance_id)
@@ -725,6 +835,7 @@ impl InstanceManager {
             control_defs: boot.control_defs.clone(),
             status: "running".to_string(),
             in_flight: HashSet::new(),
+            stream_stop_arm: StreamStopArm::new(),
         };
         {
             let mut map = self.lock();
@@ -747,7 +858,14 @@ impl InstanceManager {
     /// Stops the runner of an instance.
     pub fn stop(&self, instance_id: &str) -> GoofResult<Value> {
         let mut record = self.record(instance_id)?;
-        let active = self.lock().remove(instance_id);
+        let active = {
+            let mut map = self.lock();
+            let active = map.remove(instance_id);
+            if let Some(active) = &active {
+                active.stream_stop_arm.revoke();
+            }
+            active
+        };
         self.bus.clear_scenes(instance_id);
         if let Some(mut active) = active {
             let _ = active.runner.stop();
@@ -770,7 +888,15 @@ impl InstanceManager {
     /// Deletes an instance and its private state.
     pub fn delete(&self, instance_id: &str) -> GoofResult<Value> {
         let _ = self.record(instance_id)?;
-        if let Some(mut active) = self.lock().remove(instance_id) {
+        let removed = {
+            let mut map = self.lock();
+            let active = map.remove(instance_id);
+            if let Some(active) = &active {
+                active.stream_stop_arm.revoke();
+            }
+            active
+        };
+        if let Some(mut active) = removed {
             let _ = active.runner.stop();
         }
         self.bus.clear_scenes(instance_id);
@@ -1011,16 +1137,17 @@ impl InstanceManager {
     }
 
     fn should_resolve_async(&self, effect: &HostEffect) -> bool {
-        !self.test_mode
-            && matches!(
-                effect,
-                HostEffect::ObsRead { .. }
-                    | HostEffect::ObsWrite { .. }
-                    | HostEffect::Twitch { .. }
-                    | HostEffect::ChatSend { .. }
-                    | HostEffect::LlmComplete { .. }
-                    | HostEffect::TtsSpeak { .. }
-            )
+        matches!(effect, HostEffect::ObsStreamStop)
+            || (!self.test_mode
+                && matches!(
+                    effect,
+                    HostEffect::ObsRead { .. }
+                        | HostEffect::ObsWrite { .. }
+                        | HostEffect::Twitch { .. }
+                        | HostEffect::ChatSend { .. }
+                        | HostEffect::LlmComplete { .. }
+                        | HostEffect::TtsSpeak { .. }
+                ))
     }
 
     fn finish_async_effect(
@@ -1221,6 +1348,10 @@ impl InstanceManager {
                     Some(message),
                 )
             }
+            HostEffect::ObsStreamStop => match self.resolve_live_stream_stop(instance_id) {
+                Ok(value) => (EffectOutcome::ok(value), None),
+                Err(error) => (EffectOutcome::failed(error.tag, error.message), None),
+            },
             HostEffect::TtsSpeak { text, voice, .. } if !self.test_mode => {
                 match self.resolve_live_tts(text, voice.as_deref()) {
                     Ok((value, message)) => (EffectOutcome::ok(value), Some(message)),
@@ -1236,6 +1367,39 @@ impl InstanceManager {
                 Err(error) => (EffectOutcome::failed(error.tag, error.message), None),
             },
         }
+    }
+
+    fn resolve_live_stream_stop(&self, instance_id: &str) -> GoofResult<Value> {
+        let arm = {
+            let map = self.lock();
+            let active = map
+                .get(instance_id)
+                .filter(|active| active.status == "running")
+                .ok_or_else(|| {
+                    GoofError::new("instance_not_running", "the instance is not running")
+                        .with_path(instance_id)
+                })?;
+            if !stream_stop_granted(&active.grants) {
+                return Err(GoofError::new(
+                    "goofs_denied",
+                    "obs.stream.stop on obs/stream is not granted",
+                )
+                .with_path(instance_id));
+            }
+            active.stream_stop_arm.clone()
+        };
+        let live = self
+            .live
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+            .ok_or_else(|| {
+                GoofError::new(
+                    "integration_unavailable",
+                    "no live integration is wired for this binding",
+                )
+            })?;
+        live.obs.stream_stop(instance_id, arm)
     }
 
     fn resolve_live_tts(&self, text: &str, voice: Option<&str>) -> GoofResult<(Value, Value)> {
@@ -1334,6 +1498,7 @@ impl InstanceManager {
                 operation,
                 value,
             } => resolve_live_obs_write(&live.obs, instance_id, target, operation, value),
+            HostEffect::ObsStreamStop => self.resolve_live_stream_stop(instance_id),
             HostEffect::Twitch { binding, args } => live.twitch.live_effect(binding, args),
             HostEffect::ChatSend { channel, text, .. } => live
                 .twitch
@@ -2572,6 +2737,10 @@ fn host_event_from_value(value: &Value, at_ms: i64) -> GoofResult<HostEvent> {
         )
         .with_path("type")),
     }
+}
+
+fn stream_stop_granted(grants: &GrantSet) -> bool {
+    grants.covers("obs.stream.stop", "obs/stream")
 }
 
 fn resolve_live_obs_write(

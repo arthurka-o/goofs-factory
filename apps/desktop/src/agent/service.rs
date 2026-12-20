@@ -434,6 +434,14 @@ impl AgentService {
         Ok(session)
     }
 
+    fn diagnostic_fields(&self, session_id: &str) -> Value {
+        let mut fields = json!({ "sessionId": session_id });
+        if let Some(scope) = &self.inner.scope {
+            fields["candidateId"] = json!(scope.candidate_id);
+        }
+        fields
+    }
+
     /// Records one metric or trace step; metrics never fail the turn.
     fn record_step(&self, session_id: &str, kind: &str, payload: Value) {
         if let Ok(json) = serde_json::to_string(&payload) {
@@ -663,6 +671,49 @@ impl AgentService {
 
     /// Resumes a session at its saved turn boundary; pending decisions stay pending until decided.
     pub fn resume(&self, session_id: &str) -> AgentResult<SessionTurn> {
+        let started = Instant::now();
+        let result = self.resume_inner(session_id);
+        let mut fields = self.diagnostic_fields(session_id);
+        if let Some(object) = fields.as_object_mut() {
+            object.insert(
+                "durationMs".to_string(),
+                json!(started.elapsed().as_millis() as u64),
+            );
+            match &result {
+                Ok(turn) => {
+                    object.insert("outcome".to_string(), json!("ok"));
+                    let category = if turn.status == SessionStatus::WaitingApproval {
+                        "waiting_approval"
+                    } else if !turn.messages.is_empty() {
+                        "resumed"
+                    } else {
+                        turn.status.as_str()
+                    };
+                    object.insert("category".to_string(), json!(category));
+                    object.insert("status".to_string(), json!(turn.status.as_str()));
+                    if let Some(stopped) = &turn.stopped {
+                        let stopped = match stopped.as_str() {
+                            "step_budget" => "step_budget",
+                            "token_budget" => "token_budget",
+                            _ => "other",
+                        };
+                        object.insert("stopped".to_string(), json!(stopped));
+                    }
+                }
+                Err(error) => {
+                    object.insert("outcome".to_string(), json!("error"));
+                    object.insert(
+                        "category".to_string(),
+                        json!(safe_error_label(error.tag.as_str())),
+                    );
+                }
+            }
+        }
+        crate::diagnostics::record("agent.recovery", fields);
+        result
+    }
+
+    fn resume_inner(&self, session_id: &str) -> AgentResult<SessionTurn> {
         let session = self.session(session_id)?;
         self.ensure_session_scope(&session)?;
         let pending = self.pending_approvals(Some(session_id))?;
@@ -1228,13 +1279,14 @@ impl AgentService {
             .map(|system| system.chars().count())
             .unwrap_or(0);
         let request = AgentModelRequest {
+            model_attempt: 1,
             session_id: session_id.to_string(),
             prompt: prompt.to_string(),
             history,
             tools,
             system: self.inner.system_prompt.clone(),
         };
-        let mut response = self.complete_model(&request)?;
+        let mut response = self.complete_model(request)?;
         if response.output_tokens == 0 {
             let estimate = response
                 .message
@@ -1263,14 +1315,58 @@ impl AgentService {
         ))
     }
 
-    fn complete_model(&self, request: &AgentModelRequest) -> AgentResult<AgentModelResponse> {
+    fn complete_model(&self, mut request: AgentModelRequest) -> AgentResult<AgentModelResponse> {
         let mut attempt = 0u32;
         loop {
             let started = Instant::now();
-            match self.inner.model.complete(request) {
-                Ok(response) => return Ok(response),
+            let current_attempt = attempt + 1;
+            request.model_attempt = current_attempt;
+            match self.inner.model.complete(&request) {
+                Ok(response) => {
+                    let mut fields = self.diagnostic_fields(&request.session_id);
+                    if let Some(object) = fields.as_object_mut() {
+                        object.insert("attempt".to_string(), json!(current_attempt));
+                        object.insert(
+                            "durationMs".to_string(),
+                            json!(started.elapsed().as_millis() as u64),
+                        );
+                        let finish_reason = safe_finish_reason(response.finish_reason.as_deref());
+                        object.insert("outcome".to_string(), json!("ok"));
+                        object.insert("category".to_string(), json!(finish_reason));
+                        object.insert("finishReason".to_string(), json!(finish_reason));
+                    }
+                    crate::diagnostics::record("agent.model.attempt", fields);
+                    return Ok(response);
+                }
                 Err(error) if error.retryable && attempt < AGENT_MODEL_RETRIES => {
+                    let duration_ms = started.elapsed().as_millis() as u64;
+                    let mut fields = self.diagnostic_fields(&request.session_id);
+                    if let Some(object) = fields.as_object_mut() {
+                        object.insert("attempt".to_string(), json!(current_attempt));
+                        object.insert("durationMs".to_string(), json!(duration_ms));
+                        object.insert("outcome".to_string(), json!("error"));
+                        object.insert(
+                            "category".to_string(),
+                            json!(safe_error_label(error.tag.as_str())),
+                        );
+                        object.insert("retryable".to_string(), json!(error.retryable));
+                    }
+                    crate::diagnostics::record("agent.model.attempt", fields);
                     attempt += 1;
+                    let delay_ms = AGENT_RETRY_DELAY_MS * u64::from(attempt);
+                    let mut retry_fields = self.diagnostic_fields(&request.session_id);
+                    if let Some(object) = retry_fields.as_object_mut() {
+                        object.insert("attempt".to_string(), json!(current_attempt));
+                        object.insert("retry".to_string(), json!(attempt));
+                        object.insert(
+                            "category".to_string(),
+                            json!(safe_error_label(error.tag.as_str())),
+                        );
+                        object.insert("retryable".to_string(), json!(error.retryable));
+                        object.insert("delayMs".to_string(), json!(delay_ms));
+                        object.insert("durationMs".to_string(), json!(duration_ms));
+                    }
+                    crate::diagnostics::record("agent.model.retry", retry_fields);
                     self.record_step(
                         &request.session_id,
                         "model_retry",
@@ -1278,23 +1374,34 @@ impl AgentService {
                             "attempt": attempt,
                             "tag": error.tag,
                             "message": error.message.to_string(),
-                            "durationMs": started.elapsed().as_millis() as u64,
+                            "durationMs": duration_ms,
                         }),
                     );
-                    std::thread::sleep(std::time::Duration::from_millis(
-                        AGENT_RETRY_DELAY_MS * u64::from(attempt),
-                    ));
+                    std::thread::sleep(std::time::Duration::from_millis(delay_ms));
                 }
                 Err(error) => {
+                    let duration_ms = started.elapsed().as_millis() as u64;
+                    let mut fields = self.diagnostic_fields(&request.session_id);
+                    if let Some(object) = fields.as_object_mut() {
+                        object.insert("attempt".to_string(), json!(current_attempt));
+                        object.insert("durationMs".to_string(), json!(duration_ms));
+                        object.insert("outcome".to_string(), json!("error"));
+                        object.insert(
+                            "category".to_string(),
+                            json!(safe_error_label(error.tag.as_str())),
+                        );
+                        object.insert("retryable".to_string(), json!(error.retryable));
+                    }
+                    crate::diagnostics::record("agent.model.attempt", fields);
                     self.record_step(
                         &request.session_id,
                         "model_error",
                         json!({
-                            "attempt": attempt + 1,
+                            "attempt": current_attempt,
                             "tag": error.tag,
                             "message": error.message.to_string(),
                             "retryable": error.retryable,
-                            "durationMs": started.elapsed().as_millis() as u64,
+                            "durationMs": duration_ms,
                         }),
                     );
                     return Err(error);
@@ -1336,6 +1443,54 @@ impl AgentService {
     }
 
     fn run_tool(&self, session_id: &str, tool: &WorkspaceTool) -> AgentResult<ToolFlow> {
+        let started = Instant::now();
+        let result = self.run_tool_inner(session_id, tool);
+        let mut fields = self.diagnostic_fields(session_id);
+        if let Some(object) = fields.as_object_mut() {
+            object.insert("tool".to_string(), json!(tool.action()));
+            object.insert(
+                "durationMs".to_string(),
+                json!(started.elapsed().as_millis() as u64),
+            );
+            match &result {
+                Ok(ToolFlow::Done(outcome)) => {
+                    object.insert(
+                        "outcome".to_string(),
+                        json!(if outcome.ok { "ok" } else { "error" }),
+                    );
+                    let category = match outcome.tag.as_deref() {
+                        Some(tag) => safe_error_label(tag),
+                        None if outcome.ok => "ok",
+                        None => "tool",
+                    };
+                    object.insert("category".to_string(), json!(category));
+                }
+                Ok(ToolFlow::Waiting(_)) => {
+                    object.insert("outcome".to_string(), json!("waiting"));
+                    object.insert("category".to_string(), json!("approval"));
+                }
+                Ok(ToolFlow::Denied(outcome)) => {
+                    object.insert("outcome".to_string(), json!("denied"));
+                    let category = match outcome.tag.as_deref() {
+                        Some(tag) => safe_error_label(tag),
+                        None => "permission",
+                    };
+                    object.insert("category".to_string(), json!(category));
+                }
+                Err(error) => {
+                    object.insert("outcome".to_string(), json!("error"));
+                    object.insert(
+                        "category".to_string(),
+                        json!(safe_error_label(error.tag.as_str())),
+                    );
+                }
+            }
+        }
+        crate::diagnostics::record("agent.tool", fields);
+        result
+    }
+
+    fn run_tool_inner(&self, session_id: &str, tool: &WorkspaceTool) -> AgentResult<ToolFlow> {
         if self.is_locked_mutation(tool) {
             return Ok(ToolFlow::Denied(ToolOutcome::failed(
                 "denied",
@@ -1675,6 +1830,44 @@ impl AgentService {
     }
 
     fn load_turn(&self, session_id: &str) -> AgentResult<TurnContext> {
+        let started = Instant::now();
+        let result = self.load_turn_inner(session_id);
+        let mut fields = self.diagnostic_fields(session_id);
+        if let Some(object) = fields.as_object_mut() {
+            object.insert("operation".to_string(), json!("load"));
+            object.insert(
+                "durationMs".to_string(),
+                json!(started.elapsed().as_millis() as u64),
+            );
+            match &result {
+                Ok(turn) => {
+                    object.insert("outcome".to_string(), json!("ok"));
+                    let category = if turn.executing {
+                        "executing"
+                    } else if !turn.batch.is_empty() {
+                        "pending_batch"
+                    } else {
+                        "empty"
+                    };
+                    object.insert("category".to_string(), json!(category));
+                    object.insert("executing".to_string(), json!(turn.executing));
+                    object.insert("batchSize".to_string(), json!(turn.batch.len()));
+                    object.insert("index".to_string(), json!(turn.index));
+                }
+                Err(error) => {
+                    object.insert("outcome".to_string(), json!("error"));
+                    object.insert(
+                        "category".to_string(),
+                        json!(safe_error_label(error.tag.as_str())),
+                    );
+                }
+            }
+        }
+        crate::diagnostics::record("agent.checkpoint", fields);
+        result
+    }
+
+    fn load_turn_inner(&self, session_id: &str) -> AgentResult<TurnContext> {
         let Some(value) = self
             .inner
             .storage
@@ -1702,6 +1895,44 @@ impl AgentService {
     }
 
     fn save_turn(&self, session_id: &str, turn: &TurnContext) -> AgentResult<()> {
+        let started = Instant::now();
+        let result = self.save_turn_inner(session_id, turn);
+        let mut fields = self.diagnostic_fields(session_id);
+        if let Some(object) = fields.as_object_mut() {
+            object.insert("operation".to_string(), json!("save"));
+            object.insert(
+                "durationMs".to_string(),
+                json!(started.elapsed().as_millis() as u64),
+            );
+            match &result {
+                Ok(()) => {
+                    object.insert("outcome".to_string(), json!("ok"));
+                    let category = if turn.executing {
+                        "executing"
+                    } else if !turn.batch.is_empty() {
+                        "pending_batch"
+                    } else {
+                        "empty"
+                    };
+                    object.insert("category".to_string(), json!(category));
+                    object.insert("executing".to_string(), json!(turn.executing));
+                    object.insert("batchSize".to_string(), json!(turn.batch.len()));
+                    object.insert("index".to_string(), json!(turn.index));
+                }
+                Err(error) => {
+                    object.insert("outcome".to_string(), json!("error"));
+                    object.insert(
+                        "category".to_string(),
+                        json!(safe_error_label(error.tag.as_str())),
+                    );
+                }
+            }
+        }
+        crate::diagnostics::record("agent.checkpoint", fields);
+        result
+    }
+
+    fn save_turn_inner(&self, session_id: &str, turn: &TurnContext) -> AgentResult<()> {
         let (key, value) = turn_entry(session_id, turn)?;
         self.inner.storage.set_setting(&key, &value)?;
         Ok(())
@@ -2343,6 +2574,51 @@ impl AgentService {
     /// The stamp the snapshots of this build carry.
     pub fn build_stamp(&self) -> String {
         build_stamp()
+    }
+}
+
+pub(crate) fn safe_error_label(tag: &str) -> &'static str {
+    match tag {
+        "cancelled" => "cancelled",
+        "sidecar_timeout" => "timeout",
+        "sidecar_unavailable" => "unavailable",
+        "sidecar_failed" | "io_error" | "storage_error" | "transport_error" => "transport",
+        "model_unavailable" | "model_output" | "model_error" | "vendor_error"
+        | "script_exhausted" => "model",
+        "route_changed" | "not_configured" => "configuration",
+        "unauthorized" => "auth",
+        "budget_exceeded" | "budget_exhausted" | "step_budget" | "token_budget"
+        | "output_limit" | "run_limit_reached" => "budget",
+        "codemode_expired"
+        | "codemode_snapshot_invalid"
+        | "nothing_to_resume"
+        | "uncertain_tool_result"
+        | "stuck"
+        | "invalid_turn" => "recovery",
+        "denied" | "goofs_denied" | "approval_required" | "locked" => "permission",
+        "invalid_job" | "invalid_state" | "invalid_contract" | "invalid_request"
+        | "invalid_transition" | "invalid_interpret" | "acceptance_invalid"
+        | "incomplete_build" | "not_found" | "conflict" | "busy" => "validation",
+        _ => "other",
+    }
+}
+
+pub(crate) fn safe_finish_reason(reason: Option<&str>) -> &'static str {
+    match reason {
+        Some(value) if value.eq_ignore_ascii_case("stop") => "stop",
+        Some(value)
+            if value.eq_ignore_ascii_case("length") || value.eq_ignore_ascii_case("max_tokens") =>
+        {
+            "length"
+        }
+        Some(value)
+            if value.eq_ignore_ascii_case("tool_calls")
+                || value.eq_ignore_ascii_case("function_call") =>
+        {
+            "tool_calls"
+        }
+        Some(value) if value.eq_ignore_ascii_case("content_filter") => "content_filter",
+        _ => "other",
     }
 }
 

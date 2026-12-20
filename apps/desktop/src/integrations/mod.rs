@@ -12,7 +12,7 @@ pub mod tts;
 pub mod twitch;
 pub mod usage;
 
-/// Default vendor of the model card and the runtime call path.
+/// Default direct vendor of the model card and the BYOK call path.
 pub const DEFAULT_LLM_VENDOR: &str = "minimax";
 /// Default vendor of the speech card and the runtime call path.
 pub const DEFAULT_TTS_VENDOR: &str = "elevenlabs";

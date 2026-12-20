@@ -1,7 +1,7 @@
 //! Creation job stages, records and transitions.
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::goofs::error::{GoofError, GoofResult};
 use crate::storage::{CreationEventRecord, CreationJobRecord, now_ms};
@@ -276,6 +276,30 @@ impl CreationJob {
         })
     }
 
+    /// Metadata fields shared by creation diagnostic events.
+    pub fn diagnostic_fields(&self) -> Value {
+        let mode = match self.mode {
+            CreationMode::Create => "create",
+            CreationMode::Revise => "revise",
+        };
+        let mut fields = serde_json::Map::new();
+        fields.insert("jobId".to_string(), json!(self.id));
+        fields.insert("mode".to_string(), json!(mode));
+        fields.insert("stage".to_string(), json!(self.stage.as_str()));
+        fields.insert(
+            "elapsedMs".to_string(),
+            json!(now_ms().saturating_sub(self.created_at)),
+        );
+        if let Some(result) = &self.result {
+            for key in ["candidateId", "sessionId"] {
+                if let Some(value) = result.get(key).and_then(Value::as_str) {
+                    fields.insert(key.to_string(), json!(value));
+                }
+            }
+        }
+        Value::Object(fields)
+    }
+
     /// Moves the job to another stage when the transition is allowed.
     pub fn transition(&mut self, next: JobStage, now: i64) -> GoofResult<()> {
         if !can_transition(self.stage, next) {
@@ -289,8 +313,18 @@ impl CreationJob {
             )
             .with_path("stage"));
         }
+        let previous = self.stage.as_str();
         self.stage = next;
         self.updated_at = now;
+        let mut fields = self.diagnostic_fields();
+        if let Some(object) = fields.as_object_mut() {
+            object.insert("previousStage".to_string(), json!(previous));
+            object.insert(
+                "elapsedMs".to_string(),
+                json!(now.saturating_sub(self.created_at)),
+            );
+        }
+        crate::diagnostics::record("creation.stage", fields);
         Ok(())
     }
 
