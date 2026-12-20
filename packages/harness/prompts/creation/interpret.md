@@ -117,6 +117,9 @@ tests. Decide whether the message is only a question or explanation (`outcome: "
 answer in `reply`; nothing changes and no version is created) or asks for a change
 (`outcome: "delta"`). For a delta return only the changed, removed and added sentences using the
 schema's delta fields. Existing goofs keep their user-visible name unchanged. Leave
-`viewerOverlay` out unless the message asks to change what viewers see. Use `blocked` or
-`narrow` as in creation mode when the change cannot be built. Keep the rest of the contract
-untouched unless the message asks to change it.
+`viewerOverlay` out unless the message asks to change what viewers see. A request to remove,
+hide or clear overlay graphics is always `outcome: "delta"` with `viewerOverlay: false`,
+even if it removes no behaviour sentence or the current decision is not recorded. Never claim
+there is nothing on the overlay from the contract alone. Use `blocked` or `narrow` as in
+creation mode when the change cannot be built. Keep the rest of the contract untouched unless
+the message asks to change it.
