@@ -105,7 +105,7 @@ export function buildShellDocument(options: ShellDocumentOptions): string {
     "<style>",
     "html,body{margin:0;padding:0;background:transparent;overflow:hidden}",
     "#goofs-scene-canvas{position:fixed;inset:0;width:100%;height:100%;pointer-events:none}",
-    "#goofs-view-root{position:fixed;inset:0;width:100%;height:100%}",
+    "#goofs-view-root{position:fixed;inset:0;width:100%;height:100%;background:transparent}",
     "#goofs-view-frame{position:fixed;inset:0;width:100%;height:100%;border:0;background:transparent}",
     "</style>",
     '<script src="' + options.shellScriptUrl + '" defer></script>',

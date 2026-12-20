@@ -2,7 +2,6 @@
 export const baseCss = `/* Goofs Factory overlay base stylesheet.
    Canonical source: src/css/base.ts. Generated copy: src/css/base.css. */
 :root {
-  color-scheme: dark;
   --gf-color-bg: #161616;
   --gf-color-bg-deep: #080808;
   --gf-color-surface: #242424;
@@ -73,7 +72,6 @@ export const baseCss = `/* Goofs Factory overlay base stylesheet.
 }
 
 :root[data-gf-theme="light"] {
-  color-scheme: light;
   --gf-color-bg: #ffffff;
   --gf-color-bg-deep: #fafafa;
   --gf-color-surface: #fafafa;
@@ -419,7 +417,7 @@ button {
 .gf-image-placeholder {
   width: 100%;
   height: 100%;
-  background: var(--gf-color-surface-alt);
+  background: transparent;
 }
 
 .gf-avatar {
@@ -874,10 +872,6 @@ button {
   cursor: pointer;
 }
 
-.gf-audio-error {
-  color: var(--gf-color-danger);
-}
-
 .gf-webcam {
   position: relative;
   width: var(--gf-webcam-width, 320px);
@@ -885,7 +879,11 @@ button {
   overflow: hidden;
   border-radius: var(--gf-webcam-radius, 6px);
   border: 0.5px solid var(--gf-webcam-border, var(--gf-color-border));
-  background: var(--gf-color-surface);
+  background: transparent;
+}
+
+.gf-webcam[data-empty="1"] {
+  border-color: transparent;
 }
 
 .gf-webcam-video {

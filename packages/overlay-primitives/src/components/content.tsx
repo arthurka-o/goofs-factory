@@ -52,17 +52,19 @@ export function Badge({ tone = "neutral", size = "sm", children }: BadgeProps): 
 /** Manifest asset image. Bytes arrive over the bridge as a blob URL. */
 export function Image({ asset, alt = "", fit = "contain", width, height, radius = "none", children }: ImageProps): ReactNode {
   const { status, url } = useAsset(asset);
+  const ready = status === "ready" && url;
   return (
     <div
       className="gf-image"
       data-fit={fit}
+      data-status={status}
       style={styleVars({
         "--gf-image-radius": radiusVar(radius),
         "--gf-image-width": typeof width === "number" ? width + "px" : width,
         "--gf-image-height": typeof height === "number" ? height + "px" : height,
       })}
     >
-      {status === "ready" && url ? (
+      {ready ? (
         <img className="gf-image-img" src={url} alt={alt} />
       ) : (
         <div className="gf-image-placeholder" aria-label={alt || undefined} />

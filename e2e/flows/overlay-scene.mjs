@@ -43,6 +43,56 @@ function sceneHealthErrors(health) {
   return health.filter((event) => SCENE_ERROR_PATTERN.test(event.message));
 }
 
+/** Decodes a screenshot in a disposable page and reports its real alpha. */
+async function readAlpha(browser, screenshot) {
+  const probe = await browser.newPage();
+  try {
+    await probe.goto("about:blank");
+    return await probe.evaluate(async (base64) => {
+      const binary = atob(base64);
+      const bytes = new Uint8Array(binary.length);
+      for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+      const bitmap = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
+      const canvas = document.createElement("canvas");
+      canvas.width = bitmap.width;
+      canvas.height = bitmap.height;
+      const context = canvas.getContext("2d");
+      context.drawImage(bitmap, 0, 0);
+      const { data } = context.getImageData(0, 0, bitmap.width, bitmap.height);
+      let maxAlpha = 0;
+      let cornerMaxAlpha = 0;
+      const bounds = { minX: bitmap.width, minY: bitmap.height, maxX: -1, maxY: -1 };
+      const colors = new Map();
+      for (let y = 0; y < bitmap.height; y += 1) {
+        for (let x = 0; x < bitmap.width; x += 1) {
+          const base = (y * bitmap.width + x) * 4;
+          const alpha = data[base + 3];
+          if (alpha > maxAlpha) maxAlpha = alpha;
+          if (x >= bitmap.width - 64 && y >= bitmap.height - 64 && alpha > cornerMaxAlpha) cornerMaxAlpha = alpha;
+          if (alpha === 0) continue;
+          bounds.minX = Math.min(bounds.minX, x);
+          bounds.minY = Math.min(bounds.minY, y);
+          bounds.maxX = Math.max(bounds.maxX, x);
+          bounds.maxY = Math.max(bounds.maxY, y);
+          const key = [data[base], data[base + 1], data[base + 2], alpha].join(",");
+          colors.set(key, (colors.get(key) ?? 0) + 1);
+        }
+      }
+      const topColors = [...colors.entries()].sort((left, right) => right[1] - left[1]).slice(0, 5);
+      return { width: bitmap.width, height: bitmap.height, maxAlpha, cornerMaxAlpha, bounds, topColors };
+    }, screenshot.toString("base64"));
+  } finally {
+    await probe.close();
+  }
+}
+
+function isTransparent(color) {
+  return color === "transparent" || color === "rgba(0, 0, 0, 0)";
+}
+
+const RUNTIME_BIT_SELECTOR =
+  '[id*="debug" i],[class*="debug" i],[id*="status" i],[class*="status" i],[id*="placeholder" i],[class*="placeholder" i],[id*="loading" i],[class*="loading" i],[id*="error" i],[class*="error" i]';
+
 function decodeBatchHeader(input) {
   const bytes = Buffer.isBuffer(input) ? input : Buffer.from(input, "base64");
   assert(bytes.length >= 64, "batch frame has a full GFSB header");
@@ -66,6 +116,21 @@ export default async function run() {
   let browser;
   try {
     browser = await launchBrowser();
+
+    const emptySource = join(repoRoot, "e2e", "fixtures", "obs-stream-stop");
+    const emptyDest = join(desktop.profile, "workspace", "goofs", "obs-stream-stop");
+    mkdirSync(emptyDest, { recursive: true });
+    cpSync(emptySource, emptyDest, { recursive: true });
+    const emptyValidation = await desktop.rpc("goofs.validate", { goofId: "obs-stream-stop" });
+    assert(emptyValidation.ok === true, "the empty overlay fixture validates");
+    const empty = await desktop.rpc("instances.create", { goofId: "obs-stream-stop", id: "empty" });
+    await desktop.rpc("instances.start", { instanceId: "empty" });
+    const { page: emptyPage, errors: emptyErrors } = await openOverlay(browser, desktop.ready.url + "/obs/empty?key=" + empty.capability);
+    const emptyShot = await readAlpha(browser, await emptyPage.screenshot({ omitBackground: true }));
+    assert(emptyShot.width > 0 && emptyShot.height > 0, "the empty overlay screenshot has a viewport");
+    assertEqual(emptyShot.maxAlpha, 0, "a mounted empty overlay keeps every pixel transparent " + JSON.stringify({ bounds: emptyShot.bounds, colors: emptyShot.topColors }));
+    assertEqual(emptyErrors, [], "the empty overlay produced no page or console errors: " + emptyErrors.join("; "));
+    await emptyPage.close();
 
     const rps = await desktop.rpc("instances.create", { goofId: "rps-battle-royale", id: "rps" });
     const rpsStarted = await desktop.rpc("instances.start", { instanceId: "rps" });
@@ -103,6 +168,78 @@ export default async function run() {
     }));
     assert(frameMarkup.sceneCanvas >= 1, "the view mounts SceneCanvas inside the sandboxed frame");
     assert(frameMarkup.text.includes("RPS BATTLE ROYALE") && frameMarkup.text.includes("waiting for joins"), "rps view renders the initial state");
+
+    const shellPaint = await rpsPage.evaluate((selector) => {
+      const backgrounds = {
+        html: getComputedStyle(document.documentElement).backgroundColor,
+        body: getComputedStyle(document.body).backgroundColor,
+      };
+      for (const id of ["goofs-scene-canvas", "goofs-view-root", "goofs-view-frame"]) {
+        const element = document.getElementById(id);
+        backgrounds[id] = element ? getComputedStyle(element).backgroundColor : "missing";
+      }
+      const visible = (element) => {
+        const style = getComputedStyle(element);
+        return style.display !== "none" && style.visibility !== "hidden" && Number(style.opacity) > 0 && element.getClientRects().length > 0;
+      };
+      return {
+        backgrounds,
+        text: document.body.innerText.trim(),
+        runtimeBits: [...document.querySelectorAll(selector)].filter(visible).map((element) => element.id || String(element.className)),
+      };
+    }, RUNTIME_BIT_SELECTOR);
+    for (const [layer, color] of Object.entries(shellPaint.backgrounds)) {
+      assert(isTransparent(color), "the overlay shell layer " + layer + " is transparent (got " + color + ")");
+    }
+    assertEqual(shellPaint.text, "", "the shell adds no visible status text around the view");
+    assertEqual(shellPaint.runtimeBits, [], "the shell adds no visible debug, status, placeholder, loading or error elements");
+
+    const framePaint = await rpsFrame.evaluate((selector) => {
+      const backgrounds = {
+        html: getComputedStyle(document.documentElement).backgroundColor,
+        body: getComputedStyle(document.body).backgroundColor,
+        root: getComputedStyle(document.getElementById("root")).backgroundColor,
+      };
+      const visible = (element) => {
+        const style = getComputedStyle(element);
+        return style.display !== "none" && style.visibility !== "hidden" && Number(style.opacity) > 0 && element.getClientRects().length > 0;
+      };
+      return {
+        backgrounds,
+        runtimeBits: [...document.querySelectorAll(selector)].filter(visible).map((element) => element.id || String(element.className)),
+      };
+    }, RUNTIME_BIT_SELECTOR);
+    for (const [layer, color] of Object.entries(framePaint.backgrounds)) {
+      assert(isTransparent(color), "the sandboxed view layer " + layer + " is transparent (got " + color + ")");
+    }
+    assertEqual(framePaint.runtimeBits, [], "the view renders no visible debug, status, placeholder, loading or error elements");
+
+    const shot = await readAlpha(browser, await rpsPage.screenshot({ omitBackground: true }));
+    assert(shot.width > 0 && shot.height > 0, "the overlay screenshot has a viewport");
+    assert(shot.maxAlpha > 0, "the overlay view draws visible content");
+    assertEqual(shot.cornerMaxAlpha, 0, "the empty overlay corner keeps a fully transparent alpha");
+
+    const fallbackPaint = await rpsFrame.evaluate(() => {
+      const probe = (className, attributes = {}) => {
+        const element = document.createElement("div");
+        element.className = className;
+        element.style.cssText = "width:10px;height:10px";
+        for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, value);
+        document.body.appendChild(element);
+        const style = getComputedStyle(element);
+        const paint = { background: style.backgroundColor, border: style.borderTopWidth === "0px" ? "transparent" : style.borderTopColor };
+        element.remove();
+        return paint;
+      };
+      return {
+        imagePlaceholder: probe("gf-image-placeholder"),
+        webcamEmpty: probe("gf-webcam", { "data-empty": "1" }),
+      };
+    });
+    for (const [name, paint] of Object.entries(fallbackPaint)) {
+      assert(isTransparent(paint.background), "the " + name + " fallback paints no background (got " + paint.background + ")");
+      assert(isTransparent(paint.border), "the " + name + " fallback paints no border (got " + paint.border + ")");
+    }
 
     await desktop.rpc("instances.event", { instanceId: "rps", event: { type: "chat", user: "rocky", text: "!join rock 50 50" } });
     await desktop.rpc("instances.event", {

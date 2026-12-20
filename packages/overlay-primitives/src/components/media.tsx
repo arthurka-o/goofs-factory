@@ -50,12 +50,11 @@ export function AudioPlayer({
   };
 
   return (
-    <div className="gf-audio" data-playing={playing ? "1" : "0"}>
+    <div className="gf-audio" data-playing={playing ? "1" : "0"} data-error={error}>
       <button className="gf-audio-button" type="button" onClick={toggle} aria-label={playing ? "stop" : "play"}>
         {playing ? "■" : "▶"}
       </button>
       <span className="gf-audio-cue">{cue}</span>
-      {error ? <span className="gf-audio-error">{error}</span> : null}
       {children}
     </div>
   );
@@ -74,10 +73,13 @@ export function WebcamFrame({
 }: WebcamFrameProps): ReactNode {
   const { bridge } = useOverlay();
   const granted = bridge.capabilities.includes(WEBCAM_CAPABILITY);
+  const live = granted && !!source;
 
   return (
     <div
       className="gf-webcam"
+      data-live={live ? "1" : "0"}
+      data-empty={!live && placeholder == null ? "1" : "0"}
       data-mirror={mirror ? "1" : "0"}
       style={styleVars({
         "--gf-webcam-width": width + "px",

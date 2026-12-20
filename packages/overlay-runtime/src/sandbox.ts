@@ -43,6 +43,7 @@ export async function mountSandboxedView(options: SandboxOptions): Promise<Sandb
   });
 
   const iframe = document.createElement("iframe");
+  iframe.id = "goofs-view-frame";
   iframe.setAttribute("sandbox", "allow-scripts");
   iframe.setAttribute("allow", "");
   iframe.setAttribute("referrerpolicy", "no-referrer");
