@@ -7,8 +7,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::core::AppCore;
-use crate::desktop::complete_llm_with;
+use crate::desktop::{ModelCallOutcome, complete_llm_with_context};
 use crate::goofs::error::{GoofError, GoofResult};
+use crate::integrations::llm::ModelCallContext;
 use crate::integrations::usage::UsageLedger;
 
 /// The model stage that is asking.
@@ -45,6 +46,7 @@ impl CreationModelKind {
 /// One creation model call.
 #[derive(Debug, Clone)]
 pub struct CreationModelRequest {
+    pub model_attempt: u32,
     pub job_id: String,
     pub kind: CreationModelKind,
     pub system: String,
@@ -87,16 +89,29 @@ impl DesktopCreationModelBroker {
 
 impl CreationModelBroker for DesktopCreationModelBroker {
     fn complete(&self, request: &CreationModelRequest) -> GoofResult<CreationModelReply> {
+        let started = std::time::Instant::now();
         let params = json!({
             "system": request.system,
             "prompt": request.prompt,
             "maxOutputTokens": request.max_output_tokens,
         });
-        let response = complete_llm_with(&self.core, &self.usage, &params)?;
-        let text = response
-            .get("text")
-            .and_then(Value::as_str)
-            .ok_or_else(|| GoofError::new("model_output", "the model returned no text"))?;
+        let context = ModelCallContext {
+            model_attempt: Some(request.model_attempt),
+            job_id: Some(request.job_id.clone()),
+            stage: Some(request.kind.as_str().to_string()),
+            ..Default::default()
+        };
+        let ModelCallOutcome { response, context } =
+            complete_llm_with_context(&self.core, &self.usage, &params, context)?;
+        let Some(text) = response.get("text").and_then(Value::as_str) else {
+            let mut fields = json!({
+                "errorCategory": "model_output",
+                "elapsedMs": started.elapsed().as_millis() as u64,
+            });
+            context.attach(&mut fields, context.request_id.as_deref());
+            crate::diagnostics::record("model.error", fields);
+            return Err(GoofError::new("model_output", "the model returned no text"));
+        };
         let usage = response.get("usage").cloned().unwrap_or(Value::Null);
         let finish_reason = response
             .get("finishReason")

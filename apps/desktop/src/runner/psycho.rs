@@ -810,6 +810,7 @@ const __goofs_ctx = {
     scene: { switch: (request) => __goofs_obs_scene_switch(request) },
     input: { write: (request) => __goofs_obs_input_write(request) },
     filter: { write: (request) => __goofs_obs_filter_write(request) },
+    stopStream: () => __goofs_obs_stream_stop(),
   },
   scene: {
     draw: (spec) => __goofs_scene_draw(spec),

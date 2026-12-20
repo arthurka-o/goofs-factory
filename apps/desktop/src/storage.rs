@@ -1224,6 +1224,17 @@ impl Storage {
         self.with_writer(|conn| upsert_session_record(conn, record))
     }
 
+    pub(crate) fn session_route_digest(&self, id: &str) -> StorageResult<Option<String>> {
+        self.with_writer(|conn| {
+            conn.query_row(
+                "SELECT digest FROM session_routes WHERE session_id = ?1",
+                [id],
+                |row| row.get(0),
+            )
+            .optional()
+        })
+    }
+
     pub(crate) fn pin_session_route(&self, id: &str, digest: &str) -> StorageResult<bool> {
         self.with_writer(|conn| {
             conn.execute("INSERT INTO session_routes(session_id, digest) VALUES (?1, ?2) ON CONFLICT DO NOTHING", params![id,digest])?;

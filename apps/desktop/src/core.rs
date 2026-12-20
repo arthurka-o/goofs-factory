@@ -221,6 +221,7 @@ impl AppCore {
         std::fs::create_dir_all(&paths.scratch)?;
         std::fs::create_dir_all(&paths.workspace)
             .with_context(|| format!("creating workspace {}", paths.workspace.display()))?;
+        crate::diagnostics::init(&paths.root.join("diagnostics"));
 
         let storage = Storage::open(&paths.database)
             .with_context(|| format!("opening database {}", paths.database.display()))?;

@@ -1,7 +1,10 @@
+import { spawnSync } from "node:child_process";
 import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { startDesktop } from "../lib/desktop.mjs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { repoRoot, startDesktop } from "../lib/desktop.mjs";
 import { assert, expectRpcError, freePort, readJson, sha256Hex, waitFor } from "../lib/util.mjs";
 
 const b64url = (buffer) => buffer.toString("base64url");
@@ -37,6 +40,8 @@ export default async function run() {
   const sessions = new Map();
   const refreshTokens = new Map();
   const gatewayCalls = [];
+  const retryIds = [];
+  let rejectNextRefresh = false;
   const updateChecks = [];
   let libraryBytes = null;
   let librarySignature = null;
@@ -109,6 +114,10 @@ export default async function run() {
       return sendJson(res, 200, session);
     }
     if (req.method === "POST" && url.pathname === "/v1/auth/refresh") {
+      if (rejectNextRefresh) {
+        rejectNextRefresh = false;
+        return sendJson(res, 503, { message: "private-refresh-failure" });
+      }
       const payload = JSON.parse(body.toString("utf8") || "{}");
       const token = payload.refreshToken;
       const oldSession = refreshTokens.get(token);
@@ -137,11 +146,74 @@ export default async function run() {
       }
       return sendJson(res, 200, { revoked: true });
     }
-    if (req.method === "POST" && url.pathname === "/v1/gateway/llm/complete") {
+    if (req.method === "POST" && (url.pathname === "/v1/gateway/llm/complete" || url.pathname === "/v2/gateway/llm/complete")) {
       const session = currentSession(req);
       if (!session) return sendJson(res, 401, { tag: "unauthorized", message: "no session" });
       const payload = JSON.parse(body.toString("utf8") || "{}");
       gatewayCalls.push({ path: url.pathname, payload, authorization: req.headers.authorization });
+      const messages = payload.input?.messages || [];
+      const text = messages.map((message) => typeof message.content === "string" ? message.content : "").join("\n");
+      if (text.includes("reject refresh during completion")) {
+        rejectNextRefresh = true;
+        return sendJson(res, 401, { tag: "unauthorized", message: "rotate", retryable: false, charged: false });
+      }
+      if (text.includes("rotate during completion")) {
+        retryIds.push(payload.requestId);
+        if (retryIds.length === 1) {
+          return sendJson(res, 401, { tag: "unauthorized", message: "rotate", retryable: false, charged: false });
+        }
+      }
+      if (text.includes("managed gateway failure")) {
+        return sendJson(res, 502, { tag: "upstream_failed", message: "synthetic managed failure", retryable: false, charged: false });
+      }
+      if (url.pathname === "/v2/gateway/llm/complete" && text.includes("use managed native tool")) {
+        const assistant = messages.find((message) => message.role === "assistant" && Array.isArray(message.toolCalls));
+        if (!assistant) {
+          return sendJson(res, 200, {
+            requestId: payload.requestId,
+            output: {
+              _tag: "llm.complete",
+              text: "",
+              toolCalls: [{ id: "managed_call_1", name: "list_files", arguments: { path: "." } }],
+            },
+            usage: { inputTokens: 12, outputTokens: 4, estimated: false },
+            finishReason: "stop",
+          });
+        }
+        const result = messages.find((message) => message.role === "tool" && message.toolCallId === "managed_call_1");
+        const paired = assistant.toolCalls.length === 1 &&
+          assistant.toolCalls[0].name === "list_files" &&
+          result && String(result.content).includes('"ok":true');
+        if (!paired) return sendJson(res, 400, { tag: "invalid_request", message: "native tool continuation mismatch" });
+        return sendJson(res, 200, {
+          requestId: payload.requestId,
+          output: { _tag: "llm.complete", text: "managed paired reply" },
+          usage: { inputTokens: 15, outputTokens: 5, estimated: false },
+          finishReason: "stop",
+        });
+      }
+      if (url.pathname === "/v1/gateway/llm/complete" && text.includes("Streamer request:")) {
+        const fixture = JSON.stringify({
+          outcome: "contract",
+          name: "Managed Gateway Goof",
+          reason: "",
+          items: [{ text: "When a viewer chats, the goof raises its score by one.", outward: false }],
+        });
+        return sendJson(res, 200, {
+          requestId: payload.requestId,
+          output: { _tag: "llm.complete", text: fixture },
+          usage: { inputTokens: 12, outputTokens: 4, estimated: false },
+          finishReason: "stop",
+        });
+      }
+      if (url.pathname === "/v1/gateway/llm/complete" && text.includes("Streamer idea:")) {
+        return sendJson(res, 200, {
+          requestId: payload.requestId,
+          output: { _tag: "llm.complete", text: "Managed Gateway Goof" },
+          usage: { inputTokens: 12, outputTokens: 4, estimated: false },
+          finishReason: "stop",
+        });
+      }
       return sendJson(res, 200, {
         requestId: payload.requestId,
         output: { _tag: "llm.complete", text: "managed reply" },
@@ -249,12 +321,30 @@ export default async function run() {
     server.once("error", reject);
     server.listen(port, "127.0.0.1", resolve);
   });
+  const profile = mkdtempSync(join(tmpdir(), "goofs-desktop-server-"));
+  const workspace = join(profile, "workspace");
+  const diagnostics = join(profile, "diagnostics");
+  const day = Math.floor(Date.now() / 86_400_000);
+  mkdirSync(diagnostics);
+  const expired = [`events-${day - 3}.jsonl`, `content-${day - 1}.jsonl`];
+  for (const name of [...expired, "unrelated.jsonl"]) writeFileSync(join(diagnostics, name), "old");
   const desktop = await startDesktop({
+    testMode: false,
+    port: await freePort(),
+    profile,
     env: {
       GOOFS_SERVER_URL: base,
+      GOOFS_DIAGNOSTICS: "1",
+      GOOFS_DIAGNOSTIC_CONTENT: "",
       GOOFS_LIBRARY_PUBKEY: publicHex,
       GOOFS_UPDATE_PUBKEY: publicHex,
-      GOOFS_TEST_LLM_ROUTES: "1",
+      GOOFS_FILE_SECRETS: "1",
+      GOOFS_WORKSPACE: workspace,
+      GOOFS_TEST_LLM_ROUTES: "",
+      GOOFS_TEST_LLM_BASE_URL: "",
+      GOOFS_TEST_BYOK_KEY: "",
+      GOOFS_BYOK_LLM_BASE_URL: "",
+      GOOFS_BYOK_LLM_KEY: "",
     },
   });
   try {
@@ -276,23 +366,131 @@ export default async function run() {
     assert(finished.account.connected === true && finished.account.accountId === "acct-e2e", "PKCE login stores a session for the account");
     const synced = await desktop.rpc("account.sync");
     assert(synced.account.connected === true && synced.account.email === "e2e@goofs.local" && synced.account.plan === "pro", "account sync reads email and plan from the server session");
+    await desktop.rpc("settings.set", { key: "integration.llm.vendor", value: "openai" });
+    await desktop.rpc("settings.set", { key: "integration.llm.model", value: "gpt-4o-mini" });
+    const sessionSecrets = JSON.parse(readFileSync(join(desktop.profile, "secrets.json"), "utf8"));
+    assert(Object.keys(sessionSecrets.secrets || {}).every((key) => !key.includes("/byok/")), "managed login stores no local LLM BYOK key");
 
-    const llm = await desktop.rpc("integrations.llm.complete", { mode: "managed", prompt: "hello managed", model: "default" });
-    assert(llm.text === "managed reply" && llm.provider === "managed" && llm.vendor === "managed", "a managed LLM call uses the server gateway");
-    const llmCall = gatewayCalls.find((call) => call.path === "/v1/gateway/llm/complete");
-    assert(llmCall && llmCall.payload.operation === "llm.complete" && llmCall.payload.input._tag === "llm.complete", "the managed LLM call matches the gateway contract");
+    const llm = await desktop.rpc("llm.complete", { prompt: "hello managed" });
+    assert(llm.text === "managed reply" && llm.provider === "managed" && llm.vendor === "managed" && llm.mode === "managed", "default managed LLM uses the server gateway without a local BYOK key");
+    const llmCall = gatewayCalls.find((call) => call.path === "/v1/gateway/llm/complete" && call.payload.input.messages.some((message) => message.content === "hello managed"));
+    assert(llmCall && llmCall.payload.operation === "llm.complete" && llmCall.payload.input._tag === "llm.complete", "the default managed LLM call matches the gateway contract");
     assert(llmCall.payload.input.messages.some((message) => message.content === "hello managed"), "the managed LLM call forwards the prompt");
+    assert(llmCall.payload.model !== "gpt-4o-mini", "managed LLM ignores the stale stored model setting");
     assert(llmCall.authorization.startsWith("Bearer "), "the managed LLM call authenticates with the session");
+
+    await desktop.rpc("settings.set", { key: "integration.llm.mode", value: "managed" });
+    const selected = await desktop.rpc("llm.complete", { prompt: "settings managed" });
+    assert(selected.text === "managed reply" && selected.provider === "managed" && selected.mode === "managed", "settings-selected managed works with stale vendor and model settings");
+    const selectedCall = gatewayCalls.find((call) => call.path === "/v1/gateway/llm/complete" && call.payload.input.messages.some((message) => message.content === "settings managed"));
+    assert(selectedCall && selectedCall.payload.model !== "gpt-4o-mini" && selectedCall.authorization.startsWith("Bearer "), "settings-selected managed uses the gateway session despite stale vendor and model settings");
+
     const tts = await desktop.rpc("integrations.tts.speak", { mode: "managed", text: "hello managed voice", voice: "alloy" });
     assert(Buffer.from(tts.audioBase64, "base64").toString("utf8") === "managed-audio-bytes" && tts.vendor === "managed", "a managed TTS call fetches audio through the server gateway");
     const ttsCall = gatewayCalls.find((call) => call.path === "/v1/gateway/tts/speak");
     assert(ttsCall && ttsCall.payload.input._tag === "tts.speak" && ttsCall.payload.input.text === "hello managed voice", "the managed TTS call matches the gateway contract");
 
+    const managedFailure = await desktop.rpc("llm.complete", { prompt: "managed gateway failure" }).then(() => null, (error) => error);
+    assert(managedFailure && managedFailure.code === "vendor_error", "managed gateway errors surface as vendor errors");
+    assert(managedFailure.message.includes("gateway failed") && !managedFailure.message.includes("MiniMax API key") && !managedFailure.message.includes("GOOFS_TEST_BYOK_KEY"), "managed gateway errors do not fall back to local BYOK key lookup");
+    assert(gatewayCalls.filter((call) => call.payload.input?.messages?.some((message) => message.content === "managed gateway failure")).length === 1, "managed gateway failure reaches only the gateway");
+    const failureSecrets = JSON.parse(readFileSync(join(desktop.profile, "secrets.json"), "utf8"));
+    assert(Object.keys(failureSecrets.secrets || {}).every((key) => !key.includes("/byok/")), "managed gateway errors do not write a local BYOK key");
+
+    const agentSession = await desktop.rpc("agent.session.create", { kind: "app", title: "managed native agent" });
+    const agentTurn = await desktop.rpc("agent.session.message", { sessionId: agentSession.id, content: "use managed native tool" });
+    assert(agentTurn.status === "completed" && agentTurn.messages.some((message) => message.role === "assistant" && message.content === "managed paired reply"), "managed agent completes a native tool continuation through the gateway");
+    const agentHistory = await desktop.rpc("agent.session.get", { sessionId: agentSession.id });
+    const agentTools = agentHistory.messages.filter((message) => message.role === "tool");
+    assert(agentTools.length === 1 && agentTools[0].content.includes("workspace.list") && agentTools[0].content.includes('"ok":true'), "managed agent persists the native tool result");
+    const agentCalls = gatewayCalls.filter((call) => call.path === "/v2/gateway/llm/complete" && JSON.stringify(call.payload).includes("use managed native tool"));
+    assert(agentCalls.length === 2, "managed agent sends a paired native tool continuation through the gateway");
+    assert(agentCalls.every((call) => call.authorization.startsWith("Bearer ")), "managed agent calls authenticate with the session");
+    assert((agentCalls[0].payload.input.tools || []).some((tool) => tool.name === "list_files"), "managed agent sends native tool definitions to the gateway");
+    const continuation = agentCalls[1].payload.input.messages;
+    const callMessage = continuation.find((message) => message.role === "assistant" && Array.isArray(message.toolCalls));
+    const resultMessage = continuation.find((message) => message.role === "tool" && message.toolCallId === "managed_call_1");
+    assert(callMessage && callMessage.toolCalls.length === 1 && callMessage.toolCalls[0].name === "list_files" && callMessage.toolCalls[0].arguments?.path === ".", "managed agent forwards the native tool call");
+    assert(resultMessage && String(resultMessage.content).includes("workspace.list") && String(resultMessage.content).includes('"ok":true'), "managed agent forwards the paired tool result");
+    await desktop.rpc("settings.set", { key: "integration.llm.mode", value: "byok" });
+    const changedRoute = await desktop.rpc("agent.session.message", {
+      sessionId: agentSession.id, content: "follow up on the same thread",
+    }).catch(error => error);
+    assert(changedRoute.code === "route_changed", "a pinned managed conversation rejects a route change before key lookup");
+    await desktop.rpc("settings.set", { key: "integration.llm.mode", value: "managed" });
+
+    const creation = await desktop.rpc("creation.start", { description: "Raise the score when chat messages arrive." });
+    const interpreted = await waitFor(async () => {
+      const current = await desktop.rpc("creation.get", { jobId: creation.id });
+      return ["awaiting_contract", "failed", "blocked"].includes(current.stage) ? current : null;
+    }, { timeout: 10000, interval: 50, label: "managed creation interpretation" });
+    assert(interpreted.stage === "awaiting_contract", "managed creation interpretation reaches the contract: " + JSON.stringify(interpreted.error || null));
+    assert(interpreted.contract && interpreted.contract.items.some((item) => item.text === "When a viewer chats, the goof raises its score by one."), "managed creation interpretation uses the gateway fixture contract");
+    const interpretCall = gatewayCalls.find((call) => call.path === "/v1/gateway/llm/complete" && call.payload.input?.messages?.some((message) => typeof message.content === "string" && message.content.includes("Streamer request:\nRaise the score when chat messages arrive.")));
+    assert(interpretCall && interpretCall.authorization.startsWith("Bearer ") && interpretCall.payload.model !== "gpt-4o-mini", "managed creation interpretation uses the managed gateway despite stale settings");
+    assert(interpretCall.payload.input.messages.some((message) => message.role === "system" && message.content.includes("Goofs Factory creation interpreter")), "managed creation interpretation sends the creation interpreter system prompt");
+    const policy = interpretCall.payload.input.messages.find((message) => message.role === "system").content;
+    assert(policy.includes("streamer-chosen game") && policy.includes("automatic triggering") && policy.includes("once armed"), "interpretation distinguishes game phrases and armed automatic triggers");
+    assert(interpretCall.payload.input.messages.some((message) => message.role === "user" && message.content.includes('"obs.stream.stop"')), "the interpreter receives the stop capability for chat goofs");
+    assert(!(interpretCall.payload.input.tools || []).length, "managed creation interpretation is tool-free");
+    await desktop.rpc("creation.cancel", { jobId: creation.id });
+
+    assert(expired.every(name => !existsSync(join(diagnostics, name))) && existsSync(join(diagnostics, "unrelated.jsonl")),
+      "retention removes only expired diagnostic files");
+    const files = readdirSync(diagnostics);
+    assert(!files.some(name => name.startsWith("content-")), "private content capture is opt-in");
+    const streams = files.filter(name => /^events-\d+\.jsonl$/.test(name)).map(name => join(diagnostics, name));
+    if (process.platform !== "win32") {
+      assert([diagnostics, ...streams].every(path => (statSync(path).mode & 0o077) === 0), "diagnostics are owner-only");
+    }
+    const metadata = streams.map(file => readFileSync(file, "utf8")).join("\n");
+    for (const raw of ["Raise the score", "use managed native tool", "managed paired reply", interpretCall.authorization.slice(7)]) {
+      assert(!metadata.includes(raw), "desktop diagnostics omit prompts, responses and credentials");
+    }
+    const rows = metadata.split("\n").filter(Boolean).map(line => JSON.parse(line));
+    const requestId = interpretCall.payload.requestId;
+    assert(rows.some(row => row.jobId === creation.id && row.requestId === requestId), "the job links to its actual gateway request");
+    assert(agentCalls.every(call => rows.some(row => row.sessionId === agentSession.id && row.requestId === call.payload.requestId)),
+      "each agent turn links to its own request");
+    const serverDir = join(profile, "gateway-diagnostics");
+    mkdirSync(serverDir);
+    const stamp = Math.floor(Date.now() / 86_400_000);
+    const fixture = { tsMs: Date.now(), event: "gateway.response", requestId, logRef: "a".repeat(32), durationMs: 42, prompt: "excluded-sentinel" };
+    writeFileSync(join(serverDir, `events-${stamp}.jsonl`), [fixture, { ...fixture, requestId: agentCalls[0].payload.requestId }].map(row => JSON.stringify(row)).join("\n") + "\n{");
+    writeFileSync(join(diagnostics, `content-${stamp}.jsonl`), JSON.stringify({ ...fixture, event: "creation.brief" }));
+    const report = spawnSync(process.execPath, ["scripts/debug.mjs", "diagnostics", creation.id, "--profile", profile, "--server-dir", serverDir],
+      { cwd: repoRoot, encoding: "utf8" });
+    assert(report.status === 0 && report.stdout.includes("gateway.response") && report.stdout.includes(requestId),
+      "the CLI joins the local gateway record despite a partial trailing line");
+    assert(!report.stdout.includes("excluded-sentinel") && !report.stdout.includes("creation.brief") &&
+      !report.stdout.includes(agentCalls[0].payload.requestId), "the report excludes private fields, private files and other sessions");
+
     await fetch(base + "/test/expire-session", { method: "POST" });
     const expiredSession = await desktop.rpc("account.sync");
     assert(expiredSession.account.connected === true && expiredSession.account.accountId === "acct-e2e", "an expired session is refreshed and rotated");
-    const afterRefresh = await desktop.rpc("integrations.llm.complete", { mode: "managed", prompt: "after refresh" });
+    const afterRefresh = await desktop.rpc("integrations.llm.complete", { prompt: "after refresh" });
     assert(afterRefresh.text === "managed reply", "a managed call works with the rotated session");
+    const refreshedCall = gatewayCalls.find((call) => call.path === "/v1/gateway/llm/complete" && call.payload.input.messages.some((message) => message.content === "after refresh"));
+    assert(refreshedCall && refreshedCall.authorization.startsWith("Bearer "), "the refreshed managed call reaches the gateway with the rotated session");
+    const retried = await desktop.rpc("integrations.llm.complete", { prompt: "rotate during completion" });
+    assert(retried.text === "managed reply" && retryIds.length === 2 && retryIds[0] !== retryIds[1],
+      "a gateway 401 rotates the session and retries once with a fresh request ID");
+    const attempts = streams.flatMap(path => readFileSync(path, "utf8").trim().split("\n").map(line => JSON.parse(line)))
+      .filter(row => retryIds.includes(row.requestId));
+    for (const [i, id] of retryIds.entries()) {
+      const events = attempts.filter(row => row.requestId === id);
+      assert(events.some(row => row.event === "model.request") &&
+        events.some(row => row.event === (i ? "model.response" : "model.error")) &&
+        events.every(row => row.attempt === i + 1 && row.refresh === Boolean(i)),
+        "request and outcome agree on gateway attempt " + (i + 1));
+    }
+
+    await expectRpcError(desktop.rpc("integrations.llm.complete", { prompt: "reject refresh during completion" }), "server_error");
+    const afterFailure = streams.map(path => readFileSync(path, "utf8")).join("\n");
+    assert(!afterFailure.includes("private-refresh-failure") && afterFailure.split("\n").filter(Boolean)
+      .map(line => JSON.parse(line)).some(row => row.event === "model.error" && row.refresh &&
+        row.attempt === 2 && row.errorCategory === "server_error"),
+      "a failed refresh records its own attempt and category without the server message");
 
     const exported = await desktop.rpc("goofs.export", { goofId: "chat-chaos-meter" });
     libraryBytes = Buffer.from(exported.bytesBase64, "base64");
@@ -401,9 +599,10 @@ export default async function run() {
       desktop.rpc("integrations.llm.complete", { mode: "managed", prompt: "no session" }),
       "not_configured",
     );
-    assert(managedAfterLogout && managedAfterLogout.code === "not_configured", "managed calls need a signed-in account");
+    assert(managedAfterLogout && managedAfterLogout.code === "not_configured" && !managedAfterLogout.message.includes("MiniMax API key"), "managed calls need a signed-in account and never fall back to a local key");
   } finally {
     await desktop.close();
     await new Promise((resolve) => server.close(resolve));
+    rmSync(profile, { recursive: true, force: true });
   }
 }

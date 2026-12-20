@@ -173,6 +173,7 @@ impl SimulationHost for TestHost {
                 "target": target,
                 "operation": operation,
             }),
+            HostEffect::ObsStreamStop => json!({ "ok": true }),
             HostEffect::SceneCommand { .. } => json!({ "accepted": true }),
             HostEffect::SceneDraw { scene_id, .. } => json!({
                 "accepted": true,

@@ -1412,67 +1412,103 @@ impl GoofService {
         let declared = authoring.declared_files();
         let launcher = self.inner.pipeline.launcher.clone();
         let scratch = candidate.scratch.clone();
-        block_on(async move {
-            let mut errors = Vec::new();
+        let started = std::time::Instant::now();
+        let result = block_on(async move {
             let mut job =
                 SidecarJob::spawn(&launcher, &scratch, Arc::new(AtomicBool::new(false))).await?;
-            let mut progress = |_: &str, _: &str, _: u8| {};
-            match job.validate_goof(&dir, &mut progress).await {
-                Ok(value) => {
-                    let ok = value.get("ok").and_then(Value::as_bool).unwrap_or(false);
-                    if !ok {
-                        let diagnostics = value
-                            .get("diagnostics")
-                            .and_then(Value::as_array)
-                            .cloned()
-                            .unwrap_or_default();
-                        for diagnostic in diagnostics {
-                            let message = diagnostic
-                                .get("message")
-                                .and_then(Value::as_str)
-                                .unwrap_or("validation failed");
-                            errors.push(format!("validate: {message}"));
+            let result: GoofResult<Vec<String>> = async {
+                let mut errors = Vec::new();
+                let mut progress = |_: &str, _: &str, _: u8| {};
+                match job.validate_goof(&dir, &mut progress).await {
+                    Ok(value) => {
+                        let ok = value.get("ok").and_then(Value::as_bool).unwrap_or(false);
+                        if !ok {
+                            let diagnostics = value
+                                .get("diagnostics")
+                                .and_then(Value::as_array)
+                                .cloned()
+                                .unwrap_or_default();
+                            for diagnostic in diagnostics {
+                                let message = diagnostic
+                                    .get("message")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("validation failed");
+                                errors.push(format!("validate: {message}"));
+                            }
+                            if errors.is_empty() {
+                                errors.push(
+                                    "validate: the goof manifest did not validate".to_string(),
+                                );
+                            }
                         }
-                        if errors.is_empty() {
-                            errors.push("validate: the goof manifest did not validate".to_string());
+                    }
+                    Err(error) if Self::is_sidecar_transport_error(&error) => return Err(error),
+                    Err(error) => errors.push(error.to_string()),
+                }
+                match job.typecheck(&dir, &declared, &mut progress).await {
+                    Ok(outcome) => {
+                        for diagnostic in outcome
+                            .diagnostics
+                            .iter()
+                            .filter(|item| item.severity == "error")
+                        {
+                            errors.push(format!("typecheck: {}", diagnostic.message));
+                        }
+                        if !outcome.ok && !has_errors(&outcome.diagnostics) {
+                            errors.push("typecheck: the test file did not typecheck".to_string());
                         }
                     }
+                    Err(error) if Self::is_sidecar_transport_error(&error) => return Err(error),
+                    Err(error) => errors.push(error.to_string()),
                 }
-                Err(error) => errors.push(error.to_string()),
-            }
-            match job.typecheck(&dir, &declared, &mut progress).await {
-                Ok(outcome) => {
-                    for diagnostic in outcome
-                        .diagnostics
-                        .iter()
-                        .filter(|item| item.severity == "error")
-                    {
-                        errors.push(format!("typecheck: {}", diagnostic.message));
+                match job.lint(&dir, &declared, &mut progress).await {
+                    Ok(outcome) => {
+                        for diagnostic in outcome
+                            .diagnostics
+                            .iter()
+                            .filter(|item| item.severity == "error")
+                        {
+                            errors.push(format!("lint: {}", diagnostic.message));
+                        }
+                        if !outcome.ok && !has_errors(&outcome.diagnostics) {
+                            errors.push("lint: the test file did not lint".to_string());
+                        }
                     }
-                    if !outcome.ok && !has_errors(&outcome.diagnostics) {
-                        errors.push("typecheck: the test file did not typecheck".to_string());
-                    }
+                    Err(error) if Self::is_sidecar_transport_error(&error) => return Err(error),
+                    Err(error) => errors.push(error.to_string()),
                 }
-                Err(error) => errors.push(error.to_string()),
+                Ok(errors)
             }
-            match job.lint(&dir, &declared, &mut progress).await {
-                Ok(outcome) => {
-                    for diagnostic in outcome
-                        .diagnostics
-                        .iter()
-                        .filter(|item| item.severity == "error")
-                    {
-                        errors.push(format!("lint: {}", diagnostic.message));
-                    }
-                    if !outcome.ok && !has_errors(&outcome.diagnostics) {
-                        errors.push("lint: the test file did not lint".to_string());
-                    }
-                }
-                Err(error) => errors.push(error.to_string()),
-            }
+            .await;
             job.shutdown().await;
-            Ok(errors)
-        })
+            result
+        });
+        let mut fields = json!({
+            "candidateId": candidate_id,
+            "durationMs": started.elapsed().as_millis() as u64,
+        });
+        match &result {
+            Ok(errors) => {
+                let ok = errors.is_empty();
+                fields["outcome"] = json!(if ok { "ok" } else { "invalid" });
+                fields["category"] = json!(if ok { "ok" } else { "static_errors" });
+                fields["errorCount"] = json!(errors.len());
+            }
+            Err(error) => {
+                fields["outcome"] = json!("error");
+                fields["category"] =
+                    json!(super::sidecar_job::safe_error_label(error.tag.as_str()));
+            }
+        }
+        crate::diagnostics::record("checker.static", fields);
+        result
+    }
+
+    fn is_sidecar_transport_error(error: &GoofError) -> bool {
+        matches!(
+            error.tag.as_str(),
+            "sidecar_unavailable" | "sidecar_failed" | "sidecar_timeout" | "cancelled"
+        )
     }
 
     /// Runs the full deterministic candidate checks on a staged candidate and saves the report.

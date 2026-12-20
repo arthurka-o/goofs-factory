@@ -38,6 +38,7 @@ pub const GLOBAL_NAMES: &[&str] = &[
     "__goofs_obs_scene_switch",
     "__goofs_obs_input_write",
     "__goofs_obs_filter_write",
+    "__goofs_obs_stream_stop",
     "__goofs_scene_draw",
     "__goofs_scene_emit",
     "__goofs_scene_batch",
@@ -95,6 +96,7 @@ fn resource_path(id: &str, field: impl Fn(&str) -> String) -> String {
         "obs.scene.switch" => format!("obs/scene/{}", field("scene")),
         "obs.input.write" => format!("obs/input/{}", field("input")),
         "obs.filter.write" => format!("obs/filter/{}", field("filter")),
+        "obs.stream.stop" => "obs/stream".to_string(),
         "scene.draw" | "scene.emit" | "scene.batch" => {
             let scene = field("sceneId");
             format!(
@@ -244,6 +246,7 @@ pub fn build_effect(id: &str, args: &Value) -> Result<HostEffect, BindingError> 
                 value: args.get("value").cloned().unwrap_or(Value::Null),
             })
         }
+        "obs.stream.stop" => Ok(HostEffect::ObsStreamStop),
         "scene.draw" => {
             let scene_id = opt_string_field(args, "sceneId")?
                 .or(opt_string_field(args, "scene_id")?)
@@ -867,6 +870,10 @@ pub(crate) fn globals(shared: Arc<Shared>) -> Vec<(String, HostValue)> {
     out.push((
         "__goofs_obs_filter_write".to_string(),
         effect_global(shared.clone(), "obs.filter.write"),
+    ));
+    out.push((
+        "__goofs_obs_stream_stop".to_string(),
+        effect_global(shared.clone(), "obs.stream.stop"),
     ));
     out.push((
         "__goofs_scene_draw".to_string(),

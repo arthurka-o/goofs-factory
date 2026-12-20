@@ -16,7 +16,8 @@ export async function startFakeObs(options = {}) {
     muted: new Map(),
     volumes: new Map(),
     filters: new Map(),
-    streaming: false,
+    streaming: options.streaming ?? false,
+    stopStreams: 0,
     recording: false,
     items: new Map(),
   };
@@ -82,6 +83,15 @@ export async function startFakeObs(options = {}) {
           break;
         case "GetStreamStatus":
           reply({ outputActive: state.streaming });
+          break;
+        case "StopStream":
+          if (!state.streaming) {
+            reply(null, false, "the stream is not active");
+            break;
+          }
+          state.streaming = false;
+          state.stopStreams += 1;
+          reply({});
           break;
         case "GetRecordStatus":
           reply({ outputActive: state.recording });

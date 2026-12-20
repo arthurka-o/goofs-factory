@@ -121,6 +121,8 @@ pub trait ObsClient: Send + Sync {
     fn set_input_volume(&self, input: &str, volume: f32) -> Result<ObsResult, ObsError>;
     /// Enables or disables a filter.
     fn set_filter_enabled(&self, filter: &str, enabled: bool) -> Result<ObsResult, ObsError>;
+    /// Stops the active stream without a revert entry or retry.
+    fn stop_stream(&self) -> Result<ObsResult, ObsError>;
     /// Whether one input is muted.
     fn read_input_muted(&self, input: &str) -> Result<bool, ObsError>;
     /// The volume multiplier of one input.
@@ -159,6 +161,7 @@ pub enum ObsRequest {
     SetInputMute,
     SetInputVolume,
     SetSourceFilterEnabled,
+    StopStream,
 }
 
 impl ObsRequest {
@@ -181,6 +184,7 @@ impl ObsRequest {
             ObsRequest::SetInputMute => "SetInputMute",
             ObsRequest::SetInputVolume => "SetInputVolume",
             ObsRequest::SetSourceFilterEnabled => "SetSourceFilterEnabled",
+            ObsRequest::StopStream => "StopStream",
         }
     }
 
@@ -203,6 +207,7 @@ impl ObsRequest {
             ObsRequest::SetInputMute,
             ObsRequest::SetInputVolume,
             ObsRequest::SetSourceFilterEnabled,
+            ObsRequest::StopStream,
         ]
         .into_iter()
         .find(|request| request.wire_name() == name)
@@ -217,6 +222,7 @@ impl ObsRequest {
                 | ObsRequest::SetInputMute
                 | ObsRequest::SetInputVolume
                 | ObsRequest::SetSourceFilterEnabled
+                | ObsRequest::StopStream
         )
     }
 }
@@ -467,6 +473,69 @@ impl ObsWebSocketClient {
 
     /// Sends one allowlisted request and waits for its answer.
     pub fn request(&self, request: ObsRequest, data: Value) -> Result<Value, ObsError> {
+        if matches!(request, ObsRequest::StopStream) {
+            return Err(ObsError::WriteNotAllowed);
+        }
+        self.send_request(request, data)
+    }
+
+    /// Stops the active stream; the irreversible write is never journalled or retried.
+    pub fn stop_stream(&self) -> Result<ObsResult, ObsError> {
+        if !self.is_online() {
+            return Ok(ObsResult::Offline);
+        }
+        if self.current_write_mode() == ObsWriteMode::ReadOnly {
+            return Ok(ObsResult::Rejected {
+                reason: "the instance is read only".to_string(),
+            });
+        }
+        match self.stream_status() {
+            Ok(status) => {
+                let active = status
+                    .get("outputActive")
+                    .and_then(|value| value.as_bool())
+                    .unwrap_or(false);
+                if !active {
+                    return Ok(ObsResult::Rejected {
+                        reason: "the stream is not active".to_string(),
+                    });
+                }
+            }
+            Err(ObsError::Offline) => return Ok(ObsResult::Offline),
+            Err(ObsError::Rejected(reason)) => return Ok(ObsResult::Rejected { reason }),
+            Err(error) => return Err(error),
+        }
+        if !self.writes.try_acquire() {
+            return Ok(ObsResult::RateLimited);
+        }
+        if self.current_write_mode() == ObsWriteMode::Confirm {
+            let entry = ObsWrite {
+                target: "stream".to_string(),
+                operation: "stream.stop".to_string(),
+                before: "true".to_string(),
+                after: "false".to_string(),
+            };
+            let confirmed = match &self.confirm {
+                Some(hook) => hook(&entry),
+                None => false,
+            };
+            if !confirmed {
+                return Ok(ObsResult::Rejected {
+                    reason: "the write was not confirmed".to_string(),
+                });
+            }
+        }
+        match self.send_request(ObsRequest::StopStream, json!({})) {
+            Ok(_) => {
+                self.shared.lock().streaming = false;
+                Ok(ObsResult::Applied)
+            }
+            Err(ObsError::Rejected(reason)) => Ok(ObsResult::Rejected { reason }),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn send_request(&self, request: ObsRequest, data: Value) -> Result<Value, ObsError> {
         if !self.is_online() {
             return Err(ObsError::Offline);
         }
@@ -876,6 +945,10 @@ impl ObsClient for ObsWebSocketClient {
         ObsWebSocketClient::set_scene_item_enabled(self, scene, item_id, enabled)
     }
 
+    fn stop_stream(&self) -> Result<ObsResult, ObsError> {
+        ObsWebSocketClient::stop_stream(self)
+    }
+
     fn revert_write(&self, write: &ObsWrite) -> Result<ObsResult, ObsError> {
         ObsWebSocketClient::revert_write(self, write)
     }
@@ -1068,14 +1141,14 @@ async fn run_socket(
             command = commands.recv() => {
                 let Some(ObsCommand::Request { request, data, reply }) = command else { break };
                 let request_id = uuid::Uuid::new_v4().to_string();
-                let payload = json!({
-                    "op": 6,
-                    "d": {
-                        "requestType": request.wire_name(),
-                        "requestId": request_id,
-                        "requestData": data,
-                    },
+                let mut request_payload = json!({
+                    "requestType": request.wire_name(),
+                    "requestId": request_id,
                 });
+                if request != ObsRequest::StopStream && !data.is_null() {
+                    request_payload["requestData"] = data;
+                }
+                let payload = json!({ "op": 6, "d": request_payload });
                 pending.insert(request_id, reply);
                 if send_json(&mut socket, &payload).await.is_err() {
                     break;
@@ -1242,6 +1315,14 @@ impl FakeObsClient {
     /// Switches the fake studio offline or online.
     pub fn set_offline(&self, offline: bool) {
         self.offline.store(offline, Ordering::SeqCst);
+    }
+
+    /// Marks the fake stream active or inactive.
+    pub fn set_streaming(&self, streaming: bool) {
+        self.state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .streaming = streaming;
     }
 
     /// Whether one scene item is enabled.
@@ -1457,6 +1538,23 @@ impl ObsClient for FakeObsClient {
             before: before.to_string(),
             after: enabled.to_string(),
         });
+        Ok(ObsResult::Applied)
+    }
+
+    fn stop_stream(&self) -> Result<ObsResult, ObsError> {
+        if let Some(result) = self.guard_write() {
+            return Ok(result);
+        }
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if !state.streaming {
+            return Ok(ObsResult::Rejected {
+                reason: "the stream is not active".to_string(),
+            });
+        }
+        state.streaming = false;
         Ok(ObsResult::Applied)
     }
 

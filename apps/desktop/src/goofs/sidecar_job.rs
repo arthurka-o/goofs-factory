@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use goofs_protocol::{SidecarCheckResult, SidecarDiagnostic, SidecarDiagnosticSeverity};
 use serde::{Deserialize, Serialize};
@@ -241,6 +241,12 @@ impl SidecarLauncher {
             }
         };
         bind(resources, false);
+        // A profile may copy the script but link its dependencies into a masked home directory.
+        bind(&resources.join("node_modules"), false);
+        bind(
+            &resources.join("harness/node_modules/@types/react-dom"),
+            false,
+        );
         bind(workspace, false);
         if let Some(root) = resources.parent() {
             for (name, writable) in [
@@ -293,6 +299,115 @@ impl SidecarLauncher {
 
 type Progress<'a> = &'a mut (dyn FnMut(&str, &str, u8) + Send);
 
+fn scratch_candidate_id(scratch: &Path) -> Option<String> {
+    scratch
+        .ancestors()
+        .filter_map(|path| path.file_name())
+        .filter_map(|name| name.to_str())
+        .find_map(|name| uuid::Uuid::parse_str(name).ok().map(|_| name.to_string()))
+}
+
+fn safe_method(method: &str) -> &'static str {
+    match method {
+        "validateGoof" => "validateGoof",
+        "typecheck" => "typecheck",
+        "lint" => "lint",
+        "bundleLogic" => "bundleLogic",
+        "bundleView" => "bundleView",
+        "compilePanel" => "compilePanel",
+        "generateDraft" => "generateDraft",
+        _ => "other",
+    }
+}
+
+pub(super) fn safe_error_label(tag: &str) -> &'static str {
+    match tag {
+        "cancelled" => "cancelled",
+        "sidecar_timeout" => "timeout",
+        "sidecar_unavailable" => "unavailable",
+        "sidecar_failed" => "transport",
+        "denied" | "permission_denied" => "permission",
+        "invalid_manifest"
+        | "invalid_goof"
+        | "invalid_panel"
+        | "invalid_request"
+        | "sidecar_output"
+        | "bundle_failed"
+        | "panel_compile_failed" => "validation",
+        _ => "other",
+    }
+}
+
+fn classify_error(tag: &str, detail: &str) -> &'static str {
+    let lower = detail.to_ascii_lowercase();
+    if tag == "cancelled" || lower.contains("cancelled") {
+        return "cancelled";
+    }
+    if lower.contains("script is not installed") {
+        return "missing_script";
+    }
+    if lower.contains("runtime is not installed") {
+        return "missing_runtime";
+    }
+    if lower.contains("bwrap") || lower.contains("bubblewrap") || lower.contains("namespace") {
+        return "bwrap";
+    }
+    if lower.contains("permission") || lower.contains("eacces") || lower.contains("eperm") {
+        return "permission";
+    }
+    if lower.contains("module") || lower.contains("modulenotfound") {
+        return "missing_module";
+    }
+    if lower.contains("not found") || lower.contains("no such file") || lower.contains("enoent") {
+        return "missing_runtime";
+    }
+    safe_error_label(tag)
+}
+
+fn classify_stderr(text: &str) -> Vec<&'static str> {
+    let lower = text.to_ascii_lowercase();
+    let mut classes = Vec::new();
+    if lower.contains("cannot find module")
+        || lower.contains("cannot find package")
+        || lower.contains("err_module_not_found")
+        || lower.contains("module_not_found")
+        || lower.contains("module not found")
+    {
+        classes.push("missing_module");
+    }
+    if lower.contains("permission denied")
+        || lower.contains("eacces")
+        || lower.contains("eperm")
+        || lower.contains("operation not permitted")
+    {
+        classes.push("permission");
+    }
+    if lower.contains("bwrap")
+        || lower.contains("bubblewrap")
+        || lower.contains("creating new namespace")
+        || lower.contains("unshare")
+    {
+        classes.push("bwrap");
+    }
+    if lower.contains("enoent")
+        || lower.contains("command not found")
+        || lower.contains("no such file")
+        || lower.contains("not installed")
+    {
+        classes.push("missing_runtime");
+    }
+    if lower.contains("syntaxerror") || lower.contains("unexpected token") {
+        classes.push("syntax");
+    }
+    if lower.contains("typeerror") || lower.contains("referenceerror") || lower.contains("error:") {
+        classes.push("runtime");
+    }
+    if !text.trim().is_empty() && classes.is_empty() {
+        classes.push("other");
+    }
+    classes
+}
+
 /// A running sidecar process.
 pub struct SidecarJob {
     stdin: ChildStdin,
@@ -307,6 +422,8 @@ pub struct SidecarJob {
     timeout: Duration,
     paths: HarnessPaths,
     scratch: PathBuf,
+    started: Instant,
+    candidate_id: Option<String>,
 }
 
 impl SidecarJob {
@@ -316,6 +433,31 @@ impl SidecarJob {
         launcher: &SidecarLauncher,
         scratch: &Path,
         cancelled: Arc<AtomicBool>,
+    ) -> GoofResult<Self> {
+        let started = Instant::now();
+        let candidate_id = scratch_candidate_id(scratch);
+        let result =
+            Self::spawn_inner(launcher, scratch, cancelled, started, candidate_id.clone()).await;
+        let mut fields = json!({
+            "durationMs": started.elapsed().as_millis() as u64,
+            "outcome": if result.is_ok() { "ok" } else { "error" },
+        });
+        if let Some(id) = &candidate_id {
+            fields["candidateId"] = json!(id);
+        }
+        if let Err(error) = &result {
+            fields["category"] = json!(classify_error(&error.tag, &error.message));
+        }
+        crate::diagnostics::record("sidecar.spawn", fields);
+        result
+    }
+
+    async fn spawn_inner(
+        launcher: &SidecarLauncher,
+        scratch: &Path,
+        cancelled: Arc<AtomicBool>,
+        started: Instant,
+        candidate_id: Option<String>,
     ) -> GoofResult<Self> {
         let script = launcher.script.clone().ok_or_else(|| {
             GoofError::new("sidecar_unavailable", "the sidecar script is not installed")
@@ -377,6 +519,8 @@ impl SidecarJob {
             timeout: launcher.timeout,
             paths: launcher.paths.clone(),
             scratch: scratch.to_path_buf(),
+            started,
+            candidate_id,
         })
     }
 
@@ -407,6 +551,8 @@ impl SidecarJob {
 
     /// Kills the sidecar and its whole process group.
     pub async fn shutdown(self) {
+        let started = self.started;
+        let candidate_id = self.candidate_id.clone();
         let child = {
             let mut guard = self.child.lock().expect("sidecar mutex poisoned");
             guard.take()
@@ -418,14 +564,83 @@ impl SidecarJob {
                 libc::killpg(pid as i32, libc::SIGKILL);
             }
         }
-        if let Some(mut child) = child {
+        let status = if let Some(mut child) = child {
             let _ = child.start_kill();
-            let _ = child.wait().await;
+            child.wait().await.ok()
+        } else {
+            None
+        };
+        let mut fields = json!({
+            "durationMs": started.elapsed().as_millis() as u64,
+            "stderrClasses": classify_stderr(&self.stderr_tail()),
+        });
+        if let Some(id) = candidate_id {
+            fields["candidateId"] = json!(id);
         }
+        match status {
+            Some(status) => {
+                fields["exitCode"] = json!(status.code());
+                #[cfg(unix)]
+                {
+                    use std::os::unix::process::ExitStatusExt;
+                    fields["signal"] = json!(status.signal());
+                }
+                fields["success"] = json!(status.success());
+            }
+            None => {
+                fields["exitCode"] = Value::Null;
+                fields["success"] = json!(false);
+            }
+        }
+        crate::diagnostics::record("sidecar.exit", fields);
     }
 
     /// Sends one request and waits for its result, reporting progress as it arrives.
     pub async fn call(
+        &mut self,
+        method: &str,
+        params: Value,
+        progress: Progress<'_>,
+    ) -> GoofResult<Value> {
+        let started = Instant::now();
+        let result = self.call_inner(method, params, progress).await;
+        let request_id = format!("r{}", self.counter);
+        let mut fields = json!({
+            "method": safe_method(method),
+            "sidecarRequestId": request_id,
+            "durationMs": started.elapsed().as_millis() as u64,
+        });
+        if let Some(id) = &self.candidate_id {
+            fields["candidateId"] = json!(id);
+        }
+        fields["stderrClasses"] = json!(classify_stderr(&self.stderr_tail()));
+        match &result {
+            Ok(_) => {
+                fields["outcome"] = json!("ok");
+                fields["category"] = json!("ok");
+            }
+            Err(error) => {
+                let outcome = if error.tag == "sidecar_timeout" {
+                    "timeout"
+                } else if error.tag == "cancelled" {
+                    "cancelled"
+                } else {
+                    "error"
+                };
+                fields["outcome"] = json!(outcome);
+                fields["category"] = json!(safe_error_label(&error.tag));
+                if error.tag == "sidecar_timeout" {
+                    let mut timeout_fields = fields.clone();
+                    timeout_fields["timeoutMs"] = json!(self.timeout.as_millis() as u64);
+                    crate::diagnostics::record("sidecar.timeout", timeout_fields);
+                }
+            }
+        }
+        crate::diagnostics::record("sidecar.request", fields);
+        result
+    }
+
+    async fn call_inner(
         &mut self,
         method: &str,
         params: Value,

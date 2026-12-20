@@ -367,6 +367,39 @@ impl Pipeline {
         options: &StageOptions,
         progress: &mut (dyn FnMut(&str, &str, u8) + Send),
     ) -> GoofResult<()> {
+        let started = std::time::Instant::now();
+        let result = self.check_candidate(candidate, options, progress).await;
+        let report = &candidate.report;
+        let checks = &report.checks;
+        crate::diagnostics::record(
+            "checker.summary",
+            serde_json::json!({
+                "candidateId": candidate.id,
+                "durationMs": started.elapsed().as_millis() as u64,
+                "ok": result.is_ok() && candidate.status == CandidateStatus::Ready,
+                "errorCount": checks.errors.len(),
+                "diagnosticCount": report.diagnostics.len(),
+                "validationOk": checks.validate.as_ref().map(|check| check.ok),
+                "typecheckOk": checks.typecheck.as_ref().map(|check| check.ok),
+                "lintOk": checks.lint.as_ref().map(|check| check.ok),
+                "logicBundled": checks.logic_bundle.is_some(),
+                "surfaceOk": report.surface_check.as_ref().map(|check| check.ok),
+                "extensionIssues": report.extension_issues.len(),
+                "testHost": report.test_host,
+                "previewStatus": report.preview_status,
+                "scenarioCount": report.tests.len(),
+                "failedScenarios": report.tests.iter().filter(|test| test.status == "failed").count(),
+            }),
+        );
+        result
+    }
+
+    async fn check_candidate(
+        &self,
+        candidate: &mut Candidate,
+        options: &StageOptions,
+        progress: &mut (dyn FnMut(&str, &str, u8) + Send),
+    ) -> GoofResult<()> {
         let mut report = CandidateReport::default();
         report.checks.sidecar = "unavailable".to_string();
         let dir = candidate.source.clone();

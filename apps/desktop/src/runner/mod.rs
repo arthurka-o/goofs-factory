@@ -353,6 +353,7 @@ pub enum HostEffect {
     ObsRead {
         args: Value,
     },
+    ObsStreamStop,
     Twitch {
         binding: String,
         args: Value,
@@ -397,6 +398,7 @@ impl HostEffect {
             Self::LlmComplete { .. } => "llm.complete",
             Self::ObsWrite { .. } => "obs.write",
             Self::ObsRead { .. } => "obs.state.read",
+            Self::ObsStreamStop => "obs.stream.stop",
             Self::Twitch { .. } => "twitch",
             Self::SceneCommand { .. } => "scene.emit",
             Self::SceneDraw { .. } => "scene.draw",

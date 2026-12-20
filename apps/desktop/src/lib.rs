@@ -9,6 +9,8 @@ pub mod contract;
 pub mod core;
 pub mod creation;
 pub mod desktop;
+#[path = "../../diagnostics.rs"]
+pub mod diagnostics;
 pub mod goofs;
 pub mod instances;
 #[allow(clippy::disallowed_types)]
