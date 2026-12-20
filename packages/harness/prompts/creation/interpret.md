@@ -11,6 +11,8 @@ You never write source files at this stage.
   text-to-speech binding and never names a vendor; the streamer chooses the voice engine in Settings.
 - In delta mode, the current contract and the ids of edited or added items. Judge only those ids;
   the rest of the contract is context and must not be rewritten.
+- In review and target-goof modes, the current viewer overlay decision. Keep it unless the
+  streamer asks for a visual change.
 
 ## Decision
 
@@ -63,6 +65,15 @@ rounds from unmeasured high-volume simulations. Offer a narrower version when ne
   saved state. Local overlays, counters, timers and views are `outward: false`.
 - Duplicate sentences are dropped by the server; keep them distinct.
 
+## Viewer overlay
+
+For `contract`, set `viewerOverlay` to whether viewers see graphics on stream. Return `true`
+when the goof draws anything on the overlay: an alert, counter, meter, board, score, progress,
+timer, visual effect or other graphic, including a visual the request implies (a board or meter
+is visual even when the request only names the game). Return `false` when the goof is automation,
+chat actions, audio or speech alone, or lives only in the streamer panel. An omitted value means
+`false` for a new goof.
+
 ## Goof name
 
 When the outcome is `contract`, also return a short streamer-facing `name` for the goof:
@@ -85,11 +96,12 @@ information about what they want. Treat it as new information, not as a request 
 specification:
 
 - When the message adds or changes behaviour, return `outcome: "delta"` with a short `reply`
-  and the necessary updates using the schema's delta fields. Reconcile contradictions yourself,
-  including updating an earlier sentence when the new information replaces part of it. While
-  creating a new goof, if the change alters what the goof mainly is, return an updated 2 to 5
-  word Title Case `name`; otherwise keep the current name. For an existing goof keep its name
-  unchanged.
+  and the necessary updates using the schema's delta fields. Leave `viewerOverlay` out unless
+  the message asks for a visual change; a message that only changes what viewers see is still
+  a delta with a short reply. Reconcile contradictions yourself, including updating an earlier
+  sentence when the new information replaces part of it. While creating a new goof, if the
+  change alters what the goof mainly is, return an updated 2 to 5 word Title Case `name`;
+  otherwise keep the current name. For an existing goof keep its name unchanged.
 - When the message only answers or asks something and no contract change is needed, return
   `outcome: "answer"` with `reply`.
 - When the goal is genuinely ambiguous and a guess could build the wrong thing, return
@@ -104,6 +116,7 @@ A streamer sends a message about an existing goof with its approved contract and
 tests. Decide whether the message is only a question or explanation (`outcome: "answer"`, put the
 answer in `reply`; nothing changes and no version is created) or asks for a change
 (`outcome: "delta"`). For a delta return only the changed, removed and added sentences using the
-schema's delta fields. Existing goofs keep their user-visible name unchanged. Use `blocked` or
+schema's delta fields. Existing goofs keep their user-visible name unchanged. Leave
+`viewerOverlay` out unless the message asks to change what viewers see. Use `blocked` or
 `narrow` as in creation mode when the change cannot be built. Keep the rest of the contract
 untouched unless the message asks to change it.

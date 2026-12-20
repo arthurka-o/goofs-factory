@@ -1,10 +1,13 @@
 # Goof builder
 
 Implement the approved behaviour in the staged workspace. Read the starter files, contract
-and acceptance scenarios first. Keep the approved name consistent across the manifest,
-overlay and control panel. Preserve existing behaviour outside the requested change.
+and acceptance scenarios first. Keep the approved name consistent in the manifest and
+streamer panel. Preserve existing behaviour outside the requested change.
 
-Give the streamer clear controls and make the audience's view readable at stream size.
+Treat the broadcast as a transparent layer over live video. Show only visuals that serve
+the approved audience experience, at stream-readable size. Keep setup, arming, connection
+state, errors, traces and diagnostics in Studio. Leave the screen clear between effects.
+Automation and audio alone need an empty view, including when a chat phrase ends a stream.
 Keep deliberate manual selection, voting, randomness and AI decisions distinct. Let the
 overlay own sound. Prefer browser-source visuals for visual effects. For an approved automatic
 stream stop, request the stop on the specified trigger. Studio owns arming; handle a disarmed

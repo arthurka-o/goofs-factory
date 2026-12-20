@@ -414,6 +414,9 @@ export default async function run() {
     cpSync(stopFixtureSource, stopFixtureDest, { recursive: true });
     const stopValidation = await desktop.rpc("goofs.validate", { goofId: "obs-stream-stop" });
     assert(stopValidation.ok === true, "the OBS stream stop fixture validates with obs.stream.stop on obs/stream");
+    const frames = stopValidation.report.preview?.states;
+    assert(frames?.length && frames.every(frame => frame.overlay?.totalPixels > 0 && frame.overlay.visiblePixels === 0),
+      "the secret-phrase automation renders no pixels in any captured state");
     const deniedStopDest = join(desktop.profile, "workspace", "goofs", "obs-stream-stop-denied");
     mkdirSync(deniedStopDest, { recursive: true });
     cpSync(stopFixtureSource, deniedStopDest, { recursive: true });

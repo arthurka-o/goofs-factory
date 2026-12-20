@@ -219,6 +219,7 @@ pub struct CreationRow {
     pub description: String,
     pub platforms: Vec<String>,
     pub items: Vec<CreationItemRow>,
+    pub viewer_overlay: Option<bool>,
     pub result: Value,
     pub error: Option<String>,
     pub error_tag: Option<String>,

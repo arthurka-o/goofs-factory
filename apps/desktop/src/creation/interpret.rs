@@ -58,6 +58,9 @@ pub struct InterpretAnswer {
     /// Standalone buildable alternative for narrow.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub buildable: Option<String>,
+    /// True when the goof draws graphics viewers see; false for automation or audio alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub viewer_overlay: Option<bool>,
     /// Observable behaviour sentences for contract.
     #[serde(default)]
     pub items: Vec<RawInterpretItem>,
@@ -69,6 +72,7 @@ pub enum InterpretOutcome {
     Contract {
         name: Option<String>,
         items: Vec<NewContractItem>,
+        viewer_overlay: Option<bool>,
     },
     Narrow {
         reason: String,
@@ -127,6 +131,9 @@ pub struct RevisionAnswer {
     /// Standalone buildable alternative for narrow.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub buildable: Option<String>,
+    /// New viewer overlay decision; omitted keeps the current one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub viewer_overlay: Option<bool>,
     /// Changed existing items; keep their ids and leave unrelated items untouched.
     #[serde(default)]
     pub changes: Vec<RevisionChange>,
@@ -270,15 +277,18 @@ pub fn normalize(mut answer: InterpretAnswer) -> GoofResult<InterpretOutcome> {
         .filter(|value| !value.is_empty())
         .map(str::to_string);
     let name = clean_generated_name(Some(answer.name.as_str()));
+    let viewer_overlay = answer.viewer_overlay;
     match outcome.as_str() {
         "contract" | "build" => Ok(InterpretOutcome::Contract {
             name,
             items: clean_items(&mut answer)?,
+            viewer_overlay,
         }),
         "cannot_build" if missing.is_none() && !answer.items.is_empty() => {
             Ok(InterpretOutcome::Contract {
                 name,
                 items: clean_items(&mut answer)?,
+                viewer_overlay,
             })
         }
         "narrow" | "partial" => {
@@ -379,6 +389,7 @@ pub fn normalize_revision(base: &Contract, answer: RevisionAnswer) -> GoofResult
 }
 
 fn revision_delta(base: &Contract, answer: RevisionAnswer) -> GoofResult<RevisionOutcome> {
+    let viewer_overlay = answer.viewer_overlay;
     let active: BTreeMap<&str, &super::contract::ContractItem> = base
         .active_items()
         .into_iter()
@@ -468,13 +479,6 @@ fn revision_delta(base: &Contract, answer: RevisionAnswer) -> GoofResult<Revisio
             outward: addition.outward,
         });
     }
-    if changes.is_empty() && removals.is_empty() && additions.is_empty() {
-        return Err(GoofError::new(
-            "invalid_interpret",
-            "a delta needs at least one change, removal or addition",
-        )
-        .with_path("changes"));
-    }
     let mut inputs = Vec::new();
     for item in base.active_items() {
         if removals.contains(&item.id) {
@@ -503,14 +507,28 @@ fn revision_delta(base: &Contract, answer: RevisionAnswer) -> GoofResult<Revisio
     let edit: ContractEdit = apply_edit(base, inputs).map_err(|error| {
         GoofError::new("invalid_interpret", error.message.to_string()).with_path("changes")
     })?;
-    if !edit.changed() {
-        return Err(
-            GoofError::new("invalid_interpret", "the delta does not change any item")
-                .with_path("changes"),
-        );
+    let changed = edit.changed();
+    let overlay_changed = viewer_overlay.is_some_and(|value| base.viewer_overlay != Some(value));
+    if !changed && !overlay_changed {
+        return Err(GoofError::new(
+            "invalid_interpret",
+            "a delta needs at least one change, removal, addition or viewer overlay change",
+        )
+        .with_path("changes"));
+    }
+    let mut contract = edit.contract;
+    if !changed {
+        // An overlay-only decision starts a fresh unapproved revision.
+        contract.revision = contract.revision.saturating_add(1);
+        contract.approved_at = None;
+        contract.acceptance_digest = None;
+        contract.acceptance_source = None;
+    }
+    if let Some(value) = viewer_overlay {
+        contract.viewer_overlay = Some(value);
     }
     Ok(RevisionOutcome::Delta {
-        contract: Box::new(edit.contract),
+        contract: Box::new(contract),
         changed_ids: edit.changed_ids,
         added_ids: edit.added_ids,
         removed_ids: edit.removed_ids,

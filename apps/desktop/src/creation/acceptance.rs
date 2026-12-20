@@ -197,6 +197,10 @@ pub fn merge_revision_source(
             .with_path("scenarios"));
         }
     }
+    if plan.changed_ids.is_empty() && plan.added_ids.is_empty() && plan.removed_ids.is_empty() {
+        validate_detailed(next_contract, base_source)?;
+        return Ok((base_source.to_owned(), plan));
+    }
     let mut raws = Vec::new();
     for id in &active {
         if plan.unchanged_ids.contains(id) {

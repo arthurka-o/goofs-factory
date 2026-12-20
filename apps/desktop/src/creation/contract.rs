@@ -73,6 +73,9 @@ pub struct Contract {
     pub revision: u32,
     pub description: String,
     pub platforms: Vec<String>,
+    /// Whether the goof draws viewer-facing graphics; absent on legacy contracts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub viewer_overlay: Option<bool>,
     pub items: Vec<ContractItem>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approved_at: Option<i64>,
@@ -258,6 +261,7 @@ impl Contract {
             revision: 1,
             description,
             platforms,
+            viewer_overlay: None,
             items: Vec::new(),
             approved_at: None,
             acceptance_digest: None,

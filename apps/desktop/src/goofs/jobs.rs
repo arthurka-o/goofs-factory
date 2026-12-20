@@ -79,21 +79,7 @@ export default defineGoof<State>({{
 }});
 "
     );
-    let view = "import { Stack, Stat, Text } from \"@goofs/overlay-primitives\";
-
-import type { State } from \"./state\";
-
-export default function View({ state }: { state: State }) {
-  return (
-    <Stack direction=\"column\" gap=\"sm\">
-      <Text>{state.label}</Text>
-      <Stat label=\"Score\" value={state.score} />
-      <Text>{state.active ? \"active\" : \"idle\"}</Text>
-    </Stack>
-  );
-}
-"
-    .to_string();
+    let view = "export default function View() { return null; }\n".to_string();
     let panel = format!(
         "import {{ ui }} from \"@goofs/goof-sdk/panel\";
 

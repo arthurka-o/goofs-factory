@@ -88,10 +88,11 @@ pub fn compact_validation_report(value: &Value) -> Value {
                 .iter()
                 .filter_map(|state| {
                     let errors = state.get("errors").and_then(Value::as_array)?;
-                    (!errors.is_empty()).then(|| {
+                    (!errors.is_empty() || state.get("overlay").is_some()).then(|| {
                         json!({
                             "label": state.get("label"),
                             "errors": errors,
+                            "overlay": state.get("overlay"),
                         })
                     })
                 })

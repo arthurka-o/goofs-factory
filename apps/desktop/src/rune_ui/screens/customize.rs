@@ -215,6 +215,20 @@ pub fn contract_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
         }
     }
     out = out.child(divider(pal));
+    if let Some(visible) = job.viewer_overlay {
+        let label = if visible {
+            "Viewers will see graphics over the stream."
+        } else {
+            "Nothing will appear over the stream."
+        };
+        out = out.child(
+            text(label)
+                .font(UI_SMALL)
+                .color(pal.text_muted)
+                .w_full()
+                .wrap(),
+        );
+    }
     let mut any = false;
     for item in job.active_items() {
         any = true;

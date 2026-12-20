@@ -19,8 +19,8 @@
       "bytes": 1651
     },
     "../harness/prompts/view.md": {
-      "sha256": "0ef1c3311e3b0d6cd8b16c3e388104f47b8bf661d58f9f74de180b00f7c40828",
-      "bytes": 1436
+      "sha256": "239c5e2a40795e6f9002c52c37f8ac86d7996f1e9ff241d12d201ef3f234ecb7",
+      "bytes": 1354
     },
     "../harness/src/metadata.generated.ts": {
       "sha256": "33a43b3e6c59ec732ab578f57d90e5ff6d603c6ab6a231697737e268be727dc5",
