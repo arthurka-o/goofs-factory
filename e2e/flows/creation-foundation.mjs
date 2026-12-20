@@ -37,6 +37,7 @@ export default async function run() {
     assertEqual(interpreted.contract.items.map((item) => item.id), ["item-1", "item-2"], "the server assigns item ids and drops duplicate sentences");
     assertEqual(interpreted.contract.items[0].text, "When a viewer chats, their message is read aloud.", "item text is trimmed");
     assert(interpreted.contract.items[1].outward === true, "the outward mark survives interpretation");
+    assert(interpreted.contract.viewerOverlay === false, "audio alone defaults to no viewer graphics");
 
     const edited = await desktop.rpc("creation.edit", {
       jobId: started.id,
@@ -119,6 +120,7 @@ export default async function run() {
     assert(resumed.stage === "interpreting" && !resumed.result, "an interrupted job resumes at its saved stage");
     const restored = await desktop.rpc("creation.get", { jobId: started.id });
     assert(restored.stage === "interrupted" && restored.contract.acceptanceDigest, "a contract and frozen acceptance survive a restart");
+    assert(restored.contract.viewerOverlay === false, "the approved viewer setting survives edits and restart");
 
     const listed = await desktop.rpc("creation.list");
     assertEqual(listed.jobs.length, 4, "every creation job is listed after restart");

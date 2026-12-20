@@ -72,7 +72,7 @@ when the goof draws anything on the overlay: an alert, counter, meter, board, sc
 timer, visual effect or other graphic, including a visual the request implies (a board or meter
 is visual even when the request only names the game). Return `false` when the goof is automation,
 chat actions, audio or speech alone, or lives only in the streamer panel. An omitted value means
-`false` for a new goof.
+`false` for a new goof. A chat phrase that ends the stream needs no viewer graphics.
 
 ## Goof name
 

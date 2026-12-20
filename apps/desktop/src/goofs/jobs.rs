@@ -5,6 +5,8 @@ use std::collections::BTreeMap;
 use super::error::GoofResult;
 use super::manifest::AuthoringManifest;
 
+pub const EMPTY_VIEW: &str = "export default function View() { return null; }\n";
+
 /// Builds the starter source files of a new goof with the selected display name.
 pub fn starter_files_for(goal: &str, id: &str, name: &str) -> GoofResult<BTreeMap<String, String>> {
     let id_json = serde_json::to_string(id)?;
@@ -79,7 +81,6 @@ export default defineGoof<State>({{
 }});
 "
     );
-    let view = "export default function View() { return null; }\n".to_string();
     let panel = format!(
         "import {{ ui }} from \"@goofs/goof-sdk/panel\";
 
@@ -114,7 +115,7 @@ export default function Panel() {{
     files.insert("state.ts".to_string(), state);
     files.insert("controls.ts".to_string(), controls.to_string());
     files.insert("logic.ts".to_string(), logic);
-    files.insert("view.tsx".to_string(), view);
+    files.insert("view.tsx".to_string(), EMPTY_VIEW.to_string());
     files.insert("panel.tsx".to_string(), panel);
     files.insert("logic.test.ts".to_string(), test.to_string());
     Ok(files)

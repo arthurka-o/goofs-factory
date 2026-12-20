@@ -7,6 +7,7 @@ use crate::goofs::candidate::StageOptions;
 use crate::goofs::error::{GoofError, GoofResult};
 use crate::goofs::fsutil;
 use crate::goofs::hooks::PreviewCapture;
+use crate::goofs::jobs::EMPTY_VIEW;
 use crate::goofs::manifest::AuthoringManifest;
 use crate::goofs::service::GoofService;
 
@@ -32,16 +33,16 @@ pub fn system_prompt(revision: bool) -> String {
     prompt
 }
 
-fn overlay_brief(contract: &Contract) -> &'static str {
+fn overlay_brief(contract: &Contract) -> String {
     match contract.viewer_overlay {
         Some(false) => {
-            "No viewer graphics. Keep view.tsx empty (return null) in every state. Put controls and status in the streamer panel only."
+            format!("No viewer graphics. Put controls and status in the streamer panel only. Keep the entire view module exactly:\n{EMPTY_VIEW}")
         }
         Some(true) => {
-            "Render only the approved viewer graphics on a transparent background. Keep unused pixels transparent."
+            "Render only the approved viewer graphics on a transparent background. Keep unused pixels transparent.".to_string()
         }
         None => {
-            "Preserve the existing viewer presentation unless the approved changes specify otherwise."
+            "Preserve the existing viewer presentation unless the approved changes specify otherwise.".to_string()
         }
     }
 }
@@ -176,19 +177,6 @@ fn review_overlay(
             "The overlay failed to render. Fix the browser preview errors.",
         ));
     }
-    if !viewer_overlay {
-        let manifest = AuthoringManifest::read(source)?;
-        if !manifest.scenes.is_empty()
-            || manifest.permissions.iter().any(|grant| {
-                grant.action == goofs_protocol::PermissionAction::SceneDraw
-                    && grant.effect != goofs_protocol::Effect::Deny
-            })
-        {
-            return Ok(Some(
-                "No viewer graphics were approved. Remove the scene and its drawing permission.",
-            ));
-        }
-    }
     for state in &capture.states {
         let frame = state
             .overlay
@@ -213,6 +201,32 @@ fn review_overlay(
         if frame.opaque_pixels == frame.total_pixels {
             return Ok(Some(
                 "The overlay hides the entire broadcast. Remove the opaque page background and leave room for live video.",
+            ));
+        }
+    }
+    if !viewer_overlay {
+        let manifest = AuthoringManifest::read(source)?;
+        if !manifest.scenes.is_empty()
+            || manifest.permissions.iter().any(|grant| {
+                grant.action == goofs_protocol::PermissionAction::SceneDraw
+                    && grant.effect != goofs_protocol::Effect::Deny
+            })
+        {
+            return Ok(Some(
+                "No viewer graphics were approved. Remove the scene and its drawing permission.",
+            ));
+        }
+        // A conditional view could draw only in states the browser never sampled.
+        let path = fsutil::resolve_confined(source, &manifest.files().view)?;
+        let view = fsutil::read_bounded(&path, fsutil::MAX_FILE_BYTES)?;
+        let compact = |byte: &u8| !byte.is_ascii_whitespace();
+        if !view
+            .into_iter()
+            .filter(compact)
+            .eq(EMPTY_VIEW.bytes().filter(compact))
+        {
+            return Ok(Some(
+                "Use only the supplied empty view module. Conditional views can draw in untested states.",
             ));
         }
     }
