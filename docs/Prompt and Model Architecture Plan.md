@@ -13,7 +13,10 @@ Keep speech independent of the model route.
 3. Keep reasoning disabled for native DeepSeek-Flash conversations until continuation
    data survives the gateway, checkpoints and restart. Compare modes against the catalog
    once Arthur approves real-model evaluation.
-4. Review the diff by scope before committing. Defer GPU simulations, viewer apps and training.
+4. Creation approval records whether viewers see graphics. Verification checks browser preview alpha and rejects debug UI or opaque frames.
+   Nonvisual goofs must keep the empty view in [build.rs](../apps/desktop/src/creation/build.rs).
+   Runtime transparency is checked in [overlay-scene.mjs](../e2e/flows/overlay-scene.mjs). Real-model generation of both cases remains for Arthur to test.
+5. Defer GPU simulations, viewer apps and training.
 
 Read [Product Principles](Product%20Principles.md), [Goof Catalog](Goof%20Catalog.md),
 [Desktop Plan](Desktop%20Plan.md), [Implementation Contracts](Implementation%20Contracts.md)

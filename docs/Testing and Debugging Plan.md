@@ -39,6 +39,10 @@ pnpm check
 pnpm e2e
 ```
 
+Run one desktop flow at a time: concurrent flows share `apps/desktop/resources` and race during resource staging.
+Overlay rendering and empty secret-phrase output are checked by `pnpm e2e overlay-scene`.
+`node scripts/debug.mjs diagnostics latest` includes `overlay.review` pixel counts without screenshots.
+
 For a focused pass, use `pnpm e2e <flow>`. See [desktop.mjs](../e2e/lib/desktop.mjs)
 for profile isolation, [fake-services.mjs](../e2e/lib/fake-services.mjs) for OBS/Twitch,
 and [postgres.mjs](../e2e/lib/postgres.mjs) for `GOOFS_EMBEDDED_POSTGRES_DIR`.
