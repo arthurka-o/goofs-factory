@@ -1,10 +1,32 @@
 # Prompt and model architecture — implementation handoff
 
-**Resume here.** Implementation `c7087c1`, UI checks `a6f4ee3`. Continue from the ledger.
-Branch `overnight/desktop-rewrite`, baseline `8988d55`, web reference `8300f57`.
-Check `git status -sb` and the ledger before assigning work. At each wave boundary and
-before compaction record commits, checks actually run, blockers and next unclaimed task here.
-This file is the handoff; temporary swarm reports and chat transcripts are optional.
+**Resume here. Authoritative status — this section supersedes older ledger entries.**
+Implementation baseline `54c35a4` (before this handoff doc commit), not necessarily current
+HEAD, plus the uncommitted working diff; preserve all edits. The 10 preexisting
+executable mode changes remain, and `packages/harness/dist/sidecar.mjs` now also has content
+changes. Branch `overnight/desktop-rewrite`, baseline `8988d55`, web reference `8300f57`.
+This is Arthur's local machine only: the local managed server already holds MiniMax
+DeepSeek-Flash credentials, the desktop defaults to Managed, and no second direct key is
+needed (this corrects earlier direct-only advice). Arthur manually tests real models and
+restarts. No paid or live provider/OBS tests, and no push.
+
+Next tasks, in priority order:
+1. **OBS `stream.stop` is requested and in progress, UNVERIFIED.** The gate in
+   `apps/desktop/src/instances.rs`/`desktop.rs` and `e2e/fixtures/obs-stream-stop` are now
+   on disk; verify them and finish any missing wiring. Studio arm UI tests remain pending.
+   Exercise fake OBS only. Require scoped default disarm, one-shot use, reset lifecycle,
+   no undo/retry, and mode/permissions checks.
+2. **Rerun full check and focused tests.** Managed restore, keyless synthetic
+   `desktop-server`, `live-integrations` and `rune-ui` focused tests passed before later
+   UI/OBS work. Wrapped narrow card with `assertNoOverflow` `creation-flow` passed. A screen
+   audit flagged Studio 900; widgets/cards/Studio and settled geometry fixes still need a
+   rerun. Current status is not 17/17; the previous 17/17 predates managed support.
+3. **Independent review and clean scoped commits.**
+4. Deferred: GPU simulations and viewer app/training are not priorities; manual streamer
+   control stays the default.
+
+See [Testing and Debugging Plan](Testing%20and%20Debugging%20Plan.md), section
+"Resume verification", for the rerun commands and evidence.
 
 Read [Product Principles](Product%20Principles.md), [Goof Catalog](Goof%20Catalog.md),
 [Desktop Plan](Desktop%20Plan.md), [Implementation Contracts](Implementation%20Contracts.md)
@@ -99,29 +121,25 @@ for coding. Bring architecture changes back to Arthur.
 | W5 — evaluation | Partial | 16 scripted cases check real prompt assembly and result handling, not live model quality or all builds. |
 | W6 — independent review | Partial | Three excerpt reviews: approval identity, partial usage and unsupported continuation. Complete recovery checks below. |
 
-**Decision.** Project local only. All in-app LLM calls use direct MiniMax DeepSeek-Flash
-for now; TTS stays independent. No managed deployment. Arthur tests real goofs manually.
+**Decision.** Project local only. The desktop defaults to the local managed server,
+which already holds MiniMax DeepSeek-Flash credentials; no second direct key is needed.
+TTS stays independent. No paid/live deployment. Arthur tests real goofs manually.
 
-**Verification.** `node scripts/check.mjs` passed on `acd37ea`. Fresh single-job `/target`
-build (`CARGO_TARGET_DIR=/target`, `CARGO_HOME=/target/cargo-home`, `CARGO_BUILD_JOBS=1`,
-`CARGO_INCREMENTAL=0`, `CARGO_PROFILE_DEV_DEBUG=0`) and normal
-`node scripts/stage-resources.mjs` cache checks passed. Regression: all 17 flows passed
-with `node e2e/run.mjs` under genuine nested Debian Bubblewrap 0.8.0, synthetic loopback
-providers only; `security-behavior.mjs` passed first. Fresh binaries:
-`/target/debug/goofs-factory`, `/target/debug/goofs-server` and
-`/target/e2e-release-target/debug/goofs-factory`. Runner pointers: verified
-`/scratch/goofs-bubblewrap-apt/root/usr/bin/bwrap`, outer runner
-`/scratch/goofs-outer/outer-exec.sh`, `GOOFS_SERVER_BIN=/target/debug/goofs-server`,
+**Current verification.** The top "Resume here" section is authoritative. Older 17/17
+synthetic runs predate managed support. Runner pointers remain:
+`/scratch/goofs-bubblewrap-apt/root/usr/bin/bwrap`, `/scratch/goofs-outer/outer-exec.sh`,
+`GOOFS_SERVER_BIN=/target/debug/goofs-server`,
 `LD_LIBRARY_PATH=/target/audit/sysroot/usr/lib/x86_64-linux-gnu`,
 `PLAYWRIGHT_BROWSERS_PATH=/target/audit/pw-browsers`, and
-`GOOFS_EMBEDDED_POSTGRES_DIR=/target/audit/pg/package`.
+`GOOFS_EMBEDDED_POSTGRES_DIR=/target/audit/pg/package`. See
+[Testing and Debugging Plan](Testing%20and%20Debugging%20Plan.md) "Resume verification".
 
 **Scope limits.** Seeded SQLite checkpoints and scripted restart tests cover seeded and
 scripted recovery paths, not native crash recovery. Scripted catalog and synthetic-provider
 tests check prompt assembly, fixed route/model wire format and result handling, not real
-model quality or all builds. Arthur tests real goofs manually. Pending: interruption at
-each durable boundary in a synthetic multi-call build, representative catalog builds and
-revisions with independent assertions, and native crash-recovery coverage.
+model quality or all builds. Arthur tests real goofs manually. Pending: representative
+catalog builds and revisions with independent assertions, native crash-recovery coverage,
+and interruption at each durable boundary in a synthetic multi-call build.
 
 ### W0–W1: establish the boundaries first
 

@@ -4,6 +4,31 @@ Status: Slice A and Slice B implemented, plus creation diagnostics and benchmark
 
 Read with: `AGENTS.md`, `docs/Desktop Plan.md` (Testing), and `docs/Implementation Contracts.md` (Goofs, SQLite, test RPC). Current commands are in `node scripts/debug.mjs --help` and `.opencode/skills/goofs-dev/SKILL.md`.
 
+## Resume verification
+
+Last verified state: `node scripts/check.mjs` and all 17 flows of `node e2e/run.mjs` passed with fresh binaries and synthetic loopback providers only (no live services, credentials, or user profiles). The last 17/17 run predates Managed restoration, layout and OBS work. Newest OBS changes are unbuilt and untested; latest Studio layout changes still require test.
+
+Run from `/home/arthur/dev/goofs-factory`; rebuild staging/harness outside the wrapper because it mounts the repo read-only, and use the wrapper for checks, builds, and tests:
+
+```bash
+node packages/harness/scripts/build.mjs
+node scripts/stage-resources.mjs
+/scratch/goofs-outer/outer-exec.sh node scripts/check.mjs
+/scratch/goofs-outer/outer-exec.sh /bin/bash -c '
+set -euo pipefail
+cargo build -p goofs-desktop --no-default-features --features headless,test-tooling,rune-ui
+cargo build -p goofs-server
+CARGO_TARGET_DIR=/target/e2e-release-target cargo build -p goofs-desktop --no-default-features --features headless'
+for flow in security-behavior rune-ui creation-flow live-integrations desktop-server; do
+  /scratch/goofs-outer/outer-exec.sh node e2e/run.mjs "$flow"
+done
+/scratch/goofs-outer/outer-exec.sh node e2e/run.mjs
+```
+
+The wrapper supplies genuine nested signed Debian Bubblewrap 0.8.0 (`/scratch/goofs-bubblewrap-apt/root/usr/bin/bwrap`, package `bookworm 0.8.0-2+deb12u1` from authenticated apt metadata) at `/usr/bin/bwrap` while desktop sidecar isolation stays unmodified. It sets `/target` cargo (`CARGO_HOME=/target/cargo-home`, `CARGO_TARGET_DIR=/target`, `CARGO_BUILD_JOBS=1`, `CARGO_INCREMENTAL=0`, `CARGO_PROFILE_DEV_DEBUG=0`, `CARGO_NET_OFFLINE=true`, `RUSTUP_HOME=/usr/local/rustup`), fresh binaries `/target/debug/goofs-factory`, `/target/debug/goofs-server`, `/target/e2e-release-target/debug/goofs-factory`, browser env `LD_LIBRARY_PATH=/target/audit/sysroot/usr/lib/x86_64-linux-gnu`, `PLAYWRIGHT_BROWSERS_PATH=/target/audit/pw-browsers`, and PostgreSQL `GOOFS_EMBEDDED_POSTGRES_DIR=/target/audit/pg/package`. Tests use only loopback fakes from [`e2e/lib/fake-services.mjs`](../e2e/lib/fake-services.mjs); staging and cache rules live in [`scripts/stage-resources.mjs`](../scripts/stage-resources.mjs), [`scripts/check.mjs`](../scripts/check.mjs), and [`e2e/lib/desktop.mjs`](../e2e/lib/desktop.mjs). Do not set `GOOFS_E2E_NO_BUILD` with stale binaries.
+
+Fallback if `/scratch/goofs-outer` or `/scratch/goofs-bubblewrap-apt` is gone: recreate the worker-owned signed apt extraction/wrapper (or use another disposable root-capable Linux VM/CI with distro `bubblewrap` at `/usr/bin/bwrap`), ensure `/scratch/goofs-outer/{tmp/{home,config,cache,data},repo-target}` exists, and export the same environment above. Supported Bubblewrap paths are in [`apps/desktop/src/sidecar.rs`](../apps/desktop/src/sidecar.rs).
+
 ## 0. Release posture
 
 - **In before release:** the debug CLI, committed scenarios, the agent skill, creation diagnostics/metrics, audio/overlay helpers, live smoke, and the non-crazy migration work in Slice A and Slice B.
@@ -131,6 +156,13 @@ When the OpenCode-style background server lands:
 - Structured log filtering (`run=`, `role=server|client`), log tail/tee, service start/stop/restart in dev.
 - Session/goof export/import with sanitisation for seeding and reproducing real state.
 - Dedicated debug endpoints (read-only inspection, cache eviction, heap/dump) gated to dev builds.
+
+### 6.9 Test runtime speed (low priority, deferred)
+
+- Profile first: measure per flow, build, stage, browser startup and individual UI actions across `e2e/run.mjs`, `e2e/lib/*` and `scripts/debug.mjs` scenarios (`scripts/debug/scenarios/`), recording wall time and peak memory before changing anything.
+- Reuse fresh build outputs and staged inputs only while invalidated by source/config/manifest changes, through `ensureDesktopBuilt`, `ensureResourcesStaged` and `linkProfileResources` in `e2e/lib/desktop.mjs`; bind parallel independent flows by RAM/CPU and stop flows from launching competing builds.
+- Reuse isolated infrastructure across flows while preserving per-flow profile, ports, credentials and database separation; real isolation and all normal full gates stay unchanged.
+- Run only affected flows while iterating; run the complete suite at integration checkpoints. Acceptance requires equal scenario/action coverage plus before/after wall time and peak memory measurements.
 
 ## 7. Decisions
 

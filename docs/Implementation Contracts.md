@@ -27,7 +27,9 @@ Canonical definitions in `packages/protocol/src/*.ts` using Effect Schema v4 (im
 
 `generate --check` regenerates in memory and exits 1 on any byte difference. Bounded subset: no
 regex, explicit numeric/string/array/object limits, unknown keywords rejected, canonical JSON
-(sorted object keys, no whitespace) for fingerprints.
+(sorted object keys, no whitespace) for fingerprints. Generated gateway protocol: canonical
+`packages/protocol/src/server.ts` emits `WireServer.schema.json`, OpenAPI and Rust bindings
+under `packages/protocol/generated/` and `packages/protocol/rust/src/generated/`.
 
 Contract families:
 
@@ -117,10 +119,13 @@ JSON-RPC, kill tree), `core` (application state/service facade), `rune_ui` (Rune
   multiplexed EventSub WS, Helix calls for polls/predictions/channel points/chat/etc, explicit
   scopes; OBS obs-websocket 5 client (`ws://127.0.0.1:4455` configurable, password local),
   allowlisted reads/writes/subscriptions, normalized result enum, offline neutral reads, rate
-  limits, per-instance write mode, confirmed-write revert journal; TTS and LLM with BYOK direct
-  calls, local open-source TTS catalog/installer, vendor usage adapters/local counting fallback,
-  managed gateway via desktop app session, local budget/run limits. Fakes selected by test
-  mode/config (never in release env).
+  limits, per-instance write mode, confirmed-write revert journal, and irreversible `stream.stop`
+  (no undo/retry); both OBS stop and journal recovery are pending verification. TTS and LLM:
+  desktop defaults to Managed through the local managed server (already holds MiniMax
+  DeepSeek-Flash credentials); direct MiniMax BYOK remains optional, not required. Local
+  open-source TTS catalog/installer, vendor usage adapters/local counting fallback, managed
+  gateway via desktop app session, local budget/run limits. Fakes selected by test mode/config
+  (never in release env).
 - Local loopback server: stable per-install port saved in profile (fallback port + re-pair URL
   when occupied; `--port 0` only in test mode), 0600 service files, HMAC tickets, short-lived
   single-use pairing codes, exact Host/Origin/Sec-Fetch-Site checks, no state-changing GET, strict

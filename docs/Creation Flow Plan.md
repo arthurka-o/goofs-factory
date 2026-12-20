@@ -136,12 +136,12 @@ Use the existing durable Rust agent session engine instead of adding a second lo
   - No shell, no network, no `apply_goof`; apply is delivery's job.
   - Writes/deletes/moves inside the candidate workspace are allowed without per-tool prompts (contract approval is consent).
   - Acceptance test path is denied for `write_file`, `delete`, `move`; reading it is allowed.
-- Build prompt includes contract items + full frozen test source + authoring reference + the exact JSON tool contract. The current broker omits tool schemas from its system prompt; add a compact schema/grammar for every allowed tool.
+- Build prompt includes contract items + full frozen test source + authoring reference. Scoped tools and `finish` come from native definitions in `apps/desktop/src/agent/tools.rs` (`WorkspaceTool`); keep the prompt free of hand-written JSON grammar.
 - Agent loop:
   - Model calls tools and runs `validate_goof`/`test_goof` itself.
   - Step budget and total output-token budget are enforced per session (start with 24 steps and 96k output; constants in one place).
   - Last allowed step disables tools and asks for a summary, as in OpenCode's runner.
-  - When the model stops or budget ends, the external verifier runs:
+  - `finish` requests verification; a plain stop or budget end does not automatically verify. The deterministic verifier runs on finish (`apps/desktop/src/creation/service.rs`, `build.rs::verify_candidate_for`):
     - test file digest equals frozen digest;
     - all contract items have a passing scenario;
     - candidate static checks and scenario tests pass;
@@ -199,7 +199,7 @@ Do not take:
 ### D. Build agent and verifier
 
 - [x] D1. Add per-session workspace root + permission policy overlay to `AgentService`/`WorkspaceTools` so a build session is confined to the staged candidate source with autonomous writes, denied apply/shell, and denied mutation of the acceptance test path. Add `SessionKind::Build` or equivalent scoped-session constructor.
-- [x] D2. Add `finish/report` tool (`summary`, `caveats`) and validate model tool calls against the compact tool schema in the build prompt. Fix the broker prompt so allowed tool JSON shapes are explicit.
+- [x] D2. Add `finish` tool (`summary`, `caveats`) and validate tool calls against the native scoped `WorkspaceTool` definitions in `apps/desktop/src/agent/tools.rs`.
 - [x] D3. Add step budget, total output-token cap, last-step tool disabling/summary, and a durable stopping reason to `agent/service.rs` turn loop; keep existing sessions' behavior unchanged.
 - [x] D4. Add tool-result truncation helper (lines/bytes preview marker) and apply it to `read_file`, listings and `test_goof` results.
 - [x] D5. Implement verifier: frozen digest equality, scenario coverage, candidate static validation, scenario test run through the existing Rust runner; return per-item failures and a failure signature.
