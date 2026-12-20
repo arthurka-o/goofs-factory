@@ -1,32 +1,19 @@
 # Prompt and model architecture — implementation handoff
 
-**Resume here. Authoritative status — this section supersedes older ledger entries.**
-Implementation baseline `54c35a4` (before this handoff doc commit), not necessarily current
-HEAD, plus the uncommitted working diff; preserve all edits. The 10 preexisting
-executable mode changes remain, and `packages/harness/dist/sidecar.mjs` now also has content
-changes. Branch `overnight/desktop-rewrite`, baseline `8988d55`, web reference `8300f57`.
-This is Arthur's local machine only: the local managed server already holds MiniMax
-DeepSeek-Flash credentials, the desktop defaults to Managed, and no second direct key is
-needed (this corrects earlier direct-only advice). Arthur manually tests real models and
-restarts. No paid or live provider/OBS tests, and no push.
+**Resume here.** Inspect `git status` and the working diff on `overnight/desktop-rewrite`.
+Arthur runs real goofs and controls restarts. Use isolated synthetic providers for verification.
+The local managed server holds the MiniMax credentials; select Managed on the desktop.
+Keep speech independent of the model route.
 
-Next tasks, in priority order:
-1. **OBS `stream.stop` is requested and in progress, UNVERIFIED.** The gate in
-   `apps/desktop/src/instances.rs`/`desktop.rs` and `e2e/fixtures/obs-stream-stop` are now
-   on disk; verify them and finish any missing wiring. Studio arm UI tests remain pending.
-   Exercise fake OBS only. Require scoped default disarm, one-shot use, reset lifecycle,
-   no undo/retry, and mode/permissions checks.
-2. **Rerun full check and focused tests.** Managed restore, keyless synthetic
-   `desktop-server`, `live-integrations` and `rune-ui` focused tests passed before later
-   UI/OBS work. Wrapped narrow card with `assertNoOverflow` `creation-flow` passed. A screen
-   audit flagged Studio 900; widgets/cards/Studio and settled geometry fixes still need a
-   rerun. Current status is not 17/17; the previous 17/17 predates managed support.
-3. **Independent review and clean scoped commits.**
-4. Deferred: GPU simulations and viewer app/training are not priorities; manual streamer
-   control stays the default.
-
-See [Testing and Debugging Plan](Testing%20and%20Debugging%20Plan.md), section
-"Resume verification", for the rerun commands and evidence.
+1. For a creation failure, start with `node scripts/debug.mjs diagnostics latest`.
+   Follow the request ID across desktop and gateway; distinguish model retries from
+   transport retries after authentication refresh. See [Testing and Debugging Plan](Testing%20and%20Debugging%20Plan.md).
+2. Exercise stream-stop permissions, one-shot arming and stale approvals with fake OBS in
+   `e2e/flows/live-integrations.mjs`. Check Studio controls and geometry in `e2e/flows/rune-ui.mjs`.
+3. Keep reasoning disabled for native DeepSeek-Flash conversations until continuation
+   data survives the gateway, checkpoints and restart. Compare modes against the catalog
+   once Arthur approves real-model evaluation.
+4. Review the diff by scope before committing. Defer GPU simulations, viewer apps and training.
 
 Read [Product Principles](Product%20Principles.md), [Goof Catalog](Goof%20Catalog.md),
 [Desktop Plan](Desktop%20Plan.md), [Implementation Contracts](Implementation%20Contracts.md)
@@ -79,6 +66,9 @@ remain unverified. Separate these unknowns from local findings.
   [thinking mode](https://api-docs.deepseek.com/guides/thinking_mode) for the actual route.
   Thinking with tools can require replay of `reasoning_content`; counting characters is
   insufficient. Keep the provider's private fields out of reports and user-facing history.
+- Trace failing attempts with `node scripts/debug.mjs diagnostics latest` and the local telemetry
+  section of `docs/Testing and Debugging Plan.md`. Check the gateway's effective effort before
+  comparing reasoning modes; exercise continuation and recovery against the reference goofs.
 - Web comparisons: `git show 8300f57:packages/harness/src/model.ts` separates answers from
   chat; `prompts.ts` rejects missing inputs. See `docs/harness/{knowledge-base,use-cases}.md`
   and `apps/runtime/scripts/batteries/` at that revision. Borrow the behaviour, not the web
@@ -124,15 +114,6 @@ for coding. Bring architecture changes back to Arthur.
 **Decision.** Project local only. The desktop defaults to the local managed server,
 which already holds MiniMax DeepSeek-Flash credentials; no second direct key is needed.
 TTS stays independent. No paid/live deployment. Arthur tests real goofs manually.
-
-**Current verification.** The top "Resume here" section is authoritative. Older 17/17
-synthetic runs predate managed support. Runner pointers remain:
-`/scratch/goofs-bubblewrap-apt/root/usr/bin/bwrap`, `/scratch/goofs-outer/outer-exec.sh`,
-`GOOFS_SERVER_BIN=/target/debug/goofs-server`,
-`LD_LIBRARY_PATH=/target/audit/sysroot/usr/lib/x86_64-linux-gnu`,
-`PLAYWRIGHT_BROWSERS_PATH=/target/audit/pw-browsers`, and
-`GOOFS_EMBEDDED_POSTGRES_DIR=/target/audit/pg/package`. See
-[Testing and Debugging Plan](Testing%20and%20Debugging%20Plan.md) "Resume verification".
 
 **Scope limits.** Seeded SQLite checkpoints and scripted restart tests cover seeded and
 scripted recovery paths, not native crash recovery. Scripted catalog and synthetic-provider

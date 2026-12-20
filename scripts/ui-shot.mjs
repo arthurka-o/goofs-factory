@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { copyProfile } from "./debug/desktop.mjs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -41,7 +42,8 @@ export function cargoEnv() {
 }
 
 export function shotBinary() {
-  const binary = process.env.GOOFS_DESKTOP_BIN || join(repoRoot, "target", "debug", "goofs-factory");
+  const target = resolve(repoRoot, process.env.CARGO_TARGET_DIR || "target");
+  const binary = process.env.GOOFS_DESKTOP_BIN || join(target, "debug", "goofs-factory");
   if (process.env.GOOFS_UI_SHOT_NO_BUILD !== "1") {
     const built = spawnSync("cargo", ["build", "-p", "goofs-desktop", "--no-default-features", "--features", "headless,test-tooling,rune-ui,tooling"], {
       cwd: repoRoot, env: cargoEnv(), stdio: "inherit",
@@ -139,7 +141,7 @@ export function runCli(rawArgs = process.argv.slice(2)) {
     if (!existsSync(join(sourceProfile, "service.json"))) throw new Error("profile not found: " + sourceProfile);
     rmSync(workProfile, { recursive: true, force: true });
     mkdirSync(workProfile, { recursive: true });
-    cpSync(sourceProfile, workProfile, { recursive: true, verbatimSymlinks: true });
+    copyProfile(sourceProfile, workProfile);
   }
   const outputs = [];
   for (const name of screens) {

@@ -4,30 +4,44 @@ Status: Slice A and Slice B implemented, plus creation diagnostics and benchmark
 
 Read with: `AGENTS.md`, `docs/Desktop Plan.md` (Testing), and `docs/Implementation Contracts.md` (Goofs, SQLite, test RPC). Current commands are in `node scripts/debug.mjs --help` and `.opencode/skills/goofs-dev/SKILL.md`.
 
+## Local diagnostic telemetry
+
+Start with `node scripts/debug.mjs diagnostics latest` or replace `latest` with the creation job ID.
+Use `creation show <id> --trace` for durable job history. See `node scripts/debug.mjs --help` for profile overrides.
+
+1. Follow the job through the candidate and agent session to the actual gateway request ID. Use
+   the reservation log reference to locate a provider failure. Preserve separate attempts.
+2. Record timings, counts, limits and failure categories at the model, tool and checker boundaries.
+   For rejected responses, identify the offending field and compare the measured size with the bound.
+3. Keep metadata on this machine for the current UTC day and the preceding two days. Set
+   `GOOFS_DIAGNOSTICS=0` for each process to opt out. Retention covers these files only;
+   the job database, launcher logs and OpenCode error bridge have separate lifetimes.
+4. Set `GOOFS_DIAGNOSTIC_CONTENT=1` on the desktop only for a supervised run with a non-secret
+   brief. Treat `<profile>/diagnostics/content-*.jsonl` as private: filtering is heuristic. The CLI
+   reads metadata only. Startup and UTC day rollover on write prune prior days' excerpts.
+5. Set `GOOFS_SERVER_DIAGNOSTICS_DIR` to a dedicated private directory for a custom gateway.
+   Pass that same path to `diagnostics --server-dir`. See `apps/diagnostics.rs` for storage limits.
+6. Verify with `e2e/flows/{server,desktop-server,creation-flow}.mjs`: use isolated profiles and synthetic
+   vendors, reproduce the invalid response, check correlation and expiry, and check for sensitive data
+   in the files as well as in the CLI output.
+
 ## Resume verification
 
-Last verified state: `node scripts/check.mjs` and all 17 flows of `node e2e/run.mjs` passed with fresh binaries and synthetic loopback providers only (no live services, credentials, or user profiles). The last 17/17 run predates Managed restoration, layout and OBS work. Newest OBS changes are unbuilt and untested; latest Studio layout changes still require test.
-
-Run from `/home/arthur/dev/goofs-factory`; rebuild staging/harness outside the wrapper because it mounts the repo read-only, and use the wrapper for checks, builds, and tests:
+Run from the repository root with Bubblewrap available to the checker
+([sidecar.rs](../apps/desktop/src/sidecar.rs)). Use a dedicated Cargo target to keep
+test binaries separate from the desktop launcher. Leave build detection enabled.
 
 ```bash
+export CARGO_TARGET_DIR="$PWD/target/sidecar-e2e"
 node packages/harness/scripts/build.mjs
 node scripts/stage-resources.mjs
-/scratch/goofs-outer/outer-exec.sh node scripts/check.mjs
-/scratch/goofs-outer/outer-exec.sh /bin/bash -c '
-set -euo pipefail
-cargo build -p goofs-desktop --no-default-features --features headless,test-tooling,rune-ui
-cargo build -p goofs-server
-CARGO_TARGET_DIR=/target/e2e-release-target cargo build -p goofs-desktop --no-default-features --features headless'
-for flow in security-behavior rune-ui creation-flow live-integrations desktop-server; do
-  /scratch/goofs-outer/outer-exec.sh node e2e/run.mjs "$flow"
-done
-/scratch/goofs-outer/outer-exec.sh node e2e/run.mjs
+pnpm check
+pnpm e2e
 ```
 
-The wrapper supplies genuine nested signed Debian Bubblewrap 0.8.0 (`/scratch/goofs-bubblewrap-apt/root/usr/bin/bwrap`, package `bookworm 0.8.0-2+deb12u1` from authenticated apt metadata) at `/usr/bin/bwrap` while desktop sidecar isolation stays unmodified. It sets `/target` cargo (`CARGO_HOME=/target/cargo-home`, `CARGO_TARGET_DIR=/target`, `CARGO_BUILD_JOBS=1`, `CARGO_INCREMENTAL=0`, `CARGO_PROFILE_DEV_DEBUG=0`, `CARGO_NET_OFFLINE=true`, `RUSTUP_HOME=/usr/local/rustup`), fresh binaries `/target/debug/goofs-factory`, `/target/debug/goofs-server`, `/target/e2e-release-target/debug/goofs-factory`, browser env `LD_LIBRARY_PATH=/target/audit/sysroot/usr/lib/x86_64-linux-gnu`, `PLAYWRIGHT_BROWSERS_PATH=/target/audit/pw-browsers`, and PostgreSQL `GOOFS_EMBEDDED_POSTGRES_DIR=/target/audit/pg/package`. Tests use only loopback fakes from [`e2e/lib/fake-services.mjs`](../e2e/lib/fake-services.mjs); staging and cache rules live in [`scripts/stage-resources.mjs`](../scripts/stage-resources.mjs), [`scripts/check.mjs`](../scripts/check.mjs), and [`e2e/lib/desktop.mjs`](../e2e/lib/desktop.mjs). Do not set `GOOFS_E2E_NO_BUILD` with stale binaries.
-
-Fallback if `/scratch/goofs-outer` or `/scratch/goofs-bubblewrap-apt` is gone: recreate the worker-owned signed apt extraction/wrapper (or use another disposable root-capable Linux VM/CI with distro `bubblewrap` at `/usr/bin/bwrap`), ensure `/scratch/goofs-outer/{tmp/{home,config,cache,data},repo-target}` exists, and export the same environment above. Supported Bubblewrap paths are in [`apps/desktop/src/sidecar.rs`](../apps/desktop/src/sidecar.rs).
+For a focused pass, use `pnpm e2e <flow>`. See [desktop.mjs](../e2e/lib/desktop.mjs)
+for profile isolation, [fake-services.mjs](../e2e/lib/fake-services.mjs) for OBS/Twitch,
+and [postgres.mjs](../e2e/lib/postgres.mjs) for `GOOFS_EMBEDDED_POSTGRES_DIR`.
 
 ## 0. Release posture
 

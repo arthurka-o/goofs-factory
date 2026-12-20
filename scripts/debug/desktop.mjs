@@ -16,6 +16,15 @@ export function defaultLogPath() {
   return join(state, "goofs-factory-launch.log");
 }
 
+export function copyProfile(source, dir) {
+  const diagnosticsDir = resolve(source, "diagnostics");
+  cpSync(source, dir, {
+    recursive: true,
+    verbatimSymlinks: true,
+    filter: (entry) => resolve(entry) !== diagnosticsDir,
+  });
+}
+
 export function prepareProfile(mode, options = {}) {
   const value = mode ?? "new";
   if (value === "new") {
@@ -28,7 +37,7 @@ export function prepareProfile(mode, options = {}) {
     }
     const dir = tempDir(options.prefix ?? "goofs-debug-copy-");
     rmSync(dir, { recursive: true, force: true });
-    cpSync(source, dir, { recursive: true, verbatimSymlinks: true });
+    copyProfile(source, dir);
     return { dir, owned: true, mode: "copy" };
   }
   const dir = resolve(value);
