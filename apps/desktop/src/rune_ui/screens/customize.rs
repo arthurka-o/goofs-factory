@@ -386,13 +386,41 @@ pub fn outcome_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
         let narrow_pending = state.is_pending(&format!("creation-narrow:{}", job.id));
         let cancel_id = job.id.clone();
         let cancel_pending = state.is_pending(&format!("creation-cancel:{}", job.id));
-        let mut out = titled_card(pal, "Part of that is not buildable", Some(&reason));
+        let mut out = titled_card(pal, "Part of that is not buildable", None)
+            .key("creation-narrow-card")
+            .min_w(0.0)
+            .child(
+                text(reason.as_str())
+                    .key("creation-narrow-reason")
+                    .font(UI_SMALL)
+                    .color(pal.text_muted)
+                    .w_full()
+                    .min_w(0.0)
+                    .wrap(),
+            );
         if !dropped.is_empty() {
-            out = out.child(status_dot(
-                pal,
-                &format!("Left out: {dropped}"),
-                Tone::Warning,
-            ));
+            out = out.child(
+                row()
+                    .w_full()
+                    .min_w(0.0)
+                    .gap(6.0)
+                    .items_start()
+                    .child(
+                        el().size(7.0, 7.0)
+                            .shrink()
+                            .radius(999.0)
+                            .fill(Tone::Warning.fg(pal)),
+                    )
+                    .child(
+                        text(format!("Left out: {dropped}"))
+                            .key("creation-narrow-dropped")
+                            .font(UI_SMALL)
+                            .color(pal.text_muted)
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .wrap(),
+                    ),
+            );
         }
         if !buildable.is_empty() {
             out = out.child(

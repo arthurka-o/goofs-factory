@@ -514,6 +514,7 @@ impl Ui {
     /// Focuses one goof and opens its studio.
     pub fn open_goof(&mut self, goof_id: &str) {
         self.cancel_goof_rename();
+        self.focus.instance_id = None;
         let creation_id = self.creation_for_goof(goof_id);
         self.focus.goof_id = Some(goof_id.to_string());
         self.focus.session_id = None;

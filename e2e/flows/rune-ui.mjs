@@ -1,7 +1,7 @@
-import { writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { startDesktop } from "../lib/desktop.mjs";
-import { assert, sha256Hex, waitFor } from "../lib/util.mjs";
+import { repoRoot, startDesktop } from "../lib/desktop.mjs";
+import { assert, assertNoOverflow, sha256Hex, waitFor } from "../lib/util.mjs";
 import { buildZip, readZip } from "../lib/zip.mjs";
 
 export default async function run() {
@@ -167,10 +167,30 @@ export default async function run() {
     const aiPage = await openSettings("AI service");
     const aiText = aiPage.texts.join("\n");
     assert(aiText.includes("MiniMax") && aiText.includes("DeepSeek-Flash"), "AI service shows the fixed MiniMax DeepSeek-Flash provider and model");
-    assert(aiText.includes("No MiniMax API key is stored yet"), "AI service reports MiniMax key availability without a stored key");
+    assert(aiPage.elements.some((element) => element.testId === "llm-mode-managed" && element.name === "Managed") && aiPage.elements.some((element) => element.testId === "llm-mode-byok" && element.name === "Direct MiniMax key"), "AI service exposes Managed and Direct MiniMax mode controls");
     assert(!aiText.includes("Models, provider keys and reasoning stay on the server"), "AI service does not claim language model calls stay on the server");
     assert(!aiPage.elements.some((element) => element.role === "button" && ["OpenAI", "Anthropic", "OpenRouter", "gpt-4o-mini"].includes(element.name)), "AI service offers no alternate LLM provider or model selection");
-    assert(aiPage.texts.includes("Sign out"), "AI service exposes the separate server account actions");
+    assert(aiText.includes("No local API key is needed"), "Managed AI service requires no local API key");
+    assert(!aiText.includes("No MiniMax API key is stored yet"), "Managed AI service does not use local key readiness");
+    assert(!aiPage.elements.some((element) => element.role === "button" && element.name === "Save key"), "Managed AI service hides the local key form");
+    assert(aiText.includes("Sign in to your server account below to use the managed gateway"), "Managed AI readiness follows the local gateway account session");
+    assert(aiPage.elements.some((element) => element.role === "button" && element.name === "Sign in") && aiPage.elements.some((element) => element.role === "button" && element.name === "Sign out"), "Managed AI service exposes server account actions");
+    await desktop.rpc("ui.click", { target: "testid:llm-mode-byok" });
+    const directPage = await waitSnapshot((snap) => snap.settingsPage === "AI service" && snap.texts.includes("No MiniMax API key is stored yet"), "AI service switches to direct MiniMax key");
+    const directText = directPage.texts.join("\n");
+    assert(directText.includes("No MiniMax API key is stored yet") && directPage.elements.some((element) => element.role === "button" && element.name === "Save key"), "Direct AI service exposes MiniMax key availability and save");
+    assert(!directText.includes("No local API key is needed"), "Direct AI service does not claim to be managed");
+    await openSettings("TTS");
+    const persistedDirect = await openSettings("AI service");
+    assert(persistedDirect.texts.join("\n").includes("No MiniMax API key is stored yet") && persistedDirect.elements.some((element) => element.role === "button" && element.name === "Save key"), "Direct AI service selection persists after leaving settings");
+    await desktop.rpc("ui.click", { target: "testid:llm-mode-managed" });
+    const managedAgain = await waitSnapshot((snap) => snap.settingsPage === "AI service" && snap.texts.join("\n").includes("No local API key is needed"), "AI service switches back to Managed");
+    const managedAgainText = managedAgain.texts.join("\n");
+    assert(managedAgainText.includes("No local API key is needed") && !managedAgainText.includes("No MiniMax API key is stored yet"), "Managed AI service needs no local API key after switching back");
+    assert(managedAgain.elements.some((element) => element.role === "button" && element.name === "Sign in") && managedAgain.elements.some((element) => element.role === "button" && element.name === "Sign out"), "Managed AI service restores server account actions after switching back");
+    await openSettings("Library & Updates");
+    const persistedManaged = await openSettings("AI service");
+    assert(persistedManaged.texts.join("\n").includes("No local API key is needed") && !persistedManaged.elements.some((element) => element.role === "button" && element.name === "Save key"), "Managed AI service selection persists after leaving settings");
     await desktop.rpc("ui.click", { target: "Sign out" });
     const signOutConfirm = await waitSnapshot((snap) => snap.confirm && snap.confirm.title.includes("Sign out") ? snap : null, "Sign out confirmation");
     assert(signOutConfirm.toasts.filter((toast) => toast.title === "Signed out").length === 0, "Sign out waits for confirmation before sending the command");
@@ -245,27 +265,63 @@ export default async function run() {
       await desktop.rpc("ui.key", { key: "Enter" });
       return waitSnapshot((snap) => snap.screen === screen && snap.palette === false ? snap : null, "palette navigates to " + label, timeout);
     };
-    for (const page of ["Dashboard", "Library", "Goof Studio", "Settings"]) {
+    for (const page of ["Dashboard", "Workbench", "Library", "Goof Studio", "Settings"]) {
       await paletteGo("Go to " + page, page);
     }
 
-    const settledViewport = async (label) => waitFor(async () => {
-      const current = await snapshot(120);
-      return current.viewport && current.viewport.right <= current.viewport.width + 0.5 ? current : null;
-    }, { timeout: 5000, interval: 100, label });
-
-    const showAtWidth = async (label, expected) => {
-      await desktop.rpc("ui.key", { key: "cmd+p" });
-      await waitSnapshot((snap) => snap.palette === true ? snap : null, "palette opens for " + label);
-      await desktop.rpc("ui.setInput", { key: "palette", value: "Go to " + label });
-      await waitSnapshot((snap) => snap.paletteQuery === "Go to " + label && snap.paletteLabel === "Go to " + label ? snap : null, "palette filters to Go to " + label);
-      await desktop.rpc("ui.key", { key: "Enter" });
+    const geometrySignature = (snap) => JSON.stringify({
+      viewport: snap.viewport ? [snap.viewport.width, snap.viewport.height, snap.viewport.right].map((value) => Number(value.toFixed(3))) : null,
+      elements: (snap.elements || [])
+        .filter((element) => Array.isArray(element.rect) && element.rect[2] > 0 && element.rect[3] > 0)
+        .map((element) => [element.path, ...element.rect.map((value) => Number(value.toFixed(3)))]),
+    });
+    const settledSnapshot = async (label, predicate = () => true) => {
+      let previous = null;
       return waitFor(async () => {
         const current = await snapshot(120);
-        return current.screen === expected && current.palette === false && current.viewport.right <= current.viewport.width + 0.5 ? current : null;
-      }, { timeout: 5000, interval: 100, label: label + " at narrow width" });
+        if (!current.viewport || !predicate(current)) {
+          previous = null;
+          return null;
+        }
+        const signature = geometrySignature(current);
+        const stable = previous === signature;
+        previous = signature;
+        return stable ? current : null;
+      }, { timeout: 5000, interval: 100, label });
+    };
+    const settledViewport = async (label) => settledSnapshot(label, (current) => Boolean(current.viewport));
+
+    const showAtWidth = async (label, expected, width) => {
+      const compactControl = width < 760 && label !== "Goof Studio";
+      if (compactControl) {
+        await desktop.rpc("ui.click", { target: "role:button:" + label });
+      } else {
+        await desktop.rpc("ui.key", { key: "cmd+p" });
+        await waitSnapshot((snap) => snap.palette === true ? snap : null, "palette opens for " + label);
+        await desktop.rpc("ui.setInput", { key: "palette", value: "Go to " + label });
+        await waitSnapshot((snap) => snap.paletteQuery === "Go to " + label && snap.paletteLabel === "Go to " + label ? snap : null, "palette filters to Go to " + label);
+        await desktop.rpc("ui.key", { key: "Enter" });
+      }
+      return settledSnapshot(label + " at " + width + "x700", (current) => {
+        const workbenchContent = expected !== "Workbench" || current.texts.includes("Nothing in the Workbench yet. Ask for a goof on the Dashboard.") || current.elements.some((element) => element.role === "heading" && element.name === "Workbench");
+        return current.screen === expected && current.palette === false && workbenchContent;
+      });
     };
 
+    const viewportOverflowElements = (snap) =>
+      (snap.elements || [])
+        .filter((element) => Array.isArray(element.rect) && element.rect[2] > 0 && element.rect[3] > 0 && element.rect[0] + element.rect[2] > (snap.viewport?.width ?? 0) + 0.5)
+        .sort((a, b) => (b.rect[0] + b.rect[2]) - (a.rect[0] + a.rect[2]))
+        .slice(0, 8)
+        .map((element) => ({
+          path: element.path,
+          key: element.key ?? null,
+          role: element.role ?? null,
+          testId: element.testId ?? null,
+          rect: element.rect.map((value) => Number(value.toFixed(2))),
+        }));
+    const layoutFailures = [];
+    const overflowFailures = [];
     for (const width of [480, 900, 1024]) {
       await desktop.rpc("ui.resize", { width, height: 700 });
       const narrow = await settledViewport("Rune UI layout settles at " + width);
@@ -273,24 +329,119 @@ export default async function run() {
       if (width < 760) {
         assert(narrow.texts.join("\n").includes("Dashboard") && narrow.texts.join("\n").includes("Settings"), "the compact navigation is shown in a narrow window");
       }
-      for (const page of ["Dashboard", "Library", "Goof Studio", "Settings"]) {
-        const view = await showAtWidth(page, page);
-        assert(view.screen === page && view.viewport.right <= view.viewport.width + 0.5, page + " fits the " + width + " px window");
+      for (const page of ["Dashboard", "Workbench", "Library", "Goof Studio", "Settings"]) {
+        let view;
+        try {
+          view = await showAtWidth(page, page, width);
+        } catch (error) {
+          const failed = await snapshot();
+          layoutFailures.push(page + " at " + width + "x700 navigation " + (error.message ?? String(error)) + " screen " + JSON.stringify(failed.screen) + " affected " + JSON.stringify(viewportOverflowElements(failed)));
+          continue;
+        }
+        if (view.screen !== page) {
+          layoutFailures.push(page + " at " + width + "x700 screen " + JSON.stringify(view.screen) + " affected " + JSON.stringify(viewportOverflowElements(view)));
+        }
+        if (view.viewport.right > view.viewport.width + 0.5) {
+          layoutFailures.push(page + " at " + width + "x700 viewport width " + view.viewport.width + " right " + view.viewport.right + " affected " + JSON.stringify(viewportOverflowElements(view)));
+        }
+        try {
+          assertNoOverflow(view, page + " at " + width + "x700");
+        } catch (error) {
+          overflowFailures.push(error.message ?? String(error));
+        }
       }
       await desktop.rpc("ui.key", { key: "cmd+p" });
-      const narrowPalette = await waitFor(async () => {
-        const current = await snapshot(120);
-        return current.palette === true && current.viewport.right <= current.viewport.width + 0.5 ? current : null;
-      }, { timeout: 5000, interval: 100, label: "narrow palette fits " + width });
-      assert(narrowPalette.palette === true && narrowPalette.viewport.right <= width + 0.5, "the command palette fits the " + width + " px window");
+      const narrowPalette = await settledSnapshot("narrow palette opens " + width, (current) => current.palette === true && current.viewport?.width === width);
+      if (narrowPalette.viewport.right > narrowPalette.viewport.width + 0.5) {
+        layoutFailures.push("command palette at " + width + "x700 viewport width " + narrowPalette.viewport.width + " right " + narrowPalette.viewport.right + " affected " + JSON.stringify(viewportOverflowElements(narrowPalette)));
+      }
+      try {
+        assertNoOverflow(narrowPalette, "command palette at " + width + "x700");
+      } catch (error) {
+        overflowFailures.push(error.message ?? String(error));
+      }
       await desktop.rpc("ui.key", { key: "Escape" });
       const settled = await settledViewport("Rune UI closes the narrow palette at " + width);
       assert(settled.palette === false, "Escape closes the narrow palette");
     }
+    const failures = [...layoutFailures, ...overflowFailures];
+    assert(failures.length === 0, "no Rune layout or overflow failures across responsive screens:\n" + failures.join("\n"));
 
     await desktop.rpc("ui.resize", { width: 1280, height: 800 });
     const restored = await settledViewport("Rune UI restores the wide layout");
     assert(restored.viewport.right <= 1280.5 && restored.texts.join("\n").includes("Dashboard"), "resizing back restores the sidebar layout");
+
+    const stopFixture = join(repoRoot, "e2e", "fixtures", "obs-stream-stop");
+    const stopWorkspace = join(desktop.profile, "workspace", "goofs", "obs-stream-stop");
+    mkdirSync(stopWorkspace, { recursive: true });
+    cpSync(stopFixture, stopWorkspace, { recursive: true });
+    const stopValidation = await desktop.rpc("goofs.validate", { goofId: "obs-stream-stop" });
+    assert(stopValidation.ok === true && stopValidation.status === "ready", "the OBS stream stop fixture validates");
+    await desktop.rpc("obs.connect", {});
+    await desktop.rpc("instances.create", { goofId: "obs-stream-stop", id: "ui-stop-sibling", name: "Other Stop" });
+    await desktop.rpc("instances.create", { goofId: "obs-stream-stop", id: "ui-stream-stop", name: "UI Stream Stop" });
+    await desktop.rpc("instances.start", { instanceId: "ui-stream-stop" });
+    const stopRow = (snap) => snap.instances.find((row) => row.id === "ui-stream-stop");
+    const waitActionRelease = (key) => waitFor(async () => {
+      const current = await snapshot();
+      return current.pending.includes(key) ? null : true;
+    }, { timeout: 5000, interval: 50, label: "the " + key + " action lock" });
+    const confirmAction = async (label) => {
+      const prompt = await waitSnapshot((snap) => snap.confirm && snap.confirm.label === label ? snap : null, label + " confirmation");
+      const dialog = prompt.elements.find((element) => element.role === "alertdialog");
+      assert(dialog, label + " confirmation is a dialog");
+      const action = prompt.elements.find((element) => element.role === "button" && element.name === label && element.path.startsWith(dialog.path + "/"));
+      assert(action, label + " confirmation offers its confirm action");
+      await desktop.rpc("ui.click", { target: "path:" + action.path });
+    };
+
+    await waitSnapshot((snap) => stopRow(snap)?.status === "running" && snap.elements.some((element) => element.name === "UI Stream Stop") ? snap : null, "the stream stop instance is listed in the sidebar");
+    const stopStudio = await clickWait("UI Stream Stop", (snap) => snap.screen === "Goof Studio" && snap.focus.instanceId === "ui-stream-stop" && stopRow(snap)?.canArmStreamStop === true && snap.elements.some((element) => element.testId === "stream-stop-arm") ? snap : null, "the stream stop instance opens its Studio");
+    assert(stopStudio.elements.some((element) => element.testId === "stream-stop-arm") && stopStudio.texts.includes("Stream stop is not armed"), "the Studio offers to arm stream stop for a granted goof");
+    assertA11y(stopStudio, "Stream stop Studio");
+
+    await desktop.rpc("ui.click", { target: "testid:stream-stop-arm" });
+    const armPrompt = await waitSnapshot((snap) => snap.confirm && snap.confirm.title === "Arm stream stop for this goof?" ? snap : null, "arm stream stop confirmation");
+    assert(armPrompt.confirm.body.includes("can’t be undone"), "the arm confirmation explains the irreversible stop");
+    await desktop.rpc("ui.click", { target: "Cancel" });
+    const armCancelled = await waitSnapshot((snap) => snap.confirm === null ? snap : null, "arm stream stop confirmation cancelled");
+    assert(stopRow(armCancelled)?.streamStopArmed === false && !armCancelled.toasts.some((toast) => toast.title === "Stream stop armed"), "cancelling the arm confirmation sends no arm command");
+
+    await desktop.rpc("ui.click", { target: "testid:stream-stop-arm" });
+    await waitSnapshot((snap) => snap.confirm ? snap : null, "arm stream stop confirmation reopened");
+    await confirmAction("Arm stream stop");
+    const stopArmed = await waitSnapshot((snap) => stopRow(snap)?.streamStopArmed === true ? snap : null, "stream stop armed");
+    assert(stopArmed.instances.find(row => row.id === "ui-stop-sibling")?.streamStopArmed === false, "arming targets only the selected instance");
+    assert(stopArmed.toasts.some((toast) => toast.title === "Stream stop armed"), "confirming the arm reports Stream stop armed");
+    assert(stopArmed.texts.includes("Stream stop is armed for this goof") && stopArmed.elements.some((element) => element.testId === "stream-stop-disarm"), "the Studio shows the armed state and its disarm action");
+
+    await waitActionRelease("stream-stop:ui-stream-stop");
+    await desktop.rpc("ui.click", { target: "testid:stream-stop-disarm" });
+    const stopDisarmed = await waitSnapshot((snap) => stopRow(snap)?.streamStopArmed === false ? snap : null, "stream stop disarmed");
+    assert(stopDisarmed.toasts.some((toast) => toast.title === "Stream stop disarmed"), "disarming reports Stream stop disarmed");
+    assert(stopDisarmed.texts.includes("Stream stop is not armed") && stopDisarmed.elements.some((element) => element.testId === "stream-stop-arm"), "the Studio returns to the armable state");
+
+    await waitActionRelease("stream-stop:ui-stream-stop");
+    await desktop.rpc("ui.click", { target: "testid:stream-stop-arm" });
+    await waitSnapshot((snap) => snap.confirm ? snap : null, "arm stream stop confirmation before the instance stop");
+    await confirmAction("Arm stream stop");
+    await waitSnapshot((snap) => stopRow(snap)?.streamStopArmed === true ? snap : null, "stream stop armed before the instance stop");
+    await desktop.rpc("instances.stop", { instanceId: "ui-stream-stop" });
+    const stopStopped = await waitSnapshot((snap) => stopRow(snap)?.status === "stopped" ? snap : null, "the stream stop instance stops");
+    assert(stopRow(stopStopped).streamStopArmed === false && stopRow(stopStopped).canArmStreamStop === false, "stopping the instance clears the stream stop arm");
+    assert(!stopStopped.elements.some((element) => element.testId === "stream-stop-status"), "the Studio hides the stream stop card for a stopped instance");
+    await desktop.rpc("instances.start", { instanceId: "ui-stream-stop" });
+    const stopRestarted = await waitSnapshot((snap) => stopRow(snap)?.status === "running" ? snap : null, "the stream stop instance restarts");
+    assert(stopRow(stopRestarted).streamStopArmed === false && stopRow(stopRestarted).canArmStreamStop === true, "restarting the instance starts disarmed and armable");
+    assert(stopRestarted.texts.includes("Stream stop is not armed") && stopRestarted.elements.some((element) => element.testId === "stream-stop-arm"), "the Studio after restart shows the unarmed arm action");
+
+    await desktop.rpc("ui.resize", { width: 900, height: 700 });
+    const streamStudio900 = await settledSnapshot("the stream stop Studio at 900x700", (snap) => snap.screen === "Goof Studio" && snap.viewport?.width === 900 && stopRow(snap)?.status === "running");
+    assert(streamStudio900.viewport.right <= 900.5, "the stream stop Studio fits the 900px viewport");
+    assert(streamStudio900.elements.some((element) => element.testId === "stream-stop-status"), "the stream stop card is laid out at 900px");
+    assertNoOverflow(streamStudio900, "the stream stop Studio at 900x700");
+    await desktop.rpc("ui.resize", { width: 1280, height: 800 });
+    await settledViewport("Rune UI restores the wide layout after the stream stop check");
 
     await desktop.rpc("ui.key", { key: "cmd+n" });
     const shortcutNew = await waitSnapshot((snap) => snap.screen === "Dashboard" ? snap : null, "mod+n opens the Dashboard");

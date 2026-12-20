@@ -387,6 +387,14 @@ fn tts_ready(integrations: &crate::rune_ui::model::Integrations) -> bool {
     }
 }
 
+fn llm_ready(integrations: &crate::rune_ui::model::Integrations) -> bool {
+    if integrations.llm.mode.eq_ignore_ascii_case("managed") {
+        integrations.server.connected
+    } else {
+        integrations.llm.key_set
+    }
+}
+
 fn integration_rows(state: &Ui) -> Vec<(&'static str, bool, SettingsPage)> {
     let integrations = &state.snapshot.integrations;
     vec![
@@ -396,7 +404,7 @@ fn integration_rows(state: &Ui) -> Vec<(&'static str, bool, SettingsPage)> {
             integrations.twitch.connected,
             SettingsPage::Twitch,
         ),
-        ("AI service", integrations.llm.key_set, SettingsPage::Models),
+        ("AI service", llm_ready(integrations), SettingsPage::Models),
         ("TTS", tts_ready(integrations), SettingsPage::Tts),
         ("Local service", true, SettingsPage::Service),
     ]
@@ -503,6 +511,8 @@ fn sidebar_footer(state: &Ui, pal: &Pal) -> El {
             text(format!("v{}", state.snapshot.profile.version))
                 .font(UI_SMALL)
                 .color(pal.text_faint)
+                .w_full()
+                .truncate()
                 .px(4.0),
         );
     footer

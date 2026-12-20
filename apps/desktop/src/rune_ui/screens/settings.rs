@@ -4,7 +4,8 @@ use rune::{El, col, el, row, text};
 
 use crate::rune_ui::app::page_header;
 use crate::rune_ui::model::{
-    KEY_SERVER_MODE, KEY_SERVER_URL, KEY_TTS_MODE, KEY_TTS_VENDOR, TtsModelRow, TtsSort,
+    KEY_LLM_MODE, KEY_SERVER_MODE, KEY_SERVER_URL, KEY_TTS_MODE, KEY_TTS_VENDOR, TtsModelRow,
+    TtsSort,
 };
 use crate::rune_ui::theme::{Pal, ROW_RADIUS, Tone, UI, UI_MED, UI_SMALL};
 use crate::rune_ui::widgets::{
@@ -460,16 +461,69 @@ fn twitch_card(state: &Ui, pal: &Pal) -> El {
 }
 
 fn llm_card(state: &Ui, pal: &Pal) -> El {
-    let llm = &state.snapshot.integrations.llm;
+    let integrations = &state.snapshot.integrations;
+    let llm = &integrations.llm;
+    let server = &integrations.server;
+    let managed = llm.mode.eq_ignore_ascii_case("managed");
     let mut out = titled_card(
         pal,
         "AI service",
-        Some(
-            "In-app language model calls use MiniMax DeepSeek-Flash with a direct MiniMax API key",
-        ),
+        Some(if managed {
+            "MiniMax DeepSeek-Flash through the managed gateway. No local API key is needed."
+        } else {
+            "MiniMax DeepSeek-Flash with a direct MiniMax API key"
+        }),
     );
     out = out.child(key_value(pal, "Provider", "MiniMax"));
     out = out.child(key_value(pal, "Model", &llm.model));
+    out = out.child(
+        row()
+            .w_full()
+            .min_w(0.0)
+            .gap(8.0)
+            .items_center()
+            .flex_wrap()
+            .child(text("Mode").font(UI).color(pal.text))
+            .child(el().grow(1.0))
+            .child(
+                row()
+                    .gap(4.0)
+                    .flex_wrap()
+                    .child(
+                        vendor_chip(pal, KEY_LLM_MODE, &llm.mode, "managed", "Managed")
+                            .test_id("llm-mode-managed"),
+                    )
+                    .child(
+                        vendor_chip(pal, KEY_LLM_MODE, &llm.mode, "byok", "Direct MiniMax key")
+                            .test_id("llm-mode-byok"),
+                    ),
+            ),
+    );
+    if managed {
+        out = out.child(
+            row()
+                .w_full()
+                .min_w(0.0)
+                .gap(8.0)
+                .items_center()
+                .flex_wrap()
+                .child(status_dot(
+                    pal,
+                    if server.connected {
+                        "Managed gateway ready"
+                    } else {
+                        "Sign in to your server account below to use the managed gateway"
+                    },
+                    if server.connected {
+                        Tone::Success
+                    } else {
+                        Tone::Muted
+                    },
+                ))
+                .child(el().grow(1.0)),
+        );
+        return out;
+    }
     out = out.child(
         col()
             .w_full()
@@ -532,9 +586,7 @@ fn server_account_card(state: &Ui, pal: &Pal) -> El {
     let mut out = titled_card(
         pal,
         "Server account",
-        Some(
-            "Sign in for the curated library and managed TTS; separate from the in-app AI service",
-        ),
+        Some("Sign in for Managed AI, managed TTS and the curated library"),
     );
     out = out.child(
         row()
@@ -665,7 +717,7 @@ fn server_account_card(state: &Ui, pal: &Pal) -> El {
                 |s: &mut Ui| {
                     s.open_confirm(
                         "Sign out of the server account?",
-                        "The window stops using managed TTS and the curated library until you sign in again.",
+                        "The window stops using Managed AI, managed TTS and the curated library until you sign in again.",
                         "Confirm sign out",
                         "server-sign-out",
                         Command::ServerSignOut,
