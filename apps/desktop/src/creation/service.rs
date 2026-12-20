@@ -2584,7 +2584,7 @@ fn viewer_overlay_context(contract: &Contract) -> &'static str {
     match contract.viewer_overlay {
         Some(true) => "viewer graphics requested",
         Some(false) => "no viewer graphics",
-        None => "not recorded; preserve the existing presentation",
+        None => "not recorded; the current overlay may show graphics",
     }
 }
 
@@ -2611,7 +2611,7 @@ fn revision_interpret_prompt(job: &CreationJob, base: &Contract, tts: &Value) ->
         })
         .collect::<Vec<_>>();
     format!(
-        "Target-goof mode. The goof \"{}\" exists with this approved contract and acceptance tests.\n\nContract description: {}\nPlatforms: {}\nCurrent viewer overlay: {}\n\nApproved contract items:\n{}\n\nAcceptance logic.test.ts:\n\n{}\n\nAvailable host bindings:\n{}\n\nAvailable TTS:\n{}\n\nStreamer message:\n{}\n\nClassify the message as answer-only (outcome \"answer\" with a reply and no version) or as a contract delta (outcome \"delta\" with changes, removals and additions). Use blocked or narrow when the request cannot be built. Leave viewerOverlay out unless the message asks to change what viewers see. Return only the JSON object.",
+        "Target-goof mode. The goof \"{}\" exists with this approved contract and acceptance tests.\n\nContract description: {}\nPlatforms: {}\nCurrent viewer overlay: {}\n\nApproved contract items:\n{}\n\nAcceptance logic.test.ts:\n\n{}\n\nAvailable host bindings:\n{}\n\nAvailable TTS:\n{}\n\nStreamer message:\n{}\n\nClassify the message as answer-only (outcome \"answer\" with a reply and no version) or as a contract delta (outcome \"delta\" with changes, removals and additions). A request to remove, hide or clear overlay graphics is a delta even when it removes no behaviour sentence and even when the current decision is not recorded. Do not claim what the overlay shows from this contract alone. Use blocked or narrow when the request cannot be built. Leave viewerOverlay out unless the message asks to change what viewers see. Return only the JSON object.",
         base.goof_id
             .clone()
             .unwrap_or_else(|| job.goof_id.clone().unwrap_or_default()),
