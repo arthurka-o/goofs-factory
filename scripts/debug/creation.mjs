@@ -1,7 +1,7 @@
-import { cpSync, existsSync, rmSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { defaultProfileDir, openDesktop, profileSecrets } from "./desktop.mjs";
+import { copyProfile, defaultProfileDir, openDesktop, profileSecrets } from "./desktop.mjs";
 import { redactText, redactValue } from "./redact.mjs";
 import { tempDir } from "../../e2e/lib/util.mjs";
 
@@ -88,6 +88,15 @@ function resolveJob(db, reference) {
     : db.prepare("SELECT * FROM creation_jobs ORDER BY created_at DESC, id DESC LIMIT 1").get();
   if (!row) throw new Error(wanted ? "creation job not found: " + wanted : "no creation jobs in the profile");
   return row;
+}
+
+export function resolveCreationJobId(profileDir, reference) {
+  const db = openDb(profileDir);
+  try {
+    return resolveJob(db, reference).id;
+  } finally {
+    db.close();
+  }
 }
 
 function rewriteCandidatePaths(targetProfile, sourceProfile) {
@@ -292,7 +301,8 @@ export async function runCreation(positionals, options = {}) {
       const result = parseJson(row.result_json, {}) ?? {};
       const steps = readSteps(db, result.sessionId ?? null);
       const report = summarize(db, row, events, steps, secrets, Boolean(options.trace));
-      return { report: redactValue({ ok: true, profile: profileDir, ...report }, secrets), ok: true };
+      const hint = "node scripts/debug.mjs diagnostics " + row.id + " --profile " + JSON.stringify(profileDir);
+      return { report: redactValue({ ok: true, profile: profileDir, ...report, diagnosticsHint: hint }, secrets), ok: true };
     } finally {
       db.close();
     }
@@ -309,7 +319,7 @@ export async function runCreation(positionals, options = {}) {
     if (!summary.candidateId) throw new Error("creation job has no candidate to replay: " + summary.id);
     if (!existsSync(profileDir)) throw new Error("profile directory not found: " + profileDir);
     const temp = tempDir("goofs-debug-replay-");
-    cpSync(profileDir, temp, { recursive: true, verbatimSymlinks: true });
+    copyProfile(profileDir, temp);
     rewriteCandidatePaths(temp, profileDir);
     const keep = Boolean(options.keep);
     let session = null;

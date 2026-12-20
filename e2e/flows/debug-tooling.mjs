@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { redactEnv, redactText, redactValue } from "../../scripts/debug/redact.mjs";
+import { copyProfile } from "../../scripts/debug/desktop.mjs";
 import { repoRoot, startDesktop } from "../lib/desktop.mjs";
 import { assert, freePort, tempDir } from "../lib/util.mjs";
 
@@ -301,6 +302,17 @@ async function caseCreate() {
     assert(Array.isArray(showReport.steps) && showReport.steps.some((step) => step.kind === "model_call"), "debug creation show --trace includes agent steps");
     assert(showReport.budgets.agent && showReport.budgets.agent.steps > 0 && showReport.budgets.creationMeter, "debug creation show reports budgets");
     assert(!show.stdout.includes("chats raise the score") && !show.stdout.includes("When a viewer chats"), "debug creation show omits prompt text");
+    const diagnostics = runDebug(["diagnostics", "latest", "--profile", keptProfile, "--server-dir", join(keptProfile, "test-server")]);
+    assert(diagnostics.status === 0, "debug diagnostics reads the latest scripted creation");
+    const timeline = parseJson(diagnostics.stdout, "debug diagnostics");
+    assert(timeline.jobId === showReport.job.id && timeline.correlation.sessionIds.includes(showReport.job.sessionId),
+      "the local timeline resolves the same job and build session as the durable trace");
+    for (const event of ["creation.stage", "agent.tool", "sidecar.request", "checker.summary"]) {
+      assert(timeline.events.some(row => row.event === event), "the local timeline includes " + event);
+    }
+    assert(timeline.events.every((row, i, rows) => i === 0 || row.tsMs >= rows[i - 1].tsMs), "the timeline is chronological");
+    assert(!diagnostics.stdout.includes("chats raise the score") && !diagnostics.stdout.includes("chats-raise-the-score"),
+      "the diagnostic timeline includes neither prompt text nor prompt-derived names");
     const replay = runDebug(["creation", "replay", "latest", "--profile", keptProfile], { timeout: 180000 });
     assert(replay.status === 0, "debug creation replay revalidates the saved candidate: " + replay.stderr + replay.stdout.slice(-800));
     const replayReport = parseJson(replay.stdout, "debug creation replay");
@@ -326,13 +338,29 @@ async function caseCreate() {
   const loopbackFailure = parseJson(loopback.stderr, "debug create loopback refusal");
   assert(loopbackFailure.error.message.includes("base URL") && !loopback.stderr.includes("synthetic-key-must-not-be-used"), "debug create refuses loopback before forwarding any API key");
 
-  const managed = runDebug(["create", "--prompt", "managed prompt", "--managed", "--profile", "copy", "--timeout", "5000"], {
+  const managedProfile = runDebug(["create", "--prompt", "managed prompt", "--managed", "--profile", "new", "--timeout", "5000"], {
+    timeout: 30000,
+    env: { LLM_API_KEY: "synthetic-key-must-not-be-used", GOOFS_BYOK_LLM_KEY: "" },
+  });
+  assert(managedProfile.status !== 0, "debug create --managed requires an isolated copied profile");
+  const managedProfileFailure = parseJson(managedProfile.stderr, "debug create managed profile");
+  assert(managedProfileFailure.error.message.includes("--profile copy") && !managedProfile.stderr.includes("synthetic-key-must-not-be-used"), "debug create refuses --managed without --profile copy before reading keys");
+
+  const managedConflict = runDebug(["create", "--prompt", "managed conflict", "--managed", "--profile", "copy", "--vendor", "minimax", "--timeout", "5000"], {
     timeout: 30000,
     env: { LLM_API_KEY: "", GOOFS_BYOK_LLM_KEY: "" },
   });
-  assert(managed.status !== 0, "debug create rejects the unsupported managed model mode");
-  const managedFailure = parseJson(managed.stderr, "debug create managed refusal");
-  assert(managedFailure.error.message.includes("--managed") && managedFailure.error.message.includes("unsupported") && !managedFailure.error.message.includes("LLM_API_KEY"), "debug create refuses --managed before launching or reading keys");
+  assert(managedConflict.status !== 0, "debug create rejects provider options with --managed");
+  const managedConflictFailure = parseJson(managedConflict.stderr, "debug create managed conflict");
+  assert(managedConflictFailure.error.message.includes("--managed cannot be combined"), "debug create rejects direct provider options for managed mode");
+
+  const managedServer = runDebug(["create", "--prompt", "managed server", "--managed", "--profile", "copy", "--timeout", "5000"], {
+    timeout: 30000,
+    env: { LLM_API_KEY: "", GOOFS_BYOK_LLM_KEY: "", GOOFS_SERVER_URL: "https://example.invalid" },
+  });
+  assert(managedServer.status !== 0, "debug create --managed requires a loopback local server");
+  const managedServerFailure = parseJson(managedServer.stderr, "debug create managed server");
+  assert(managedServerFailure.error.message.includes("loopback local server"), "debug create refuses managed mode without a loopback server to avoid BYOK fallback");
 
   for (const [label, args, expected] of [
     ["vendor", ["--vendor", "openai"], "vendor minimax"],
@@ -434,7 +462,13 @@ async function caseRedactionAndCleanup() {
       updated_at: 1797000000000,
     }));
     writeFileSync(join(live, "marker.txt"), "untouched");
+    mkdirSync(join(live, "diagnostics"));
+    writeFileSync(join(live, "diagnostics", "content-1.jsonl"), "private");
     const before = treeOf(live);
+    const copy = join(home, "debug-copy");
+    copyProfile(live, copy);
+    assert(existsSync(join(copy, "marker.txt")) && !existsSync(join(copy, "diagnostics")),
+      "replay and screenshot profiles omit the original diagnostic streams");
     const status = runDebug(["status"], { timeout: 30000, env: { HOME: home } });
     assert(status.status === 0, "debug status reads the default live profile: " + status.stderr);
     const output = status.stdout + status.stderr;

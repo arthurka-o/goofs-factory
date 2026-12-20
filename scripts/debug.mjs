@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { readWavFile } from "./debug/audio.mjs";
 import { runCreate } from "./debug/create.mjs";
 import { runCreation } from "./debug/creation.mjs";
+import { runDiagnostics } from "./debug/diagnostics.mjs";
 import { defaultProfileDir, openDesktop, profileSecrets, serviceStatusReport } from "./debug/desktop.mjs";
 import { validateSource } from "./debug/goof.mjs";
 import { runLiveSmoke } from "./debug/live.mjs";
@@ -22,11 +23,14 @@ Commands:
   ui --script <scenario> [--profile new|copy|DIR] [--keep] [--timeout MS] [--allow-network]
   shot --preset NAME[,NAME] [--profile new|copy|DIR] [--out DIR] [--size WxH] [--keep]
   validate --source DIR [--keep]
-  create --prompt TEXT [--fixture FILE | --real-model --base-url URL] [--profile new|copy|DIR] [--keep] [--timeout MS]
+  create --prompt TEXT [--fixture FILE | --real-model --base-url URL | --managed --profile copy] [--profile new|copy|DIR] [--keep] [--timeout MS]
     --real-model uses direct MiniMax DeepSeek-Flash only (--vendor minimax --model DeepSeek-Flash --base-url https://api.minimax.io/v1)
+    --managed uses the loopback server gateway from an isolated copied profile
   creation list [--profile DIR] [--limit N]
   creation show [JOB_ID|latest] [--profile DIR] [--trace]
   creation replay [JOB_ID|latest] [--profile DIR] [--keep]
+  diagnostics [JOB_ID|latest] [--profile DIR] [--server-dir DIR]
+    merged desktop and server diagnostics trace for a creation job
   tts [--scenario NAME] [--model ID] [--download] [--speak TEXT] [--expect-non-silent] [--wav PATH] [--profile new|copy|DIR] [--keep]
   overlay --instance ID [--live | --goof ID [--source DIR]] [--profile new|copy|DIR] [--eval EXPR] [--screenshot PATH] [--audio] [--keep]
   audio --file PATH [--expect-silent | --expect-non-silent] [--expect-clipped] [--expect-channels N] [--expect-rate N] [--expect-format pcm|float]
@@ -177,6 +181,12 @@ async function creationCommand(positionals, options) {
   return ok ? 0 : 1;
 }
 
+function diagnosticsCommand(positionals, options) {
+  const { report, ok } = runDiagnostics(positionals, options);
+  console.log(JSON.stringify(report, null, 2));
+  return ok ? 0 : 1;
+}
+
 async function ttsCommand(options) {
   const { report, ok } = await runTts(options);
   console.log(JSON.stringify(report, null, 2));
@@ -258,6 +268,7 @@ async function main() {
     if (command === "validate") return await validateCommand(options);
     if (command === "create") return await createCommand(options);
     if (command === "creation") return await creationCommand(positionals, options);
+    if (command === "diagnostics") return diagnosticsCommand(positionals, options);
     if (command === "tts") return await ttsCommand(options);
     if (command === "overlay") return await overlayCommand(options);
     if (command === "audio") return audioCommand(positionals, options);

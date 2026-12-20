@@ -13,6 +13,17 @@ function loadScenario(options) {
   return JSON.parse(readFileSync(scenarioPath(options.scenario), "utf8"));
 }
 
+function isLoopbackUrl(value) {
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "http:" && url.protocol !== "https:") return false;
+    const host = url.hostname.toLowerCase();
+    return host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]";
+  } catch {
+    return false;
+  }
+}
+
 function isAllowedRealModelBaseUrl(value) {
   try {
     const url = new URL(value);
@@ -27,16 +38,18 @@ function sleep(ms) {
 }
 
 export async function runCreate(options = {}) {
-  if (options.managed) {
-    throw new Error("--managed is unsupported: the desktop only calls direct MiniMax DeepSeek-Flash; use --real-model");
-  }
   const scenario = loadScenario(options);
   const prompt = typeof options.prompt === "string" ? options.prompt : scenario?.prompt;
   if (!prompt) throw new Error("--prompt TEXT is required");
+  const managed = Boolean(options.managed);
   const realModel = Boolean(options["real-model"]);
   const providerOptionsPresent = ["base-url", "vendor", "model"].some((name) => options[name] !== undefined);
+  if (managed && realModel) throw new Error("--managed cannot be combined with --real-model");
+  if (managed && providerOptionsPresent) throw new Error("--managed cannot be combined with --vendor, --model or --base-url");
+  if (managed && options.profile !== "copy") throw new Error("--managed requires --profile copy so the live profile is isolated");
+  const liveModel = managed || realModel;
   const platforms = Array.isArray(scenario?.platforms) ? scenario.platforms : ["twitch"];
-  const timeoutMs = Number(options.timeout ?? scenario?.timeoutMs ?? (realModel ? 480000 : 60000));
+  const timeoutMs = Number(options.timeout ?? scenario?.timeoutMs ?? (liveModel ? 480000 : 60000));
   const autoApprove = !options["no-approve"] && !options["stop-at-contract"];
   const keep = Boolean(options.keep);
   let fixturePath = null;
@@ -45,7 +58,20 @@ export async function runCreate(options = {}) {
   let vendor = null;
   let model = null;
   let testMode = true;
-  if (realModel) {
+  if (managed) {
+    const serverUrl = process.env.GOOFS_SERVER_URL || "http://127.0.0.1:8787";
+    if (!isLoopbackUrl(serverUrl)) {
+      throw new Error("--managed requires a loopback local server (got " + serverUrl + ")");
+    }
+    env.GOOFS_TEST_LLM_ROUTES = "";
+    env.GOOFS_TEST_BYOK_KEY = "";
+    env.GOOFS_TEST_LLM_API_KEY = "";
+    env.GOOFS_BYOK_LLM_BASE_URL = "";
+    env.GOOFS_TEST_LLM_BASE_URL = "";
+    env.LLM_API_KEY = "";
+    env.GOOFS_BYOK_LLM_KEY = "";
+    testMode = false;
+  } else if (realModel) {
     vendor = options.vendor ?? scenario?.model?.vendor ?? MINIMAX_VENDOR;
     model = options.model ?? scenario?.model?.model ?? MINIMAX_MODEL;
     const baseUrl = options["base-url"] ?? scenario?.model?.baseUrl ?? process.env.GOOFS_BYOK_LLM_BASE_URL;
@@ -97,7 +123,9 @@ export async function runCreate(options = {}) {
     secrets.push(...profileSecrets(session.profile));
     if (env.GOOFS_TEST_BYOK_KEY) secrets.push(env.GOOFS_TEST_BYOK_KEY);
     const desktop = session.desktop;
-    if (realModel) {
+    if (managed) {
+      await desktop.rpc("settings.set", { key: "integration.llm.mode", value: "managed" });
+    } else if (realModel) {
       await desktop.rpc("settings.set", { key: "integration.llm.mode", value: "byok" });
       await desktop.rpc("settings.set", { key: "integration.llm.vendor", value: String(vendor) });
       await desktop.rpc("settings.set", { key: "integration.llm.model", value: String(model) });
@@ -126,7 +154,7 @@ export async function runCreate(options = {}) {
     const verification = current.result?.verification;
     const report = {
       ok: current.stage === "done",
-      mode: realModel ? "real-model" : "scripted",
+      mode: managed ? "managed-model" : realModel ? "real-model" : "scripted",
       stage: current.stage,
       stages,
       events: (events.events ?? []).map((event) => event.kind),
