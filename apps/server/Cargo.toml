@@ -32,6 +32,7 @@ base64 = { workspace = true }
 hex = { workspace = true }
 uuid = { workspace = true }
 rand = { workspace = true }
+libc = { workspace = true }
 
 thiserror = { workspace = true }
 anyhow = { workspace = true }

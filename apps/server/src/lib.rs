@@ -7,6 +7,8 @@ pub mod auth;
 pub mod config;
 pub mod crypto;
 pub mod db;
+#[path = "../../diagnostics.rs"]
+pub mod diagnostics;
 pub mod gateway;
 pub mod http;
 pub mod library;

@@ -34,9 +34,10 @@ export function ensureServerBuilt() {
   const existing = serverBin();
   const sourceMtime = Math.max(
     newestMtime(join(repoRoot, "apps/server/src")),
+    newestMtime(join(repoRoot, "apps/diagnostics.rs")),
     newestMtime(join(repoRoot, "apps/server/Cargo.toml")),
     newestMtime(join(repoRoot, "Cargo.toml")),
-    newestMtime(join(repoRoot, "packages/protocol/rust/src/generated")),
+    newestMtime(join(repoRoot, "packages/protocol/rust/src")),
   );
   const stale = !existing || statSync(existing).mtimeMs < sourceMtime;
   if (stale && process.env.GOOFS_E2E_NO_BUILD !== "1") {

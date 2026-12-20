@@ -10,17 +10,19 @@ use axum::extract::{RawQuery, Request, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use goofs_protocol::{
-    GatewayError, GatewayErrorTag, GatewayFinishReason, GatewayInput, GatewayMessage,
-    GatewayOperation, GatewayOutput, GatewayRequest, GatewayResult, GatewayTool, GatewayToolCall,
-    GatewayUsage, ProtocolErrorTag, QuotaStatusResponse, UsageLedgerEntry, UsageLedgerKind,
-    UsageRefundRequest, UsageReserveRequest, UsageReserveResponse, UsageSettleRequest,
-    check_string, openai_message, validate_conversation,
+    ContractError, GatewayError, GatewayErrorTag, GatewayFinishReason, GatewayInput,
+    GatewayMessage, GatewayOperation, GatewayOutput, GatewayRequest, GatewayResult, GatewayTool,
+    GatewayToolCall, GatewayUsage, ProtocolErrorTag, QuotaStatusResponse, UsageLedgerEntry,
+    UsageLedgerKind, UsageRefundRequest, UsageReserveRequest, UsageReserveResponse,
+    UsageSettleRequest, check_string, openai_message, validate_conversation,
 };
 use serde::Deserialize;
+use serde_json::{Map, Value, json};
 use tokio::sync::{oneshot, watch};
 
 use crate::auth;
 use crate::config::{Config, VendorConfig};
+use crate::diagnostics;
 use crate::http::{ApiError, AppState, MAX_JSON_BODY, read_body, read_json};
 use crate::{new_id, now_ms};
 
@@ -248,6 +250,302 @@ impl IntoResponse for GatewayFailure {
     }
 }
 
+const TOOL_NAMES: &str = "|read_file|write_file|list_files|delete|move|validate_goof|test_goof|preview_goof|apply_goof|model_complete|finish|fixture_write|fixture_list|";
+const FIELD_NAMES: &str = "|requestId|idempotencyKey|operation|model|input|maxTokens|output|usage|finishReason|messages|role|content|toolCalls|toolCallId|id|name|arguments|tools|description|parameters|text|voice|audioUrl|durationMs|inputTokens|outputTokens|characters|estimated|";
+const ARG_NAMES: &str = "|arguments|parameters|path|content|from|to|";
+
+#[derive(Clone, Copy)]
+struct DiagCtx {
+    route: &'static str,
+    native: bool,
+    started_ms: i64,
+}
+
+fn listed(list: &str, value: &str) -> bool {
+    !value.is_empty() && list.split('|').any(|item| item == value)
+}
+
+fn safe_id(value: &str) -> bool {
+    (1..=64).contains(&value.len())
+        && (uuid::Uuid::parse_str(value).is_ok()
+            || (value.len() == 32 && value.bytes().all(|byte| byte.is_ascii_hexdigit()))
+            || value.strip_prefix("req-").is_some_and(|rest| {
+                !rest.is_empty()
+                    && rest
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+            }))
+}
+
+fn safe_tool_name(value: &str) -> String {
+    if listed(TOOL_NAMES, value) {
+        value.to_string()
+    } else {
+        "redacted".to_string()
+    }
+}
+
+fn safe_model(value: &str) -> bool {
+    (1..=128).contains(&value.len())
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"._-:/".contains(&byte))
+}
+
+fn effective_effort<'a>(config: &'a Config, model: Option<&str>, native: bool) -> &'a str {
+    if native && model.is_some_and(|model| model.eq_ignore_ascii_case("DeepSeek-Flash")) {
+        "none"
+    } else {
+        config.llm_reasoning_effort.as_deref().unwrap_or("default")
+    }
+}
+
+fn diag_base(
+    state: &AppState,
+    ctx: DiagCtx,
+    request: Option<&GatewayRequest>,
+    log_ref: Option<&str>,
+) -> Map<String, Value> {
+    let config = &state.config;
+    let max_tokens = request.and_then(|request| match &request.input {
+        GatewayInput::LlmComplete { .. } => Some(
+            request
+                .max_tokens
+                .unwrap_or(config.llm_max_output_tokens)
+                .clamp(1, config.llm_max_output_tokens),
+        ),
+        GatewayInput::TtsSpeak { .. } => None,
+    });
+    let effort = effective_effort(
+        config,
+        request.map(|request| request.model.as_str()),
+        ctx.native,
+    );
+    let mut fields = json!({
+        "route": ctx.route,
+        "native": ctx.native,
+        "effort": effort,
+        "maxTokens": max_tokens,
+        "requestedMaxTokens": request.and_then(|request| request.max_tokens),
+        "configuredMaxOutputTokens": config.llm_max_output_tokens,
+        "maxRequestBytes": config.gateway_max_request_bytes,
+        "upstreamTimeoutMs": config.upstream_timeout.as_millis() as u64,
+        "elapsedMs": now_ms().saturating_sub(ctx.started_ms),
+    })
+    .as_object()
+    .cloned()
+    .unwrap_or_default();
+    if let Some(request) = request {
+        fields.insert(
+            "operation".to_string(),
+            json!(operation_name(request.operation)),
+        );
+        if safe_id(&request.request_id) {
+            fields.insert("requestId".to_string(), json!(request.request_id));
+        }
+        if safe_model(&request.model)
+            && vendor(config, request.operation)
+                .models
+                .iter()
+                .any(|model| model == &request.model)
+        {
+            fields.insert("model".to_string(), json!(request.model));
+        }
+    }
+    if let Some(log_ref) = log_ref.filter(|value| safe_id(value)) {
+        fields.insert("logRef".to_string(), json!(log_ref));
+    }
+    fields
+}
+
+fn emit_response(
+    state: &AppState,
+    ctx: DiagCtx,
+    request: &GatewayRequest,
+    result: &GatewayResult,
+    log_ref: Option<&str>,
+    extra: Map<String, Value>,
+) {
+    let mut fields = diag_base(state, ctx, Some(request), log_ref);
+    let (output_tag, output_shape, text_chars, tool_names, argument_lengths) = match &result.output
+    {
+        GatewayOutput::LlmComplete { text, tool_calls } => {
+            let calls = tool_calls.as_deref().unwrap_or_default();
+            let shape = match (text.is_empty(), calls.is_empty()) {
+                (false, false) => "text_and_tool_calls",
+                (false, true) => "text",
+                (true, false) => "toolCalls",
+                (true, true) => "empty",
+            };
+            let names = calls
+                .iter()
+                .map(|call| safe_tool_name(&call.name))
+                .collect::<Vec<_>>();
+            let lengths = calls
+                .iter()
+                .map(|call| json_chars(&call.arguments))
+                .collect::<Vec<_>>();
+            ("llm.complete", shape, text.chars().count(), names, lengths)
+        }
+        GatewayOutput::TtsSpeak { .. } => ("tts.speak", "tts", 0, Vec::new(), Vec::new()),
+    };
+    let finish = match result.finish_reason {
+        GatewayFinishReason::Stop => "stop",
+        GatewayFinishReason::Length => "length",
+        GatewayFinishReason::Cancelled => "cancelled",
+        GatewayFinishReason::Error => "error",
+    };
+    fields.insert("outputTag".to_string(), json!(output_tag));
+    fields.insert("outputShape".to_string(), json!(output_shape));
+    fields.insert("textChars".to_string(), json!(text_chars));
+    fields.insert("toolNames".to_string(), json!(tool_names));
+    fields.insert("argumentLengths".to_string(), json!(argument_lengths));
+    fields.insert("finishReason".to_string(), json!(finish));
+    fields.insert(
+        "responseBytes".to_string(),
+        json!(
+            serde_json::to_vec(result)
+                .map(|bytes| bytes.len())
+                .unwrap_or_default()
+        ),
+    );
+    fields.insert("inputTokens".into(), json!(result.usage.input_tokens));
+    fields.insert("outputTokens".into(), json!(result.usage.output_tokens));
+    fields.insert("characters".into(), json!(result.usage.characters));
+    fields.insert("estimated".into(), json!(result.usage.estimated));
+    fields.extend(extra);
+    diagnostics::record("gateway.response", Value::Object(fields));
+}
+
+fn emit_error(
+    state: &AppState,
+    ctx: DiagCtx,
+    request: Option<&GatewayRequest>,
+    failure: &GatewayFailure,
+    category: &'static str,
+    reason: &'static str,
+    extra: Map<String, Value>,
+) {
+    let GatewayFailure::Gateway { status, body } = failure;
+    let mut fields = diag_base(state, ctx, request, body.log_ref.as_deref());
+    fields.insert("category".to_string(), json!(category));
+    fields.insert("reasonCode".to_string(), json!(reason));
+    fields.insert("status".to_string(), json!(status.as_u16()));
+    fields.insert("tag".to_string(), json!(body.tag));
+    fields.insert("retryable".to_string(), json!(body.retryable));
+    fields.insert("charged".to_string(), json!(body.charged));
+    fields.extend(extra);
+    diagnostics::record("gateway.error", Value::Object(fields));
+}
+
+fn fail(
+    state: &AppState,
+    ctx: DiagCtx,
+    request: Option<&GatewayRequest>,
+    failure: GatewayFailure,
+    category: &'static str,
+    reason: &'static str,
+) -> GatewayFailure {
+    emit_error(state, ctx, request, &failure, category, reason, Map::new());
+    failure
+}
+
+fn safe_validation_path(path: &str) -> String {
+    let mut dynamic = false;
+    let parts = path
+        .split('.')
+        .filter(|segment| !segment.is_empty())
+        .map(|segment| {
+            let field_end = segment.find('[').unwrap_or(segment.len());
+            let field = &segment[..field_end];
+            if field == "arguments" || field == "parameters" {
+                dynamic = true;
+            }
+            let keep = listed(if dynamic { ARG_NAMES } else { FIELD_NAMES }, field);
+            let suffix = &segment[field_end..];
+            let suffix = if suffix
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || byte == b'[' || byte == b']')
+            {
+                suffix
+            } else {
+                ""
+            };
+            format!("{}{}", if keep { field } else { "redacted" }, suffix)
+        })
+        .collect::<Vec<_>>();
+    if parts.is_empty() {
+        "redacted".to_string()
+    } else {
+        parts.join(".")
+    }
+}
+
+fn path_index(path: &str, marker: &str) -> Option<usize> {
+    let start = path.find(marker)? + marker.len();
+    let end = path[start..].find(']')? + start;
+    path[start..end].parse().ok()
+}
+
+fn validation_tool(
+    request: Option<&GatewayRequest>,
+    result: Option<&GatewayResult>,
+    path: &str,
+) -> Option<String> {
+    if let Some(index) = path_index(path, "toolCalls[") {
+        if let Some(result) = result
+            && let GatewayOutput::LlmComplete {
+                tool_calls: Some(calls),
+                ..
+            } = &result.output
+        {
+            return calls.get(index).map(|call| safe_tool_name(&call.name));
+        }
+        let GatewayInput::LlmComplete { messages, .. } = &request?.input else {
+            return None;
+        };
+        let message = messages.get(path_index(path, "messages[")?)?;
+        return message
+            .tool_calls
+            .as_ref()?
+            .get(index)
+            .map(|call| safe_tool_name(&call.name));
+    }
+    let GatewayInput::LlmComplete { tools, .. } = &request?.input else {
+        return None;
+    };
+    tools
+        .as_ref()?
+        .get(path_index(path, "tools[")?)
+        .map(|tool| safe_tool_name(&tool.name))
+}
+
+fn validation_extra(
+    error: &ContractError,
+    request: Option<&GatewayRequest>,
+    result: Option<&GatewayResult>,
+) -> Map<String, Value> {
+    let field = safe_validation_path(&error.path);
+    let tool = validation_tool(request, result, &field);
+    json!({
+        "field": field,
+        "actual": error.actual,
+        "min": error.min,
+        "max": error.max,
+        "tool": tool,
+        "code": error.tag,
+    })
+    .as_object()
+    .cloned()
+    .unwrap_or_default()
+}
+
+struct BuildError {
+    category: &'static str,
+    reason: &'static str,
+    validation: Option<Map<String, Value>>,
+}
+
 struct Reservation {
     id: String,
     units: i64,
@@ -303,8 +601,10 @@ enum UpstreamOutput {
 struct UpstreamError {
     status: StatusCode,
     retryable: bool,
+    category: &'static str,
     reason: &'static str,
     upstream_status: Option<u16>,
+    bytes: Option<usize>,
 }
 
 impl UpstreamError {
@@ -312,8 +612,10 @@ impl UpstreamError {
         Self {
             status: StatusCode::SERVICE_UNAVAILABLE,
             retryable: false,
+            category: "config",
             reason: "vendor_not_configured",
             upstream_status: None,
+            bytes: None,
         }
     }
 
@@ -322,8 +624,10 @@ impl UpstreamError {
         Self {
             status: StatusCode::BAD_GATEWAY,
             retryable: timeout || error.is_connect(),
+            category: "transport",
             reason: if timeout { "timeout" } else { "transport" },
             upstream_status: None,
+            bytes: None,
         }
     }
 
@@ -331,26 +635,32 @@ impl UpstreamError {
         Self {
             status: StatusCode::BAD_GATEWAY,
             retryable: code.is_server_error() || code == StatusCode::TOO_MANY_REQUESTS,
+            category: "transport",
             reason: "vendor_rejected",
             upstream_status: Some(code.as_u16()),
+            bytes: None,
         }
     }
 
-    fn invalid() -> Self {
+    fn invalid(category: &'static str, bytes: Option<usize>) -> Self {
         Self {
             status: StatusCode::BAD_GATEWAY,
             retryable: false,
+            category,
             reason: "invalid_vendor_response",
             upstream_status: None,
+            bytes,
         }
     }
 
-    fn unsupported_continuation() -> Self {
+    fn unsupported_continuation(bytes: Option<usize>) -> Self {
         Self {
             status: StatusCode::BAD_GATEWAY,
             retryable: false,
+            category: "reasoning",
             reason: "unsupported_continuation",
             upstream_status: None,
+            bytes,
         }
     }
 }
@@ -361,16 +671,6 @@ struct LlmResponse {
     choices: Vec<LlmChoice>,
     #[serde(default)]
     usage: Option<LlmUsage>,
-    #[serde(default)]
-    base_resp: Option<LlmBaseResp>,
-}
-
-#[derive(Deserialize)]
-struct LlmBaseResp {
-    #[serde(default)]
-    status_code: Option<i64>,
-    #[serde(default)]
-    status_msg: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -709,6 +1009,16 @@ pub async fn expire_reservations(state: &AppState) -> Result<(), ApiError> {
     Ok(())
 }
 
+fn route_name(path: &str) -> &'static str {
+    match path {
+        "/v1/gateway" => "/v1/gateway",
+        "/v1/gateway/llm/complete" => "/v1/gateway/llm/complete",
+        "/v2/gateway/llm/complete" => "/v2/gateway/llm/complete",
+        "/v1/gateway/tts/speak" => "/v1/gateway/tts/speak",
+        _ => "gateway",
+    }
+}
+
 async fn handle(
     state: &Arc<AppState>,
     headers: &HeaderMap,
@@ -716,7 +1026,12 @@ async fn handle(
     expected: Option<GatewayOperation>,
     native: bool,
 ) -> Response {
-    match run(state, headers, req, expected, native).await {
+    let ctx = DiagCtx {
+        route: route_name(req.uri().path()),
+        native,
+        started_ms: now_ms(),
+    };
+    match run(state, headers, req, expected, ctx).await {
         Ok(result) => (
             StatusCode::OK,
             [(header::CACHE_CONTROL, "no-store")],
@@ -732,42 +1047,73 @@ async fn run(
     headers: &HeaderMap,
     req: Request,
     expected: Option<GatewayOperation>,
-    native: bool,
+    ctx: DiagCtx,
 ) -> Result<GatewayResult, GatewayFailure> {
-    let body = read_body(req, state.config.gateway_max_request_bytes)
-        .await
-        .map_err(|_| {
-            GatewayFailure::gateway(
+    let body = match read_body(req, state.config.gateway_max_request_bytes).await {
+        Ok(body) => body,
+        Err(_) => {
+            let failure = GatewayFailure::gateway(
                 StatusCode::PAYLOAD_TOO_LARGE,
                 GatewayErrorTag::PayloadTooLarge,
                 "the request body exceeds the gateway limit",
                 false,
                 false,
-            )
-        })?;
-    let session = auth::require_session(state, headers).await.map_err(|_| {
-        GatewayFailure::gateway(
-            StatusCode::UNAUTHORIZED,
-            GatewayErrorTag::Unauthorized,
-            "a valid session is required",
-            false,
-            false,
-        )
-    })?;
+            );
+            return Err(fail(
+                state,
+                ctx,
+                None,
+                failure,
+                "size",
+                "request_body_limit",
+            ));
+        }
+    };
+    let session = match auth::require_session(state, headers).await {
+        Ok(session) => session,
+        Err(_) => {
+            let failure = GatewayFailure::gateway(
+                StatusCode::UNAUTHORIZED,
+                GatewayErrorTag::Unauthorized,
+                "a valid session is required",
+                false,
+                false,
+            );
+            return Err(fail(state, ctx, None, failure, "auth", "unauthorized"));
+        }
+    };
     if state.kill_switch.load(Ordering::Relaxed) {
-        return Err(GatewayFailure::gateway(
+        let failure = GatewayFailure::gateway(
             StatusCode::SERVICE_UNAVAILABLE,
             GatewayErrorTag::KillSwitch,
             "the managed gateway is paused",
             true,
             false,
-        ));
+        );
+        return Err(fail(state, ctx, None, failure, "kill_switch", "paused"));
     }
-    let mut request: GatewayRequest = serde_json::from_slice(&body)
-        .map_err(|_| ApiError::invalid_request("the request body is not a gateway request"))?;
-    request
-        .validate()
-        .map_err(|error| ApiError::contract(&error))?;
+    let mut request: GatewayRequest = match serde_json::from_slice(&body) {
+        Ok(request) => request,
+        Err(_) => {
+            let failure: GatewayFailure =
+                ApiError::invalid_request("the request body is not a gateway request").into();
+            return Err(fail(state, ctx, None, failure, "parse", "request_json"));
+        }
+    };
+    if let Err(error) = request.validate() {
+        let extra = validation_extra(&error, Some(&request), None);
+        let failure: GatewayFailure = ApiError::contract(&error).into();
+        emit_error(
+            state,
+            ctx,
+            Some(&request),
+            &failure,
+            "validation",
+            "request_contract",
+            extra,
+        );
+        return Err(failure);
+    }
     let input_matches = matches!(
         (&request.operation, &request.input),
         (
@@ -776,7 +1122,16 @@ async fn run(
         ) | (GatewayOperation::TtsSpeak, GatewayInput::TtsSpeak { .. })
     );
     if !input_matches || expected.is_some_and(|expected| request.operation != expected) {
-        return Err(ApiError::invalid_request("the operation does not match the route").into());
+        let failure: GatewayFailure =
+            ApiError::invalid_request("the operation does not match the route").into();
+        return Err(fail(
+            state,
+            ctx,
+            Some(&request),
+            failure,
+            "route",
+            "operation_mismatch",
+        ));
     }
     if request.operation == GatewayOperation::LlmComplete
         && let Some(model) = &state.config.llm_model
@@ -788,58 +1143,138 @@ async fn run(
         .iter()
         .any(|model| model == &request.model)
     {
-        return Err(GatewayFailure::gateway(
+        let failure = GatewayFailure::gateway(
             StatusCode::FORBIDDEN,
             GatewayErrorTag::ModelNotAllowed,
             "the model is not allowed for this operation",
             false,
             false,
+        );
+        return Err(fail(
+            state,
+            ctx,
+            Some(&request),
+            failure,
+            "model",
+            "model_not_allowed",
         ));
     }
-    if let GatewayInput::LlmComplete { messages, .. } = &request.input {
-        validate_conversation(messages).map_err(ApiError::invalid_request)?;
+    if let GatewayInput::LlmComplete { messages, .. } = &request.input
+        && let Err(reason) = validate_conversation(messages)
+    {
+        let mut extra = Map::new();
+        extra.insert("field".to_string(), json!("input.messages"));
+
+        let failure: GatewayFailure = ApiError::invalid_request(reason).into();
+        emit_error(
+            state,
+            ctx,
+            Some(&request),
+            &failure,
+            "validation",
+            "conversation",
+            extra,
+        );
+        return Err(failure);
     }
+    diagnostics::record(
+        "gateway.request",
+        Value::Object(diag_base(state, ctx, Some(&request), None)),
+    );
     let key = format!("{}\n{}", session.account_id, request.idempotency_key);
     if let Some(result) = state.gateway.replayed(&key) {
+        emit_response(
+            state,
+            ctx,
+            &request,
+            &result,
+            None,
+            Map::from_iter([("replayed".into(), json!(true))]),
+        );
         return Ok(result);
     }
     if !session.is_subscribed() {
-        return Err(GatewayFailure::gateway(
+        let failure = GatewayFailure::gateway(
             StatusCode::PAYMENT_REQUIRED,
             GatewayErrorTag::QuotaExceeded,
             "the account has no active subscription",
             false,
             false,
+        );
+        return Err(fail(
+            state,
+            ctx,
+            Some(&request),
+            failure,
+            "quota",
+            "subscription_inactive",
         ));
     }
-    let (concurrency_limit, request_limit) = account_limits(state, &session.account_id).await?;
+    let (concurrency_limit, request_limit) = match account_limits(state, &session.account_id).await
+    {
+        Ok(limits) => limits,
+        Err(error) => {
+            let failure: GatewayFailure = error.into();
+            return Err(fail(
+                state,
+                ctx,
+                Some(&request),
+                failure,
+                "internal",
+                "account_limits",
+            ));
+        }
+    };
     if !state.gateway.allow_rate(&session.account_id, request_limit) {
-        return Err(GatewayFailure::gateway(
+        let failure = GatewayFailure::gateway(
             StatusCode::TOO_MANY_REQUESTS,
             GatewayErrorTag::RateLimited,
             "the per-minute request limit is reached",
             true,
             false,
+        );
+        return Err(fail(
+            state,
+            ctx,
+            Some(&request),
+            failure,
+            "rate_limit",
+            "request_limit_per_minute",
         ));
     }
     let Some(concurrency) = state
         .gateway
         .acquire(&session.account_id, concurrency_limit)
     else {
-        return Err(GatewayFailure::gateway(
+        let failure = GatewayFailure::gateway(
             StatusCode::TOO_MANY_REQUESTS,
             GatewayErrorTag::RateLimited,
             "the concurrent request limit is reached",
             true,
             false,
+        );
+        return Err(fail(
+            state,
+            ctx,
+            Some(&request),
+            failure,
+            "rate_limit",
+            "concurrency_limit",
         ));
     };
     if !lock(&state.gateway.in_flight).insert(key.clone()) {
-        return Err(
+        let failure: GatewayFailure =
             ApiError::conflict("a request with this idempotency key is in flight")
                 .retryable()
-                .into(),
-        );
+                .into();
+        return Err(fail(
+            state,
+            ctx,
+            Some(&request),
+            failure,
+            "conflict",
+            "idempotency_in_flight",
+        ));
     }
     let in_flight = InFlightGuard {
         runtime: state.gateway.clone(),
@@ -850,7 +1285,7 @@ async fn run(
         &session.account_id,
         request,
         key,
-        native,
+        ctx,
         in_flight,
         concurrency,
     )
@@ -862,27 +1297,53 @@ async fn execute(
     account_id: &str,
     request: GatewayRequest,
     key: String,
-    native: bool,
+    ctx: DiagCtx,
     in_flight: InFlightGuard,
     concurrency: ConcurrencyGuard,
 ) -> Result<GatewayResult, GatewayFailure> {
     let (units, amount) = estimate_units(&request, &state.config);
-    let reservation = match reserve(state, account_id, &request, units, amount).await? {
-        ReserveOutcome::Reserved(reservation) => reservation,
-        ReserveOutcome::Duplicate { reservation_id } => {
-            return Err(
+    let reservation = match reserve(state, account_id, &request, units, amount).await {
+        Ok(ReserveOutcome::Reserved(reservation)) => reservation,
+        Ok(ReserveOutcome::Duplicate { reservation_id }) => {
+            let failure: GatewayFailure =
                 ApiError::conflict("this idempotency key was already charged")
                     .with_log_ref(reservation_id)
-                    .into(),
-            );
+                    .into();
+            return Err(fail(
+                state,
+                ctx,
+                Some(&request),
+                failure,
+                "duplicate",
+                "already_charged",
+            ));
         }
-        ReserveOutcome::OverQuota => {
-            return Err(GatewayFailure::gateway(
+        Ok(ReserveOutcome::OverQuota) => {
+            let failure = GatewayFailure::gateway(
                 StatusCode::PAYMENT_REQUIRED,
                 GatewayErrorTag::QuotaExceeded,
                 "the account spend limit is reached",
                 false,
                 false,
+            );
+            return Err(fail(
+                state,
+                ctx,
+                Some(&request),
+                failure,
+                "quota",
+                "spend_limit",
+            ));
+        }
+        Err(error) => {
+            let failure: GatewayFailure = error.into();
+            return Err(fail(
+                state,
+                ctx,
+                Some(&request),
+                failure,
+                "internal",
+                "reserve_failed",
             ));
         }
     };
@@ -899,6 +1360,7 @@ async fn execute(
     // The call and its settlement outlive the request: a dropped client must not skip the ledger.
     let task_state = state.clone();
     let task_account = account_id.to_string();
+    let native = ctx.native;
     tokio::spawn(async move {
         let mut cancel_rx = cancel_rx;
         let outcome = tokio::select! {
@@ -912,7 +1374,7 @@ async fn execute(
             &request,
             &reservation,
             outcome,
-            native,
+            ctx,
         )
         .await;
         lock(&task_state.gateway.cancel).remove(&cancel_key);
@@ -928,7 +1390,20 @@ async fn execute(
     match result_rx.await {
         Ok(Ok(result)) => Ok(result),
         Ok(Err(failure)) => Err(failure),
-        Err(_) => Err(ApiError::internal("the gateway call ended without a result").into()),
+        Err(_) => {
+            let failure: GatewayFailure =
+                ApiError::internal("the gateway call ended without a result").into();
+            emit_error(
+                state,
+                ctx,
+                None,
+                &failure,
+                "internal",
+                "task_lost",
+                Map::new(),
+            );
+            Err(failure)
+        }
     }
 }
 
@@ -938,12 +1413,12 @@ async fn finish_call(
     request: &GatewayRequest,
     reservation: &Reservation,
     outcome: Outcome,
-    native: bool,
+    ctx: DiagCtx,
 ) -> Result<GatewayResult, GatewayFailure> {
     let meta = LedgerMeta::from_request(account_id, request);
     let settled = match outcome {
-        Outcome::Finished(Ok(upstream)) => match build_result(request, upstream, native) {
-            Some((result, units, vendor_reported)) => {
+        Outcome::Finished(Ok(upstream)) => match build_result(request, upstream, ctx.native) {
+            Ok((result, units, vendor_reported)) => {
                 settle(
                     state,
                     reservation,
@@ -953,19 +1428,17 @@ async fn finish_call(
                     "completed",
                 )
                 .await?;
-                tracing::info!(
-                    request_id = %meta.request_id,
-                    account_id = %meta.account_id,
-                    operation = meta.operation,
-                    model = %meta.model,
-                    reserved_units = reservation.units,
-                    units,
-                    vendor_reported = vendor_reported.is_some(),
-                    "gateway call settled"
+                let mut extra = Map::new();
+                extra.insert("reservedUnits".to_string(), json!(reservation.units));
+                extra.insert("settledUnits".to_string(), json!(units));
+                extra.insert(
+                    "vendorReported".to_string(),
+                    json!(vendor_reported.is_some()),
                 );
+                emit_response(state, ctx, request, &result, Some(&reservation.id), extra);
                 return Ok(result);
             }
-            None => {
+            Err(error) => {
                 settle(
                     state,
                     reservation,
@@ -975,22 +1448,26 @@ async fn finish_call(
                     "invalid_vendor_response",
                 )
                 .await?;
-                tracing::warn!(
-                    log_ref = %reservation.id,
-                    request_id = %meta.request_id,
-                    account_id = %meta.account_id,
-                    operation = meta.operation,
-                    model = %meta.model,
-                    reason = "invalid_vendor_response",
-                    "upstream call failed"
-                );
-                GatewayFailure::gateway(
+                let failure = GatewayFailure::gateway(
                     StatusCode::BAD_GATEWAY,
                     GatewayErrorTag::UpstreamFailed,
                     "the vendor returned an unusable response (invalid_vendor_response)",
                     false,
                     false,
                 )
+                .with_log_ref(reservation.id.clone());
+                let mut extra = error.validation.unwrap_or_default();
+                extra.insert("reservedUnits".to_string(), json!(reservation.units));
+                emit_error(
+                    state,
+                    ctx,
+                    Some(request),
+                    &failure,
+                    error.category,
+                    error.reason,
+                    extra,
+                );
+                failure
             }
         },
         Outcome::Finished(Err(error)) => {
@@ -999,17 +1476,6 @@ async fn finish_call(
             let retryable = error.retryable;
             let status = error.status;
             settle(state, reservation, &meta, 0, None, reason).await?;
-            tracing::warn!(
-                log_ref = %reservation.id,
-                request_id = %meta.request_id,
-                account_id = %meta.account_id,
-                operation = meta.operation,
-                model = %meta.model,
-                reason,
-                upstream_status,
-                retryable,
-                "upstream call failed"
-            );
             let message = match (reason, upstream_status) {
                 ("vendor_not_configured", _) => "the vendor is not configured".to_string(),
                 (reason, Some(upstream_status)) => {
@@ -1017,23 +1483,51 @@ async fn finish_call(
                 }
                 (reason, None) => format!("the vendor call failed ({reason})"),
             };
-            GatewayFailure::gateway(
+            let failure = GatewayFailure::gateway(
                 status,
                 GatewayErrorTag::UpstreamFailed,
                 message,
                 retryable,
                 false,
             )
+            .with_log_ref(reservation.id.clone());
+            let mut extra = Map::new();
+            extra.insert("reservedUnits".to_string(), json!(reservation.units));
+            extra.insert("upstreamStatus".to_string(), json!(upstream_status));
+            extra.insert("bytes".to_string(), json!(error.bytes));
+            emit_error(
+                state,
+                ctx,
+                Some(request),
+                &failure,
+                error.category,
+                reason,
+                extra,
+            );
+            failure
         }
         Outcome::ClientGone | Outcome::Cancelled => {
             settle(state, reservation, &meta, 0, None, "cancelled").await?;
-            GatewayFailure::gateway(
+            let failure = GatewayFailure::gateway(
                 StatusCode::from_u16(499).unwrap_or(StatusCode::BAD_REQUEST),
                 GatewayErrorTag::Cancelled,
                 "the call was cancelled before the vendor answered",
                 false,
                 false,
             )
+            .with_log_ref(reservation.id.clone());
+            let mut extra = Map::new();
+            extra.insert("reservedUnits".to_string(), json!(reservation.units));
+            emit_error(
+                state,
+                ctx,
+                Some(request),
+                &failure,
+                "cancelled",
+                "cancelled",
+                extra,
+            );
+            failure
         }
     };
     Err(settled.with_log_ref(reservation.id.clone()))
@@ -1706,12 +2200,20 @@ fn estimate_units(request: &GatewayRequest, config: &Config) -> (i64, i64) {
     (units, units * price)
 }
 
+fn build_error(category: &'static str, reason: &'static str) -> BuildError {
+    BuildError {
+        category,
+        reason,
+        validation: None,
+    }
+}
+
 /// Turns a vendor response into the contract result, the units to charge and the vendor figure.
 fn build_result(
     request: &GatewayRequest,
     upstream: UpstreamOutput,
     native: bool,
-) -> Option<(GatewayResult, i64, Option<i64>)> {
+) -> Result<(GatewayResult, i64, Option<i64>), BuildError> {
     let (output, usage, units, vendor_reported, finish_reason) = match (upstream, &request.input) {
         (
             UpstreamOutput::Llm {
@@ -1746,9 +2248,11 @@ fn build_result(
                 }
             }
             if input < 0 || output_tokens < 0 {
-                return None;
+                return Err(build_error("usage", "negative_usage"));
             }
-            let units = input.checked_add(output_tokens)?;
+            let Some(units) = input.checked_add(output_tokens) else {
+                return Err(build_error("usage", "usage_overflow"));
+            };
             (
                 GatewayOutput::LlmComplete {
                     text,
@@ -1793,7 +2297,7 @@ fn build_result(
                 GatewayFinishReason::Stop,
             )
         }
-        _ => return None,
+        _ => return Err(build_error("invalid_response", "operation_mismatch")),
     };
     let result = GatewayResult {
         request_id: request.request_id.clone(),
@@ -1801,8 +2305,24 @@ fn build_result(
         usage,
         finish_reason,
     };
-    result.validate().ok()?;
-    Some((result, units, vendor_reported))
+    if let Err(error) = result.validate() {
+        let category = if error.path.starts_with("usage") {
+            "usage"
+        } else {
+            "validation"
+        };
+        let reason = if category == "usage" {
+            "invalid_usage"
+        } else {
+            "result_contract"
+        };
+        return Err(BuildError {
+            category,
+            reason,
+            validation: Some(validation_extra(&error, Some(request), Some(&result))),
+        });
+    }
+    Ok((result, units, vendor_reported))
 }
 
 fn vendor_url(
@@ -1866,7 +2386,10 @@ async fn call_llm(
         "max_tokens": max_tokens,
         "stream": false,
     });
-    if let Some(effort) = &state.config.llm_reasoning_effort {
+    // DeepSeek-Flash defaults to thinking, but v2 cannot replay reasoning across tool turns.
+    if native && request.model.eq_ignore_ascii_case("DeepSeek-Flash") {
+        body["reasoning_effort"] = serde_json::json!("none");
+    } else if let Some(effort) = &state.config.llm_reasoning_effort {
         body["reasoning_effort"] = serde_json::Value::String(effort.clone());
     }
     if !tools.is_empty() {
@@ -1898,40 +2421,11 @@ async fn call_llm(
         return Err(UpstreamError::rejected(response.status()));
     }
     let bytes = read_upstream(response).await?;
-    let parsed: LlmResponse = serde_json::from_slice(&bytes).map_err(|error| {
-        tracing::warn!(
-            request_id = %request.request_id,
-            bytes = bytes.len(),
-            error = %error,
-            "upstream llm response is not json"
-        );
-        UpstreamError::invalid()
-    })?;
-    let LlmResponse {
-        choices,
-        usage,
-        base_resp,
-    } = parsed;
-    if let Some(base) = base_resp.as_ref()
-        && base.status_code.unwrap_or(0) != 0
-    {
-        tracing::warn!(
-            request_id = %request.request_id,
-            bytes = bytes.len(),
-            status_code = base.status_code,
-            status_msg = base.status_msg.as_deref().unwrap_or(""),
-            "upstream llm returned an error envelope"
-        );
-    }
+    let parsed: LlmResponse = serde_json::from_slice(&bytes)
+        .map_err(|_| UpstreamError::invalid("parse", Some(bytes.len())))?;
+    let LlmResponse { choices, usage } = parsed;
     let Some(choice) = choices.into_iter().next() else {
-        tracing::warn!(
-            request_id = %request.request_id,
-            bytes = bytes.len(),
-            base_status = base_resp.as_ref().and_then(|base| base.status_code),
-            base_msg = base_resp.as_ref().and_then(|base| base.status_msg.as_deref()).unwrap_or(""),
-            "upstream llm response has no choices"
-        );
-        return Err(UpstreamError::invalid());
+        return Err(UpstreamError::invalid("envelope", Some(bytes.len())));
     };
     let finish_reason = choice.finish_reason;
     let reasoning_chars = choice
@@ -1941,34 +2435,29 @@ async fn call_llm(
         .map(|text| text.chars().count())
         .unwrap_or(0);
     if native && reasoning_chars > 0 {
-        tracing::warn!(
-            request_id = %request.request_id,
-            reasoning_chars,
-            "native llm response requires unsupported reasoning continuation"
-        );
-        return Err(UpstreamError::unsupported_continuation());
+        return Err(UpstreamError::unsupported_continuation(Some(bytes.len())));
     }
     let mut tool_calls = Vec::new();
     let mut seen_ids = HashSet::new();
     if let Some(message) = choice.message.as_ref() {
         for raw in &message.tool_calls {
             if tool_calls.len() >= 64 {
-                return Err(UpstreamError::invalid());
+                return Err(UpstreamError::invalid("invalid_tool", Some(bytes.len())));
             }
             let id = match raw.id.as_deref() {
                 Some(id) if !id.trim().is_empty() && id.chars().count() <= 256 => {
                     Some(id.to_string())
                 }
-                Some(_) => return Err(UpstreamError::invalid()),
+                Some(_) => return Err(UpstreamError::invalid("invalid_tool", Some(bytes.len()))),
                 None => None,
             };
             if native && id.is_none() {
-                return Err(UpstreamError::invalid());
+                return Err(UpstreamError::invalid("invalid_tool", Some(bytes.len())));
             }
             if let Some(id) = id.as_deref()
                 && !seen_ids.insert(id.to_string())
             {
-                return Err(UpstreamError::invalid());
+                return Err(UpstreamError::invalid("invalid_tool", Some(bytes.len())));
             }
             let Some(name) = raw
                 .function
@@ -1976,28 +2465,22 @@ async fn call_llm(
                 .and_then(|function| function.name.as_deref())
                 .filter(|name| !name.trim().is_empty())
             else {
-                return Err(UpstreamError::invalid());
+                return Err(UpstreamError::invalid("invalid_tool", Some(bytes.len())));
             };
             let arguments = match raw
                 .function
                 .as_ref()
                 .and_then(|function| function.arguments.as_ref())
             {
-                None => return Err(UpstreamError::invalid()),
+                None => return Err(UpstreamError::invalid("invalid_tool", Some(bytes.len()))),
                 Some(serde_json::Value::String(text)) => {
-                    serde_json::from_str::<serde_json::Value>(text).map_err(|error| {
-                        tracing::warn!(
-                            request_id = %request.request_id,
-                            error = %error,
-                            "upstream llm tool arguments are not json"
-                        );
-                        UpstreamError::invalid()
-                    })?
+                    serde_json::from_str::<serde_json::Value>(text)
+                        .map_err(|_| UpstreamError::invalid("invalid_tool", Some(bytes.len())))?
                 }
                 Some(other) => other.clone(),
             };
             if !arguments.is_object() {
-                return Err(UpstreamError::invalid());
+                return Err(UpstreamError::invalid("invalid_tool", Some(bytes.len())));
             }
             tool_calls.push(GatewayToolCall {
                 id,
@@ -2011,17 +2494,13 @@ async fn call_llm(
         .and_then(|message| message.content)
         .unwrap_or_default();
     if native && finish_reason.as_deref() == Some("tool_calls") && tool_calls.is_empty() {
-        return Err(UpstreamError::invalid());
+        return Err(UpstreamError::invalid("invalid_tool", Some(bytes.len())));
     }
     if text.trim().is_empty() && tool_calls.is_empty() {
-        tracing::warn!(
-            request_id = %request.request_id,
-            bytes = bytes.len(),
-            finish_reason = finish_reason.as_deref().unwrap_or(""),
-            reasoning_chars,
-            "upstream llm response has no content or tool calls"
-        );
-        return Err(UpstreamError::invalid());
+        return Err(UpstreamError::invalid(
+            "invalid_response",
+            Some(bytes.len()),
+        ));
     }
     let finish = match finish_reason.as_deref() {
         Some("length") => GatewayFinishReason::Length,
@@ -2064,8 +2543,8 @@ async fn call_tts(
         return Err(UpstreamError::rejected(response.status()));
     }
     let bytes = read_upstream(response).await?;
-    let parsed: TtsResponse =
-        serde_json::from_slice(&bytes).map_err(|_| UpstreamError::invalid())?;
+    let parsed: TtsResponse = serde_json::from_slice(&bytes)
+        .map_err(|_| UpstreamError::invalid("parse", Some(bytes.len())))?;
     let audio_url = parsed
         .audio_url
         .filter(|url| {
@@ -2073,7 +2552,7 @@ async fn call_tts(
                 && url::Url::parse(url)
                     .is_ok_and(|parsed| matches!(parsed.scheme(), "http" | "https"))
         })
-        .ok_or_else(UpstreamError::invalid)?;
+        .ok_or_else(|| UpstreamError::invalid("invalid_response", Some(bytes.len())))?;
     Ok(UpstreamOutput::Tts {
         audio_url,
         duration_ms: parsed.duration_ms,
@@ -2082,18 +2561,20 @@ async fn call_tts(
 }
 
 async fn read_upstream(response: reqwest::Response) -> Result<axum::body::Bytes, UpstreamError> {
-    if response
-        .content_length()
-        .is_some_and(|length| length > MAX_UPSTREAM_BYTES)
+    if let Some(length) = response.content_length()
+        && length > MAX_UPSTREAM_BYTES
     {
-        return Err(UpstreamError::invalid());
+        return Err(UpstreamError::invalid(
+            "size",
+            Some(usize::try_from(length).unwrap_or(usize::MAX)),
+        ));
     }
     let bytes = response
         .bytes()
         .await
         .map_err(|error| UpstreamError::transport(&error))?;
     if bytes.len() as u64 > MAX_UPSTREAM_BYTES {
-        return Err(UpstreamError::invalid());
+        return Err(UpstreamError::invalid("size", Some(bytes.len())));
     }
     Ok(bytes)
 }

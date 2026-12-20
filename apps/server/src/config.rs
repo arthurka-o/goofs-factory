@@ -14,6 +14,7 @@ pub const STRIPE_API_BASE_URL: &str = "https://api.stripe.com";
 const MAX_PRICE_MICROCENTS: i64 = 1_000_000_000;
 const TEST_LLM_MODELS: &[&str] = &[
     "default",
+    "DeepSeek-Flash",
     "fake-llm",
     "fake-llm-fail",
     "fake-llm-slow",
