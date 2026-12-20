@@ -4,6 +4,7 @@ import {
   BoundedInt,
   BoundedString,
   Identifier,
+  jsonEnvelope,
   Optional,
   Sha256,
   ShortText,
@@ -30,11 +31,14 @@ export const GatewayTool = Schema.Struct({
   parameters: BoundedJsonValue,
 }).annotate({ identifier: "GatewayTool" })
 
+/** Tool calls carry source files, including intentional empty writes. */
+export const GatewayToolArguments = jsonEnvelope("GatewayToolArguments", GatewayOutputText())
+
 /** One structured tool call returned by the managed gateway. */
 export const GatewayToolCall = Schema.Struct({
   id: Optional(BoundedString(256)),
   name: BoundedString(64),
-  arguments: BoundedJsonValue,
+  arguments: GatewayToolArguments,
 }).annotate({ identifier: "GatewayToolCall" })
 
 /** One chat message sent to the managed gateway. */

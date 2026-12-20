@@ -2,6 +2,7 @@ import { resolve } from "node:path";
 
 import { diagnostic, type Diagnostic } from "./diagnostics";
 import { SidecarError } from "./errors";
+import { HOST_ACTIONS } from "./metadata.generated";
 import { fileExists, isInside, readText } from "./paths";
 
 export const INTEGRATION_IDS = ["twitch", "tts", "llm", "obs", "host", "audio", "scene", "workspace"] as const;
@@ -9,27 +10,7 @@ export type IntegrationId = (typeof INTEGRATION_IDS)[number];
 
 export const PERMISSION_EFFECTS = ["allow", "ask", "deny"] as const;
 
-export const PERMISSION_ACTIONS = [
-  "chat.send",
-  "twitch.chat.read",
-  "twitch.chat.send",
-  "twitch.stream.read",
-  "twitch.events.read",
-  "twitch.poll.manage",
-  "twitch.prediction.manage",
-  "twitch.points.manage",
-  "tts.speak",
-  "llm.complete",
-  "obs.state.read",
-  "obs.scene.switch",
-  "obs.input.write",
-  "obs.filter.write",
-  "scene.draw",
-  "audio.play",
-  "state.read",
-  "state.write",
-  "controls.update",
-] as const;
+export const PERMISSION_ACTIONS = HOST_ACTIONS;
 
 export interface PermissionRequest {
   action: string;

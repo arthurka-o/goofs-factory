@@ -141,6 +141,8 @@ pub enum PermissionAction {
     ObsInputWrite,
     #[serde(rename = "obs.filter.write")]
     ObsFilterWrite,
+    #[serde(rename = "obs.stream.stop")]
+    ObsStreamStop,
     #[serde(rename = "scene.draw")]
     SceneDraw,
     #[serde(rename = "audio.play")]
