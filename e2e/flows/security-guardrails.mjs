@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { chmodSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { cargoEnv, ensureReleaseDesktopBuilt, repoRoot } from "../lib/desktop.mjs";
 import { tempDir } from "../lib/util.mjs";
@@ -31,6 +31,23 @@ function runNode(script, args = []) {
 export default async function run() {
   runNode("scripts/guardrails/run.mjs");
   runNode("scripts/generate.mjs", ["--check"]);
+
+  if (process.platform !== "win32") {
+    const out = tempDir("goofs-e2e-staging-");
+    try {
+      const stage = () => runNode("scripts/stage-resources.mjs", ["--out", out]);
+      stage();
+      const node = join(out, "node", "bin", "node");
+      const esbuild = join(out, "node_modules", "@esbuild", process.platform + "-" + process.arch, "bin", "esbuild");
+      for (const binary of [node, esbuild]) {
+        chmodSync(binary, 0o600);
+        stage();
+        assert(spawnSync(binary, ["--version"]).status === 0, "staging repairs lost execute permission: " + binary);
+      }
+    } finally {
+      rmSync(out, { recursive: true, force: true });
+    }
+  }
 
   const goofSources = walk(join(repoRoot, "goofs"), (path) => /\.(ts|tsx)$/.test(path));
   assert(goofSources.length >= 15, "curated goofs include TypeScript sources");

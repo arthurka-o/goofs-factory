@@ -14,9 +14,33 @@ LOG="$LOG_DIR/goofs-factory-launch.log"
 mkdir -p "$LOG_DIR"
 log() { printf '[%s] %s\n' "$(date -Is)" "$*" >> "$LOG"; }
 
+restart="$HOME/.config/goofs-factory/restart-server.sh"
+build=(cargo build -p goofs-desktop)
+if [[ -x "$restart" ]]; then
+  build+=(-p goofs-server)
+fi
+
+restart_local_server() {
+  local pidfile="$HOME/.local/share/goofs-factory-server/server.pid"
+  local binary="$ROOT/target/debug/goofs-server" pid exe
+  # The local helper signals the saved PID, which may have been reused since reboot.
+  if [[ -f "$pidfile" ]]; then
+    pid=$(<"$pidfile")
+    [[ "$pid" =~ ^[1-9][0-9]*$ ]] || return 1
+    if [[ -d "/proc/$pid" ]]; then
+      exe=$(readlink "/proc/$pid/exe") || return 1
+      [[ "$exe" == "$binary" || "$exe" == "$binary (deleted)" ]] || return 1
+    fi
+  fi
+  "$restart" >/dev/null || return 1
+  pid=$(<"$pidfile") || return 1
+  [[ "/proc/$pid/exe" -ef "$binary" ]] || return 1
+  curl -fsS --max-time 5 --noproxy '*' http://127.0.0.1:8787/healthz >/dev/null
+}
+
 if [ -t 1 ]; then
   echo "Building latest Goofs Factory..."
-  if ! cargo build -p goofs-desktop 2>&1 | tee -a "$LOG"; then
+  if ! "${build[@]}" 2>&1 | tee -a "$LOG"; then
     echo "Build failed; see $LOG" >&2
     exit 1
   fi
@@ -25,7 +49,7 @@ else
   if command -v notify-send >/dev/null 2>&1; then
     notify-send -a "Goofs Factory" "Building latest version..." "The window will open when the build finishes."
   fi
-  if ! cargo build -p goofs-desktop >> "$LOG" 2>&1; then
+  if ! "${build[@]}" >> "$LOG" 2>&1; then
     log "build failed"
     if command -v notify-send >/dev/null 2>&1; then
       notify-send -a "Goofs Factory" "Build failed" "See $LOG"
@@ -40,6 +64,19 @@ if command -v node >/dev/null 2>&1; then
   fi
 else
   log "node not found; skipping resource staging"
+fi
+
+if [[ -x "$restart" ]]; then
+  log "restarting local goofs-server"
+  if ! restart_local_server 2>> "$LOG"; then
+    log "local server restart failed; check the server PID and server.log"
+    echo "Local server restart failed; see $LOG" >&2
+    if command -v notify-send >/dev/null 2>&1; then
+      notify-send -a "Goofs Factory" "Local server restart failed" "See $LOG"
+    fi
+    exit 1
+  fi
+  log "local goofs-server ready"
 fi
 
 exec "$ROOT/target/debug/goofs-factory" "$@"

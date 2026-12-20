@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 import {
+  accessSync,
   chmodSync,
+  constants,
   cpSync,
   existsSync,
   mkdirSync,
@@ -68,6 +70,15 @@ const platformPackage = "@esbuild/" + process.platform + "-" + process.arch;
 const platformPackageName = platformPackage.split("/")[1];
 const esbuildBinary = process.platform === "win32" ? "esbuild.exe" : "esbuild";
 const nodeTarget = process.platform === "win32" ? join("node", "node.exe") : join("node", "bin", "node");
+const esbuildTarget = join("node_modules", platformPackage, "bin", esbuildBinary);
+function runnable(target) {
+  try {
+    accessSync(join(out, target), constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
 const esbuildRoot = dirname(realpathSync(join(repoRoot, "node_modules", "esbuild")));
 if (!existsSync(join(esbuildRoot, "@esbuild", platformPackageName, "bin", esbuildBinary))) {
   throw new Error("missing esbuild binary for " + platformPackage + "; run pnpm install on this platform");
@@ -83,7 +94,7 @@ const required = [
   nodeTarget,
   join("node_modules", "esbuild", "package.json"),
   join("node_modules", "typescript", "package.json"),
-  join("node_modules", platformPackage, "bin", process.platform === "win32" ? "esbuild.exe" : "esbuild"),
+  esbuildTarget,
   join("harness", "goof-sdk", "src"),
   join("harness", "overlay-primitives", "src"),
   join("harness", "node_modules", "react", "package.json"),
@@ -102,7 +113,8 @@ if (
     join(repoRoot, "packages", "harness", "dist", "sidecar.mjs"),
     join(out, "sidecar.mjs"),
   ) &&
-  required.every((entry) => existsSync(join(out, entry)))
+  required.every((entry) => existsSync(join(out, entry))) &&
+  runnable(nodeTarget) && runnable(esbuildTarget)
 ) {
   process.stderr.write("resources: up to date at " + out + "\n");
   process.exit(0);
@@ -133,6 +145,10 @@ copyDir(
   join(esbuildRoot, "@esbuild", platformPackageName),
   join(out, "node_modules", "@esbuild", platformPackageName),
 );
+if (process.platform !== "win32") chmodSync(join(out, esbuildTarget), 0o755);
+if (!runnable(nodeTarget) || !runnable(esbuildTarget)) {
+  throw new Error("staged Node and esbuild must be executable; check the resources filesystem");
+}
 copyDir(
   join(repoRoot, "node_modules", "typescript"),
   join(out, "node_modules", "typescript"),
