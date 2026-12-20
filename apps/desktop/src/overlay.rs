@@ -1449,7 +1449,7 @@ fn shell_page(
 <meta http-equiv="Content-Security-Policy" content="{meta_csp}">
 <script type="application/json" id="goofs-overlay-config">{config_json}</script>
 {pixi_tag}
-<style>html,body{{margin:0;padding:0;background:transparent;overflow:hidden}}#goofs-scene-canvas{{position:fixed;inset:0;width:100%;height:100%;pointer-events:none}}#goofs-view-root{{position:fixed;inset:0;width:100%;height:100%}}#goofs-view-frame{{position:fixed;inset:0;width:100%;height:100%;border:0;background:transparent}}</style>
+<style>html,body{{margin:0;padding:0;background:transparent;overflow:hidden}}#goofs-scene-canvas{{position:fixed;inset:0;width:100%;height:100%;pointer-events:none}}#goofs-view-root{{position:fixed;inset:0;width:100%;height:100%;background:transparent}}#goofs-view-frame{{position:fixed;inset:0;width:100%;height:100%;border:0;background:transparent}}</style>
 <script src="{shell_url}" defer></script>
 </head>
 <body>
@@ -1462,8 +1462,14 @@ fn shell_page(
     (html, csp)
 }
 
-/// The minimal page served when the overlay runtime is not built.
+/// The minimal page served when the overlay runtime is not built. It stays
+/// transparent; the reason is a hidden diagnostic for the DOM inspector.
 pub fn placeholder_html(reason: &str) -> String {
+    let reason = reason
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;");
     format!(
         r#"<!doctype html>
 <html lang="en">
@@ -1471,10 +1477,10 @@ pub fn placeholder_html(reason: &str) -> String {
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
 <title>Goofs overlay</title>
-<style>body{{font:13px system-ui;color:#eee;background:#111}}</style>
+<style>html,body{{margin:0;padding:0;background:transparent;overflow:hidden}}</style>
 </head>
 <body>
-<p id="goofs-overlay">{reason}</p>
+<p id="goofs-overlay" hidden data-reason="{reason}">{reason}</p>
 </body>
 </html>
 "#
