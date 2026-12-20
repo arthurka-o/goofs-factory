@@ -330,6 +330,7 @@ export interface ObsBindings {
   readonly filter: {
     write(request: ObsFilterWriteRequest): Promise<ObsWriteResult>;
   };
+  stopStream(): Promise<ObsWriteResult>;
 }
 
 /** Scene bindings own the spec and the binary batch; the shell only draws. */

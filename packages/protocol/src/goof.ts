@@ -7,6 +7,7 @@ import {
   BoundedRecord,
   BoundedString,
   Identifier,
+  jsonEnvelope,
   Optional,
   RelativePath,
   Sha256,
@@ -22,23 +23,8 @@ import {
   UsedSurfaceFingerprint,
 } from "./host.ts"
 
-/** Bounded recursive JSON value; the identifier lets the generator emit a self reference. */
-const jsonValueUnion: Schema.Top = Schema.Union([
-  Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256)),
-  Schema.Finite.check(Schema.isBetween({ minimum: -1_000_000_000, maximum: 1_000_000_000 })),
-  Schema.Boolean,
-  Schema.Null,
-  Schema.Array(
-    Schema.suspend(() => jsonValueUnion).annotate({ identifier: "BoundedJsonValue" }),
-  ).check(Schema.isMaxLength(32)),
-  Schema.Record(
-    Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(64)),
-    Schema.suspend(() => jsonValueUnion).annotate({ identifier: "BoundedJsonValue" }),
-  ).check(Schema.isMaxProperties(64)),
-])
-
 /** Any JSON value inside the bounded state envelope. */
-export const BoundedJsonValue = jsonValueUnion.annotate({ identifier: "BoundedJsonValue" })
+export const BoundedJsonValue = jsonEnvelope("BoundedJsonValue", BoundedString(256))
 
 /** Exported state contract of a goof. */
 export const StateContract = Schema.Struct({

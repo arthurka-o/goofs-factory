@@ -898,13 +898,12 @@ const rustItemValidation = (
       return []
     case "ref": {
       if (context.recursive.has(ir.name)) {
+        const model = context.models.get(ir.name)
+        const strings = model?.kind === "union" && model.members.find((member) => member.kind === "string")
+        if (!strings || strings.kind !== "string") throw new Error("Missing JSON string bounds for " + ir.name)
         return [
-          indent +
-            "check_json_value(" +
-            value +
-            ", " +
-            JSON.stringify(path) +
-            ")?;",
+          indent + "check_json_envelope(" + value + ", " + JSON.stringify(path) + ", " +
+            strings.minLength + ", " + strings.maxLength + ")?;",
         ]
       }
       if (context.enums.has(ir.name)) {
@@ -959,6 +958,13 @@ const rustValueValidation = (
           ir.maxItems +
           ")?;",
       ]
+      // Gateway failures need the exact turn and call, even when a batch repeats a tool.
+      if (ir.items.kind === "ref" && ["GatewayMessage", "GatewayToolCall", "GatewayTool"].includes(ir.items.name)) {
+        lines.push(indent + "for (index, item) in " + access + ".iter().enumerate() {")
+        lines.push(indent + '    item.validate().map_err(|error| error.prefix(&format!("' + path + '[{index}]")))?;')
+        lines.push(indent + "}")
+        return lines
+      }
       const itemLines = rustItemValidation(ir.items, context, "item", path, "", true)
       if (itemLines.length > 0) {
         lines.push(indent + "for item in " + access + ".iter() {")

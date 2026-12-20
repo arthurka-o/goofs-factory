@@ -3,7 +3,9 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::error::{ContractError, check_array_len, check_integer, check_json_value, check_string};
+use crate::error::{
+    ContractError, check_array_len, check_integer, check_json_envelope, check_string,
+};
 
 use crate::generated::goof_artifacts::{
     ControlSnapshot, ControlValue, SceneBatch, SceneCommand, SceneSpec, StatePublish,
@@ -268,7 +270,7 @@ pub struct OverlayState {
 impl OverlayState {
     pub fn validate(&self) -> Result<(), ContractError> {
         check_integer(&self.seq, "seq", 0, 4102444800000)?;
-        check_json_value(&self.state, "state")?;
+        check_json_envelope(&self.state, "state", 1, 256)?;
         Ok(())
     }
 }

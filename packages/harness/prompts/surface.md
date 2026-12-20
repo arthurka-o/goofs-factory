@@ -44,7 +44,7 @@ export interface ObsSceneSwitchRequest { readonly scene: string; }
 export interface ObsWriteResult { readonly ok: boolean; }
 export interface ObsInputWriteRequest { readonly input: string; readonly value: JsonValue; }
 export interface ObsFilterWriteRequest { readonly filter: string; readonly value: JsonValue; }
-export interface ObsBindings { readonly state: { read(): Promise<ObsStateSnapshot>; }; readonly scene: { switch(request: ObsSceneSwitchRequest): Promise<ObsWriteResult>; }; readonly input: { write(request: ObsInputWriteRequest): Promise<ObsWriteResult>; }; readonly filter: { write(request: ObsFilterWriteRequest): Promise<ObsWriteResult>; }; }
+export interface ObsBindings { readonly state: { read(): Promise<ObsStateSnapshot>; }; readonly scene: { switch(request: ObsSceneSwitchRequest): Promise<ObsWriteResult>; }; readonly input: { write(request: ObsInputWriteRequest): Promise<ObsWriteResult>; }; readonly filter: { write(request: ObsFilterWriteRequest): Promise<ObsWriteResult>; }; stopStream(): Promise<ObsWriteResult>; }
 export interface SceneDrawRequest { readonly sceneId: string; readonly spec: SceneSpec; readonly generation?: number; }
 export interface SceneDrawResult { readonly accepted: boolean; readonly generation: number; }
 export interface SceneEmitRequest { readonly sceneId: string; readonly command: SceneCommand; }

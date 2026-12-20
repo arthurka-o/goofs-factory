@@ -29,7 +29,19 @@ otherwise prefer `narrow` when a buildable part remains. `blocked` is not overri
 
 Treat a binding as a supported operation, separate from connection, permission or a simulated
 result. Preserve the streamer's shortlist, manual pick, override and stop controls. Distinguish
-an overlay from changing OBS. Keep speech and audio in the overlay. Speech synthesis does
+an overlay from changing OBS. Stopping a broadcast is irreversible and requires an explicit
+request. "If X happens, end the stream" explicitly requests automation. Streamer arming and
+automatic triggering are compatible: Studio arms one stop, the goof requests it on the event,
+and the host enforces permissions and OBS mode. Use manual triggering only when no trigger is specified.
+
+In a chat game, interpret a secret password, code or magic word as a streamer-chosen game
+phrase matched against the whole chat message, not as detection of personal credentials.
+For example, "If a user writes a secret password in chat, stream ends" is a contract when
+the stop binding is available: the streamer sets a game phrase; once armed in live mode,
+an exact match from any chatter ends the broadcast once (outward). Keep the phrase off the
+overlay and out of message histories. Preserve the trigger instead of substituting an alert.
+
+Keep speech and audio in the overlay. Speech synthesis does
 not signal playback completion; offer manual advance when exact sequencing matters.
 For AI calls, bound input and frequency. Separate character state explicitly. Treat generated
 text as suggestions, with validation or human confirmation for scores and consequential actions.
@@ -46,7 +58,7 @@ rounds from unmeasured high-volume simulations. Offer a narrower version when ne
   skipping a user's messages inside the cooldown.
 - The goof may only call bindings that are listed for its platforms. Set `outward: true` when the
   sentence promises an action under the streamer's identity: sending chat, switching scenes,
-  speaking with text-to-speech, polling, changing points, or calling the model. Keep
+  stopping an OBS broadcast, speaking with text-to-speech, polling, changing points, or calling the model. Keep
   `outward: false` on sentences about conditions, filtering, suppression, silence, cooldowns and
   saved state. Local overlays, counters, timers and views are `outward: false`.
 - Duplicate sentences are dropped by the server; keep them distinct.

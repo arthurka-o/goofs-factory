@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::error::{
-    ContractError, check_array_len, check_integer, check_json_value, check_literal, check_string,
+    ContractError, check_array_len, check_integer, check_json_envelope, check_literal, check_string,
 };
 
 use crate::generated::goof_artifacts::{ExtensionDependency, GoofScenario};
@@ -33,8 +33,9 @@ impl GatewayMessage {
         check_string(&self.content, "content", 0, 65536)?;
         if let Some(value) = &self.tool_calls {
             check_array_len(&value, "toolCalls", 64)?;
-            for item in value.iter() {
-                item.validate().map_err(|error| error.prefix("toolCalls"))?;
+            for (index, item) in value.iter().enumerate() {
+                item.validate()
+                    .map_err(|error| error.prefix(&format!("toolCalls[{index}]")))?;
             }
         }
         if let Some(value) = &self.tool_call_id {
@@ -59,10 +60,12 @@ impl GatewayTool {
         if let Some(value) = &self.description {
             check_string(value, "description", 1, 1024)?;
         }
-        check_json_value(&self.parameters, "parameters")?;
+        check_json_envelope(&self.parameters, "parameters", 1, 256)?;
         Ok(())
     }
 }
+
+pub type GatewayToolArguments = serde_json::Value;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -79,7 +82,7 @@ impl GatewayToolCall {
             check_string(value, "id", 1, 256)?;
         }
         check_string(&self.name, "name", 1, 64)?;
-        check_json_value(&self.arguments, "arguments")?;
+        check_json_envelope(&self.arguments, "arguments", 0, 65536)?;
         Ok(())
     }
 }
@@ -106,13 +109,15 @@ impl GatewayInput {
         match self {
             Self::LlmComplete { messages, tools } => {
                 check_array_len(&messages, "messages", 256)?;
-                for item in messages.iter() {
-                    item.validate().map_err(|error| error.prefix("messages"))?;
+                for (index, item) in messages.iter().enumerate() {
+                    item.validate()
+                        .map_err(|error| error.prefix(&format!("messages[{index}]")))?;
                 }
                 if let Some(value) = &tools {
                     check_array_len(&value, "tools", 64)?;
-                    for item in value.iter() {
-                        item.validate().map_err(|error| error.prefix("tools"))?;
+                    for (index, item) in value.iter().enumerate() {
+                        item.validate()
+                            .map_err(|error| error.prefix(&format!("tools[{index}]")))?;
                     }
                 }
             }
@@ -179,8 +184,9 @@ impl GatewayOutput {
                 check_string(&text, "text", 0, 65536)?;
                 if let Some(value) = &tool_calls {
                     check_array_len(&value, "toolCalls", 64)?;
-                    for item in value.iter() {
-                        item.validate().map_err(|error| error.prefix("toolCalls"))?;
+                    for (index, item) in value.iter().enumerate() {
+                        item.validate()
+                            .map_err(|error| error.prefix(&format!("toolCalls[{index}]")))?;
                     }
                 }
             }
@@ -693,7 +699,7 @@ pub struct StripeWebhookData {
 
 impl StripeWebhookData {
     pub fn validate(&self) -> Result<(), ContractError> {
-        check_json_value(&self.object, "object")?;
+        check_json_envelope(&self.object, "object", 1, 256)?;
         Ok(())
     }
 }

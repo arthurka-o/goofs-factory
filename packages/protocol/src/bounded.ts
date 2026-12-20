@@ -15,6 +15,21 @@ export interface DecodeFailure {
 
 export type DecodeOutcome<A> = Result.Result<A, DecodeFailure>
 
+/** Recursive JSON envelopes share structure, while source text and goof state have different limits. */
+export function jsonEnvelope(identifier: string, strings: Schema.Top): Schema.Top {
+  const nested = Schema.suspend(() => value).annotate({ identifier })
+  const value: Schema.Top = Schema.Union([
+    strings,
+    Schema.Finite.check(Schema.isBetween({ minimum: -1_000_000_000, maximum: 1_000_000_000 })),
+    Schema.Boolean,
+    Schema.Null,
+    Schema.Array(nested).check(Schema.isMaxLength(32)),
+    Schema.Record(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(64)), nested)
+      .check(Schema.isMaxProperties(64)),
+  ])
+  return value.annotate({ identifier })
+}
+
 /** Bounded, non-empty string. */
 export const BoundedString = (max: number) =>
   Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(max))

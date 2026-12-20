@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::error::{
-    ContractError, check_array_len, check_integer, check_json_value, check_number,
+    ContractError, check_array_len, check_integer, check_json_envelope, check_number,
     check_record_len, check_string,
 };
 
@@ -32,7 +32,7 @@ impl StateContract {
         if let Some(value) = &self.initial_state_file {
             check_string(value, "initialStateFile", 1, 256)?;
         }
-        check_json_value(&self.schema, "schema")?;
+        check_json_envelope(&self.schema, "schema", 1, 256)?;
         Ok(())
     }
 }
@@ -51,7 +51,7 @@ impl StateSnapshot {
         check_string(&self.instance_id, "instanceId", 1, 64)?;
         check_integer(&self.seq, "seq", 0, 4102444800000)?;
         check_string(&self.contract_fingerprint, "contractFingerprint", 1, 64)?;
-        check_json_value(&self.state, "state")?;
+        check_json_envelope(&self.state, "state", 1, 256)?;
         Ok(())
     }
 }
@@ -70,7 +70,7 @@ impl StatePublish {
         check_string(&self.instance_id, "instanceId", 1, 64)?;
         check_integer(&self.seq, "seq", 0, 4102444800000)?;
         check_string(&self.contract_fingerprint, "contractFingerprint", 1, 64)?;
-        check_json_value(&self.state, "state")?;
+        check_json_envelope(&self.state, "state", 1, 256)?;
         Ok(())
     }
 }
@@ -96,7 +96,7 @@ impl StateCompatibility {
             check_string(item, "resetReasons", 1, 256)?;
         }
         if let Some(value) = &self.loss_preview {
-            check_json_value(value, "lossPreview")?;
+            check_json_envelope(value, "lossPreview", 1, 256)?;
         }
         Ok(())
     }
@@ -437,7 +437,7 @@ impl PanelAction {
         check_string(&self.panel_id, "panelId", 1, 64)?;
         check_string(&self.action_id, "actionId", 1, 64)?;
         if let Some(value) = &self.payload {
-            check_json_value(value, "payload")?;
+            check_json_envelope(value, "payload", 1, 256)?;
         }
         Ok(())
     }
@@ -733,7 +733,7 @@ impl ViewMessage {
             }
             Self::State { seq, state } => {
                 check_integer(&seq, "seq", 0, 4102444800000)?;
-                check_json_value(&state, "state")?;
+                check_json_envelope(&state, "state", 1, 256)?;
             }
             Self::Controls { seq, values } => {
                 check_integer(&seq, "seq", 0, 4102444800000)?;

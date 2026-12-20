@@ -22,7 +22,7 @@ export type IntegrationId = "chat" | "twitch" | "tts" | "llm" | "obs" | "host" |
 
 export type Effect = "allow" | "ask" | "deny"
 
-export type PermissionAction = "chat.send" | "twitch.chat.read" | "twitch.chat.send" | "twitch.stream.read" | "twitch.events.read" | "twitch.poll.manage" | "twitch.prediction.manage" | "twitch.points.manage" | "tts.speak" | "llm.complete" | "obs.state.read" | "obs.scene.switch" | "obs.input.write" | "obs.filter.write" | "scene.draw" | "audio.play" | "state.read" | "state.write" | "controls.update"
+export type PermissionAction = "chat.send" | "twitch.chat.read" | "twitch.chat.send" | "twitch.stream.read" | "twitch.events.read" | "twitch.poll.manage" | "twitch.prediction.manage" | "twitch.points.manage" | "tts.speak" | "llm.complete" | "obs.state.read" | "obs.scene.switch" | "obs.input.write" | "obs.filter.write" | "obs.stream.stop" | "scene.draw" | "audio.play" | "state.read" | "state.write" | "controls.update"
 
 export type PermissionResource = string
 
@@ -524,10 +524,12 @@ export interface GatewayTool {
   readonly parameters: BoundedJsonValue
 }
 
+export type GatewayToolArguments = string | number | boolean | null | Array<GatewayToolArguments> | { readonly [key: string]: GatewayToolArguments }
+
 export interface GatewayToolCall {
   readonly id?: string
   readonly name: string
-  readonly arguments: BoundedJsonValue
+  readonly arguments: GatewayToolArguments
 }
 
 export type GatewayInput = { readonly _tag: "llm.complete"
@@ -1167,7 +1169,7 @@ export const schemas: Readonly<Record<string, SchemaDescriptor>> = {
   "RequestId": { kind: "string", minLength: 1, maxLength: 64 },
   "IntegrationId": { kind: "enum", values: ["chat","twitch","tts","llm","obs","host","audio","scene","workspace"] },
   "Effect": { kind: "enum", values: ["allow","ask","deny"] },
-  "PermissionAction": { kind: "enum", values: ["chat.send","twitch.chat.read","twitch.chat.send","twitch.stream.read","twitch.events.read","twitch.poll.manage","twitch.prediction.manage","twitch.points.manage","tts.speak","llm.complete","obs.state.read","obs.scene.switch","obs.input.write","obs.filter.write","scene.draw","audio.play","state.read","state.write","controls.update"] },
+  "PermissionAction": { kind: "enum", values: ["chat.send","twitch.chat.read","twitch.chat.send","twitch.stream.read","twitch.events.read","twitch.poll.manage","twitch.prediction.manage","twitch.points.manage","tts.speak","llm.complete","obs.state.read","obs.scene.switch","obs.input.write","obs.filter.write","obs.stream.stop","scene.draw","audio.play","state.read","state.write","controls.update"] },
   "PermissionResource": { kind: "string", minLength: 1, maxLength: 128 },
   "PermissionRule": { kind: "object", fields: [{ name: "action", schema: { kind: "ref", name: "PermissionAction" }, optional: false }, { name: "resource", schema: { kind: "ref", name: "PermissionResource" }, optional: false }, { name: "effect", schema: { kind: "ref", name: "Effect" }, optional: false }], maxProperties: 3 },
   "PermissionGrant": { kind: "object", fields: [{ name: "action", schema: { kind: "ref", name: "PermissionAction" }, optional: false }, { name: "resource", schema: { kind: "ref", name: "PermissionResource" }, optional: false }, { name: "effect", schema: { kind: "ref", name: "Effect" }, optional: false }], maxProperties: 3 },
@@ -1241,7 +1243,8 @@ export const schemas: Readonly<Record<string, SchemaDescriptor>> = {
   "GatewayOperation": { kind: "enum", values: ["llm.complete","tts.speak"] },
   "GatewayMessage": { kind: "object", fields: [{ name: "role", schema: { kind: "enum", values: ["system","user","assistant","tool"] }, optional: false }, { name: "content", schema: { kind: "string", minLength: 0, maxLength: 65536 }, optional: false }, { name: "toolCalls", schema: { kind: "array", items: { kind: "ref", name: "GatewayToolCall" }, minItems: 0, maxItems: 64 }, optional: true }, { name: "toolCallId", schema: { kind: "string", minLength: 1, maxLength: 256 }, optional: true }], maxProperties: 4 },
   "GatewayTool": { kind: "object", fields: [{ name: "name", schema: { kind: "string", minLength: 1, maxLength: 64 }, optional: false }, { name: "description", schema: { kind: "string", minLength: 1, maxLength: 1024 }, optional: true }, { name: "parameters", schema: { kind: "ref", name: "BoundedJsonValue" }, optional: false }], maxProperties: 3 },
-  "GatewayToolCall": { kind: "object", fields: [{ name: "id", schema: { kind: "string", minLength: 1, maxLength: 256 }, optional: true }, { name: "name", schema: { kind: "string", minLength: 1, maxLength: 64 }, optional: false }, { name: "arguments", schema: { kind: "ref", name: "BoundedJsonValue" }, optional: false }], maxProperties: 3 },
+  "GatewayToolArguments": { kind: "union", members: [{ kind: "string", minLength: 0, maxLength: 65536 }, { kind: "number", minimum: -1000000000, maximum: 1000000000, integer: false, exclusiveMinimum: false, exclusiveMaximum: false }, { kind: "boolean" }, { kind: "null" }, { kind: "array", items: { kind: "ref", name: "GatewayToolArguments" }, minItems: 0, maxItems: 32 }, { kind: "record", key: { kind: "string", minLength: 1, maxLength: 64 }, value: { kind: "ref", name: "GatewayToolArguments" }, maxProperties: 64 }] },
+  "GatewayToolCall": { kind: "object", fields: [{ name: "id", schema: { kind: "string", minLength: 1, maxLength: 256 }, optional: true }, { name: "name", schema: { kind: "string", minLength: 1, maxLength: 64 }, optional: false }, { name: "arguments", schema: { kind: "ref", name: "GatewayToolArguments" }, optional: false }], maxProperties: 3 },
   "GatewayInput": { kind: "tagged", variants: [{ tag: "llm.complete", fields: [{ name: "messages", schema: { kind: "array", items: { kind: "ref", name: "GatewayMessage" }, minItems: 0, maxItems: 256 }, optional: false }, { name: "tools", schema: { kind: "array", items: { kind: "ref", name: "GatewayTool" }, minItems: 0, maxItems: 64 }, optional: true }] }, { tag: "tts.speak", fields: [{ name: "text", schema: { kind: "string", minLength: 1, maxLength: 1024 }, optional: false }, { name: "voice", schema: { kind: "string", minLength: 1, maxLength: 64 }, optional: true }] }] },
   "GatewayRequest": { kind: "object", fields: [{ name: "requestId", schema: { kind: "ref", name: "RequestId" }, optional: false }, { name: "idempotencyKey", schema: { kind: "ref", name: "IdempotencyKey" }, optional: false }, { name: "operation", schema: { kind: "ref", name: "GatewayOperation" }, optional: false }, { name: "model", schema: { kind: "string", minLength: 1, maxLength: 128 }, optional: false }, { name: "input", schema: { kind: "ref", name: "GatewayInput" }, optional: false }, { name: "maxTokens", schema: { kind: "number", minimum: 1, maximum: 1000000, integer: true, exclusiveMinimum: false, exclusiveMaximum: false }, optional: true }], maxProperties: 6 },
   "GatewayOutput": { kind: "tagged", variants: [{ tag: "llm.complete", fields: [{ name: "text", schema: { kind: "string", minLength: 0, maxLength: 65536 }, optional: false }, { name: "toolCalls", schema: { kind: "array", items: { kind: "ref", name: "GatewayToolCall" }, minItems: 0, maxItems: 64 }, optional: true }] }, { tag: "tts.speak", fields: [{ name: "audioUrl", schema: { kind: "string", minLength: 1, maxLength: 512 }, optional: true }, { name: "durationMs", schema: { kind: "number", minimum: 0, maximum: 600000, integer: true, exclusiveMinimum: false, exclusiveMaximum: false }, optional: true }] }] },

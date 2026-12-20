@@ -822,6 +822,7 @@
         "obs.scene.switch",
         "obs.input.write",
         "obs.filter.write",
+        "obs.stream.stop",
         "scene.draw",
         "audio.play",
         "state.read",

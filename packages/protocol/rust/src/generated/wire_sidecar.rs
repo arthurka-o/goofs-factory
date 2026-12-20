@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::error::{
-    ContractError, check_array_len, check_integer, check_json_value, check_literal,
+    ContractError, check_array_len, check_integer, check_json_envelope, check_literal,
     check_literal_bool, check_number, check_string,
 };
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -192,7 +192,7 @@ impl SidecarResult {
         check_literal(&self.jsonrpc, "jsonrpc", "2.0")?;
         check_string(&self.id, "id", 1, 64)?;
         check_literal_bool(&self.ok, "ok", true)?;
-        check_json_value(&self.value, "value")?;
+        check_json_envelope(&self.value, "value", 1, 256)?;
         Ok(())
     }
 }

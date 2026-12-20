@@ -1855,6 +1855,44 @@
         "additionalProperties": false,
         "maxProperties": 3
       },
+      "GatewayToolArguments": {
+        "anyOf": [
+          {
+            "type": "string",
+            "maxLength": 65536
+          },
+          {
+            "type": "number",
+            "minimum": -1000000000,
+            "maximum": 1000000000
+          },
+          {
+            "type": "boolean"
+          },
+          {
+            "type": "null"
+          },
+          {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GatewayToolArguments"
+            },
+            "maxItems": 32
+          },
+          {
+            "type": "object",
+            "propertyNames": {
+              "type": "string",
+              "maxLength": 64,
+              "minLength": 1
+            },
+            "additionalProperties": {
+              "$ref": "#/components/schemas/GatewayToolArguments"
+            },
+            "maxProperties": 64
+          }
+        ]
+      },
       "GatewayToolCall": {
         "type": "object",
         "properties": {
@@ -1869,7 +1907,7 @@
             "minLength": 1
           },
           "arguments": {
-            "$ref": "#/components/schemas/BoundedJsonValue"
+            "$ref": "#/components/schemas/GatewayToolArguments"
           }
         },
         "required": [
@@ -3457,6 +3495,7 @@
           "obs.scene.switch",
           "obs.input.write",
           "obs.filter.write",
+          "obs.stream.stop",
           "scene.draw",
           "audio.play",
           "state.read",
