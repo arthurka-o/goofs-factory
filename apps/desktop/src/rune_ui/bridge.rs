@@ -2716,6 +2716,10 @@ fn creation_row(job: CreationJob) -> CreationRow {
         },
         stage: job.stage.as_str().to_string(),
         revision: job.contract_revision,
+        viewer_overlay: job
+            .contract
+            .as_ref()
+            .and_then(|contract| contract.viewer_overlay),
         description: job.description,
         platforms: job.platforms,
         items,

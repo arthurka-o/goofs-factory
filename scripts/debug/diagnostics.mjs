@@ -13,6 +13,7 @@ const SAFE_STRING_FIELDS = [
   "sidecarRequestId", "stopped", "reasonCode", "outputTag", "testHost", "previewStatus",
 ];
 const SAFE_NUMBER_FIELDS = [
+  "visiblePixels", "opaquePixels", "totalPixels",
   "diagnosticCount", "extensionIssues", "scenarioCount", "failedScenarios",
   "durationMs", "elapsedMs", "count", "bytes", "statusCode", "status", "attempt", "modelAttempt", "continuation", "round", "index",
   "inputTokens", "outputTokens", "totalTokens", "actual", "min", "max", "limit", "maxTokens",
@@ -23,6 +24,7 @@ const SAFE_NUMBER_FIELDS = [
   "reservedUnits", "settledUnits", "upstreamStatus", "requestedMaxTokens", "configuredMaxOutputTokens", "upstreamTimeoutMs", "maxRequestBytes", "characters",
 ];
 const SAFE_BOOLEAN_FIELDS = [
+  "viewerOverlay", "debugUi",
   "validationOk", "typecheckOk", "lintOk", "logicBundled", "surfaceOk",
   "ok", "retryable", "refresh", "fatal", "fallback", "success", "executing", "native", "replayed", "charged", "estimated", "vendorReported",
 ];

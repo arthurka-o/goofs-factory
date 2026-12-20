@@ -92,6 +92,19 @@ pub struct PreviewCaptureRequest {
     pub panel: Option<Value>,
 }
 
+/// Alpha evidence measured from the transparent overlay screenshot.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewOverlayEvidence {
+    /// Pixels with a non-zero alpha; zero means the overlay rendered blank.
+    pub visible_pixels: u64,
+    /// Pixels at fully opaque alpha.
+    pub opaque_pixels: u64,
+    pub total_pixels: u64,
+    /// The rendered DOM carries an obvious developer or debug surface.
+    pub debug_ui: bool,
+}
+
 /// What the preview captured for one state.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -101,6 +114,8 @@ pub struct PreviewStateReport {
     pub source: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub screenshot: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overlay: Option<PreviewOverlayEvidence>,
     pub console: Vec<String>,
     pub errors: Vec<String>,
 }

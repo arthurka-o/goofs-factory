@@ -1155,9 +1155,65 @@ async function caseNonRetryableFailure() {
 }
 
 
+async function caseOverlayReview() {
+  const view = (body) => ({
+    tool: "write_file", path: "view.tsx", content: "export default function View() { return " + body + "; }\n",
+  });
+  const finish = { tool: "finish", summary: "ready for review", caveats: [] };
+  for (const viewerOverlay of [false, true]) {
+    const item = viewerOverlay ? "Show the chat score on stream." : "Count messages privately.";
+    const attempts = viewerOverlay
+      ? ['<div style={{position:"fixed",inset:0,background:"black"}}>Score</div>', '<div>Debug: state.score = 0</div>', '<div>Score</div>']
+      : ['<div>Armed</div>', "null"];
+    await withDesktop(
+      {
+        interpret: [
+          { ...contractAnswer(), viewerOverlay },
+          { outcome: "delta", viewerOverlay: false, reply: "The counter will run privately." },
+        ],
+        acceptance: [{ source: TWO_CHAT_TEST }],
+      },
+      [...attempts, "null"].map((body, index) => ({
+        tool_calls: [
+          ...(index ? [] : [{ tool: "write_file", path: "logic.ts", content: FIXED_LOGIC }]),
+          view(body), finish,
+        ],
+      })),
+      async (desktop) => {
+        const started = await desktop.rpc("creation.start", { description: item });
+        const ready = await waitStage(desktop, started.id, "awaiting_contract");
+        assert(ready.contract.viewerOverlay === viewerOverlay, "review carries the viewer graphics decision");
+        await desktop.rpc("creation.approve", { jobId: started.id });
+        const done = await waitStage(desktop, started.id, "done", 60000);
+        const trace = await desktop.rpc("creation.trace", { jobId: started.id });
+        const rounds = trace.events.filter(event => event.kind === "verification").map(event => event.payload);
+        assert(rounds.length === attempts.length && rounds.at(-1).ok, "only the corrected overlay passes");
+        const reasons = viewerOverlay ? ["opaque", "debug"] : ["No viewer graphics"];
+        for (const [index, reason] of reasons.entries()) {
+          assert(rounds[index].testsOk && rounds[index].failures.some(f => f.startsWith("overlay:") && f.includes(reason)),
+            "overlay review catches " + reason + " even when the logic passes: " + JSON.stringify(rounds[index].failures));
+        }
+        if (viewerOverlay) {
+          const change = await desktop.rpc("creation.revise", {
+            goofId: done.result.goofId, message: "Hide the overlay and keep counting.",
+          });
+          const pending = await waitStage(desktop, change.id, "awaiting_contract");
+          assert(pending.contract.viewerOverlay === false, "removing only graphics still needs approval");
+          await desktop.rpc("creation.approve", { jobId: change.id });
+          const hidden = await waitStage(desktop, change.id, "done");
+          assert(hidden.contract.acceptanceDigest === done.contract.acceptanceDigest, "hiding graphics preserves approved scenarios");
+          const validation = await desktop.rpc("goofs.validate", { goofId: done.result.goofId });
+          const frames = validation.report.preview?.states;
+          assert(frames?.length && frames.every(frame => frame.overlay.visiblePixels === 0), "the revised goof is invisible");
+        }
+      }
+    );
+  }
+}
+
 async function caseManualBingoControl() {
   await withDesktop(
-    { interpret: [contractAnswer([{ text: BINGO_ITEM_TEXT, outward: false }], "Chat Bingo")], acceptance: [{ source: BINGO_TEST }] },
+    { interpret: [{ ...contractAnswer([{ text: BINGO_ITEM_TEXT, outward: false }], "Chat Bingo"), viewerOverlay: true }], acceptance: [{ source: BINGO_TEST }] },
     [
       {
         tool_calls: [
@@ -1383,6 +1439,7 @@ async function caseCreationUi() {
       const job = review.creation.find((item) => item.mode === "create");
       assert(job.items.length === 1 && job.items[0].text === PROMPT_ITEM, "the creation UI shows the interpreted behaviour");
       assert(review.texts.includes("Check what your goof will do"), "the creation UI renders the contract review");
+      assert(review.texts.includes("Nothing will appear over the stream."), "review explains a nonvisual goof before approval");
       assert(!review.texts.includes("Continue review"), "review reuses the Workbench detail instead of a separate screen");
       await desktop.rpc("ui.click", { target: "Dashboard" });
       await waitUi((snap) => snap.screen === "Dashboard", "back to dashboard", 5000);
@@ -1658,6 +1715,7 @@ export default async function run() {
   await caseTargetRevision();
   await caseModelRetryAndLength();
   await caseNonRetryableFailure();
+  await caseOverlayReview();
   await caseManualBingoControl();
   await caseCreationNarrowLayout();
   await caseCreationUi();

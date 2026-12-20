@@ -6,6 +6,8 @@ use crate::contract::fingerprint_bytes;
 use crate::goofs::candidate::StageOptions;
 use crate::goofs::error::{GoofError, GoofResult};
 use crate::goofs::fsutil;
+use crate::goofs::hooks::PreviewCapture;
+use crate::goofs::manifest::AuthoringManifest;
 use crate::goofs::service::GoofService;
 
 use super::contract::Contract;
@@ -30,6 +32,20 @@ pub fn system_prompt(revision: bool) -> String {
     prompt
 }
 
+fn overlay_brief(contract: &Contract) -> &'static str {
+    match contract.viewer_overlay {
+        Some(false) => {
+            "No viewer graphics. Keep view.tsx empty (return null) in every state. Put controls and status in the streamer panel only."
+        }
+        Some(true) => {
+            "Render only the approved viewer graphics on a transparent background. Keep unused pixels transparent."
+        }
+        None => {
+            "Preserve the existing viewer presentation unless the approved changes specify otherwise."
+        }
+    }
+}
+
 /// The build user prompt: the contract, the goof id and the frozen acceptance source.
 pub fn user_prompt(contract: &Contract, goof_id: &str, acceptance_source: &str) -> String {
     let items = contract
@@ -45,7 +61,8 @@ pub fn user_prompt(contract: &Contract, goof_id: &str, acceptance_source: &str) 
         .collect::<Vec<_>>();
     let name = contract.name.as_deref().unwrap_or(goof_id);
     format!(
-        "Implement the goof \"{goof_id}\" in the workspace. Keep the goof name \"{name}\" in goof.json, view.tsx and panel.tsx.\n\nApproved contract items:\n{}\n\nFrozen logic.test.ts (read-only; every scenario must pass):\n\n{acceptance_source}\n\nWhen the source is ready, call finish with a short summary and caveats.",
+        "Implement the goof \"{goof_id}\" in the workspace. Keep the goof name \"{name}\" in goof.json and panel.tsx.\n\nViewer overlay: {}\n\nApproved contract items:\n{}\n\nFrozen logic.test.ts (read-only; every scenario must pass):\n\n{acceptance_source}\n\nWhen the source is ready, call finish with a short summary and caveats.",
+        overlay_brief(contract),
         serde_json::to_string_pretty(&items).unwrap_or_default()
     )
 }
@@ -79,7 +96,8 @@ pub fn revision_user_prompt(
         .collect::<Vec<_>>();
     let name = contract.name.as_deref().unwrap_or(goof_id);
     format!(
-        "Revise the goof \"{goof_id}\" in the workspace. Keep the goof name \"{name}\" in goof.json, view.tsx and panel.tsx. The workspace starts from the current accepted goof.\n\nApproved contract items:\n{}\n\nChanged or new scenario ids (editable): {}\nUnchanged scenario ids (keep their scenario objects verbatim): {}\nRemoved scenario ids: {}\n\nlogic.test.ts (every active scenario must pass):\n\n{acceptance_source}\n\nWhen the source is ready, call finish with a short summary and caveats.",
+        "Revise the goof \"{goof_id}\" in the workspace. Keep the goof name \"{name}\" in goof.json and panel.tsx.\n\nViewer overlay: {} The workspace starts from the current accepted goof.\n\nApproved contract items:\n{}\n\nChanged or new scenario ids (editable): {}\nUnchanged scenario ids (keep their scenario objects verbatim): {}\nRemoved scenario ids: {}\n\nlogic.test.ts (every active scenario must pass):\n\n{acceptance_source}\n\nWhen the source is ready, call finish with a short summary and caveats.",
+        overlay_brief(contract),
         serde_json::to_string_pretty(&items).unwrap_or_default(),
         serde_json::to_string(
             &plan
@@ -138,6 +156,67 @@ pub fn read_acceptance(candidate_source: &std::path::Path) -> GoofResult<String>
             format!("{ACCEPTANCE_TEST_FILE} is not valid UTF-8"),
         )
     })
+}
+
+fn review_overlay(
+    preview: Option<&PreviewCapture>,
+    viewer_overlay: bool,
+    source: &std::path::Path,
+) -> GoofResult<Option<&'static str>> {
+    let capture = preview
+        .filter(|capture| !capture.states.is_empty())
+        .ok_or_else(|| {
+            GoofError::new(
+                "preview_unavailable",
+                "The viewer overlay could not be checked in a browser.",
+            )
+        })?;
+    if !capture.ok {
+        return Ok(Some(
+            "The overlay failed to render. Fix the browser preview errors.",
+        ));
+    }
+    if !viewer_overlay {
+        let manifest = AuthoringManifest::read(source)?;
+        if !manifest.scenes.is_empty()
+            || manifest.permissions.iter().any(|grant| {
+                grant.action == goofs_protocol::PermissionAction::SceneDraw
+                    && grant.effect != goofs_protocol::Effect::Deny
+            })
+        {
+            return Ok(Some(
+                "No viewer graphics were approved. Remove the scene and its drawing permission.",
+            ));
+        }
+    }
+    for state in &capture.states {
+        let frame = state
+            .overlay
+            .as_ref()
+            .filter(|frame| frame.total_pixels > 0)
+            .ok_or_else(|| {
+                GoofError::new(
+                    "preview_unavailable",
+                    "The browser could not measure overlay transparency.",
+                )
+            })?;
+        if !viewer_overlay && frame.visible_pixels > 0 {
+            return Ok(Some(
+                "No viewer graphics were approved. Return null from the view in every state and keep status in the streamer panel.",
+            ));
+        }
+        if frame.debug_ui {
+            return Ok(Some(
+                "Move debug output and operator status off the broadcast into the streamer panel.",
+            ));
+        }
+        if frame.opaque_pixels == frame.total_pixels {
+            return Ok(Some(
+                "The overlay hides the entire broadcast. Remove the opaque page background and leave room for live video.",
+            ));
+        }
+    }
+    Ok(None)
 }
 
 /// Verifies one candidate against the frozen acceptance and the contract items.
@@ -296,6 +375,36 @@ pub fn verify_candidate_for(
             && report.tests.iter().all(|test| test.status == "passed");
         if !tests_ok && failures.is_empty() {
             failures.push("the scenario tests did not pass".to_string());
+        }
+        if checks_ok && tests_ok {
+            let preview = report.preview.as_ref();
+            // Legacy contracts may already have graphics, but still need transparency and debug checks.
+            let review = review_overlay(
+                preview,
+                contract.viewer_overlay != Some(false),
+                &checked.source,
+            );
+            let mut frames = preview
+                .into_iter()
+                .flat_map(|capture| &capture.states)
+                .filter_map(|state| state.overlay.as_ref());
+            crate::diagnostics::record(
+                "overlay.review",
+                serde_json::json!({
+                    "candidateId": candidate_id,
+                    "viewerOverlay": contract.viewer_overlay,
+                    "ok": matches!(review, Ok(None)),
+                    "count": frames.clone().count(),
+                    "visiblePixels": frames.clone().map(|frame| frame.visible_pixels).max(),
+                    "opaquePixels": frames.clone().map(|frame| frame.opaque_pixels).max(),
+                    "totalPixels": frames.clone().map(|frame| frame.total_pixels).max(),
+                    "debugUi": frames.any(|frame| frame.debug_ui),
+                }),
+            );
+            if let Some(failure) = review? {
+                checks_ok = false;
+                failures.push(format!("overlay: {failure}"));
+            }
         }
     }
     let signature = fingerprint_bytes(failures.join("\n").as_bytes());

@@ -532,7 +532,11 @@ impl CreationService {
         let outcome = normalize(answer)?;
         let now = now_ms();
         match outcome {
-            InterpretOutcome::Contract { name, items } => {
+            InterpretOutcome::Contract {
+                name,
+                items,
+                viewer_overlay,
+            } => {
                 let name = name.or_else(|| {
                     job.result
                         .as_ref()
@@ -540,13 +544,15 @@ impl CreationService {
                         .and_then(Value::as_str)
                         .map(str::to_string)
                 });
-                let contract = Contract::new(
+                let mut contract = Contract::new(
                     format!("contract-{}", job.id),
                     name,
                     &job.description,
                     job.platforms.clone(),
                     items,
                 )?;
+                contract.viewer_overlay = Some(viewer_overlay.unwrap_or(false));
+                let viewer_overlay = contract.viewer_overlay;
                 let active_count = contract.active_count();
                 job.contract_revision = contract.revision;
                 job.contract = Some(contract);
@@ -572,6 +578,7 @@ impl CreationService {
                         "revision": job.contract_revision,
                         "items": active_count,
                         "outwardItems": outward_count,
+                        "viewerOverlay": viewer_overlay,
                     }),
                 )?;
             }
@@ -1680,6 +1687,20 @@ impl CreationService {
         } else {
             None
         };
+        // An overlay-only revision keeps the frozen acceptance tests unchanged.
+        let reusable_source = base_contract.as_ref().and_then(|base| {
+            let plan = acceptance::revision_plan(base, &contract);
+            if plan.changed_ids.is_empty()
+                && plan.added_ids.is_empty()
+                && plan.removed_ids.is_empty()
+            {
+                base.acceptance_source
+                    .clone()
+                    .filter(|source| !source.trim().is_empty())
+            } else {
+                None
+            }
+        });
         let mut last_errors = String::new();
         let mut candidate_id: Option<String> = None;
         let mut allocated_goof_id: Option<String> = job.goof_id.clone();
@@ -1691,20 +1712,25 @@ impl CreationService {
             } else {
                 Some(last_errors.as_str())
             };
-            let system = model::acceptance_system();
-            let prompt = match &base_contract {
-                Some(base) => revision_acceptance_prompt(&contract, base, &job, correction),
-                None => acceptance_prompt(&contract, &job, correction),
+            let proposed = match &reusable_source {
+                Some(source) => source.clone(),
+                None => {
+                    let system = model::acceptance_system();
+                    let prompt = match &base_contract {
+                        Some(base) => revision_acceptance_prompt(&contract, base, &job, correction),
+                        None => acceptance_prompt(&contract, &job, correction),
+                    };
+                    let text = self.call_model(
+                        job_id,
+                        model_fields.clone(),
+                        CreationModelKind::Acceptance,
+                        system,
+                        prompt,
+                        32_768,
+                    )?;
+                    model::extract_acceptance_source(&text)
+                }
             };
-            let text = self.call_model(
-                job_id,
-                model_fields.clone(),
-                CreationModelKind::Acceptance,
-                system,
-                prompt,
-                32_768,
-            )?;
-            let proposed = model::extract_acceptance_source(&text);
             let source = match &base_contract {
                 Some(base) => {
                     let base_source = base.acceptance_source.as_deref().ok_or_else(|| {
@@ -2553,6 +2579,15 @@ fn bindings_metadata() -> Value {
     )
 }
 
+/// How a contract's viewer-overlay decision reads in a model prompt.
+fn viewer_overlay_context(contract: &Contract) -> &'static str {
+    match contract.viewer_overlay {
+        Some(true) => "viewer graphics requested",
+        Some(false) => "no viewer graphics",
+        None => "not recorded; preserve the existing presentation",
+    }
+}
+
 fn interpret_prompt(job: &CreationJob, tts: &Value) -> String {
     format!(
         "Streamer request:\n{}\n\nPlatforms: {}\n\nAvailable host bindings:\n{}\n\nAvailable TTS:\n{}\n\nReturn only the JSON interpret object.",
@@ -2576,12 +2611,13 @@ fn revision_interpret_prompt(job: &CreationJob, base: &Contract, tts: &Value) ->
         })
         .collect::<Vec<_>>();
     format!(
-        "Target-goof mode. The goof \"{}\" exists with this approved contract and acceptance tests.\n\nContract description: {}\nPlatforms: {}\n\nApproved contract items:\n{}\n\nAcceptance logic.test.ts:\n\n{}\n\nAvailable host bindings:\n{}\n\nAvailable TTS:\n{}\n\nStreamer message:\n{}\n\nClassify the message as answer-only (outcome \"answer\" with a reply and no version) or as a contract delta (outcome \"delta\" with changes, removals and additions). Use blocked or narrow when the request cannot be built. Return only the JSON object.",
+        "Target-goof mode. The goof \"{}\" exists with this approved contract and acceptance tests.\n\nContract description: {}\nPlatforms: {}\nCurrent viewer overlay: {}\n\nApproved contract items:\n{}\n\nAcceptance logic.test.ts:\n\n{}\n\nAvailable host bindings:\n{}\n\nAvailable TTS:\n{}\n\nStreamer message:\n{}\n\nClassify the message as answer-only (outcome \"answer\" with a reply and no version) or as a contract delta (outcome \"delta\" with changes, removals and additions). Use blocked or narrow when the request cannot be built. Leave viewerOverlay out unless the message asks to change what viewers see. Return only the JSON object.",
         base.goof_id
             .clone()
             .unwrap_or_else(|| job.goof_id.clone().unwrap_or_default()),
         base.description,
         serde_json::to_string(&base.platforms).unwrap_or_else(|_| "[]".to_string()),
+        viewer_overlay_context(base),
         serde_json::to_string_pretty(&items).unwrap_or_default(),
         base.acceptance_source.as_deref().unwrap_or_default(),
         serde_json::to_string_pretty(&bindings_metadata()).unwrap_or_default(),
@@ -2610,9 +2646,10 @@ fn review_prompt(
         })
         .collect::<Vec<_>>();
     format!(
-        "Review mode. The streamer is approving or refining this contract before the goof is built.\n\nOriginal request:\n{}\nPlatforms: {}\n\nCurrent contract items:\n{}\n\nConversation so far:\n{}\n\nLatest streamer message:\n{}\n\nAvailable host bindings:\n{}\n\nAvailable TTS:\n{}\n\nUpdate the contract yourself using outcome \"delta\" with changes, removals, additions and a short reply. Use outcome \"answer\" with reply when nothing changes, or \"clarify\" with one concise plain-language question only when truly ambiguous. Do not ask the streamer to write or reword behaviour sentences. Keep ids for existing items. {}\nReturn only the JSON object.",
+        "Review mode. The streamer is approving or refining this contract before the goof is built.\n\nOriginal request:\n{}\nPlatforms: {}\n\nCurrent viewer overlay: {}\n\nCurrent contract items:\n{}\n\nConversation so far:\n{}\n\nLatest streamer message:\n{}\n\nAvailable host bindings:\n{}\n\nAvailable TTS:\n{}\n\nUpdate the contract yourself using outcome \"delta\" with changes, removals, additions and a short reply. Use outcome \"answer\" with reply when nothing changes, or \"clarify\" with one concise plain-language question only when truly ambiguous. Do not ask the streamer to write or reword behaviour sentences. Keep ids for existing items. Set viewerOverlay only when the message asks for a visual change; otherwise leave it out. {}\nReturn only the JSON object.",
         job.description,
         serde_json::to_string(&job.platforms).unwrap_or_else(|_| "[]".to_string()),
+        viewer_overlay_context(contract),
         serde_json::to_string_pretty(&items).unwrap_or_default(),
         serde_json::to_string_pretty(history).unwrap_or_default(),
         message,

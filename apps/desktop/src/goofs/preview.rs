@@ -8,7 +8,9 @@ use base64::Engine as _;
 use serde_json::{Value, json};
 
 use super::error::{GoofError, GoofResult};
-use super::hooks::{PreviewCapture, PreviewCaptureRequest, PreviewStateReport};
+use super::hooks::{
+    PreviewCapture, PreviewCaptureRequest, PreviewOverlayEvidence, PreviewStateReport,
+};
 
 const PREVIEW_WIDTH: u32 = 1280;
 const PREVIEW_HEIGHT: u32 = 720;
@@ -158,6 +160,12 @@ window.addEventListener("unhandledrejection", (event) => {
       report.style.display = "none";
       document.body.appendChild(report);
     }}
+    const root = document.getElementById("root");
+    const text = root?.innerText || "";
+    log.debugUi = /(?:^|\n)\s*(?:debug(?:\s+(?:info|panel|mode))?|diagnostics|stack trace|connection status|websocket|obs connection|last error|stream stop armed|disarmed|armed|fps)\s*(?:$|[:=])/im.test(text)
+      || /\b(?:ctx\.state|state|controls)\.\w+\s*[:=]/.test(text)
+      || Array.from(root?.querySelectorAll("[data-debug],.debug-panel,#debug-panel,.lil-gui,.dg.main") || [])
+        .some(node => node.checkVisibility({{opacityProperty:true,visibilityProperty:true}}));
     report.textContent = JSON.stringify(log);
   }}
   try {{
@@ -196,7 +204,7 @@ window.addEventListener("unhandledrejection", (event) => {
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="{policy}">
 <title>Goof preview</title>
-<style>html,body{{margin:0;padding:0;width:100%;height:100%;background:#0d0d0f;overflow:hidden}}#root{{width:100%;height:100%}}</style>
+<style>html,body{{margin:0;padding:0;width:100%;height:100%;background:transparent;overflow:hidden}}#root{{width:100%;height:100%}}</style>
 </head>
 <body>
 <div id="root"></div>
@@ -239,18 +247,18 @@ fn unescape_dom(text: &str) -> String {
 }
 
 fn parse_report(dom: &str) -> (Vec<String>, Vec<String>, bool) {
-    let Some(start) = dom.find("id=\"preview-report\"") else {
-        return (Vec::new(), Vec::new(), false);
+    let report = dom
+        .split_once("id=\"preview-report\"")
+        .and_then(|(_, rest)| rest.split_once('>'))
+        .and_then(|(_, body)| body.split_once("</pre>"));
+    let Some((encoded, _)) = report else {
+        return (
+            Vec::new(),
+            vec!["the browser returned no preview report".to_string()],
+            false,
+        );
     };
-    let rest = &dom[start..];
-    let Some(open) = rest.find('>') else {
-        return (Vec::new(), Vec::new(), false);
-    };
-    let after = &rest[open + 1..];
-    let Some(end) = after.find("</pre>") else {
-        return (Vec::new(), Vec::new(), false);
-    };
-    let text = unescape_dom(&after[..end]);
+    let text = unescape_dom(encoded);
     let Ok(value) = serde_json::from_str::<Value>(&text) else {
         return (
             Vec::new(),
@@ -284,7 +292,46 @@ fn parse_report(dom: &str) -> (Vec<String>, Vec<String>, bool) {
     if !ready {
         errors.push("the view did not answer the preview handshake".to_string());
     }
-    (console, errors, ready)
+    (
+        console,
+        errors,
+        value
+            .get("debugUi")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+    )
+}
+
+fn overlay_evidence(bytes: &[u8]) -> Option<PreviewOverlayEvidence> {
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
+    decoder.set_transformations(png::Transformations::normalize_to_color8());
+    let mut reader = decoder.read_info().ok()?;
+    let size = reader.output_buffer_size()?;
+    if size > (PREVIEW_WIDTH * PREVIEW_HEIGHT * 4) as usize {
+        return None;
+    }
+    let mut pixels = vec![0; size];
+    let frame = reader.next_frame(&mut pixels).ok()?;
+    let total_pixels = u64::from(frame.width) * u64::from(frame.height);
+    let mut visible_pixels = total_pixels;
+    let mut opaque_pixels = total_pixels;
+    if matches!(
+        frame.color_type,
+        png::ColorType::Rgba | png::ColorType::GrayscaleAlpha
+    ) {
+        let stride = frame.color_type.samples();
+        for pixel in pixels[..frame.buffer_size()].chunks_exact(stride) {
+            let alpha = pixel[stride - 1];
+            visible_pixels -= u64::from(alpha == 0);
+            opaque_pixels -= u64::from(alpha < 255);
+        }
+    }
+    Some(PreviewOverlayEvidence {
+        visible_pixels,
+        opaque_pixels,
+        total_pixels,
+        debug_ui: false,
+    })
 }
 
 fn capture_state(
@@ -311,6 +358,7 @@ fn capture_state(
 
     let started = std::time::Instant::now();
     let screenshot_status = browser_command(browser, &profile, &html)
+        .arg("--default-background-color=00000000")
         .arg(format!("--screenshot={}", png.display()))
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -324,6 +372,7 @@ fn capture_state(
     timing("screenshot", started);
     let mut console = Vec::new();
     let mut errors = Vec::new();
+    let mut overlay = None;
     let screenshot = if screenshot_status.success() && png.is_file() {
         let bytes = std::fs::read(&png).map_err(|error| {
             GoofError::new("io_error", format!("reading the screenshot: {error}"))
@@ -332,6 +381,7 @@ fn capture_state(
             errors.push("the preview screenshot is empty".to_string());
             None
         } else {
+            overlay = overlay_evidence(&bytes);
             Some(format!(
                 "data:image/png;base64,{}",
                 base64::engine::general_purpose::STANDARD.encode(&bytes)
@@ -353,9 +403,12 @@ fn capture_state(
     match dom {
         Ok(output) if output.status.success() => {
             let text = String::from_utf8_lossy(&output.stdout);
-            let (parsed_console, parsed_errors, _) = parse_report(&text);
-            console = parsed_console;
+            let (parsed_console, parsed_errors, debug_ui) = parse_report(&text);
+            console.extend(parsed_console);
             errors.extend(parsed_errors);
+            if let Some(frame) = &mut overlay {
+                frame.debug_ui = debug_ui;
+            }
         }
         Ok(output) => errors.push(format!(
             "the preview report command exited with {}",
@@ -368,6 +421,7 @@ fn capture_state(
         label: String::new(),
         source: String::new(),
         screenshot,
+        overlay,
         console,
         errors,
     })

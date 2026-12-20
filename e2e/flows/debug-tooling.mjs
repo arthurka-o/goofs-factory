@@ -310,6 +310,8 @@ async function caseCreate() {
     for (const event of ["creation.stage", "agent.tool", "sidecar.request", "checker.summary"]) {
       assert(timeline.events.some(row => row.event === event), "the local timeline includes " + event);
     }
+    assert(timeline.events.some(row => row.event === "overlay.review" && row.ok && row.viewerOverlay === false &&
+      row.visiblePixels === 0 && row.totalPixels > 0), "diagnostics report transparent viewer frames without screenshots");
     assert(timeline.events.every((row, i, rows) => i === 0 || row.tsMs >= rows[i - 1].tsMs), "the timeline is chronological");
     assert(!diagnostics.stdout.includes("chats raise the score") && !diagnostics.stdout.includes("chats-raise-the-score"),
       "the diagnostic timeline includes neither prompt text nor prompt-derived names");

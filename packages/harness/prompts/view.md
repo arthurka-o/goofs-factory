@@ -2,20 +2,13 @@
 
 Write `view.tsx`. It is a React component rendered in a sandboxed iframe with no network.
 
-    import { Stat, Text } from "@goofs/overlay-primitives";
+For automation, streamer controls or sound alone, leave every pixel transparent:
 
-    import type { State } from "./state";
+    export default function View() { return null; }
 
-    export default function View({ state }: { state: State }) {
-      return (
-        <Text>
-          <Stat label="Score" value={state.score} />
-        </Text>
-    );
-
-Use the goof name in the view. Show what the streamer asked to see on stream with plain-language
-labels. Show state fields that serve the approved contract; leave internal test bookkeeping in
-`state.ts`.
+For requested graphics, render just the audience-facing content with room for the live
+video around it. Keep the page transparent. Put the goof title, settings, arming state,
+connection status and diagnostic counters in the streamer panel, not on the broadcast.
 
 Import only `@goofs/overlay-primitives`, `@goofs/goof-sdk` types, `react` and files inside the
 goof directory.

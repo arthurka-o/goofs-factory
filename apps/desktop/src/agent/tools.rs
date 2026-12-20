@@ -720,6 +720,7 @@ impl WorkspaceTools {
                                     "label": state.label,
                                     "source": state.source,
                                     "hasScreenshot": state.screenshot.as_deref().is_some_and(|shot| !shot.is_empty()),
+                                    "overlay": state.overlay,
                                     "errors": state.errors,
                                 })
                             })
