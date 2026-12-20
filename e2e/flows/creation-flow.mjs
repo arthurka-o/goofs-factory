@@ -1156,15 +1156,16 @@ async function caseNonRetryableFailure() {
 
 
 async function caseOverlayReview() {
-  const view = (body) => ({
-    tool: "write_file", path: "view.tsx", content: "export default function View() { return " + body + "; }\n",
-  });
+  const view = (body) => {
+    const props = body.startsWith("state.") ? "{ state }: { state: { score: number } }" : "";
+    return { tool: "write_file", path: "view.tsx", content: `export default function View(${props}) { return ${body}; }\n` };
+  };
   const finish = { tool: "finish", summary: "ready for review", caveats: [] };
   for (const viewerOverlay of [false, true]) {
     const item = viewerOverlay ? "Show the chat score on stream." : "Count messages privately.";
     const attempts = viewerOverlay
       ? ['<div style={{position:"fixed",inset:0,background:"black"}}>Score</div>', '<div>Debug: state.score = 0</div>', '<div>Score</div>']
-      : ['<div>Armed</div>', "null"];
+      : ['<div>Armed</div>', "state.score > 999 ? <div>Armed</div> : null", "null"];
     await withDesktop(
       {
         interpret: [
@@ -1188,7 +1189,7 @@ async function caseOverlayReview() {
         const trace = await desktop.rpc("creation.trace", { jobId: started.id });
         const rounds = trace.events.filter(event => event.kind === "verification").map(event => event.payload);
         assert(rounds.length === attempts.length && rounds.at(-1).ok, "only the corrected overlay passes");
-        const reasons = viewerOverlay ? ["opaque", "debug"] : ["No viewer graphics"];
+        const reasons = viewerOverlay ? ["opaque", "debug"] : ["No viewer graphics", "Conditional views"];
         for (const [index, reason] of reasons.entries()) {
           assert(rounds[index].testsOk && rounds[index].failures.some(f => f.startsWith("overlay:") && f.includes(reason)),
             "overlay review catches " + reason + " even when the logic passes: " + JSON.stringify(rounds[index].failures));
@@ -1439,7 +1440,7 @@ async function caseCreationUi() {
       const job = review.creation.find((item) => item.mode === "create");
       assert(job.items.length === 1 && job.items[0].text === PROMPT_ITEM, "the creation UI shows the interpreted behaviour");
       assert(review.texts.includes("Check what your goof will do"), "the creation UI renders the contract review");
-      assert(review.texts.includes("Nothing will appear over the stream."), "review explains a nonvisual goof before approval");
+      assert(job.viewerOverlay === false && review.texts.includes("Nothing will appear over the stream."), "review explains a nonvisual goof before approval");
       assert(!review.texts.includes("Continue review"), "review reuses the Workbench detail instead of a separate screen");
       await desktop.rpc("ui.click", { target: "Dashboard" });
       await waitUi((snap) => snap.screen === "Dashboard", "back to dashboard", 5000);

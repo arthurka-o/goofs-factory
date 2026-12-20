@@ -415,6 +415,7 @@ fn snapshot(rt: &mut Runtime<Ui>, wait_ms: u64) -> Value {
                 "mode": job.mode,
                 "stage": job.stage,
                 "revision": job.revision,
+                "viewerOverlay": job.viewer_overlay,
                 "description": job.description,
                 "outcome": job.outcome(),
                 "items": items,
