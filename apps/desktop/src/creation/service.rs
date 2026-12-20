@@ -1640,18 +1640,39 @@ impl CreationService {
                 GoofError::new("invalid_job", "the revision job has no base contract")
                     .with_path(job_id)
             })?;
-            let prompt = revision_interpret_prompt(&job, &base, &tts);
-            let text = self.call_model(
-                job_id,
-                job.diagnostic_fields(),
-                CreationModelKind::Interpret,
-                system,
-                prompt,
-                16_384,
-            )?;
-            let answer = parse_revision_answer(&text)?;
-            self.apply_revision_interpret(job_id, answer)?;
-            return Ok(());
+            let mut prompt = revision_interpret_prompt(&job, &base, &tts);
+            let mut last_error = None;
+            for _ in 0..2 {
+                let text = self.call_model(
+                    job_id,
+                    job.diagnostic_fields(),
+                    CreationModelKind::Interpret,
+                    system.clone(),
+                    prompt.clone(),
+                    16_384,
+                )?;
+                let answer = match parse_revision_answer(&text).and_then(|answer| {
+                    normalize_revision(&base, answer.clone())?;
+                    Ok(answer)
+                }) {
+                    Ok(answer) => answer,
+                    Err(error) => {
+                        prompt.push_str(&format!(
+                            "
+
+Your previous answer was rejected: {}. Return only a corrected JSON object. An overlay-only change sets viewerOverlay without removing or rewriting any behaviour sentence.",
+                            error.message
+                        ));
+                        last_error = Some(error);
+                        continue;
+                    }
+                };
+                self.apply_revision_interpret(job_id, answer)?;
+                return Ok(());
+            }
+            return Err(last_error.unwrap_or_else(|| {
+                GoofError::new("invalid_interpret", "the revision answer was rejected")
+            }));
         }
         let prompt = interpret_prompt(&job, &tts);
         let text = self.call_model(
@@ -2611,7 +2632,7 @@ fn revision_interpret_prompt(job: &CreationJob, base: &Contract, tts: &Value) ->
         })
         .collect::<Vec<_>>();
     format!(
-        "Target-goof mode. The goof \"{}\" exists with this approved contract and acceptance tests.\n\nContract description: {}\nPlatforms: {}\nCurrent viewer overlay: {}\n\nApproved contract items:\n{}\n\nAcceptance logic.test.ts:\n\n{}\n\nAvailable host bindings:\n{}\n\nAvailable TTS:\n{}\n\nStreamer message:\n{}\n\nClassify the message as answer-only (outcome \"answer\" with a reply and no version) or as a contract delta (outcome \"delta\" with changes, removals and additions). A request to remove, hide or clear overlay graphics is a delta even when it removes no behaviour sentence and even when the current decision is not recorded. Do not claim what the overlay shows from this contract alone. Use blocked or narrow when the request cannot be built. Leave viewerOverlay out unless the message asks to change what viewers see. Return only the JSON object.",
+        "Target-goof mode. The goof \"{}\" exists with this approved contract and acceptance tests.\n\nContract description: {}\nPlatforms: {}\nCurrent viewer overlay: {}\n\nApproved contract items:\n{}\n\nAcceptance logic.test.ts:\n\n{}\n\nAvailable host bindings:\n{}\n\nAvailable TTS:\n{}\n\nStreamer message:\n{}\n\nClassify the message as answer-only (outcome \"answer\" with a reply and no version) or as a contract delta (outcome \"delta\" with changes, removals and additions). A request to remove, hide or clear overlay graphics is a delta with viewerOverlay false and no removals, even when the current decision is not recorded. Do not remove or rewrite behaviour sentences to change the overlay. Do not claim what the overlay shows from this contract alone. Use blocked or narrow when the request cannot be built. Leave viewerOverlay out unless the message asks to change what viewers see. Return only the JSON object.",
         base.goof_id
             .clone()
             .unwrap_or_else(|| job.goof_id.clone().unwrap_or_default()),
