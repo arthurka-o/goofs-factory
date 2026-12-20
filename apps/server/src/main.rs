@@ -1,5 +1,6 @@
 //! The `goofs-server` binary: configuration, tracing, runtime and graceful shutdown.
 
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 use goofs_server::Server;
@@ -23,6 +24,7 @@ fn main() -> ExitCode {
         println!("goofs-server {}", env!("CARGO_PKG_VERSION"));
         return ExitCode::SUCCESS;
     }
+    init_diagnostics(&config);
     init_tracing();
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -49,6 +51,34 @@ fn main() -> ExitCode {
             tracing::error!(error = %format!("{error:#}"), "server stopped");
             ExitCode::from(1)
         }
+    }
+}
+
+fn init_diagnostics(config: &Config) {
+    let explicit = std::env::var_os("GOOFS_SERVER_DIAGNOSTICS_DIR")
+        .map(PathBuf::from)
+        .filter(|path| !path.as_os_str().is_empty());
+    let dir = match explicit {
+        Some(dir) => Some(dir),
+        None if config.test_mode => None,
+        None => std::env::var_os("XDG_STATE_HOME")
+            .map(PathBuf::from)
+            .filter(|path| !path.as_os_str().is_empty())
+            .map(|state| state.join("goofs-factory-server").join("diagnostics"))
+            .or_else(|| {
+                std::env::var_os("HOME")
+                    .map(PathBuf::from)
+                    .filter(|path| !path.as_os_str().is_empty())
+                    .map(|home| {
+                        home.join(".local")
+                            .join("state")
+                            .join("goofs-factory-server")
+                            .join("diagnostics")
+                    })
+            }),
+    };
+    if let Some(dir) = dir {
+        goofs_server::diagnostics::init(&dir);
     }
 }
 

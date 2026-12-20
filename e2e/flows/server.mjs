@@ -1,4 +1,4 @@
-import { createHash, createHmac, createPrivateKey, createPublicKey, randomBytes, verify } from "node:crypto";
+import { createHash, createHmac, createPrivateKey, createPublicKey, randomBytes, randomUUID, verify } from "node:crypto";
 import { createServer } from "node:http";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -32,6 +32,7 @@ function scanTreeFor(dir, needle) {
 
 export default async function run() {
   const postgres = await startPostgres();
+  const diagnostics = join(postgres.root, "diagnostics");
   const databaseName = "goofs_e2e_" + randomBytes(6).toString("hex");
   const seedHex = randomBytes(32).toString("hex");
   const secretPrompt = "E2E_PROMPT_SENTINEL_" + randomBytes(12).toString("hex");
@@ -72,7 +73,16 @@ export default async function run() {
       createDatabase: true,
       testControlKey: "e2e-control-key",
       adminToken: "e2e-admin-token",
-      env: { TTS_BASE_URL: "http://127.0.0.1:" + ttsVendorPort },
+      env: {
+        TTS_BASE_URL: "http://127.0.0.1:" + ttsVendorPort,
+        LLM_REASONING_EFFORT: "default",
+        LLM_MAX_OUTPUT_TOKENS: "1024",
+        GATEWAY_MAX_REQUEST_BYTES: "131072",
+        GATEWAY_UPSTREAM_TIMEOUT_MS: "5000",
+        CONCURRENCY_LIMIT: "2",
+        GOOFS_SERVER_DIAGNOSTICS_DIR: diagnostics,
+        GOOFS_DIAGNOSTICS: "1",
+      },
     });
     const base = server.base;
     const pubKey = publicKeyFromSeed(seedHex);
@@ -96,6 +106,14 @@ export default async function run() {
       const parsed = await readJson(response);
       return parsed;
     };
+
+    const diagnosticsText = () => readdirSync(diagnostics)
+      .filter((name) => /^events-\d+\.jsonl$/.test(name))
+      .map((name) => readFileSync(join(diagnostics, name), "utf8"))
+      .join("\n");
+    const diagnosticsRows = () => diagnosticsText().split("\n").filter(Boolean).map((line) => JSON.parse(line));
+    const diagnosticRow = (rows, event, requestId) =>
+      rows.find((row) => row.event === event && row.requestId === requestId);
 
     const health = await request("GET", "/healthz");
     assertEqual(health.status, 200, "healthz returns 200");
@@ -179,22 +197,56 @@ export default async function run() {
     const settle = llmEntries.find((entry) => entry.kind === "settle");
     const refund = llmEntries.find((entry) => entry.kind === "refund");
     assert(reserve.units >= settle.units && refund.units === reserve.units - settle.units, "reserve = settle + refund in the usage ledger");
+    assertEqual(llm.body.requestId, llmBody.requestId, "the gateway result echoes the request ID");
+    assert(Number.isInteger(ledger.body.spendMicroCents) && ledger.body.spendMicroCents > 0, "the usage ledger reports the settled spend");
+    const llmRow = diagnosticRow(diagnosticsRows(), "gateway.response", llmBody.requestId);
+    assert(llmRow, "the managed LLM answer is in the diagnostics");
+    assertEqual(llmRow.route, "/v1/gateway", "the LLM diagnostic names its route");
+    assertEqual(llmRow.operation, "llm.complete", "the LLM diagnostic names its operation");
+    assertEqual(llmRow.model, "default", "the LLM diagnostic names the allowlisted model");
+    assertEqual(llmRow.native, false, "the managed route is not native");
+    assertEqual(llmRow.effort, "default", "the managed route records the configured effort");
+    assertEqual(llmRow.maxTokens, 128, "the LLM diagnostic records the effective token limit");
+    assertEqual(llmRow.requestedMaxTokens, 128, "the LLM diagnostic records the requested token limit");
+    assertEqual(llmRow.configuredMaxOutputTokens, 1024, "the LLM diagnostic records the configured token limit");
+    assertEqual(llmRow.maxRequestBytes, 131072, "the LLM diagnostic records the request size limit");
+    assertEqual(llmRow.upstreamTimeoutMs, 5000, "the LLM diagnostic records the upstream timeout");
+    assertEqual(llmRow.inputTokens, llm.body.usage.inputTokens, "the diagnostic input tokens match the answer");
+    assertEqual(llmRow.outputTokens, llm.body.usage.outputTokens, "the diagnostic output tokens match the answer");
+    assertEqual(llmRow.characters, null, "an LLM answer records no character usage");
+    assertEqual(llmRow.estimated, llm.body.usage.estimated, "the diagnostic usage flag matches the answer");
+    assertEqual(llmRow.outputTag, "llm.complete", "the diagnostic names the output tag");
+    assertEqual(llmRow.outputShape, "text", "the diagnostic names the output shape");
+    assertEqual(llmRow.finishReason, "stop", "the diagnostic names the finish reason");
+    assertEqual(llmRow.toolNames, [], "a text answer names no tools");
+    assertEqual(llmRow.argumentLengths, [], "a text answer has no argument lengths");
+    assertEqual(llmRow.logRef, reserve.reservationId, "the answer diagnostic points at its reservation");
+    assertEqual(llmRow.reservedUnits, reserve.units, "the diagnostic records the reserved units");
+    assertEqual(llmRow.settledUnits, settle.units, "the diagnostic records the settled units");
+    assertEqual(llmRow.vendorReported, true, "the diagnostic records vendor-reported usage");
+    assert(Number.isInteger(llmRow.elapsedMs) && llmRow.elapsedMs >= 0, "the diagnostic records elapsed time");
+    const replayRow = diagnosticsRows()
+      .filter((row) => row.event === "gateway.response" && row.requestId === llmBody.requestId).at(-1);
+    assertEqual(replayRow.replayed, true, "the replay is marked in the diagnostics");
+    assertEqual(replayRow.logRef, undefined, "a replay records no new reservation");
     const ledgerCountAfterReplay = ledger.body.entries.length;
 
     const nativeCall = (key, history, path = "/v2/gateway/llm/complete") => request("POST", path, {
       headers: liveAuth,
       body: {
-        ...llmBody, requestId: "req-native-" + key, idempotencyKey: "idem-native-" + key,
+        ...llmBody, model: path.startsWith("/v2/") ? "DeepSeek-Flash" : llmBody.model,
+        requestId: "req-native-" + key, idempotencyKey: "idem-native-" + key,
         input: {
           ...llmBody.input, messages: [...llmBody.input.messages, ...history],
-          tools: [{ name: "fixture_list", parameters: { type: "object", properties: { path: { type: "string" } } } }],
+          tools: [{ name: "fixture_write", parameters: { type: "object", properties: { path: { type: "string" }, content: { type: "string" } } } }],
         },
       },
     });
     const native = await nativeCall("first", []);
     assertEqual(native.status, 200, "native route accepts a tool-only response");
     const calls = native.body.output.toolCalls;
-    assertEqual(calls, [{ id: "fixture_call", name: "fixture_list", arguments: { path: "." } }], "managed tool ID and arguments survive");
+    const source = "// source line\n".repeat(300);
+    assertEqual(calls, [{ id: "fixture_call", name: "fixture_write", arguments: { content: source, path: "logic.ts" } }], "managed tool ID and full source survive");
     const assistant = { role: "assistant", content: "", toolCalls: calls };
     const result = { role: "tool", content: "listed", toolCallId: calls[0].id };
     const paired = await nativeCall("next", [assistant, result]);
@@ -202,15 +254,115 @@ export default async function run() {
     assert(paired.body.usage.estimated && paired.body.usage.inputTokens > native.body.usage.inputTokens, "fallback usage includes history");
     const legacy = await nativeCall("legacy", [], "/v1/gateway/llm/complete");
     assert(legacy.status === 200 && !("id" in legacy.body.output.toolCalls[0]), "legacy responses preserve their strict schema");
+    const nativeRows = diagnosticsRows();
+    const nativeRow = diagnosticRow(nativeRows, "gateway.response", "req-native-first");
+    assert(nativeRow, "the native tool answer is in the diagnostics");
+    assertEqual(nativeRow.route, "/v2/gateway/llm/complete", "the native diagnostic names its route");
+    assertEqual(nativeRow.native, true, "the native diagnostic is marked native");
+    assertEqual(nativeRow.effort, "none", "native DeepSeek-Flash records effort none");
+    assertEqual(nativeRow.maxTokens, 128, "the native diagnostic records the effective token limit");
+    assertEqual(nativeRow.requestedMaxTokens, 128, "the native diagnostic records the requested token limit");
+    assertEqual(nativeRow.outputShape, "toolCalls", "the native diagnostic names the tool-only shape");
+    assertEqual(nativeRow.toolNames, ["fixture_write"], "the native diagnostic names the returned tool");
+    assertEqual(nativeRow.argumentLengths, [JSON.stringify(calls[0].arguments).length], "the native diagnostic measures the arguments");
+    assertEqual(nativeRow.inputTokens, native.body.usage.inputTokens, "the native diagnostic input tokens match the answer");
+    assertEqual(nativeRow.outputTokens, native.body.usage.outputTokens, "the native diagnostic output tokens match the answer");
+    assertEqual(nativeRow.estimated, true, "a vendor answer without usage is marked estimated");
+    assertEqual(nativeRow.vendorReported, false, "an estimated answer has no vendor figure");
+    assertEqual(nativeRow.finishReason, "stop", "the native diagnostic names the finish reason");
+    assert(/^[0-9a-f]{32}$/.test(nativeRow.logRef || ""), "the native diagnostic carries its reservation as logRef");
+    const pairedRow = diagnosticRow(nativeRows, "gateway.response", "req-native-next");
+    assertEqual(pairedRow.effort, "none", "the paired native call keeps effort none");
+    assertEqual(pairedRow.inputTokens, paired.body.usage.inputTokens, "the paired diagnostic input tokens match the answer");
+    const legacyRow = diagnosticRow(nativeRows, "gateway.response", "req-native-legacy");
+    assertEqual(legacyRow.route, "/v1/gateway/llm/complete", "the legacy diagnostic names its route");
+    assertEqual(legacyRow.native, false, "the legacy diagnostic is not native");
+    assertEqual(legacyRow.effort, "default", "the legacy route records the configured effort");
+    assertEqual(legacyRow.toolNames, ["fixture_write"], "the legacy diagnostic names the returned tool");
+    assertEqual(legacyRow.outputShape, "toolCalls", "the legacy diagnostic names the tool-only shape");
+    const oversized = { ...calls[0], arguments: { path: "logic.ts", content: "x".repeat(65_537) } };
     for (const [key, history] of [
+      ["oversized", [{ ...assistant, toolCalls: [...calls, { ...oversized, id: "oversized_call" }] }, result,
+        { ...result, toolCallId: "oversized_call" }]],
       ["missing", [assistant]], ["orphan", [result]], ["wrong", [assistant, { ...result, toolCallId: "other" }]],
       ["duplicate", [{ ...assistant, toolCalls: [...calls, ...calls] }, result, result]],
     ]) {
       const bad = await nativeCall(key, history);
       assertEqual(bad.status, 400, "invalid native history refused: " + key);
     }
+    const invalidRows = diagnosticsRows();
+    const oversizedRow = invalidRows.find((entry) => entry.event === "gateway.error" && entry.requestId === "req-native-oversized");
+    assert(oversizedRow, "the oversized input history is in the diagnostics");
+    assertEqual(oversizedRow.field, "input.messages[1].toolCalls[1].arguments.content", "the oversized input names the exact contract path");
+    assertEqual(oversizedRow.tool, "fixture_write", "the second call in history identifies its tool");
+    assertEqual(oversizedRow.actual, 65_537, "the oversized input records its measured length");
+    assertEqual(oversizedRow.max, 65_536, "the oversized input records its bound");
+    assertEqual(oversizedRow.min, 0, "the oversized input records its minimum");
+    assertEqual(oversizedRow.category, "validation", "the oversized input is a validation failure");
+    assertEqual(oversizedRow.reasonCode, "request_contract", "the oversized input keeps the request reason");
+    assertEqual(oversizedRow.charged, false, "an oversized input charges nothing");
+    assertEqual(oversizedRow.logRef, undefined, "an oversized input reserves nothing");
+    for (const key of ["missing", "orphan", "wrong", "duplicate"]) {
+      const row = invalidRows.find((entry) => entry.event === "gateway.error" && entry.requestId === "req-native-" + key);
+      assert(row, "the refused native history is in the diagnostics: " + key);
+      assertEqual(row.field, "input.messages", "the conversation error names its field: " + key);
+      assertEqual(row.category, "validation", "the conversation error is a validation failure: " + key);
+      assertEqual(row.reasonCode, "conversation", "the conversation error keeps its reason: " + key);
+      assertEqual(row.charged, false, "a refused conversation charges nothing: " + key);
+      assertEqual(row.logRef, undefined, "a refused conversation reserves nothing: " + key);
+    }
     const afterInvalid = await request("GET", "/v1/gateway/usage", { headers: liveAuth });
-    assert(!afterInvalid.body.entries.some(entry => /^req-native-(missing|orphan|wrong|duplicate)$/.test(entry.requestId)), "invalid history never reserves usage");
+    assert(!afterInvalid.body.entries.some(entry => /^req-native-(missing|orphan|wrong|duplicate|oversized)$/.test(entry.requestId)), "invalid history never reserves usage");
+    const requestId = randomUUID();
+    const invalidOutput = await request("POST", "/v2/gateway/llm/complete", {
+      headers: liveAuth,
+      body: {
+        ...llmBody, requestId, idempotencyKey: randomUUID(), model: "DeepSeek-Flash",
+        input: {
+          ...llmBody.input, messages: [{ role: "user", content: "fixture_oversized_response" }],
+          tools: [{ name: "fixture_write", parameters: { type: "object" } }],
+        },
+      },
+    });
+    assertEqual(invalidOutput.status, 502, "oversized upstream tool argument fails validation");
+    assertEqual(invalidOutput.body.tag, "upstream_failed", "an unusable vendor answer is an upstream failure");
+    assertEqual(invalidOutput.body.charged, false, "an unusable vendor answer is uncharged");
+    assertEqual(invalidOutput.body.retryable, false, "an unusable vendor answer is not retryable");
+    assert(/^[0-9a-f]{32}$/.test(invalidOutput.body.logRef || ""), "the failed call returns its reservation as logRef");
+    const records = diagnosticsText();
+    for (const [label, sentinel] of [
+      ["prompt", secretPrompt],
+      ["fixture prompt", "fixture_oversized_response"],
+      ["tool source", "// source line"],
+      ["padded content", "x".repeat(100)],
+      ["session token", liveAuth.authorization.slice(7)],
+    ]) {
+      assert(!records.includes(sentinel), "gateway diagnostics exclude the " + label);
+    }
+    const diagnostic = diagnosticsRows()
+      .find((row) => row.event === "gateway.error" && row.requestId === requestId);
+    assert(diagnostic, "the rejected vendor answer is correlated by request ID");
+    assertEqual(diagnostic.requestId, requestId, "the diagnostic keeps the exact request ID");
+    assertEqual(diagnostic.field, "output.toolCalls[0].arguments.content", "the diagnostic names the exact rejected field");
+    assertEqual(diagnostic.tool, "fixture_write", "the failed vendor call identifies its tool");
+    assertEqual(diagnostic.actual, 65_537, "the diagnostic records the measured argument length");
+    assertEqual(diagnostic.max, 65_536, "the diagnostic records the argument bound");
+    assertEqual(diagnostic.min, 0, "the diagnostic records the argument minimum");
+    assertEqual(diagnostic.code, "constraint", "the diagnostic keeps the contract code");
+    assertEqual(diagnostic.logRef, invalidOutput.body.logRef, "the diagnostic logRef matches the response");
+    assertEqual(diagnostic.effort, "none", "the rejected native answer records effort none");
+    assertEqual(diagnostic.maxTokens, 128, "the error diagnostic records the effective token limit");
+    assertEqual(diagnostic.requestedMaxTokens, 128, "the error diagnostic records the requested token limit");
+    assertEqual(diagnostic.configuredMaxOutputTokens, 1024, "the error diagnostic records the configured token limit");
+    assertEqual(diagnostic.maxRequestBytes, 131072, "the error diagnostic records the request size limit");
+    assertEqual(diagnostic.upstreamTimeoutMs, 5000, "the error diagnostic records the upstream timeout");
+    assertEqual(diagnostic.category, "validation", "the rejected answer is a validation failure");
+    assertEqual(diagnostic.reasonCode, "result_contract", "the rejected answer keeps its reason");
+    assertEqual(diagnostic.status, 502, "the error diagnostic records the status");
+    assertEqual(diagnostic.tag, "upstream_failed", "the error diagnostic records the tag");
+    assertEqual(diagnostic.charged, false, "the error diagnostic records that nothing was charged");
+    assertEqual(diagnostic.retryable, false, "the error diagnostic records that a retry cannot help");
+    assert(diagnostic.reservedUnits > 0, "the error diagnostic records the reservation");
     const ttsBody = {
       requestId: "req-tts-e2e-1",
       idempotencyKey: "idem-tts-e2e-1",
@@ -229,6 +381,23 @@ export default async function run() {
     const ttsSettle = ttsEntries.find((entry) => entry.kind === "settle");
     const ttsRefund = ttsEntries.find((entry) => entry.kind === "refund");
     assert(ttsSettle.units === secretTts.length && (ttsRefund ? ttsRefund.units === ttsReserve.units - ttsSettle.units : ttsReserve.units === ttsSettle.units), "TTS settle and refund match the reserved characters");
+    const ttsRow = diagnosticRow(diagnosticsRows(), "gateway.response", ttsBody.requestId);
+    assert(ttsRow, "the TTS answer is in the diagnostics");
+    assertEqual(ttsRow.route, "/v1/gateway/tts/speak", "the TTS diagnostic names its route");
+    assertEqual(ttsRow.operation, "tts.speak", "the TTS diagnostic names its operation");
+    assertEqual(ttsRow.model, "tts", "the TTS diagnostic names the allowlisted model");
+    assertEqual(ttsRow.effort, "default", "the TTS diagnostic records the configured effort");
+    assertEqual(ttsRow.maxTokens, undefined, "TTS records no effective token limit");
+    assertEqual(ttsRow.requestedMaxTokens, undefined, "TTS records no requested token limit");
+    assertEqual(ttsRow.inputTokens, undefined, "TTS records no input tokens");
+    assertEqual(ttsRow.outputTokens, undefined, "TTS records no output tokens");
+    assertEqual(ttsRow.characters, tts.body.usage.characters, "the diagnostic characters match the answer");
+    assertEqual(ttsRow.estimated, false, "the TTS usage is vendor-reported");
+    assertEqual(ttsRow.outputTag, "tts.speak", "the TTS diagnostic names the output tag");
+    assertEqual(ttsRow.outputShape, "tts", "the TTS diagnostic names the output shape");
+    assertEqual(ttsRow.textChars, 0, "TTS records no answer text");
+    assertEqual(ttsRow.logRef, ttsReserve.reservationId, "the TTS diagnostic points at its reservation");
+    assertEqual(ttsRow.settledUnits, ttsSettle.units, "the TTS diagnostic records the settled characters");
 
     const manualReserve = await request("POST", "/v1/usage/reserve", { headers: liveAuth, body: { requestId: "req-manual-1", idempotencyKey: "idem-manual-1", operation: "tts.speak", estimatedUnits: 1000 } });
     assertEqual(manualReserve.status, 200, "manual reserve succeeds");
@@ -250,20 +419,45 @@ export default async function run() {
     const noAuth = await request("POST", "/v1/gateway", { body: { ...llmBody, idempotencyKey: "idem-no-auth" } });
     assert(noAuth.status === 401 && noAuth.body.tag === "unauthorized", "gateway requires a session");
     const failedCall = await request("POST", "/v1/gateway", { headers: liveAuth, body: { ...llmBody, idempotencyKey: "idem-fail-1", requestId: "req-fail-1", model: "fake-llm-fail" } });
-    assert(failedCall.status >= 500 && failedCall.body.charged === false, "upstream failure is reported uncharged");
+    assertEqual(failedCall.status, 502, "a vendor failure answers as a bad gateway");
+    assertEqual(failedCall.body.tag, "upstream_failed", "a vendor failure keeps the upstream tag");
+    assertEqual(failedCall.body.charged, false, "upstream failure is reported uncharged");
+    assertEqual(failedCall.body.retryable, true, "a vendor server error is retryable");
+    assert(/^[0-9a-f]{32}$/.test(failedCall.body.logRef || ""), "a vendor failure returns its reservation as logRef");
     const failEntries = (await request("GET", "/v1/gateway/usage", { headers: liveAuth })).body.entries.filter((entry) => entry.requestId === "req-fail-1");
     assert(failEntries.some((entry) => entry.kind === "settle" && entry.units === 0), "a failed call settles at zero units");
+    const failReserve = failEntries.find((entry) => entry.kind === "reserve");
+    assertEqual(failEntries.find((entry) => entry.kind === "refund").units, failReserve.units, "a failed call refunds the whole reservation");
+    const failRow = diagnosticsRows()
+      .find((row) => row.event === "gateway.error" && row.requestId === "req-fail-1");
+    assert(failRow, "the vendor failure is in the diagnostics");
+    assertEqual(failRow.requestId, "req-fail-1", "the failure diagnostic keeps the exact request ID");
+    assertEqual(failRow.model, "fake-llm-fail", "the failure diagnostic names the model");
+    assertEqual(failRow.effort, "default", "the failure diagnostic records the configured effort");
+    assertEqual(failRow.maxTokens, 128, "the failure diagnostic records the effective token limit");
+    assertEqual(failRow.category, "transport", "the vendor failure is a transport failure");
+    assertEqual(failRow.reasonCode, "vendor_rejected", "the vendor failure keeps its reason");
+    assertEqual(failRow.upstreamStatus, 500, "the failure diagnostic records the vendor status");
+    assertEqual(failRow.status, 502, "the failure diagnostic records the gateway status");
+    assertEqual(failRow.tag, "upstream_failed", "the failure diagnostic records the tag");
+    assertEqual(failRow.retryable, true, "the failure diagnostic records retryability");
+    assertEqual(failRow.charged, false, "the failure diagnostic records that nothing was charged");
+    assertEqual(failRow.logRef, failedCall.body.logRef, "the failure diagnostic logRef matches the response");
+    assertEqual(failRow.logRef, failReserve.reservationId, "the failure logRef is the ledger reservation");
 
     const capsZero = await request("POST", "/test/usage/caps", { headers: { "x-test-key": "e2e-control-key" }, body: { accountId, spendLimitCents: 0 } });
     assertEqual(capsZero.status, 200, "test caps route sets the spend cap");
     const overQuota = await request("POST", "/v1/gateway", { headers: liveAuth, body: { ...llmBody, idempotencyKey: "idem-over-quota", requestId: "req-over-quota" } });
     assert(overQuota.status === 402 && overQuota.body.tag === "quota_exceeded" && overQuota.body.charged === false, "spend cap refuses the call as quota exceeded");
+    assertEqual(overQuota.body.logRef, undefined, "a quota refusal carries no reservation");
     await request("POST", "/test/usage/caps", { headers: { "x-test-key": "e2e-control-key" }, body: { accountId, spendLimitCents: 1000 } });
     await request("POST", "/test/usage/caps", { headers: { "x-test-key": "e2e-control-key" }, body: { accountId, requestLimitPerMinute: 1 } });
     const rateOne = await request("POST", "/v1/gateway", { headers: liveAuth, body: { ...llmBody, idempotencyKey: "idem-rate-1", requestId: "req-rate-1" } });
     assertEqual(rateOne.status, 200, "first call inside the rate window succeeds");
     const rateTwo = await request("POST", "/v1/gateway", { headers: liveAuth, body: { ...llmBody, idempotencyKey: "idem-rate-2", requestId: "req-rate-2" } });
     assert(rateTwo.status === 429 && rateTwo.body.tag === "rate_limited", "request cap refuses the second call in the window");
+    assertEqual(rateTwo.body.retryable, true, "a rate limit is retryable");
+    assertEqual(rateTwo.body.logRef, undefined, "a rate limit carries no reservation");
     await request("POST", "/test/usage/caps", { headers: { "x-test-key": "e2e-control-key" }, body: { accountId, requestLimitPerMinute: 60 } });
     const noTestKey = await request("POST", "/test/kill-switch", { body: { enabled: true } });
     assertEqual(noTestKey.status, 401, "test control surface requires the test key");
@@ -275,7 +469,42 @@ export default async function run() {
     await request("POST", "/test/kill-switch", { headers: { "x-test-key": "e2e-control-key" }, body: { enabled: false } });
     assertEqual((await request("GET", "/healthz")).body.killSwitch, false, "kill switch turns off");
     const quota = await request("GET", "/v1/quota", { headers: liveAuth });
-    assert(quota.status === 200 && quota.body.killSwitch === false && quota.body.spendLimitCents === 1000, "quota route reports caps and kill switch");
+    assertEqual(quota.status, 200, "quota route answers");
+    assertEqual(quota.body.killSwitch, false, "quota reports the kill switch off");
+    assertEqual(quota.body.spendLimitCents, 1000, "quota reports the spend cap");
+    assert(quota.body.spendUsedCents > 0, "quota reports the settled spend");
+    assertEqual(quota.body.concurrencyLimit, 2, "quota reports the configured concurrency limit");
+    assertEqual(quota.body.requestLimitPerMinute, 60, "quota reports the restored request limit");
+    const controlRows = diagnosticsRows();
+    const quotaRow = controlRows.find((row) => row.event === "gateway.error" && row.requestId === "req-over-quota");
+    assert(quotaRow, "the quota refusal is in the diagnostics");
+    assertEqual(quotaRow.category, "quota", "the quota refusal is a quota failure");
+    assertEqual(quotaRow.reasonCode, "spend_limit", "the quota refusal keeps its reason");
+    assertEqual(quotaRow.tag, "quota_exceeded", "the quota refusal keeps the quota tag");
+    assertEqual(quotaRow.status, 402, "the quota refusal records the status");
+    assertEqual(quotaRow.charged, false, "the quota refusal records that nothing was charged");
+    assertEqual(quotaRow.logRef, undefined, "the quota refusal reserves nothing");
+    assertEqual(quotaRow.effort, "default", "the quota refusal records the configured effort");
+    const rateRow = controlRows.find((row) => row.event === "gateway.error" && row.requestId === "req-rate-2");
+    assert(rateRow, "the rate limit is in the diagnostics");
+    assertEqual(rateRow.category, "rate_limit", "the rate limit is a rate failure");
+    assertEqual(rateRow.reasonCode, "request_limit_per_minute", "the rate limit keeps its reason");
+    assertEqual(rateRow.tag, "rate_limited", "the rate limit keeps the rate tag");
+    assertEqual(rateRow.retryable, true, "the rate limit records retryability");
+    assertEqual(rateRow.charged, false, "the rate limit records that nothing was charged");
+    assertEqual(rateRow.logRef, undefined, "the rate limit reserves nothing");
+    const killRow = controlRows.find((row) => row.event === "gateway.error" && row.reasonCode === "paused");
+    assert(killRow, "the kill switch refusal is in the diagnostics");
+    assertEqual(killRow.category, "kill_switch", "the kill switch refusal is a kill switch failure");
+    assertEqual(killRow.requestId, undefined, "a paused gateway rejects before reading a request ID");
+    const authRow = controlRows.find((row) => row.event === "gateway.error" && row.reasonCode === "unauthorized");
+    assert(authRow, "the anonymous refusal is in the diagnostics");
+    assertEqual(authRow.category, "auth", "the anonymous refusal is an auth failure");
+    assertEqual(authRow.requestId, undefined, "an anonymous refusal has no request ID");
+    const modelRow = controlRows.find((row) => row.event === "gateway.error" && row.reasonCode === "model_not_allowed");
+    assert(modelRow, "the model refusal is in the diagnostics");
+    assertEqual(modelRow.category, "model", "the model refusal is a model failure");
+    assertEqual(modelRow.requestId, llmBody.requestId, "the model refusal keeps the request ID");
 
     const logs = server.stderr();
     assert(!logs.includes(secretPrompt) && !logs.includes(secretTts), "no prompt or TTS text reaches the server logs");

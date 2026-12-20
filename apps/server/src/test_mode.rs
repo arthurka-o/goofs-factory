@@ -287,10 +287,19 @@ async fn fake_llm(State(state): State<Arc<AppState>>, req: Request) -> Response 
         && wire
             .pointer("/tools/0/function/name")
             .and_then(|v| v.as_str())
-            == Some("fixture_list")
+            == Some("fixture_write")
     {
         let messages = &wire["messages"];
-        let call = json!({"id":"fixture_call","type":"function","function":{"name":"fixture_list","arguments":"{\"path\":\".\"}"}});
+        if request.model == "DeepSeek-Flash" && wire["reasoning_effort"] != "none" {
+            return Json(json!({"choices":[{"message":{"role":"assistant","content":"unpaired","reasoning_content":"fixture"},"finish_reason":"stop"}]})).into_response();
+        }
+        let content = if messages[0]["content"] == "fixture_oversized_response" {
+            "x".repeat(65_537)
+        } else {
+            "// source line\n".repeat(300)
+        };
+        let arguments = json!({"path":"logic.ts","content":content});
+        let call = json!({"id":"fixture_call","type":"function","function":{"name":"fixture_write","arguments":arguments.to_string()}});
         if request.messages.len() == 1 {
             return Json(json!({"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[call]},"finish_reason":"tool_calls"}]})).into_response();
         }
