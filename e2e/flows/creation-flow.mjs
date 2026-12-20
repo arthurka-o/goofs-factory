@@ -1170,6 +1170,7 @@ async function caseOverlayReview() {
       {
         interpret: [
           { ...contractAnswer(), viewerOverlay },
+          { outcome: "delta", viewerOverlay: false, removals: ["item-1"], reply: "Removed the overlay." },
           { outcome: "delta", viewerOverlay: false, reply: "The counter will run privately." },
         ],
         acceptance: [{ source: TWO_CHAT_TEST }],
