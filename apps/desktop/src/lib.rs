@@ -38,8 +38,35 @@ pub use core::{AppCore, AppState, CoreOptions, RunMode};
 pub use overlay::{OverlayBus, OverlayServer, OverlayState, TicketSigner};
 pub use storage::Storage;
 
+#[cfg(feature = "rune-ui")]
+fn claim_native_window(cli: &Cli) -> Result<bool> {
+    let root = core::profile_root(cli.profile.as_deref())?;
+    if !cli.reopen {
+        std::fs::create_dir_all(&root)?;
+    }
+    let path = match root.canonicalize() {
+        Err(error) if cli.reopen && error.kind() == std::io::ErrorKind::NotFound => {
+            anyhow::bail!("no running window to reopen");
+        }
+        result => result?,
+    };
+    let hash = contract::fingerprint_bytes(path.as_os_str().as_encoded_bytes());
+    // Keep the socket name short and make aliases of a profile reach the same window.
+    Ok(rune::single_instance(&format!("eu.goofs.p{}", &hash[..16])))
+}
+
 /// Starts the app and runs it until the process stops.
 pub async fn run(cli: Cli) -> Result<()> {
+    #[cfg(feature = "rune-ui")]
+    if !cli.headless && !cli.test_rpc {
+        if !claim_native_window(&cli)? {
+            return Ok(());
+        }
+        if cli.reopen {
+            rune::release_instance();
+        }
+    }
+    anyhow::ensure!(!cli.reopen, "no running window to reopen");
     let mode = RunMode {
         headless: cli.headless,
         live: cli.live,

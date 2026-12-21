@@ -1036,6 +1036,7 @@ pub async fn run_native(state: AppState, args: Vec<String>) -> Result<()> {
     let app = App::new(spec)
         .init(|| state)
         .args(args)
+        .keep_running()
         .tab_visits_controls(true)
         .color_scheme(ColorScheme::System)
         .titlebar(rune::Titlebar::new(app::titlebar_height()))

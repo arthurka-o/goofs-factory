@@ -37,10 +37,7 @@ impl ProfilePaths {
     /// Resolves the paths of a profile. The workspace lives outside the
     /// profile unless the app runs in test mode.
     pub fn resolve(profile: Option<&Path>, test_mode: bool) -> Result<Self> {
-        let root = match profile {
-            Some(path) => path.to_path_buf(),
-            None => default_profile_dir()?,
-        };
+        let root = profile_root(profile)?;
         let workspace = if test_mode {
             root.join("workspace")
         } else if let Some(dir) = std::env::var_os("GOOFS_WORKSPACE")
@@ -463,6 +460,13 @@ impl AppState {
             }
             self.notify.notified().await;
         }
+    }
+}
+
+pub(crate) fn profile_root(profile: Option<&Path>) -> Result<PathBuf> {
+    match profile {
+        Some(path) => Ok(path.to_path_buf()),
+        None => default_profile_dir(),
     }
 }
 
