@@ -74,6 +74,12 @@ export default async function run() {
       "the chosen direction becomes a contract"
     );
     assert(hasButton(review, "Approve & build"), "the contract still asks for approval");
+    assert(hasButton(review, "Every message") && hasButton(review, "Use a command"), "review offers participation choices");
+    await desktop.rpc("ui.click", { target: "role:button:Use a command" });
+    const draft = await waitUi(s => hasText(s, "Send your edits"), "edit the trigger before approval");
+    assert(!hasButton(draft, "Approve & build"), "a draft cannot approve the previous trigger");
+    await desktop.rpc("ui.setInput", { key: feedbackKey, value: "" });
+    await waitUi(s => hasButton(s, "Approve & build"), "discarding the draft preserves the chosen rule");
 
     const planned = await desktop.rpc("creation.get", { jobId });
     assertEqual(planned.result.review.map(m => m.text), [PROMPT, FIRST_REPLY, PICK, SECOND_REPLY, DECISION],

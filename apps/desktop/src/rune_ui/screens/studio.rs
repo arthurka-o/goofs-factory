@@ -30,6 +30,14 @@ pub fn view(state: &Ui, pal: &Pal, _layout: Layout) -> El {
         .as_ref()
         .map(|instance| instance.status == "running")
         .unwrap_or(false);
+    if let Some(session) = state
+        .snapshot
+        .rehearsal
+        .as_ref()
+        .filter(|r| r.goof_id == goof.id)
+    {
+        return super::rehearsal::view(state, pal, goof, session, running);
+    }
     let mut actions = Vec::new();
     if running {
         if let Some(instance) = instance.as_ref() {
@@ -120,6 +128,7 @@ pub fn view(state: &Ui, pal: &Pal, _layout: Layout) -> El {
     {
         body = body.child(placement_card(state, pal, instance));
     }
+    body = body.child(super::rehearsal::participation(state, pal, goof));
     if let Some(card) = panel_card(state, pal, goof) {
         body = body.child(card);
     }

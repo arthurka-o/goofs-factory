@@ -1,5 +1,8 @@
 //! Instance lifecycle and the local control loop for running goofs.
 
+#[cfg(feature = "rune-ui")]
+pub mod rehearsal;
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, RwLock, Weak};
@@ -703,6 +706,9 @@ impl InstanceManager {
 
     /// The current state/controls/theme snapshot of one instance for the overlay socket.
     pub fn overlay_snapshot(&self, instance_id: &str) -> Option<Value> {
+        if let Some(snapshot) = self.bus.preview(instance_id, |p| p.snapshot()) {
+            return Some(snapshot);
+        }
         let map = self.lock();
         let active = map.get(instance_id)?;
         Some(json!({

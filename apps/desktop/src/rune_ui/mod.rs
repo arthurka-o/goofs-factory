@@ -773,6 +773,11 @@ fn poll(state: &mut Ui, now: f64, tx: &mut Tx) -> bool {
     for event in state.bridge.drain() {
         match event {
             Event::Snapshot(snapshot) => {
+                if state.snapshot.rehearsal.as_ref().map(|r| &r.id)
+                    != snapshot.rehearsal.as_ref().map(|r| &r.id)
+                {
+                    state.inputs.retain(|key, _| !key.starts_with("practice."));
+                }
                 state.snapshot = *snapshot;
                 state.focus = state.snapshot.focus.clone();
                 sync_rename_field(state);

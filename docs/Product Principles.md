@@ -33,6 +33,19 @@ convenience, billing and curation. Keep Managed vendor credentials on the server
 These are product goals, not a feature list. Prioritize reliable creation and runtime behavior
 before a broad visual polish pass. Remove delivered work from this section as scenarios cover it.
 
+### Participation and rehearsal
+
+- When participation is unspecified, let the streamer choose the trigger before building.
+  Show the proposed rule, a literal example and the expected result in behavior review.
+  Carry that same guidance into [Studio](../apps/desktop/src/rune_ui/screens/studio.rs)
+  with connection status and a copyable line for viewers. Keep it current across revisions.
+- Give each goof a private rehearsal with its real controls and overlay, named simulated
+  viewers and a one-click example. Show what happened, including why an input was ignored.
+  Let the streamer reset, play or step through verified scenarios and add background chatter.
+- Isolate rehearsal state, events and outputs per session. Simulate external actions and
+  paid calls. Keep live overlays, permissions, arming and running instances untouched.
+  Start live explicitly with fresh state.
+
 ### Creative conversation
 
 Help the streamer find the idea before proposing behavior. A fair game, an absurd bit and a useful

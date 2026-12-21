@@ -6,6 +6,16 @@ submission by hand. Preserve that choice when it matters.
 **Source** links describe the stream. **Adaptations** and **revisions** are ideas to test in
 Goofs Factory, separate from what happened on stream. Check [the code](../AGENTS.md) for available capabilities. Fan clips are marked explicitly.
 
+## Rehearsal and revision case: Censor Bar Pile-Up
+
+- **First build:** Ask for a webcam idea, choose tiny censor bars, then choose every message.
+  Try “hello” as two viewers. Expect two persistent plain bars at random positions. Pause,
+  send a third message, then clear. Check transparency and isolation from a running copy.
+- **Visual revision:** “Make the bars look like colorful patches slapped on my webcam.
+  Put the chatter’s words on each patch in a chunky, playful font.” Check short, long,
+  repeated and emoji messages. Keep text inside the patch, render it as plain text, and
+  repeat the original participation, accumulation, Pause and Clear checks.
+
 ## 1. A crowd or an AI makes decisions
 
 ### Can Twitch Chat defeat the literal smartest Ai in Geoguessr?

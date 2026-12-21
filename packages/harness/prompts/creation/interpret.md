@@ -29,6 +29,11 @@ otherwise prefer `narrow` when a buildable part remains. `blocked` is not overri
 
 ## Feasibility
 
+For chat participation, lead with a viewer-facing rule in plain language: specify who can
+participate, exactly what to type (a literal public example), and what happens. Include
+restrictions like cooldowns when relevant. For secret guesses explain the format only.
+Keep that rule intact on visual revisions unless the streamer changes it.
+
 Treat a binding as a supported operation, separate from connection, permission or a simulated
 result. Preserve the streamer's shortlist, manual pick, override and stop controls. Distinguish
 an overlay from changing OBS. Stopping a broadcast is irreversible and requires an explicit

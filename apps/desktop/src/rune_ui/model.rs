@@ -183,6 +183,7 @@ pub struct GoofRow {
     pub lineage: Option<String>,
     /// Whether the goof renders an overlay; None until a manifest says.
     pub visual: Option<bool>,
+    pub example: Option<(String, String)>,
 }
 
 /// One live instance of a goof.
@@ -608,6 +609,7 @@ pub struct Integrations {
 /// One snapshot of the core the window renders.
 #[derive(Debug, Clone, Default)]
 pub struct Snapshot {
+    pub rehearsal: Option<crate::instances::rehearsal::View>,
     pub generated_at: i64,
     pub focus: Focus,
     pub profile: ProfileRow,
@@ -716,6 +718,7 @@ fn goof_row(record: &GoofRecord) -> GoofRow {
             .as_ref()
             .map(|lineage| format!("{} from {}", lineage.kind, lineage.parent_id)),
         visual: goof_visual(record),
+        example: crate::instances::rehearsal::chat_example(record),
     }
 }
 
@@ -1384,6 +1387,7 @@ pub fn build(
 ) -> Snapshot {
     let alerts = alerts::collect(ctx, probe, &goofs);
     Snapshot {
+        rehearsal: None,
         generated_at: now_ms(),
         focus: focus.clone(),
         profile: profile_row(ctx),

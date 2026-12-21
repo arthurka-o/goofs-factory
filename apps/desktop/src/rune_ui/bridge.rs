@@ -19,6 +19,7 @@ use crate::creation::service::{StartCreationRequest, StartRevisionRequest};
 use crate::desktop::placement::PlacementAction;
 use crate::goofs::manifest::{GoofOrigin, GoofRecord};
 use crate::goofs::workspace::Workspace;
+use crate::instances::rehearsal::{Action, Rehearsal};
 use crate::integrations::keychain::secret_key;
 use crate::integrations::obs::DEFAULT_OBS_URL;
 use crate::integrations::twitch::{
@@ -44,6 +45,7 @@ const TICK: Duration = Duration::from_millis(1500);
 /// Everything the window asks the core to do.
 #[derive(Debug, Clone)]
 pub enum Command {
+    Rehearse(String, Action),
     Refresh,
     Focus {
         session_id: Option<String>,
@@ -349,6 +351,7 @@ enum PendingTwitch {
 
 /// The background worker: the only place that reads the core.
 struct Worker {
+    rehearsal: Option<Rehearsal>,
     state: AppState,
     ctx: CoreCtx,
     focus: Focus,
@@ -382,6 +385,7 @@ impl Worker {
             panels: Vec::new(),
             panels_at: 0,
             pending: None,
+            rehearsal: None,
             probed_obs: false,
             obs_retry_until: None,
             obs_watch_port: None,
@@ -563,6 +567,7 @@ impl Worker {
             self.panels.clone(),
         );
         let instances = self.state.services().instances.clone();
+        snapshot.rehearsal = self.rehearsal.as_ref().map(|s| s.view.clone());
         for instance in &mut snapshot.instances {
             instance.stream_stop_armed = instances.stream_stop_armed(&instance.id);
             instance.can_arm_stream_stop = instances.can_arm_stream_stop(&instance.id);
@@ -578,6 +583,7 @@ impl Worker {
 
     fn apply(&mut self, command: Command) -> Vec<Notice> {
         match command {
+            Command::Rehearse(id, action) => self.rehearse(&id, action),
             Command::Refresh => {
                 self.invalidate();
                 Vec::new()
@@ -593,6 +599,13 @@ impl Worker {
                     .is_some_and(|id| !self.goofs.iter().any(|goof| &goof.id == id))
                 {
                     self.invalidate();
+                }
+                if self
+                    .rehearsal
+                    .as_ref()
+                    .is_some_and(|s| goof_id.as_ref() != Some(&s.view.goof_id))
+                {
+                    self.rehearsal = None;
                 }
                 self.focus = Focus {
                     session_id,
@@ -1118,6 +1131,41 @@ impl Worker {
                 error.message.to_string(),
             )],
         }
+    }
+
+    fn rehearse(&mut self, id: &str, action: Action) -> Vec<Notice> {
+        if matches!(action, Action::Begin) {
+            return match self.state.services().instances.rehearse(id) {
+                Ok(session) => {
+                    self.rehearsal = Some(session);
+                    Vec::new()
+                }
+                Err(e) => vec![Notice::error(
+                    "Could not start rehearsal",
+                    e.message.to_string(),
+                )],
+            };
+        }
+        let Some(session) = self.rehearsal.as_mut().filter(|s| s.view.id == id) else {
+            return Vec::new();
+        };
+        match action {
+            Action::End => self.rehearsal = None,
+            Action::Preview => {
+                if !self.ctx.core.mode().headless && !open_browser(session.url()) {
+                    return vec![Notice::warning(
+                        "Preview did not open",
+                        "Check your default browser.",
+                    )];
+                }
+            }
+            action => {
+                if let Err(e) = session.apply(action) {
+                    return vec![Notice::warning("Rehearsal paused", e.message.to_string())];
+                }
+            }
+        }
+        Vec::new()
     }
 
     fn placement_action(&mut self, instance_id: &str, action: PlacementAction) -> Vec<Notice> {
@@ -1896,6 +1944,11 @@ impl Worker {
         let mut notices = self.poll_tts_downloads();
         notices.extend(self.poll_server_auth());
         notices.extend(self.poll_obs_retry());
+        if let Some(session) = self.rehearsal.as_mut()
+            && let Err(e) = session.poll()
+        {
+            notices.push(Notice::warning("Rehearsal paused", e.message.to_string()));
+        }
         let result = match &self.pending {
             Some(PendingTwitch::Loopback { authorization, .. }) => authorization.try_code(),
             _ => return notices,

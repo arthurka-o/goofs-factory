@@ -137,8 +137,68 @@ struct SceneArchiveEntry {
 /// The host-owned event bus: one channel per instance.
 #[derive(Clone, Default)]
 pub struct OverlayBus {
+    preview: Arc<Mutex<Option<PrivatePreview>>>,
     channels: Arc<Mutex<HashMap<String, broadcast::Sender<OverlayEvent>>>>,
     scenes: Arc<Mutex<HashMap<String, BTreeMap<String, SceneArchiveEntry>>>>,
+}
+
+pub(crate) struct PrivatePreview {
+    pub key: String,
+    pub boot: BootInfo,
+    pub rev: u64,
+    pub assets: HashMap<String, (String, Vec<u8>)>,
+}
+
+impl OverlayBus {
+    pub(crate) fn preview<T>(
+        &self,
+        id: &str,
+        read: impl FnOnce(&PrivatePreview) -> T,
+    ) -> Option<T> {
+        self.preview
+            .lock()
+            .ok()?
+            .as_ref()
+            .filter(|p| p.boot.instance_id == id)
+            .map(read)
+    }
+
+    #[cfg(feature = "rune-ui")]
+    pub(crate) fn set_preview(&self, preview: Option<PrivatePreview>) {
+        let mut slot = self.preview.lock().expect("preview lock");
+        if let Some(old) = slot.take() {
+            self.channels
+                .lock()
+                .expect("overlay channels")
+                .remove(&old.boot.instance_id);
+        }
+        *slot = preview;
+    }
+
+    #[cfg(feature = "rune-ui")]
+    pub(crate) fn update_preview(&self, id: &str, state: Value, controls: Value) {
+        let mut slot = self.preview.lock().expect("preview lock");
+        if let Some(p) = slot.as_mut().filter(|p| p.boot.instance_id == id) {
+            p.rev += 1;
+            p.boot.initial_state = state;
+            p.boot.controls = controls;
+            self.publish_value(id, p.snapshot());
+        }
+    }
+}
+
+impl PrivatePreview {
+    pub(crate) fn snapshot(&self) -> Value {
+        json!({"type":"state", "rev":self.rev, "state": self.boot.initial_state, "controls":self.boot.controls, "theme":self.boot.theme})
+    }
+}
+
+impl OverlayState {
+    fn overlay_key(&self, id: &str) -> Option<String> {
+        self.bus
+            .preview(id, |p| p.key.clone())
+            .or_else(|| self.core.known_instance_capability(id))
+    }
 }
 
 impl std::fmt::Debug for OverlayBus {
@@ -762,10 +822,7 @@ async fn obs_page(
     if let Some(denied) = check_credential(&state, &instance, &params, "obs") {
         return denied;
     }
-    let capability = state
-        .core
-        .known_instance_capability(&instance)
-        .unwrap_or_default();
+    let capability = state.overlay_key(&instance).unwrap_or_default();
     let has_assets = !state
         .assets
         .read()
@@ -777,7 +834,11 @@ async fn obs_page(
             "default-src 'none'; style-src 'unsafe-inline'",
         );
     }
-    let Some(boot) = state.instances.overlay_boot(&instance) else {
+    let Some(boot) = state
+        .bus
+        .preview(&instance, |p| p.boot.clone())
+        .or_else(|| state.instances.overlay_boot(&instance))
+    else {
         return html_response(
             placeholder_html("the instance has no compiled view"),
             "default-src 'none'; style-src 'unsafe-inline'",
@@ -808,6 +869,19 @@ async fn obs_asset(
     }
     if !is_safe_hash(&hash) {
         return forbidden("invalid asset reference");
+    }
+    if let Some(Some((mime, bytes))) = state
+        .bus
+        .preview(&instance, |p| p.assets.get(&hash).cloned())
+    {
+        return (
+            [
+                (header::CONTENT_TYPE, mime),
+                (header::CACHE_CONTROL, "no-store".to_string()),
+            ],
+            bytes,
+        )
+            .into_response();
     }
     let entry = {
         let assets = state
@@ -851,7 +925,7 @@ async fn obs_socket(
         return denied;
     }
     let receiver = state.bus.subscribe(&instance);
-    let capability = state.core.known_instance_capability(&instance);
+    let capability = state.overlay_key(&instance);
     let socket_state = state.clone();
     upgrade
         .on_upgrade(move |socket| run_socket(socket, receiver, instance, capability, socket_state))
@@ -1260,7 +1334,7 @@ fn check_credential(
     params: &HashMap<String, String>,
     scope: &str,
 ) -> Option<Response> {
-    let capability = state.core.known_instance_capability(instance);
+    let capability = state.overlay_key(instance);
     let Some(capability) = capability else {
         return Some((StatusCode::NOT_FOUND, "unknown instance").into_response());
     };
@@ -1419,6 +1493,12 @@ fn shell_page(
             }),
         );
     }
+    let private = state.bus.preview(instance, |_| ()).is_some();
+    let title = if private {
+        "Private rehearsal"
+    } else {
+        "Goofs overlay"
+    };
     let mut config = json!({
         "instanceId": instance,
         "nonce": nonce,
@@ -1427,7 +1507,7 @@ fn shell_page(
         "controls": boot.controls,
         "theme": boot.theme,
         "wsUrl": format!("ws://127.0.0.1:{port}/ws/obs/{instance}?key={capability}"),
-        "audioEnabled": true,
+        "audioEnabled": !private,
         "audioCues": boot.audio_cues,
         "assets": assets_config,
         "backend": "auto",
@@ -1445,7 +1525,7 @@ fn shell_page(
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Goofs overlay</title>
+<title>{title}</title>
 <meta http-equiv="Content-Security-Policy" content="{meta_csp}">
 <script type="application/json" id="goofs-overlay-config">{config_json}</script>
 {pixi_tag}

@@ -365,6 +365,38 @@ pub fn contract_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
             ));
         }
     }
+    if !revision
+        && !job.active_items().any(|item| item.outward)
+        && job
+            .active_items()
+            .any(|item| item.text.to_lowercase().contains("chat"))
+    {
+        out = out.child(divider(pal)).child(prose(
+            pal,
+            "Check how viewers join. Keep the rule above, or edit it below before approving.",
+        ));
+        let mut choices = row().w_full().gap(8.0).flex_wrap();
+        let options = [
+            ("Every message", "Trigger on every chat message."),
+            (
+                "Use a command",
+                "Trigger only when someone types !go in chat.",
+            ),
+        ];
+        for (label, rule) in options {
+            let key = format!("creation.feedback.{}", job.id);
+            choices = choices.child(neutral_button(pal, label).on_press(move |s: &mut Ui| {
+                let draft = s.input_text(&key);
+                let text = if draft.trim().is_empty() || options.iter().any(|(_, v)| *v == draft) {
+                    rule.to_string()
+                } else {
+                    format!("{draft}\n{rule}")
+                };
+                s.inputs.insert(key.clone(), rune::TextEdit::new(text));
+            }));
+        }
+        out = out.child(choices);
+    }
     out = out.child(divider(pal)).child(feedback_box(state, pal, job));
 
     let approve_id = job_id.clone();
@@ -376,33 +408,41 @@ pub fn contract_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
     } else {
         "Approve & build"
     };
-    out = out.child(divider(pal)).child(
-        row()
-            .w_full()
-            .min_w(0.0)
-            .gap(8.0)
-            .items_center()
-            .flex_wrap()
-            .child(el().grow(1.0))
-            .child(
-                neutral_button_state(pal, "Cancel", cancel_pending).on_press(move |s: &mut Ui| {
-                    s.creation_cancel(&cancel_id);
-                }),
-            )
-            .child(button_state(pal, approve_label, approve_pending).on_press(
-                move |s: &mut Ui| {
-                    s.creation_approve(&approve_id);
-                },
-            )),
-    );
-    out
+    let draft = !state
+        .input_text(&format!("creation.feedback.{}", job.id))
+        .trim()
+        .is_empty();
+    let mut actions = row()
+        .w_full()
+        .min_w(0.0)
+        .gap(8.0)
+        .items_center()
+        .flex_wrap()
+        .child(el().grow(1.0))
+        .child(
+            neutral_button_state(pal, "Cancel", cancel_pending).on_press(move |s: &mut Ui| {
+                s.creation_cancel(&cancel_id);
+            }),
+        );
+    if draft {
+        out = out.child(prose(
+            pal,
+            "Send your edits or clear the draft before approving.",
+        ));
+    } else {
+        actions = actions.child(
+            button_state(pal, approve_label, approve_pending)
+                .on_press(move |s: &mut Ui| s.creation_approve(&approve_id)),
+        );
+    }
+    out.child(divider(pal)).child(actions)
 }
 
 fn delivered_card(pal: &Pal, job: &CreationRow) -> El {
     let hint = if job.viewer_overlay == Some(true) {
-        "Installed. Start the goof in Studio, then check Overlay placement before going live."
+        "Installed. Rehearse privately in Studio, then start the goof and check Overlay placement."
     } else {
-        "Installed. Open the goof in Studio to run it."
+        "Installed. Open Studio to rehearse privately or start the goof."
     };
     let mut out = titled_card(pal, "Your goof is ready", Some(hint));
     if let Some(summary) = job.result_text("summary")
