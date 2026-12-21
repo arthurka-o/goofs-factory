@@ -26,6 +26,30 @@ if [[ -x "$restart" ]]; then
   build+=(-p goofs-server)
 fi
 
+ensure_local_postgres() {
+  # Other setups supply Postgres independently of Podman.
+  command -v podman >/dev/null 2>&1 || return 0
+  local db=goofs-postgres status rc=0
+  podman container exists "$db" || rc=$?
+  case "$rc" in
+    0) status=$(podman inspect --type container --format '{{.State.Status}}' "$db") || return 1 ;;
+    1) return 0 ;;
+    *) return 1 ;;
+  esac
+  if [[ "$status" != running ]]; then
+    log "starting $db"
+    podman start "$db" >/dev/null || return 1
+  fi
+  local deadline=$((SECONDS + 30))
+  until podman exec "$db" pg_isready -q -h 127.0.0.1 -p 5432 -t 1; do
+    rc=$?
+    (( rc == 1 || rc == 2 )) || return 1
+    (( SECONDS < deadline )) || return 1
+    sleep 0.5
+  done
+  log "$db ready"
+}
+
 restart_local_server() {
   local pidfile="$HOME/.local/share/goofs-factory-server/server.pid"
   local binary="$ROOT/target/debug/goofs-server" pid exe
@@ -73,6 +97,14 @@ else
 fi
 
 if [[ -x "$restart" ]]; then
+  if ! ensure_local_postgres 2>> "$LOG"; then
+    log "goofs-postgres unavailable; check podman logs goofs-postgres"
+    echo "Local Postgres unavailable; see $LOG" >&2
+    if command -v notify-send >/dev/null 2>&1; then
+      notify-send -a "Goofs Factory" "Local Postgres unavailable" "See $LOG"
+    fi
+    exit 1
+  fi
   log "restarting local goofs-server"
   if ! restart_local_server 2>> "$LOG"; then
     log "local server restart failed; check the server PID and server.log"
