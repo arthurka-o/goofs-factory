@@ -5,7 +5,7 @@ description: Reproduce a Goofs Factory bug, verify a Studio generation or revisi
 
 # Goofs QA
 
-Read `AGENTS.md` and `.opencode/skills/goofs-dev/SKILL.md`. Use the steps below for today's tools. Section 8 of `docs/Testing and Debugging Plan.md` is an implementation backlog.
+Read `AGENTS.md` and `.opencode/skills/goofs-dev/SKILL.md`. Treat `docs/Testing and Debugging Plan.md` as future work.
 
 ## 1. Pin one case
 
@@ -72,4 +72,4 @@ One human decision, only if needed:
 
 Use pass, fail, blocked or not run per check. Report measured usage separately from estimates; use unknown for missing values. Share redacted summaries and checked synthetic images only. Keep profiles, raw traces, chat, phrases and credentials private.
 
-For a requested swarm, use the dispatch template in section 8. Give each worker one bounded task. The coordinator owns integration and the verdict.
+For a requested swarm, give each worker one bounded task. The coordinator owns integration and the verdict.
