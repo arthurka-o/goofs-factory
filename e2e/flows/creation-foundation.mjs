@@ -80,6 +80,10 @@ export default async function run() {
       const error = await expectRpcError(desktop.rpc("creation.freezeAcceptance", {jobId: started.id, source}), "invalid_acceptance");
       assert(error.message.includes("live runtime"), "simulator-only " + event.type + " cannot be frozen");
     }
+    const invalidControl = ACCEPTANCE.replace('{ type: "chat", message: { author: "alice", body: "hello" } }',
+      '{ type: "control", id: "setGamePhrase", value: "test" }');
+    const invalid = await expectRpcError(desktop.rpc("creation.freezeAcceptance", {jobId: started.id, source: invalidControl}), "invalid_acceptance");
+    assert(invalid.message.includes("control id"), "a control ID the harness cannot declare is rejected before building");
     const frozen = await desktop.rpc("creation.freezeAcceptance", { jobId: started.id, source: ACCEPTANCE });
     assert(frozen.contract.acceptanceDigest && frozen.contract.acceptanceSource === ACCEPTANCE, "acceptance source and digest are frozen on the contract");
     assert(frozen.contract.items.every((item) => item.scenarioId === item.id), "each active item is linked to its scenario");

@@ -1,6 +1,8 @@
 <!-- Generated from SDK declarations and protocol metadata. -->
 # Scenario and event types
 
+Control ids: at most 64 characters, the first from `abcdefghijklmnopqrstuvwxyz0123456789`, each later one from `abcdefghijklmnopqrstuvwxyz0123456789_`.
+
 ```ts
 export interface GoofEventBase { readonly type: string; readonly atMs: number; }
 export interface ChatMessage { readonly id: string; readonly author: string; readonly authorId?: string; readonly body: string; readonly atMs: number; readonly badges?: readonly string[]; readonly isMod?: boolean; readonly isSubscriber?: boolean; }

@@ -119,6 +119,67 @@ fn scenario_object_map(source: &str) -> GoofResult<BTreeMap<String, ScenarioObje
     Ok(map)
 }
 
+/// Only control event IDs may change; a string with the same spelling can be test data elsewhere.
+pub fn align_control_ids(source: &str, controls: &Value) -> GoofResult<(String, usize)> {
+    let mut count = 0;
+    let mut raws = Vec::new();
+    for object in scenario_objects(source)? {
+        let mut value = parse_literal(&object.raw)
+            .ok_or_else(|| GoofError::new("invalid_acceptance", "expected a static scenario"))?;
+        let before = count;
+        for step in value
+            .get_mut("steps")
+            .and_then(Value::as_array_mut)
+            .into_iter()
+            .flatten()
+        {
+            if step["event"]["type"] != "control" {
+                continue;
+            }
+            let event = &mut step["event"];
+            let Some(target) = event["id"].as_str().and_then(camel_to_snake) else {
+                continue;
+            };
+            // The harness enforces unique lowercase IDs. Mixed legacy and current events may coexist.
+            if crate::instances::validate_control_update(controls, &target, &event["value"]).is_ok()
+            {
+                event["id"] = Value::String(target);
+                count += 1;
+            }
+        }
+        raws.push(if count == before {
+            object.raw
+        } else {
+            serde_json::to_string(&value)?
+        });
+    }
+    if count == 0 {
+        return Ok((source.to_owned(), 0));
+    }
+    Ok((render_scenarios(&raws), count))
+}
+
+fn camel_to_snake(id: &str) -> Option<String> {
+    if !id.is_ascii() || id.contains('_') || !id.bytes().any(|byte| byte.is_ascii_uppercase()) {
+        return None;
+    }
+    let mut out = String::with_capacity(id.len() + 4);
+    for ch in id.chars() {
+        if ch.is_ascii_uppercase() {
+            if out.is_empty() {
+                return None;
+            }
+            out.push('_');
+            out.push(ch.to_ascii_lowercase());
+        } else if ch.is_ascii_lowercase() || ch.is_ascii_digit() {
+            out.push(ch);
+        } else {
+            return None;
+        }
+    }
+    Some(out)
+}
+
 /// Lists unchanged scenario bodies that differ between the base and next source.
 pub fn unchanged_scenario_changes(
     base_source: &str,
@@ -145,7 +206,8 @@ pub fn merge_revision_source(
     next_contract: &Contract,
     base_source: &str,
     proposed_source: &str,
-) -> GoofResult<(String, RevisionPlan)> {
+    controls: &Value,
+) -> GoofResult<(String, RevisionPlan, usize)> {
     let plan = revision_plan(base_contract, next_contract);
     let base = scenario_object_map(base_source)?;
     let proposed = scenario_object_map(proposed_source)?;
@@ -200,21 +262,26 @@ pub fn merge_revision_source(
             .with_path("scenarios"));
         }
     }
-    if plan.changed_ids.is_empty() && plan.added_ids.is_empty() && plan.removed_ids.is_empty() {
-        validate_detailed(next_contract, base_source)?;
-        return Ok((base_source.to_owned(), plan));
-    }
-    let mut raws = Vec::new();
-    for id in &active {
-        if plan.unchanged_ids.contains(id) {
-            raws.push(base.get(id).expect("checked unchanged").raw.clone());
-        } else {
-            raws.push(proposed.get(id).expect("checked coverage").raw.clone());
+    // Verify verbatim inheritance before migrating legacy control spellings.
+    let merged = if plan.changed_ids.is_empty()
+        && plan.added_ids.is_empty()
+        && plan.removed_ids.is_empty()
+    {
+        base_source.to_owned()
+    } else {
+        let mut raws = Vec::new();
+        for id in &active {
+            if plan.unchanged_ids.contains(id) {
+                raws.push(base.get(id).expect("checked unchanged").raw.clone());
+            } else {
+                raws.push(proposed.get(id).expect("checked coverage").raw.clone());
+            }
         }
-    }
-    let source = render_scenarios(&raws);
+        render_scenarios(&raws)
+    };
+    let (source, aligned) = align_control_ids(&merged, controls)?;
     validate_detailed(next_contract, &source)?;
-    Ok((source, plan))
+    Ok((source, plan, aligned))
 }
 
 fn render_scenarios(raws: &[String]) -> String {
@@ -497,6 +564,11 @@ pub fn validate_live_inputs(
             match &input {
                 HostEvent::Chat { .. } => {}
                 HostEvent::Control { id, value } => {
+                    if !goofs_protocol::valid_control_id(id) {
+                        return Err(invalid(&format!(
+                            "control id {id:?} cannot be declared; use a lowercase snake_case id"
+                        )));
+                    }
                     if let Some((defs, _)) = candidate {
                         crate::instances::validate_control_update(defs, id, value).map_err(
                             |error| invalid(&format!("control {id}: {}", error.message)),

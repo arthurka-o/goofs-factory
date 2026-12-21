@@ -17,7 +17,7 @@ use crate::agent::{AgentModelBroker, AgentService, MessageRole, Session, Session
 use crate::core::AppCore;
 use crate::goofs::error::{GoofError, GoofResult};
 use crate::goofs::jobs::{slugify, starter_files_for};
-use crate::goofs::service::{AcceptOptions, GoofService};
+use crate::goofs::service::GoofService;
 use crate::storage::{GoofContractRecord, now_ms};
 
 use super::acceptance::{self, RevisionPlan};
@@ -1709,6 +1709,15 @@ Your previous answer was rejected: {}. Return only a corrected JSON object. An o
         } else {
             None
         };
+        let controls = if revision {
+            let id = job
+                .goof_id
+                .as_deref()
+                .ok_or_else(|| GoofError::new("invalid_job", "the revision has no target goof"))?;
+            self.goofs.revision_controls(id)?
+        } else {
+            Value::Null
+        };
         // An overlay-only revision keeps the frozen acceptance tests unchanged.
         let reusable_source = base_contract.as_ref().and_then(|base| {
             let plan = acceptance::revision_plan(base, &contract);
@@ -1726,7 +1735,6 @@ Your previous answer was rejected: {}. Return only a corrected JSON object. An o
         let mut last_errors = String::new();
         let mut candidate_id: Option<String> = None;
         let mut allocated_goof_id: Option<String> = job.goof_id.clone();
-        let mut revision_plan: Option<RevisionPlan> = None;
         let mut model_fields = job.diagnostic_fields();
         for attempt in 0..2 {
             let correction = if attempt == 0 || last_errors.is_empty() {
@@ -1739,7 +1747,9 @@ Your previous answer was rejected: {}. Return only a corrected JSON object. An o
                 None => {
                     let system = model::acceptance_system();
                     let prompt = match &base_contract {
-                        Some(base) => revision_acceptance_prompt(&contract, base, &job, correction),
+                        Some(base) => {
+                            revision_acceptance_prompt(&contract, base, &job, &controls, correction)
+                        }
                         None => acceptance_prompt(&contract, &job, correction),
                     };
                     let text = self.call_model(
@@ -1753,7 +1763,7 @@ Your previous answer was rejected: {}. Return only a corrected JSON object. An o
                     model::extract_acceptance_source(&text)
                 }
             };
-            let source = match &base_contract {
+            let prepared = match &base_contract {
                 Some(base) => {
                     let base_source = base.acceptance_source.as_deref().ok_or_else(|| {
                         GoofError::new(
@@ -1762,57 +1772,49 @@ Your previous answer was rejected: {}. Return only a corrected JSON object. An o
                         )
                         .with_path(job_id)
                     })?;
-                    match acceptance::merge_revision_source(base, &contract, base_source, &proposed)
-                    {
-                        Ok((merged, plan)) => {
-                            revision_plan = Some(plan);
-                            merged
-                        }
-                        Err(error) => {
-                            last_errors = error.message.to_string();
-                            Self::record_acceptance_rejected(
-                                &job,
-                                candidate_id.as_deref(),
-                                attempt,
-                                "revision_merge",
-                            );
-                            self.add_event(
-                                job_id,
-                                "acceptance_rejected",
-                                json!({
-                                    "attempt": attempt,
-                                    "reason": "revision_merge",
-                                    "messageChars": last_errors.chars().count(),
-                                }),
-                            )
-                            .ok();
-                            continue;
-                        }
-                    }
+                    acceptance::merge_revision_source(
+                        base,
+                        &contract,
+                        base_source,
+                        &proposed,
+                        &controls,
+                    )
+                    .map(|(source, plan, aligned)| (source, Some(plan), aligned))
                 }
-                None => match acceptance::validate_detailed(&contract, &proposed) {
-                    Ok(_) => proposed,
-                    Err(error) => {
-                        last_errors = error.message.to_string();
-                        Self::record_acceptance_rejected(
-                            &job,
-                            candidate_id.as_deref(),
-                            attempt,
-                            "source_invalid",
-                        );
-                        self.add_event(
-                            job_id,
-                            "acceptance_rejected",
-                            json!({
-                                "attempt": attempt,
-                                "reason": "source_invalid",
-                                "messageChars": last_errors.chars().count(),
-                            }),
-                        )
-                        .ok();
-                        continue;
+                None => {
+                    acceptance::validate_detailed(&contract, &proposed).map(|_| (proposed, None, 0))
+                }
+            };
+            let (source, revision_plan, aligned) = match prepared {
+                Ok(result) => result,
+                Err(error) => {
+                    last_errors = error.message.to_string();
+                    let reason = if revision {
+                        "revision_merge"
+                    } else {
+                        "source_invalid"
+                    };
+                    Self::record_acceptance_rejected(
+                        &job,
+                        candidate_id.as_deref(),
+                        attempt,
+                        reason,
+                    );
+                    self.add_event(
+                        job_id,
+                        "acceptance_rejected",
+                        json!({
+                            "attempt": attempt,
+                            "reason": reason,
+                            "messageChars": last_errors.chars().count(),
+                        }),
+                    )
+                    .ok();
+                    if reusable_source.is_some() {
+                        return Err(error);
                     }
-                },
+                    continue;
+                }
             };
             let goof_id = match &allocated_goof_id {
                 Some(id) => id.clone(),
@@ -1898,12 +1900,28 @@ Your previous answer was rejected: {}. Return only a corrected JSON object. An o
                 .ok();
                 continue;
             }
+            let mut baseline = None;
+            if aligned > 0
+                && let Some(base) = &base_contract
+            {
+                let old = base.acceptance_source.as_deref().unwrap_or_default();
+                let (canonical, count) = acceptance::align_control_ids(old, &controls)?;
+                if count > 0 {
+                    baseline = Some(canonical);
+                }
+                self.add_event(
+                    job_id,
+                    "acceptance_controls_aligned",
+                    json!({"events": aligned}),
+                )?;
+            }
             self.finish_acceptance(
                 job_id,
                 &candidate_id,
                 &goof_id,
                 &source,
-                revision_plan.clone(),
+                revision_plan,
+                baseline,
             )?;
             return Ok(());
         }
@@ -1923,6 +1941,7 @@ Your previous answer was rejected: {}. Return only a corrected JSON object. An o
         goof_id: &str,
         source: &str,
         revision_plan: Option<RevisionPlan>,
+        baseline: Option<String>,
     ) -> GoofResult<()> {
         let _guard = self.lock();
         let mut job = self.load_job(job_id)?;
@@ -1934,6 +1953,11 @@ Your previous answer was rejected: {}. Return only a corrected JSON object. An o
         })?;
         let frozen = acceptance::freeze(&contract, source)?;
         let now = now_ms();
+        // Persist only this job's comparison baseline so resumed builds enforce the same spelling.
+        if let (Some(base), Some(source)) = (&mut job.base_contract, baseline) {
+            base.acceptance_digest = Some(acceptance::digest(&source));
+            base.acceptance_source = Some(source);
+        }
         job.goof_id = Some(goof_id.to_string());
         job.contract_revision = frozen.revision;
         job.contract = Some(frozen);
@@ -2282,10 +2306,15 @@ Your previous answer was rejected: {}. Return only a corrected JSON object. An o
             if let Some(last) = &last_signature
                 && last == &report.signature
             {
-                return Err(GoofError::new(
-                    "stuck",
-                    "the verifier failed with the same failure signature twice",
-                ));
+                let detail = report
+                    .failures
+                    .first()
+                    .filter(|s| s.starts_with("runtime parity:"))
+                    .map(|s| format!("the verifier failed twice: {s:.400}"))
+                    .unwrap_or_else(|| {
+                        "the verifier failed with the same failure signature twice".to_string()
+                    });
+                return Err(GoofError::new("stuck", detail));
             }
             if agent.budget_exhausted(&session_id).map_err(agent_error)? || turn_stopped.is_some() {
                 return Err(GoofError::new(
@@ -2444,15 +2473,21 @@ Your previous answer was rejected: {}. Return only a corrected JSON object. An o
             .unwrap_or_default()
             .to_string();
         let caveats = finish.get("caveats").cloned().unwrap_or_else(|| json!([]));
-        let outcome = self.goofs.accept(
-            candidate_id,
-            AcceptOptions {
-                accept_test_changes: false,
-                accept_view_change: false,
-                skip_preview: false,
-                reset_state: false,
-            },
-        )?;
+        let _guard = self.lock();
+        let mut job = self.load_job(job_id)?;
+        if matches!(job.stage, JobStage::Cancelled | JobStage::Interrupted) {
+            return Ok(());
+        }
+        if !report.ok
+            || job.stage != JobStage::Verifying
+            || job.result.as_ref().and_then(|r| r["candidateId"].as_str()) != Some(candidate_id)
+        {
+            return Err(GoofError::new(
+                "invalid_job",
+                "the verified candidate does not match the active creation job",
+            ));
+        }
+        let outcome = self.goofs.accept_verified_creation(candidate_id)?;
         let mut stored = contract.clone();
         stored.goof_id = Some(outcome.goof_id.clone());
         let candidate_source = self.goofs.candidate(candidate_id)?.source;
@@ -2461,15 +2496,7 @@ Your previous answer was rejected: {}. Return only a corrected JSON object. An o
             stored.acceptance_source = Some(source);
         }
         self.store_contract_for_goof(&outcome.goof_id, &outcome.version, &stored)?;
-        let _guard = self.lock();
-        let mut job = self.load_job(job_id)?;
-        if matches!(job.stage, JobStage::Cancelled | JobStage::Interrupted) {
-            return Ok(());
-        }
         let now = now_ms();
-        if job.stage == JobStage::Building {
-            job.transition(JobStage::Verifying, now)?;
-        }
         job.transition(JobStage::Done, now)?;
         job.goof_id = Some(goof_id.to_string());
         job.contract = Some(stored);
@@ -2822,6 +2849,7 @@ fn revision_acceptance_prompt(
     contract: &Contract,
     base: &Contract,
     job: &CreationJob,
+    controls: &Value,
     correction: Option<&str>,
 ) -> String {
     let plan = acceptance::revision_plan(base, contract);
@@ -2859,6 +2887,15 @@ fn revision_acceptance_prompt(
         serde_json::to_string(&plan.unchanged_ids).unwrap_or_default(),
         serde_json::to_string(&plan.removed_ids).unwrap_or_default()
     );
+    let ids: Vec<_> = controls["controls"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|control| control["id"].as_str())
+        .collect();
+    if !ids.is_empty() {
+        prompt.push_str(&format!("\n\nFor changed or new scenarios, use the exact installed control IDs for existing controls: {}.", json!(ids)));
+    }
     if let Some(errors) = correction {
         prompt.push_str("\n\nYour previous acceptance source was rejected:\n");
         prompt.push_str(errors);

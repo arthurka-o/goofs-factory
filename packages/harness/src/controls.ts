@@ -5,7 +5,7 @@ import { canonicalJson, isJsonObject, type JsonValue } from "./canonical";
 import { diagnostic, type Diagnostic } from "./diagnostics";
 import { fingerprint } from "./hash";
 
-import { CONTROL_KINDS, MAX_CONTROLS, MAX_CONTROL_OPTIONS } from "./metadata.generated";
+import { CONTROL_ID_CONTINUATION, CONTROL_ID_INITIAL, CONTROL_KINDS, MAX_CONTROLS, MAX_CONTROL_ID_LENGTH, MAX_CONTROL_OPTIONS, validControlId } from "./metadata.generated";
 export { CONTROL_KINDS, MAX_CONTROLS, MAX_CONTROL_OPTIONS };
 export type ControlKind = (typeof CONTROL_KINDS)[number];
 
@@ -26,7 +26,8 @@ export interface ControlsContract {
   fingerprint: string;
 }
 
-const CONTROL_ID_PATTERN = /^[a-z0-9][a-z0-9_]{0,63}$/;
+const CONTROL_ID_RULE =
+  "[" + CONTROL_ID_INITIAL + "][" + CONTROL_ID_CONTINUATION + "]{0," + String(MAX_CONTROL_ID_LENGTH - 1) + "}";
 
 function normalizeKind(raw: string): { kind: ControlKind; renamed?: string } {
   if (raw === "number") return { kind: "slider", renamed: "slider" };
@@ -94,11 +95,11 @@ export function extractControls(
       return;
     }
     const id = entry["id"];
-    if (typeof id !== "string" || !CONTROL_ID_PATTERN.test(id)) {
+    if (typeof id !== "string" || !validControlId(id)) {
       diagnostics.push(
-        diagnostic("control_id", "control id must match " + CONTROL_ID_PATTERN.source, {
+        diagnostic("control_id", "control id must match " + CONTROL_ID_RULE, {
           path: filePath,
-          expected: CONTROL_ID_PATTERN.source,
+          expected: CONTROL_ID_RULE,
         }),
       );
       return;

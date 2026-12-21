@@ -249,7 +249,7 @@ impl CandidateStore {
         Ok(Some(candidate))
     }
 
-    /// Lists the candidates of one goof, or of every goof.
+    /// Skip Studio's candidates before loading their reports and embedded screenshots.
     pub fn list(&self, goof_id: Option<&str>) -> GoofResult<Vec<Candidate>> {
         let mut out = Vec::new();
         let mut keys: Vec<String> = Vec::new();
@@ -270,7 +270,11 @@ impl CandidateStore {
                 }
             }
         }
-        for id in keys {
+        if keys.is_empty() {
+            return Ok(out);
+        }
+        let owned = self.storage.creation_candidate_ids()?;
+        for id in keys.into_iter().filter(|id| !owned.contains(id)) {
             if let Some(candidate) = self.load(&id)? {
                 out.push(candidate);
             }

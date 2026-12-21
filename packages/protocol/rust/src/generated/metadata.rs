@@ -354,3 +354,20 @@ pub const PANEL_NODE_SPECS: &[PanelNodeSpec] = &[
         leaf: false,
     },
 ];
+
+pub const MAX_CONTROL_ID_LENGTH: usize = 64;
+pub const CONTROL_ID_INITIAL: &str = "abcdefghijklmnopqrstuvwxyz0123456789";
+pub const CONTROL_ID_CONTINUATION: &str = "abcdefghijklmnopqrstuvwxyz0123456789_";
+
+pub fn valid_control_id(id: &str) -> bool {
+    if id.is_empty() || id.len() > MAX_CONTROL_ID_LENGTH {
+        return false;
+    }
+    let mut chars = id.chars();
+    match chars.next() {
+        Some(first) if CONTROL_ID_INITIAL.contains(first) => {
+            chars.all(|ch| CONTROL_ID_CONTINUATION.contains(ch))
+        }
+        _ => false,
+    }
+}

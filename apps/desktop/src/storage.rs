@@ -912,6 +912,17 @@ impl Storage {
         })
     }
 
+    /// Studio owns these candidates even after a failed job or an app restart.
+    pub fn creation_candidate_ids(&self) -> StorageResult<std::collections::HashSet<String>> {
+        self.with_writer(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT json_extract(result_json, '$.candidateId') FROM creation_jobs
+                 WHERE json_type(result_json, '$.candidateId') = 'text'",
+            )?;
+            stmt.query_map([], |row| row.get(0))?.collect()
+        })
+    }
+
     /// Lists creation jobs, oldest first.
     pub fn creation_jobs(&self) -> StorageResult<Vec<CreationJobRecord>> {
         self.with_writer(|conn| {
