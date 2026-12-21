@@ -1170,7 +1170,8 @@ async function caseOverlayReview() {
       {
         interpret: [
           { ...contractAnswer(), viewerOverlay },
-          { outcome: "delta", viewerOverlay: false, removals: ["item-1"], reply: "Removed the overlay." },
+          { outcome: "answer", reply: "The score is shown on stream." },
+          { expectPrompt: ["Can I hide the scoreboard?", "The score is shown on stream."], outcome: "delta", viewerOverlay: false, removals: ["item-1"], reply: "Removed the overlay." },
           { outcome: "delta", viewerOverlay: false, reply: "The counter will run privately." },
         ],
         acceptance: [{ source: TWO_CHAT_TEST }],
@@ -1196,14 +1197,27 @@ async function caseOverlayReview() {
             "overlay review catches " + reason + " even when the logic passes: " + JSON.stringify(rounds[index].failures));
         }
         if (viewerOverlay) {
+          const goofId = done.result.goofId;
+          const instanceId = "overlay-revision";
+          await desktop.rpc("instances.create", { goofId, id: instanceId });
+          await desktop.rpc("instances.start", { instanceId });
+          const staged = join(desktop.profile, "instances", instanceId, "view.js");
+          const original = readFileSync(staged);
+          const question = await desktop.rpc("creation.revise", { goofId, message: "Can I hide the scoreboard?" });
+          await waitStage(desktop, question.id, "answered");
           const change = await desktop.rpc("creation.revise", {
-            goofId: done.result.goofId, message: "Hide the overlay and keep counting.",
+            goofId, message: "Please remove it.",
           });
           const pending = await waitStage(desktop, change.id, "awaiting_contract");
           assert(pending.contract.viewerOverlay === false, "removing only graphics still needs approval");
           await desktop.rpc("creation.approve", { jobId: change.id });
           const hidden = await waitStage(desktop, change.id, "done");
           assert(hidden.contract.acceptanceDigest === done.contract.acceptanceDigest, "hiding graphics preserves approved scenarios");
+          assert(readFileSync(staged).equals(original), "delivery leaves a running overlay alone");
+          await desktop.rpc("instances.stop", { instanceId });
+          await desktop.rpc("instances.start", { instanceId });
+          const verified = readFileSync(join(desktop.profile, "candidates", goofId, hidden.result.candidateId, "artifacts", "view.js"));
+          assert(!verified.equals(original) && readFileSync(staged).equals(verified), "Start switches the existing instance to the approved empty overlay");
           const validation = await desktop.rpc("goofs.validate", { goofId: done.result.goofId });
           const frames = validation.report.preview?.states;
           assert(frames?.length && frames.every(frame => frame.overlay.visiblePixels === 0), "the revised goof is invisible");
@@ -1405,7 +1419,7 @@ async function caseCreationUi() {
       {
         tool_calls: [
           { tool: "write_file", path: "logic.ts", content: REVISION_UI_LOGIC },
-          { tool: "finish", summary: "changed the counter", caveats: [] },
+          { tool: "finish", summary: "changed the counter", caveats: ["internal build note"] },
         ],
       },
     ],
@@ -1562,6 +1576,7 @@ async function caseCreationUi() {
         45000
       );
       assert(revisionDone.texts.includes("The new version is ready"), "the studio shows the delivered revision");
+      assert(!revisionDone.texts.some(text => /changed the counter|internal build note/.test(text)), "Studio keeps technical build details out of the conversation");
       const goofDir = join(desktop.profile, "workspace", "goofs", "chats-raise-the-score");
       assert(readFileSync(join(goofDir, "logic.ts"), "utf8").includes("score + 2"), "the revision UI installs the updated logic");
       const revisionManifest = JSON.parse(readFileSync(join(goofDir, "goof.json"), "utf8"));
@@ -1573,6 +1588,7 @@ async function caseCreationUi() {
         "answer-only revision",
         15000
       );
+      assert(answered.texts.includes("make each chat add two") && answered.texts.includes("how does it work?"), "Studio keeps previous requests visible");
       assert(answered.texts.includes("Answered — nothing changed") && answered.texts.includes("Each chat adds two to the score."), "the studio shows the answer without a version");
     }
   );
