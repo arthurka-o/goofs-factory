@@ -677,6 +677,11 @@ impl ObsRuntime {
         Ok(value)
     }
 
+    #[cfg(feature = "rune-ui")]
+    pub(crate) fn local_obs_offline(&self) -> bool {
+        matches!(self.backend(), ObsBackend::Live(client) if !client.is_online() && is_loopback_url(&client.config().url))
+    }
+
     fn backend_online(&self) -> bool {
         match self.backend() {
             ObsBackend::Fake(client) => client

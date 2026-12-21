@@ -22,7 +22,7 @@ function encodeFrame(opcode, payload) {
   return Buffer.concat([header, body]);
 }
 
-export async function startFakeWsServer(onConnection) {
+export async function startFakeWsServer(onConnection, listenPort = 0) {
   const clients = new Set();
   const server = createServer((_req, res) => {
     res.writeHead(404);
@@ -120,7 +120,7 @@ export async function startFakeWsServer(onConnection) {
   });
   await new Promise((resolve, reject) => {
     server.once("error", reject);
-    server.listen(0, "127.0.0.1", resolve);
+    server.listen(listenPort, "127.0.0.1", resolve);
   });
   const port = server.address().port;
   return {

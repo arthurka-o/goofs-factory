@@ -565,6 +565,7 @@ fn snapshot(rt: &mut Runtime<Ui>, wait_ms: u64) -> Value {
             "connected": ui.snapshot.integrations.server.connected,
             "email": ui.snapshot.integrations.server.email,
         },
+        "obsConnected": ui.snapshot.integrations.obs.online,
         "twitchConnected": ui.snapshot.integrations.twitch.connected,
         "update": ui.snapshot.update.as_ref().map(|update| json!({
             "releaseId": update.release_id,
