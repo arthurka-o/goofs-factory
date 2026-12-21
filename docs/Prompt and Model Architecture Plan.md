@@ -192,6 +192,12 @@ requires `--send-chat TEXT`. Keep secrets, prompts, chat, speech and instance da
 
 ## Separate follow-up work
 
+### Measure prompt cache hits
+
+Compare cold and repeated runs of the same task before changing prompt order or compaction.
+Use `node scripts/debug.mjs diagnostics <job-id>` to check cache reporting coverage and hit
+rates by model and stage alongside the [creation benchmark](../scripts/debug/creation.mjs).
+
 ### Compact “Ask for a change” history
 
 Extend `revision_history` in [service.rs](../apps/desktop/src/creation/service.rs) to fit a token

@@ -9,7 +9,7 @@ const CORRELATION_FIELDS = ["jobId", "sessionId", "candidateId", "requestId", "l
 const SAFE_STRING_FIELDS = [
   "component", "stage", "previousStage", "status", "mode", "kind", "tag", "code", "errorTag",
   "operation", "outcome", "method", "route", "provider", "vendor", "model", "field", "tool",
-  "finishReason", "reasoningEffort", "category", "errorCategory", "effort", "outputShape",
+  "finishReason", "reasoningEffort", "category", "errorCategory", "effort", "outputShape", "cacheInvalid",
   "sidecarRequestId", "stopped", "reasonCode", "outputTag", "testHost", "previewStatus",
 ];
 const SAFE_NUMBER_FIELDS = [
@@ -22,6 +22,7 @@ const SAFE_NUMBER_FIELDS = [
   "estimatedInputTokens", "responseChars", "responseToolCalls", "responseBytes", "toolCallCount",
   "promptChars", "systemChars", "delayMs", "errorCount", "retry", "textChars", "maxCallsPerRun",
   "reservedUnits", "settledUnits", "upstreamStatus", "requestedMaxTokens", "configuredMaxOutputTokens", "upstreamTimeoutMs", "maxRequestBytes", "characters",
+  "cachedInputTokens",
 ];
 const SAFE_BOOLEAN_FIELDS = [
   "viewerOverlay", "debugUi",
@@ -148,6 +149,108 @@ function collectSource(kind, dir, days) {
   return source;
 }
 
+const CACHE_EVENTS = new Set(["gateway.response", "model.response"]);
+
+function cacheReport(record) {
+  if (typeof record.cacheInvalid === "string") return record;
+  if (typeof record.cachedInputTokens === "number") return record;
+  return null;
+}
+
+function cacheState(row) {
+  if (typeof row.cacheInvalid === "string") return { invalid: row.cacheInvalid };
+  if (!Number.isSafeInteger(row.inputTokens)) return { invalid: "non_integer" };
+  if (row.inputTokens < 0) return { invalid: "negative" };
+  if (!Number.isSafeInteger(row.cachedInputTokens)) return { invalid: "non_integer" };
+  if (row.cachedInputTokens < 0) return { invalid: "negative" };
+  if (row.cachedInputTokens > row.inputTokens) return { invalid: "above_prompt" };
+  return { cached: row.cachedInputTokens };
+}
+
+function summarize(groups) {
+  const summary = {
+    calls: groups.length,
+    reportedCalls: 0,
+    invalidCalls: 0,
+    unknownCalls: 0,
+    promptInputTokens: 0,
+    cachedInputTokens: 0,
+    hitRate: null,
+    reportingCoverage: null,
+  };
+  for (const group of groups) {
+    const reports = group.filter(cacheReport);
+    const reported = reports.findLast((entry) => entry.route !== undefined) ?? reports.at(-1);
+    if (!reported) {
+      summary.unknownCalls += 1;
+      continue;
+    }
+    summary.reportedCalls += 1;
+    const state = cacheState(reported);
+    if (state.invalid !== undefined) {
+      summary.invalidCalls += 1;
+      continue;
+    }
+    summary.promptInputTokens += reported.inputTokens;
+    summary.cachedInputTokens += state.cached;
+  }
+  summary.hitRate = summary.promptInputTokens > 0 ? summary.cachedInputTokens / summary.promptInputTokens : null;
+  summary.reportingCoverage = summary.calls > 0 ? summary.reportedCalls / summary.calls : null;
+  return summary;
+}
+
+// Stage comes from the desktop row, the model from the gateway row.
+function groupMeta(group) {
+  const server = group.findLast((entry) => entry.route !== undefined);
+  const staged = group.findLast((entry) => entry.stage !== undefined);
+  const described = group.findLast((entry) => entry.model !== undefined);
+  return {
+    model: server ? server.model ?? "unknown" : described?.model ?? "unknown",
+    stage: staged?.stage ?? "unknown",
+  };
+}
+
+function aggregate(groups, field) {
+  const buckets = new Map();
+  for (const group of groups) {
+    const key = groupMeta(group)[field];
+    const list = buckets.get(key) ?? [];
+    list.push(group);
+    buckets.set(key, list);
+  }
+  return [...buckets.entries()]
+    .sort(([left], [right]) => left.localeCompare(right))
+    .map(([key, list]) => ({ [field]: key, ...summarize(list) }));
+}
+
+// One call per request: replays are skipped and repeated rows collapse to the last reported one.
+function cacheSummary(events) {
+  const groups = new Map();
+  let replayedRows = 0;
+  for (const record of events) {
+    if (!CACHE_EVENTS.has(record.event)) continue;
+    if (typeof record.inputTokens !== "number") continue;
+    if (record.replayed === true) {
+      replayedRows += 1;
+      continue;
+    }
+    const key = record.requestId !== undefined ? "request:" + record.requestId
+      : record.logRef !== undefined ? "log:" + record.logRef
+      : "event:" + groups.size;
+    const group = groups.get(key) ?? [];
+    group.push(record);
+    groups.set(key, group);
+  }
+  const list = [...groups.values()];
+  return {
+    ...summarize(list),
+    replayedRows,
+    collapsedRows: list.reduce((total, group) => total + group.length - 1, 0),
+    byModel: aggregate(list, "model"),
+    byStage: aggregate(list, "stage"),
+  };
+}
+
 function correlate(records, jobId) {
   const known = {};
   for (const field of CORRELATION_FIELDS) known[field] = new Set();
@@ -209,6 +312,7 @@ export function runDiagnostics(positionals, options = {}) {
       logRefs: [...known.logRef].sort(),
     },
     invalidLines: sources.reduce((total, source) => total + source.invalidLines, 0),
+    cache: cacheSummary(events),
     events,
   };
   return { report, ok: true };
