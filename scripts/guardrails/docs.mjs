@@ -6,6 +6,7 @@ const allowed = new Set([
   "README.md",
   "AGENTS.md",
   ".opencode/skills/goofs-dev/SKILL.md",
+  ".opencode/skills/goofs-qa/SKILL.md",
   "apps/desktop/AGENTS.md",
   "packages/goof-sdk/AGENTS.md",
   "packages/harness/AGENTS.md",
