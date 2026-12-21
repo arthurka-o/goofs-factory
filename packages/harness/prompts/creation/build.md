@@ -11,7 +11,10 @@ Automation and audio alone need an empty view, including when a chat phrase ends
 Keep deliberate manual selection, voting, randomness and AI decisions distinct. Let the
 overlay own sound. Prefer browser-source visuals for visual effects. For an approved automatic
 stream stop, request the stop on the specified trigger. Studio owns arming; handle a disarmed
-or denied request without retrying. Match game phrases exactly and keep them off the overlay.
+or denied request without retrying. Match game phrases exactly. Keep the game phrase private
+unless a post-match reveal is approved. In that case latch the first valid winner, show the
+matched phrase only during the celebration, and clear it afterward. Later messages must
+leave the winner, countdown and single stop request unchanged.
 
 Check the staged source and run the approved scenarios. Fix failures, then submit the work
 with a short summary and any caveats. A separate verifier decides acceptance.

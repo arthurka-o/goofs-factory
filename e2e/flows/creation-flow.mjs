@@ -1581,14 +1581,24 @@ async function caseCreationUi() {
       assert(readFileSync(join(goofDir, "logic.ts"), "utf8").includes("score + 2"), "the revision UI installs the updated logic");
       const revisionManifest = JSON.parse(readFileSync(join(goofDir, "goof.json"), "utf8"));
       assert(revisionManifest.name === "Score Keeper", "revising an existing goof keeps its user-visible name");
-      await desktop.rpc("ui.setInput", { key: "studio.change", value: "how does it work?" });
+      const question = "How does the counter work after that change? If someone sends two messages in a row, do both of them count, and does the score update immediately or only after the next person sends a message? Please explain what happens without changing anything else.";
+      await desktop.rpc("ui.setInput", { key: "studio.change", value: question });
       await desktop.rpc("ui.click", { target: "Send" });
       const answered = await waitUi(
         (snap) => snap.creation.some((item) => item.mode === "revise" && item.stage === "answered"),
         "answer-only revision",
         15000
       );
-      assert(answered.texts.includes("make each chat add two") && answered.texts.includes("how does it work?"), "Studio keeps previous requests visible");
+      assert(answered.texts.includes("make each chat add two") && answered.texts.includes(question), "Studio keeps previous requests visible");
+      for (const width of [1280, 480]) {
+        await desktop.rpc("ui.resize", { width, height: 800 });
+        const layout = await waitUi(snap => snap.viewport.width === width && snap.texts.includes(question), "Studio message layout", 10000);
+        const message = layout.elements.find(row => row.text === question);
+        const bubble = layout.elements.find(row => row.index === message?.parent);
+        assert(message && bubble, "Studio shows the complete message in a bubble");
+        assertTextFitsCard(bubble, message, "Studio request at " + width, true);
+        assert(elementTargetBounds(bubble).x1 <= width + LAYOUT_TOLERANCE, "the bubble fits the viewport");
+      }
       assert(answered.texts.includes("Answered — nothing changed") && answered.texts.includes("Each chat adds two to the score."), "the studio shows the answer without a version");
     }
   );
