@@ -54,13 +54,15 @@ rules below for lifecycle and safety. Judge the rendered workflow, not just pass
   preview revoked, renderer released, zero live instances. Use [the rehearsal flow](../e2e/flows/rehearsal.mjs)
   for repeatable isolation checks. If embedding fails, report the platform constraint and
   retain the pop-out while choosing a path. A static capture proves neither motion nor latency.
-  **Linux gate:** require native Wayland. Keep the pop-out until a renderer works there.
+  **Linux:** prefer native Wayland. Accept XWayland as an interim option after testing on a
+  real Wayland desktop. Verify scaling, focus, resize, resource use and teardown. Keep the
+  pop-out available on native Wayland. Make any switch of the whole app to XWayland opt-in.
   Pinned Rune's `crates/rune/src/native_view/linux/mod.rs` explains why WebKitGTK cannot
-  attach to its Wayland slot. Skip X11-only adapters. Before prototyping WPE WebKit, prove
+  attach to its Wayland slot. Before prototyping WPE WebKit, prove
   it can present buffers on Rune's existing connection without continuous CPU copies.
   Check `WPEDisplayWayland.h`, `WPEView.h` and `WPEBufferDMABuf.h` in WPE Platform.
-  Require a moving overlay, resize and teardown on a native Wayland compositor with XWayland
-  unavailable. Run `node e2e/run.mjs rehearsal` separately for session isolation.
+  Verify the native path with a moving overlay, resize and teardown with XWayland disabled.
+  Run `node e2e/run.mjs rehearsal` separately for session isolation.
 - [ ] **2. Separate Ready, Rehearse and Live.** Make tabs navigation only. Show running state,
   Twitch connectivity and OBS readiness independently. Keep Stop reachable while browsing;
   start live explicitly with fresh state. Reuse saved setup, discard rehearsal state.
