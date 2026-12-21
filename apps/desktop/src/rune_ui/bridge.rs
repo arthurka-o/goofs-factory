@@ -963,7 +963,7 @@ impl Worker {
             Err(error) => {
                 self.invalidate();
                 vec![Notice::error(
-                    "The update was not applied",
+                    "Could not apply your feedback",
                     error.to_string(),
                 )]
             }

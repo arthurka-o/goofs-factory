@@ -147,7 +147,7 @@ export async function runCreate(options = {}) {
         if (stages[stages.length - 1] !== approvedJob.stage) stages.push(approvedJob.stage);
         continue;
       }
-      if (["done", "failed", "blocked", "answered", "cancelled"].includes(current.stage)) break;
+      if (["brainstorming", "done", "failed", "blocked", "answered", "cancelled"].includes(current.stage)) break;
       await sleep(300);
     }
     const events = await desktop.rpc("creation.events", { jobId: job.id });

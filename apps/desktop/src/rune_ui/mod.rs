@@ -592,7 +592,7 @@ impl Ui {
         });
     }
 
-    /// Sends plain-language feedback about what to add or change in the contract.
+    /// Sends a reply in a brainstorm or plain-language feedback about a contract.
     pub fn creation_feedback(&mut self, job_id: &str) {
         let key = format!("creation.feedback.{job_id}");
         let message = self.input_text(&key).trim().to_string();

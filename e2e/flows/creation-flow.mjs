@@ -551,7 +551,7 @@ function contractAnswer(items = [{ text: PROMPT_ITEM, outward: false }], name = 
   return { outcome: "contract", name, reason: "", items };
 }
 
-function writeScripts(profile, creation, agent) {
+export function writeScripts(profile, creation, agent) {
   const creationPath = join(profile, "creation-script.json");
   const agentPath = join(profile, "agent-script.json");
   if (creation) writeFileSync(creationPath, JSON.stringify(creation, null, 2));
@@ -931,23 +931,29 @@ async function caseCancel() {
 
 async function caseRestartAwaitingAndInterrupted() {
   const profile = tempDir("goofs-e2e-creation-restart-");
-  writeScripts(profile, { interpret: [contractAnswer()] }, null);
-  let desktop = await startDesktop({ profile, env: writeScripts(profile, { interpret: [contractAnswer()] }, null) });
+  const pitch = { outcome: "brainstorm", reply: "A shared chat counter or a guessing game?" };
+  let desktop = await startDesktop({ profile, env: writeScripts(profile, { interpret: [contractAnswer(), pitch] }, null) });
   let waiting;
   try {
     const started = await desktop.rpc("creation.start", { description: "waiting contract" });
     waiting = await waitStage(desktop, started.id, "awaiting_contract");
+    const idea = await desktop.rpc("creation.start", { description: "something for chat" });
+    await waitStage(desktop, idea.id, "brainstorming");
     await desktop.close({ keepProfile: true });
 
     const delayed = { delayMs: 8000, ...contractAnswer() };
     desktop = await startDesktop({ profile, env: writeScripts(profile, { interpret: [delayed] }, null) });
     const restored = await desktop.rpc("creation.get", { jobId: waiting.id });
     assert(restored.stage === "awaiting_contract" && restored.contract.revision === waiting.contract.revision, "awaiting_contract survives a restart untouched");
-    const active = await desktop.rpc("creation.start", { description: "interrupted soon" });
+    const saved = await desktop.rpc("creation.get", { jobId: idea.id });
+    assert(saved.stage === "brainstorming" && saved.result.review.at(-1).text === pitch.reply, "ideas survive restart");
+    const message = "the first one, add one per message";
+    const active = await desktop.rpc("creation.feedback", { jobId: idea.id, message });
     assert(active.stage === "interpreting", "the delayed job starts interpreting");
     await desktop.close({ keepProfile: true });
 
-    desktop = await startDesktop({ profile, env: writeScripts(profile, { interpret: [contractAnswer()] }, null) });
+    const answer = { ...contractAnswer(), expectPrompt: [pitch.reply, message] };
+    desktop = await startDesktop({ profile, env: writeScripts(profile, { interpret: [answer] }, null) });
     const interrupted = await desktop.rpc("creation.get", { jobId: active.id });
     assert(interrupted.stage === "interrupted", "an active job becomes interrupted after a restart");
     const resumed = await desktop.rpc("creation.resume", { jobId: active.id });
