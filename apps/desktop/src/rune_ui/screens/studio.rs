@@ -246,16 +246,54 @@ fn rename_card(state: &Ui, pal: &Pal, goof: &GoofRow) -> El {
     out
 }
 
+fn request_messages(mut out: El, pal: &Pal, job: &CreationRow) -> El {
+    out = out.child(message_bubble(pal, &job.description));
+    if job.stage != "awaiting_contract"
+        && let Some(review) = job.result.get("review").and_then(Value::as_array)
+    {
+        for message in review {
+            if let Some(text) = message["text"].as_str().filter(|text| !text.is_empty()) {
+                out = out.child(if message["role"] == "user" {
+                    message_bubble(pal, text)
+                } else {
+                    prose(pal, text)
+                });
+            }
+        }
+    }
+    out
+}
+
 fn change_card(state: &Ui, pal: &Pal, goof: &GoofRow) -> El {
-    let job = state.revision_for(&goof.id);
+    let mut thread: Vec<_> = state
+        .snapshot
+        .creation
+        .iter()
+        .filter(|job| job.mode == "revise" && job.goof_id.as_deref() == Some(&goof.id))
+        .collect();
+    thread.sort_by_key(|job| (job.created_at, &job.id));
+    let job = thread.pop();
     let active = job.map(|job| job.is_open()).unwrap_or(false);
     let mut out = titled_card(
         pal,
         "Ask for a change",
         Some("Describe what should be different; nothing changes until you approve it."),
     );
+    for prior in thread {
+        out = request_messages(out, pal, prior);
+        let reply = match prior.stage.as_str() {
+            "done" => "Change approved and built.",
+            "answered" => prior.result_text("reply").unwrap_or("Answered."),
+            "blocked" => prior
+                .result_text("reason")
+                .unwrap_or("That change was blocked."),
+            "cancelled" => "Change cancelled.",
+            _ => "That change didn’t finish.",
+        };
+        out = out.child(prose(pal, reply));
+    }
     if let Some(job) = job {
-        out = out.child(message_bubble(pal, &job.description));
+        out = request_messages(out, pal, job);
         match job.stage.as_str() {
             "interpreting" | "accepting" | "building" | "verifying" => {
                 out = out.child(
@@ -280,18 +318,10 @@ fn change_card(state: &Ui, pal: &Pal, goof: &GoofRow) -> El {
             }
             "done" => {
                 out = out.child(status_dot(pal, "The new version is ready", Tone::Success));
-                if let Some(summary) = job.result_text("summary")
-                    && !summary.trim().is_empty()
-                {
-                    out = out.child(prose(pal, summary));
-                }
-                if let Some(caveats) = job.result.get("caveats").and_then(Value::as_array) {
-                    for caveat in caveats.iter().filter_map(Value::as_str) {
-                        if !caveat.trim().is_empty() {
-                            out = out.child(status_dot(pal, caveat, Tone::Warning));
-                        }
-                    }
-                }
+                out = out.child(prose(
+                    pal,
+                    if job.viewer_overlay == Some(false) { "The updated goof shows nothing on stream. Restart the goof and refresh any open overlay." } else { "Restart the goof to use the update, then refresh any open overlay." },
+                ));
             }
             "answered" => {
                 out = out.child(status_dot(pal, "Answered — nothing changed", Tone::Muted));

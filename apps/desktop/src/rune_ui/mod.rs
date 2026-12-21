@@ -492,15 +492,6 @@ impl Ui {
             .max_by_key(|job| job.updated_at)
     }
 
-    /// The latest revision job of one goof.
-    pub fn revision_for(&self, goof_id: &str) -> Option<&CreationRow> {
-        self.snapshot
-            .creation
-            .iter()
-            .filter(|job| job.mode == "revise" && job.goof_id.as_deref() == Some(goof_id))
-            .max_by_key(|job| job.updated_at)
-    }
-
     /// The latest creation job bound to one goof.
     fn creation_for_goof(&self, goof_id: &str) -> Option<String> {
         self.snapshot

@@ -792,10 +792,16 @@ impl InstanceManager {
         runner
             .load(&logic, &config, &grants)
             .map_err(runner_error)?;
-        let state_schema =
-            crate::goofs::candidate::accepted_contract(self.core.storage(), &goof_id)?
-                .map(|accepted| accepted.contract.schema)
-                .unwrap_or_else(|| json!({ "type": "object", "additionalProperties": true }));
+        let accepted = crate::goofs::candidate::accepted_contract(self.core.storage(), &goof_id)?;
+        let approved_view = accepted
+            .as_ref()
+            .filter(|contract| contract.tree_sha256 == build_id && !goof_record.stale())
+            .and(goof_record.generated.as_ref())
+            .and_then(|manifest| manifest.fingerprints.view_bundle_sha256.as_deref())
+            .map(crate::goofs::fingerprint::normalize_digest);
+        let state_schema = accepted
+            .map(|accepted| accepted.contract.schema)
+            .unwrap_or_else(|| json!({ "type": "object", "additionalProperties": true }));
         let stored = self
             .core
             .storage()
@@ -815,11 +821,29 @@ impl InstanceManager {
             .unwrap_or(1)
             .max(1);
         let mut boot = boot;
-        self.ensure_view_asset(instance_id, &mut boot)?;
+        // Switch only on Start, and only to a view verified with the accepted logic.
+        if let Some(expected) = approved_view
+            && boot.view_hash.as_ref() != Some(&expected)
+        {
+            let built = self.bundle_view(instance_id, &goof_record)?;
+            if built.hash != expected {
+                return Err(GoofError::new(
+                    "invalid_asset",
+                    "the rebuilt view differs from the approved preview",
+                ));
+            }
+            self.stage_bundled_view(instance_id, &built)?;
+            boot.view_hash = Some(built.hash);
+            boot.assets = built.assets;
+            boot.audio_cues = built.audio_cues;
+        } else {
+            self.ensure_view_asset(instance_id, &mut boot)?;
+        }
         boot.initial_state = state.clone();
         boot.controls = controls.clone();
         boot.scene_spec = None;
         self.store_boot(&boot)?;
+        self.prune_staged_assets(instance_id, &boot);
         let active = Active {
             runner: Box::new(runner),
             config,

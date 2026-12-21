@@ -179,7 +179,7 @@ impl CreationModelBroker for ScriptedCreationModelBroker {
                 _ => None,
             }
         };
-        let Some(entry) = entry else {
+        let Some(mut entry) = entry else {
             if request.kind == CreationModelKind::Title {
                 return Ok(CreationModelReply {
                     text: scripted_title(&request.prompt),
@@ -194,6 +194,24 @@ impl CreationModelBroker for ScriptedCreationModelBroker {
                 format!("the scripted creation broker has no {key} answer left"),
             ));
         };
+        if let Some(expected) = entry
+            .as_object_mut()
+            .and_then(|object| object.remove("expectPrompt"))
+        {
+            for part in expected
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+            {
+                if !request.prompt.contains(part) {
+                    return Err(GoofError::new(
+                        "script_mismatch",
+                        "missing conversation context",
+                    ));
+                }
+            }
+        }
         if let Some(delay) = entry.get("delayMs").and_then(Value::as_u64) {
             std::thread::sleep(std::time::Duration::from_millis(delay));
         }

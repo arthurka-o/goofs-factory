@@ -1640,7 +1640,8 @@ impl CreationService {
                 GoofError::new("invalid_job", "the revision job has no base contract")
                     .with_path(job_id)
             })?;
-            let mut prompt = revision_interpret_prompt(&job, &base, &tts);
+            let history = revision_history(self.jobs()?, &job);
+            let mut prompt = revision_interpret_prompt(&job, &base, &tts, &history);
             let mut last_error = None;
             for _ in 0..2 {
                 let text = self.call_model(
@@ -2619,7 +2620,51 @@ fn interpret_prompt(job: &CreationJob, tts: &Value) -> String {
     )
 }
 
-fn revision_interpret_prompt(job: &CreationJob, base: &Contract, tts: &Value) -> String {
+fn revision_history(jobs: Vec<CreationJob>, current: &CreationJob) -> Vec<Value> {
+    let mut history = Vec::new();
+    let lineage = current.base_contract.as_ref().map(|base| &base.id);
+    for job in jobs.into_iter().rev().filter(|job| {
+        job.mode == CreationMode::Revise
+            && job.goof_id == current.goof_id
+            && job.base_contract.as_ref().map(|base| &base.id) == lineage
+            && job.id != current.id
+            && job.created_at <= current.created_at
+    }) {
+        let reply = job
+            .result
+            .as_ref()
+            .and_then(|result| result.get("reply").or_else(|| result.get("reason")))
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let short = |text: &str| text.chars().take(1000).collect::<String>();
+        let review = review_messages(&job.result);
+        for pair in review.as_chunks::<2>().0.iter().rev() {
+            history.push(json!({
+                "user": short(pair[0]["text"].as_str().unwrap_or_default()),
+                "assistant": short(pair[1]["text"].as_str().unwrap_or_default()),
+                "status": job.stage.as_str(),
+            }));
+        }
+        history.push(json!({
+            "user": short(&job.description),
+            "assistant": short(reply),
+            "status": job.stage.as_str(),
+        }));
+        if history.len() >= 12 {
+            break;
+        }
+    }
+    history.truncate(12);
+    history.reverse();
+    history
+}
+
+fn revision_interpret_prompt(
+    job: &CreationJob,
+    base: &Contract,
+    tts: &Value,
+    history: &[Value],
+) -> String {
     let items = base
         .active_items()
         .into_iter()
@@ -2632,7 +2677,7 @@ fn revision_interpret_prompt(job: &CreationJob, base: &Contract, tts: &Value) ->
         })
         .collect::<Vec<_>>();
     format!(
-        "Target-goof mode. The goof \"{}\" exists with this approved contract and acceptance tests.\n\nContract description: {}\nPlatforms: {}\nCurrent viewer overlay: {}\n\nApproved contract items:\n{}\n\nAcceptance logic.test.ts:\n\n{}\n\nAvailable host bindings:\n{}\n\nAvailable TTS:\n{}\n\nStreamer message:\n{}\n\nClassify the message as answer-only (outcome \"answer\" with a reply and no version) or as a contract delta (outcome \"delta\" with changes, removals and additions). A request to remove, hide or clear overlay graphics is a delta with viewerOverlay false and no removals, even when the current decision is not recorded. Do not remove or rewrite behaviour sentences to change the overlay. Do not claim what the overlay shows from this contract alone. Use blocked or narrow when the request cannot be built. Leave viewerOverlay out unless the message asks to change what viewers see. Return only the JSON object.",
+        "Target-goof mode. The goof \"{}\" exists with this approved contract and acceptance tests.\n\nContract description: {}\nPlatforms: {}\nCurrent viewer overlay: {}\n\nApproved contract items:\n{}\n\nAcceptance logic.test.ts:\n\n{}\n\nAvailable host bindings:\n{}\n\nAvailable TTS:\n{}\n\nEarlier change requests, oldest first (context only; resolve references in the latest message using this conversation. Only done changes were installed. Earlier replies may be mistaken):\n{}\n\nStreamer message:\n{}\n\nClassify the message as answer-only (outcome \"answer\" with a reply and no version) or as a contract delta (outcome \"delta\" with changes, removals and additions). A request to remove, hide or clear overlay graphics is a delta with viewerOverlay false and no removals, even when the current decision is not recorded. Do not remove or rewrite behaviour sentences to change the overlay. Do not claim what the overlay shows from this contract alone. Use blocked or narrow when the request cannot be built. Leave viewerOverlay out unless the message asks to change what viewers see. Return only the JSON object.",
         base.goof_id
             .clone()
             .unwrap_or_else(|| job.goof_id.clone().unwrap_or_default()),
@@ -2643,6 +2688,7 @@ fn revision_interpret_prompt(job: &CreationJob, base: &Contract, tts: &Value) ->
         base.acceptance_source.as_deref().unwrap_or_default(),
         serde_json::to_string_pretty(&bindings_metadata()).unwrap_or_default(),
         serde_json::to_string_pretty(tts).unwrap_or_default(),
+        serde_json::to_string(history).unwrap_or_default(),
         job.description
     )
 }
