@@ -28,6 +28,7 @@ Commands:
     --managed uses the loopback server gateway from an isolated copied profile
   creation list [--profile DIR] [--limit N]
   creation show [JOB_ID|latest] [--profile DIR] [--trace]
+  creation benchmark [JOB_ID|latest] [--baseline JOB_ID] [--profile DIR] [--input-usd-per-million N --output-usd-per-million N]
   creation replay [JOB_ID|latest] [--profile DIR] [--keep]
   diagnostics [JOB_ID|latest] [--profile DIR] [--server-dir DIR]
     merged desktop and server diagnostics trace for a creation job

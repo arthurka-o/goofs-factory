@@ -9,6 +9,10 @@ Read with: `AGENTS.md`, `docs/Desktop Plan.md` (Testing), and `docs/Implementati
 Start with `node scripts/debug.mjs diagnostics latest` or replace `latest` with the creation job ID.
 Use `creation show <id> --trace` for durable job history. See `node scripts/debug.mjs --help` for profile overrides.
 
+Compare runs of the same task with `node scripts/debug.mjs creation benchmark latest --baseline <id>`.
+Use the two USD rate flags for a list-price estimate. Compare whole-request usage separately from
+estimated prompt growth; reconcile managed charges by request ID against the gateway ledger.
+
 1. Follow the job through the candidate and agent session to the actual gateway request ID. Use
    the reservation log reference to locate a provider failure. Preserve separate attempts.
 2. Record timings, counts, limits and failure categories at the model, tool and checker boundaries.
