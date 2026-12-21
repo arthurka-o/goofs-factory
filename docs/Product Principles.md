@@ -33,6 +33,83 @@ convenience, billing and curation. Keep Managed vendor credentials on the server
 These are product goals, not a feature list. Prioritize reliable creation and runtime behavior
 before a broad visual polish pass. Remove delivered work from this section as scenarios cover it.
 
+### Studio roadmap
+
+Track [Studio](../apps/desktop/src/rune_ui/screens/studio.rs) in this order. Check off each
+step after exercising it in a disposable profile. Keep per-goof spending UI out of this scope.
+Start at the first open step. Record its verification command and remaining blockers here.
+
+**Reference:** inspect the web interaction model with
+`git show '7110539:apps/web/src/app/control/[instanceId]/RehearseStep.tsx'`. Compare sibling
+`ReadyStep.tsx`, `LiveStep.tsx`, `RehearseChat.tsx` and `ActionDeck.tsx`, plus
+`goofs/{bingo,soundboard,spotlight,curtain}/controls.ts` at that revision. Use the desktop
+rules below for lifecycle and safety. Judge the rendered workflow, not just passing RPC tests.
+
+- [ ] **1. Prove the preview.** Try a platform WebView hosted beside Rune controls with the
+  [private overlay](../apps/desktop/src/overlay.rs) URL. Compare against the browser pop-out for visual parity, startup, CPU,
+  memory and input latency at idle, under motion and after closing. Check resize and cleanup.
+  Keep the pop-out fallback. Review measurements before adding a bundled browser or frame copy.
+  Start with a disposable Censor Bar Pile-Up copy before pressing Start. From one window,
+  send `hello` → one bar, pause → no new bar, clear → transparent again. End rehearsal →
+  preview revoked, renderer released, zero live instances. Use [the rehearsal flow](../e2e/flows/rehearsal.mjs)
+  for repeatable isolation checks. If embedding fails, report the platform constraint and
+  retain the pop-out while choosing a path. A static capture proves neither motion nor latency.
+- [ ] **2. Separate Ready, Rehearse and Live.** Make tabs navigation only. Show running state,
+  Twitch connectivity and OBS readiness independently. Keep Stop reachable while browsing;
+  start live explicitly with fresh state. Reuse saved setup, discard rehearsal state.
+  Keep revisions and version history accessible through Workbench.
+- [ ] **3. Share the controls.** Render the same [panel](../apps/desktop/src/rune_ui/panel_host.rs)
+  against either a private session or a live instance. Test target isolation with both running.
+  Give builders shared action templates for primary, secondary and destructive actions, with
+  compact and tile layouts. Let goofs supply intent, label, icon or image and state. Let the
+  host own styling, focus, disabled and pending feedback, and shortcut hints. Keep shortcuts
+  stable across tabs and suspend them during typing and dialogs.
+  Bind every action to its session or instance ID. Reject stale actions after switching
+  targets. Verify that pressing Clear in rehearsal leaves a running copy and its arming intact.
+- [ ] **4. Rebuild Rehearse.** Put the audience preview beside scrolling chat with colored names,
+  badges, a composer and adjustable chatter. Pair named takes with Auto, Step, Next and Reset.
+  Keep preview, input and response visible together, with the shared controls below.
+  Show simulated effects in plain language; give nonvisual goofs an activity feed as their stage.
+  Exercise the [participation cases](#participation-and-rehearsal).
+- [ ] **5. Finish Ready and Live.** In Ready, configure relevant settings, assets and voice roles
+  before starting. Show viewer instructions, placement and actionable readiness checks.
+  Show only relevant setup: a soundboard can run without Twitch, a nonvisual tool without OBS
+  placement. In Live, prioritize controls, optional chat, pop-out preview and explicit one-shot OBS arming.
+  Show current inputs and decisions for automations. Expose relevant actions in the palette.
+- [ ] **6. Prove a small panel language.** Compose inputs, actions, displays and layouts with
+  state bindings and bounded repetition. Build Bingo, a soundboard and a player list from
+  these primitives. Use one typed asset picker for images and audio. Put assignment in Ready
+  and show operation in Rehearse and Live. Place controls by task, not by input type.
+- [ ] **7. Teach generation.** Let builders compose custom panels from supported elements and
+  bounded data bindings. Add new host-rendered primitives for demonstrated gaps. Validate
+  actions through the same Rust gate. Exercise existing packages and separate visual revisions.
+- [ ] **8. Verify the workflow.** Capture all tabs at 900×700 and 1280×800. Exercise Censor Bar
+  Pile-Up and its [visual revision](Goof%20Catalog.md), Chat Chaos Meter, RPS, Spotlight,
+  Soundboard, Bingo, Curtain and simulated stream stop. Check keyboard use, burst load,
+  background cleanup and unchanged live state against the [QA roadmap](Testing%20and%20Debugging%20Plan.md).
+
+#### Panel design decisions for steps 3, 6 and 7
+
+Keep audience graphics expressive and operator controls consistent. Audit the
+[SDK panel tree](../packages/goof-sdk/src/panel.ts), [protocol](../packages/protocol/src/goof.ts),
+[example panel](../goofs/chat-chaos-meter/panel.tsx) and [builder prompt](../packages/harness/prompts/creation/build.md)
+before expanding the language. Route [practice controls](../apps/desktop/src/rune_ui/screens/rehearsal.rs)
+through the shared renderer. Preserve a usable fallback for packages without a panel.
+
+| Streamer request | Composition to prove |
+|---|---|
+| Soundboard | Assign clips in Ready. Repeat action tiles with icons, shortcuts, missing-clip and playback feedback. |
+| Viewer Spotlight | Assign portrait and fanfare in Ready. Reroll triggers both; Clear uses destructive styling. |
+| Bingo | Edit size and multiline labels. Repeat buttons in a grid; bind marked state and dispatch by cell ID. |
+| Elimination game | Repeat image, name, score and compact action per player. Reordering keeps each action on the right player. |
+| Curtain | Configure threshold and direction. Show current count and why the curtain is up or down. |
+
+Let generated authors package compositions as reusable components that resolve to validated
+panel nodes. Treat toggle state separately from button styling. Use a choice for voice roles,
+one media-filtered asset input for pictures and clips, and value formatting for meters.
+Keep a volume adjustment in Live when it is part of performing. For a genuinely new interaction
+such as a two-axis picker, demonstrate the missing behavior before extending the host.
+
 ### Participation and rehearsal
 
 - When participation is unspecified, let the streamer choose the trigger before building.
@@ -42,6 +119,16 @@ before a broad visual polish pass. Remove delivered work from this section as sc
 - Give each goof a private rehearsal with its real controls and overlay, named simulated
   viewers and a one-click example. Show what happened, including why an input was ignored.
   Let the streamer reset, play or step through verified scenarios and add background chatter.
+- Give each simulated viewer a stable identity. Test ordinary viewers, moderators, VIPs and
+  the broadcaster, with subscription status independent of role. Include non-subscribers,
+  subscribers of unknown tier and tiers 1–3. Exercise a subscribed moderator, a returning
+  viewer and the same message producing different results by role or tier.
+- Match [chat events](https://dev.twitch.tv/docs/eventsub/reference/chat#channel-chat-message)
+  to the [SDK](../packages/goof-sdk/src/logic.ts) by user ID. For tier-dependent rules, check
+  the broadcaster's [Twitch grant](../apps/desktop/src/integrations/twitch.rs) and offer
+  reconnection if missing. Bound and cache [tier lookups](https://dev.twitch.tv/docs/api/reference/subscriptions#get-broadcaster-subscriptions).
+  Explain unknown-tier behavior before approval.
+  Verify parity with fake Twitch events. Keep simulated identities local to rehearsal.
 - Isolate rehearsal state, events and outputs per session. Simulate external actions and
   paid calls. Keep live overlays, permissions, arming and running instances untouched.
   Start live explicitly with fresh state.
