@@ -1,0 +1,93 @@
+import { cpSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { repoRoot, startDesktop } from "../lib/desktop.mjs";
+import { assert, assertEqual, assertNoOverflow, waitFor } from "../lib/util.mjs";
+
+export default async function run() {
+  const d = await startDesktop();
+  const click = name => d.rpc("ui.click", { target: "role:button:" + name });
+  const input = (key, value) => d.rpc("ui.setInput", { key: "practice." + key, value });
+  const screen = (predicate, label) => waitFor(async () => {
+    const s = await d.rpc("ui.snapshot", { waitMs: 150 });
+    return predicate(s.rehearsal, s) ? s : null;
+  }, { label, timeout: 20000, interval: 100 });
+  const open = async name => {
+    await click(name);
+    const studio = await screen((r,s) => !r && s.elements.some(e => e.name === "Rehearse"), "Studio rehearsal available");
+    await click("Rehearse");
+    const started = await screen(r => r?.messages === 0, "private runner ready");
+    return { studio, started };
+  };
+  try {
+    cpSync(join(repoRoot, "e2e", "fixtures", "obs-stream-stop"),
+      join(d.profile, "workspace", "goofs", "obs-stream-stop"), { recursive: true });
+    await d.rpc("ui.start");
+    await d.rpc("ui.resize", { width: 900, height: 700 });
+    await click("Library");
+    await screen((_, s) => s.elements.some(e => e.name === "Open Chat Chaos Meter"), "library loaded");
+    await open("Open Chat Chaos Meter");
+    await click("Send example");
+    await screen(r => r?.messages === 1, "practice before starting");
+    await click("End rehearsal");
+    await screen(r => !r, "return to Studio");
+    assertEqual((await d.rpc("instances.list")).instances.length, 0, "rehearsing before Start leaves no live instance");
+    for (const [goofId, id, name] of [
+      ["chat-chaos-meter", "live-meter", "Live meter"],
+      ["obs-stream-stop", "live-stop", "Live stop"],
+    ]) {
+      await d.rpc("instances.create", { goofId, id, name });
+      await d.rpc("instances.start", { instanceId: id });
+    }
+    await screen((_, s) => s.elements.some(e => e.name === "Live meter"), "live meter appears");
+    const { studio, started } = await open("Live meter");
+    assert(studio.texts.some(t => t.includes("!chaos +1")), "show an actionable public chat example");
+    assertNoOverflow(started, "compact rehearsal");
+    assert(!started.elements.some(e => ["Stop", "Copy URL", "Add to OBS"].includes(e.name)), "live controls are separate");
+    const id = started.rehearsal.id;
+    const url = d.ready.url + "/obs/" + id;
+    assertEqual((await fetch(url)).status, 403, "private preview requires a capability");
+    const key = JSON.parse(readFileSync(join(d.profile, "service.json"))).install_capability;
+    const preview = async () => {
+      const html = await (await fetch(url + "?key=" + key)).text();
+      return JSON.parse(html.match(/id="goofs-overlay-config">([^<]+)<\/script>/)[1]);
+    };
+    assertEqual((await preview()).initialState.meter, 0, "fresh preview");
+    await click("Send example");
+    await screen(r => r?.messages === 1, "one-click example");
+    assertEqual((await preview()).initialState.meter, 1, "example runs the real logic");
+    await input("user", "Pip");
+    await input("message", "!chaos +1");
+    await click("Send test message");
+    await screen(r => r?.messages === 2, "named viewer");
+    const state = (await preview()).initialState;
+    assert(state.meter === 2 && state.history.some(h => h.author === "Pip"), "named chat reaches only rehearsal");
+    await click("Reset the meter");
+    await screen(r => r?.feedback === "Control", "practice control");
+    assertEqual((await preview()).initialState.meter, 0, "practice control changes preview");
+    await click("Step 1");
+    await screen(r => r?.next && r.messages === 1, "scenario stops at first step");
+    await click("Next step");
+    await screen(r => r?.messages === 2, "step forward");
+    await click("Play 1");
+    await screen(r => r?.playing, "play from start");
+    await screen(r => r?.feedback.endsWith("Complete"), "scenario passes");
+    await click("Reset rehearsal");
+    await screen(r => r?.messages === 0, "private state reset");
+    await click("Background chatter");
+    await screen(r => r?.messages > 0, "background chat");
+    await click("Stop chatter");
+    await screen(r => !r?.chatter, "background chat stopped");
+    await click("End rehearsal");
+    await screen(r => !r, "preview closed");
+    assertEqual((await fetch(url + "?key=" + key)).status, 404, "ending revokes the private preview");
+    assertEqual((await d.rpc("instances.get", { instanceId: "live-meter" })).state.meter, 0, "live meter unchanged");
+    await open("Live stop");
+    await input("message", "obs-stop-secret");
+    await click("Send test message");
+    await screen(r => r?.changes.includes("Simulated obs.stream.stop"), "stream stop is simulated");
+    assertEqual((await d.rpc("instances.get", { instanceId: "live-stop" })).state.chats, 0, "live automation received no rehearsal chat");
+    assertEqual((await d.rpc("instances.list")).instances.length, 2, "practice never creates a durable instance");
+  } finally {
+    await d.close();
+  }
+}

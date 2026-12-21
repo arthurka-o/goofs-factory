@@ -4,6 +4,7 @@ mod customize;
 mod dashboard;
 mod library;
 mod obs;
+mod rehearsal;
 mod settings;
 mod studio;
 mod workbench;

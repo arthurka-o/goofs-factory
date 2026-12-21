@@ -106,6 +106,11 @@ impl TestHost {
         }
     }
 
+    #[cfg(feature = "rune-ui")]
+    pub(crate) fn take_calls(&self) -> Vec<RecordedCall> {
+        std::mem::take(&mut *self.calls.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+
     fn next_id(&self, prefix: &str) -> String {
         let mut counters = self
             .counters
@@ -386,7 +391,7 @@ impl ScenarioRunner {
 /// The most timer wakeups one scenario step may run before the logic is treated as looping.
 const MAX_TIMER_WAKEUPS: usize = 4_096;
 
-fn advance_clock(
+pub(crate) fn advance_clock(
     runner: &mut PsychoRunner,
     target_ms: i64,
     step: usize,
@@ -419,7 +424,7 @@ fn advance_clock(
     true
 }
 
-fn check_expectation(state: &Value, expectation: &Expectation) -> Option<String> {
+pub(crate) fn check_expectation(state: &Value, expectation: &Expectation) -> Option<String> {
     let found = read_path(state, &expectation.path);
     if let Some(exists) = expectation.exists
         && found.is_some() != exists
