@@ -1,10 +1,11 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { redactEnv, redactText, redactValue } from "../../scripts/debug/redact.mjs";
 import { copyProfile } from "../../scripts/debug/desktop.mjs";
 import { repoRoot, startDesktop } from "../lib/desktop.mjs";
-import { assert, freePort, tempDir } from "../lib/util.mjs";
+import { assert, freePort, sha256Hex, tempDir } from "../lib/util.mjs";
 
 function runDebug(args, options = {}) {
   return spawnSync(process.execPath, [join(repoRoot, "scripts", "debug.mjs"), ...args], {
@@ -579,6 +580,142 @@ async function caseOfflineQa() {
     assert(saved.frames.length > 1 && saved.frames.every(f => statSync(join(report.evidenceDir, f.file)).size > 0),
       "the verifier's actual PNGs remain inspectable");
   } finally { removeEvidence(report); }
+
+  const { failedScripts, checkFailedBuild } = await import("./creation-flow.mjs");
+  const scratchRoot = existsSync("/tmp/opencode") ? "/tmp/opencode" : "/tmp";
+  const secret = "qa-reconstruction-secret-canary";
+  const cliEnv = { LLM_API_KEY: secret, GOOFS_TEST_BYOK_KEY: secret };
+  const qa = (args, expected, label, timeout = 60000) => {
+    const result = runDebug(args, { timeout, env: cliEnv });
+    assert(!(result.stdout + result.stderr).includes(secret), label + " keeps the canary out of its output");
+    assert(result.status === expected, label + " exits " + expected + " (got " + result.status + "): " + (result.stderr || result.stdout).slice(0, 600));
+    return parseJson(result.stdout, label);
+  };
+  // Hash every file, SQLite sidecars included, after the desktop has closed.
+  const digestProfile = (dir) => {
+    const rows = [];
+    const walk = (current, prefix) => {
+      for (const name of readdirSync(current).sort()) {
+        const full = join(current, name);
+        const relative = prefix ? prefix + "/" + name : name;
+        const entry = lstatSync(full);
+        if (entry.isSymbolicLink()) rows.push("l:" + relative + ":" + readlinkSync(full));
+        else if (entry.isDirectory()) { rows.push("d:" + relative); walk(full, relative); }
+        else if (entry.isFile()) rows.push("f:" + relative + ":" + entry.size + ":" + sha256Hex(readFileSync(full)));
+      }
+    };
+    walk(dir, "");
+    return rows.join("\n");
+  };
+  let fixture;
+  try {
+    fixture = await executeCase({
+      id: "qa-reconstruction-source",
+      inputs: { case: "failed-build" },
+      required: ["reconstruction.source"],
+      run: async ({ session, check }) => {
+        await session("failed-build", failedScripts, async (desktop) => {
+          const failed = await checkFailedBuild(desktop);
+          const jobId = failed.id;
+          const profile = desktop.profile;
+          const dbPath = join(profile, "goofs.db");
+          const withDb = (fn) => { const db = new DatabaseSync(dbPath); try { return fn(db); } finally { db.close(); } };
+          await desktop.close();
+          check("reconstruction.source", Boolean(jobId), true, Boolean(jobId));
+
+          const before = digestProfile(profile);
+          const exact = qa(["qa", "inspect", "--job", jobId, "--profile", profile], 0, "qa inspect");
+          assert(exact.mode === "inspection" && exact.status === "pass" && exact.jobId === jobId && exact.reasons.length === 0 &&
+            exact.evidence?.reference?.kind === "exact" && exact.fidelity?.reconstruction === "inputs_collected",
+            "inspect resolves an exact job with reconstruction inputs collected");
+          assert(!JSON.stringify(exact).includes("chats raise the score"), "inspect keeps prompt text out of its report");
+          const prefix = jobId.slice(0, 8);
+          const prefixed = qa(["qa", "inspect", "--job", prefix, "--profile", profile], 0, "qa inspect prefix");
+          assert(prefixed.status === "pass" && prefixed.jobId === jobId && prefixed.evidence?.reference?.kind === "prefix", "inspect resolves a unique prefix to the job");
+
+          let reconstructed;
+          try {
+            const result = runDebug(["qa", "run", "--job", jobId, "--mode", "reconstructed", "--profile", profile], { timeout: 180000, env: cliEnv });
+            assert(!(result.stdout + result.stderr).includes(secret), "qa reconstruct keeps the canary out of its output");
+            reconstructed = parseJson(result.stdout, "qa reconstruct");
+            assert(result.status === 0 && reconstructed.mode === "reconstructed" && reconstructed.status === "pass" && reconstructed.jobId === jobId,
+              "reconstruct reports a faithful reproduction of the failed job: " + reconstructed.firstIssue);
+            assert(reconstructed.firstIssue == null, "a faithful reproduction has no first issue");
+            const checks = reconstructed.checks ?? [];
+            for (const id of ["repro.contract", "repro.outcome", "repro.delivery", "repro.running"]) {
+              assert(checks.some((entry) => entry.id === id && entry.status === "pass"), "the reconstruction verifies " + id);
+            }
+            assert(!JSON.stringify(reconstructed).includes("chats raise the score") && !JSON.stringify(reconstructed).includes("data:image"), "the reconstructed report keeps prompt text and images out");
+          } finally {
+            if (reconstructed?.runId) removeEvidence(reconstructed);
+          }
+          assert(digestProfile(profile) === before, "inspect and reconstruct leave the source profile unmodified");
+
+          for (const [args, status, reason] of [
+            [["qa", "inspect", "--job", "no-such-job", "--profile", profile], 2, "job_missing"],
+            [["qa", "inspect", "--job", jobId, "--profile", join(scratchRoot, "goofs-qa-absent-" + Date.now())], 2, "database_missing"],
+            [["qa", "inspect", "--job", "../escape", "--profile", profile], 3, "job_reference_unsafe"],
+            [["qa", "inspect", "--job", "latest", "--profile", profile], 3, "job_reference_unsafe"],
+          ]) {
+            const blocked = qa(args, status, "qa inspect " + args[4]);
+            assert(blocked.status === (status === 2 ? "blocked" : "safety") && blocked.reasons.includes(reason), "inspect reports " + reason);
+          }
+
+          const cloneId = prefix + "clone";
+          withDb((db) => {
+            const row = db.prepare("SELECT * FROM creation_jobs WHERE id = ?").get(jobId);
+            db.prepare("INSERT INTO creation_jobs (id, draft_id, goof_id, stage, contract_revision, request_json, contract_json, result_json, error_json, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)")
+              .run(cloneId, row.draft_id + "-clone", row.goof_id, row.stage, row.contract_revision, row.request_json, row.contract_json, row.result_json, row.error_json, row.created_at, row.updated_at);
+          });
+          const ambiguous = qa(["qa", "inspect", "--job", prefix, "--profile", profile], 2, "qa inspect ambiguous");
+          assert(ambiguous.status === "blocked" && ambiguous.reasons.includes("job_ambiguous"), "inspect blocks an ambiguous prefix");
+          withDb((db) => db.prepare("DELETE FROM creation_jobs WHERE id = ?").run(cloneId));
+
+          const candidateRow = withDb((db) => db.prepare("SELECT key, value FROM settings WHERE key LIKE 'goof.candidate.%' ORDER BY key LIMIT 1").get());
+          const candidate = JSON.parse(candidateRow.value);
+          withDb((db) => db.prepare("UPDATE settings SET value = ? WHERE key = ?").run(JSON.stringify({ ...candidate, report: { ...candidate.report, treeSha256: "0".repeat(64) } }), candidateRow.key));
+          const altered = qa(["qa", "inspect", "--job", jobId, "--profile", profile], 2, "qa inspect altered digest");
+          assert(altered.status === "blocked" && altered.reasons.includes("candidate_tree_mismatch"), "inspect blocks an altered candidate digest");
+          withDb((db) => db.prepare("UPDATE settings SET value = ? WHERE key = ?").run(candidateRow.value, candidateRow.key));
+
+          const runJob = ["qa", "run", "--job", jobId, "--mode", "reconstructed", "--profile", profile];
+          const changeFailure = (message) => withDb(db => {
+            const row = db.prepare("SELECT seq, payload_json FROM creation_events WHERE job_id = ? AND kind = 'verification' ORDER BY seq LIMIT 1").get(jobId);
+            const payload = JSON.parse(row.payload_json);
+            payload.failures[0] = message;
+            payload.signature = sha256Hex(payload.failures.join("\n"));
+            db.prepare("UPDATE creation_events SET payload_json = ? WHERE job_id = ? AND seq = ?").run(JSON.stringify(payload), jobId, row.seq);
+          });
+          changeFailure(secret);
+          const divergence = qa(runJob, 1, "same count, different failure");
+          try {
+            assert(divergence.firstIssue === "repro.verifier", "a different verifier failure is a divergence");
+          } finally { removeEvidence(divergence); }
+
+          withDb(db => db.prepare("UPDATE settings SET value = ? WHERE key = ?")
+            .run(JSON.stringify({ ...candidate, status: "rejected" }), candidateRow.key));
+          const rejected = qa(runJob, 2, "rejected candidate");
+          assert(rejected.reasons.includes("candidate_rejected") && !rejected.checks.length, "rejected candidate blocks before execution");
+
+          const linkRoot = tempDir("goofs-qa-symlink-");
+          try {
+            symlinkSync(dbPath, join(linkRoot, "goofs.db"));
+            const symlinked = qa(["qa", "inspect", "--job", jobId, "--profile", linkRoot], 3, "qa inspect symlinked profile");
+            assert(symlinked.status === "safety" && symlinked.reasons.includes("database_symlink"), "inspect rejects a symlinked database");
+          } finally { rmSync(linkRoot, { recursive: true, force: true }); }
+
+          withDb(db => db.prepare("UPDATE settings SET value = ? WHERE key = ?").run(candidateRow.value, candidateRow.key));
+          withDb(db => db.prepare("UPDATE creation_jobs SET stage = 'interrupted' WHERE id = ?").run(jobId));
+          const interrupted = qa(["qa", "run", "--job", jobId, "--mode", "reconstructed", "--profile", profile], 2, "interrupted job");
+          assert(interrupted.reasons.includes("job_interrupted") && !interrupted.checks.length, "an interrupted job stays blocked");
+        });
+      },
+    });
+    assert(fixture.exitCode === 0 && fixture.report.status === "pass", "the reconstruction fixture failed: " + fixture.report.firstIssue);
+  } finally {
+    if (fixture) removeEvidence(fixture.report);
+  }
+
 }
 
 export default async function run() {

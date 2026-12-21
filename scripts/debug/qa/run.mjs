@@ -29,6 +29,9 @@ export async function executeCase(spec) {
   const out = mkdtempSync(join(scratch, "goofs-qa-"));
   const report = {
     schemaVersion: 1, runId: basename(out), caseId: spec.id, mode: "scripted",
+    ...(spec.mode === "reconstructed" && {
+      mode: spec.mode, jobId: spec.jobId, substitutions: spec.substitutions,
+    }),
     sourceRevision: revision(), inputHash: sha256Hex(JSON.stringify(spec.inputs)),
     status: "running", firstIssue: null, nextAction: null, checks: [],
     effects: { externalAccess: "not_started", externalAttempts: null, fakeStops: null },
@@ -122,6 +125,29 @@ export async function executeCase(spec) {
 }
 
 export async function runQa(args) {
+  const [action, flag, id, ...options] = args;
+  if (flag === "--job" && id && !id.startsWith("--")) {
+    const reconstructing = action === "run" && options[0] === "--mode" && options[1] === "reconstructed";
+    const tail = reconstructing ? options.slice(2) : options;
+    const profile = tail.length === 2 && tail[0] === "--profile" && tail[1] && !tail[1].startsWith("--");
+    if ((action === "inspect" || reconstructing) && (!tail.length || profile)) {
+      const { defaultProfileDir } = await import("../desktop.mjs");
+      const { inspectJob } = await import("./inspect.mjs");
+      const inspection = inspectJob(profile ? tail[1] : defaultProfileDir(), id);
+      const { report, exitCode } = inspection;
+      if (!reconstructing) return { report, exitCode };
+      if (exitCode) return { exitCode, report: {
+        ...report, mode: "reconstructed", firstIssue: report.reasons[0], checks: [],
+      } };
+      try {
+        const { reconstruct } = await import("./reconstruct.mjs");
+        return await reconstruct(inspection, executeCase);
+      } catch {
+        return { exitCode: 2, report: { status: "blocked", mode: "reconstructed",
+          jobId: report.jobId, firstIssue: "reconstruction_unavailable", checks: [] } };
+      }
+    }
+  }
   // A fixed case registry keeps paths, profiles, arbitrary RPCs and provider switches out of the input language.
   if (args.length !== 3 || args[0] !== "run" || args[1] !== "--case" || args[2] !== "phrase-revision") {
     const unsafe = args.some(a => /^--(live|managed|allow-network|real-model|profile|send-chat|base-url)(=|$)/.test(a));

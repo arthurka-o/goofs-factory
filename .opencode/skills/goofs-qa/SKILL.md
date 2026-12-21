@@ -18,9 +18,13 @@ Read `AGENTS.md` and `.opencode/skills/goofs-dev/SKILL.md`. Treat `docs/Testing 
 node scripts/debug.mjs creation show JOB --trace
 node scripts/debug.mjs diagnostics JOB
 node scripts/debug.mjs creation benchmark JOB
+node scripts/debug.mjs qa inspect --job JOB
 ```
 
-Record stage, error tag, first verifier mismatch, attempts, candidate and session availability. Missing diagnostics mean unknown. Keep private data local. Use `node scripts/debug.mjs creation replay JOB` only for isolated **candidate checks** when saved files exist and copying is safe. A ready candidate proves neither Studio verification nor delivery. If unavailable, record the missing artifact and label the next run **synthetic**, even if it matches the failure exactly.
+Record stage, error tag, first verifier mismatch and missing evidence. Keep private data local.
+Use `creation replay JOB` for candidate checks only when copying is safe. With explicit agreement
+to reconstruct inferred model turns, run `node scripts/debug.mjs qa run --job JOB --mode reconstructed`.
+Report substitutions and the first divergence. Label a separately scripted case **synthetic**.
 
 ## 2. Choose the smallest failing test
 
@@ -36,7 +40,7 @@ Read the named flow before editing. Run each selected command separately, in ord
 | Audience graphics | `node e2e/run.mjs overlay-scene` | Inspect pixels and browser errors at the reported state |
 | Debug CLI or reporting | `node e2e/run.mjs debug-tooling` | Invoke the actual command against a disposable fixture |
 
-For the QA command use Linux with Bubblewrap and Chromium. Run it as written. Exit 0 covers the named synthetic case only. On 1 inspect the first failing checkpoint. On 2 resolve the missing prerequisite or evidence. On 3 stop and review isolation. Keep the network boundary intact. Verifier PNGs are simulated overlay states, not screenshots of the Rune desktop or a recording of a live instance.
+For QA runs use Linux with Bubblewrap and Chromium. Exit 0 covers the named case or a match to the original outcome, including a reproduced failure. On 1 inspect the first failing checkpoint. On 2 resolve the missing prerequisite or evidence. On 3 stop and review isolation. Keep the network boundary intact. Verifier PNGs are simulated overlay states, not screenshots of the Rune desktop or a recording of a live instance.
 
 A passing nearby flow is a control. Add the missing failing action and assertion in `e2e/flows/` or `scripts/debug/scenarios/`. Start with `scripts/debug/scenarios/ui-creation-review.json` for click-driven cases. Bind IDs from the current run. Wait for a specific job, version or UI condition with a deadline. Verify the setup reached the target before asserting an absence. Save the exact command and observed mismatch. A compiler error, missing fixture or timeout before the target is **blocked**, not reproduction.
 

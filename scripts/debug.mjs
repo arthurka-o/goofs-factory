@@ -19,6 +19,8 @@ const usage = `Usage: pnpm debug <command> [options]
 
 Commands:
   qa run --case phrase-revision
+  qa inspect --job ID [--profile DIR]
+  qa run --job ID --mode reconstructed [--profile DIR]
   status [--profile DIR]
   rpc <method> [--params JSON] [--profile new|copy|DIR] [--keep]
   ui --script <scenario> [--profile new|copy|DIR] [--keep] [--timeout MS] [--allow-network]
