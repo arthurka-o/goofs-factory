@@ -25,6 +25,7 @@ pub struct Cli {
     pub profile: Option<PathBuf>,
     pub port: Option<u16>,
     pub headless: bool,
+    pub reopen: bool,
     pub live: bool,
     pub test_mode: bool,
     pub test_rpc: bool,
@@ -47,6 +48,7 @@ impl Cli {
                     break;
                 }
                 "--headless" => cli.headless = true,
+                "--reopen" => cli.reopen = true,
                 "--live" => cli.live = true,
                 "--test-mode" => cli.test_mode = true,
                 "--test-rpc" => cli.test_rpc = true,
@@ -89,8 +91,8 @@ impl Cli {
 
     /// The usage text of the binary.
     pub fn usage() -> &'static str {
-        "goofs-factory [--profile DIR] [--port N] [--headless] [--live] [--test-mode] \
-         [--test-rpc] [--print-url] [--version]\n\n         --profile DIR  use a profile directory\n         --port N      bind the loopback port (0 picks one, test mode only)\n         --headless    run without the native window\n         --live        call the live vendors; test mode uses the fakes\n         --test-mode   use the profile file store and fake vendors\n         --test-rpc    speak the test JSON-RPC on stdin and stdout\n         --print-url   print the ready line with the server URL\n         --version     print the version\n"
+        "goofs-factory [--profile DIR] [--port N] [--headless] [--reopen] [--live] [--test-mode] \
+         [--test-rpc] [--print-url] [--version]\n\n         --profile DIR  use a profile directory\n         --port N      bind the loopback port (0 picks one, test mode only)\n         --headless    run without the native window\n         --reopen      show an existing window or exit unsuccessfully\n         --live        call the live vendors; test mode uses the fakes\n         --test-mode   use the profile file store and fake vendors\n         --test-rpc    speak the test JSON-RPC on stdin and stdout\n         --print-url   print the ready line with the server URL\n         --version     print the version\n"
     }
 }
 

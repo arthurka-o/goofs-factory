@@ -14,6 +14,12 @@ LOG="$LOG_DIR/goofs-factory-launch.log"
 mkdir -p "$LOG_DIR"
 log() { printf '[%s] %s\n' "$(date -Is)" "$*" >> "$LOG"; }
 
+# A second click should surface the current build without disturbing its server or resources.
+desktop="$ROOT/target/debug/goofs-factory"
+if [[ $# == 0 && -x "$desktop" ]] && "$desktop" --reopen 2>/dev/null; then
+  exit 0
+fi
+
 restart="$HOME/.config/goofs-factory/restart-server.sh"
 build=(cargo build -p goofs-desktop)
 if [[ -x "$restart" ]]; then
@@ -79,4 +85,4 @@ if [[ -x "$restart" ]]; then
   log "local goofs-server ready"
 fi
 
-exec "$ROOT/target/debug/goofs-factory" "$@"
+exec "$desktop" "$@"

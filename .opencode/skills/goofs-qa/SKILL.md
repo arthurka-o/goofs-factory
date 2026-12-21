@@ -44,6 +44,22 @@ For QA runs use Linux with Bubblewrap and Chromium. Exit 0 covers the named case
 
 A passing nearby flow is a control. Add the missing failing action and assertion in `e2e/flows/` or `scripts/debug/scenarios/`. Start with `scripts/debug/scenarios/ui-creation-review.json` for click-driven cases. Bind IDs from the current run. Wait for a specific job, version or UI condition with a deadline. Verify the setup reached the target before asserting an absence. Save the exact command and observed mismatch. A compiler error, missing fixture or timeout before the target is **blocked**, not reproduction.
 
+### Native window lifecycle
+
+Run `node e2e/run.mjs creation-background` for navigation. Verify native close separately
+on a disposable Linux display with loopback-only networking, a private HOME and runtime directory:
+
+1. Use `ensureDesktopBuilt` and `linkProfileResources` from `e2e/lib/desktop.mjs` with a fresh
+   profile. Supply `scoreBuildScripts(profile, 15000)` from `e2e/flows/creation-flow.mjs` as
+   the child environment overrides. Launch the binary with `--test-mode --profile DIR --port 0 --print-url`.
+2. Enter “chats raise the score”, click Build it, then Approve & build. Record the PID,
+   port and job ID. Close the window while building. Verify the process stays alive and
+   the same job records one delivery while hidden.
+3. Relaunch with the same arguments. Expect the second process to exit without a ready line
+   and the original window to show the completed job. Repeat with `--reopen --profile DIR`.
+   Select Quit Goofs Factory from the command palette. Verify the PID exits and a subsequent
+   `--reopen` returns 1. Remove only the disposable profile.
+
 ## 3. Fix and verify
 
 - For diagnosis-only tasks, stop after reporting evidence. For fixes, change the owner of the failed invariant. Run the same case with the same inputs and expectations. Retain the regression and a neighboring success or refusal case. If the original already passes, report “not reproduced” and explain the gap.

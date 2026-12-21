@@ -3,7 +3,7 @@
 use rune::{El, Key, KeyEvent, Tx, col, el, row, text, text_input};
 
 use super::screens::{Screen, SettingsPage};
-use super::shortcuts::{KEY_SHORTCUT_NEW_GOOF, KEY_SHORTCUT_SETTINGS};
+use super::shortcuts::{KEY_SHORTCUT_NEW_GOOF, KEY_SHORTCUT_QUIT, KEY_SHORTCUT_SETTINGS};
 use super::theme::{GROUP, PALETTE_H, PALETTE_W, Pal, ROW_RADIUS, UI, UI_SMALL};
 use super::widgets::{Clickable, IconName, divider, empty, icon_color, keycap};
 use super::{Command, Ui};
@@ -18,6 +18,7 @@ enum Action {
     GotoSettings(SettingsPage),
     NewGoof,
     ToggleTheme,
+    Quit,
     OpenGoof(String),
     OpenInstance {
         instance_id: String,
@@ -109,6 +110,11 @@ fn all_entries(state: &Ui) -> Vec<Entry> {
             Action::Command(Command::PanelReload),
         ),
         ("Toggle the appearance", None, Action::ToggleTheme),
+        (
+            "Quit Goofs Factory",
+            Some(state.shortcut_label(KEY_SHORTCUT_QUIT)),
+            Action::Quit,
+        ),
     ] {
         let mut entry = Entry::new("Commands", label, action).keywords("command action");
         if let Some(shortcut) = shortcut {
@@ -392,12 +398,13 @@ pub fn selection(state: &Ui) -> (usize, Option<String>, usize) {
     )
 }
 
-fn run(state: &mut Ui, entry: &Entry) {
+fn run(state: &mut Ui, entry: &Entry, tx: &mut Tx) {
     match &entry.action {
         Action::Goto(screen) => state.goto(*screen),
         Action::GotoSettings(page) => state.goto_settings(*page),
         Action::NewGoof => state.new_goof(),
         Action::ToggleTheme => state.toggle_theme(),
+        Action::Quit => tx.quit(),
         Action::OpenGoof(goof_id) => state.open_goof(goof_id),
         Action::OpenInstance {
             instance_id,
@@ -453,7 +460,7 @@ pub fn on_key(state: &mut Ui, event: &KeyEvent, tx: &mut Tx) -> bool {
     if matches!(event.key, Key::Enter) {
         if let Some(entry) = results.get(selected_index(state, &results)).cloned() {
             state.close_palette();
-            run(state, &entry);
+            run(state, &entry, tx);
         }
         return true;
     }
@@ -557,9 +564,9 @@ pub fn view(state: &Ui, pal: &Pal, win_w: f32, win_h: f32) -> (El, El) {
         if let Some(hint) = entry.hint.as_ref() {
             line = line.child(keycap(pal, hint));
         }
-        list = list.child(line.on_press(move |s: &mut Ui| {
+        list = list.child(line.on_press(move |s: &mut Ui, tx: &mut Tx| {
             s.close_palette();
-            run(s, &action);
+            run(s, &action, tx);
         }));
     }
     if empty_list {

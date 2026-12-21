@@ -562,6 +562,16 @@ function writeScripts(profile, creation, agent) {
   };
 }
 
+export function scoreBuildScripts(profile, delayMs) {
+  return writeScripts(profile, { interpret: [contractAnswer()], acceptance: [{ source: TWO_CHAT_TEST }] }, [{
+    delayMs,
+    tool_calls: [
+      { tool: "write_file", path: "logic.ts", content: FIXED_LOGIC },
+      { tool: "finish", summary: "built the counter", caveats: [] },
+    ],
+  }]);
+}
+
 async function waitStage(desktop, jobId, stages, timeout = 30000) {
   const wanted = new Set(Array.isArray(stages) ? stages : [stages]);
   return waitFor(async () => {

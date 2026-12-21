@@ -32,8 +32,13 @@ fn main() -> ExitCode {
             return ExitCode::from(1);
         }
     };
+    let reopen = cli.reopen;
     match runtime.block_on(goofs_desktop::run(cli)) {
         Ok(()) => ExitCode::SUCCESS,
+        Err(error) if reopen => {
+            eprintln!("goofs-factory: {error:#}");
+            ExitCode::FAILURE
+        }
         Err(error) => {
             eprintln!("goofs-factory: {error:#}");
             goofs_desktop::opencode_session::report(
