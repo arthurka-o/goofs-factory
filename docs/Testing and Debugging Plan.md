@@ -15,14 +15,11 @@ Keep replay inputs private. Redact reports and inspect images separately before 
 
 ### Q2. Reconstruct a job
 
-- Resolve a unique job and inventory the approved edits, pinned base, frozen tests, candidate,
-  session, tool inputs and verifier rounds. Verify artifact digests and name each missing input.
-- Distinguish diagnosis, [candidate validation](../scripts/debug/creation.mjs), reconstruction
-  and recorded replay. Require explicit agreement to lower fidelity. A missing rejected candidate
-  or changed base should block exact reproduction rather than substitute the current installation.
-- Restore the verified base in isolation. Drive Studio with known responses, execute local tools
-  and check delivery and running behavior independently. Report the first difference and any
-  inferred steps. Cover ambiguous IDs, legacy controls, multiple revisions and interrupted jobs.
+- Extend [revision reconstruction](../e2e/flows/qa-revision.mjs) to legacy controls, multiple
+  revisions and repairs that overwrite the same file. Require evidence for each intermediate
+  write. Keep [candidate validation](../scripts/debug/creation.mjs) separate from reconstruction.
+- Compare running behavior beyond startup. Require explicit agreement to lower fidelity when
+  [inspection](../scripts/debug/qa/inspect.mjs) finds missing evidence.
 
 ### Q3. Record and replay with consent
 
