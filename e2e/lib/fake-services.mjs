@@ -314,7 +314,7 @@ export async function startFakeObs(options = {}) {
           reply(null, false, "unknown request");
       }
     };
-  });
+  }, options.port);
   const emit = (eventType, eventData = {}, eventIntent = 0) => {
     for (const client of ws.clients) {
       client.send({ op: 5, d: { eventType, eventIntent, eventData } });

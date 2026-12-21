@@ -8,7 +8,10 @@ import { assert, assertEqual, expectRpcError, freePort, waitFor } from "../lib/u
 const WRITE_REQUESTS = ["CreateInput", "SetSceneItemTransform", "SetSceneItemIndex", "SetSceneItemEnabled"];
 
 export default async function run() {
-  const obs = await startFakeObs({
+  const port = await freePort();
+  let obs;
+  const startObs = () => startFakeObs({
+    port,
     password: "placement-secret",
     scenes: ["Scene", "Break"],
     inputs: ["Microphone", "Desktop", "Webcam"],
@@ -53,7 +56,7 @@ export default async function run() {
   writeFileSync(join(obsConfigDir, "plugin_config", "obs-websocket", "config.json"), JSON.stringify({
     first_load: false,
     server_enabled: true,
-    server_port: Number(new URL(obs.url).port),
+    server_port: port,
     alerts_enabled: false,
     auth_required: true,
     server_password: "placement-secret",
@@ -75,14 +78,6 @@ export default async function run() {
     },
   });
   try {
-    const connected = await desktop.rpc("obs.connect", {
-      url: obs.url,
-      password: "placement-secret",
-      writeMode: "Confirm",
-    });
-    assert(connected.connected === true && connected.online === true, "the fake OBS connects over obs-websocket");
-    assertEqual(connected.state.scenes, ["Scene", "Break"], "the fake OBS exposes its scenes");
-
     const {capability} = await desktop.rpc("instances.create", {
       goofId: "chat-chaos-meter", id: "placement-meter", name: "Placement Meter",
     });
@@ -115,7 +110,24 @@ export default async function run() {
     await click("Placement Meter");
     const studio = await screen(s => s.screen === "Goof Studio" && button(s, "Choose OBS source"), "Studio");
     assert(!button(studio, "Add to OBS"), "a preview is required before placement");
+    assert(!(await desktop.rpc("obs.status")).online, "Studio started before OBS");
+    obs = await startObs();
+    const online = async () => (await desktop.rpc("obs.status")).online;
+    await until(online, "connect automatically when OBS starts independently");
+    assertEqual(writes().length, 0, "automatic connection leaves OBS unchanged");
+    await obs.close();
+    await until(async () => !(await online()), "notice OBS exited");
+    obs = await startObs();
+    await until(online, "reconnect automatically after an OBS restart");
+    await screen(s => s.obsConnected, "Studio shows the recovered connection");
+    await obs.close();
+    await screen(s => !s.obsConnected, "Studio notices OBS closed without user interaction");
+    await click("Choose OBS source");
+    await screen(s => JSON.stringify(s).includes("Wait for OBS to finish starting") &&
+      !s.pending.some(key => key.startsWith("placement:")), "explain how to retry while OBS is starting");
+    obs = await startObs();
     const preview = await choose();
+    assert(await online(), "the picker uses the recovered connection");
     assert(preview.texts.includes("Webcam · 640 × 360 px at (100, 100)"), "preview reports the source bounds");
     assertEqual(writes().length, 0, "selection and preview are read-only");
 
@@ -183,7 +195,7 @@ export default async function run() {
     assert(writes().slice(1).every(r => r.data.sceneItemId === browser.sceneItemId), "only the overlay was edited");
   } finally {
     await desktop.close();
-    await obs.close();
+    await obs?.close();
     rmSync(obsConfigDir, { recursive: true, force: true });
   }
 }

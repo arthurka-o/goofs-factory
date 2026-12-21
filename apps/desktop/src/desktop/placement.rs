@@ -226,9 +226,14 @@ impl ObsRuntime {
                 "Connect to local OBS in Settings or use manual placement.",
             ));
         };
-        if !client.is_online() || !is_loopback_url(&client.config().url) {
+        if !is_loopback_url(&client.config().url) {
             return Err(error(
-                "Connect to local OBS in Settings or use manual placement.",
+                "Automatic placement requires local OBS. Use manual placement for remote OBS.",
+            ));
+        }
+        if !client.is_online() {
+            return Err(error(
+                "OBS disconnected. Click Choose OBS source to reconnect and preview again.",
             ));
         }
         if !matches!(action, PlacementAction::Scenes) && !p.client.ptr_eq(&Arc::downgrade(&client))

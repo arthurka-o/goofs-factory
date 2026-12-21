@@ -361,6 +361,8 @@ struct Worker {
     pending: Option<PendingTwitch>,
     probed_obs: bool,
     obs_retry_until: Option<i64>,
+    obs_watch_port: Option<u16>,
+    obs_retry_after: i64,
     server_pending: bool,
     update_manifest: Option<Value>,
     reported_creations: std::collections::HashSet<String>,
@@ -382,6 +384,8 @@ impl Worker {
             pending: None,
             probed_obs: false,
             obs_retry_until: None,
+            obs_watch_port: None,
+            obs_retry_after: 0,
             server_pending: false,
             update_manifest: None,
             reported_creations: std::collections::HashSet::new(),
@@ -1117,12 +1121,25 @@ impl Worker {
     }
 
     fn placement_action(&mut self, instance_id: &str, action: PlacementAction) -> Vec<Notice> {
-        match self
-            .state
-            .services()
-            .obs
-            .placement_action(instance_id, action)
-        {
+        let obs = self.state.services().obs.clone();
+        // OBS can start after Studio. Only the picker may reconnect; Add requires the previewed client.
+        if matches!(action, PlacementAction::Scenes) && obs.local_obs_offline() {
+            let notices = self.obs_detect();
+            if !self.probe.obs_online {
+                if !notices.is_empty() {
+                    return notices;
+                }
+                let hint = if !self.probe.obs_running {
+                    "Start OBS, then click Choose OBS source again."
+                } else if !self.probe.obs_config_enabled {
+                    "In OBS, open Tools > WebSocket Server Settings, enable the server, then click Choose OBS source again."
+                } else {
+                    "Wait for OBS to finish starting, then click Choose OBS source again."
+                };
+                return vec![Notice::warning("OBS is not connected", hint)];
+            }
+        }
+        match obs.placement_action(instance_id, action) {
             Ok(()) => Vec::new(),
             Err(error) => vec![Notice::error(
                 "Could not finish OBS placement",
@@ -1329,6 +1346,15 @@ impl Worker {
     }
 
     fn record_obs_detection(&mut self, value: &Value) {
+        self.obs_watch_port = value["port"]
+            .as_u64()
+            .and_then(|port| u16::try_from(port).ok())
+            .filter(|_| value["configEnabled"] == true);
+        self.obs_retry_after = if value["error"].is_string() {
+            now_ms() + 30_000
+        } else {
+            0
+        };
         self.probe.obs_detected = true;
         self.probe.obs_config_found = value
             .get("configFound")
@@ -1574,6 +1600,7 @@ impl Worker {
         let obs = self.state.services().obs.clone();
         match obs.reset_obs() {
             Ok(_) => {
+                self.obs_watch_port = None;
                 self.probe.obs_online = false;
                 self.probe.obs_scenes.clear();
                 self.probe.obs_current_scene = None;
@@ -1604,14 +1631,27 @@ impl Worker {
     }
 
     fn poll_obs_retry(&mut self) -> Vec<Notice> {
-        let Some(until) = self.obs_retry_until else {
-            return Vec::new();
-        };
-        if now_ms() > until {
+        let now = now_ms();
+        if self.obs_retry_until.is_some_and(|until| now > until) {
             self.set_obs_retry(None);
-            return Vec::new();
         }
         let obs = self.state.services().obs.clone();
+        if self.obs_retry_until.is_none() {
+            let Some(port) = self.obs_watch_port else {
+                return Vec::new();
+            };
+            if !obs.local_obs_offline() {
+                return Vec::new();
+            }
+            if self.probe.obs_online {
+                self.probe.obs_online = false;
+                self.adopt_obs_state(&serde_json::json!({}));
+            }
+            // While OBS is closed, avoid repeating keychain writes and full discovery on each tick.
+            if now < self.obs_retry_after || !crate::integrations::obs_local::reachable(port) {
+                return Vec::new();
+            }
+        }
         match obs.detect() {
             Ok(value) => {
                 let connected = value
@@ -1635,10 +1675,17 @@ impl Worker {
     }
 
     fn probe_obs(&mut self) {
+        self.set_obs_retry(None);
         let url = self
             .ctx
             .setting(KEY_OBS_URL)
             .unwrap_or_else(|| DEFAULT_OBS_URL.to_string());
+        if self
+            .obs_watch_port
+            .is_some_and(|port| url != format!("ws://127.0.0.1:{port}"))
+        {
+            self.obs_watch_port = None;
+        }
         let mode = self
             .ctx
             .setting(KEY_OBS_MODE)
