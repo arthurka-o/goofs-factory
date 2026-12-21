@@ -1317,7 +1317,7 @@ impl GoofService {
         Ok(state)
     }
 
-    /// The candidates of one goof, or of every goof.
+    /// Manual review excludes Studio builds, whose generic checks can pass before verification.
     pub fn candidates(&self, goof_id: Option<&str>) -> GoofResult<Vec<Candidate>> {
         self.inner.candidates.list(goof_id)
     }
@@ -1389,6 +1389,42 @@ impl GoofService {
         }
         self.inner.candidates.save(&candidate)?;
         Ok(candidate)
+    }
+
+    /// Reads the controls contract of a workspace goof with the static sidecar validator.
+    pub fn revision_controls(&self, goof_id: &str) -> GoofResult<serde_json::Value> {
+        let dir = self.inner.workspace.goof_dir(goof_id)?;
+        if !dir.is_dir() {
+            return Err(GoofError::new("not_found", "workspace goof is missing").with_path(goof_id));
+        }
+        let record = GoofRecord::load(&dir, GoofOrigin::Workspace)?;
+        let candidate = self
+            .inner
+            .candidates
+            .scratch(&record.id, CandidateKind::Validate)?;
+        let root = candidate.root.clone();
+        if let Err(error) = fsutil::copy_tree(&record.path, &candidate.source, tree_skip()) {
+            let _ = fsutil::remove_tree(&root);
+            return Err(error);
+        }
+        let launcher = self.inner.pipeline.launcher.clone();
+        let source = candidate.source.clone();
+        let scratch = candidate.scratch.clone();
+        let value = block_on(async move {
+            let mut job =
+                SidecarJob::spawn(&launcher, &scratch, Arc::new(AtomicBool::new(false))).await?;
+            let mut progress = |_: &str, _: &str, _: u8| {};
+            let result = job.validate_goof(&source, &mut progress).await;
+            job.shutdown().await;
+            result
+        });
+        let _ = fsutil::remove_tree(&root);
+        let validated = value?;
+        Ok(validated
+            .get("controlsContract")
+            .filter(|controls| !controls.is_null())
+            .cloned()
+            .unwrap_or_else(|| json!({ "controls": [] })))
     }
 
     /// Overwrites one file in the staged source of a candidate.
@@ -1575,6 +1611,29 @@ impl GoofService {
 
     /// Accepts a staged candidate and repins the goof atomically.
     pub fn accept(&self, candidate_id: &str, options: AcceptOptions) -> GoofResult<AcceptOutcome> {
+        if self
+            .inner
+            .records_storage()
+            .creation_candidate_ids()?
+            .contains(candidate_id)
+        {
+            return Err(GoofError::new(
+                "creation_managed",
+                "Only Studio can install this build after verification.",
+            ));
+        }
+        self.install_candidate(candidate_id, options)
+    }
+
+    pub(crate) fn accept_verified_creation(&self, candidate_id: &str) -> GoofResult<AcceptOutcome> {
+        self.install_candidate(candidate_id, AcceptOptions::default())
+    }
+
+    fn install_candidate(
+        &self,
+        candidate_id: &str,
+        options: AcceptOptions,
+    ) -> GoofResult<AcceptOutcome> {
         let mut candidate = self.inner.candidates.load(candidate_id)?.ok_or_else(|| {
             GoofError::new("not_found", "candidate is missing").with_path(candidate_id)
         })?;

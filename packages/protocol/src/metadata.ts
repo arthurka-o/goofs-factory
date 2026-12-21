@@ -179,3 +179,6 @@ export const CONTROL_KINDS = ["slider", "toggle", "select", "button", "text"] as
 
 export const MAX_CONTROLS = 64;
 export const MAX_CONTROL_OPTIONS = 64;
+export const MAX_CONTROL_ID_LENGTH = 64;
+export const CONTROL_ID_INITIAL = "abcdefghijklmnopqrstuvwxyz0123456789";
+export const CONTROL_ID_CONTINUATION = "abcdefghijklmnopqrstuvwxyz0123456789_";

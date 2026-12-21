@@ -2,7 +2,8 @@
 
 Implement the approved behaviour in the staged workspace. Read the starter files, contract
 and acceptance scenarios first. Keep the approved name consistent in the manifest and
-streamer panel. Preserve existing behaviour outside the requested change.
+streamer panel. Use the same control IDs in declarations, scenarios and event handlers.
+Preserve existing behaviour outside the requested change.
 
 Treat the broadcast as a transparent layer over live video. Show only visuals that serve
 the approved audience experience, at stream-readable size. Keep setup, arming, connection
@@ -17,6 +18,7 @@ matched phrase only during the celebration, and clear it afterward. Later messag
 leave the winner, countdown and single stop request unchanged.
 
 For countdowns, store an absolute deadline and compute remaining time from the host clock.
+The Timer component displays its input. Schedule intermediate wakeups to refresh it each second.
 Keep pending actions in the running instance. On restart clear stale countdown displays and
 require fresh authorization for irreversible effects.
 

@@ -9,6 +9,7 @@ import { walkSchema } from "../src/bounded.ts"
 import { httpEndpoints } from "../src/http.ts"
 import {
   STATE_KEYWORDS, STATE_TYPES, MAX_SCHEMA_PROPERTIES, MAX_SCHEMA_DEPTH, MAX_ENUM_ITEMS, CONTROL_KINDS, MAX_CONTROLS, MAX_CONTROL_OPTIONS,
+  MAX_CONTROL_ID_LENGTH, CONTROL_ID_INITIAL, CONTROL_ID_CONTINUATION,
   COMPONENT_CATALOG,
   HOST_ACTIONS,
   HOST_BINDINGS,
@@ -250,8 +251,12 @@ const buildArtifacts = (): Map<string, string> => {
       ["ViewProps", ...COMPONENT_CATALOG.map(component => component.name + "Props")]),
     "```", "",
   ].join("\n"))
+  const controlIdGuidance =
+    "Control ids: at most " + String(MAX_CONTROL_ID_LENGTH) +
+    " characters, the first from `" + CONTROL_ID_INITIAL +
+    "`, each later one from `" + CONTROL_ID_CONTINUATION + "`."
   artifacts.set("../harness/prompts/testing.md",
-    header + "# Scenario and event types\n\n```ts\n" +
+    header + "# Scenario and event types\n\n" + controlIdGuidance + "\n\n```ts\n" +
     sdkSurface([logic, sdk("testing")], ["Scenario"]) + "\n```\n")
   artifacts.set("../harness/prompts/surface.md", [
     header + "# Host contracts",
@@ -259,6 +264,7 @@ const buildArtifacts = (): Map<string, string> => {
     "State types: " + STATE_TYPES.join(", "),
     `Maximum depth ${MAX_SCHEMA_DEPTH}, properties ${MAX_SCHEMA_PROPERTIES}, enum entries ${MAX_ENUM_ITEMS}.`,
     `Control kinds: ${CONTROL_KINDS.join(", ")}. Maximum controls ${MAX_CONTROLS}, options ${MAX_CONTROL_OPTIONS}.`,
+    controlIdGuidance,
     "```ts",
     sdkSurface([logic], ["GoofContext"]),
     "```", "",

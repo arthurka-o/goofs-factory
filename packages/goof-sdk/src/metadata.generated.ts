@@ -9,6 +9,18 @@ export const MAX_STRING_LENGTH = 4096 as const
 export const CONTROL_KINDS = ["slider","toggle","select","button","text"] as const
 export const MAX_CONTROLS = 64 as const
 export const MAX_CONTROL_OPTIONS = 64 as const
+export const MAX_CONTROL_ID_LENGTH = 64 as const
+export const CONTROL_ID_INITIAL = "abcdefghijklmnopqrstuvwxyz0123456789" as const
+export const CONTROL_ID_CONTINUATION = "abcdefghijklmnopqrstuvwxyz0123456789_" as const
+
+export function validControlId(id: string): boolean {
+  if (id.length === 0 || id.length > MAX_CONTROL_ID_LENGTH) return false
+  if (!CONTROL_ID_INITIAL.includes(id.charAt(0))) return false
+  for (let index = 1; index < id.length; index += 1) {
+    if (!CONTROL_ID_CONTINUATION.includes(id.charAt(index))) return false
+  }
+  return true
+}
 
 export type HostBindingMeta = {
   readonly id: string

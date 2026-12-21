@@ -4,6 +4,7 @@ State schema keywords: type, properties, required, additionalProperties, items, 
 State types: object, array, string, number, integer, boolean, null
 Maximum depth 12, properties 128, enum entries 64.
 Control kinds: slider, toggle, select, button, text. Maximum controls 64, options 64.
+Control ids: at most 64 characters, the first from `abcdefghijklmnopqrstuvwxyz0123456789`, each later one from `abcdefghijklmnopqrstuvwxyz0123456789_`.
 ```ts
 export type StatePatch<S extends JsonObject> = Partial<S> | ((current: Readonly<S>) => Partial<S>);
 export interface GoofEventBase { readonly type: string; readonly atMs: number; }

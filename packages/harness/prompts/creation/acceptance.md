@@ -11,7 +11,8 @@ The test file is frozen after you write it; the builder will see it but cannot c
 - Use the supplied scenario and event declarations. Expectation paths address state after
   the step; use dot-separated paths.
 - Test a scheduled delay with a trigger followed by steps containing only `atMs` and `expect`
-  just before and at the deadline. The simulator delivers scheduled wakeups itself. Test
+  just before and at the deadline. For a visible countdown, also assert a lower positive
+  remaining time midway through it. The simulator delivers scheduled wakeups itself. Test
   cancellation by advancing past the cancelled deadline and checking the state.
 - Use only literal JSON values in the test file: strings, numbers, booleans, arrays, objects and
   null. No imports, no function calls, no computed values.

@@ -1,7 +1,8 @@
 import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { linkProfileResources, startDesktop } from "../lib/desktop.mjs";
-import { assert, assertEqual, assertNoOverflow, expectRpcError, tempDir, waitFor } from "../lib/util.mjs";
+import { assert, assertEqual, assertNoOverflow, expectRpcError, sha256Hex, tempDir, waitFor } from "../lib/util.mjs";
 
 const PROMPT_ITEM = "When a viewer chats, the goof raises its score by one.";
 
@@ -834,6 +835,14 @@ async function caseStuck() {
       await desktop.rpc("creation.approve", { jobId: started.id });
       const failed = await waitStage(desktop, started.id, "failed");
       assert(failed.error && failed.error.tag === "stuck", "the same verifier signature twice ends stuck");
+      const stuckId = failed.result.candidateId;
+      assert(stuckId, "the stuck job reports its candidate");
+      const listed = await desktop.rpc("goofs.candidates", { goofId: "chats-raise-the-score" });
+      assert(!listed.some((candidate) => candidate.id === stuckId), "a stuck creation candidate is hidden from manual review");
+      const direct = await desktop
+        .rpc("goofs.accept", { candidateId: stuckId, skipPreview: true })
+        .then(() => null, (error) => error);
+      assert(direct && direct.code === "creation_managed", "a creation candidate cannot be accepted outside Studio");
       const events = await desktop.rpc("creation.events", { jobId: started.id });
       assertEqual(events.events.filter((event) => event.kind === "verifier_failed").length, 1, "the stuck build only sent one verifier retry");
     }
@@ -1075,6 +1084,77 @@ async function caseTargetRevision() {
   } finally {
     if (desktop) await desktop.close();
   }
+}
+
+async function caseRevisionControlAlignment() {
+  const tests = (id, label) => `export const scenarios = [
+    { id: "item-1", description: "Keep setGamePhrase as text", steps: [
+      { event: { type: "control", id: "${id}", value: "go" }, expect: [{ path: "label", equals: "go" }] }
+    ] },
+    { id: "item-2", description: "A chat updates the label", steps: [
+      { event: { type: "chat", message: { id: "m", author: "alice", body: "hello" } }, expect: [{ path: "label", equals: "${label}" }] }
+    ] }
+  ];`;
+  const logic = (chat) => `import { defineGoof } from "@goofs/goof-sdk";
+import type { State } from "./state";
+export default defineGoof<State>({
+  name: "phrase-keeper", initialState: { score: 0, label: "idle", active: false },
+  async run(ctx) {
+    for (;;) {
+      const event = await ctx.nextEvent();
+      if (!event) break;
+      if (event.type === "control" && event.id === "set_game_phrase" && typeof event.value === "string") {
+        await ctx.setState({ label: event.value });
+      } else if (event.type === "chat") {
+        await ctx.setState({ label: ${chat} });
+      }
+    }
+  }
+});`;
+  const controls = 'export const controls = [{ id: "set_game_phrase", label: "Game phrase", kind: "text", default: "" }];';
+  const finish = { tool: "finish", summary: "updated the label", caveats: [] };
+  const legacy = tests("setGamePhrase", "received");
+  await withDesktop({
+    interpret: [
+      { ...contractAnswer([{ text: "Setting the game phrase updates the label.", outward: false },
+        { text: "Chat sets the label to received.", outward: false }]), viewerOverlay: false },
+      { outcome: "delta", changes: [{ id: "item-2", text: "Chat sets the label to the message.", outward: false }], additions: [], removals: [] },
+    ],
+    acceptance: [{ source: tests("set_game_phrase", "received") },
+      { expectPrompt: ["set_game_phrase"], source: tests("setGamePhrase", "hello") }],
+  }, [
+    { tool_calls: [{ tool: "write_file", path: "controls.ts", content: controls },
+      { tool: "write_file", path: "logic.ts", content: logic('"received"') }, finish] },
+    { tool_calls: [{ tool: "write_file", path: "logic.ts", content: logic("event.message.body") }, finish] },
+  ], async (desktop, profile) => {
+    const approve = async ({ id }) => {
+      await waitStage(desktop, id, "awaiting_contract");
+      await desktop.rpc("creation.approve", { jobId: id });
+      const job = await waitStage(desktop, id, ["done", "failed"]);
+      assert(job.stage === "done", "control build failed: " + JSON.stringify(job.error));
+      return job;
+    };
+    const first = await approve(await desktop.rpc("creation.start", { description: "Keep the game phrase" }));
+    const { goofId } = first.result;
+    const dir = join(profile, "workspace", "goofs", goofId);
+    // Seed a pre-parity contract in the disposable profile; only its tests used camelCase.
+    const db = new DatabaseSync(join(profile, "goofs.db"));
+    try {
+      const hash = sha256Hex(legacy);
+      db.prepare(`UPDATE goof_contracts SET contract_json = json_set(contract_json, '$.acceptanceSource', ?, '$.acceptanceDigest', ?),
+        acceptance_source = ?, acceptance_digest = ? WHERE goof_id = ?`).run(legacy, hash, legacy, hash, goofId);
+    } finally { db.close(); }
+    writeFileSync(join(dir, "logic.test.ts"), legacy);
+    const done = await approve(await desktop.rpc("creation.revise", { goofId, message: "Show the latest chat message instead." }));
+    const installed = readFileSync(join(dir, "logic.test.ts"), "utf8");
+    assert(installed.includes('"set_game_phrase"') && !installed.includes('"setGamePhrase"') && installed.includes("Keep setGamePhrase as text"),
+      "only the inherited event ID is repaired, not strings containing its old spelling");
+    assertEqual(done.contract.acceptanceDigest, sha256Hex(installed), "the repaired source is frozen before the build");
+    assertEqual(readFileSync(join(dir, "controls.ts"), "utf8").trim(), controls, "the live controls stay unchanged");
+    const { events } = await desktop.rpc("creation.events", { jobId: done.id });
+    assert(events.some(e => e.kind === "acceptance_controls_aligned" && e.payload.events === 1) &&
+      !events.some(e => e.kind === "acceptance_rejected" || e.kind === "verifier_failed"), "the host repairs inheritance without a model retry");
+  });
 }
 
 async function caseModelRetryAndLength() {
@@ -1749,6 +1829,7 @@ export default async function run() {
   await caseCancel();
   await caseRestartAwaitingAndInterrupted();
   await caseTargetRevision();
+  await caseRevisionControlAlignment();
   await caseModelRetryAndLength();
   await caseNonRetryableFailure();
   await caseOverlayReview();
