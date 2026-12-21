@@ -302,6 +302,13 @@ async function caseCreate() {
     assert(Array.isArray(showReport.steps) && showReport.steps.some((step) => step.kind === "model_call"), "debug creation show --trace includes agent steps");
     assert(showReport.budgets.agent && showReport.budgets.agent.steps > 0 && showReport.budgets.creationMeter, "debug creation show reports budgets");
     assert(!show.stdout.includes("chats raise the score") && !show.stdout.includes("When a viewer chats"), "debug creation show omits prompt text");
+    const bench = runDebug(["creation", "benchmark", "latest", "--profile", keptProfile,
+      "--baseline", showReport.job.id, "--input-usd-per-million", "1", "--output-usd-per-million", "2"]);
+    const metrics = parseJson(bench.stdout, "creation benchmark");
+    const { current, delta } = metrics;
+    assert(bench.status === 0 && current.buildCalls === showReport.modelCalls.build.calls && delta.totalTokens === 0, "offline benchmark compares the same job without new calls");
+    assert(current.estimatedUsd === (current.inputTokens + 2 * current.outputTokens) / 1e6, "spend uses separate input and output rates");
+    assert(current.estimatedViewSdkTokensPerCall === 0 && current.estimatedBuildSystemTokens > 0, "private builds skip the overlay reference");
     const diagnostics = runDebug(["diagnostics", "latest", "--profile", keptProfile, "--server-dir", join(keptProfile, "test-server")]);
     assert(diagnostics.status === 0, "debug diagnostics reads the latest scripted creation");
     const timeline = parseJson(diagnostics.stdout, "debug diagnostics");

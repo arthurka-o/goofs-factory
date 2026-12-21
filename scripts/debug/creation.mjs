@@ -276,6 +276,53 @@ function summarize(db, row, events, steps, secrets, trace) {
   };
 }
 
+function benchmark(db, reference, rates) {
+  const row = resolveJob(db, reference);
+  const events = readEvents(db, row.id);
+  const sessionId = parseJson(row.result_json, {})?.sessionId;
+  const calls = readSteps(db, sessionId).filter(step => step.kind === "model_call");
+  const totals = modelTotals([...events.filter(event => event.kind === "model_call"), ...calls]);
+  const start = events.findLast(event => event.kind === "build_started")?.payload;
+  const systemChars = calls.at(-1)?.payload.systemChars ?? start?.systemChars;
+  // Match the desktop reservation estimator. Provider usage covers the whole request.
+  const estimated = chars => Number.isFinite(chars) ? Math.ceil(chars / 4) : null;
+  const sdk = estimated(start?.viewSdkChars);
+  const spend = rates ? (totals.inputTokens * rates.input + totals.outputTokens * rates.output) / 1e6 : null;
+  return {
+    jobId: row.id, stage: row.stage, calls: totals.calls, buildCalls: calls.length,
+    maxBuildSteps: start?.maxSteps ?? null, maxBuildOutputTokens: start?.maxOutputTokens ?? null,
+    buildOutputTokens: modelTotals(calls).outputTokens,
+    inputTokens: totals.inputTokens, outputTokens: totals.outputTokens, totalTokens: totals.totalTokens,
+    estimatedUsd: spend,
+    estimatedBuildSystemTokens: estimated(systemChars),
+    estimatedViewSdkTokensPerCall: sdk,
+    estimatedViewSdkInputTokens: sdk === null ? null : sdk * calls.length,
+    estimatedViewSdkUsd: sdk === null || !rates ? null : sdk * calls.length * rates.input / 1e6,
+  };
+}
+
+function benchmarkReport(db, reference, options) {
+  const input = options["input-usd-per-million"];
+  const output = options["output-usd-per-million"];
+  const rates = input === undefined && output === undefined ? null : { input: Number(input), output: Number(output) };
+  if (rates && [input, output].some(n => typeof n !== "string" || !n.trim() || !Number.isFinite(Number(n)) || Number(n) < 0)) {
+    throw new Error("supply both non-negative USD rates per million tokens");
+  }
+  const current = benchmark(db, reference, rates);
+  const report = { ok: true, usdPerMillion: rates, promptEstimate: "ceil(characters / 4)", current };
+  if (options.baseline !== undefined) {
+    if (typeof options.baseline !== "string") throw new Error("--baseline requires a job id");
+    report.baseline = benchmark(db, options.baseline, rates);
+    report.delta = {};
+    for (const [field, value] of Object.entries(current)) {
+      if (typeof value === "number" && typeof report.baseline[field] === "number") {
+        report.delta[field] = value - report.baseline[field];
+      }
+    }
+  }
+  return report;
+}
+
 export async function runCreation(positionals, options = {}) {
   const subcommand = positionals[0] ?? "list";
   const profileDir = resolve(options.profile && options.profile !== true ? options.profile : defaultProfileDir());
@@ -289,6 +336,14 @@ export async function runCreation(positionals, options = {}) {
         .all(limit);
       const jobs = rows.map((row) => jobSummary(row, secrets));
       return { report: redactValue({ ok: true, profile: profileDir, jobs }, secrets), ok: true };
+    } finally {
+      db.close();
+    }
+  }
+  if (subcommand === "benchmark") {
+    const db = openDb(profileDir);
+    try {
+      return { report: benchmarkReport(db, positionals[1], options), ok: true };
     } finally {
       db.close();
     }
