@@ -28,12 +28,15 @@ Read the named flow before editing. Run each selected command separately, in ord
 
 | Symptom | Start here | Also prove |
 | --- | --- | --- |
+| Phrase revision, transparent celebration, countdown and stop | `node scripts/debug.mjs qa run --case phrase-revision` | Read `result.json` in the returned evidence directory and open its PNGs |
 | Contract or invalid input | `node e2e/run.mjs creation-foundation` | `node e2e/run.mjs creation-flow` |
 | Build, revision, verifier, install | `node e2e/run.mjs creation-flow` | Installed version or preserved base, failed candidate blocked by ID |
 | Studio clicks, approvals, navigation | `node scripts/debug.mjs ui --script ui-creation-review` | `node e2e/run.mjs rune-ui` |
 | Timer, delayed action, one-shot stop | `node e2e/run.mjs host-timers` | `node e2e/run.mjs live-integrations` with fake services |
 | Audience graphics | `node e2e/run.mjs overlay-scene` | Inspect pixels and browser errors at the reported state |
 | Debug CLI or reporting | `node e2e/run.mjs debug-tooling` | Invoke the actual command against a disposable fixture |
+
+For the QA command use Linux with Bubblewrap and Chromium. Run it as written. Exit 0 covers the named synthetic case only. On 1 inspect the first failing checkpoint. On 2 resolve the missing prerequisite or evidence. On 3 stop and review isolation. Keep the network boundary intact. Verifier PNGs are simulated overlay states, not screenshots of the Rune desktop or a recording of a live instance.
 
 A passing nearby flow is a control. Add the missing failing action and assertion in `e2e/flows/` or `scripts/debug/scenarios/`. Start with `scripts/debug/scenarios/ui-creation-review.json` for click-driven cases. Bind IDs from the current run. Wait for a specific job, version or UI condition with a deadline. Verify the setup reached the target before asserting an absence. Save the exact command and observed mismatch. A compiler error, missing fixture or timeout before the target is **blocked**, not reproduction.
 

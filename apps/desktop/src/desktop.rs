@@ -4118,6 +4118,45 @@ pub fn register_test_methods(registry: &mut crate::test_rpc::MethodRegistry, sta
 
     let services = state.services();
 
+    #[cfg(target_os = "linux")]
+    registry.register("qa.isolation", move |_| {
+        let interfaces = std::fs::read_to_string("/proc/net/dev").unwrap_or_default();
+        let names: Vec<_> = interfaces
+            .lines()
+            .filter_map(|line| line.split_once(':').map(|(name, _)| name.trim()))
+            .collect();
+        let scripted = ["GOOFS_TEST_CREATION_SCRIPT", "GOOFS_TEST_AGENT_SCRIPT"]
+            .iter()
+            .all(|key| {
+                std::env::var_os(key).is_some_and(|path| std::path::Path::new(&path).is_file())
+            });
+        let clean = std::env::vars_os().all(|(key, _)| {
+            let key = key.to_string_lossy();
+            !key.starts_with("GOOFS_")
+                || matches!(
+                    key.as_ref(),
+                    "GOOFS_TEST_CREATION_SCRIPT" | "GOOFS_TEST_AGENT_SCRIPT"
+                )
+        });
+        Ok(json!({ "loopbackOnly": names == ["lo"], "scripted": scripted, "clean": clean }))
+    });
+
+    {
+        let obs = services.obs.clone();
+        registry.register("qa.obsStats", move |params| {
+            let ObsBackend::Fake(client) = obs.backend() else {
+                return Err(RpcError::new(
+                    "not_fake",
+                    "requires the in-memory OBS backend",
+                ));
+            };
+            if let Some(active) = params.as_ref().and_then(|v| v["streaming"].as_bool()) {
+                client.set_streaming(active);
+            }
+            let (attempts, stops) = client.stop_counts();
+            Ok(json!({ "attempts": attempts, "stops": stops }))
+        });
+    }
     {
         let instances = services.instances.clone();
         registry.register("panel.drainActions", move |params| {

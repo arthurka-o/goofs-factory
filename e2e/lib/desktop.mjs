@@ -1,7 +1,7 @@
 import { spawn, spawnSync } from "node:child_process";
-import { constants, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, symlinkSync } from "node:fs";
+import { accessSync, constants, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 
 export const repoRoot = resolve(new URL("../..", import.meta.url).pathname);
@@ -188,12 +188,17 @@ export class DesktopHarness {
   }
 
   async close(options = {}) {
-    const keepProfile = options.keepProfile ?? this.options.keepProfile ?? false;
+    const keepProfile = this.options.isolated || (options.keepProfile ?? this.options.keepProfile ?? false);
     if (this._closePromise) return this._closePromise;
     this.closing = true;
+    if (this.options.signal?.aborted) {
+      try { this.child.kill("SIGKILL"); } catch {}
+    }
     this._closePromise = (async () => {
       if (!this.closed) {
-        try { await this.rpcBeforeClose("shutdown", {}, 2000); } catch {}
+        if (!this.options.signal?.aborted) {
+          try { await this.rpcBeforeClose("shutdown", {}, 2000); } catch {}
+        }
         try { this.child.stdin.end(); } catch {}
         const graceful = await Promise.race([
           this.exitPromise.then(() => true),
@@ -232,10 +237,56 @@ export class DesktopHarness {
   }
 }
 
+function isolatedLaunch(options, bin, profile, args) {
+  const bwrap = "/usr/bin/bwrap";
+  accessSync(bwrap, constants.X_OK);
+  const scripts = ["GOOFS_TEST_AGENT_SCRIPT", "GOOFS_TEST_CREATION_SCRIPT"];
+  if (options.testMode === false || options.args || options.port || Object.keys(options.env ?? {}).length !== 2) {
+    throw new Error("isolated desktop requires test mode and two scripted adapters");
+  }
+  for (const key of scripts) {
+    const path = options.env[key];
+    if (!path || dirname(path) !== profile || realpathSync(path) !== path || !statSync(path).isFile()) {
+      throw new Error("isolated script must be a regular file inside the profile");
+    }
+  }
+  const browser = join(homedir(), ".cache", "ms-playwright");
+  const resources = stagedResourcesRoot();
+  const dirs = {
+    HOME: join(profile, "home"), TMPDIR: join(profile, "tmp"),
+    XDG_CONFIG_HOME: join(profile, "config"), XDG_DATA_HOME: join(profile, "data"),
+    XDG_CACHE_HOME: join(profile, "cache"), XDG_STATE_HOME: join(profile, "state"),
+  };
+  for (const dir of Object.values(dirs)) {
+    if (!existsSync(dir)) mkdirSync(dir);
+    if (realpathSync(dir) !== dir) throw new Error("isolated desktop directory escaped the profile");
+  }
+  return spawn(bwrap, [
+    "--unshare-net", "--unshare-pid", "--die-with-parent", "--ro-bind", "/", "/",
+    "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--tmpfs", "/home",
+    "--tmpfs", "/run", "--tmpfs", "/root", "--ro-bind", resources, resources,
+    ...(existsSync(browser) ? ["--ro-bind", browser, "/tmp/qa-browser"] : []),
+    "--ro-bind", bin, "/tmp/qa-desktop", "--bind", profile, profile, "--chdir", profile,
+    "--", "/tmp/qa-desktop", ...args,
+  ], { env: { ...dirs, PATH: "/usr/bin:/bin", PLAYWRIGHT_BROWSERS_PATH: "/tmp/qa-browser", ...options.env } });
+}
+
 export async function startDesktop(options = {}) {
+  const isolated = options.isolated === true;
+  const signal = options.signal ?? null;
+  signal?.throwIfAborted();
+
   const bin = options.bin || ensureDesktopBuilt();
+  const previous = options.previous;
+  const restart = isolated && previous instanceof DesktopHarness && previous.closed &&
+    previous.options.isolated && previous.profile === options.profile;
+  if (isolated && (!options.profile || realpathSync(options.profile) !== options.profile ||
+      !/^\/tmp\/(opencode\/)?goofs-qa-profile-[A-Za-z0-9]{6}$/.test(options.profile) ||
+      (!restart && readdirSync(options.profile).some(name => !["creation.json", "agent.json"].includes(name))))) {
+    throw new Error("isolated desktop requires a fresh QA profile");
+  }
   const profile = options.profile || mkdtempSync(join(tmpdir(), "goofs-e2e-"));
-  linkProfileResources(profile);
+  if (!restart) linkProfileResources(profile);
   const args = [
     "--headless",
     ...(options.testMode === false ? [] : ["--test-mode"]),
@@ -245,10 +296,10 @@ export async function startDesktop(options = {}) {
     "--print-url",
     ...(options.args || []),
   ];
-  const child = spawn(bin, args, {
-    env: { ...cargoEnv(), ...(options.env || {}) },
-    stdio: ["pipe", "pipe", "pipe"],
-  });
+  const child = isolated ? isolatedLaunch(options, bin, profile, args) :
+    spawn(bin, args, { env: { ...cargoEnv(), ...(options.env || {}) }, stdio: ["pipe", "pipe", "pipe"] });
+  // A write after the child exits surfaces as an EPIPE error on stdin.
+  child.stdin.on("error", () => {});
   const harness = new DesktopHarness(child, profile, null, options);
   const rl = createInterface({ input: child.stdout });
   let readyResolve;
@@ -257,6 +308,34 @@ export async function startDesktop(options = {}) {
   const readyPromise = new Promise((resolvePromise, rejectPromise) => {
     readyResolve = resolvePromise;
     readyReject = rejectPromise;
+  });
+  const onAbort = () => {
+    // --unshare-pid makes the desktop PID 1, so killing it closes its whole tree.
+    try { child.kill("SIGKILL"); } catch {}
+    if (!readySettled) {
+      readySettled = true;
+      readyReject(signal.reason);
+    }
+  };
+  const removeAbort = () => signal?.removeEventListener("abort", onAbort);
+  if (signal) {
+    signal.addEventListener("abort", onAbort, { once: true });
+    if (signal.aborted) onAbort();
+  }
+  child.on("error", (error) => {
+    if (harness.closed) return;
+    harness.closed = true;
+    removeAbort();
+    harness._exitResolve({ code: null, signal: null, error });
+    for (const pending of harness.pending.values()) {
+      clearTimeout(pending.timer);
+      pending.reject(error);
+    }
+    harness.pending.clear();
+    if (!readySettled) {
+      readySettled = true;
+      readyReject(error);
+    }
   });
   rl.on("line", (line) => {
     if (!line.trim()) return;
@@ -281,6 +360,7 @@ export async function startDesktop(options = {}) {
   });
   child.stderr.on("data", (chunk) => harness.stderr.push(chunk.toString()));
   child.on("exit", (code, signal) => {
+    removeAbort();
     harness.closed = true;
     harness._exitResolve({ code, signal });
     for (const pending of harness.pending.values()) {
@@ -301,8 +381,11 @@ export async function startDesktop(options = {}) {
   }, options.readyTimeoutMs ?? 15_000);
   try {
     await readyPromise;
+    signal?.throwIfAborted();
   } catch (error) {
-    child.kill("SIGKILL");
+    removeAbort();
+    try { child.kill("SIGKILL"); } catch {}
+    await Promise.race([harness.exitPromise, new Promise((resolvePromise) => setTimeout(resolvePromise, 2000))]);
     if (!options.profile && process.env.GOOFS_E2E_KEEP_PROFILE !== "1") {
       try { rmSync(profile, { recursive: true, force: true }); } catch {}
     }

@@ -822,31 +822,62 @@ async function caseIncompleteBuild() {
   );
 }
 
+// The simulator can deliver a control that no real panel declares. Generic checks alone would accept it.
+export const failedScripts = {
+  creation: {
+    interpret: [contractAnswer()],
+    acceptance: [{ source: `export const scenarios = [
+      { id: "item-1", steps: [{ event: { type: "control", id: "missing_control", value: true },
+        expect: [{ path: "score", equals: 1 }] }] }
+    ];` }],
+  },
+  agent: [
+    { tool_calls: [
+      { tool: "write_file", path: "logic.ts", content: FIXED_LOGIC.replace('event.type === "chat"', 'event.type === "control"') },
+      { tool: "finish", summary: "handled the control", caveats: [] },
+    ] },
+    { tool_calls: [{ tool: "finish", summary: "still no change", caveats: [] }] },
+  ],
+};
+
+async function installedVersions(desktop) {
+  const listed = await desktop.rpc("goofs.list");
+  return Object.fromEntries(listed.goofs.map((goof) => [goof.id, goof.version]));
+}
+
+export async function checkFailedBuild(desktop) {
+  const versionsBefore = await installedVersions(desktop);
+  const started = await desktop.rpc("creation.start", { description: "chats raise the score" });
+  await waitStage(desktop, started.id, "awaiting_contract");
+  await desktop.rpc("creation.approve", { jobId: started.id });
+  const failed = await waitStage(desktop, started.id, "failed");
+  assert(failed.error && failed.error.tag === "stuck", "the same verifier signature twice ends stuck");
+  const stuckId = failed.result.candidateId;
+  assert(stuckId, "the stuck job reports its candidate");
+  const db = new DatabaseSync(join(desktop.profile, "goofs.db"), { readOnly: true });
+  let candidate;
+  try {
+    candidate = JSON.parse(db.prepare("SELECT value FROM settings WHERE key = ?").get("goof.candidate." + stuckId).value);
+  } finally { db.close(); }
+  assert(candidate.status === "ready", "the failed Studio build passed the generic checks");
+  const { goofId } = candidate;
+  const listed = await desktop.rpc("goofs.candidates", { goofId });
+  assert(!listed.some((candidate) => candidate.id === stuckId), "a stuck creation candidate is hidden from manual review");
+  const direct = await desktop
+    .rpc("goofs.accept", { candidateId: stuckId, skipPreview: true })
+    .then(() => null, (error) => error);
+  assert(direct && direct.code === "creation_managed", "a creation candidate cannot be accepted outside Studio");
+  const events = await desktop.rpc("creation.events", { jobId: started.id });
+  assertEqual(events.events.filter((event) => event.kind === "verifier_failed").length, 1, "the stuck build only sent one verifier retry");
+  const rounds = events.events.filter(e => e.kind === "verification");
+  assert(rounds.length === 2 && rounds.every(e => e.payload.checksOk && e.payload.failures.some(f => f.startsWith("runtime parity:"))),
+    "both rounds fail live parity despite passing generic checks");
+  assertEqual(await installedVersions(desktop), versionsBefore, "a failed build leaves the installed version unchanged");
+  return failed;
+}
+
 async function caseStuck() {
-  await withDesktop(
-    { interpret: [contractAnswer()], acceptance: [{ source: TWO_CHAT_TEST }] },
-    [
-      { tool_calls: [{ tool: "finish", summary: "no change", caveats: [] }] },
-      { tool_calls: [{ tool: "finish", summary: "still no change", caveats: [] }] },
-    ],
-    async (desktop) => {
-      const started = await desktop.rpc("creation.start", { description: "chats raise the score" });
-      await waitStage(desktop, started.id, "awaiting_contract");
-      await desktop.rpc("creation.approve", { jobId: started.id });
-      const failed = await waitStage(desktop, started.id, "failed");
-      assert(failed.error && failed.error.tag === "stuck", "the same verifier signature twice ends stuck");
-      const stuckId = failed.result.candidateId;
-      assert(stuckId, "the stuck job reports its candidate");
-      const listed = await desktop.rpc("goofs.candidates", { goofId: "chats-raise-the-score" });
-      assert(!listed.some((candidate) => candidate.id === stuckId), "a stuck creation candidate is hidden from manual review");
-      const direct = await desktop
-        .rpc("goofs.accept", { candidateId: stuckId, skipPreview: true })
-        .then(() => null, (error) => error);
-      assert(direct && direct.code === "creation_managed", "a creation candidate cannot be accepted outside Studio");
-      const events = await desktop.rpc("creation.events", { jobId: started.id });
-      assertEqual(events.events.filter((event) => event.kind === "verifier_failed").length, 1, "the stuck build only sent one verifier retry");
-    }
-  );
+  await withDesktop(failedScripts.creation, failedScripts.agent, checkFailedBuild);
 }
 
 async function caseBudgetStop() {

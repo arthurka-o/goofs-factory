@@ -1,8 +1,85 @@
-import { cpSync, mkdirSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { repoRoot, startDesktop } from "../lib/desktop.mjs";
-import { assert, assertNoOverflow, sha256Hex, waitFor } from "../lib/util.mjs";
+import { assert, assertEqual, assertNoOverflow, sha256Hex, waitFor } from "../lib/util.mjs";
 import { buildZip, readZip } from "../lib/zip.mjs";
+
+// Seeds an OBS stream stop Studio and opens a manual review candidate. It runs on an
+// already started UI and is safe on an already seeded profile.
+export async function checkManualReview(desktop) {
+  const snapshot = async (waitMs = 120) => desktop.rpc("ui.snapshot", { waitMs });
+  const waitSnapshot = (predicate, label, timeout = 12000) =>
+    waitFor(async () => {
+      const current = await snapshot();
+      return predicate(current) ? current : null;
+    }, { timeout, interval: 100, label });
+
+  const stopFixture = join(repoRoot, "e2e", "fixtures", "obs-stream-stop");
+  const stopWorkspace = join(desktop.profile, "workspace", "goofs", "obs-stream-stop");
+  mkdirSync(stopWorkspace, { recursive: true });
+  cpSync(stopFixture, stopWorkspace, { recursive: true });
+  const stopValidation = await desktop.rpc("goofs.validate", { goofId: "obs-stream-stop" });
+  assert(stopValidation.ok === true && stopValidation.status === "ready", "the OBS stream stop fixture validates");
+
+  await desktop.rpc("obs.connect", {});
+  const existing = (await desktop.rpc("instances.list")).instances.find((row) => row.id === "ui-stream-stop");
+  if (!existing) {
+    await desktop.rpc("instances.create", { goofId: "obs-stream-stop", id: "ui-stream-stop", name: "UI Stream Stop" });
+  }
+  if (!existing || existing.status !== "running") {
+    await desktop.rpc("instances.start", { instanceId: "ui-stream-stop" });
+  }
+  const live = await waitSnapshot(
+    (snap) => snap.instances.some((row) => row.id === "ui-stream-stop" && row.status === "running") ? snap : null,
+    "the manual review instance is running"
+  );
+  if (!(live.screen === "Goof Studio" && live.focus?.instanceId === "ui-stream-stop")) {
+    await desktop.rpc("ui.click", { target: "UI Stream Stop" });
+  }
+  await waitSnapshot(
+    (snap) => snap.screen === "Goof Studio" && snap.focus?.instanceId === "ui-stream-stop" ? snap : null,
+    "the manual review instance opens its Studio"
+  );
+
+  const installed = async () =>
+    (await desktop.rpc("goofs.list")).goofs.find((goof) => goof.id === "obs-stream-stop")?.version ?? null;
+  const versionBefore = await installed();
+
+  const report = stopValidation.report;
+  const sample = report.preview.states[0];
+  const blank = { ...sample, label: "Idle", overlay: { ...sample.overlay, visiblePixels: 0 }, errors: [], console: [] };
+  report.preview.states = [blank, { ...blank, label: "Winner", overlay: { ...blank.overlay, visiblePixels: 50 } },
+    { ...blank, label: "With errors", errors: ["Preview diagnostic"] }];
+  const root = join(desktop.profile, "manual-review");
+  const manual = { id: "review", goofId: "obs-stream-stop", kind: "regeneration", status: "ready",
+    createdAt: Date.now(), root, source: root, scratch: root, artifacts: root, report };
+  await desktop.rpc("settings.set", { key: "goof.candidate.review", value: JSON.stringify(manual) });
+  await desktop.rpc("settings.set", { key: "goof.candidates.obs-stream-stop", value: JSON.stringify([manual.id]) });
+  const gallery = await waitSnapshot(s => s.texts.includes("Review the change") ? s : null, "manual review opens");
+  assert(gallery.texts.includes("1 transparent preview state hidden") && !gallery.texts.includes("Idle"), "clean transparent captures collapse");
+  assert(gallery.texts.includes("Open preview Winner") && gallery.texts.includes("Preview diagnostic"), "visible frames and diagnostics remain available");
+
+  // Winner is the second captured state; hiding the transparent first state must not renumber it.
+  const winner = gallery.elements.find((element) => element.role === "button" && element.name === "Open preview Winner");
+  assert(winner, "the manual review offers the Winner preview action");
+  const digest = (report.treeSha256 ?? "").slice(0, 12);
+  const previewPath = join(root, "previews", (digest || "state") + "-1.png");
+  const toastIds = gallery.toasts.map((toast) => toast.id);
+  const clicked = await desktop.rpc("ui.click", { target: "path:" + winner.path });
+  await waitFor(() => existsSync(previewPath), { timeout: 5000, label: "the Winner preview keeps its original index" });
+  const added = clicked.toasts.filter((toast) => !toastIds.includes(toast.id));
+  assert(!added.some((toast) => toast.level === "success"), "opening a preview shows no success toast: " + JSON.stringify(added));
+  assertEqual(await installed(), versionBefore, "opening the review leaves the installed version unchanged");
+  const db = new DatabaseSync(join(desktop.profile, "goofs.db"), { readOnly: true });
+  try {
+    const row = db.prepare("SELECT value FROM settings WHERE key = ?").get("goof.candidates.obs-stream-stop");
+    assert(JSON.parse(row?.value ?? "[]").includes(manual.id), "opening the review keeps the original candidate index");
+  } finally {
+    db.close();
+  }
+  return gallery;
+}
 
 export default async function run() {
   const desktop = await startDesktop();
@@ -443,19 +520,7 @@ export default async function run() {
     await desktop.rpc("ui.resize", { width: 1280, height: 800 });
     await settledViewport("Rune UI restores the wide layout after the stream stop check");
 
-    const report = stopValidation.report;
-    const sample = report.preview.states[0];
-    const blank = { ...sample, label: "Idle", overlay: { ...sample.overlay, visiblePixels: 0 }, errors: [], console: [] };
-    report.preview.states = [blank, { ...blank, label: "Winner", overlay: { ...blank.overlay, visiblePixels: 50 } },
-      { ...blank, label: "With errors", errors: ["Preview diagnostic"] }];
-    const root = join(desktop.profile, "manual-review");
-    const manual = { id: "review", goofId: "obs-stream-stop", kind: "regeneration", status: "ready",
-      createdAt: Date.now(), root, source: root, scratch: root, artifacts: root, report };
-    await desktop.rpc("settings.set", { key: "goof.candidate.review", value: JSON.stringify(manual) });
-    await desktop.rpc("settings.set", { key: "goof.candidates.obs-stream-stop", value: JSON.stringify([manual.id]) });
-    const gallery = await waitSnapshot(s => s.texts.includes("Review the change") ? s : null, "manual review opens");
-    assert(gallery.texts.includes("1 transparent preview state hidden") && !gallery.texts.includes("Idle"), "clean transparent captures collapse");
-    assert(gallery.texts.includes("Open preview Winner") && gallery.texts.includes("Preview diagnostic"), "visible frames and diagnostics remain available");
+    await checkManualReview(desktop);
 
     await desktop.rpc("ui.key", { key: "cmd+n" });
     const shortcutNew = await waitSnapshot((snap) => snap.screen === "Dashboard" ? snap : null, "mod+n opens the Dashboard");
