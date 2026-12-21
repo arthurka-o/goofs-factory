@@ -16,6 +16,7 @@ use crate::core::AppState;
 use crate::creation::contract::ContractItemStatus;
 use crate::creation::jobs::{CreationJob, CreationMode};
 use crate::creation::service::{StartCreationRequest, StartRevisionRequest};
+use crate::desktop::placement::PlacementAction;
 use crate::goofs::manifest::{GoofOrigin, GoofRecord};
 use crate::goofs::workspace::Workspace;
 use crate::integrations::keychain::secret_key;
@@ -96,6 +97,11 @@ pub enum Command {
     },
     OpenOverlay {
         instance_id: String,
+    },
+    /// One OBS placement step of a running overlay.
+    Placement {
+        instance_id: String,
+        action: PlacementAction,
     },
     ApprovalDecide {
         id: String,
@@ -556,6 +562,7 @@ impl Worker {
         for instance in &mut snapshot.instances {
             instance.stream_stop_armed = instances.stream_stop_armed(&instance.id);
             instance.can_arm_stream_stop = instances.can_arm_stream_stop(&instance.id);
+            instance.placement = self.state.services().obs.placement_view(&instance.id);
         }
         snapshot
     }
@@ -612,6 +619,10 @@ impl Worker {
                 self.set_stream_stop_armed(&instance_id, armed)
             }
             Command::OpenOverlay { instance_id } => self.open_overlay(&instance_id),
+            Command::Placement {
+                instance_id,
+                action,
+            } => self.placement_action(&instance_id, action),
             Command::ApprovalDecide { id, allow } => self.decide_approval(&id, allow),
             Command::CodemodeDecide { codemode_id, allow } => {
                 self.decide_codemode(&codemode_id, allow)
@@ -1100,6 +1111,21 @@ impl Worker {
                 } else {
                     "The stream stop was not disarmed"
                 },
+                error.message.to_string(),
+            )],
+        }
+    }
+
+    fn placement_action(&mut self, instance_id: &str, action: PlacementAction) -> Vec<Notice> {
+        match self
+            .state
+            .services()
+            .obs
+            .placement_action(instance_id, action)
+        {
+            Ok(()) => Vec::new(),
+            Err(error) => vec![Notice::error(
+                "Could not finish OBS placement",
                 error.message.to_string(),
             )],
         }

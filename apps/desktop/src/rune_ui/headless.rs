@@ -522,6 +522,7 @@ fn snapshot(rt: &mut Runtime<Ui>, wait_ms: u64) -> Value {
             "name": goof.name,
             "origin": goof.origin,
             "readOnly": goof.read_only,
+            "visual": goof.visual,
         })).collect::<Vec<_>>(),
         "instances": ui.snapshot.instances.iter().map(|instance| json!({
             "id": instance.id,
@@ -530,6 +531,15 @@ fn snapshot(rt: &mut Runtime<Ui>, wait_ms: u64) -> Value {
             "state": instance.state,
             "streamStopArmed": instance.stream_stop_armed,
             "canArmStreamStop": instance.can_arm_stream_stop,
+            "placement": {
+                "instanceId": instance.placement.instance_id,
+                "scenes": instance.placement.scenes,
+                "scene": instance.placement.scene,
+                "sources": instance.placement.sources,
+                "preview": instance.placement.preview,
+                "status": instance.placement.status,
+                "following": instance.placement.following,
+            },
         })).collect::<Vec<_>>(),
         "curated": ui.snapshot.curated.iter().map(|row| row.id.clone()).collect::<Vec<_>>(),
         "candidates": ui.snapshot.candidates.len(),

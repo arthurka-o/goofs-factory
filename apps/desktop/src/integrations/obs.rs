@@ -157,6 +157,12 @@ pub trait ObsClient: Send + Sync {
 /// The requests this integration may send; every other request type stays out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ObsRequest {
+    // Studio-only operations deliberately stay outside from_wire and the goof bindings.
+    CreateInput,
+    SetSceneItemTransform,
+    SetSceneItemIndex,
+    GetInputSettings,
+    GetVideoSettings,
     GetSceneList,
     GetCurrentProgramScene,
     GetSceneItemList,
@@ -180,6 +186,11 @@ impl ObsRequest {
     /// The obs-websocket request type.
     pub fn wire_name(&self) -> &'static str {
         match self {
+            ObsRequest::CreateInput => "CreateInput",
+            ObsRequest::SetSceneItemTransform => "SetSceneItemTransform",
+            ObsRequest::SetSceneItemIndex => "SetSceneItemIndex",
+            ObsRequest::GetInputSettings => "GetInputSettings",
+            ObsRequest::GetVideoSettings => "GetVideoSettings",
             ObsRequest::GetSceneList => "GetSceneList",
             ObsRequest::GetCurrentProgramScene => "GetCurrentProgramScene",
             ObsRequest::GetSceneItemList => "GetSceneItemList",
@@ -229,7 +240,10 @@ impl ObsRequest {
     pub fn is_write(&self) -> bool {
         matches!(
             self,
-            ObsRequest::SetCurrentProgramScene
+            ObsRequest::CreateInput
+                | ObsRequest::SetSceneItemTransform
+                | ObsRequest::SetSceneItemIndex
+                | ObsRequest::SetCurrentProgramScene
                 | ObsRequest::SetSceneItemEnabled
                 | ObsRequest::SetInputMute
                 | ObsRequest::SetInputVolume
@@ -485,8 +499,30 @@ impl ObsWebSocketClient {
 
     /// Sends one allowlisted request and waits for its answer.
     pub fn request(&self, request: ObsRequest, data: Value) -> Result<Value, ObsError> {
-        if matches!(request, ObsRequest::StopStream) {
+        if request.is_write() || request == ObsRequest::GetInputSettings {
             return Err(ObsError::WriteNotAllowed);
+        }
+        self.send_request(request, data)
+    }
+
+    #[cfg(feature = "rune-ui")]
+    pub(crate) fn placement_request(
+        &self,
+        request: ObsRequest,
+        data: Value,
+    ) -> Result<Value, ObsError> {
+        match request {
+            ObsRequest::GetInputSettings | ObsRequest::GetVideoSettings => (),
+            ObsRequest::CreateInput
+            | ObsRequest::SetSceneItemTransform
+            | ObsRequest::SetSceneItemIndex
+            | ObsRequest::SetSceneItemEnabled => {
+                if self.current_write_mode() == ObsWriteMode::ReadOnly || !self.writes.try_acquire()
+                {
+                    return Err(ObsError::WriteNotAllowed);
+                }
+            }
+            _ => return Err(ObsError::WriteNotAllowed),
         }
         self.send_request(request, data)
     }
@@ -699,7 +735,7 @@ impl ObsWebSocketClient {
                 });
             }
         };
-        match self.request(request, data) {
+        match self.send_request(request, data) {
             Ok(_) => Ok(ObsResult::Applied),
             Err(ObsError::Rejected(reason)) => Ok(ObsResult::Rejected { reason }),
             Err(error) => Err(error),
@@ -743,7 +779,7 @@ impl ObsWebSocketClient {
                 });
             }
         }
-        match self.request(request, data) {
+        match self.send_request(request, data) {
             Ok(_) => {
                 self.journal.record(entry.clone());
                 if let Some(hook) = &self.on_journal {

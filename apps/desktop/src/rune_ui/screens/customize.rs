@@ -308,7 +308,7 @@ pub fn contract_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
     out = out.child(divider(pal));
     if let Some(visible) = job.viewer_overlay {
         let label = if visible {
-            "Viewers will see graphics over the stream."
+            "This goof draws an overlay. After starting it, choose an OBS source in Studio or position it manually. Goof tests check behaviour, not OBS placement."
         } else {
             "Nothing will appear over the stream."
         };
@@ -399,7 +399,12 @@ pub fn contract_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
 }
 
 fn delivered_card(pal: &Pal, job: &CreationRow) -> El {
-    let mut out = titled_card(pal, "Your goof is ready", Some("The new version is live."));
+    let hint = if job.viewer_overlay == Some(true) {
+        "Installed. Start the goof in Studio, then check Overlay placement before going live."
+    } else {
+        "Installed. Open the goof in Studio to run it."
+    };
+    let mut out = titled_card(pal, "Your goof is ready", Some(hint));
     if let Some(summary) = job.result_text("summary")
         && !summary.trim().is_empty()
     {

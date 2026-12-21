@@ -3,11 +3,12 @@
 use rune::{El, col, el, row, text, text_input};
 use serde_json::Value;
 
+use crate::desktop::placement::PlacementAction;
 use crate::rune_ui::app::page_header;
 use crate::rune_ui::model::{CreationRow, GoofRow, InstanceRow};
 use crate::rune_ui::theme::{BUBBLE, MD, Pal, ROW_RADIUS, Tone, UI_MED, UI_SMALL};
 use crate::rune_ui::widgets::{
-    Clickable, button_state, divider, empty, neutral_button, neutral_button_state, prose,
+    Clickable, button_state, divider, empty, neutral_button, neutral_button_state, prose, section,
     status_dot, titled_card, waiting_dots,
 };
 use crate::rune_ui::{Command, Layout, Ui, panel_host};
@@ -101,6 +102,23 @@ pub fn view(state: &Ui, pal: &Pal, _layout: Layout) -> El {
         && (instance.can_arm_stream_stop || instance.stream_stop_armed)
     {
         body = body.child(stream_stop_card(state, pal, instance));
+    }
+    let visual = state
+        .snapshot
+        .creation
+        .iter()
+        .find(|job| {
+            job.stage == "done"
+                && job.goof_id.as_deref() == Some(goof.id.as_str())
+                && job.result_text("version") == Some(goof.version.as_str())
+        })
+        .and_then(|job| job.viewer_overlay)
+        .or(goof.visual);
+    if let Some(instance) = instance.as_ref()
+        && running
+        && (instance.placement.following || visual != Some(false))
+    {
+        body = body.child(placement_card(state, pal, instance));
     }
     if let Some(card) = panel_card(state, pal, goof) {
         body = body.child(card);
@@ -200,6 +218,122 @@ fn stream_stop_card(state: &Ui, pal: &Pal, instance: &InstanceRow) -> El {
                         }),
                 ),
         );
+    }
+    out
+}
+
+fn placement_card(state: &Ui, pal: &Pal, instance: &InstanceRow) -> El {
+    let p = &instance.placement;
+    let hint = |label: &str| {
+        text(label.to_owned())
+            .font(UI_SMALL)
+            .color(pal.text_muted)
+            .w_full()
+            .min_w(0.0)
+            .wrap()
+    };
+    let controls = || {
+        row()
+            .w_full()
+            .min_w(0.0)
+            .gap(8.0)
+            .items_center()
+            .flex_wrap()
+    };
+    let action = |label: &str, action: PlacementAction, primary: bool| {
+        let instance_id = instance.id.clone();
+        let key = format!("placement:{instance_id}:{action:?}");
+        let pending = state.is_pending(&key);
+        let button = if primary {
+            button_state(pal, label, pending)
+        } else {
+            neutral_button_state(pal, label, pending)
+        };
+        button.on_press(move |s: &mut Ui| {
+            s.dispatch(
+                key.clone(),
+                Command::Placement {
+                    instance_id: instance_id.clone(),
+                    action: action.clone(),
+                },
+            );
+        })
+    };
+    let mut out = titled_card(pal, "Overlay placement", None);
+    if p.following {
+        return out.child(prose(pal, &p.status))
+            .child(hint("Follows position, size and visibility while running. Stop following leaves the Browser Source in OBS."))
+            .child(controls().child(action("Stop following", PlacementAction::Stop, false)));
+    }
+    let mut setup = controls().child(
+        action("Choose OBS source", PlacementAction::Scenes, false).test_id("placement-choose"),
+    );
+    if !p.scenes.is_empty() {
+        setup = setup.child(action("Cancel placement", PlacementAction::Stop, false));
+    }
+    out = out.child(setup)
+        .child(hint("Manual setup: use Copy URL above. In OBS, add a 1920 × 1080 Browser Source above your webcam or other source and resize it to fit."));
+    if !p.status.is_empty() {
+        out = out.child(prose(pal, &p.status));
+    }
+    if !p.scenes.is_empty() {
+        let mut scenes = controls();
+        for name in &p.scenes {
+            scenes = scenes.child(action(
+                name,
+                PlacementAction::Scene(name.clone()),
+                p.scene == *name,
+            ));
+        }
+        out = out.child(section(pal, "Scenes")).child(scenes);
+    }
+    if !p.sources.is_empty() {
+        let mut sources = controls();
+        for (id, name) in &p.sources {
+            let duplicate = p
+                .sources
+                .iter()
+                .any(|(other, label)| other != id && label == name);
+            let label = if duplicate {
+                format!("{name} (#{id})")
+            } else {
+                name.clone()
+            };
+            sources = sources.child(action(
+                &label,
+                PlacementAction::Preview(*id),
+                p.selected == Some(*id),
+            ));
+        }
+        out = out.child(section(pal, "Sources")).child(sources);
+    }
+    if let (Some(preview), Some(source)) = (&p.preview, p.selected) {
+        let [w, h] = p.canvas;
+        let [x, y, width, height] = p.region;
+        let mut preview_row = controls();
+        if w > 0.0 && h > 0.0 {
+            let scale = (200.0 / w).min(112.0 / h);
+            let mut canvas = el()
+                .size(w * scale, h * scale)
+                .fill(pal.bg_base)
+                .border(1.0, pal.border_base);
+            let left = x.max(0.0);
+            let top = y.max(0.0);
+            let right = (x + width).min(w);
+            let bottom = (y + height).min(h);
+            if right > left && bottom > top {
+                canvas = canvas.child(
+                    el().absolute(left * scale, top * scale)
+                        .size((right - left) * scale, (bottom - top) * scale)
+                        .fill(pal.accent),
+                );
+            }
+            preview_row = preview_row.child(canvas);
+        }
+        out = out.child(section(pal, "Preview"))
+            .child(preview_row.child(prose(pal,preview).min_w(0.0)))
+            .child(hint("This diagram shows placement only. Add to OBS puts the overlay directly above this source and follows its size, position and visibility. Viewers may see it immediately."))
+            .child(controls().child(action("Add to OBS",PlacementAction::Add {scene:p.scene.clone(), source, region:p.region},true)));
     }
     out
 }

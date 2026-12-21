@@ -74,6 +74,12 @@ actual outward action, such as stopping a stream, even when a local countdown pr
 
 ## Viewer overlay
 
+For graphics over a webcam or another OBS source, describe what appears inside the
+overlay once the streamer places it over that source in Studio. Studio handles placement
+or the streamer can position a Browser Source manually. Treat placement as setup, separate
+from goof behaviour. A transparent overlay draws over video; it cannot inspect faces,
+read camera pixels or change the underlying video. Propose effects that work within that limit.
+
 For `contract`, set `viewerOverlay` to whether viewers see graphics on stream. Return `true`
 when the goof draws anything on the overlay: an alert, counter, meter, board, score, progress,
 timer, visual effect or other graphic, including a visual the request implies (a board or meter

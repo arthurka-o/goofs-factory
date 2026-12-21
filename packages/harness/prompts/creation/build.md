@@ -8,6 +8,8 @@ Preserve existing behaviour outside the requested change.
 Treat the broadcast as a transparent layer over live video. Show only visuals that serve
 the approved audience experience, at stream-readable size. Keep setup, arming, connection
 state, errors, traces and diagnostics in Studio. Leave the screen clear between effects.
+For effects over a webcam or another source, use the whole transparent canvas as its
+local surface. Studio handles OBS placement; keep scene coordinates and source selection there.
 Automation and audio alone need an empty view, including when a chat phrase ends a stream.
 Keep deliberate manual selection, voting, randomness and AI decisions distinct. Let the
 overlay own sound. Prefer browser-source visuals for visual effects. For an approved automatic

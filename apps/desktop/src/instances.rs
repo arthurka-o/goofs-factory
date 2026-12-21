@@ -1116,9 +1116,18 @@ impl InstanceManager {
         started
     }
 
+    #[cfg(feature = "rune-ui")]
+    fn stop_placement(&self, instance_id: &str) {
+        if let Some(live) = self.live.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            live.obs.clear_placement(instance_id);
+        }
+    }
+
     /// Stops the runner of an instance.
     pub fn stop(&self, instance_id: &str) -> GoofResult<Value> {
         let mut record = self.record(instance_id)?;
+        #[cfg(feature = "rune-ui")]
+        self.stop_placement(instance_id);
         let (active, wake) = {
             let mut map = self.lock();
             let active = map.remove(instance_id);
@@ -1153,6 +1162,8 @@ impl InstanceManager {
     /// Deletes an instance and its private state.
     pub fn delete(&self, instance_id: &str) -> GoofResult<Value> {
         let _ = self.record(instance_id)?;
+        #[cfg(feature = "rune-ui")]
+        self.stop_placement(instance_id);
         let (removed, wake) = {
             let mut map = self.lock();
             let active = map.remove(instance_id);
