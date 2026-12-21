@@ -291,9 +291,14 @@ fn scripted_title(prompt: &str) -> String {
 
 pub fn interpret_system(kind: super::interpret::AnswerKind) -> String {
     let policy = include_str!("../../../../packages/harness/prompts/creation/interpret.md");
+    let creative = if matches!(kind, super::interpret::AnswerKind::Create) {
+        include_str!("../../../../packages/harness/prompts/creation/brainstorm.md")
+    } else {
+        ""
+    };
     let schema = super::interpret::answer_schema(kind);
     format!(
-        "You are the Goofs Factory creation interpreter.\n\n{policy}\n\n{}\n\nReturn a JSON object matching this schema:\n{schema}",
+        "You are the Goofs Factory creation interpreter.\n\n{policy}\n\n{creative}\n{}\n\nReturn a JSON object matching this schema:\n{schema}",
         super::acceptance::live_input_reference()
     )
 }

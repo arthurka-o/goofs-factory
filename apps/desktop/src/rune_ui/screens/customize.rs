@@ -64,9 +64,12 @@ pub(super) fn detail(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
             body = body.child(waiting_card(
                 pal,
                 "Understanding your request…",
-                "The model is turning what you asked for into a short list of behaviours.",
+                "Thinking through what could work on your stream.",
                 "creation-interpreting",
             ));
+        }
+        "brainstorming" => {
+            body = body.child(brainstorm_card(state, pal, &job));
         }
         "accepting" => {
             body = body.child(waiting_card(
@@ -123,7 +126,7 @@ pub(super) fn detail(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
     if job.is_open()
         && !matches!(
             job.stage.as_str(),
-            "awaiting_contract" | "blocked" | "interrupted"
+            "brainstorming" | "awaiting_contract" | "blocked" | "interrupted"
         )
     {
         let cancel_id = job.id.clone();
@@ -164,28 +167,14 @@ fn waiting_card(pal: &Pal, title: &str, hint: &str, key: impl Into<String>) -> E
     )
 }
 
-/// The plain-language review of one creation or revision contract.
-pub fn contract_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
-    let job_id = job.id.clone();
-    let revision = job.mode == "revise";
-    let mut out = titled_card(
-        pal,
-        if revision {
-            "Check the change"
-        } else {
-            "Check what your goof will do"
-        },
-        Some(if revision {
-            "Tell me in your own words if anything should change, then approve the change."
-        } else {
-            "This is what your goof will do. Add or change anything in your own words, then approve to build."
-        }),
-    );
+/// The review turns of a creation chat, as message bubbles.
+fn review_chat(pal: &Pal, job: &CreationRow) -> Vec<El> {
+    let mut out = Vec::new();
     if let Some(review) = job.result.get("review").and_then(Value::as_array) {
-        for message in review {
+        for (i, message) in review.iter().enumerate() {
             let role = message.get("role").and_then(Value::as_str).unwrap_or("");
             let body = message.get("text").and_then(Value::as_str).unwrap_or("");
-            if body.trim().is_empty() {
+            if body.trim().is_empty() || (i == 0 && role == "user" && body == job.description) {
                 continue;
             }
             let (label, tone) = if role == "user" {
@@ -193,7 +182,7 @@ pub fn contract_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
             } else {
                 ("Goofs", Tone::Success)
             };
-            out = out.child(
+            out.push(
                 col()
                     .w_full()
                     .min_w(0.0)
@@ -213,6 +202,108 @@ pub fn contract_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
                     ),
             );
         }
+    }
+    out
+}
+
+/// The reply field and its action for a creation chat.
+fn feedback_box(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
+    let brainstorming = job.stage == "brainstorming";
+    let (action_label, placeholder, input_label) = if brainstorming {
+        (
+            "Send reply",
+            "Pick a direction, change it or ask for more ideas",
+            "Reply to the ideas",
+        )
+    } else {
+        (
+            "Update goof",
+            "Tell me what else it should do, or what to change",
+            "Tell me what to add or change",
+        )
+    };
+    let feedback_key = format!("creation.feedback.{}", job.id);
+    let feedback_edit_key = feedback_key.clone();
+    let feedback_id = job.id.clone();
+    let feedback_pending = state.is_pending(&format!("creation-feedback:{}", job.id));
+    let cancel_id = job.id.clone();
+    let cancel_pending = state.is_pending(&format!("creation-cancel:{}", job.id));
+    let mut actions = row()
+        .w_full()
+        .min_w(0.0)
+        .gap(8.0)
+        .items_center()
+        .flex_wrap()
+        .child(el().grow(1.0));
+    if brainstorming {
+        actions = actions.child(
+            neutral_button_state(pal, "Cancel", cancel_pending)
+                .on_press(move |s: &mut Ui| s.creation_cancel(&cancel_id)),
+        );
+    }
+    col()
+        .w_full()
+        .min_w(0.0)
+        .gap(6.0)
+        .child(
+            text_input(state.input(&feedback_key), MD)
+                .key(feedback_key.clone())
+                .w_full()
+                .min_w(0.0)
+                .min_h(56.0)
+                .px(8.0)
+                .py(6.0)
+                .radius(ROW_RADIUS)
+                .fill(pal.bg_base)
+                .border(1.0, pal.border_base)
+                .color(pal.text)
+                .placeholder(placeholder, pal.text_faint)
+                .role("textbox")
+                .label(input_label)
+                .focus_ring(2.0, 1.0, pal.border_focus)
+                .on_edit(move |s: &mut Ui| s.input_mut(&feedback_edit_key)),
+        )
+        .child(actions.child(
+            neutral_button_state(pal, action_label, feedback_pending).on_press(
+                move |s: &mut Ui| {
+                    s.creation_feedback(&feedback_id);
+                },
+            ),
+        ))
+}
+
+/// The idea chat of a new goof before any contract exists.
+fn brainstorm_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
+    let mut out = titled_card(
+        pal,
+        "Explore ideas",
+        Some("Talk it through with me. Nothing is built until you approve a plan."),
+    );
+    for message in review_chat(pal, job) {
+        out = out.child(message);
+    }
+    out.child(divider(pal)).child(feedback_box(state, pal, job))
+}
+
+/// The plain-language review of one creation or revision contract.
+pub fn contract_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
+    let job_id = job.id.clone();
+    let revision = job.mode == "revise";
+    let mut out = titled_card(
+        pal,
+        if revision {
+            "Check the change"
+        } else {
+            "Check what your goof will do"
+        },
+        Some(if revision {
+            "Tell me in your own words if anything should change, then approve the change."
+        } else {
+            "This is what your goof will do. Add or change anything in your own words, then approve to build."
+        }),
+    );
+    for message in review_chat(pal, job) {
+        out = out.child(message);
     }
     out = out.child(divider(pal));
     if let Some(visible) = job.viewer_overlay {
@@ -274,52 +365,7 @@ pub fn contract_card(state: &Ui, pal: &Pal, job: &CreationRow) -> El {
             ));
         }
     }
-    let feedback_key = format!("creation.feedback.{}", job.id);
-    let feedback_edit_key = feedback_key.clone();
-    let feedback_id = job_id.clone();
-    let feedback_pending = state.is_pending(&format!("creation-feedback:{}", job.id));
-    out = out.child(divider(pal)).child(
-        col()
-            .w_full()
-            .min_w(0.0)
-            .gap(6.0)
-            .child(
-                text_input(state.input(&feedback_key), MD)
-                    .key(feedback_key.clone())
-                    .w_full()
-                    .min_w(0.0)
-                    .min_h(56.0)
-                    .px(8.0)
-                    .py(6.0)
-                    .radius(ROW_RADIUS)
-                    .fill(pal.bg_base)
-                    .border(1.0, pal.border_base)
-                    .color(pal.text)
-                    .placeholder(
-                        "Tell me what else it should do, or what to change",
-                        pal.text_faint,
-                    )
-                    .role("textbox")
-                    .label("Tell me what to add or change")
-                    .focus_ring(2.0, 1.0, pal.border_focus)
-                    .on_edit(move |s: &mut Ui| s.input_mut(&feedback_edit_key)),
-            )
-            .child(
-                row()
-                    .w_full()
-                    .min_w(0.0)
-                    .gap(8.0)
-                    .items_center()
-                    .child(el().grow(1.0))
-                    .child(
-                        neutral_button_state(pal, "Update goof", feedback_pending).on_press(
-                            move |s: &mut Ui| {
-                                s.creation_feedback(&feedback_id);
-                            },
-                        ),
-                    ),
-            ),
-    );
+    out = out.child(divider(pal)).child(feedback_box(state, pal, job));
 
     let approve_id = job_id.clone();
     let cancel_id = job_id.clone();
@@ -572,6 +618,7 @@ fn change_marker(job: &CreationRow, id: &str) -> Option<&'static str> {
 fn stage_label(stage: &str) -> &str {
     match stage {
         "interpreting" => "Understanding",
+        "brainstorming" => "Ideas",
         "awaiting_contract" => "Review",
         "accepting" => "Acceptance",
         "building" => "Building",
@@ -591,7 +638,7 @@ fn stage_tone(stage: &str) -> Tone {
         "done" | "answered" => Tone::Success,
         "failed" => Tone::Danger,
         "blocked" | "interrupted" | "cancelled" => Tone::Warning,
-        "awaiting_contract" => Tone::Info,
+        "brainstorming" | "awaiting_contract" => Tone::Info,
         _ => Tone::Muted,
     }
 }

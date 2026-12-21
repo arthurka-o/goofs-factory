@@ -383,6 +383,7 @@ fn mode_label(mode: &str) -> &'static str {
 fn stage_label(stage: &str) -> &'static str {
     match stage {
         "interpreting" => "Understanding",
+        "brainstorming" => "Ideas",
         "awaiting_contract" => "Review",
         "accepting" => "Acceptance",
         "building" => "Building",
@@ -402,7 +403,7 @@ fn stage_tone(stage: &str) -> Tone {
         "done" | "answered" => Tone::Success,
         "failed" => Tone::Danger,
         "blocked" | "interrupted" | "cancelled" => Tone::Warning,
-        "awaiting_contract" => Tone::Info,
+        "brainstorming" | "awaiting_contract" => Tone::Info,
         _ => Tone::Muted,
     }
 }

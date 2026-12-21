@@ -256,6 +256,7 @@ impl CreationRow {
         matches!(
             self.stage.as_str(),
             "interpreting"
+                | "brainstorming"
                 | "awaiting_contract"
                 | "accepting"
                 | "building"

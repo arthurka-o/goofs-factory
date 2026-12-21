@@ -36,6 +36,7 @@ use super::model::{self, CreationModelKind, CreationModelRequest, SharedCreation
 pub const MAX_CONCURRENT_JOBS: usize = 2;
 /// The most platforms one request may name.
 const MAX_PLATFORMS: usize = 16;
+const MAX_REVIEW_MESSAGES: usize = 24;
 /// The most model calls one creation job may make.
 const MAX_JOB_CALLS: u32 = 64;
 /// The most model units one creation job may spend.
@@ -254,6 +255,16 @@ impl CreationService {
         Ok(out)
     }
 
+    fn ensure_background_capacity(&self) -> GoofResult<()> {
+        if self.active_background_jobs()? >= MAX_CONCURRENT_JOBS {
+            return Err(GoofError::new(
+                "busy",
+                "too many creation jobs are running; wait for one to finish",
+            ));
+        }
+        Ok(())
+    }
+
     fn active_background_jobs(&self) -> GoofResult<usize> {
         let mut count = 0usize;
         for record in self.storage().creation_jobs()? {
@@ -292,12 +303,7 @@ impl CreationService {
         let description = validate_description(&request.description)?;
         let platforms = Self::normalize_platforms(request.platforms)?;
         let _guard = self.lock();
-        if self.active_background_jobs()? >= MAX_CONCURRENT_JOBS {
-            return Err(GoofError::new(
-                "busy",
-                "too many creation jobs are running; wait for one to finish",
-            ));
-        }
+        self.ensure_background_capacity()?;
         let draft_id = format!("draft-{}", uuid::Uuid::new_v4());
         self.ensure_target_free(&draft_id)?;
         let job = CreationJob::new(
@@ -345,12 +351,7 @@ impl CreationService {
         let message = validate_description(&request.message)?;
         let _guard = self.lock();
         self.ensure_target_free(&goof_id)?;
-        if self.active_background_jobs()? >= MAX_CONCURRENT_JOBS {
-            return Err(GoofError::new(
-                "busy",
-                "too many creation jobs are running; wait for one to finish",
-            ));
-        }
+        self.ensure_background_capacity()?;
         if !self.goofs.workspace().goof_dir(&goof_id)?.is_dir() {
             return Err(GoofError::new("not_found", "goof is missing").with_path(goof_id.clone()));
         }
@@ -532,6 +533,21 @@ impl CreationService {
         let outcome = normalize(answer)?;
         let now = now_ms();
         match outcome {
+            InterpretOutcome::Brainstorm(reply) => {
+                let mut review = review_messages(&job.result);
+                if review.is_empty() {
+                    review.push(json!({"role": "user", "text": job.description}));
+                }
+                review.push(json!({"role": "assistant", "text": reply}));
+                job.result = Some(Value::Object(review_result(
+                    job.result.take(),
+                    review,
+                    "brainstorm",
+                )));
+                job.transition(JobStage::Brainstorming, now)?;
+                self.save_job(&job)?;
+                self.add_event(job_id, "interpreted", json!({"outcome": "brainstorm"}))?;
+            }
             InterpretOutcome::Contract {
                 name,
                 items,
@@ -556,7 +572,8 @@ impl CreationService {
                 let active_count = contract.active_count();
                 job.contract_revision = contract.revision;
                 job.contract = Some(contract);
-                job.result = None;
+                let review = review_messages(&job.result);
+                job.result = (!review.is_empty()).then(|| json!({"review": review}));
                 job.error = None;
                 job.transition(JobStage::AwaitingContract, now)?;
                 self.save_job(&job)?;
@@ -650,7 +667,7 @@ impl CreationService {
                 .cloned()
                 .collect();
             if !judged.is_empty() {
-                let system = model::interpret_system(AnswerKind::Create);
+                let system = model::interpret_system(AnswerKind::Delta);
                 let prompt = delta_prompt(&base_contract, &edit.contract, &judged);
                 let text = self.call_model(
                     job_id,
@@ -745,7 +762,7 @@ impl CreationService {
         Ok(edit)
     }
 
-    /// Applies natural-language feedback to a contract awaiting approval.
+    /// Continues a brainstorm or refines a contract before approval.
     pub fn refine_contract(&self, job_id: &str, message: &str) -> GoofResult<CreationJob> {
         let message = message.trim();
         if message.is_empty() {
@@ -761,8 +778,27 @@ impl CreationService {
         }
         let tts = self.tts_metadata();
         let (base_contract, prompt, system, allow_name, base_fields) = {
-            let _guard = self.lock();
-            let job = self.load_job(job_id)?;
+            let guard = self.lock();
+            let mut job = self.load_job(job_id)?;
+            if job.stage == JobStage::Brainstorming {
+                self.ensure_background_capacity()?;
+                let mut review = review_messages(&job.result);
+                // Keep the initial pitches with the streamer's first choice and its response.
+                if review.len() >= MAX_REVIEW_MESSAGES {
+                    review.drain(4..6);
+                }
+                review.push(json!({"role": "user", "text": message}));
+                job.result = Some(Value::Object(review_result(
+                    job.result.take(),
+                    review,
+                    "brainstorm",
+                )));
+                job.transition(JobStage::Interpreting, now_ms())?;
+                self.save_job(&job)?;
+                drop(guard);
+                self.spawn_interpret(job_id);
+                return Ok(job);
+            }
             if job.stage != JobStage::AwaitingContract {
                 return Err(GoofError::new(
                     "invalid_state",
@@ -2647,9 +2683,18 @@ fn viewer_overlay_context(contract: &Contract) -> &'static str {
 }
 
 fn interpret_prompt(job: &CreationJob, tts: &Value) -> String {
+    let review = review_messages(&job.result);
+    let request = if review.is_empty() {
+        job.description.clone()
+    } else {
+        format!(
+            "Conversation in order (last user message is current):\n{}",
+            Value::Array(review)
+        )
+    };
     format!(
         "Streamer request:\n{}\n\nPlatforms: {}\n\nAvailable host bindings:\n{}\n\nAvailable TTS:\n{}\n\nReturn only the JSON interpret object.",
-        job.description,
+        request,
         serde_json::to_string(&job.platforms).unwrap_or_else(|_| "[]".to_string()),
         serde_json::to_string_pretty(&bindings_metadata()).unwrap_or_default(),
         serde_json::to_string_pretty(tts).unwrap_or_default()
@@ -2779,8 +2824,8 @@ fn review_with_turn(result: &Option<Value>, message: &str, reply: &str) -> Vec<V
     let mut review = review_messages(result);
     review.push(json!({ "role": "user", "text": message }));
     review.push(json!({ "role": "assistant", "text": reply }));
-    if review.len() > 24 {
-        review.drain(..review.len() - 24);
+    if review.len() > MAX_REVIEW_MESSAGES {
+        review.drain(..review.len() - MAX_REVIEW_MESSAGES);
     }
     review
 }

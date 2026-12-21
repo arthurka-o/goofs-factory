@@ -13,6 +13,7 @@ use super::contract::Contract;
 #[serde(rename_all = "snake_case")]
 pub enum JobStage {
     Interpreting,
+    Brainstorming,
     AwaitingContract,
     Accepting,
     Building,
@@ -30,6 +31,7 @@ impl JobStage {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Interpreting => "interpreting",
+            Self::Brainstorming => "brainstorming",
             Self::AwaitingContract => "awaiting_contract",
             Self::Accepting => "accepting",
             Self::Building => "building",
@@ -47,6 +49,7 @@ impl JobStage {
     pub fn parse(value: &str) -> Option<Self> {
         match value {
             "interpreting" => Some(Self::Interpreting),
+            "brainstorming" => Some(Self::Brainstorming),
             "awaiting_contract" => Some(Self::AwaitingContract),
             "accepting" => Some(Self::Accepting),
             "building" => Some(Self::Building),
@@ -91,7 +94,8 @@ pub fn can_transition(from: JobStage, to: JobStage) -> bool {
     match from {
         JobStage::Interpreting => matches!(
             to,
-            JobStage::AwaitingContract
+            JobStage::Brainstorming
+                | JobStage::AwaitingContract
                 | JobStage::Answered
                 | JobStage::Blocked
                 | JobStage::Failed
@@ -118,7 +122,9 @@ pub fn can_transition(from: JobStage, to: JobStage) -> bool {
                 | JobStage::Cancelled
                 | JobStage::Interrupted
         ),
-        JobStage::Blocked => matches!(to, JobStage::Interpreting | JobStage::Cancelled),
+        JobStage::Brainstorming | JobStage::Blocked => {
+            matches!(to, JobStage::Interpreting | JobStage::Cancelled)
+        }
         JobStage::Interrupted => matches!(
             to,
             JobStage::Interpreting

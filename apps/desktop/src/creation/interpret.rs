@@ -15,6 +15,7 @@ use super::contract::{
 #[derive(Clone, Copy)]
 pub enum AnswerKind {
     Create,
+    Delta,
     Revise,
     Review,
 }
@@ -43,6 +44,9 @@ pub struct InterpretAnswer {
     #[serde(default)]
     #[schemars(!default)]
     pub outcome: String,
+    /// Two creative directions or a follow-up for a new goof.
+    #[serde(default)]
+    pub reply: Option<String>,
     /// Short Title Case goof name for contract.
     #[serde(default)]
     pub name: String,
@@ -69,6 +73,7 @@ pub struct InterpretAnswer {
 /// The normalized outcome the creation service acts on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InterpretOutcome {
+    Brainstorm(String),
     Contract {
         name: Option<String>,
         items: Vec<NewContractItem>,
@@ -250,15 +255,19 @@ fn clean_items(answer: &mut InterpretAnswer) -> GoofResult<Vec<NewContractItem>>
 pub fn answer_schema(kind: AnswerKind) -> serde_json::Value {
     use super::contract::{MAX_ACTIVE_ITEMS, MAX_GENERATED_NAME_CHARS};
     let mut schema = match kind {
-        AnswerKind::Create => schemars::schema_for!(InterpretAnswer),
+        AnswerKind::Create | AnswerKind::Delta => schemars::schema_for!(InterpretAnswer),
         AnswerKind::Revise | AnswerKind::Review => schemars::schema_for!(RevisionAnswer),
     }
     .to_value();
     let outcomes: &[&str] = match kind {
-        AnswerKind::Create => &["contract", "narrow", "blocked"],
+        AnswerKind::Create => &["brainstorm", "contract", "narrow", "blocked"],
+        AnswerKind::Delta => &["contract", "narrow", "blocked"],
         AnswerKind::Revise => &["answer", "delta", "narrow", "blocked"],
         AnswerKind::Review => &["answer", "delta", "clarify"],
     };
+    if matches!(kind, AnswerKind::Create) {
+        schema["properties"]["reply"]["maxLength"] = 1000.into();
+    }
     schema["properties"]["outcome"]["enum"] = serde_json::json!(outcomes);
     schema["properties"]["name"]["maxLength"] = MAX_GENERATED_NAME_CHARS.into();
     if let Some(items) = schema.pointer_mut("/properties/items") {
@@ -267,7 +276,7 @@ pub fn answer_schema(kind: AnswerKind) -> serde_json::Value {
     schema
 }
 
-/// Normalizes a raw interpret answer into one of the three flow outcomes.
+/// Normalizes a raw interpret answer into a creation outcome.
 pub fn normalize(mut answer: InterpretAnswer) -> GoofResult<InterpretOutcome> {
     let outcome = answer.outcome.trim().to_ascii_lowercase();
     let missing = answer
@@ -279,6 +288,20 @@ pub fn normalize(mut answer: InterpretAnswer) -> GoofResult<InterpretOutcome> {
     let name = clean_generated_name(Some(answer.name.as_str()));
     let viewer_overlay = answer.viewer_overlay;
     match outcome.as_str() {
+        "brainstorm" => {
+            let reply = non_empty(
+                answer.reply.as_deref(),
+                "reply",
+                "a brainstorm needs a reply",
+            )?;
+            if reply.chars().count() > 1000 || !answer.items.is_empty() {
+                return Err(GoofError::new(
+                    "invalid_interpret",
+                    "a brainstorm requires a short reply and no contract items",
+                ));
+            }
+            Ok(InterpretOutcome::Brainstorm(reply))
+        }
         "contract" | "build" => Ok(InterpretOutcome::Contract {
             name,
             items: clean_items(&mut answer)?,
@@ -323,7 +346,7 @@ pub fn normalize(mut answer: InterpretAnswer) -> GoofResult<InterpretOutcome> {
         }
         _ => Err(GoofError::new(
             "invalid_interpret",
-            "outcome must be contract, narrow or blocked",
+            "outcome must be brainstorm, contract, narrow or blocked",
         )
         .with_path("outcome")),
     }

@@ -93,6 +93,28 @@ export default async function run() {
       "invalid_state"
     );
 
+    const idea = await desktop.rpc("creation.start", { description: "Give me some ideas" });
+    const pitch = (reply, items = []) => desktop.rpc("creation.applyInterpret", {
+      jobId: idea.id, answer: { outcome: "brainstorm", reply, items },
+    });
+    await expectRpcError(pitch(" "), "invalid_interpret");
+    await expectRpcError(pitch("x".repeat(1001)), "invalid_interpret");
+    await expectRpcError(pitch("Pick one", [{ text: "Send a message." }]), "invalid_interpret");
+    const ideas = await pitch("Should chat play a game or help manage questions?");
+    assert(ideas.stage === "brainstorming" && !ideas.contract, "a pitch grants no behaviour");
+    const choice = "The second one, a private question queue.";
+    let conversation = ideas;
+    for (let turn = 1; turn <= 14; turn++) {
+      await desktop.rpc("creation.feedback", { jobId: idea.id, message: turn === 1 ? choice : "Variation " + turn });
+      conversation = await pitch("Option " + turn);
+    }
+    const history = conversation.result.review.map(m => m.text);
+    assertEqual(history.length, 24, "long brainstorms keep a bounded context");
+    assertEqual(history.slice(1, 4), [ideas.result.review[1].text, choice, "Option 1"], "the initial choice stays with its pitches");
+    assertEqual(history.slice(-2), ["Variation 14", "Option 14"], "the latest exchange survives trimming");
+    await desktop.rpc("creation.cancel", { jobId: idea.id });
+    await expectRpcError(desktop.rpc("creation.feedback", { jobId: idea.id, message: "game" }), "invalid_state");
+
     const narrowJob = await desktop.rpc("creation.start", { description: "Record my screen" });
     const narrowed = await desktop.rpc("creation.applyInterpret", {
       jobId: narrowJob.id,
@@ -132,7 +154,7 @@ export default async function run() {
     assert(restored.contract.viewerOverlay === false, "the approved viewer setting survives edits and restart");
 
     const listed = await desktop.rpc("creation.list");
-    assertEqual(listed.jobs.length, 4, "every creation job is listed after restart");
+    assertEqual(listed.jobs.length, 5, "every creation job is listed after restart");
     const events = await desktop.rpc("creation.events", { jobId: started.id });
     assert(
       ["job_created", "contract_ready", "contract_edited", "contract_approved", "acceptance_frozen"].every((kind) =>
