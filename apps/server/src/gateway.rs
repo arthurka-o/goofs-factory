@@ -590,6 +590,7 @@ enum UpstreamOutput {
         finish: GatewayFinishReason,
         input_tokens: Option<i64>,
         output_tokens: Option<i64>,
+        cache: CacheReport,
     },
     Tts {
         audio_url: String,
@@ -713,6 +714,44 @@ struct LlmUsage {
     prompt_tokens: Option<i64>,
     #[serde(default)]
     completion_tokens: Option<i64>,
+    #[serde(default)]
+    prompt_tokens_details: Option<Value>,
+    #[serde(default)]
+    prompt_cache_hit_tokens: Option<Value>,
+}
+
+enum CacheReport {
+    Absent,
+    Tokens(i64),
+    Invalid(&'static str),
+}
+
+impl LlmUsage {
+    /// Reads optional cache metadata without failing the answer on a malformed field.
+    fn cache_report(&self) -> CacheReport {
+        let details = self
+            .prompt_tokens_details
+            .as_ref()
+            .and_then(|details| details.get("cached_tokens"));
+        let mut malformed = false;
+        for value in [details, self.prompt_cache_hit_tokens.as_ref()]
+            .into_iter()
+            .flatten()
+        {
+            if value.is_null() {
+                continue;
+            }
+            match value.as_i64() {
+                Some(tokens) => return CacheReport::Tokens(tokens),
+                None => malformed = true,
+            }
+        }
+        if malformed {
+            CacheReport::Invalid("non_integer")
+        } else {
+            CacheReport::Absent
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -1418,7 +1457,13 @@ async fn finish_call(
     let meta = LedgerMeta::from_request(account_id, request);
     let settled = match outcome {
         Outcome::Finished(Ok(upstream)) => match build_result(request, upstream, ctx.native) {
-            Ok((result, units, vendor_reported)) => {
+            Ok(BuiltResult {
+                result,
+                units,
+                vendor_reported,
+                cached_input_tokens,
+                cache_invalid,
+            }) => {
                 settle(
                     state,
                     reservation,
@@ -1435,6 +1480,12 @@ async fn finish_call(
                     "vendorReported".to_string(),
                     json!(vendor_reported.is_some()),
                 );
+                if let Some(cached) = cached_input_tokens {
+                    extra.insert("cachedInputTokens".to_string(), json!(cached));
+                }
+                if let Some(reason) = cache_invalid {
+                    extra.insert("cacheInvalid".to_string(), json!(reason));
+                }
                 emit_response(state, ctx, request, &result, Some(&reservation.id), extra);
                 return Ok(result);
             }
@@ -2208,13 +2259,27 @@ fn build_error(category: &'static str, reason: &'static str) -> BuildError {
     }
 }
 
+struct BuiltResult {
+    result: GatewayResult,
+    units: i64,
+    vendor_reported: Option<i64>,
+    cached_input_tokens: Option<i64>,
+    cache_invalid: Option<&'static str>,
+}
+
+struct VendorFigure {
+    units: Option<i64>,
+    cached_input_tokens: Option<i64>,
+    cache_invalid: Option<&'static str>,
+}
+
 /// Turns a vendor response into the contract result, the units to charge and the vendor figure.
 fn build_result(
     request: &GatewayRequest,
     upstream: UpstreamOutput,
     native: bool,
-) -> Result<(GatewayResult, i64, Option<i64>), BuildError> {
-    let (output, usage, units, vendor_reported, finish_reason) = match (upstream, &request.input) {
+) -> Result<BuiltResult, BuildError> {
+    let (output, usage, units, vendor, finish_reason) = match (upstream, &request.input) {
         (
             UpstreamOutput::Llm {
                 text,
@@ -2222,6 +2287,7 @@ fn build_result(
                 finish,
                 input_tokens,
                 output_tokens,
+                cache,
             },
             GatewayInput::LlmComplete { messages, tools },
         ) => {
@@ -2229,6 +2295,16 @@ fn build_result(
             let input = input_tokens.unwrap_or_else(|| {
                 estimate_llm_input(messages, tools.as_deref().unwrap_or_default())
             });
+            let (cached_input_tokens, cache_invalid) = match cache {
+                CacheReport::Tokens(tokens) if tokens < 0 => (Some(tokens), Some("negative")),
+                CacheReport::Tokens(_) if input_tokens.is_none() => (None, None),
+                CacheReport::Tokens(tokens) if tokens > input => {
+                    (Some(tokens), Some("above_prompt"))
+                }
+                CacheReport::Tokens(tokens) => (Some(tokens), None),
+                CacheReport::Invalid(reason) => (None, Some(reason)),
+                CacheReport::Absent => (None, None),
+            };
             let output_tokens = output_tokens.unwrap_or_else(|| {
                 let tool_chars: usize = tool_calls.iter().map(tool_call_chars).sum();
                 estimate_tokens(&text) + (tool_chars as i64 + 2) / 3
@@ -2265,7 +2341,11 @@ fn build_result(
                     estimated,
                 },
                 units,
-                (!estimated).then_some(units),
+                VendorFigure {
+                    units: (!estimated).then_some(units),
+                    cached_input_tokens,
+                    cache_invalid,
+                },
                 finish,
             )
         }
@@ -2293,7 +2373,11 @@ fn build_result(
                     estimated,
                 },
                 units,
-                (!estimated).then_some(units),
+                VendorFigure {
+                    units: (!estimated).then_some(units),
+                    cached_input_tokens: None,
+                    cache_invalid: None,
+                },
                 GatewayFinishReason::Stop,
             )
         }
@@ -2322,7 +2406,13 @@ fn build_result(
             validation: Some(validation_extra(&error, Some(request), Some(&result))),
         });
     }
-    Ok((result, units, vendor_reported))
+    Ok(BuiltResult {
+        result,
+        units,
+        vendor_reported: vendor.units,
+        cached_input_tokens: vendor.cached_input_tokens,
+        cache_invalid: vendor.cache_invalid,
+    })
 }
 
 fn vendor_url(
@@ -2506,9 +2596,13 @@ async fn call_llm(
         Some("length") => GatewayFinishReason::Length,
         _ => GatewayFinishReason::Stop,
     };
-    let (input_tokens, output_tokens) = match usage {
-        Some(usage) => (usage.prompt_tokens, usage.completion_tokens),
-        None => (None, None),
+    let (input_tokens, output_tokens, cache) = match usage {
+        Some(usage) => (
+            usage.prompt_tokens,
+            usage.completion_tokens,
+            usage.cache_report(),
+        ),
+        None => (None, None, CacheReport::Absent),
     };
     Ok(UpstreamOutput::Llm {
         text,
@@ -2516,6 +2610,7 @@ async fn call_llm(
         finish,
         input_tokens,
         output_tokens,
+        cache,
     })
 }
 

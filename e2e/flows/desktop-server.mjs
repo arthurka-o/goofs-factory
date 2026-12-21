@@ -5,7 +5,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { repoRoot, startDesktop } from "../lib/desktop.mjs";
-import { assert, expectRpcError, freePort, readJson, sha256Hex, waitFor } from "../lib/util.mjs";
+import { assert, assertEqual, expectRpcError, freePort, readJson, sha256Hex, waitFor } from "../lib/util.mjs";
 
 const b64url = (buffer) => buffer.toString("base64url");
 
@@ -464,6 +464,51 @@ export default async function run() {
       "the CLI joins the local gateway record despite a partial trailing line");
     assert(!report.stdout.includes("excluded-sentinel") && !report.stdout.includes("creation.brief") &&
       !report.stdout.includes(agentCalls[0].payload.requestId), "the report excludes private fields, private files and other sessions");
+
+    const cacheRoot = mkdtempSync(join(tmpdir(), "goofs-e2e-cache-"));
+    const cacheDir = join(cacheRoot, "diagnostics");
+    mkdirSync(cacheDir);
+    const cacheStamp = Math.floor(Date.now() / 86_400_000);
+    const cacheJob = "1".repeat(32);
+    const cacheSession = "2".repeat(32);
+    const cacheRequest = "3".repeat(32);
+    const cacheRows = [
+      { tsMs: 1, event: "creation.stage", jobId: cacheJob, sessionId: cacheSession },
+      { tsMs: 2, event: "gateway.response", route: "/v1/gateway", sessionId: cacheSession, requestId: cacheRequest, inputTokens: 100, cachedInputTokens: 40, model: "model-a" },
+      { tsMs: 3, event: "model.response", sessionId: cacheSession, requestId: cacheRequest, inputTokens: 100, model: "desktop-model", stage: "build" },
+      { tsMs: 4, event: "gateway.response", route: "/v1/gateway", sessionId: cacheSession, requestId: cacheRequest, inputTokens: 100, cachedInputTokens: 40, replayed: true },
+      { tsMs: 5, event: "gateway.response", route: "/v1/gateway", sessionId: cacheSession, requestId: "4".repeat(32), inputTokens: 50, cachedInputTokens: 0, model: "model-a", stage: "build" },
+      { tsMs: 6, event: "gateway.response", route: "/v1/gateway", sessionId: cacheSession, requestId: "5".repeat(32), inputTokens: 999, model: "model-b", stage: "repair" },
+      { tsMs: 7, event: "gateway.response", route: "/v1/gateway", sessionId: cacheSession, requestId: "6".repeat(32), inputTokens: 10, cachedInputTokens: 30, cacheInvalid: "above_prompt", model: "model-b", stage: "repair" },
+      { tsMs: 8, event: "gateway.response", route: "/v1/gateway", sessionId: cacheSession, requestId: "7".repeat(32), inputTokens: 20, cachedInputTokens: -5, model: "__proto__" },
+      { tsMs: 9, event: "gateway.response", route: "/v1/gateway", sessionId: cacheSession, requestId: "8".repeat(32), inputTokens: 30, cachedInputTokens: 12.5, model: "model-c" },
+      { tsMs: 10, event: "gateway.response", route: "/v1/gateway", sessionId: cacheSession, requestId: "9".repeat(32), characters: 12 },
+    ];
+    writeFileSync(join(cacheDir, `events-${cacheStamp}.jsonl`), cacheRows.map(row => JSON.stringify(row)).join("\n") + "\n");
+    const cacheRun = spawnSync(process.execPath, ["scripts/debug.mjs", "diagnostics", cacheJob, "--profile", cacheRoot, "--server-dir", cacheDir],
+      { cwd: repoRoot, encoding: "utf8" });
+    assert(cacheRun.status === 0, "the diagnostics CLI reads the cache fixture: " + cacheRun.stderr);
+    const cacheReport = JSON.parse(cacheRun.stdout);
+    assertEqual(cacheReport.cache.calls, 6, "cache summary counts each request once");
+    assertEqual(cacheReport.cache.reportedCalls, 5, "cache summary counts reported calls");
+    assertEqual(cacheReport.cache.invalidCalls, 3, "cache summary flags invalid counts");
+    assertEqual(cacheReport.cache.unknownCalls, 1, "an absent cache report is unknown");
+    assertEqual(cacheReport.cache.replayedRows, 1, "cache summary skips replays");
+    assertEqual(cacheReport.cache.collapsedRows, 1, "cache summary collapses repeated request rows");
+    assertEqual(cacheReport.cache.promptInputTokens, 150, "invalid counts leave the hit rate denominator");
+    assertEqual(cacheReport.cache.cachedInputTokens, 40, "invalid counts leave the hit rate numerator");
+    assertEqual(cacheReport.cache.hitRate, 40 / 150, "hit rate covers valid cached over prompt input");
+    assertEqual(cacheReport.cache.reportingCoverage, 5 / 6, "reporting coverage includes invalid reports");
+    assert(Array.isArray(cacheReport.cache.byModel) && Array.isArray(cacheReport.cache.byStage), "aggregates are entry arrays");
+    const modelA = cacheReport.cache.byModel.find((entry) => entry.model === "model-a");
+    assertEqual(modelA?.hitRate, 40 / 150, "the model aggregate uses the gateway model");
+    assert(cacheReport.cache.byModel.every((entry) => entry.model !== "desktop-model"), "a desktop model label does not override the gateway model");
+    const stageBuild = cacheReport.cache.byStage.find((entry) => entry.stage === "build");
+    assertEqual(stageBuild?.promptInputTokens, 150, "the stage aggregate uses the desktop stage");
+    const protoModel = cacheReport.cache.byModel.find((entry) => entry.model === "__proto__");
+    assertEqual(protoModel?.invalidCalls, 1, "a prototype-like model name stays a plain entry");
+    assertEqual({}.invalidCalls, undefined, "a model name cannot pollute prototypes");
+    rmSync(cacheRoot, { recursive: true, force: true });
 
     await fetch(base + "/test/expire-session", { method: "POST" });
     const expiredSession = await desktop.rpc("account.sync");

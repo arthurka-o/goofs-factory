@@ -321,6 +321,12 @@ async fn fake_llm(State(state): State<Arc<AppState>>, req: Request) -> Response 
     if let Some(delay) = behavior.delay {
         tokio::time::sleep(delay).await;
     }
+    let prompt_text = request
+        .messages
+        .iter()
+        .map(|message| message.content.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
     let prompt_tokens: i64 = request
         .messages
         .iter()
@@ -345,8 +351,25 @@ async fn fake_llm(State(state): State<Arc<AppState>>, req: Request) -> Response 
         body["usage"] =
             json!({ "prompt_tokens": prompt_tokens + 1_000_000, "completion_tokens": 1_000_000 });
     } else if !behavior.no_usage {
-        body["usage"] =
+        let mut usage =
             json!({ "prompt_tokens": prompt_tokens, "completion_tokens": completion_tokens });
+        if prompt_text.contains("cache_no_prompt") {
+            usage = json!({
+                "completion_tokens": completion_tokens,
+                "prompt_tokens_details": { "cached_tokens": prompt_tokens },
+            });
+        } else if prompt_text.contains("cache_malformed") {
+            usage["prompt_tokens_details"] = json!({ "cached_tokens": "not-a-count" });
+        } else if prompt_text.contains("cache_above_prompt") {
+            usage["prompt_tokens_details"] = json!({ "cached_tokens": prompt_tokens + 100 });
+        } else if prompt_text.contains("cache_negative") {
+            usage["prompt_tokens_details"] = json!({ "cached_tokens": -5 });
+        } else if request.model.eq_ignore_ascii_case("DeepSeek-Flash") {
+            usage["prompt_cache_hit_tokens"] = json!(prompt_tokens / 3);
+        } else {
+            usage["prompt_tokens_details"] = json!({ "cached_tokens": prompt_tokens / 2 });
+        }
+        body["usage"] = usage;
     }
     Json(body).into_response()
 }

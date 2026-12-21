@@ -344,6 +344,12 @@ pub struct LlmResponse {
     pub model: String,
     pub text: String,
     pub usage: UsageEstimate,
+    /// Provider-reported cached prompt tokens; local diagnostics only.
+    #[serde(skip)]
+    pub cached_input_tokens: Option<u64>,
+    /// Why a provider cache figure is unusable; local diagnostics only.
+    #[serde(skip)]
+    pub cache_invalid: Option<&'static str>,
     #[serde(default)]
     pub finish_reason: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -730,6 +736,12 @@ impl LlmService {
                         "elapsedMs": started.elapsed().as_millis() as u64,
                     }),
                 );
+                if let Some(cached) = response.cached_input_tokens {
+                    fields["cachedInputTokens"] = serde_json::json!(cached);
+                }
+                if let Some(reason) = response.cache_invalid {
+                    fields["cacheInvalid"] = serde_json::json!(reason);
+                }
                 crate::diagnostics::record("model.response", fields);
                 Ok(response)
             }
@@ -968,6 +980,8 @@ impl LlmService {
                 model,
                 text,
                 usage,
+                cached_input_tokens: None,
+                cache_invalid: None,
                 finish_reason: finish_reason.to_string(),
                 tool_calls,
             })
@@ -1010,7 +1024,8 @@ impl LlmService {
             })?;
             let finish_reason = read_vendor_finish_reason(vendor, &body);
             let tool_calls = read_vendor_tool_calls(vendor, &body)?;
-            let (text, usage) = read_vendor_answer(vendor, &body, estimated, &tool_calls);
+            let (text, usage, cached_input_tokens, cache_invalid) =
+                read_vendor_answer(vendor, &body, estimated, &tool_calls);
             let text = text.unwrap_or_default();
             if text.trim().is_empty() && tool_calls.is_empty() {
                 return Err(LlmError::Vendor(
@@ -1021,6 +1036,8 @@ impl LlmService {
                 model,
                 text,
                 usage,
+                cached_input_tokens,
+                cache_invalid,
                 finish_reason,
                 tool_calls,
             })
@@ -1126,6 +1143,8 @@ impl FakeLlmClient {
                 input_units: conversation.to_request().estimate().input_units,
                 output_units: estimate_tokens(&text),
             },
+            cached_input_tokens: None,
+            cache_invalid: None,
             text,
             finish_reason: "stop".to_string(),
             tool_calls: Vec::new(),
@@ -1474,7 +1493,12 @@ fn read_vendor_answer(
     body: &serde_json::Value,
     estimated: UsageEstimate,
     calls: &[LlmToolCall],
-) -> (Option<String>, UsageEstimate) {
+) -> (
+    Option<String>,
+    UsageEstimate,
+    Option<u64>,
+    Option<&'static str>,
+) {
     let text = match vendor {
         LlmVendor::Anthropic => body
             .get("content")
@@ -1497,14 +1521,13 @@ fn read_vendor_answer(
             .map(|content| content.to_string()),
     };
     let usage = body.get("usage");
-    let input = usage
-        .and_then(|usage| {
-            usage
-                .get("prompt_tokens")
-                .or_else(|| usage.get("input_tokens"))
-                .and_then(|value| value.as_u64())
-        })
-        .unwrap_or(estimated.input_units);
+    let reported_input = usage.and_then(|usage| {
+        usage
+            .get("prompt_tokens")
+            .or_else(|| usage.get("input_tokens"))
+            .and_then(|value| value.as_u64())
+    });
+    let input = reported_input.unwrap_or(estimated.input_units);
     let output = usage
         .and_then(|usage| {
             usage
@@ -1513,12 +1536,33 @@ fn read_vendor_answer(
                 .and_then(|value| value.as_u64())
         })
         .unwrap_or_else(|| estimate_output(text.as_deref(), calls));
+    let cache_value = usage.and_then(|usage| {
+        usage
+            .get("prompt_tokens_details")
+            .and_then(|details| details.get("cached_tokens"))
+            .or_else(|| usage.get("prompt_cache_hit_tokens"))
+    });
+    let (cached, cache_invalid) = match cache_value {
+        None => (None, None),
+        Some(value) if value.is_null() => (None, None),
+        Some(value) => match value.as_u64() {
+            Some(tokens) => match reported_input {
+                Some(input) if tokens <= input => (Some(tokens), None),
+                Some(_) => (Some(tokens), Some("above_prompt")),
+                None => (None, None),
+            },
+            None if value.as_i64().is_some() => (None, Some("negative")),
+            None => (None, Some("non_integer")),
+        },
+    };
     (
         text,
         UsageEstimate {
             input_units: input,
             output_units: output,
         },
+        cached,
+        cache_invalid,
     )
 }
 
@@ -1651,6 +1695,8 @@ fn fake_response(model: &str, request: &LlmRequest, messages: &[LlmMessage]) -> 
             input_units: request.estimate().input_units,
             output_units: estimate_tokens(&text),
         },
+        cached_input_tokens: None,
+        cache_invalid: None,
         text,
         finish_reason: "stop".to_string(),
         tool_calls: Vec::new(),

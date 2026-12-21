@@ -224,11 +224,13 @@ export default async function run() {
     assertEqual(llmRow.reservedUnits, reserve.units, "the diagnostic records the reserved units");
     assertEqual(llmRow.settledUnits, settle.units, "the diagnostic records the settled units");
     assertEqual(llmRow.vendorReported, true, "the diagnostic records vendor-reported usage");
+    assertEqual(llmRow.cachedInputTokens, Math.floor(llmRow.inputTokens / 2), "the diagnostic keeps the provider-reported cached input tokens");
     assert(Number.isInteger(llmRow.elapsedMs) && llmRow.elapsedMs >= 0, "the diagnostic records elapsed time");
     const replayRow = diagnosticsRows()
       .filter((row) => row.event === "gateway.response" && row.requestId === llmBody.requestId).at(-1);
     assertEqual(replayRow.replayed, true, "the replay is marked in the diagnostics");
     assertEqual(replayRow.logRef, undefined, "a replay records no new reservation");
+    assertEqual(replayRow.cachedInputTokens, undefined, "a replay repeats no provider cache figure");
     const ledgerCountAfterReplay = ledger.body.entries.length;
 
     const nativeCall = (key, history, path = "/v2/gateway/llm/complete") => request("POST", path, {
@@ -254,6 +256,49 @@ export default async function run() {
     assert(paired.body.usage.estimated && paired.body.usage.inputTokens > native.body.usage.inputTokens, "fallback usage includes history");
     const legacy = await nativeCall("legacy", [], "/v1/gateway/llm/complete");
     assert(legacy.status === 200 && !("id" in legacy.body.output.toolCalls[0]), "legacy responses preserve their strict schema");
+    const deepseek = await request("POST", "/v2/gateway/llm/complete", {
+      headers: liveAuth,
+      body: {
+        ...llmBody, model: "DeepSeek-Flash",
+        requestId: "req-cache-deepseek", idempotencyKey: "idem-cache-deepseek",
+        input: { _tag: "llm.complete", messages: [{ role: "user", content: "cache shape" }] },
+      },
+    });
+    assertEqual(deepseek.status, 200, "native route accepts a plain DeepSeek turn");
+    const noUsage = await request("POST", "/v1/gateway", {
+      headers: liveAuth,
+      body: { ...llmBody, model: "fake-llm-no-usage", requestId: "req-cache-no-usage", idempotencyKey: "idem-cache-no-usage" },
+    });
+    assertEqual(noUsage.status, 200, "a vendor answer without usage still completes");
+    const cacheCall = async (key, sentinel) => {
+      const requestId = "req-cache-" + key;
+      const answer = await request("POST", "/v1/gateway", {
+        headers: liveAuth,
+        body: {
+          ...llmBody, requestId, idempotencyKey: "idem-cache-" + key,
+          input: { ...llmBody.input, messages: [{ role: "user", content: sentinel }] },
+        },
+      });
+      assertEqual(answer.status, 200, "cache metadata never fails the call: " + key);
+      return diagnosticRow(diagnosticsRows(), "gateway.response", requestId);
+    };
+    const aboveRow = await cacheCall("above", "cache_above_prompt");
+    assert(aboveRow, "the above-prompt cache answer is in the diagnostics");
+    assertEqual(aboveRow.cacheInvalid, "above_prompt", "a cached count above the prompt is flagged");
+    assertEqual(aboveRow.cachedInputTokens, aboveRow.inputTokens + 100, "the flagged count is kept as metadata");
+    const negativeRow = await cacheCall("negative", "cache_negative");
+    assert(negativeRow, "the negative cache answer is in the diagnostics");
+    assertEqual(negativeRow.cachedInputTokens, -5, "a negative cached count is kept as metadata");
+    assertEqual(negativeRow.cacheInvalid, "negative", "a negative cached count is flagged");
+    const malformedRow = await cacheCall("malformed", "cache_malformed");
+    assert(malformedRow, "the malformed cache answer is in the diagnostics");
+    assertEqual(malformedRow.cachedInputTokens, undefined, "a malformed cached count carries no number");
+    assertEqual(malformedRow.cacheInvalid, "non_integer", "a malformed cached count is flagged");
+    const noPromptRow = await cacheCall("no-prompt", "cache_no_prompt");
+    assert(noPromptRow, "the omitted-prompt cache answer is in the diagnostics");
+    assertEqual(noPromptRow.cachedInputTokens, undefined, "an omitted prompt count drops the cache figure");
+    assertEqual(noPromptRow.cacheInvalid, undefined, "an omitted prompt count is not a malformed count");
+    assertEqual(noPromptRow.estimated, true, "an omitted prompt count is estimated");
     const nativeRows = diagnosticsRows();
     const nativeRow = diagnosticRow(nativeRows, "gateway.response", "req-native-first");
     assert(nativeRow, "the native tool answer is in the diagnostics");
@@ -280,6 +325,13 @@ export default async function run() {
     assertEqual(legacyRow.effort, "default", "the legacy route records the configured effort");
     assertEqual(legacyRow.toolNames, ["fixture_write"], "the legacy diagnostic names the returned tool");
     assertEqual(legacyRow.outputShape, "toolCalls", "the legacy diagnostic names the tool-only shape");
+    const deepseekRow = diagnosticRow(nativeRows, "gateway.response", "req-cache-deepseek");
+    assert(deepseekRow, "the DeepSeek answer is in the diagnostics");
+    assertEqual(deepseekRow.cachedInputTokens, Math.floor(deepseekRow.inputTokens / 3), "the native diagnostic keeps the DeepSeek cache hit tokens");
+    const noUsageRow = diagnosticRow(nativeRows, "gateway.response", "req-cache-no-usage");
+    assert(noUsageRow, "the no-usage answer is in the diagnostics");
+    assertEqual(noUsageRow.cachedInputTokens, undefined, "an absent cache report stays unknown, not zero");
+    assertEqual(noUsageRow.estimated, true, "a vendor answer without usage is marked estimated");
     const oversized = { ...calls[0], arguments: { path: "logic.ts", content: "x".repeat(65_537) } };
     for (const [key, history] of [
       ["oversized", [{ ...assistant, toolCalls: [...calls, { ...oversized, id: "oversized_call" }] }, result,
