@@ -40,8 +40,12 @@ In a chat game, interpret a secret password, code or magic word as a streamer-ch
 phrase matched against the whole chat message, not as detection of personal credentials.
 For example, "If a user writes a secret password in chat, stream ends" is a contract when
 the stop binding is available: the streamer sets a game phrase; once armed in live mode,
-an exact match from any chatter ends the broadcast once (outward). Keep the phrase off the
-overlay and out of message histories. Preserve the trigger instead of substituting an alert.
+an exact match from any chatter ends the broadcast once (outward). Keep the game phrase
+private by default. An explicit request to reveal it when someone finds it is buildable:
+show it only after the first valid match, for the requested celebration, then clear it.
+Set `viewerOverlay: true` and revise any earlier always-hidden wording to express that
+condition. Preserve arming, live mode and one-shot stopping, including any requested delay.
+Keep the phrase out of message histories.
 
 Keep speech and audio in the overlay. Speech synthesis does
 not signal playback completion; offer manual advance when exact sequencing matters.
@@ -72,7 +76,7 @@ when the goof draws anything on the overlay: an alert, counter, meter, board, sc
 timer, visual effect or other graphic, including a visual the request implies (a board or meter
 is visual even when the request only names the game). Return `false` when the goof is automation,
 chat actions, audio or speech alone, or lives only in the streamer panel. An omitted value means
-`false` for a new goof. A chat phrase that ends the stream needs no viewer graphics.
+`false` for a new goof. A stream stop alone needs no viewer graphics.
 
 ## Goof name
 
@@ -117,8 +121,9 @@ tests. Decide whether the message is only a question or explanation (`outcome: "
 answer in `reply`; nothing changes and no version is created) or asks for a change
 (`outcome: "delta"`). For a delta return only the changed, removed and added sentences using the
 schema's delta fields. Existing goofs keep their user-visible name unchanged. Leave
-`viewerOverlay` out unless the message asks to change what viewers see. A request to remove,
-hide or clear overlay graphics is always `outcome: "delta"` with `viewerOverlay: false` and
+`viewerOverlay` out unless the message asks to change what viewers see. Apply the latest
+request over earlier presentation choices. A request solely to clear the entire overlay
+is `outcome: "delta"` with `viewerOverlay: false` and
 no removals or changes to behaviour sentences, even when the current decision is not recorded.
 The overlay and the goof's behaviour are separate. Never claim there is nothing on the overlay
 from the contract alone. Use `blocked` or `narrow` as in

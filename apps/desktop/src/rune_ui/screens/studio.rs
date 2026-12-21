@@ -391,10 +391,9 @@ fn change_card(state: &Ui, pal: &Pal, goof: &GoofRow) -> El {
 
 fn message_bubble(pal: &Pal, body: &str) -> El {
     col().w_full().min_w(0.0).items_end().child(
-        row()
+        col()
             .max_w(560.0)
             .min_w(0.0)
-            .shrink()
             .px(10.0)
             .py(6.0)
             .radius(10.0)
