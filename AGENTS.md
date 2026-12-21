@@ -5,6 +5,8 @@ Open-source desktop app for streamer goofs. Read `docs/Desktop Plan.md` for the 
 
 ## Working here
 
+- For bug reproduction, job-ID investigations and visual QA, follow `.opencode/skills/goofs-qa/SKILL.md`.
+
 - Run `pnpm check` before pushing; it runs generated-contract drift, structural guardrails,
   TypeScript typecheck, and Rust fmt/clippy/check. A failure exits non-zero.
 - Run `pnpm e2e` for the end-to-end flows; add or extend a flow in `e2e/` when behavior changes.

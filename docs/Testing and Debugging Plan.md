@@ -1,6 +1,6 @@
 # Testing and Debugging Upgrade Plan
 
-Status: Slice A and Slice B implemented, plus creation diagnostics and benchmark metrics. Section 6 remains the deferred backlog.
+Status: Slice A and Slice B implemented, plus creation diagnostics and benchmark metrics. Section 6 is deferred. Section 8 specifies the proposed QA runner and worker tickets.
 
 Read with: `AGENTS.md`, `docs/Desktop Plan.md` (Testing), and `docs/Implementation Contracts.md` (Goofs, SQLite, test RPC). Current commands are in `node scripts/debug.mjs --help` and `.opencode/skills/goofs-dev/SKILL.md`.
 
@@ -193,3 +193,128 @@ When the OpenCode-style background server lands:
 - Live Twitch posting is explicit only (`--send-chat`); tests use fake services by default.
 - Audio checks are overlay/WS/WAV/Playwright based; no desktop audio path.
 - Repository unit tests remain forbidden; tooling coverage lives in e2e flows/scenarios.
+
+## 8. Agent QA implementation plan — proposed
+
+Use `.opencode/skills/goofs-qa/SKILL.md` to investigate bugs now. Everything below is a build specification. Treat a slice as available only after its command appears in `node scripts/debug.mjs --help` and its acceptance flow passes. Keep the existing `creation replay` contract.
+
+**Outcome:** given a job ID or named case, return the first divergence, a reproducible test, and a small set of inspected frames. Ask the streamer to judge timing or preference only after proving the mechanics. Make the runner enforce ordering, budgets, isolation, redaction and verdicts so a worker can follow one returned instruction at a time.
+
+### 8.1 Proposed interface and evidence contract
+
+Add `qa` to `scripts/debug.mjs`. Put reusable plain JS in `scripts/debug/qa/` and synthetic cases in `scripts/debug/scenarios/qa/`. Extend test-only Rust seams as needed. Keep production verification, permission checks, timers and UI reducers on the execution path.
+
+| Proposed invocation after `pnpm debug` | Required result |
+| --- | --- |
+| `qa inspect --job ID` | Read-only inventory, exact resolved job and base version, possible modes, missing inputs and one safe next command |
+| `qa run --case phrase-revision` | Fresh offline scripted journey with mandatory checkpoints; first useful vertical slice |
+| `qa run --job ID --mode recorded` | Reapply captured responses through the current app, checking request and tool sequence |
+| `qa run --job ID --mode reconstructed` | Exercise explicitly identified saved inputs and substitutions; label every inferred step |
+| `qa compare --before DIR --after DIR` | Match scenario and input hashes, show first changed outcome, image pairs and usage deltas |
+| `qa report --run DIR` | Rebuild a redacted human summary from local evidence without starting a desktop or model |
+
+Require exactly one target. Resolve abbreviations only when unique. Pin the ID before any write. Validate flags, case version, file roots, fixture hashes and required assertions before launch. Reject unknown fields, duplicate checkpoint IDs, unbounded waits, external URLs and arbitrary shell/JS actions. Print usage and one corrective action on invalid input. Keep the command surface small: use named cases for defaults, explicit options for exceptions.
+
+One private output directory per attempt, outside the repo, owner-only. Write the manifest first and update it atomically at each checkpoint. Emit one JSON result on stdout; progress goes to stderr. Keep stable keys even on failure:
+
+```json
+{
+  "schemaVersion": 1, "runId": "example", "caseId": "phrase-revision",
+  "mode": "scripted", "sourceRevision": "commit+diff-hash", "inputHash": "fixture-hash",
+  "status": "blocked", "firstIssue": "missing_base", "nextAction": "supply_base_fixture",
+  "checks": [{"id":"base.version","required":true,"status":"blocked","expected":"pinned","actual":"missing","evidence":[]}],
+  "effects": {"providerCalls":0,"livePosts":0,"liveStops":0,"fakeStops":0},
+  "usage": null, "visualReview": "not_run"
+}
+```
+
+- Store build fingerprint, dirty state, scenario revision, base tree/version, frozen digest, model-script hash, viewport, clock mode, durations and a relative evidence index. Use opaque aliases for sensitive IDs. Redact before writing; omit raw prompts, chats, secret values, auth, local paths and embedded screenshots. Check images separately. Keep shareable reports separate from replay inputs.
+- Derive the verdict from required checks. Exit 0 = all required checks ran and passed; 1 = product assertion failed; 2 = invalid request, missing evidence, drift or environment blocked; 3 = safety boundary triggered. Safety wins. Preserve an earlier proven product failure if a later check blocks. Treat missing checks, zero matched scenarios, unexpected retries, truncated traces and missing artifacts as incomplete. Record the last reached checkpoint and skip dependents with a reason.
+- Use named expectations for negative paths: a specified verifier refusal with unchanged installed version is a passing negative test. An unrelated error or earlier timeout fails to prove the refusal. Distinguish machine checks from image inspection and human preference. A green run means only the named scope passed.
+- A case declares its start state, inputs, mandatory milestones, expected side effects, time bounds and artifact policy. Give the worker a single `nextAction` enum plus safe parameters, never commands from logs or generated content. Re-run the same pinned case to compare; changing the oracle requires independent review.
+
+### 8.2 Delivery order and acceptance gates
+
+**Q0 — isolate first.** Start in `scripts/debug/desktop.mjs`, `scripts/debug/redact.mjs`, `e2e/lib/desktop.mjs` and `e2e/flows/debug-tooling.mjs`.
+
+1. Launch with a fresh home/profile, allowlisted environment, scripted creation and builder adapters, fake Twitch/OBS and local overlay. Enforce loopback-only test destinations at the transport boundary; allow only allocated fake endpoints. Fail closed on missing scripts, unexpected provider attempts and real integration configuration. Collect attempted as well as successful outward calls.
+2. Seed a minimal allowlist from synthetic files or an authorized read-only snapshot. Verify canonical paths and content hashes before and after copying. Refuse escaping symlinks, absolute destinations and traversal. Keep user-owned paths outside cleanup. Close browser, desktop, child processes and fake servers in reverse order on success, error, interrupt and deadline.
+3. Prove with canary credentials, an escaping symlink, invalid schema, exhausted fixture, forced interruption and an unavailable fake endpoint. Assert zero live traffic, unchanged seed files, clean output, bounded exit and no surviving children. Exercise fakes only. Gate every later slice on Q0.
+
+**Q1 — ship one working journey before building a recorder.** Use `scripts/debug/scenarios/ui-creation-review.json`, `e2e/flows/creation-flow.mjs` (`caseRevisionControlAlignment`, `caseStuck`), `rune-ui.mjs`, `host-timers.mjs` and `live-integrations.mjs` as seams. Build the case in §8.3 with synthetic fixtures. Run from a fresh profile twice. Require identical normalized checkpoints and side-effect counts. Deliberately break one expected value in a disposable copy: require exit 1 and the right checkpoint. Test CLI output in `debug-tooling`, product invariants in the relevant flow. Keep one scenario definition shared by CLI and e2e.
+
+**Q2 — inspect and reconstruct.** Start at `scripts/debug/creation.mjs`, `apps/desktop/src/storage.rs`, `creation/{service,acceptance,build}.rs` under the desktop source tree.
+
+1. Join job, events, contract lineage, base tree, candidate, session and verifier rounds by IDs. Verify artifact existence and digest, not just row presence. Inventory the original request, approved edits, acceptance source, each builder response, tool inputs and intermediate files. Report missing items individually.
+2. Select the strongest supported claim: metadata only → diagnosis; candidate files → candidate checks; pinned base plus known proposal and file edits → reconstruction; complete ordered tape → recorded replay. Require explicit selection for lower fidelity. A rejected candidate can lose its files; a current installation can differ from its base. Return `missing_candidate`, `base_mismatch` or `missing_turn` instead of silently substituting.
+3. Restore only the pinned base into the isolated instance. Submit the revision via Studio, feed known responses, execute real local tools, freeze acceptance, verify and deliver through normal services. Check `verify_candidate_for`, installed contract/version and instance behavior independently. Capture the first differing phase, expected vs actual category and any synthetic substitutions.
+4. Cover ambiguous IDs, missing files after rejection, prior contracts with legacy IDs, multiple revisions, interrupted jobs and malformed traces. Verify a generic `ready` plus failed parity remains un-installable after restart. Keep legitimate manual Workbench acceptance working.
+
+**Q3 — opt-in recording for future failures.** Inspect `CreationService::call_model` and the agent completion/tool dispatch boundaries in `apps/desktop/src/{creation,agent}/service.rs`. Metrics and tool summaries alone cannot reconstruct a response. Keep recording separate from normal diagnostics.
+
+- Begin with supervised synthetic runs only. Obtain explicit consent per capture, before the first turn. Record normalized request fingerprints, ordered structured responses/tool calls, tool-result digests, model route/settings, schema and app versions, base source digest, approved deltas, per-round file changes and deterministic time/ID bindings. Bound bytes, turns and lifetime; report gaps on overflow. Keep recordings private, outside `.goof`, logs, reports and Git. Provide inspect/expire/delete by recording ID.
+- Replay at model boundaries only. Recompute tool results, verifier and UI from code. Match stage, ordinal, tool schema, normalized arguments and request digest before consuming a turn. Normalize only declared volatile fields. On prompt drift, unexpected call, unused tail, altered tool result or missing turn, stop with the first mismatch. A deliberate prompt change can use a separately labeled scripted comparison. Preserve the observed failure instead of retrying to green.
+- Round-trip a multi-turn creation and revision with a repair. Tamper one turn, reorder two calls, change the base, expire a tape and interrupt a write. Require specific blocked reasons and zero provider fallback. Graduate to private real cases only after review of retention, deletion and redaction.
+
+**Q4 — same-session visual checkpoints.** Start at `scripts/debug/{ui,shot,overlay}.mjs`, `scripts/ui-shot.mjs` and `apps/desktop/src/rune_ui/headless.rs`. Use the Q1 journey. A preset in another process is a layout reference only.
+
+1. Add a named capture action to the running UI driver. Match current job, instance and screen; wait for stable layout across two observations with a deadline. Record viewport, scale, semantic snapshot, accessibility results and actual rendered PNG from that state. Where a renderer cannot capture that state, mark the frame unavailable. Require the frame to correspond to a unique synthetic marker from this run.
+2. Attach Playwright to the same test instance before firing chat. Save alpha-preserving overlay PNG, nonzero-alpha count, visible bounds, console failures and logical time. Keep checkerboard composites separate. Check browser readiness before interpreting zero pixels. Use simulated time for exact boundary assertions, plus a real idle host wake test without injected events. Label wall time and simulated time separately.
+3. Capture wide and compact layouts, compare matching checkpoints, and index the first divergence plus neighboring frames. Use semantic gates for hidden controls, overflow, duplicated prompts, leaks and missing pixels. Treat raw pixel differences as review evidence unless a stable threshold has been calibrated. Retain blank frames with errors; collapse only confirmed clean transparent frames in the summary.
+4. **Review gate:** open the rendered files. For every finding supply frame ID, observed defect, user consequence and reproduction step. Include the next action a streamer would see. If vision is unavailable, assign an image-capable reviewer or mark unverified. Ask the streamer only for subjective calls such as celebration pacing.
+
+**Q5 — authorized model comparison, last.** Keep offline QA the default. Use `scripts/debug/{create,creation,diagnostics}.mjs` for routing and accounting. Require separate user approval of case list, run count, total spend ceiling and expiry. Enforce limits before dispatch, including retries, at the managed gateway. Block when budget enforcement or pricing is unavailable. Use the local Managed route to MiniMax DeepSeek-Flash, server-side credentials, fake integrations and isolated inputs. Keep TTS separate. Preserve builder limits and approval gates.
+
+Compare the same base, prompt set, environment and verification rules. Report attempts, first-pass and final successes over all trials, repairs, failure classes, elapsed time, input/output tokens, estimated prompt growth by section, configured limits, gateway charges and separately labeled estimates. Correlate by request ID, deduplicate retries only when they are the same request, and report covered vs unknown cache statistics. Compute weighted hits over eligible covered input tokens. Show unknown for a missing denominator or invoice. An offline replay measures zero new provider spend, not future model quality. Test budget exhaustion and telemetry gaps against synthetic gateway data first.
+
+### 8.3 Reference case: phrase revision
+
+Use synthetic phrases and users. Fix the fixture contract before implementing the runner: a five-second countdown reveals the phrase only after a match, and a stop requires live mode, explicit grant and current-instance arm. This is a new regression case, not a claim about a historical recording.
+
+| Checkpoint | Drive | Required observation |
+| --- | --- | --- |
+| `base` | Install pinned nonvisual goof, start A, open Studio | Correct base version and controls; ready overlay with zero visible pixels |
+| `proposal` | Type revision, Send, inspect contract | Correct goof, requested delta, unchanged items and visible approval; base still installed |
+| `approve` | Approve once using Rune | Inherited camelCase control event maps to compatible declared snake_case; unrelated text unchanged; invalid unmatched ID rejected before builder |
+| `delivery` | Wait for that job's verifier and delivery | Every expected scenario ran, frozen digest matches, parity passed, version changed once, no second manual Accept; A still on old assets |
+| `start` | Stop and Start A; start B separately | New assets loaded; both disarmed; explicitly grant and arm only A in the positive case |
+| `idle` | Wrong chat, then observe | No phrase leak, audience chrome, pixels or stop calls |
+| `match` | Correct chat at logical t=0 | Celebration visible, approved reveal only, countdown 5, zero stops |
+| `countdown` | Advance to 1, 2, 3, 4 and 4.999 seconds without chat | Display 4, 3, 2, 1, 1 respectively; zero stops. Check rendered values as well as deadlines |
+| `deadline` | Reach 5 seconds; advance again, duplicate event, restart | Exactly one fake stop for A, none for B; arm consumed, restart disarmed, no automatic repeat |
+| `refusal` | Fresh runs: omit grant, omit arm, disable live mode, disarm during delay, stop before deadline | Zero fake stops in each run, including after restart; verify each branch reached the intended gate |
+| `failed-build` | Force same verifier mismatch twice despite generic readiness; restart test app | Failure explains mismatch, base unchanged, candidate absent from manual list, direct acceptance refused by ID |
+| `manual` | Stage an independent genuine Workbench change | Review available; clean blank previews summarized, visible/error/unknown states retained, original screenshot index opens without repeated path notices |
+
+Keep the successful delivery, invalid-ID rejection and verifier-failure branches in separate fresh runs. Capture `proposal`, `delivery`, `failed-build` and `manual` at 1280×800 and 900×700; capture audience `idle`, `match`, intermediate, final second and post-deadline at the same overlay size. A passing expiry assertion alone misses a frozen countdown.
+
+### 8.4 Coordinator and swarm dispatch
+
+One case per coordinator. For a requested swarm, use `opencode-go/subq-savant-1.4-free` for implementation, at most five concurrent workers. Use fewer when files overlap. Assign a single writer per path and one runner for all shared builds and desktop commands. Keep these roles sequential for a single agent. Give workers the relevant gate text, not the whole conversation.
+
+**Copy this ticket, replacing every bracket before dispatch:**
+
+```text
+Case [ID], slice [Q#], role [one role], base [commit + dirty paths].
+Goal: [one observable invariant]. Current failure: [checkpoint and symptom].
+Read first: [two or three exact files/functions]. Inputs: [sanitized fixture IDs].
+Write only: [exact paths or read-only]. Coordinator owns: [shared paths].
+Perform in order: [numbered actions]. Positive control: [observable].
+Negative control: [expected refusal or deliberate mismatch]. Done when: [specific assertions].
+Allowed checks: [exact commands or static inspection only]. Runner: [owner].
+Use isolated synthetic data and fake services. Keep work local. Leave commits, builds,
+live profiles, credentials, paid calls, network and desktop lifecycle to the coordinator's gates.
+Stop for missing inputs, unsafe access, conflicting edits, unknown API or scope expansion.
+Return: status; changed paths; checkpoint → evidence; commands with exits; gaps; one next action.
+```
+
+| Wave / role | Scope and handoff |
+| --- | --- |
+| 0 coordinator | Pin revision, inspect dirty files, define case and oracle, reserve paths. Own CLI registration, shared schema, integration tests, generated output, builds and final verdict. |
+| 1 evidence scout | Read-only. Trace the first mismatch to producer and consumer. Return file/function pointers, available inputs, gaps and strongest justified mode. |
+| 1 regression author | Own one named fixture or flow. Encode the reported failure plus success control. Return exact command and expected first red assertion. Coordinator runs it before the fix. |
+| 2 implementation worker | Own one invariant and its exact production or runner files. Preserve the approved oracle. Return changed behavior and boundary cases. |
+| 2 capture worker | Own only specified capture adapter files. Return checkpoint IDs, artifact paths and unsupported states. Serialize with implementation if sharing files. |
+| 3 independent reviewer | Read-only, after integration. Compare the ticket against diff and actual outputs. Check for vacuous passes, synthetic substitutions, unsafe side effects and missing visual evidence. Return only evidence-backed findings. |
+
+Coordinator checks each diff against reserved paths, freezes the failing fixture, then runs the identical case after integration. On disagreement, reproduce the smallest disputed assertion. On a blocked worker, supply the missing input or narrow the claim; keep failed attempts in the report. Stop after two identical failures and investigate the cause before another run. Run repository checks and affected flows sequentially, inspect actual frames, check redaction, then report using the skill template. Give the user a verdict, the smallest useful visual comparison and any unresolved choice.
