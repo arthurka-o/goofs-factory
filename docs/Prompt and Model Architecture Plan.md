@@ -192,6 +192,19 @@ requires `--send-chat TEXT`. Keep secrets, prompts, chat, speech and instance da
 
 ## Separate follow-up work
 
+### Compact “Ask for a change” history
+
+Extend `revision_history` in [service.rs](../apps/desktop/src/creation/service.rs) to fit a token
+budget. Keep recent turns verbatim and summarize older requests, corrections, unresolved references
+and outcomes per goof and contract lineage. Save the last covered turn so compaction resumes after
+restart. Keep the full Studio transcript and use the approved contract as the source of truth.
+
+Extend [creation-flow.mjs](../e2e/flows/creation-flow.mjs) with a follow-up that refers to a
+pre-compaction request after restart. Check isolation across goofs and distinguish proposed,
+failed and installed changes.
+
+### Runtime and product scope
+
 Provide restricted runtime structured answers, bounded per-character memories, turn cancellation,
 spend limits and overlay playback completion/skip/failure signals. A synthesized clip is not
 proof of playback. Keep game rules, casting and manual curation in generated goofs.
