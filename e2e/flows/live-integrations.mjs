@@ -91,7 +91,7 @@ async function checkCatalog(desktop, calls) {
     assert(request && !request.tools?.length, "interpretation is tool-free: " + description);
     const system = request.messages.find(m => m.role === "system").content;
     const schema = JSON.parse(system.split("Return a JSON object matching this schema:\n").at(-1));
-    assertEqual(schema.properties.outcome.enum, ["contract", "narrow", "blocked"], "creation outcomes");
+    assertEqual(schema.properties.outcome.enum, ["brainstorm", "contract", "narrow", "blocked"], "creation outcomes");
     const prompt = request.messages.find(m => m.role === "user").content;
     const bindings = JSON.parse(prompt.split("Available host bindings:\n")[1].split("\n\nAvailable TTS:")[0]);
     assert(bindings.some(b => b.id === binding && b.surface), "available capability: " + binding);
