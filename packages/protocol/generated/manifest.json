@@ -18,6 +18,10 @@
       "sha256": "01315548813387e58172df4afdbd70921254ec5b4f0b434d56f5df14fc57d573",
       "bytes": 1651
     },
+    "../harness/prompts/view-sdk.md": {
+      "sha256": "2abac49fa49183c80afcc55dbfd3b667438380e85b175d7dc7d5dd07d63e3bd5",
+      "bytes": 7804
+    },
     "../harness/prompts/view.md": {
       "sha256": "239c5e2a40795e6f9002c52c37f8ac86d7996f1e9ff241d12d201ef3f234ecb7",
       "bytes": 1354

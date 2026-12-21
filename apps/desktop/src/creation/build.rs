@@ -20,11 +20,14 @@ pub const BUILD_MAX_STEPS: u32 = 24;
 /// The total output-token budget of one build session.
 pub const BUILD_MAX_OUTPUT_TOKENS: u64 = 96_000;
 
+pub const VIEW_SDK: &str = include_str!("../../../../packages/harness/prompts/view-sdk.md");
+
 /// The staged workspace and the binary use the same release's authoring surface.
-pub fn system_prompt(revision: bool) -> String {
+pub fn system_prompt(revision: bool, view_sdk: &str) -> String {
     let policy = include_str!("../../../../packages/harness/prompts/creation/build.md");
     let reference = crate::model_broker::authoring_reference();
     let mut prompt = format!("You are the Goofs Factory goof builder.\n\n{policy}\n\n{reference}");
+    prompt.push_str(view_sdk);
     if revision {
         prompt.push_str(
             "\n\n# Revision rules\n\nYou are revising an existing goof. The workspace starts from its current source. Keep unchanged behaviour and unrelated files working. You may change logic.test.ts only for changed or new contract item ids; scenario objects for unchanged ids must stay verbatim, and removed ids must leave the test file. Every active contract item needs its scenario to pass.",
@@ -308,6 +311,21 @@ pub fn verify_candidate_for(
             },
         )?;
         let report = &checked.report;
+
+        let controls = report
+            .controls_contract
+            .as_ref()
+            .unwrap_or(&serde_json::Value::Null);
+        let parity = AuthoringManifest::read(&checked.source)
+            .and_then(|manifest| {
+                crate::instances::grants_for_digest(&report.tree_sha256, &manifest.permissions)
+            })
+            .and_then(|grants| {
+                super::acceptance::validate_live_inputs(&source, Some((controls, &grants)))
+            });
+        if let Err(error) = &parity {
+            failures.push(format!("runtime parity: {}", error.message));
+        }
         let validate_ok = report
             .checks
             .validate
@@ -384,7 +402,8 @@ pub fn verify_candidate_for(
                 ));
             }
         }
-        tests_ok = report.test_host == "ok"
+        tests_ok = parity.is_ok()
+            && report.test_host == "ok"
             && missing.is_empty()
             && report.tests.iter().all(|test| test.status == "passed");
         if !tests_ok && failures.is_empty() {

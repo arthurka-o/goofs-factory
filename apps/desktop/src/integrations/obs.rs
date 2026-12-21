@@ -33,6 +33,18 @@ const COMMAND_CAPACITY: usize = 64;
 /// Event subscriptions of one connection: scenes, inputs, filters, outputs and scene items.
 const EVENT_SUBSCRIPTIONS: u64 = (1 << 2) | (1 << 3) | (1 << 5) | (1 << 6) | (1 << 7);
 
+const PROGRAM_SCENE_CHANGED: &str = "CurrentProgramSceneChanged";
+const SCENE_LIST_CHANGED: &str = "SceneListChanged";
+const STREAM_STATE_CHANGED: &str = "StreamStateChanged";
+const RECORD_STATE_CHANGED: &str = "RecordStateChanged";
+
+pub(crate) const TRACKED_EVENTS: &[&str] = &[
+    PROGRAM_SCENE_CHANGED,
+    SCENE_LIST_CHANGED,
+    STREAM_STATE_CHANGED,
+    RECORD_STATE_CHANGED,
+];
+
 type Socket =
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
@@ -1212,13 +1224,13 @@ fn handle_event(shared: &Arc<ObsShared>, payload: &Value) {
     {
         let mut state = shared.lock();
         match event_type.as_str() {
-            "CurrentProgramSceneChanged" => {
+            PROGRAM_SCENE_CHANGED => {
                 state.current_scene = event_data
                     .get("sceneName")
                     .and_then(|value| value.as_str())
                     .map(|name| name.to_string());
             }
-            "SceneListChanged" => {
+            SCENE_LIST_CHANGED => {
                 state.scenes = event_data
                     .get("scenes")
                     .and_then(|scenes| scenes.as_array())
@@ -1233,13 +1245,13 @@ fn handle_event(shared: &Arc<ObsShared>, payload: &Value) {
                     })
                     .unwrap_or_default();
             }
-            "StreamStateChanged" => {
+            STREAM_STATE_CHANGED => {
                 state.streaming = event_data
                     .get("outputActive")
                     .and_then(|value| value.as_bool())
                     .unwrap_or(false);
             }
-            "RecordStateChanged" => {
+            RECORD_STATE_CHANGED => {
                 state.recording = event_data
                     .get("outputActive")
                     .and_then(|value| value.as_bool())

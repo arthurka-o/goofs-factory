@@ -2002,12 +2002,22 @@ Your previous answer was rejected: {}. Return only a corrected JSON object. An o
         } else {
             None
         };
+        let view_sdk = if contract.viewer_overlay == Some(false) {
+            ""
+        } else {
+            build::VIEW_SDK
+        };
+        let system_prompt = build::system_prompt(revision, view_sdk);
         self.add_event(
             job_id,
             "build_started",
             json!({
                 "revision": revision,
                 "contractItems": contract.active_count(),
+                "systemChars": system_prompt.chars().count(),
+                "viewSdkChars": view_sdk.chars().count(),
+                "maxSteps": build::BUILD_MAX_STEPS,
+                "maxOutputTokens": build::BUILD_MAX_OUTPUT_TOKENS,
             }),
         )
         .ok();
@@ -2037,7 +2047,6 @@ Your previous answer was rejected: {}. Return only a corrected JSON object. An o
         } else {
             vec![build::ACCEPTANCE_TEST_FILE.to_string()]
         };
-        let system_prompt = Some(build::system_prompt(revision));
         let allowed_tools = crate::agent::build_tool_names();
         let agent = AgentService::build_scoped(
             &self.core,
@@ -2056,7 +2065,7 @@ Your previous answer was rejected: {}. Return only a corrected JSON object. An o
                     max_steps: build::BUILD_MAX_STEPS,
                     max_output_tokens: build::BUILD_MAX_OUTPUT_TOKENS,
                 },
-                system_prompt,
+                system_prompt: Some(system_prompt),
             },
         )
         .map_err(agent_error)?;

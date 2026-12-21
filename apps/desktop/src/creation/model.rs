@@ -293,14 +293,18 @@ pub fn interpret_system(kind: super::interpret::AnswerKind) -> String {
     let policy = include_str!("../../../../packages/harness/prompts/creation/interpret.md");
     let schema = super::interpret::answer_schema(kind);
     format!(
-        "You are the Goofs Factory creation interpreter.\n\n{policy}\n\nReturn a JSON object matching this schema:\n{schema}"
+        "You are the Goofs Factory creation interpreter.\n\n{policy}\n\n{}\n\nReturn a JSON object matching this schema:\n{schema}",
+        super::acceptance::live_input_reference()
     )
 }
 
 pub fn acceptance_system() -> String {
     let policy = include_str!("../../../../packages/harness/prompts/creation/acceptance.md");
     let testing = include_str!("../../../../packages/harness/prompts/testing.md");
-    format!("You author the frozen acceptance tests of a goof.\n\n{policy}\n\n{testing}")
+    format!(
+        "You author the frozen acceptance tests of a goof.\n\n{policy}\n\n{testing}\n\n{}",
+        super::acceptance::live_input_reference()
+    )
 }
 
 /// Extracts the first JSON object from a model reply.

@@ -240,6 +240,16 @@ const buildArtifacts = (): Map<string, string> => {
   const sdk = (file: string) => readFileSync(join(packageRoot, "../goof-sdk/src", file + ".ts"), "utf8")
   const logic = sdk("logic")
   const header = "<!-- Generated from SDK declarations and protocol metadata. -->\n"
+  artifacts.set("../harness/prompts/view-sdk.md", [
+    header + "# Overlay component contracts",
+    "Import components from @goofs/overlay-primitives and types with import type from @goofs/goof-sdk.",
+    "Use each component's Props below. Required fields have no ?. Choose token keys from the referenced interfaces.",
+    "The workspace contains the goof, while these declarations describe its installed dependencies.",
+    "```ts",
+    sdkSurface([sdk("json"), sdk("tokens"), sdk("props"), sdk("view")],
+      ["ViewProps", ...COMPONENT_CATALOG.map(component => component.name + "Props")]),
+    "```", "",
+  ].join("\n"))
   artifacts.set("../harness/prompts/testing.md",
     header + "# Scenario and event types\n\n```ts\n" +
     sdkSurface([logic, sdk("testing")], ["Scenario"]) + "\n```\n")

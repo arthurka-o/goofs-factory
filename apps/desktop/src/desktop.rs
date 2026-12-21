@@ -4760,6 +4760,14 @@ pub fn register_test_methods(registry: &mut crate::test_rpc::MethodRegistry, sta
     }
 }
 
+pub(crate) fn live_twitch_custom_events() -> Vec<String> {
+    all_event_kinds()
+        .into_iter()
+        .filter(|kind| !matches!(kind, TwitchEventKind::ChatMessage))
+        .map(|kind| format!("twitch.{}", short_kind(&format!("{kind:?}"))))
+        .collect()
+}
+
 fn short_kind(kind: &str) -> String {
     match kind {
         "ChatMessage" => "chat",
