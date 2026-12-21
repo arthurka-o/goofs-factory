@@ -14,6 +14,9 @@ pub struct QueuedEvent {
     pub at_ms: i64,
     pub task_id: String,
     pub event: HostEvent,
+    /// The host derived the event from the clock and its timers, so replaying the clock reproduces it.
+    #[serde(default)]
+    pub derived: bool,
 }
 
 /// An ordered, bounded queue of host events.
@@ -41,6 +44,26 @@ impl EventQueue {
         task_id: String,
         event: HostEvent,
     ) -> Result<u64, RunnerError> {
+        self.push_with(at_ms, task_id, event, false)
+    }
+
+    /// Appends an event the host derived from the clock and its timers.
+    pub fn push_derived(
+        &mut self,
+        at_ms: i64,
+        task_id: String,
+        event: HostEvent,
+    ) -> Result<u64, RunnerError> {
+        self.push_with(at_ms, task_id, event, true)
+    }
+
+    fn push_with(
+        &mut self,
+        at_ms: i64,
+        task_id: String,
+        event: HostEvent,
+        derived: bool,
+    ) -> Result<u64, RunnerError> {
         if self.items.len() >= self.max {
             return Err(RunnerError::Limit(format!(
                 "event queue holds its maximum of {} events",
@@ -54,8 +77,14 @@ impl EventQueue {
             at_ms,
             task_id,
             event,
+            derived,
         });
         Ok(seq)
+    }
+
+    /// How many more events the queue can hold.
+    pub fn remaining(&self) -> usize {
+        self.max - self.items.len()
     }
 
     /// Takes the oldest event.
@@ -132,8 +161,10 @@ impl TimerSet {
         }
     }
 
-    /// Schedules a timer and returns its sequence number.
+    /// Schedules a timer and returns its sequence number; the same id replaces its pending timer.
     pub fn schedule(&mut self, id: impl Into<String>, at_ms: i64) -> Result<u64, RunnerError> {
+        let id = id.into();
+        self.entries.retain(|_, entry| entry.id != id);
         if self.entries.len() >= self.max {
             return Err(RunnerError::Limit(format!(
                 "timer set holds its maximum of {} timers",
@@ -142,23 +173,30 @@ impl TimerSet {
         }
         let seq = self.next_seq;
         self.next_seq += 1;
-        self.entries.insert(
-            (at_ms, seq),
-            TimerEntry {
-                id: id.into(),
-                at_ms,
-                seq,
-            },
-        );
+        self.entries
+            .insert((at_ms, seq), TimerEntry { id, at_ms, seq });
         Ok(seq)
+    }
+
+    /// Cancels the pending timer with an id; returns whether one was scheduled.
+    pub fn cancel(&mut self, id: &str) -> bool {
+        let before = self.entries.len();
+        self.entries.retain(|_, entry| entry.id != id);
+        self.entries.len() != before
     }
 
     /// Takes every timer due at or before `now_ms`, in deadline then sequence order.
     pub fn take_due(&mut self, now_ms: i64) -> Vec<TimerEntry> {
+        self.take_due_upto(now_ms, usize::MAX)
+    }
+
+    /// Takes at most `max` timers due at or before `now_ms`, in firing order.
+    pub fn take_due_upto(&mut self, now_ms: i64, max: usize) -> Vec<TimerEntry> {
         let keys: Vec<(i64, u64)> = self
             .entries
             .range((i64::MIN, 0)..=(now_ms, u64::MAX))
             .map(|(key, _)| *key)
+            .take(max)
             .collect();
         keys.into_iter()
             .filter_map(|key| self.entries.remove(&key))

@@ -16,6 +16,10 @@ unless a post-match reveal is approved. In that case latch the first valid winne
 matched phrase only during the celebration, and clear it afterward. Later messages must
 leave the winner, countdown and single stop request unchanged.
 
+For countdowns, store an absolute deadline and compute remaining time from the host clock.
+Keep pending actions in the running instance. On restart clear stale countdown displays and
+require fresh authorization for irreversible effects.
+
 Check the staged source and run the approved scenarios. Fix failures, then submit the work
 with a short summary and any caveats. A separate verifier decides acceptance.
 A truncated tool result is only a preview; request the missing information before relying on it.

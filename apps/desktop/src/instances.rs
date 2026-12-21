@@ -1,7 +1,9 @@
 //! Instance lifecycle and the local control loop for running goofs.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::{Arc, Mutex, MutexGuard, RwLock};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, RwLock, Weak};
+use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
@@ -84,6 +86,225 @@ struct Active {
     status: String,
     in_flight: HashSet<String>,
     stream_stop_arm: Arc<StreamStopArm>,
+    clock_ms: i64,
+    timer_wake: Arc<TimerWake>,
+}
+
+impl Drop for Active {
+    fn drop(&mut self) {
+        self.timer_wake.stop();
+    }
+}
+
+/// One running-lifetime wake token for an instance's timer thread.
+struct TimerWake {
+    state: Mutex<TimerWakeState>,
+    changed: Condvar,
+    stopped: AtomicBool,
+}
+
+#[derive(Default)]
+struct TimerWakeState {
+    version: u64,
+}
+
+impl TimerWake {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            state: Mutex::new(TimerWakeState::default()),
+            changed: Condvar::new(),
+            stopped: AtomicBool::new(false),
+        })
+    }
+
+    fn lock(&self) -> MutexGuard<'_, TimerWakeState> {
+        self.state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn version(&self) -> u64 {
+        self.lock().version
+    }
+
+    fn is_stopped(&self) -> bool {
+        self.stopped.load(Ordering::SeqCst)
+    }
+
+    fn notify(&self) {
+        let mut state = self.lock();
+        state.version = state.version.wrapping_add(1);
+        drop(state);
+        self.changed.notify_all();
+    }
+
+    fn stop(&self) {
+        self.stopped.store(true, Ordering::SeqCst);
+        self.notify();
+    }
+
+    /// Waits until a notification arrives after the given version, or the slot stops.
+    fn wait_for_change<'a>(
+        &self,
+        mut state: MutexGuard<'a, TimerWakeState>,
+        version: u64,
+    ) -> MutexGuard<'a, TimerWakeState> {
+        while state.version == version && !self.is_stopped() {
+            state = self
+                .changed
+                .wait(state)
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+        }
+        state
+    }
+}
+
+/// The services a timer thread needs, holding the active instances only weakly.
+struct SchedulerHost {
+    core: AppCore,
+    goofs: GoofService,
+    bus: OverlayBus,
+    assets: Arc<RwLock<AssetCatalog>>,
+    active: Weak<Mutex<HashMap<String, Active>>>,
+    sim: Arc<TestHost>,
+    test_mode: bool,
+    live: Weak<Mutex<Option<LiveIntegrations>>>,
+}
+
+impl SchedulerHost {
+    fn from_manager(manager: &InstanceManager) -> Self {
+        Self {
+            core: manager.core.clone(),
+            goofs: manager.goofs.clone(),
+            bus: manager.bus.clone(),
+            assets: manager.assets.clone(),
+            active: Arc::downgrade(&manager.active),
+            sim: manager.sim.clone(),
+            test_mode: manager.test_mode,
+            live: Arc::downgrade(&manager.live),
+        }
+    }
+
+    fn manager(&self) -> Option<InstanceManager> {
+        Some(InstanceManager {
+            core: self.core.clone(),
+            goofs: self.goofs.clone(),
+            bus: self.bus.clone(),
+            assets: self.assets.clone(),
+            active: self.active.upgrade()?,
+            sim: self.sim.clone(),
+            test_mode: self.test_mode,
+            live: self.live.upgrade()?,
+        })
+    }
+}
+
+enum TimerOutcome {
+    Fired,
+    NoProgress,
+    Failed,
+    Stale,
+}
+
+/// Runner clocks at or above this are wall-clock epochs, not synthetic test times.
+const EPOCH_FLOOR_MS: i64 = 1_000_000_000_000;
+
+/// Sleeps until the runner's next timer, then ticks the instance at that deadline.
+fn timer_loop(host: SchedulerHost, instance_id: String, slot: Arc<TimerWake>) {
+    // Maps one synthetic runner deadline to a monotonic instant so a notified
+    // wait does not restart its full delay when no event moved the clock.
+    let mut anchor: Option<(i64, i64, Instant)> = None;
+    loop {
+        if slot.is_stopped() {
+            break;
+        }
+        let Some(manager) = host.manager() else {
+            break;
+        };
+        let snapshot = manager.timer_snapshot(&instance_id, &slot);
+        drop(manager);
+        let Some((next, clock, version)) = snapshot else {
+            break;
+        };
+        let mut state = slot.lock();
+        if state.version != version || slot.is_stopped() {
+            drop(state);
+            continue;
+        }
+        match next {
+            None => {
+                anchor = None;
+                state = slot.wait_for_change(state, version);
+                drop(state);
+            }
+            Some(at) => {
+                let epoch = clock >= EPOCH_FLOOR_MS;
+                let delay = if epoch {
+                    // Wall-clock deadlines catch up when event handling ran long.
+                    Duration::from_millis(at.saturating_sub(now_ms().max(clock)).max(0) as u64)
+                } else {
+                    let full = at.saturating_sub(clock).max(0);
+                    let now = Instant::now();
+                    match anchor {
+                        Some((anchor_clock, anchor_deadline, anchor_instant))
+                            if anchor_clock == clock && anchor_deadline == at =>
+                        {
+                            Duration::from_millis(full as u64)
+                                .saturating_sub(now.saturating_duration_since(anchor_instant))
+                        }
+                        _ => {
+                            anchor = Some((clock, at, now));
+                            Duration::from_millis(full as u64)
+                        }
+                    }
+                };
+                if delay.is_zero() {
+                    drop(state);
+                } else {
+                    let (guard, timeout) = slot
+                        .changed
+                        .wait_timeout(state, delay)
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    drop(guard);
+                    if !timeout.timed_out() {
+                        continue;
+                    }
+                }
+                // The manager is dropped before any wait below, so a waiting
+                // scheduler never keeps the instance map alive.
+                let outcome = {
+                    let Some(manager) = host.manager() else {
+                        break;
+                    };
+                    let wake_at = if epoch { at.max(now_ms()) } else { at };
+                    manager.run_timer(&instance_id, &slot, wake_at)
+                };
+                match outcome {
+                    TimerOutcome::Fired => {}
+                    TimerOutcome::NoProgress => {
+                        // Due timers can outnumber the queue room; retry after the
+                        // program has had a chance to consume what is already queued.
+                        let state = slot.lock();
+                        if state.version == version && !slot.is_stopped() {
+                            let (state, _) = slot
+                                .changed
+                                .wait_timeout(state, Duration::from_millis(50))
+                                .unwrap_or_else(|poisoned| poisoned.into_inner());
+                            drop(state);
+                        } else {
+                            drop(state);
+                        }
+                    }
+                    TimerOutcome::Failed => {
+                        let state = slot.lock();
+                        let state = slot.wait_for_change(state, version);
+                        drop(state);
+                    }
+                    TimerOutcome::Stale => break,
+                }
+            }
+        }
+    }
 }
 
 /// One running-lifetime arming token for the irreversible stream stop.
@@ -788,6 +1009,13 @@ impl InstanceManager {
         let mut config = RunnerConfig::new(instance_id, &goof_id, &build_id);
         config.test_mode = self.test_mode;
         config.concurrency = if self.test_mode { 1 } else { 4 };
+        // Live instances run on the wall clock so startup timers are epoch deadlines.
+        // Test instances keep the zero seed and drive the clock with explicit atMs.
+        config.clock_seed = if self.test_mode {
+            0
+        } else {
+            now_ms().max(0) as u64
+        };
         let mut runner = PsychoRunner::new();
         runner
             .load(&logic, &config, &grants)
@@ -844,6 +1072,8 @@ impl InstanceManager {
         boot.scene_spec = None;
         self.store_boot(&boot)?;
         self.prune_staged_assets(instance_id, &boot);
+        let clock_ms = config.clock_seed as i64;
+        let timer_wake = TimerWake::new();
         let active = Active {
             runner: Box::new(runner),
             config,
@@ -860,6 +1090,8 @@ impl InstanceManager {
             status: "running".to_string(),
             in_flight: HashSet::new(),
             stream_stop_arm: StreamStopArm::new(),
+            clock_ms,
+            timer_wake: timer_wake.clone(),
         };
         {
             let mut map = self.lock();
@@ -876,20 +1108,29 @@ impl InstanceManager {
         self.broadcast_state(instance_id, rev, &state, &controls, &boot.theme);
         self.broadcast_controls(instance_id, rev, &controls);
         let _ = self.drain_panel_actions(&goof_id);
-        self.get(instance_id)
+        let started = self.get(instance_id);
+        if let Err(error) = self.spawn_timer(instance_id, &timer_wake) {
+            let _ = self.stop(instance_id);
+            return Err(error);
+        }
+        started
     }
 
     /// Stops the runner of an instance.
     pub fn stop(&self, instance_id: &str) -> GoofResult<Value> {
         let mut record = self.record(instance_id)?;
-        let active = {
+        let (active, wake) = {
             let mut map = self.lock();
             let active = map.remove(instance_id);
             if let Some(active) = &active {
                 active.stream_stop_arm.revoke();
             }
-            active
+            let wake = active.as_ref().map(|active| active.timer_wake.clone());
+            (active, wake)
         };
+        if let Some(wake) = wake {
+            wake.stop();
+        }
         self.bus.clear_scenes(instance_id);
         if let Some(mut active) = active {
             let _ = active.runner.stop();
@@ -912,14 +1153,18 @@ impl InstanceManager {
     /// Deletes an instance and its private state.
     pub fn delete(&self, instance_id: &str) -> GoofResult<Value> {
         let _ = self.record(instance_id)?;
-        let removed = {
+        let (removed, wake) = {
             let mut map = self.lock();
             let active = map.remove(instance_id);
             if let Some(active) = &active {
                 active.stream_stop_arm.revoke();
             }
-            active
+            let wake = active.as_ref().map(|active| active.timer_wake.clone());
+            (active, wake)
         };
+        if let Some(wake) = wake {
+            wake.stop();
+        }
         if let Some(mut active) = removed {
             let _ = active.runner.stop();
         }
@@ -1099,10 +1344,96 @@ impl InstanceManager {
         Ok(last)
     }
 
+    /// Reads the next timer deadline and the wake version under the instance lock.
+    fn timer_snapshot(
+        &self,
+        instance_id: &str,
+        slot: &Arc<TimerWake>,
+    ) -> Option<(Option<i64>, i64, u64)> {
+        let map = self.lock();
+        let active = map.get(instance_id)?;
+        if !Arc::ptr_eq(&active.timer_wake, slot) || slot.is_stopped() {
+            return None;
+        }
+        let next = active.runner.next_timer_ms();
+        let clock = active.clock_ms;
+        let version = slot.version();
+        Some((next, clock, version))
+    }
+
+    /// Ticks one instance at a timer deadline and publishes the result.
+    fn run_timer(&self, instance_id: &str, slot: &Arc<TimerWake>, at_ms: i64) -> TimerOutcome {
+        let Ok(record) = self.record(instance_id) else {
+            return TimerOutcome::Stale;
+        };
+        let mut map = self.lock();
+        let Some(active) = map.get_mut(instance_id) else {
+            return TimerOutcome::Stale;
+        };
+        if !Arc::ptr_eq(&active.timer_wake, slot) || slot.is_stopped() {
+            return TimerOutcome::Stale;
+        }
+        let before = active.runner.next_timer_ms();
+        let before_clock = active.clock_ms;
+        match before {
+            None => return TimerOutcome::Fired,
+            Some(next) if next > at_ms => return TimerOutcome::Fired,
+            _ => {}
+        }
+        active.clock_ms = active.clock_ms.max(at_ms);
+        if let Err(error) = active.runner.tick(at_ms) {
+            tracing::warn!(instance = %instance_id, error = %error, "timer wake failed");
+            return TimerOutcome::Failed;
+        }
+        let effects = match self.drain_effects(instance_id, active, at_ms) {
+            Ok(effects) => effects,
+            Err(error) => {
+                tracing::warn!(instance = %instance_id, error = %error, "timer effects failed");
+                return TimerOutcome::Failed;
+            }
+        };
+        let output = match finalize_active(active, effects) {
+            Ok(output) => output,
+            Err(error) => {
+                tracing::warn!(instance = %instance_id, error = %error, "timer state failed");
+                return TimerOutcome::Failed;
+            }
+        };
+        let progressed = active.clock_ms != before_clock || active.runner.next_timer_ms() != before;
+        // Publish under the instance lock so a stop or restart cannot be overwritten by this wake.
+        if let Err(error) = self.publish_output(instance_id, &record.name, output) {
+            tracing::warn!(instance = %instance_id, error = %error, "timer state could not be published");
+            return TimerOutcome::Failed;
+        }
+        drop(map);
+        if progressed {
+            TimerOutcome::Fired
+        } else {
+            TimerOutcome::NoProgress
+        }
+    }
+
+    /// Starts the timer thread of one running instance.
+    fn spawn_timer(&self, instance_id: &str, slot: &Arc<TimerWake>) -> GoofResult<()> {
+        let host = SchedulerHost::from_manager(self);
+        let slot = slot.clone();
+        let instance = instance_id.to_string();
+        std::thread::Builder::new()
+            .name("goofs-timer".to_string())
+            .spawn(move || timer_loop(host, instance, slot))
+            .map(|_| ())
+            .map_err(|error| {
+                GoofError::new(
+                    "goofs_internal",
+                    format!("the timer scheduler could not start: {error}"),
+                )
+            })
+    }
+
     fn apply_event(&self, instance_id: &str, event: HostEvent, at_ms: i64) -> GoofResult<Value> {
         let record = self.record(instance_id)?;
-        let output = {
-            let mut map = self.lock();
+        let mut map = self.lock();
+        let result = (|| -> GoofResult<ActiveOutput> {
             let Some(active) = map.get_mut(instance_id) else {
                 return Err(
                     GoofError::new("instance_not_running", "the instance is not running")
@@ -1110,12 +1441,23 @@ impl InstanceManager {
                 );
             };
             active.runner.tick(at_ms).map_err(runner_error)?;
+            active.clock_ms = active.clock_ms.max(at_ms);
             active.runner.push_event(event).map_err(runner_error)?;
             active.runner.tick(at_ms).map_err(runner_error)?;
             let effects = self.drain_effects(instance_id, active, at_ms)?;
-            finalize_active(active, effects)?
+            finalize_active(active, effects)
+        })();
+        let wake = map.get(instance_id).map(|active| active.timer_wake.clone());
+        // Publish under the instance lock so a timer wake cannot be overwritten by this event.
+        let outcome = match result {
+            Ok(output) => self.publish_output(instance_id, &record.name, output),
+            Err(error) => Err(error),
         };
-        self.publish_output(instance_id, &record.name, output)
+        drop(map);
+        if let Some(wake) = wake {
+            wake.notify();
+        }
+        outcome
     }
 
     fn finalize(active: &mut Active, effects: Vec<Value>) -> GoofResult<ActiveOutput> {
@@ -1177,6 +1519,7 @@ impl InstanceManager {
     fn finish_async_effect(
         &self,
         instance_id: &str,
+        lifetime: &Arc<TimerWake>,
         effect_id: &str,
         outcome: EffectOutcome,
         overlay: Option<Value>,
@@ -1185,30 +1528,42 @@ impl InstanceManager {
             return;
         };
         let now = now_ms();
-        let output = {
-            let mut map = self.lock();
-            let Some(active) = map.get_mut(instance_id) else {
-                return;
-            };
-            active.in_flight.remove(effect_id);
-            if let Some(message) = overlay {
-                if message.get("type").and_then(Value::as_str) == Some("scene.spec") {
-                    active.boot.scene_spec = message.get("spec").cloned();
-                    let _ = self.store_boot(&active.boot);
-                }
-                self.bus.publish_value(instance_id, message);
+        let mut map = self.lock();
+        let Some(active) = map.get_mut(instance_id) else {
+            return;
+        };
+        // The slot identity names the running lifetime; an effect from a stopped
+        // or restarted lifetime is not this runner's to settle.
+        if !Arc::ptr_eq(&active.timer_wake, lifetime) || !active.in_flight.contains(effect_id) {
+            return;
+        }
+        active.in_flight.remove(effect_id);
+        if let Some(message) = overlay {
+            if message.get("type").and_then(Value::as_str) == Some("scene.spec") {
+                active.boot.scene_spec = message.get("spec").cloned();
+                let _ = self.store_boot(&active.boot);
             }
-            let _ = active.runner.settle_effect(effect_id, outcome);
-            let _ = active.runner.tick(now);
-            let effects = self
-                .drain_effects(instance_id, active, now)
-                .unwrap_or_default();
-            match Self::finalize(active, effects) {
-                Ok(output) => output,
-                Err(_) => return,
+            self.bus.publish_value(instance_id, message);
+        }
+        let _ = active.runner.settle_effect(effect_id, outcome);
+        let _ = active.runner.tick(now);
+        active.clock_ms = active.clock_ms.max(now);
+        let effects = self
+            .drain_effects(instance_id, active, now)
+            .unwrap_or_default();
+        let wake = active.timer_wake.clone();
+        let output = match Self::finalize(active, effects) {
+            Ok(output) => output,
+            Err(_) => {
+                drop(map);
+                wake.notify();
+                return;
             }
         };
+        // Publish under the instance lock so a timer wake cannot be overwritten by this effect.
         let _ = self.publish_output(instance_id, &record.name, output);
+        drop(map);
+        wake.notify();
     }
 
     fn drain_effects(
@@ -1233,17 +1588,20 @@ impl InstanceManager {
                     let instance = instance_id.to_string();
                     let effect_id = id.clone();
                     let effect_for_thread = effect.clone();
+                    let lifetime = active.timer_wake.clone();
                     let spawned = std::thread::Builder::new()
                         .name("goofs-effect".to_string())
                         .spawn({
                             let manager = manager.clone();
                             let instance = instance.clone();
                             let effect_id = effect_id.clone();
+                            let lifetime = lifetime.clone();
                             move || {
                                 let (outcome, overlay) =
                                     manager.resolve_effect(&instance, &effect_for_thread, at_ms);
-                                manager
-                                    .finish_async_effect(&instance, &effect_id, outcome, overlay);
+                                manager.finish_async_effect(
+                                    &instance, &lifetime, &effect_id, outcome, overlay,
+                                );
                             }
                         });
                     if spawned.is_err() {
@@ -1827,28 +2185,41 @@ impl InstanceManager {
                 "bytesBase64 or checkpointId is required",
             ));
         };
-        let mut map = self.lock();
-        let active = map.get_mut(&instance_id).ok_or_else(|| {
-            GoofError::new("instance_not_running", "the instance is not running")
-                .with_path(instance_id.clone())
-        })?;
-        active.runner.restore(&bytes).map_err(runner_error)?;
-        let state = active.runner.state();
-        let controls = active.controls.clone();
-        validate_runtime(
-            &active.state_schema,
-            &active.control_defs,
-            &state,
-            &controls,
-        )?;
-        active.state = state.clone();
-        active.boot.initial_state = state.clone();
-        active.boot.controls = controls.clone();
-        active.rev = active.rev.saturating_add(1);
-        let rev = active.rev;
-        let goof_id = active.goof_id.clone();
-        let theme = active.boot.theme.clone();
-        drop(map);
+        let restored_clock = crate::runner::checkpoint::decode(&bytes)
+            .ok()
+            .map(|envelope| envelope.clock_ms);
+        let (state, controls, rev, goof_id, theme, wake) = {
+            let mut map = self.lock();
+            let active = map.get_mut(&instance_id).ok_or_else(|| {
+                GoofError::new("instance_not_running", "the instance is not running")
+                    .with_path(instance_id.clone())
+            })?;
+            active.runner.restore(&bytes).map_err(runner_error)?;
+            if let Some(clock) = restored_clock {
+                active.clock_ms = clock;
+            }
+            let state = active.runner.state();
+            let controls = active.controls.clone();
+            validate_runtime(
+                &active.state_schema,
+                &active.control_defs,
+                &state,
+                &controls,
+            )?;
+            active.state = state.clone();
+            active.boot.initial_state = state.clone();
+            active.boot.controls = controls.clone();
+            active.rev = active.rev.saturating_add(1);
+            (
+                state,
+                controls,
+                active.rev,
+                active.goof_id.clone(),
+                active.boot.theme.clone(),
+                active.timer_wake.clone(),
+            )
+        };
+        wake.notify();
         self.persist_state(&instance_id, &goof_id, &state, &controls)?;
         self.broadcast_state(&instance_id, rev, &state, &controls, &theme);
         self.broadcast_controls(&instance_id, rev, &controls);
@@ -1867,29 +2238,38 @@ impl InstanceManager {
                 GoofError::new("invalid_request", "instanceId is required").with_path("instanceId")
             })?;
         let at = param_i64(params, &["atMs", "at_ms", "nowMs", "now_ms"]).unwrap_or_else(now_ms);
-        let mut map = self.lock();
-        let active = map.get_mut(&instance_id).ok_or_else(|| {
-            GoofError::new("instance_not_running", "the instance is not running")
-                .with_path(instance_id.clone())
-        })?;
-        let result: StepResult = active.runner.step().map_err(runner_error)?;
-        let effects = self.drain_effects(&instance_id, active, at)?;
-        let state = active.runner.state();
-        let controls = active.controls.clone();
-        validate_runtime(
-            &active.state_schema,
-            &active.control_defs,
-            &state,
-            &controls,
-        )?;
-        active.state = state.clone();
-        active.boot.initial_state = state.clone();
-        active.boot.controls = controls.clone();
-        active.rev = active.rev.saturating_add(1);
-        let rev = active.rev;
-        let goof_id = active.goof_id.clone();
-        let theme = active.boot.theme.clone();
-        drop(map);
+        let (result, effects, state, controls, rev, goof_id, theme, wake) = {
+            let mut map = self.lock();
+            let active = map.get_mut(&instance_id).ok_or_else(|| {
+                GoofError::new("instance_not_running", "the instance is not running")
+                    .with_path(instance_id.clone())
+            })?;
+            let result: StepResult = active.runner.step().map_err(runner_error)?;
+            let effects = self.drain_effects(&instance_id, active, at)?;
+            let state = active.runner.state();
+            let controls = active.controls.clone();
+            validate_runtime(
+                &active.state_schema,
+                &active.control_defs,
+                &state,
+                &controls,
+            )?;
+            active.state = state.clone();
+            active.boot.initial_state = state.clone();
+            active.boot.controls = controls.clone();
+            active.rev = active.rev.saturating_add(1);
+            (
+                result,
+                effects,
+                state,
+                controls,
+                active.rev,
+                active.goof_id.clone(),
+                active.boot.theme.clone(),
+                active.timer_wake.clone(),
+            )
+        };
+        wake.notify();
         self.persist_state(&instance_id, &goof_id, &state, &controls)?;
         self.broadcast_state(&instance_id, rev, &state, &controls, &theme);
         self.broadcast_controls(&instance_id, rev, &controls);

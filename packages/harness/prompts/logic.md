@@ -27,6 +27,11 @@ Use the SDK event types and context methods from the host contracts. Await state
 before reading the updated state. Match control IDs to the panel's actions. Prefer explicit
 streamer choices for curation and overrides; send only intended material to external services.
 
+Use `ctx.clock.schedule(id, delayMs)` for a one-shot wakeup. Use 1–64 ASCII letters, digits,
+`.`, `_` or `-` for the id and integer delays of 1–86400000 ms. Reusing an id replaces the pending
+timer. Handle `type: "timer"` by id in the event loop; reschedule there for repeated work.
+Use `ctx.clock.cancel(id)` to cancel a pending wakeup.
+
 Banned in logic: `eval`, `new Function`, dynamic `import()`, regular expressions, `node:`
 imports, `fetch` and every other network API, `process`/`global`/`globalThis`, `Buffer`,
 timers (`setTimeout`, `setInterval`), `Map`, `Set`, `Date`, `Intl`, and `Math.random`. Time

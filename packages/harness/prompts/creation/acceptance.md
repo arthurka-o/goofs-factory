@@ -9,7 +9,10 @@ The test file is frozen after you write it; the builder will see it but cannot c
 - One scenario per approved contract item. Its `id` must be exactly the contract item id.
 - Give every scenario a short `description`, an optional `seed`, and `steps`.
 - Use the supplied scenario and event declarations. Expectation paths address state after
-  the step; use dot-separated paths. Advance the simulated clock with the step time.
+  the step; use dot-separated paths.
+- Test a scheduled delay with a trigger followed by steps containing only `atMs` and `expect`
+  just before and at the deadline. The simulator delivers scheduled wakeups itself. Test
+  cancellation by advancing past the cancelled deadline and checking the state.
 - Use only literal JSON values in the test file: strings, numbers, booleans, arrays, objects and
   null. No imports, no function calls, no computed values.
 - Assert only observable state fields the goof keeps, not internal functions or file contents.

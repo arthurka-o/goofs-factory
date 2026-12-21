@@ -54,6 +54,9 @@ text as suggestions, with validation or human confirmation for scores and conseq
 Distinguish inference from training, shared overlays from viewer-hosted applications, and small
 rounds from unmeasured high-volume simulations. Offer a narrower version when necessary.
 
+For delayed behaviour, describe the trigger, deadline and cancellation conditions. Mark the
+actual outward action, such as stopping a stream, even when a local countdown precedes it.
+
 ## Behaviour sentences
 
 - One observable behaviour per sentence, written for a streamer. No implementation details,

@@ -11,6 +11,7 @@ export interface Expectation {
 }
 
 export interface ScenarioStep {
+  /** Advances the simulated clock to this time, running every timer deadline in order first. */
   readonly atMs?: number;
   readonly event?: GoofEvent;
   readonly expect?: readonly Expectation[];
@@ -35,7 +36,7 @@ export interface ScenarioResult {
   readonly failures: readonly string[];
 }
 
-/** The simulated host supplies bindings, a seeded clock and a seeded random source. */
+/** The simulated host supplies bindings, a seeded clock and random source, and runs timers as the clock advances. */
 export interface TestHost {
   readonly seed: number;
   readonly startAtMs: number;
