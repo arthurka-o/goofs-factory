@@ -2504,11 +2504,8 @@ impl Worker {
             )];
         };
         let path = path.to_string_lossy().to_string();
-        if self.ctx.test_mode {
-            return vec![Notice::info("Preview ready", path)];
-        }
-        if open_browser(&path) {
-            vec![Notice::success("Preview opened", path)]
+        if self.ctx.test_mode || open_browser(&path) {
+            Vec::new()
         } else {
             vec![Notice::warning("The preview did not open", path)]
         }
@@ -2743,10 +2740,14 @@ fn candidate_row(candidate: crate::goofs::candidate::Candidate) -> CandidateRow 
                 .iter()
                 .enumerate()
                 .map(|(index, state)| {
-                    let screenshot_path = state
+                    let visible_pixels =
+                        state.overlay.as_ref().map(|overlay| overlay.visible_pixels);
+                    let screenshot = state
                         .screenshot
                         .as_deref()
-                        .filter(|shot| !shot.is_empty() && !rejected)
+                        .filter(|shot| !shot.is_empty() && !rejected);
+                    let screenshot_path = screenshot
+                        .filter(|_| visible_pixels != Some(0))
                         .and_then(|shot| write_preview_png(&candidate, index, shot))
                         .map(|path| path.to_string_lossy().to_string());
                     CandidatePreviewStateRow {
@@ -2760,8 +2761,10 @@ fn candidate_row(candidate: crate::goofs::candidate::Candidate) -> CandidateRow 
                         } else {
                             state.source.clone()
                         },
-                        has_screenshot: screenshot_path.is_some(),
+                        has_screenshot: screenshot_path.is_some()
+                            || (visible_pixels == Some(0) && screenshot.is_some()),
                         screenshot_path,
+                        visible_pixels,
                         console: state.console.clone(),
                         errors: state.errors.clone(),
                     }

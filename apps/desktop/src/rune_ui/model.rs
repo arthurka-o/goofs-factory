@@ -527,8 +527,22 @@ pub struct CandidatePreviewStateRow {
     pub source: String,
     pub has_screenshot: bool,
     pub screenshot_path: Option<String>,
+    /// Pixels with non-zero alpha measured from the overlay screenshot.
+    pub visible_pixels: Option<u64>,
     pub console: Vec<String>,
     pub errors: Vec<String>,
+}
+
+impl CandidatePreviewStateRow {
+    /// The captured overlay screenshot had no visible pixels.
+    pub fn transparent(&self) -> bool {
+        self.has_screenshot && self.visible_pixels == Some(0)
+    }
+
+    /// The overlay was transparent and the state reported nothing worth showing.
+    pub fn transparent_clean(&self) -> bool {
+        self.transparent() && self.errors.is_empty() && self.console.is_empty()
+    }
 }
 
 /// One staged candidate of the focused goof.
