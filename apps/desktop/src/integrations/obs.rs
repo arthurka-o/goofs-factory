@@ -1274,6 +1274,8 @@ fn handle_event(shared: &Arc<ObsShared>, payload: &Value) {
 
 /// A deterministic in-memory studio for test mode and previews.
 pub struct FakeObsClient {
+    #[cfg(feature = "test-tooling")]
+    stop_counts: Mutex<(u64, u64)>,
     config: ObsConfig,
     state: Mutex<ObsState>,
     inputs: Mutex<BTreeMap<String, (bool, f32)>>,
@@ -1303,6 +1305,8 @@ impl FakeObsClient {
         let mut items = BTreeMap::new();
         items.insert("Scene#1".to_string(), true);
         Self {
+            #[cfg(feature = "test-tooling")]
+            stop_counts: Mutex::default(),
             config,
             state: Mutex::new(ObsState {
                 scenes: vec!["Scene".to_string(), "Break".to_string()],
@@ -1327,6 +1331,11 @@ impl FakeObsClient {
     /// Switches the fake studio offline or online.
     pub fn set_offline(&self, offline: bool) {
         self.offline.store(offline, Ordering::SeqCst);
+    }
+
+    #[cfg(feature = "test-tooling")]
+    pub fn stop_counts(&self) -> (u64, u64) {
+        *self.stop_counts.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Marks the fake stream active or inactive.
@@ -1554,6 +1563,12 @@ impl ObsClient for FakeObsClient {
     }
 
     fn stop_stream(&self) -> Result<ObsResult, ObsError> {
+        #[cfg(feature = "test-tooling")]
+        let mut counts = self.stop_counts.lock().unwrap_or_else(|e| e.into_inner());
+        #[cfg(feature = "test-tooling")]
+        {
+            counts.0 += 1;
+        }
         if let Some(result) = self.guard_write() {
             return Ok(result);
         }
@@ -1567,6 +1582,10 @@ impl ObsClient for FakeObsClient {
             });
         }
         state.streaming = false;
+        #[cfg(feature = "test-tooling")]
+        {
+            counts.1 += 1;
+        }
         Ok(ObsResult::Applied)
     }
 

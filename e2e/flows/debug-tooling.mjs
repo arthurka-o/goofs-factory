@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { redactEnv, redactText, redactValue } from "../../scripts/debug/redact.mjs";
 import { copyProfile } from "../../scripts/debug/desktop.mjs";
@@ -500,7 +500,89 @@ async function caseRedactionAndCleanup() {
   }
 }
 
+async function caseOfflineQa() {
+  function removeEvidence(report) {
+    assert(/^goofs-qa-[a-zA-Z0-9]{6}$/.test(report.runId), "the QA run owns its output directory");
+    const root = existsSync("/tmp/opencode") ? "/tmp/opencode" : "/tmp";
+    const dir = join(root, report.runId);
+    assert(report.evidenceDir === dir, "only clean up this QA run");
+    rmSync(dir, { recursive: true, force: true });
+  }
+  const canary = "qa-isolation-canary";
+  for (const [extra, expected] of [
+    [["--profile", canary], 3], [["--managed"], 3], [["--allow-network"], 3],
+    [["--case", "../../outside"], 2], [["--unknown"], 2],
+  ]) {
+    const result = runDebug(["qa", "run", "--case", "phrase-revision", ...extra]);
+    assert(result.status === expected && !result.stdout.includes(canary), "QA rejects unsupported inputs before launch");
+    assert(parseJson(result.stdout, "qa refusal").checks.length === 0, "a refusal never runs checkpoints");
+  }
+
+  const { executeCase } = await import("../../scripts/debug/qa/run.mjs");
+  const probe = async (required, run, code, issue) => {
+    const { report, exitCode } = await executeCase({ id: "qa-probe", inputs: {}, required, run });
+    try {
+      assert(exitCode === code && report.firstIssue === issue, `QA reports ${issue}, got ${report.firstIssue}`);
+      assert(!JSON.stringify(report).includes(canary), "QA excludes raw errors from the report");
+    } finally { removeEvidence(report); }
+  };
+  await probe(["one", "one"], () => {}, 2, "invalid_checkpoints");
+  await probe(["one"], () => {}, 2, "missing_checkpoint");
+  await probe(["one"], ({ check }) => check("one", false, 5, 4), 1, "one");
+  await probe(["one"], ({ session }) => session("probe", {}, () => {}), 2, "missing_script");
+  await probe(["one"], () => { throw new Error(canary); }, 2, "preflight.unavailable");
+  const scripts = { creation: { interpret: [] }, agent: [{ message: "unused" }] };
+  const scratch = existsSync("/tmp/opencode") ? "/tmp/opencode" : "/tmp";
+  const seed = mkdtempSync(join(scratch, "goofs-seed-"));
+  const profile = mkdtempSync(join(scratch, "goofs-qa-profile-"));
+  try {
+    const source = join(seed, "outside.json");
+    writeFileSync(source, canary);
+    const env = {
+      GOOFS_TEST_AGENT_SCRIPT: join(profile, "agent.json"),
+      GOOFS_TEST_CREATION_SCRIPT: join(profile, "creation.json"),
+    };
+    symlinkSync(source, env.GOOFS_TEST_AGENT_SCRIPT);
+    writeFileSync(env.GOOFS_TEST_CREATION_SCRIPT, JSON.stringify(scripts.creation));
+    const error = await startDesktop({ profile, isolated: true, env })
+      .then(async d => { await d.close(); return null; }, e => e);
+    assert(error?.message.includes("isolated script") && readFileSync(source, "utf8") === canary,
+      "the isolated launcher rejects a script symlink before spawn");
+  } finally {
+    rmSync(profile, { recursive: true, force: true });
+    rmSync(seed, { recursive: true, force: true });
+  }
+  let interrupted;
+  await probe(["one"], ({ session }) => session("interrupt", scripts, async desktop => {
+    interrupted = desktop;
+    process.emit("SIGINT");
+  }), 2, "interrupted");
+  assert(interrupted.closed && !existsSync(interrupted.profile), "interrupt closes the isolated desktop and removes its profile");
+
+  const result = runDebug(["qa", "run", "--case", "phrase-revision"], {
+    timeout: 240000,
+    env: { GOOFS_TEST_BYOK_KEY: canary, GOOFS_TEST_LLM_ROUTES: "1", GOOFS_TEST_AGENT_SCRIPT: canary },
+  });
+  const report = parseJson(result.stdout, "qa phrase revision");
+  assert(result.status === 0 && report.status === "pass", "QA journey failed: " + report.firstIssue);
+  try {
+    assert(!result.stdout.includes(canary) && !result.stderr.includes(canary), "QA keeps parent credentials out of evidence");
+    assert(report.isolation.loopbackOnly && report.isolation.clean && report.isolation.scripted,
+      "the running desktop sees only loopback and the allowlisted scripts");
+    assert(report.effects.fakeStops === 1 && report.effects.fakeAttempts === 1 && report.effects.externalAccess === "blocked_by_network_namespace",
+      "exactly one stop reached only the fake backend");
+    for (const id of ["delivery.coverage", "overlay.idle", "overlay.celebration", "invalid.control", "failed.review", "manual.review"]) {
+      assert(report.checks.some(c => c.id === id && c.status === "pass"), "QA verified " + id);
+    }
+    const saved = JSON.parse(readFileSync(join(report.evidenceDir, "result.json"), "utf8"));
+    assert(JSON.stringify(saved) === JSON.stringify(report), "the atomic QA manifest matches stdout");
+    assert(saved.frames.length > 1 && saved.frames.every(f => statSync(join(report.evidenceDir, f.file)).size > 0),
+      "the verifier's actual PNGs remain inspectable");
+  } finally { removeEvidence(report); }
+}
+
 export default async function run() {
+  await caseOfflineQa();
   await caseStatusRedaction();
   await caseRpc();
   await caseUiScenarios();

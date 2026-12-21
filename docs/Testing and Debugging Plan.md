@@ -194,9 +194,9 @@ When the OpenCode-style background server lands:
 - Audio checks are overlay/WS/WAV/Playwright based; no desktop audio path.
 - Repository unit tests remain forbidden; tooling coverage lives in e2e flows/scenarios.
 
-## 8. Agent QA implementation plan — proposed
+## 8. Agent QA implementation plan
 
-Use `.opencode/skills/goofs-qa/SKILL.md` to investigate bugs now. Everything below is a build specification. Treat a slice as available only after its command appears in `node scripts/debug.mjs --help` and its acceptance flow passes. Keep the existing `creation replay` contract.
+Use `.opencode/skills/goofs-qa/SKILL.md` for the working commands. Start at `scripts/debug/qa/phrase.mjs` for the first offline case and `e2e/flows/debug-tooling.mjs` for CLI acceptance. Treat the remaining entries as specifications until registered in `node scripts/debug.mjs --help` and verified by a flow.
 
 **Outcome:** given a job ID or named case, return the first divergence, a reproducible test, and a small set of inspected frames. Ask the streamer to judge timing or preference only after proving the mechanics. Make the runner enforce ordering, budgets, isolation, redaction and verdicts so a worker can follow one returned instruction at a time.
 

@@ -18,6 +18,7 @@ import { runScenario } from "./debug/ui.mjs";
 const usage = `Usage: pnpm debug <command> [options]
 
 Commands:
+  qa run --case phrase-revision
   status [--profile DIR]
   rpc <method> [--params JSON] [--profile new|copy|DIR] [--keep]
   ui --script <scenario> [--profile new|copy|DIR] [--keep] [--timeout MS] [--allow-network]
@@ -262,6 +263,12 @@ async function main() {
   }
   const { positionals, options } = parseArgs(rest);
   try {
+    if (command === "qa") {
+      const { runQa } = await import("./debug/qa/run.mjs");
+      const { report, exitCode } = await runQa(rest);
+      console.log(JSON.stringify(report, null, 2));
+      return exitCode;
+    }
     if (command === "status") return await statusCommand(options);
     if (command === "rpc") return await rpcCommand(positionals, options);
     if (command === "ui") return await uiCommand(options);

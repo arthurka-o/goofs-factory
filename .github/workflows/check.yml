@@ -49,6 +49,6 @@ jobs:
         run: pnpm exec playwright install --with-deps chromium
       - if: steps.playwright-cache.outputs.cache-hit == 'true'
         run: pnpm exec playwright install-deps chromium
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends postgresql
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends postgresql bubblewrap
       - run: pnpm e2e
         timeout-minutes: 35
