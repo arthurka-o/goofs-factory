@@ -7,6 +7,31 @@ function authString(password, salt, challenge) {
   return createHash("sha256").update(secret + challenge).digest("base64");
 }
 
+const OBS_TRANSFORM = {
+  positionX: 0,
+  positionY: 0,
+  rotation: 0,
+  scaleX: 1,
+  scaleY: 1,
+  alignment: 5,
+  boundsType: "OBS_BOUNDS_NONE",
+  boundsAlignment: 0,
+  boundsWidth: 0,
+  boundsHeight: 0,
+  cropLeft: 0,
+  cropRight: 0,
+  cropTop: 0,
+  cropBottom: 0,
+  sourceWidth: 1920,
+  sourceHeight: 1080,
+  width: 1920,
+  height: 1080,
+};
+
+function obsTransform(transform = {}) {
+  return { ...OBS_TRANSFORM, ...transform };
+}
+
 export async function startFakeObs(options = {}) {
   const password = options.password ?? "obs-secret";
   const state = {
@@ -20,6 +45,62 @@ export async function startFakeObs(options = {}) {
     stopStreams: 0,
     recording: false,
     items: new Map(),
+    sceneItems: new Map(),
+    inputSettings: new Map(),
+    video: {
+      baseWidth: 1920,
+      baseHeight: 1080,
+      outputWidth: 1920,
+      outputHeight: 1080,
+      fpsNumerator: 60,
+      fpsDenominator: 1,
+      ...(options.video ?? {}),
+    },
+    nextSceneItemId: 100,
+  };
+  for (const inputName of state.inputs) {
+    state.inputSettings.set(inputName, {
+      inputKind: inputName === "Microphone" ? "audio_input_capture" : "monitor_capture",
+      inputSettings: {},
+    });
+  }
+  for (const [sceneName, entries] of Object.entries(options.sceneItems ?? {})) {
+    const items = entries.map((entry, index) => {
+      const sceneItemId = entry.sceneItemId ?? index + 1;
+      state.nextSceneItemId = Math.max(state.nextSceneItemId, sceneItemId + 1);
+      if (!state.inputs.includes(entry.sourceName)) state.inputs.push(entry.sourceName);
+      state.inputSettings.set(entry.sourceName, {
+        inputKind: entry.inputKind ?? "browser_source",
+        inputSettings: { ...(entry.inputSettings ?? {}) },
+      });
+      return {
+        sceneItemId,
+        sceneItemIndex: entry.sceneItemIndex ?? index,
+        sourceName: entry.sourceName,
+        sourceUuid: entry.sourceUuid ?? "source-uuid-" + sceneItemId,
+        sceneItemEnabled: entry.sceneItemEnabled ?? true,
+        inputKind: entry.inputKind ?? "browser_source",
+        sceneItemTransform: obsTransform(entry.sceneItemTransform),
+      };
+    });
+    items.sort((left, right) => left.sceneItemIndex - right.sceneItemIndex);
+    items.forEach((entry, index) => {
+      entry.sceneItemIndex = index;
+      state.items.set(sceneName + "#" + entry.sceneItemId, entry.sceneItemEnabled);
+    });
+    state.sceneItems.set(sceneName, items);
+  }
+  const findSceneItem = (sceneName, sceneItemId) =>
+    (state.sceneItems.get(sceneName) ?? []).find((entry) => entry.sceneItemId === sceneItemId);
+  const updateSceneItem = (sceneName, sceneItemId, patch = {}, transform = {}) => {
+    const item = findSceneItem(sceneName, sceneItemId);
+    if (!item) return null;
+    Object.assign(item, patch);
+    Object.assign(item.sceneItemTransform, transform);
+    if ("sceneItemEnabled" in patch) {
+      state.items.set(sceneName + "#" + sceneItemId, Boolean(patch.sceneItemEnabled));
+    }
+    return item;
   };
   const requests = [];
   const authFailures = [];
@@ -73,8 +154,94 @@ export async function startFakeObs(options = {}) {
           reply({ currentProgramSceneName: state.current_scene, sceneName: state.current_scene });
           break;
         case "GetInputList":
-          reply({ inputs: state.inputs.map((inputName) => ({ inputName })) });
+          reply({
+            inputs: state.inputs.map((inputName) => {
+              const meta = state.inputSettings.get(inputName);
+              const inputKind = meta?.inputKind ?? "unknown";
+              return { inputName, inputKind, unversionedInputKind: inputKind };
+            }),
+          });
           break;
+        case "GetVideoSettings":
+          reply({ ...state.video });
+          break;
+        case "GetInputSettings": {
+          const meta = state.inputSettings.get(data.inputName);
+          if (!meta) {
+            reply(null, false, "no such input");
+            break;
+          }
+          reply({ inputKind: meta.inputKind, inputSettings: { ...meta.inputSettings } });
+          break;
+        }
+        case "GetSceneItemList": {
+          const items = state.sceneItems.get(data.sceneName);
+          if (!items) {
+            reply(null, false, "no such scene");
+            break;
+          }
+          reply({
+            sceneItems: items.map((item) => ({
+              ...item,
+              sceneItemTransform: { ...item.sceneItemTransform },
+            })),
+          });
+          break;
+        }
+        case "CreateInput": {
+          const items = state.sceneItems.get(data.sceneName);
+          if (!items) {
+            reply(null, false, "no such scene");
+            break;
+          }
+          if (state.inputSettings.has(data.inputName)) {
+            reply(null, false, "an input with that name already exists");
+            break;
+          }
+          const sceneItemId = state.nextSceneItemId++;
+          const inputSettings = { ...(data.inputSettings ?? {}) };
+          state.inputSettings.set(data.inputName, { inputKind: data.inputKind, inputSettings });
+          state.inputs.push(data.inputName);
+          const item = {
+            sceneItemId,
+            sceneItemIndex: items.length,
+            sourceName: data.inputName,
+            sourceUuid: "input-uuid-" + sceneItemId,
+            sceneItemEnabled: data.sceneItemEnabled !== false,
+            inputKind: data.inputKind,
+            sceneItemTransform: obsTransform(),
+          };
+          items.push(item);
+          state.items.set(data.sceneName + "#" + sceneItemId, item.sceneItemEnabled);
+          reply({ inputUuid: item.sourceUuid, sceneItemId });
+          break;
+        }
+        case "SetSceneItemTransform": {
+          const item = findSceneItem(data.sceneName, data.sceneItemId);
+          if (!item) {
+            reply(null, false, "no such scene item");
+            break;
+          }
+          item.sceneItemTransform = { ...item.sceneItemTransform, ...(data.sceneItemTransform ?? {}) };
+          reply({});
+          break;
+        }
+        case "SetSceneItemIndex": {
+          const items = state.sceneItems.get(data.sceneName);
+          const current = (items ?? []).findIndex((entry) => entry.sceneItemId === data.sceneItemId);
+          if (!items || current < 0) {
+            reply(null, false, "no such scene item");
+            break;
+          }
+          const [item] = items.splice(current, 1);
+          const index = Math.max(0, Math.min(Number(data.sceneItemIndex) || 0, items.length));
+          items.splice(index, 0, item);
+          items.forEach((entry, position) => {
+            entry.sceneItemIndex = position;
+          });
+          reply({});
+          break;
+        }
         case "GetInputMute":
           reply({ inputMuted: state.muted.get(data.inputName) ?? false });
           break;
@@ -127,13 +294,22 @@ export async function startFakeObs(options = {}) {
           state.filters.set(data.sourceName + "/" + data.filterName, Boolean(data.filterEnabled));
           reply({});
           break;
-        case "GetSceneItemEnabled":
-          reply({ sceneItemEnabled: state.items.get(data.sceneName + "#" + data.sceneItemId) ?? false });
+        case "GetSceneItemEnabled": {
+          const item = findSceneItem(data.sceneName, data.sceneItemId);
+          reply({
+            sceneItemEnabled: item
+              ? item.sceneItemEnabled
+              : (state.items.get(data.sceneName + "#" + data.sceneItemId) ?? false),
+          });
           break;
-        case "SetSceneItemEnabled":
+        }
+        case "SetSceneItemEnabled": {
+          const item = findSceneItem(data.sceneName, data.sceneItemId);
+          if (item) item.sceneItemEnabled = Boolean(data.sceneItemEnabled);
           state.items.set(data.sceneName + "#" + data.sceneItemId, Boolean(data.sceneItemEnabled));
           reply({});
           break;
+        }
         default:
           reply(null, false, "unknown request");
       }
@@ -144,7 +320,7 @@ export async function startFakeObs(options = {}) {
       client.send({ op: 5, d: { eventType, eventIntent, eventData } });
     }
   };
-  return { ...ws, state, requests, authFailures, emit };
+  return { ...ws, state, requests, authFailures, emit, findSceneItem, updateSceneItem };
 }
 
 export async function startFakeTwitch(options = {}) {

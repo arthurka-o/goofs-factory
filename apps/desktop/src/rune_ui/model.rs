@@ -10,6 +10,7 @@ use serde_json::Value;
 
 use crate::cli::Cli;
 use crate::core::{AppConfig, AppCore, AppState, CoreOptions, ProfilePaths, RunMode};
+use crate::desktop::placement::PlacementView;
 use crate::goofs::manifest::{GoofOrigin, GoofRecord};
 use crate::goofs::workspace::{Workspace, resolve_builtin};
 use crate::integrations::keychain::SecretStore;
@@ -180,6 +181,8 @@ pub struct GoofRow {
     pub generated_error: Option<String>,
     pub files: Vec<String>,
     pub lineage: Option<String>,
+    /// Whether the goof renders an overlay; None until a manifest says.
+    pub visual: Option<bool>,
 }
 
 /// One live instance of a goof.
@@ -195,6 +198,8 @@ pub struct InstanceRow {
     pub state: Value,
     pub stream_stop_armed: bool,
     pub can_arm_stream_stop: bool,
+    /// The OBS placement of this instance's overlay.
+    pub placement: PlacementView,
 }
 
 /// One behaviour sentence of a creation contract.
@@ -710,6 +715,19 @@ fn goof_row(record: &GoofRecord) -> GoofRow {
             .lineage
             .as_ref()
             .map(|lineage| format!("{} from {}", lineage.kind, lineage.parent_id)),
+        visual: goof_visual(record),
+    }
+}
+
+/// Whether the goof has an overlay: known once its view file or generated manifest is read.
+fn goof_visual(record: &GoofRecord) -> Option<bool> {
+    let view = record.authoring.files().view;
+    if record.files.iter().any(|file| file.path == view) {
+        Some(true)
+    } else if record.generated.is_some() {
+        Some(false)
+    } else {
+        None
     }
 }
 
@@ -805,6 +823,7 @@ fn instance_rows(ctx: &CoreCtx) -> Vec<InstanceRow> {
             updated_at: record.updated_at,
             stream_stop_armed: false,
             can_arm_stream_stop: false,
+            placement: PlacementView::default(),
         })
         .collect()
 }

@@ -46,6 +46,9 @@ use crate::overlay::{AssetCatalog, OverlayBus};
 use crate::runner::{LogicBundle, RunnerConfig, ScenarioRunner};
 use crate::storage::{ObsRevertRecord, now_ms};
 
+#[cfg(feature = "rune-ui")]
+pub mod placement;
+
 /// The Rust test host: scenarios run through the runner, preview capture is explicit.
 #[derive(Debug, Default)]
 pub struct RunnerTestHost;
@@ -230,6 +233,8 @@ struct ObsPendingStreamStop {
 
 /// The OBS integration of one desktop process.
 pub struct ObsRuntime {
+    #[cfg(feature = "rune-ui")]
+    placements: Mutex<BTreeMap<String, placement::Placement>>,
     core: AppCore,
     config: RwLock<ObsConfig>,
     backend: RwLock<ObsBackend>,
@@ -326,6 +331,8 @@ impl ObsRuntime {
             )))
         };
         Self {
+            #[cfg(feature = "rune-ui")]
+            placements: Mutex::default(),
             core: core.clone(),
             config: RwLock::new(config),
             backend: RwLock::new(backend),
@@ -868,6 +875,9 @@ impl ObsRuntime {
             .and_then(Value::as_str);
         if let Some(name) = request_name {
             if let Some(request) = ObsRequest::from_wire(name) {
+                if request.is_write() {
+                    return Err(obs_error(ObsError::WriteNotAllowed));
+                }
                 let data = params.get("data").cloned().unwrap_or_else(|| json!({}));
                 let value = match self.backend() {
                     ObsBackend::Live(client) => client.request(request, data).map_err(obs_error)?,

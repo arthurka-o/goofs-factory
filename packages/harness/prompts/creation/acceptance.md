@@ -17,6 +17,8 @@ The test file is frozen after you write it; the builder will see it but cannot c
 - Use only literal JSON values in the test file: strings, numbers, booleans, arrays, objects and
   null. No imports, no function calls, no computed values.
 - Assert only observable state fields the goof keeps, not internal functions or file contents.
+  For webcam and other source overlays, test drawing logic in local coordinates. OBS placement
+  is verified separately in Studio; describe only what the scenario checks.
   Use clear field names tied to the behaviour, such as `lastSpoken` or `skippedCount`; the
   builder and the streamer panel reuse the state contract. Cover the item's normal path and the
   failure/edge cases the contract sentence promises.

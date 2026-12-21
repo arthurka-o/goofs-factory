@@ -1,0 +1,189 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { startDesktop } from "../lib/desktop.mjs";
+import { startFakeObs } from "../lib/fake-services.mjs";
+import { assert, assertEqual, expectRpcError, freePort, waitFor } from "../lib/util.mjs";
+
+const WRITE_REQUESTS = ["CreateInput", "SetSceneItemTransform", "SetSceneItemIndex", "SetSceneItemEnabled"];
+
+export default async function run() {
+  const obs = await startFakeObs({
+    password: "placement-secret",
+    scenes: ["Scene", "Break"],
+    inputs: ["Microphone", "Desktop", "Webcam"],
+    sceneItems: {
+      Scene: [
+        {
+          sceneItemId: 1,
+          sceneItemIndex: 0,
+          sourceName: "Webcam",
+          inputKind: "video_capture_device",
+          sceneItemEnabled: true,
+          sceneItemTransform: {
+            positionX: 100,
+            positionY: 100,
+            sourceWidth: 640,
+            sourceHeight: 360,
+            width: 640,
+            height: 360,
+          },
+        },
+        {
+          sceneItemId: 2,
+          sceneItemIndex: 1,
+          sourceName: "Chat",
+          inputKind: "text_gdiplus_v2",
+          sceneItemEnabled: true,
+          sceneItemTransform: {
+            positionX: 0,
+            positionY: 720,
+            sourceWidth: 800,
+            sourceHeight: 200,
+            width: 800,
+            height: 200,
+          },
+        },
+      ],
+      Break: [],
+    },
+  });
+  const obsConfigDir = mkdtempSync(join(tmpdir(), "goofs-obs-placement-config-"));
+  mkdirSync(join(obsConfigDir, "plugin_config", "obs-websocket"), { recursive: true });
+  writeFileSync(join(obsConfigDir, "plugin_config", "obs-websocket", "config.json"), JSON.stringify({
+    first_load: false,
+    server_enabled: true,
+    server_port: Number(new URL(obs.url).port),
+    alerts_enabled: false,
+    auth_required: true,
+    server_password: "placement-secret",
+  }));
+  const profile = mkdtempSync(join(tmpdir(), "goofs-obs-placement-"));
+  const home = join(profile, "home");
+  mkdirSync(home, { recursive: true });
+  const desktop = await startDesktop({
+    testMode: false,
+    profile,
+    port: await freePort(),
+    env: {
+      HOME: home,
+      GOOFS_SERVER_URL: "http://127.0.0.1:1",
+      GOOFS_WORKSPACE: join(profile, "workspace"),
+      GOOFS_FILE_SECRETS: "1",
+      GOOFS_OBS_CONFIG_DIR: obsConfigDir,
+      GOOFS_OBS_RUNNING: "1",
+    },
+  });
+  try {
+    const connected = await desktop.rpc("obs.connect", {
+      url: obs.url,
+      password: "placement-secret",
+      writeMode: "Confirm",
+    });
+    assert(connected.connected === true && connected.online === true, "the fake OBS connects over obs-websocket");
+    assertEqual(connected.state.scenes, ["Scene", "Break"], "the fake OBS exposes its scenes");
+
+    const {capability} = await desktop.rpc("instances.create", {
+      goofId: "chat-chaos-meter", id: "placement-meter", name: "Placement Meter",
+    });
+    await desktop.rpc("instances.start", { instanceId: "placement-meter" });
+    const overlayUrl = desktop.ready.url + "/obs/placement-meter?key=" + capability;
+    const writes = () => obs.requests.filter(r => WRITE_REQUESTS.includes(r.requestType));
+    const read = await desktop.rpc("obs.read", { request: "CreateInput" });
+    assert(read.state && read.value === undefined, "generic OBS reads cannot create inputs");
+    await expectRpcError(desktop.rpc("obs.read", {
+      request: "SetSceneItemEnabled", data: { sceneName: "Scene", sceneItemId: 1, sceneItemEnabled: false },
+    }), "obs_write_not_allowed");
+
+    await desktop.rpc("ui.start");
+    const until = (predicate, label) => waitFor(predicate, { timeout: 8000, interval: 100, label });
+    const screen = (predicate, label) => until(async () => {
+      const snap = await desktop.rpc("ui.snapshot", { waitMs: 120 });
+      return predicate(snap) ? snap : null;
+    }, label);
+    const button = (snap, name) => snap.elements.some(e => e.role === "button" && e.name === name);
+    const click = async name => {
+      await screen(s => button(s, name), "show " + name);
+      await desktop.rpc("ui.click", {target: "role:button:" + name});
+    };
+    const choose = async () => {
+      await click("Choose OBS source");
+      await click("Scene");
+      await click("Webcam");
+      return screen(s => button(s, "Add to OBS"), "preview ready");
+    };
+    await click("Placement Meter");
+    const studio = await screen(s => s.screen === "Goof Studio" && button(s, "Choose OBS source"), "Studio");
+    assert(!button(studio, "Add to OBS"), "a preview is required before placement");
+    const preview = await choose();
+    assert(preview.texts.includes("Webcam · 640 × 360 px at (100, 100)"), "preview reports the source bounds");
+    assertEqual(writes().length, 0, "selection and preview are read-only");
+
+    const mode = writeMode => desktop.rpc("obs.setWriteMode", {instanceId:"placement-meter", writeMode});
+    await mode("ReadOnly");
+    await click("Add to OBS");
+    await screen(s => JSON.stringify(s).includes("OBS is read-only"), "explain read-only refusal");
+    assertEqual(writes().length, 0, "read-only mode blocks the explicit action");
+    await mode("Confirm");
+    await screen(s => !s.pending.some(key => key.startsWith("placement:")), "the refused action unlocks");
+    await click("Add to OBS");
+    const following = () => screen(s => button(s, "Stop following"), "tracking active");
+    await following();
+    const [create] = writes();
+    assertEqual(create.requestType, "CreateInput", "placement creates the input first");
+    assertEqual(create.data.sceneName, "Scene", "only the selected scene is changed");
+    assertEqual(create.data.inputKind, "browser_source", "placement uses a Browser Source");
+    assertEqual(create.data.sceneItemEnabled, false, "the input stays hidden during setup");
+    assert(create.data.inputSettings.url === overlayUrl, "OBS receives the exact instance URL");
+    const browser = obs.state.sceneItems.get("Scene").find(item => item.sourceName === create.data.inputName);
+    const webcam = obs.findSceneItem("Scene", 1);
+    const rect = () => {
+      const t = browser.sceneItemTransform;
+      return [t.positionX, t.positionY, t.boundsWidth, t.boundsHeight];
+    };
+    assertEqual(browser.sceneItemIndex, webcam.sceneItemIndex + 1, "the browser sits directly above the camera");
+    assertEqual(browser.sceneItemTransform.boundsType, "OBS_BOUNDS_STRETCH", "stretch to match the camera");
+    assertEqual(rect(), [100, 100, 640, 360], "initial geometry");
+    assert(browser.sceneItemEnabled, "the placed browser is visible");
+    const ops = obs.requests.map(r => r.requestType);
+    const transform = ops.indexOf("SetSceneItemTransform");
+    const enable = ops.indexOf("SetSceneItemEnabled");
+    assert(transform > 0 && enable > transform && ops.slice(transform+1, enable).includes("GetSceneItemList"),
+      "the host reads placement back before showing the overlay");
+
+    obs.updateSceneItem("Scene", 1, {}, { positionX: 700, positionY: 445, alignment: 0, width: 800, height: 450 });
+    await until(() => rect()[2] === 800, "resize");
+    assertEqual(rect(), [300, 220, 800, 450], "follow movement and respect a centered anchor");
+    obs.updateSceneItem("Scene", 1, {sceneItemEnabled:false});
+    await until(() => !browser.sceneItemEnabled, "hide with webcam");
+    await click("Stop following");
+    await screen(s => !button(s, "Stop following"), "stop tracking");
+    const stoppedAt = writes().length;
+    obs.updateSceneItem("Scene", 1, {sceneItemEnabled:true}, {positionX: 800});
+    await new Promise(resolve => setTimeout(resolve, 2600));
+    assertEqual(writes().length, stoppedAt, "no updates after stopping");
+    await choose();
+    await click("Add to OBS");
+    await following();
+    assertEqual(writes().filter(r => r.requestType === "CreateInput").length, 1, "reattach without duplicating");
+    assert(browser.sceneItemEnabled, "the existing browser follows again");
+    webcam.sourceUuid = "replacement";
+    await until(() => !browser.sceneItemEnabled, "hide if OBS reuses the camera item ID");
+    await screen(s => !button(s, "Stop following") && !button(s, "Add to OBS"), "discard the removed camera preview");
+    const beforeRetry = writes().length;
+    await click("Webcam");
+    await screen(s => button(s, "Add to OBS"), "preview the replacement camera");
+    obs.updateSceneItem("Scene", 1, {}, { positionX: 900 });
+    await click("Add to OBS");
+    await screen(s => JSON.stringify(s).includes("source moved"), "refuse stale geometry");
+    obs.updateSceneItem("Scene", 1, {}, { rotation: 30 });
+    await click("Webcam");
+    await screen(s => !button(s, "Add to OBS") && JSON.stringify(s).includes("manual placement"), "rotated camera fallback");
+    assertEqual(writes().length, beforeRetry, "stale and unsupported previews never change OBS");
+    assert(writes().slice(1).every(r => r.data.sceneItemId === browser.sceneItemId), "only the overlay was edited");
+  } finally {
+    await desktop.close();
+    await obs.close();
+    rmSync(obsConfigDir, { recursive: true, force: true });
+  }
+}
