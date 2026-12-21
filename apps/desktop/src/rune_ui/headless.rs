@@ -369,6 +369,7 @@ fn snapshot(rt: &mut Runtime<Ui>, wait_ms: u64) -> Value {
                         "source": state.source,
                         "hasScreenshot": state.has_screenshot,
                         "screenshotPath": state.screenshot_path,
+                        "visiblePixels": state.visible_pixels,
                         "console": state.console,
                         "errors": state.errors,
                     })

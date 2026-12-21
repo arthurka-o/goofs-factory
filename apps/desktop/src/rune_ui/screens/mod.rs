@@ -94,58 +94,71 @@ pub fn candidate_preview(state: &Ui, pal: &Pal, candidate: &CandidateRow) -> El 
         };
         return out.child(status_dot(pal, message, tone));
     }
+    let hidden = candidate
+        .preview_states
+        .iter()
+        .filter(|preview| preview.transparent_clean())
+        .count();
+    if hidden > 0 {
+        let all = hidden == candidate.preview_states.len();
+        let title = match (all, hidden) {
+            (true, 1) => "The only preview state is transparent".to_string(),
+            (true, count) => format!("All {count} preview states are transparent"),
+            (false, 1) => "1 transparent preview state hidden".to_string(),
+            (false, count) => format!("{count} transparent preview states hidden"),
+        };
+        out = out.child(status_dot(pal, &title, Tone::Muted));
+    }
     for (index, preview) in candidate.preview_states.iter().enumerate() {
+        if preview.transparent_clean() {
+            continue;
+        }
         let label = if preview.label.is_empty() {
             format!("State {}", index + 1)
         } else {
             preview.label.clone()
         };
-        let mut state_card = col()
-            .w_full()
-            .min_w(0.0)
-            .gap(4.0)
-            .padding(8.0)
-            .radius(ROW_RADIUS)
-            .fill(pal.layer2)
-            .border(1.0, pal.border_muted)
-            .child(
-                row()
-                    .w_full()
-                    .min_w(0.0)
-                    .gap(6.0)
-                    .items_center()
-                    .flex_wrap()
-                    .child(
-                        text(label.clone())
-                            .font(UI_MED)
-                            .color(pal.text)
-                            .shrink()
-                            .min_w(0.0),
-                    )
-                    .child(badge(
-                        pal,
-                        if preview.source.is_empty() {
-                            "state"
-                        } else {
-                            preview.source.as_str()
-                        },
-                        Tone::Muted,
-                    ))
-                    .child(el().grow(1.0))
-                    .child(badge(
-                        pal,
-                        if preview.has_screenshot {
-                            "screenshot"
-                        } else {
-                            "no screenshot"
-                        },
-                        if preview.has_screenshot {
-                            Tone::Success
-                        } else {
-                            Tone::Warning
-                        },
-                    )),
-            );
+        let transparent = preview.transparent();
+        let mut state_card = preview_card(pal).child(
+            row()
+                .w_full()
+                .min_w(0.0)
+                .gap(6.0)
+                .items_center()
+                .flex_wrap()
+                .child(
+                    text(label.clone())
+                        .font(UI_MED)
+                        .color(pal.text)
+                        .shrink()
+                        .min_w(0.0),
+                )
+                .child(badge(
+                    pal,
+                    if preview.source.is_empty() {
+                        "state"
+                    } else {
+                        preview.source.as_str()
+                    },
+                    Tone::Muted,
+                ))
+                .child(el().grow(1.0))
+                .child(badge(
+                    pal,
+                    if transparent {
+                        "transparent"
+                    } else if preview.has_screenshot {
+                        "screenshot"
+                    } else {
+                        "no screenshot"
+                    },
+                    if transparent || !preview.has_screenshot {
+                        Tone::Warning
+                    } else {
+                        Tone::Success
+                    },
+                )),
+        );
         if let Some(path) = preview.screenshot_path.as_deref() {
             if let Some(image) = state.preview_image(path) {
                 let frame = el()
@@ -179,9 +192,7 @@ pub fn candidate_preview(state: &Ui, pal: &Pal, candidate: &CandidateRow) -> El 
                 Tone::Warning,
             ));
         }
-        if preview.errors.is_empty() {
-            state_card = state_card.child(status_dot(pal, "No preview errors", Tone::Muted));
-        } else {
+        if !preview.errors.is_empty() {
             state_card = state_card.child(section(pal, "PREVIEW ERRORS"));
             for error in &preview.errors {
                 state_card = state_card.child(
@@ -194,9 +205,7 @@ pub fn candidate_preview(state: &Ui, pal: &Pal, candidate: &CandidateRow) -> El 
                 );
             }
         }
-        if preview.console.is_empty() {
-            state_card = state_card.child(status_dot(pal, "No console output", Tone::Muted));
-        } else {
+        if !preview.console.is_empty() {
             state_card = state_card.child(section(pal, "CONSOLE"));
             for line in &preview.console {
                 state_card = state_card.child(
@@ -212,4 +221,15 @@ pub fn candidate_preview(state: &Ui, pal: &Pal, candidate: &CandidateRow) -> El 
         out = out.child(state_card);
     }
     out
+}
+
+fn preview_card(pal: &Pal) -> El {
+    col()
+        .w_full()
+        .min_w(0.0)
+        .gap(4.0)
+        .padding(8.0)
+        .radius(ROW_RADIUS)
+        .fill(pal.layer2)
+        .border(1.0, pal.border_muted)
 }

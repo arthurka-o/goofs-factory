@@ -443,6 +443,20 @@ export default async function run() {
     await desktop.rpc("ui.resize", { width: 1280, height: 800 });
     await settledViewport("Rune UI restores the wide layout after the stream stop check");
 
+    const report = stopValidation.report;
+    const sample = report.preview.states[0];
+    const blank = { ...sample, label: "Idle", overlay: { ...sample.overlay, visiblePixels: 0 }, errors: [], console: [] };
+    report.preview.states = [blank, { ...blank, label: "Winner", overlay: { ...blank.overlay, visiblePixels: 50 } },
+      { ...blank, label: "With errors", errors: ["Preview diagnostic"] }];
+    const root = join(desktop.profile, "manual-review");
+    const manual = { id: "review", goofId: "obs-stream-stop", kind: "regeneration", status: "ready",
+      createdAt: Date.now(), root, source: root, scratch: root, artifacts: root, report };
+    await desktop.rpc("settings.set", { key: "goof.candidate.review", value: JSON.stringify(manual) });
+    await desktop.rpc("settings.set", { key: "goof.candidates.obs-stream-stop", value: JSON.stringify([manual.id]) });
+    const gallery = await waitSnapshot(s => s.texts.includes("Review the change") ? s : null, "manual review opens");
+    assert(gallery.texts.includes("1 transparent preview state hidden") && !gallery.texts.includes("Idle"), "clean transparent captures collapse");
+    assert(gallery.texts.includes("Open preview Winner") && gallery.texts.includes("Preview diagnostic"), "visible frames and diagnostics remain available");
+
     await desktop.rpc("ui.key", { key: "cmd+n" });
     const shortcutNew = await waitSnapshot((snap) => snap.screen === "Dashboard" ? snap : null, "mod+n opens the Dashboard");
     assert(shortcutNew.screen === "Dashboard", "mod+n opens the Dashboard");
