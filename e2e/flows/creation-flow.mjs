@@ -89,23 +89,23 @@ const BASE_REVISION_TEST = `export const scenarios = [
   ${ITEM1_BODY},
   {
     id: "item-2",
-    description: "A tick marks the goof active.",
+    description: "A chat marks the goof active.",
     steps: [
       {
         atMs: 0,
-        event: { type: "tick" },
+        event: { type: "chat", message: { id: "msg", author: "bob", body: "hello" } },
         expect: [{ path: "active", equals: true }],
       },
     ],
   },
   {
     id: "item-3",
-    description: "A tick before any chat keeps the score at zero.",
+    description: "A first chat raises the score to one.",
     steps: [
       {
         atMs: 0,
-        event: { type: "tick" },
-        expect: [{ path: "score", equals: 0 }],
+        event: { type: "chat", message: { id: "msg", author: "bob", body: "hello" } },
+        expect: [{ path: "score", equals: 1 }],
       },
     ],
   },
@@ -116,11 +116,11 @@ const REVISION_PROPOSED = `export const scenarios = [
   ${ITEM1_BODY},
   {
     id: "item-2",
-    description: "A tick sets the label to alive.",
+    description: "A hello chat sets the label to alive.",
     steps: [
       {
         atMs: 0,
-        event: { type: "tick" },
+        event: { type: "chat", message: { id: "msg", author: "bob", body: "hello" } },
         expect: [{ path: "label", equals: "alive" }],
       },
     ],
@@ -167,8 +167,6 @@ export default defineGoof<State>({
       if (!event) break;
       if (event.type === "chat") {
         await ctx.setState({ score: ctx.state.score + 1, label: "counting", active: true });
-      } else if (event.type === "tick") {
-        await ctx.setState({ active: true });
       }
     }
   },
@@ -191,8 +189,7 @@ export default defineGoof<State>({
         } else {
           await ctx.setState({ score: ctx.state.score + 1, label: "counting", active: true });
         }
-      } else if (event.type === "tick") {
-        await ctx.setState({ active: true, label: "alive" });
+        if (event.message.body === "hello") await ctx.setState({ active: true, label: "alive" });
       }
     }
   },
@@ -923,8 +920,8 @@ async function caseTargetRevision() {
       interpret: [
         contractAnswer([
           { text: PROMPT_ITEM, outward: false },
-          { text: "The goof marks itself active after a tick.", outward: false },
-          { text: "A tick before any chat keeps the score at zero.", outward: false },
+          { text: "The goof marks itself active after a chat.", outward: false },
+          { text: "A first chat raises the score to one.", outward: false },
         ]),
       ],
       acceptance: [{ source: BASE_REVISION_TEST }],
@@ -966,7 +963,7 @@ async function caseTargetRevision() {
           changes: [
             {
               id: "item-2",
-              text: "The goof sets its label to alive after a tick.",
+              text: "The goof sets its label to alive after a hello chat.",
               outward: false,
             },
           ],
@@ -994,7 +991,7 @@ async function caseTargetRevision() {
         tool_calls: [
           { tool: "write_file", path: "logic.ts", content: REVISION_LOGIC },
           { tool: "write_file", path: "logic.test.ts", content: REVISION_ALLOWED_TEST },
-          { tool: "finish", summary: "revised tick and reset", caveats: ["adjusted a changed scenario"] },
+          { tool: "finish", summary: "revised hello and reset", caveats: ["adjusted a changed scenario"] },
         ],
       },
     ]
@@ -1003,7 +1000,7 @@ async function caseTargetRevision() {
   try {
     const started = await desktop.rpc("creation.revise", {
       goofId,
-      message: "Make a tick say alive, add reset, and drop the idle tick rule.",
+      message: "Make hello say alive, add reset, and drop the first chat rule.",
     });
     assert(started.mode === "revise" && started.goofId === goofId, "a revision job targets the goof");
     const ready = await waitStage(desktop, started.id, "awaiting_contract");
@@ -1189,6 +1186,9 @@ async function caseOverlayReview() {
         await desktop.rpc("creation.approve", { jobId: started.id });
         const done = await waitStage(desktop, started.id, "done", 60000);
         const trace = await desktop.rpc("creation.trace", { jobId: started.id });
+        const budget = trace.events.find(event => event.kind === "build_started").payload;
+        assert((budget.viewSdkChars > 0) === viewerOverlay && budget.systemChars > budget.viewSdkChars, "only visual builds pay for the overlay SDK");
+        assert(budget.maxSteps === 24 && budget.maxOutputTokens === 96000, "SDK context preserves build limits");
         const rounds = trace.events.filter(event => event.kind === "verification").map(event => event.payload);
         assert(rounds.length === attempts.length && rounds.at(-1).ok, "only the corrected overlay passes");
         const reasons = viewerOverlay ? ["opaque", "debug"] : ["No viewer graphics", "Conditional views"];
@@ -1234,10 +1234,16 @@ async function caseManualBingoControl() {
       {
         tool_calls: [
           { tool: "write_file", path: "state.ts", content: BINGO_STATE },
-          { tool: "write_file", path: "controls.ts", content: BINGO_CONTROLS },
+          { tool: "write_file", path: "controls.ts", content: BINGO_CONTROLS.replace('id: "pick"', 'id: "other"') },
           { tool: "write_file", path: "logic.ts", content: BINGO_LOGIC },
           { tool: "write_file", path: "view.tsx", content: BINGO_VIEW },
           { tool: "write_file", path: "panel.tsx", content: BINGO_PANEL },
+          { tool: "finish", summary: "test a mismatched control", caveats: [] },
+        ],
+      },
+      {
+        tool_calls: [
+          { tool: "write_file", path: "controls.ts", content: BINGO_CONTROLS },
           { tool: "finish", summary: "built the manual chat bingo picker", caveats: [] },
         ],
       },
@@ -1249,6 +1255,8 @@ async function caseManualBingoControl() {
       const done = await waitStage(desktop, started.id, "done");
       assert(done.result.verification.ok === true, "the staged verifier accepts the manual bingo build");
       const events = await desktop.rpc("creation.events", { jobId: started.id });
+      const firstCheck = events.events.find(event => event.kind === "verification").payload;
+      assert(!firstCheck.ok && firstCheck.failures.some(f => f.includes("runtime parity:") && f.includes("control pick")), "a simulator-only control cannot pass verification");
       assert(events.events.some((event) => event.kind === "verification" && event.payload.ok), "the real staged verifier ran and passed");
       const manifest = JSON.parse(readFileSync(join(profile, "workspace", "goofs", BINGO_GOOF_ID, "goof.json"), "utf8"));
       assert(manifest.name === "Chat Bingo", "the delivered manifest keeps the generated name");

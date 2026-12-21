@@ -7,7 +7,10 @@ use crate::goofs::error::{GoofError, GoofResult};
 use crate::goofs::literal::parse_literal;
 use crate::goofs::manifest::extract_scenarios;
 
+use crate::integrations::obs::TRACKED_EVENTS;
 use crate::runner::sim::{host_event_from_sdk, parse_scenarios};
+use crate::runner::{GrantSet, HostEvent};
+use serde_json::Value;
 
 use super::contract::{Contract, ContractItemStatus};
 
@@ -445,23 +448,83 @@ pub fn validate_detailed(contract: &Contract, source: &str) -> GoofResult<Accept
         )
         .with_path("scenarios"));
     }
+    validate_live_inputs(source, None)?;
+    Ok(report)
+}
+
+pub fn live_input_reference() -> String {
+    format!(
+        "Live inputs: chat, declared controls, custom events [{}] and OBS notifications (obs.<eventType> with obs.state.read; eventType: {}). Time advances the clock only. Autonomous wakeups, tick, timer and scene inputs are simulation-only. Flag requests requiring autonomous deadlines before approval.",
+        crate::desktop::live_twitch_custom_events().join(", "),
+        TRACKED_EVENTS.join(", ")
+    )
+}
+
+// The simulator accepts injected events that a running instance never receives.
+pub fn validate_live_inputs(
+    source: &str,
+    candidate: Option<(&Value, &GrantSet)>,
+) -> GoofResult<()> {
+    let twitch = crate::desktop::live_twitch_custom_events();
     let scenarios = parse_scenarios(source).map_err(|error| {
         GoofError::new("invalid_acceptance", error.to_string()).with_path("scenarios")
     })?;
     for scenario in &scenarios {
-        for step in &scenario.steps {
-            if let Some(event) = &step.event {
-                host_event_from_sdk(event, step.at_ms.unwrap_or(0)).map_err(|error| {
-                    GoofError::new(
-                        "invalid_acceptance",
-                        format!("scenario {}: {}", scenario.id, error.message),
-                    )
-                    .with_path("scenarios")
-                })?;
+        if !scenario
+            .steps
+            .iter()
+            .flat_map(|step| &step.expect)
+            .any(|e| e.equals.is_some() || e.exists.is_some() || e.gt.is_some() || e.lt.is_some())
+        {
+            return Err(GoofError::new(
+                "invalid_acceptance",
+                format!("scenario {} needs a state assertion", scenario.id),
+            ));
+        }
+        for (index, step) in scenario.steps.iter().enumerate() {
+            let Some(event) = &step.event else {
+                continue;
+            };
+            let invalid = |reason: &str| {
+                GoofError::new(
+                    "invalid_acceptance",
+                    format!("scenario {} step {}: {reason}", scenario.id, index + 1),
+                )
+                .with_path("scenarios")
+            };
+            let input = host_event_from_sdk(event, step.at_ms.unwrap_or(0))
+                .map_err(|error| invalid(&error.message))?;
+            match &input {
+                HostEvent::Chat { .. } => {}
+                HostEvent::Control { id, value } => {
+                    if let Some((defs, _)) = candidate {
+                        crate::instances::validate_control_update(defs, id, value).map_err(
+                            |error| invalid(&format!("control {id}: {}", error.message)),
+                        )?;
+                    }
+                }
+                HostEvent::Custom { name, .. } if twitch.contains(name) => {}
+                HostEvent::Custom { name, .. }
+                    if name
+                        .strip_prefix("obs.")
+                        .is_some_and(|kind| TRACKED_EVENTS.contains(&kind)) =>
+                {
+                    if let Some((_, grants)) = candidate
+                        && !grants.covers("obs.state.read", "obs")
+                    {
+                        return Err(invalid("OBS events require obs.state.read on obs"));
+                    }
+                }
+                _ => {
+                    return Err(invalid(&format!(
+                        "the live runtime cannot deliver this {} input",
+                        input.kind()
+                    )));
+                }
             }
         }
     }
-    Ok(report)
+    Ok(())
 }
 
 /// Freezes the acceptance source and digest on an approved contract.

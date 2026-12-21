@@ -2,9 +2,9 @@ import { startDesktop } from "../lib/desktop.mjs";
 import { assert, assertEqual, expectRpcError, tempDir } from "../lib/util.mjs";
 
 const ACCEPTANCE = `export const scenarios = [
-  { id: "item-1", title: "one" },
-  { id: "item-2", title: "two" },
-  { id: "item-3", title: "three" },
+  { id: "item-1", steps: [{ event: { type: "chat", message: { author: "alice", body: "hello" } }, expect: [{ path: "count", equals: 1 }] }] },
+  { id: "item-2", steps: [{ event: { type: "chat", message: { author: "alice", body: "hello" } }, expect: [{ path: "count", equals: 1 }] }] },
+  { id: "item-3", steps: [{ event: { type: "chat", message: { author: "alice", body: "hello" } }, expect: [{ path: "count", equals: 1 }] }] },
 ];
 `;
 
@@ -75,6 +75,11 @@ export default async function run() {
     );
     assert(missing.code === "invalid_acceptance", "acceptance without every active item is refused");
 
+    for (const event of [{type: "tick"}, {type: "timer", id: "deadline"}, {type: "scene"}, {type: "custom", name: "countdown.finished"}, {type: "custom", name: "obs.fakeTimer"}]) {
+      const source = ACCEPTANCE.replace('{ type: "chat", message: { author: "alice", body: "hello" } }', JSON.stringify(event));
+      const error = await expectRpcError(desktop.rpc("creation.freezeAcceptance", {jobId: started.id, source}), "invalid_acceptance");
+      assert(error.message.includes("live runtime"), "simulator-only " + event.type + " cannot be frozen");
+    }
     const frozen = await desktop.rpc("creation.freezeAcceptance", { jobId: started.id, source: ACCEPTANCE });
     assert(frozen.contract.acceptanceDigest && frozen.contract.acceptanceSource === ACCEPTANCE, "acceptance source and digest are frozen on the contract");
     assert(frozen.contract.items.every((item) => item.scenarioId === item.id), "each active item is linked to its scenario");

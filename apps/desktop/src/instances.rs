@@ -2347,7 +2347,11 @@ fn validate_controls(control_defs: &Value, controls: &Value) -> GoofResult<()> {
     Ok(())
 }
 
-fn validate_control_update(control_defs: &Value, id: &str, value: &Value) -> GoofResult<()> {
+pub(crate) fn validate_control_update(
+    control_defs: &Value,
+    id: &str,
+    value: &Value,
+) -> GoofResult<()> {
     let defs = control_defs
         .get("controls")
         .and_then(Value::as_array)
