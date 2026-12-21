@@ -21,6 +21,8 @@ pub const GLOBAL_NAMES: &[&str] = &[
     "__goofs_request_permission",
     "__goofs_controls_update",
     "__goofs_clock_now",
+    "__goofs_clock_schedule",
+    "__goofs_clock_cancel",
     "__goofs_random_float",
     "__goofs_random_int",
     "__goofs_random_pick",
@@ -299,6 +301,18 @@ fn arg_json(args: &[HostValue], index: usize) -> Result<Value, BindingError> {
             .to_json()
             .ok_or_else(|| BindingError::invalid("the argument is not plain json")),
     }
+}
+
+fn timer_id(value: &str) -> Result<(), BindingError> {
+    let allowed = value
+        .chars()
+        .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '-'));
+    if value.is_empty() || value.len() > 64 || !allowed {
+        return Err(BindingError::invalid(
+            "a timer id must be 1 to 64 characters of ASCII letters, digits, '.', '_' or '-'",
+        ));
+    }
+    Ok(())
 }
 
 fn binding_args_json(id: &str, args: &[HostValue]) -> Result<Value, BindingError> {
@@ -775,6 +789,47 @@ pub(crate) fn globals(shared: Arc<Shared>) -> Vec<(String, HostValue)> {
         "__goofs_clock_now".to_string(),
         sync_global(shared.clone(), "clock.now", |inner, _args, _call| {
             Ok(HostValue::Number(inner.clock.now_ms() as f64))
+        }),
+    ));
+
+    out.push((
+        "__goofs_clock_schedule".to_string(),
+        sync_global(shared.clone(), "clock.schedule", |inner, args, _call| {
+            let id = arg_json(&args, 0).map_err(BindingError::into_host)?;
+            let id = id
+                .as_str()
+                .ok_or_else(|| BindingError::invalid("a timer id must be a string").into_host())?;
+            timer_id(id).map_err(BindingError::into_host)?;
+            let delay = match arg_json(&args, 1).map_err(BindingError::into_host)? {
+                Value::Number(number) => number.as_f64().unwrap_or(f64::NAN),
+                _ => f64::NAN,
+            };
+            if !delay.is_finite() || delay.fract() != 0.0 || !(1.0..=86_400_000.0).contains(&delay)
+            {
+                return Err(BindingError::invalid(
+                    "a timer delay must be an integer from 1 to 86400000 milliseconds",
+                )
+                .into_host());
+            }
+            let at_ms = inner.clock.now_ms().saturating_add(delay as i64);
+            inner
+                .timers
+                .schedule(id.to_string(), at_ms)
+                .map_err(|error| host_error("RangeError", error.tag(), &error.to_string()))?;
+            Ok(HostValue::Undefined)
+        }),
+    ));
+
+    out.push((
+        "__goofs_clock_cancel".to_string(),
+        sync_global(shared.clone(), "clock.cancel", |inner, args, _call| {
+            let id = arg_json(&args, 0).map_err(BindingError::into_host)?;
+            let id = id
+                .as_str()
+                .ok_or_else(|| BindingError::invalid("a timer id must be a string").into_host())?;
+            timer_id(id).map_err(BindingError::into_host)?;
+            inner.timers.cancel(id);
+            Ok(HostValue::Undefined)
         }),
     ));
 

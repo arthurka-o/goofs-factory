@@ -454,7 +454,7 @@ pub fn validate_detailed(contract: &Contract, source: &str) -> GoofResult<Accept
 
 pub fn live_input_reference() -> String {
     format!(
-        "Live inputs: chat, declared controls, custom events [{}] and OBS notifications (obs.<eventType> with obs.state.read; eventType: {}). Time advances the clock only. Autonomous wakeups, tick, timer and scene inputs are simulation-only. Flag requests requiring autonomous deadlines before approval.",
+        "Live inputs: chat, declared controls, custom events [{}] and OBS notifications (obs.<eventType> with obs.state.read; eventType: {}). Time advances the clock and delivers the timer events the goof schedules with ctx.clock.schedule; ctx.clock.cancel drops a pending timer. Delays, countdowns and autonomous wakeups are buildable. Injected tick, timer and scene inputs are simulation-only.",
         crate::desktop::live_twitch_custom_events().join(", "),
         TRACKED_EVENTS.join(", ")
     )

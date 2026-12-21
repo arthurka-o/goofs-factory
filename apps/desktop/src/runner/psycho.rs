@@ -312,7 +312,9 @@ impl Inner {
     pub(crate) fn next_event_waiter(&self) -> Option<String> {
         self.waiters
             .iter()
-            .filter(|(_, waiter)| waiter.kind == WaiterKind::Event && waiter.ready.is_none())
+            .filter(|(_, waiter)| {
+                waiter.kind == WaiterKind::Event && !waiter.consumed && waiter.ready.is_none()
+            })
             .min_by_key(|(_, waiter)| waiter.order)
             .map(|(key, _)| key.clone())
     }
@@ -361,12 +363,14 @@ impl Inner {
         let task_id = self.tasks.open(queued.event.kind(), queued.at_ms);
         self.current_task = Some(task_id.clone());
         let json = event_json(&queued.event, queued.at_ms, &task_id);
-        self.replay.push(ReplayEntry::Event {
-            seq: 0,
-            at_ms: queued.at_ms,
-            task_id: task_id.clone(),
-            event: queued.event.clone(),
-        });
+        if !queued.derived {
+            self.replay.push(ReplayEntry::Event {
+                seq: 0,
+                at_ms: queued.at_ms,
+                task_id: task_id.clone(),
+                event: queued.event.clone(),
+            });
+        }
         self.tick_steps += 1;
         self.resolve(key, Ready::Value(json));
     }
@@ -532,6 +536,7 @@ impl Inner {
             waiters: self
                 .waiters
                 .iter()
+                .filter(|(_, waiter)| !waiter.consumed)
                 .map(|(key, waiter)| WaiterState {
                     key: key.clone(),
                     kind: match waiter.kind {
@@ -785,7 +790,11 @@ const __goofs_ctx = {
   emit: (event) => __goofs_emit(event),
   requestPermission: (request) => __goofs_request_permission(request),
   updateControl: (id, value) => __goofs_controls_update(id, value),
-  clock: { now: () => __goofs_clock_now() },
+  clock: {
+    now: () => __goofs_clock_now(),
+    schedule: (id, delayMs) => __goofs_clock_schedule(id, delayMs),
+    cancel: (id) => __goofs_clock_cancel(id),
+  },
   random: {
     float: () => __goofs_random_float(),
     int: (max) => __goofs_random_int(max),
@@ -1215,9 +1224,10 @@ impl PsychoRunner {
     fn fire_timers(&self) -> Result<(), RunnerError> {
         let mut inner = self.shared.lock();
         let now = inner.clock.now_ms();
-        let due = inner.timers.take_due(now);
+        let room = inner.queue.remaining();
+        let due = inner.timers.take_due_upto(now, room);
         for timer in due {
-            inner.queue.push(
+            inner.queue.push_derived(
                 timer.at_ms,
                 String::new(),
                 HostEvent::Timer {
@@ -1638,6 +1648,10 @@ impl GoofRunner for PsychoRunner {
         let mut inner = self.shared.lock();
         inner.timers.schedule(id.to_string(), at_ms)?;
         Ok(())
+    }
+
+    fn next_timer_ms(&self) -> Option<i64> {
+        self.shared.lock().timers.next_deadline()
     }
 
     fn replay_log(&self) -> Vec<ReplayEntry> {

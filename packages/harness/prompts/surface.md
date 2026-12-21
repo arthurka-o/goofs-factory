@@ -10,12 +10,12 @@ export interface GoofEventBase { readonly type: string; readonly atMs: number; }
 export interface ChatMessage { readonly id: string; readonly author: string; readonly authorId?: string; readonly body: string; readonly atMs: number; readonly badges?: readonly string[]; readonly isMod?: boolean; readonly isSubscriber?: boolean; }
 export interface ChatEvent extends GoofEventBase { readonly type: "chat"; readonly message: ChatMessage; }
 export interface ControlEvent extends GoofEventBase { readonly type: "control"; readonly id: string; readonly value: JsonValue; }
-export interface TimerEvent extends GoofEventBase { readonly type: "timer"; readonly id: string; }
+export interface TimerEvent extends GoofEventBase { readonly type: "timer"; /** The id passed to ctx.clock.schedule. */ readonly id: string; }
 export interface TickEvent extends GoofEventBase { readonly type: "tick"; }
 export interface SceneEvent extends GoofEventBase { readonly type: "scene"; readonly sceneId: string; readonly generation: number; }
 export interface GoofCustomEvent extends GoofEventBase { readonly type: "custom"; readonly name: string; readonly payload?: JsonValue; }
 export type GoofEvent = ChatEvent | ControlEvent | TimerEvent | TickEvent | SceneEvent | GoofCustomEvent;
-export interface ClockBindings { now(): number; }
+export interface ClockBindings { now(): number; /** Schedules a one-shot timer event with this id after delayMs (an integer 1..86400000); the same id replaces its pending timer. */ schedule(id: string, delayMs: number): void; /** Cancels the pending timer with this id; an unknown id is ignored. */ cancel(id: string): void; }
 export interface RandomBindings { float(): number; int(maxExclusive: number): number; pick<T>(items: readonly T[]): T; }
 export interface ChatSendRequest { readonly body: string; readonly replyTo?: string; }
 export interface ChatSendResult { readonly sent: boolean; readonly messageId?: string; }

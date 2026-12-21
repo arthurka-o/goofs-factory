@@ -685,6 +685,8 @@ pub trait GoofRunner: Send {
     fn drain_emitted(&mut self) -> Vec<HostEvent>;
     /// Schedules a host timer that fires at or after `at_ms`.
     fn schedule_timer(&mut self, id: &str, at_ms: i64) -> Result<(), RunnerError>;
+    /// The earliest scheduled timer deadline, or none when no timer waits.
+    fn next_timer_ms(&self) -> Option<i64>;
     /// The ordered replay log.
     fn replay_log(&self) -> Vec<ReplayEntry>;
     /// The contained per-task errors.

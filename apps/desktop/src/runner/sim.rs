@@ -334,8 +334,7 @@ impl ScenarioRunner {
         for (index, step) in scenario.steps.iter().enumerate() {
             if let Some(at_ms) = step.at_ms {
                 clock = at_ms;
-                if let Err(error) = runner.tick(at_ms) {
-                    failures.push(format!("step {index}: tick failed: {}", error.tag()));
+                if !advance_clock(&mut runner, at_ms, index, &mut failures) {
                     break;
                 }
             }
@@ -382,6 +381,42 @@ impl ScenarioRunner {
             states,
         }
     }
+}
+
+/// The most timer wakeups one scenario step may run before the logic is treated as looping.
+const MAX_TIMER_WAKEUPS: usize = 4_096;
+
+fn advance_clock(
+    runner: &mut PsychoRunner,
+    target_ms: i64,
+    step: usize,
+    failures: &mut Vec<String>,
+) -> bool {
+    let mut wakeups = 0usize;
+    while let Some(deadline) = runner.next_timer_ms() {
+        if deadline > target_ms {
+            break;
+        }
+        if wakeups >= MAX_TIMER_WAKEUPS {
+            failures.push(format!(
+                "step {step}: the logic scheduled more than {MAX_TIMER_WAKEUPS} timer wakeups before {target_ms}ms"
+            ));
+            return false;
+        }
+        wakeups += 1;
+        if let Err(error) = runner.tick(deadline) {
+            failures.push(format!(
+                "step {step}: tick at {deadline}ms failed: {}",
+                error.tag()
+            ));
+            return false;
+        }
+    }
+    if let Err(error) = runner.tick(target_ms) {
+        failures.push(format!("step {step}: tick failed: {}", error.tag()));
+        return false;
+    }
+    true
 }
 
 fn check_expectation(state: &Value, expectation: &Expectation) -> Option<String> {

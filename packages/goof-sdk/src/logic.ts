@@ -261,6 +261,7 @@ export interface ControlEvent extends GoofEventBase {
 
 export interface TimerEvent extends GoofEventBase {
   readonly type: "timer";
+  /** The id passed to ctx.clock.schedule. */
   readonly id: string;
 }
 
@@ -377,9 +378,13 @@ export interface ControlsBindings<C extends JsonObject> {
 
 export type StatePatch<S extends JsonObject> = Partial<S> | ((current: Readonly<S>) => Partial<S>);
 
-/** Host-owned clock and randomness. Generated logic never reads a wall clock directly. */
+/** Host-owned clock, timers and randomness. Generated logic never reads a wall clock directly. */
 export interface ClockBindings {
   now(): number;
+  /** Schedules a one-shot timer event with this id after delayMs (an integer 1..86400000); the same id replaces its pending timer. */
+  schedule(id: string, delayMs: number): void;
+  /** Cancels the pending timer with this id; an unknown id is ignored. */
+  cancel(id: string): void;
 }
 
 export interface RandomBindings {

@@ -435,6 +435,7 @@ export default async function run() {
     await desktop.rpc("instances.create", { goofId: "obs-stream-stop-denied", id: "stream-stop-denied" });
     await desktop.rpc("instances.start", { instanceId: "stream-stop-denied" });
     const STOP_SECRET = "obs-stop-secret";
+    const DELAYED_STOP_SECRET = "obs-stop-delayed";
     const sendStopChat = async (instanceId, body) => {
       const before = (await desktop.rpc("instances.state", { instanceId })).state;
       await desktop.rpc("instances.event", {
@@ -526,6 +527,41 @@ export default async function run() {
     const denied = await desktop.rpc("obs.confirm", { id: freshStop.id, allow: false });
     assert(denied.denied && obs.state.streaming && obs.state.stopStreams === 1, "denying a stop leaves OBS streaming");
     await desktop.rpc("instances.armStreamStop", { ...stopId, armed: false });
+
+    await desktop.rpc("obs.setWriteMode", { ...stopId, writeMode: "Live" });
+    const delayedBaseline = obs.state.stopStreams;
+    assert((await desktop.rpc("instances.armStreamStop", { ...stopId, armed: true })).armed === true, "the stream stop arms for the five-second delayed one-shot");
+    const beforeDisarmedTimer = (await desktop.rpc("instances.state", stopId)).state;
+    const delayedDisarmChat = await sendStopChat(stopId.instanceId, DELAYED_STOP_SECRET);
+    assert(delayedDisarmChat.delayed === beforeDisarmedTimer.delayed + 1, "the delayed secret schedules one host timer");
+    assertEqual(obs.state.stopStreams, delayedBaseline, "the delayed stop sends no StopStream before its deadline");
+    assert(obs.state.streaming === true, "the delayed stop leaves the fake stream active before its deadline");
+    assert((await desktop.rpc("instances.armStreamStop", { ...stopId, armed: false })).armed === false, "the stream stop disarms before the delayed deadline");
+    const disarmedTimer = await waitFor(async () => {
+      const current = (await desktop.rpc("instances.state", stopId)).state;
+      return current.delayedFired > beforeDisarmedTimer.delayedFired ? current : null;
+    }, { timeout: 15000, interval: 50, label: "the five-second delayed stop after a disarm" });
+    assert(disarmedTimer.delayedAttempts === beforeDisarmedTimer.delayedAttempts + 1 && disarmedTimer.delayedOk === false && disarmedTimer.delayedResult.includes("not armed"), "a delayed stop after a disarm is refused as not armed");
+    assertEqual(obs.state.stopStreams, delayedBaseline, "the disarmed deadline sends no StopStream request");
+    assert(obs.state.streaming === true, "the disarmed deadline leaves the fake stream active");
+
+    assert((await desktop.rpc("instances.armStreamStop", { ...stopId, armed: true })).armed === true, "the stream stop arms again for the delayed one-shot");
+    const beforeArmedTimer = (await desktop.rpc("instances.state", stopId)).state;
+    const triggerMs = Date.now();
+    const delayedStopChat = await sendStopChat(stopId.instanceId, DELAYED_STOP_SECRET);
+    assert(delayedStopChat.delayed === beforeArmedTimer.delayed + 1, "the second delayed secret schedules another host timer");
+    const armedTimer = await waitFor(async () => {
+      const current = (await desktop.rpc("instances.state", stopId)).state;
+      return current.delayedFired > beforeArmedTimer.delayedFired && current.delayedOk === true ? current : null;
+    }, { timeout: 15000, interval: 50, label: "the armed five-second delayed stop" });
+    assert(Date.now() - triggerMs >= 5000, "the armed stop waits all five seconds");
+    assertEqual(obs.state.stopStreams, delayedBaseline + 1, "the armed delayed stop sends exactly one StopStream request");
+    assert(obs.state.streaming === false, "the armed delayed stop ends the fake stream");
+    await new Promise((resolve) => setTimeout(resolve, 5500));
+    const afterOneShot = (await desktop.rpc("instances.state", stopId)).state;
+    assertEqual(afterOneShot.delayedFired, armedTimer.delayedFired, "the delayed stop timer is one-shot and never fires again");
+    assertEqual(afterOneShot.delayedAttempts, armedTimer.delayedAttempts, "the one-shot delayed stop makes no second attempt");
+    assertEqual(obs.state.stopStreams, delayedBaseline + 1, "the one-shot delayed stop sends no second StopStream request");
 
     const runTwitchOp = async (op, args) => {
       const before = await desktop.rpc("instances.state", { instanceId: "live-obs" });
