@@ -1,7 +1,10 @@
 # Goofs Factory
 
-Open-source desktop app for streamer goofs. Read `docs/Desktop Plan.md` for the architecture and
-`docs/Implementation Contracts.md` for the interfaces between crates and packages.
+Open-source desktop app for streamer goofs. Verify current behavior in the implementation,
+its callers and the relevant `e2e/flows/` scenario. Resolve conflicts in favor of the code.
+Start with `apps/desktop/src/desktop.rs` for wiring and `packages/protocol/src/` for shared contracts.
+Use [Product Principles](docs/Product%20Principles.md) for intent and future work. Treat plans as
+proposals until verified, and implement only the scope of the current task.
 
 ## Working here
 

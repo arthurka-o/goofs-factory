@@ -7,4 +7,4 @@ jobs:
   parked:
     runs-on: ubuntu-24.04
     steps:
-      - run: echo "cross-OS builds are parked until external testing; see docs/CI Workflows.md"
+      - run: echo "cross-OS builds are parked until external testing"

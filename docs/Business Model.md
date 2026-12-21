@@ -1,6 +1,6 @@
 # Business model — proposal
 
-> Original draft from `8300f57:docs/Business Model.md`. Prices, margins and allowances below are proposals, not entitlements. See [Desktop Plan](Desktop%20Plan.md) for the distinction between local execution, managed usage and bring-your-own keys.
+> Prices, margins and allowances below are proposals, not entitlements.
 
 ## Free tier
 

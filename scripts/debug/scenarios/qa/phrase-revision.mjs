@@ -1,5 +1,4 @@
 // QA case phrase-revision: a nonvisual base, then an overlay-only visual revision.
-// Reference: docs/Testing and Debugging Plan.md §8.3.
 
 export const basePrompt = "Phrase revision";
 

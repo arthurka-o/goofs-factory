@@ -1,5 +1,4 @@
-//! OpenCode v2 design tokens: colours, type roles, spacing and radii.
-//! Values come from docs/OpenCode Design Reference.md and Tokens.json.
+//! Desktop colours, type roles, spacing and radii.
 #![allow(dead_code)]
 
 use rune::{Color, TextStyle};
