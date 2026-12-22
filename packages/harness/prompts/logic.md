@@ -41,6 +41,11 @@ in the state contract.
 
 Import only `@goofs/goof-sdk` and files inside the goof directory.
 
+When a recognized trigger is rejected, explain it in Activity with one call such as
+`ctx.emit({ name: "trigger.ignored", payload: "audience" })`. Use a fixed code:
+`disabled`, `audience`, `cooldown`, `global_cooldown`, `threshold`, `reward`, `duplicate` or `paused`.
+Leave unrelated chat alone.
+
 ## Original sound effects
 
 For approved sound effects write a root sounds.json array. The desktop renders these cues

@@ -4,6 +4,38 @@ use crate::runner::{CommandEvent, HostEvent};
 
 pub(super) const FEED_LIMIT: usize = 40;
 
+pub(super) fn replayable(event: &HostEvent) -> bool {
+    matches!(
+        event,
+        HostEvent::Chat { .. }
+            | HostEvent::Command { .. }
+            | HostEvent::Twitch { .. }
+            | HostEvent::Control { .. }
+    ) && serde_json::to_vec(event).is_ok_and(|bytes| bytes.len() <= 16 * 1024)
+}
+
+pub(super) fn ignored(events: &[HostEvent]) -> Option<&'static str> {
+    events.iter().find_map(|event| {
+        let HostEvent::Custom { name, payload } = event else {
+            return None;
+        };
+        if name != "trigger.ignored" {
+            return None;
+        }
+        Some(match payload.as_str()? {
+            "disabled" => "Ignored · Trigger is off",
+            "audience" => "Ignored · Viewer role not selected",
+            "cooldown" => "Ignored · Viewer cooldown",
+            "global_cooldown" => "Ignored · Global cooldown",
+            "threshold" => "Ignored · Below the minimum",
+            "reward" => "Ignored · Different reward",
+            "duplicate" => "Ignored · Already processed",
+            "paused" => "Ignored · Paused",
+            _ => return None,
+        })
+    })
+}
+
 pub(super) enum PendingEntry {
     Chat {
         actor: String,

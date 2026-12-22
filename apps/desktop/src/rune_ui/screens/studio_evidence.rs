@@ -1,7 +1,7 @@
 use crate::integrations::twitch::scopes_for_binding;
 use crate::rune_ui::model::{GoofRow, InstanceRow, wire_name};
 use crate::rune_ui::theme::{Pal, Tone, UI, UI_MED};
-use crate::rune_ui::widgets::{neutral_button, prose, status_dot, titled_card};
+use crate::rune_ui::widgets::{Clickable, neutral_button, prose, status_dot, titled_card};
 use crate::rune_ui::{SettingsPage, Ui};
 use rune::{El, ScrollSpec, col, row, text};
 
@@ -47,13 +47,46 @@ pub(super) fn feed(state: &Ui, pal: &Pal, instance: Option<&InstanceRow>, height
         .scroll(ScrollSpec::stick_bottom());
     let mut empty = true;
     if let Some(i) = instance {
-        for (actor, summary, outcome) in &i.feedback.feed {
-            if !state.show_live_chat && outcome.is_empty() {
+        for entry in &i.feedback.feed {
+            if !state.show_live_chat && entry.outcome.is_empty() {
                 continue;
             }
-            feed = feed.child(super::super::rehearsal::line(
-                pal, actor, summary, outcome, None,
-            ));
+            let line = super::super::rehearsal::line(
+                pal,
+                &entry.actor,
+                &entry.summary,
+                &entry.outcome,
+                None,
+            );
+            let item = if let Some(token) = entry.replay {
+                let id = i.id.clone();
+                let label = format!("Replay privately: {} · {}", entry.actor, entry.summary);
+                let replay = row()
+                    .h(28.)
+                    .px(7.)
+                    .items_center()
+                    .radius(6.)
+                    .child(text("Replay").font(UI_MED).color(pal.accent))
+                    .hover(pal.hover)
+                    .press(pal.pressed)
+                    .clickable(pal, label)
+                    .on_press(move |s: &mut Ui| {
+                        s.dispatch(
+                            "replay-input",
+                            crate::rune_ui::Command::Replay(id.clone(), token),
+                        );
+                    });
+                row()
+                    .key(token.to_string())
+                    .w_full()
+                    .min_w(0.)
+                    .gap(6.)
+                    .child(line.shrink())
+                    .child(replay)
+            } else {
+                line
+            };
+            feed = feed.child(item);
             empty = false;
         }
     }
@@ -75,6 +108,15 @@ pub(super) fn feed(state: &Ui, pal: &Pal, instance: Option<&InstanceRow>, height
         .radius(10.)
         .border(1., pal.border_base)
         .child(head)
+        .children(
+            instance
+                .filter(|i| {
+                    i.feedback.feed.iter().any(|e| {
+                        e.replay.is_some() && (state.show_live_chat || !e.outcome.is_empty())
+                    })
+                })
+                .map(|_| prose(pal, "Replay sends a copy to your private rehearsal.")),
+        )
         .child(crate::rune_ui::widgets::divider(pal))
         .child(feed);
     if let Some(i) = instance {

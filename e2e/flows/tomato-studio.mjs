@@ -241,7 +241,7 @@ export default async function run() {
     assert(saved.cheer_bits === 250 && saved.cheer_enabled, "cheer rules saved");
     await screen("updated instructions", s => s.texts.some(t => t.includes("Subscribers or VIPs · Type !splat") && t.includes("Cheer 250+ bits")));
     await click("Send example");
-    await screen("viewer tried new command", s => s.texts.includes("!splat"));
+    await screen("viewer role explained", s => s.rehearsal?.changes.includes("Viewer role not selected"));
     await click("Viewer details");
     await click("VIP");
     await click("Done");
@@ -256,12 +256,13 @@ export default async function run() {
     await click("Tier 1");
     await click("Done");
     await click("Send example");
-    await screen("subscriber also qualifies and hits the shared cooldown", s => s.rehearsal?.changes.includes("blocked: 2"));
+    await screen("subscriber also qualifies and hits the shared cooldown", s => s.rehearsal?.changes.includes("blocked: 2") && s.rehearsal.changes.includes("Global cooldown"));
     for (const bits of ["249","250"]) {
       await click("+ Event");
       await click("Cheer");
       await set("practice.detail",bits);
       await click("Send event");
+      if (bits === "249") await screen("Cheer below threshold", s => s.rehearsal?.changes.includes("Below the minimum"));
     }
     await screen("cooldown and threshold applied", s => s.rehearsal?.changes.includes("hits: 3"));
     await click("+ Event");
@@ -295,5 +296,22 @@ export default async function run() {
     await click("Throw tomato");
     await waitFor(async () => (await current()).hits === 3, {label:"all reward events processed"});
     assert((await current()).rewards === 1, "same title with different or absent ID ignored");
+    await screen("wrong reward explained", s => s.texts.some(t => t.includes("Ignored · Different reward")));
+    await click("Replay privately: Kai · Redeemed Renamed on Twitch (100 points)");
+    const repeated = await screen("private replay retains reward ID", s =>
+      s.rehearsal?.feedback.includes("Private replay") && s.rehearsal.changes.includes("hits: 2") && button(s,"Live"));
+    assert(repeated.rehearsal.id !== next.rehearsal.id, "starting Live discarded the earlier rehearsal");
+    assert((await current()).hits === 3, "replaying a reward leaves Live untouched");
+    await click("Live");
+    const send = (user, badges) => d.rpc("instances.event", {instanceId:id,event:{type:"chat",user,text:"!splat",badges}});
+    await send("Pat", []);
+    await screen("Live explains roles", s => s.texts.some(t => t.includes("Viewer role not selected")));
+    await send("Vera", ["vip"]);
+    await waitFor(async () => (await current()).hits === 5, {label:"VIP live command"});
+    await click("Replay privately: Vera · !splat");
+    const chatReplay = await screen("chat replay keeps its VIP badge", s => s.rehearsal?.feedback.includes("Vera") &&
+      s.rehearsal.changes.includes("hits: 4") && button(s,"Live"));
+    assert(chatReplay.rehearsal.id === repeated.rehearsal.id, "replay reuses private progress");
+    assert((await current()).hits === 5, "chat replay cannot land on Live");
   } finally { await browser?.close(); await d.close(); }
 }

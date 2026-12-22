@@ -985,6 +985,20 @@ fn poll(state: &mut Ui, now: f64, tx: &mut Tx) -> bool {
                     changed = true;
                 }
             }
+            Event::Replayed(goof, instance) => {
+                if state.screen == Screen::Studio
+                    && state.workspace == Workspace::Live
+                    && state.focus.goof_id.as_ref() == Some(&goof)
+                    && state
+                        .focused_instance(&goof)
+                        .is_some_and(|i| i.id == instance)
+                {
+                    state.workspace = Workspace::Rehearse;
+                    state.practice_stopped = false;
+                    state.picker = None;
+                    changed = true;
+                }
+            }
             Event::PracticeReady(id) => {
                 if state.screen == Screen::Studio
                     && state.workspace == Workspace::Rehearse

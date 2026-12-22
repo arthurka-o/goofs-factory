@@ -555,6 +555,14 @@ export default async function run() {
     const liveTab = ended.elements.find(e => e.role === "button" && e.name === "Live");
     await clickWait("path:" + liveTab.path, snap => snap.elements.some(e => e.testId === "stream-stop-disarm"), "return to the armed instance");
 
+    const replayed = await clickWait("role:button:Replay privately: viewer · Chat message",
+      snap => snap.rehearsal?.changes.includes("Would stop the OBS stream") && snap.rehearsal.feedback.includes("Private replay"),
+      "replay simulates the refused stop even with Live armed");
+    assert(stopRow(replayed).streamStopArmed && stopRow(replayed).state.chats === 1,
+      "private replay preserves Live state and arming");
+    assert(!replayed.texts.join(" ").includes("obs-stop-secret"), "private replay hides the trigger");
+    const returnTab = replayed.elements.find(e => e.role === "button" && e.name === "Live");
+    await clickWait("path:" + returnTab.path, snap => snap.elements.some(e => e.testId === "stream-stop-disarm"), "return from replay");
     await waitActionRelease("stream-stop:ui-stream-stop");
     await desktop.rpc("ui.click", { target: "testid:stream-stop-disarm" });
     const stopDisarmed = await waitSnapshot((snap) => stopRow(snap)?.streamStopArmed === false ? snap : null, "stream stop disarmed");

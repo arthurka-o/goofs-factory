@@ -46,6 +46,7 @@ const TICK: Duration = Duration::from_millis(1500);
 #[derive(Debug, Clone)]
 pub enum Command {
     Rehearse(String, Action),
+    Replay(String, uuid::Uuid),
     LoadSetup(String),
     LoadRewards(uuid::Uuid),
     ChooseReward(uuid::Uuid, String, String),
@@ -265,6 +266,7 @@ pub enum Event {
     ),
     SetupRoute(String, bool),
     PracticeReady(String),
+    Replayed(String, String),
     PracticeStopped(String),
     Notice {
         level: Level,
@@ -813,6 +815,34 @@ impl Worker {
                 }
             }
             Command::Rehearse(id, action) => self.rehearse(&id, action),
+            Command::Replay(instance, row) => {
+                let Some((goof, event)) =
+                    self.state.services().instances.replay_input(&instance, row)
+                else {
+                    return vec![Notice::warning(
+                        "Replay unavailable",
+                        "This event has left the live feed.",
+                    )];
+                };
+                let notices = self.rehearse(&goof, Action::Begin);
+                if !notices.is_empty() {
+                    return notices;
+                }
+                let Some(session) = self.rehearsal.as_mut().filter(|s| s.view.goof_id == goof)
+                else {
+                    return vec![Notice::warning(
+                        "Replay unavailable",
+                        "Open Rehearse and try again.",
+                    )];
+                };
+                match session.apply(Action::Replay(Box::new(event))) {
+                    Ok(()) => Vec::new(),
+                    Err(e) => vec![Notice::warning(
+                        "Could not replay privately",
+                        e.message.to_string(),
+                    )],
+                }
+            }
             Command::Refresh => {
                 self.invalidate();
                 Vec::new()
@@ -3423,6 +3453,7 @@ async fn run(
                         Command::SaveSetup(id,..)=>Some((id.clone(),false)),
                         _=>None,
                     };
+                    let replay=if let Command::Replay(id,_)=&command {Some(id.clone())} else {None};
                     let stopped=match &command {
                         Command::Rehearse(id,Action::Begin)|Command::InspectSetup(id)=>Some((id.clone(),false)),
                         Command::Rehearse(_,Action::End)=>guard.rehearsal.as_ref().map(|r|(r.view.goof_id.clone(),true)),
@@ -3433,6 +3464,9 @@ async fn run(
                         _=>None,
                     };
                     let notices=guard.apply(command);
+                    if let Some(instance)=replay && notices.is_empty() && let Some(s)=&guard.rehearsal {
+                        let _=events.send(Event::Replayed(s.view.goof_id.clone(),instance));
+                    }
                     if let Some((id,request))=placement{
                         let view=guard.state.services().obs.placement_view(&id);
                         let message=notices.first().map(|n|n.detail.clone()).unwrap_or_default();
