@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, symlinkSync } from "node:fs";
+import { cpSync, writeFileSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { launchBrowser } from "../lib/browser.mjs";
 import { ensureResourcesStaged, repoRoot, startDesktop } from "../lib/desktop.mjs";
@@ -44,9 +44,17 @@ export default async function run() {
     assert(!button(first, "Increase Tomatoes for Tomato Barrage"), "three is the maximum");
     await click("Increase Tomatoes for !tomato");
     await screen("command adjusted", s => button(s, "Decrease Tomatoes for !tomato"));
-    await click("green");
     await click("Save & rehearse");
+    const red = await screen("original rehearsal", s => s.rehearsal?.controls.tomato === "red");
+    await click("Throw tomato");
+    await screen("original red throw", s => s.rehearsal?.changes.includes("hits: 1"));
+    await click("Configure");
+    await click("squeak");
+    await click("green");
+    await click("Save changes");
     const practice = await screen("private copy", s => s.rehearsal?.controls.tomato === "green");
+    assert(practice.rehearsal.controls.sound === "squeak", "chosen clip reaches rehearsal");
+    assert(practice.rehearsal.id !== red.rehearsal.id, "saving changes replaces the private session");
     const { chat_count, points_count } = practice.rehearsal.controls;
     assert(chat_count === 2 && points_count === 3, "independent arguments for one action");
     assert(practice.texts.includes("Main Scene · Whole scene"), "rehearsal covers the canvas without any setup");
@@ -168,5 +176,24 @@ export default async function run() {
     await click("Channel Points");
     await click("Send event");
     await screen("new reward count", s => s.rehearsal?.changes.includes("hits: 2"));
+    const copy = join(d.profile,"workspace/goofs/tomato-throw");
+    cpSync(join(repoRoot,"goofs/tomato-throw"), copy, { recursive:true });
+    const manifest = validation.manifest;
+    manifest.fingerprints.treeSha256 = "0".repeat(64);
+    writeFileSync(join(copy,"manifest.json"), JSON.stringify(manifest));
+    await click("Live");
+    await click("Resume");
+    await screen("stale resume blocked", s => s.toasts.some(t => t.detail?.includes("Start fresh")));
+    assert((await current()).hits === 6, "blocked resume retains progress");
+    await click("Start fresh");
+    const prompt = await screen("confirm fresh version", s => s.confirm?.label === "Start fresh");
+    const dialog = prompt.elements.find(e => e.role === "alertdialog");
+    const accept = prompt.elements.find(e => e.name === "Start fresh" && e.role === "button" && e.path.startsWith(dialog.path + "/"));
+    await d.rpc("ui.click", {target:"path:"+accept.path});
+    await screen("checked update starts", s => button(s, "Stop live goof"));
+    assert((await current()).hits === 0 && (await counts()).tomato === "green", "fresh start uses checked defaults and saved configuration");
+    await click("Stop live goof");
+    await click("Resume");
+    await screen("updated version resumes", s => button(s, "Stop live goof"));
   } finally { await browser?.close(); await d.close(); }
 }

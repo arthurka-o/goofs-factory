@@ -165,7 +165,7 @@ fn effect_label(binding: &str) -> String {
         "twitch.chat.send" => "Would send a Twitch message".into(),
         "tts.speak" => "Would speak aloud".into(),
         "llm.complete" => "Would ask the AI model".into(),
-        "audio.play" => "Would play audio".into(),
+        "audio.play" => "Audio cue".into(),
         _ => format!("Simulated {}", readable(binding)),
     }
 }
@@ -458,6 +458,7 @@ pub struct View {
 }
 
 pub struct Rehearsal {
+    player: Option<audition::Audition>,
     pub view: View,
     logic: LogicBundle,
     grants: GrantSet,
@@ -526,33 +527,23 @@ pub fn chat_example(record: &GoofRecord) -> Option<(String, String)> {
 impl InstanceManager {
     pub fn rehearse(&self, goof_id: &str) -> GoofResult<Rehearsal> {
         let record = self.goofs.record(goof_id)?;
-        let validation = self.goofs.validate(goof_id)?;
-        if !validation.ok || validation.tree_sha256 != record.tree_sha256 {
-            return Err(error("Check the installed goof before rehearsing."));
-        }
+        let build = self.studio_build(&record)?;
         let id = format!("rehearsal-{}", uuid::Uuid::new_v4().simple());
-        let logic = self.bundle_logic(&id, &record, &record.tree_sha256);
-        let _ =
-            crate::goofs::fsutil::remove_tree(&self.core.paths().root.join("instances").join(&id));
-        let logic = logic?;
+        let logic = build.logic.clone();
         let permissions = self
             .goofs
             .runtime_consent(goof_id)?
             .unwrap_or_else(|| record.authoring.permissions.clone());
         let grants = grants_for(&record, &permissions)?;
-        let defs = validation
-            .report
-            .controls_contract
-            .unwrap_or_else(|| json!({"controls":[]}));
-        let initial = validation.report.initial_state.unwrap_or_else(|| json!({}));
+        let defs = build.defs.clone();
+        let initial = build.initial.clone();
         let cases = scenarios(&record)
             .into_iter()
             .filter(|case| !case.steps.is_empty())
             .collect::<Vec<_>>();
         let mut boot = active_boot_placeholder(&id, goof_id, &record.authoring.name);
         let mut assets = HashMap::new();
-        if record.path.join(record.authoring.files().view).is_file() {
-            let built = self.bundle_view(&id, &record)?;
+        if let Some(built) = build.view.clone() {
             boot.view_hash = Some(built.hash.clone());
             boot.assets = built.assets;
             boot.audio_cues = built.audio_cues;
@@ -580,6 +571,7 @@ impl InstanceManager {
             );
         }
         let mut session = Rehearsal {
+            player: (!self.test_mode).then(audition::Audition::default),
             url: format!("{}/obs/{id}?key={key}", self.core.base_url()),
             view: View {
                 goof_id: goof_id.into(),
@@ -627,6 +619,9 @@ impl InstanceManager {
 
 impl Drop for Rehearsal {
     fn drop(&mut self) {
+        if let Some(player) = &self.player {
+            player.stop();
+        }
         if self.bus.preview(&self.view.id, |_| ()).is_some() {
             self.bus.set_preview(None);
         }
@@ -639,6 +634,9 @@ impl Rehearsal {
     }
 
     fn reset(&mut self, seed: u64) -> GoofResult<()> {
+        if let Some(player) = &self.player {
+            player.stop();
+        }
         let mut config = RunnerConfig::for_test(
             &self.view.id,
             &self.view.goof_id,
@@ -1033,6 +1031,27 @@ impl Rehearsal {
         self.runner.drain_emitted();
         let calls = self.host.take_calls();
         let mut changes = vec![];
+        for call in calls.iter().filter(|c| c.binding == "audio.play").take(4) {
+            let Some(slot) = call.args["asset"].as_str() else {
+                continue;
+            };
+            let volume = call.args["volume"].as_f64().unwrap_or(1.) as f32;
+            self.bus.preview(&self.view.id, |p| {
+                let key = if let Some(item) = p.boot.media.get(slot) {
+                    format!("media-{}", item.hash)
+                } else if let Some(item) = p.boot.assets.get(slot) {
+                    item.hash.clone()
+                } else {
+                    return;
+                };
+                if let Some((mime, bytes)) = p.assets.get(&key)
+                    && mime.starts_with("audio/")
+                    && let Some(player) = &self.player
+                {
+                    player.play(bytes.clone(), volume, false);
+                }
+            });
+        }
         if let Some(map) = after.as_object() {
             for (key, value) in map {
                 if before[key] != *value && (value.is_number() || value.is_boolean()) {

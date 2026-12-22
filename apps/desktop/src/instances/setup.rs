@@ -286,28 +286,82 @@ fn validate_setup(setup: &Setup) -> GoofResult<()> {
     Ok(())
 }
 
+pub(super) struct StudioBuild {
+    path: std::path::PathBuf,
+    tree: String,
+    pub(super) defs: Value,
+    pub(super) view: Option<BundledView>,
+    #[cfg(feature = "rune-ui")]
+    pub(super) initial: Value,
+    #[cfg(feature = "rune-ui")]
+    pub(super) logic: LogicBundle,
+}
+
 impl InstanceManager {
-    pub fn load_setup(&self, id: &str) -> GoofResult<Setup> {
-        let record = self.goofs.record(id)?;
-        let validation = self.goofs.validate(id)?;
-        if !validation.ok || validation.tree_sha256 != record.tree_sha256 {
+    // Share only the last checked build. Consent, grants, stored settings and media are read afresh.
+    pub(super) fn studio_build(&self, record: &GoofRecord) -> GoofResult<Arc<StudioBuild>> {
+        self.goofs.runtime_consent(&record.id)?;
+        if record.authoring.extensions.is_empty()
+            && let Some(build) = self
+                .studio
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_ref()
+            && build.tree == record.tree_sha256
+            && build.path == record.path
+        {
+            return Ok(build.clone());
+        }
+        let build = self.goofs.with_studio_artifacts(record, |candidate| {
+            let report = &candidate.report;
+            #[cfg(feature = "rune-ui")]
+            let logic = {
+                let artifact = report
+                    .checks
+                    .logic_bundle
+                    .as_ref()
+                    .ok_or_else(|| GoofError::new("setup", "Missing checked logic."))?;
+                let source = std::fs::read_to_string(&artifact.out_file)?;
+                if fingerprint_bytes(source.as_bytes()) != artifact.digest {
+                    return Err(GoofError::new("setup", "The checked logic changed."));
+                }
+                LogicBundle::new(&record.id, &record.tree_sha256, source)
+            };
+            let view = report
+                .checks
+                .view_bundle
+                .as_ref()
+                .map(|artifact| Self::read_view(&candidate.source, artifact))
+                .transpose()?;
+            Ok(Arc::new(StudioBuild {
+                path: record.path.clone(),
+                tree: record.tree_sha256.clone(),
+                defs: report
+                    .controls_contract
+                    .clone()
+                    .unwrap_or_else(|| json!({"controls":[]})),
+                view,
+                #[cfg(feature = "rune-ui")]
+                initial: report.initial_state.clone().unwrap_or_else(|| json!({})),
+                #[cfg(feature = "rune-ui")]
+                logic,
+            }))
+        })?;
+        if self.goofs.record(&record.id)?.tree_sha256 != build.tree {
             return Err(GoofError::new(
                 "setup",
-                "Validate this version before configuring it.",
+                "The goof changed. Reopen Configure.",
             ));
         }
-        let defs = validation.report.controls_contract.unwrap_or_default();
-        let needs_assets = defs["controls"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .any(|def| matches!(assignment(def), Some("audio" | "image")));
-        let assets = if needs_assets {
-            self.bundle_view("setup", &record)?.assets
-        } else {
-            BTreeMap::new()
-        };
-        self.read_setup(&record, &defs, &assets)
+        *self.studio.lock().unwrap_or_else(|e| e.into_inner()) = Some(build.clone());
+        Ok(build)
+    }
+
+    pub fn load_setup(&self, id: &str) -> GoofResult<Setup> {
+        let record = self.goofs.record(id)?;
+        let build = self.studio_build(&record)?;
+        let assets = build.view.as_ref().map(|v| &v.assets);
+        self.read_setup(&record, &build.defs, assets.unwrap_or(&BTreeMap::new()))
     }
 
     fn read_setup(
@@ -383,16 +437,19 @@ impl InstanceManager {
         Ok(())
     }
 
-    pub fn save_setup(&self, setup: &Setup) -> GoofResult<()> {
+    pub fn save_setup(&self, setup: &Setup) -> GoofResult<bool> {
         self.ensure_setup_version(setup)?;
         validate_setup(setup)?;
         let key = setup.key();
         let encoded = serde_json::to_string(&setup.values)?;
+        if self.core.storage().setting(&key)?.as_deref() == Some(encoded.as_str()) {
+            return Ok(false);
+        }
         self.core.storage().with_transaction(|conn| {
             crate::storage::upsert_setting(conn, &key, &encoded)?;
             Ok(())
         })?;
-        Ok(())
+        Ok(true)
     }
 
     pub fn reset_setup(&self, setup: &mut Setup) -> GoofResult<()> {
@@ -430,6 +487,47 @@ impl InstanceManager {
         setup.library = media::library(&self.core)?;
         setup.index_images(&self.core);
         self.assign(setup, id, json!({"slot":slot,"media":item.asset.hash}))
+    }
+
+    #[cfg(feature = "rune-ui")]
+    pub(crate) fn sample(
+        &self,
+        setup: &Setup,
+        id: &str,
+        player: &audition::Audition,
+    ) -> GoofResult<()> {
+        let Some(field) = setup
+            .fields
+            .iter()
+            .find(|f| f.id == id && f.group == "audio")
+        else {
+            return Ok(());
+        };
+        let missing = || GoofError::new("setup", "Choose a valid audio clip.");
+        let slot = setup.selected(field).as_str().ok_or_else(missing)?;
+        let bytes = if let Some(asset) = setup.overrides()?.get(slot) {
+            media::read(&self.core, asset)?
+        } else {
+            let record = self.goofs.record(&setup.goof)?;
+            if record.tree_sha256 != setup.tree {
+                return Err(missing());
+            }
+            let build = self.studio_build(&record)?;
+            let view = build.view.as_ref().ok_or_else(missing)?;
+            let asset = view
+                .assets
+                .get(slot)
+                .filter(|a| a.mime.starts_with("audio/"))
+                .ok_or_else(missing)?;
+            view.asset_bytes
+                .get(&asset.hash)
+                .ok_or_else(missing)?
+                .clone()
+        };
+        if !self.test_mode {
+            player.play(bytes, 1., true);
+        }
+        Ok(())
     }
 
     pub fn assign(&self, setup: &mut Setup, id: &str, value: Value) -> GoofResult<()> {

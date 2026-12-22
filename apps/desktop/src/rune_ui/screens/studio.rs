@@ -162,7 +162,7 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
                 body = body.child(rename_card(state, pal, goof));
             }
             if running.is_some() || instance.is_some() || rehearsal.is_some() {
-                body=body.child(prose(pal,"Changes apply to new rehearsals and fresh starts. Resume keeps saved settings."));
+                body=body.child(prose(pal,"Saving changes resets rehearsal. Running and resumed goofs keep their settings."));
             }
             body = body
                 .child(super::setup::card(state, pal, goof))

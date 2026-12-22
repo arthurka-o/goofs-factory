@@ -20,7 +20,7 @@ default = ["rune-ui"]
 headless = []
 test-tooling = []
 tooling = ["dep:rune", "rune/tooling", "rune/devtools"]
-rune-ui = ["dep:rune"]
+rune-ui = ["dep:rune", "dep:rodio"]
 embedded-preview = ["rune-ui", "rune/media", "dep:rustix"]
 
 [target.'cfg(target_os = "linux")'.dependencies]
@@ -57,6 +57,7 @@ flate2 = { workspace = true }
 png = { workspace = true }
 jpeg-decoder = { version = "0.3", default-features = false }
 symphonia = { version = "0.6", default-features = false, features = ["mp3"] }
+rodio = { version = "0.23", optional = true, default-features = false, features = ["playback"] }
 tar = { workspace = true }
 ed25519-dalek = { workspace = true }
 

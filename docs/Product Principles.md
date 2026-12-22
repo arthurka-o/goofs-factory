@@ -32,7 +32,7 @@ zero settings, zero configurable triggers and zero manual actions, even when it 
 
 Let the builder propose the interface and Rune present it consistently. Edit values and bindings
 locally. Use “Ask for a change” for new behavior. Keep the approved behavior, runtime grants and
-one-shot arming independent. Pin choices to a run; apply edits to new rehearsals and fresh starts.
+one-shot arming independent. Pin choices to a run; restart private rehearsal on saved changes and apply edits to fresh Live starts.
 
 Start with fixed arguments. Treat event-derived values, dynamic targets, multiple effects and
 shared conditions as future extensions. A working game or tool is the goal, not a programming editor.
@@ -122,7 +122,7 @@ Check [fallback controls](../apps/desktop/src/rune_ui/screens/rehearsal.rs) sepa
   check refused stream stops, trigger privacy and a clean slate on restart.
 - [ ] **6. Prove a small panel language.** Start with the [composition flow](../e2e/flows/panel-composition.mjs).
   Check that ambiguous image names fail without replacing the accepted panel. Use
-  [studio-setup](../e2e/flows/studio-setup.mjs) to compare a silent rehearsal pad with its
+  [studio-setup](../e2e/flows/studio-setup.mjs) to compare a [private rehearsal cue](../apps/desktop/src/instances/audition.rs) with its
   Live shortcut and confirm playback at the overlay. Exercise full Bingo and
   player-list layouts with the same controls. Put assignment in Configure and operation in Rehearse and Live.
 - [ ] **7. Verify generated panels.** Check [builder guidance](../packages/harness/prompts/panel.md)

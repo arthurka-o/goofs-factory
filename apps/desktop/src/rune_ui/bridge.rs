@@ -370,6 +370,7 @@ enum PendingTwitch {
 
 /// The background worker: the only place that reads the core.
 struct Worker {
+    samples: crate::instances::audition::Audition,
     setup: Option<crate::instances::setup::Setup>,
     media: Option<crate::instances::media::manage::Library>,
     rehearsal: Option<Rehearsal>,
@@ -406,6 +407,7 @@ impl Worker {
             panels: Vec::new(),
             panels_at: 0,
             pending: None,
+            samples: Default::default(),
             setup: None,
             media: None,
             rehearsal: None,
@@ -640,6 +642,19 @@ impl Worker {
             .map_err(|error| error.to_string())
     }
 
+    fn sample_assignment(&self, id: &str) -> Vec<Notice> {
+        if let Some(setup) = &self.setup
+            && let Err(e) = self
+                .state
+                .services()
+                .instances
+                .sample(setup, id, &self.samples)
+        {
+            return vec![Notice::error("Clip unavailable", e.message.to_string())];
+        }
+        Vec::new()
+    }
+
     fn apply(&mut self, command: Command) -> Vec<Notice> {
         match command {
             Command::Media(change) => {
@@ -673,6 +688,7 @@ impl Worker {
                 }
             }
             Command::SaveSetup(goof, tree, begin, draft, edits) => {
+                self.samples.stop();
                 let Some(setup) = self
                     .setup
                     .as_ref()
@@ -691,8 +707,19 @@ impl Worker {
                         return vec![Notice::error("Settings not saved", e.message.to_string())];
                     }
                 }
-                if let Err(e) = instances.save_setup(&setup) {
-                    return vec![Notice::error("Settings not saved", e.message.to_string())];
+                let changed = match instances.save_setup(&setup) {
+                    Ok(changed) => changed,
+                    Err(e) => {
+                        return vec![Notice::error("Settings not saved", e.message.to_string())];
+                    }
+                };
+                if changed
+                    && self
+                        .rehearsal
+                        .as_ref()
+                        .is_some_and(|r| r.view.goof_id == goof)
+                {
+                    self.rehearsal = None;
                 }
                 setup.configured = true;
                 self.setup = Some(setup);
@@ -746,7 +773,7 @@ impl Worker {
                     .instances
                     .import_media(setup, &id, &path)
                 {
-                    Ok(()) => Vec::new(),
+                    Ok(()) => self.sample_assignment(&id),
                     Err(e) => vec![Notice::error("Media not assigned", e.message.to_string())],
                 }
             }
@@ -759,7 +786,7 @@ impl Worker {
                     return Vec::new();
                 };
                 match self.state.services().instances.assign(setup, &id, value) {
-                    Ok(()) => Vec::new(),
+                    Ok(()) => self.sample_assignment(&id),
                     Err(e) => vec![Notice::error("Setting not saved", e.message.to_string())],
                 }
             }
@@ -1324,6 +1351,14 @@ impl Worker {
                     .and_then(Value::as_str)
                     .unwrap_or("Live controls are ready.");
                 vec![Notice::success("Goof started", name)]
+            }
+            Err(error)
+                if error.tag == "instance_not_ready" && error.message.contains("tree_changed") =>
+            {
+                vec![Notice::warning(
+                    "The goof changed",
+                    "Choose Start fresh for an updated bundled example. For other edits, review the goof in Workbench.",
+                )]
             }
             Err(error) => vec![Notice::error(
                 "The goof did not start",

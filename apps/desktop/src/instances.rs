@@ -1,5 +1,7 @@
 //! Instance lifecycle and the local control loop for running goofs.
 
+#[cfg(feature = "rune-ui")]
+pub(crate) mod audition;
 mod live_feed;
 pub mod media;
 #[cfg(feature = "rune-ui")]
@@ -303,6 +305,7 @@ impl SchedulerHost {
             bus: self.bus.clone(),
             assets: self.assets.clone(),
             active: self.active.upgrade()?,
+            studio: Default::default(),
             media_pins: self.media_pins.clone(),
             sim: self.sim.clone(),
             test_mode: self.test_mode,
@@ -510,6 +513,7 @@ pub struct InstanceManager {
     assets: Arc<RwLock<AssetCatalog>>,
     active: Arc<Mutex<HashMap<String, Active>>>,
     media_pins: Arc<RwLock<()>>,
+    studio: Arc<Mutex<Option<Arc<setup::StudioBuild>>>>,
     sim: Arc<TestHost>,
     test_mode: bool,
     live: Arc<Mutex<Option<LiveIntegrations>>>,
@@ -541,6 +545,7 @@ impl InstanceManager {
             assets,
             active: Arc::new(Mutex::new(HashMap::new())),
             media_pins: Default::default(),
+            studio: Default::default(),
             sim: Arc::new(TestHost::new(1)),
             test_mode,
             live: Arc::new(Mutex::new(None)),
@@ -1090,6 +1095,57 @@ impl InstanceManager {
         Ok(self.info(&record_row))
     }
 
+    // A manually copied example may have newer source than its last successful start.
+    fn refresh_example(&self, record: &GoofRecord, boot: &mut BootInfo) -> GoofResult<()> {
+        let blocked = || {
+            GoofError::new(
+                "instance_not_ready",
+                "Review the changed goof in Workbench before starting.",
+            )
+        };
+        let builtin = self
+            .goofs
+            .workspace()
+            .builtin_goof_dir(&record.id)
+            .ok_or_else(blocked)?;
+        if record.read_only
+            || self.goofs.runtime_consent(&record.id)?.is_some()
+            || crate::goofs::fsutil::tree_sha256_of(&builtin, crate::goofs::manifest::tree_skip())?
+                .0
+                != record.tree_sha256
+        {
+            return Err(blocked());
+        }
+        let checked = self.goofs.validate(&record.id)?;
+        if !checked.ok
+            || checked.report.tree_sha256 != record.tree_sha256
+            || self.goofs.record(&record.id)?.tree_sha256 != record.tree_sha256
+        {
+            return Err(blocked());
+        }
+        let manifest = checked.manifest.ok_or_else(blocked)?;
+        let accepted = AcceptedContract {
+            contract: checked.report.state_contract.ok_or_else(blocked)?,
+            initial_state: checked.report.initial_state.ok_or_else(blocked)?,
+            tree_sha256: record.tree_sha256.clone(),
+            accepted_at: now_ms(),
+        };
+        boot.control_defs = checked
+            .report
+            .controls_contract
+            .unwrap_or_else(|| json!({"controls":[]}));
+        boot.controls = controls_map(&boot.control_defs);
+        boot.view_hash = None;
+        boot.assets.clear();
+        boot.audio_cues.clear();
+        record_accepted_contract(self.core.storage(), &record.id, &accepted)?;
+        crate::goofs::fsutil::write_atomic(
+            &record.path.join(crate::goofs::manifest::GENERATED_FILE),
+            &serde_json::to_vec_pretty(&manifest)?,
+        )?;
+        Ok(())
+    }
+
     /// Starts the runner of an instance.
     pub fn start(&self, instance_id: &str) -> GoofResult<Value> {
         self.start_with_state(instance_id, false)
@@ -1111,8 +1167,19 @@ impl InstanceManager {
         if self.lock().contains_key(instance_id) {
             return self.get(instance_id);
         }
-        let readiness = self.goofs.evaluate_instance(instance_id)?;
-        if readiness.status != "ready" {
+        let mut boot = boot;
+        let mut readiness = self.goofs.evaluate_instance(instance_id)?;
+        if fresh && readiness.reasons == ["tree_changed"] {
+            self.refresh_example(&self.goofs.record(&goof_id)?, &mut boot)?;
+            readiness = self.goofs.evaluate_instance(instance_id)?;
+        }
+        if readiness.status == "needs_reset" && !fresh {
+            return Err(GoofError::new(
+                "instance_not_ready",
+                "Saved progress is incompatible. Choose Start fresh to replace it.",
+            ));
+        }
+        if readiness.status != "ready" && !(fresh && readiness.status == "needs_reset") {
             return Err(GoofError::new(
                 "instance_not_ready",
                 format!(
@@ -1180,7 +1247,6 @@ impl InstanceManager {
         };
         let mut controls = boot.controls.clone();
         state::validate_value(&state_schema, &state)?;
-        let mut boot = boot;
         // Switch only on Start, and only to a view verified with the accepted logic.
         if let Some(expected) = approved_view
             && boot.view_hash.as_ref() != Some(&expected)
@@ -1257,6 +1323,9 @@ impl InstanceManager {
         updated.state_fingerprint = fingerprint(&state);
         updated.updated_at = now_ms();
         self.core.storage().upsert_instance(&updated)?;
+        if fresh {
+            self.goofs.pin_instance(instance_id)?;
+        }
         self.broadcast_state(instance_id, rev, &state, &controls, &boot.theme);
         self.broadcast_controls(instance_id, rev, &controls);
         let _ = self.drain_panel_actions(&goof_id);
@@ -2692,9 +2761,20 @@ impl InstanceManager {
             job.shutdown().await;
             result
         })?;
-        let path = artifact.out_file;
-        let bytes = std::fs::read(&path)?;
+        let view = Self::read_view(&dir, &artifact);
+        let _ = crate::goofs::fsutil::remove_tree(&scratch);
+        view
+    }
+
+    fn read_view(
+        dir: &std::path::Path,
+        artifact: &crate::goofs::sidecar_job::BundleArtifact,
+    ) -> GoofResult<BundledView> {
+        let bytes = std::fs::read(&artifact.out_file)?;
         let hash = fingerprint_bytes(&bytes);
+        if hash != artifact.digest {
+            return Err(GoofError::new("bundle_failed", "The checked view changed."));
+        }
         let mut boot_assets = BTreeMap::new();
         let mut asset_bytes = BTreeMap::new();
         let mut asset_mimes = BTreeMap::new();
@@ -2705,7 +2785,7 @@ impl InstanceManager {
                 let Some(relative) = item.get("path").and_then(Value::as_str) else {
                     continue;
                 };
-                let file = crate::goofs::fsutil::resolve_confined(&dir, relative)?;
+                let file = crate::goofs::fsutil::resolve_confined(dir, relative)?;
                 let contents = std::fs::read(&file).map_err(|error| {
                     GoofError::new("invalid_asset", error.to_string()).with_path(relative)
                 })?;
@@ -2769,7 +2849,6 @@ impl InstanceManager {
             .filter(|cue| !cue.is_empty() && cue.len() <= 256)
             .take(256)
             .collect();
-        let _ = scratch;
         Ok(BundledView {
             hash,
             bytes,
@@ -2782,6 +2861,7 @@ impl InstanceManager {
 }
 
 /// A built view bundle and the manifest-listed assets and audio cues it reaches.
+#[derive(Clone)]
 struct BundledView {
     hash: String,
     bytes: Vec<u8>,
