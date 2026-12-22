@@ -86,7 +86,7 @@ export const PANEL_NODE_KINDS = [
   "ui.list",
 ] as const
 
-export const PANEL_NODE_SPECS: readonly PanelNodeSpec[] = [
+const panelNodes: readonly PanelNodeSpec[] = [
   { kind: "ui.screen", allowed: ["id", "title", "padding"], required: [], leaf: false },
   { kind: "ui.row", allowed: ["id", "gap", "align", "justify", "wrap"], required: [], leaf: false },
   { kind: "ui.column", allowed: ["id", "gap", "align", "justify"], required: [], leaf: false },
@@ -94,7 +94,7 @@ export const PANEL_NODE_SPECS: readonly PanelNodeSpec[] = [
   { kind: "ui.card", allowed: ["id", "title", "subtitle", "tone"], required: [], leaf: false },
   { kind: "ui.text", allowed: ["id", "value", "bind", "tone", "size"], required: [], leaf: true },
   { kind: "ui.stat", allowed: ["id", "label", "value", "bind", "unit", "tone"], required: ["label"], leaf: true },
-  { kind: "ui.button", allowed: ["id", "label", "action", "variant", "tone"], required: ["label", "action"], leaf: true },
+  { kind: "ui.button", allowed: ["id", "label", "action", "variant", "tone", "value", "disabled"], required: ["label", "action"], leaf: true },
   { kind: "ui.toggle", allowed: ["id", "label", "bind", "value", "tone", "action"], required: [], leaf: true },
   { kind: "ui.slider", allowed: ["id", "label", "bind", "min", "max", "step", "action"], required: [], leaf: true },
   { kind: "ui.select", allowed: ["id", "label", "bind", "options", "action"], required: [], leaf: true },
@@ -104,8 +104,12 @@ export const PANEL_NODE_SPECS: readonly PanelNodeSpec[] = [
   { kind: "ui.spacer", allowed: ["id", "size"], required: [], leaf: true },
   { kind: "ui.scroll", allowed: ["id", "height"], required: [], leaf: false },
   { kind: "ui.tabs", allowed: ["id", "tabs", "bind"], required: [], leaf: false },
-  { kind: "ui.list", allowed: ["id", "items", "label", "bind"], required: [], leaf: false },
+  { kind: "ui.list", allowed: ["id", "items", "label", "bind", "repeat", "maxItems", "empty"], required: [], leaf: false },
 ]
+
+export const PANEL_NODE_SPECS: readonly PanelNodeSpec[] = panelNodes.map(node => ({
+  ...node, allowed: [...node.allowed, "visible"],
+}))
 
 export type ComponentCategory = "layout" | "typography" | "content" | "data" | "scene" | "media";
 

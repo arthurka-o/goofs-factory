@@ -184,8 +184,15 @@ export default async function run() {
 
   const flowDir = join(repoRoot, "e2e", "flows");
   const flowFiles = readdirSync(flowDir).filter((name) => name.endsWith(".mjs")).sort();
-  const expectedFlows = ["agent-codemode.mjs", "audio-lifecycle.mjs", "creation-flow.mjs", "creation-foundation.mjs", "curated-refresh.mjs", "debug-tooling.mjs", "desktop-server.mjs", "desktop-smoke.mjs", "goofs-sharing.mjs", "live-integrations.mjs", "obs-twitch-usage.mjs", "overlay-scene.mjs", "perf-soak.mjs", "rune-ui.mjs", "security-behavior.mjs", "security-guardrails.mjs", "server.mjs"];
-  assert(JSON.stringify(flowFiles) === JSON.stringify(expectedFlows), "the e2e suite holds the seventeen expected flows");
+  const expectedFlows = [
+    "agent-codemode.mjs", "audio-lifecycle.mjs", "creation-background.mjs", "creation-brainstorm.mjs",
+    "creation-flow.mjs", "creation-foundation.mjs", "curated-refresh.mjs", "debug-tooling.mjs",
+    "desktop-launcher.mjs", "desktop-server.mjs", "desktop-smoke.mjs", "goofs-sharing.mjs",
+    "host-timers.mjs", "live-integrations.mjs", "obs-placement.mjs", "obs-twitch-usage.mjs",
+    "overlay-scene.mjs", "panel-composition.mjs", "perf-soak.mjs", "qa-revision.mjs", "rehearsal.mjs",
+    "rune-ui.mjs", "security-behavior.mjs", "security-guardrails.mjs", "server.mjs",
+  ];
+  assert(JSON.stringify(flowFiles) === JSON.stringify(expectedFlows), "the e2e suite holds the expected flows");
   for (const file of flowFiles) {
     const source = readFileSync(join(flowDir, file), "utf8");
     assert(/export\s+default\s+async\s+function/.test(source), file + " exports a default async flow");
