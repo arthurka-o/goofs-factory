@@ -7,6 +7,7 @@ mod bridge;
 mod cards;
 #[cfg(feature = "test-tooling")]
 pub mod headless;
+mod launch;
 mod model;
 mod palette;
 mod panel_actions;
@@ -1250,6 +1251,8 @@ fn view(state: &Ui, cx: &mut Cx<Ui>) -> El {
 
 /// Starts the native window over the already initialized app state.
 pub async fn run_native(state: AppState, args: Vec<String>) -> Result<()> {
+    let entered = std::time::Instant::now();
+    let entered_ms = crate::storage::now_ms();
     let state_for_ctx = state.clone();
     // The view model opens on a worker thread; the window thread never touches the database.
     let ctx = tokio::task::spawn_blocking(move || CoreCtx::from_state(&state_for_ctx))
@@ -1286,6 +1289,7 @@ pub async fn run_native(state: AppState, args: Vec<String>) -> Result<()> {
                 .store(false, std::sync::atomic::Ordering::Release);
             s.preview.stop();
         });
-    app.try_run()
+    launch::observe(app, entered, entered_ms)
+        .try_run()
         .map_err(|error| anyhow::anyhow!("the native window failed: {error}"))
 }
