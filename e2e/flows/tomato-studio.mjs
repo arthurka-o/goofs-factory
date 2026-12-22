@@ -169,7 +169,9 @@ export default async function run() {
     await click("Decrease Tomatoes for Tomato Barrage");
     await screen("reward adjusted", s => button(s, "Increase Tomatoes for Tomato Barrage"));
     await click("Edit triggers");
-    const editor = await screen("command editor", s => button(s,"VIPs"));
+    const role = (s,name) => s.elements.find(e => e.role === "radio" && e.name === name);
+    const editor = await screen("command editor", s => role(s,"Everyone")?.selected);
+    assert(editor.elements.filter(e => e.role === "radio").length === 4 && !button(editor,"VIPs"), "audience is a single choice");
     assertNoOverflow(editor, "Trigger editor");
     const set = (key,value) => d.rpc("ui.setInput",{key,value});
     const edit = async (id,value) => {
@@ -183,11 +185,18 @@ export default async function run() {
     await edit("chat_command","!splat");
     await edit("chat_cooldown","30");
     await edit("chat_global_cooldown","10");
-    await click("VIPs");
+    await d.rpc("ui.click", {target:"role:radio:Subscribers"});
+    await screen("subscriber audience",s => role(s,"Subscribers")?.selected);
+    await d.rpc("ui.key",{key:"ArrowRight"});
+    await screen("keyboard selects VIPs",s => role(s,"VIPs")?.selected && !role(s,"Subscribers")?.selected);
     await click("Cheer · 100+ bits · Off");
     await click("Enable");
     const cheer = await screen("cheer enabled", s => button(s,"Cheer · 100+ bits"));
     await set(cheer.elements.find(e => e.key?.endsWith(".cheer_bits")).key,"250");
+    await click("Tomato Barrage");
+    await click("Choose Twitch reward");
+    await click("Splat Pack");
+    await screen("linked reward", s => button(s,"Increase Tomatoes for Splat Pack"));
     await click("Save changes");
     const counts = async () => (await d.rpc("instances.get", { instanceId:id })).controls;
     assert((await counts()).points_count === 3, "running instance keeps original binding");
@@ -204,6 +213,7 @@ export default async function run() {
     const saved = next.rehearsal.controls;
     assert(saved.tomato === "green" && saved.points_count === 2, "saved choice: " + JSON.stringify(saved));
     assert(saved.chat_command === "!splat" && saved.chat_cooldown === 30 && saved.chat_global_cooldown === 10 && saved.chat_audience === "VIPs", "chat rules saved");
+    assert(saved.points_reward_id === "mock-splat" && saved.points_reward_title === "Splat Pack", "reward identity saved");
     assert(saved.cheer_bits === 250 && saved.cheer_enabled, "cheer rules saved");
     await screen("updated instructions", s => s.texts.some(t => t.includes("VIPs · Type !splat") && t.includes("Cheer 250+ bits")));
     await click("Send example");
@@ -253,5 +263,13 @@ export default async function run() {
     await click("Stop live goof");
     await click("Resume");
     await screen("updated version resumes", s => button(s, "Stop live goof"));
+    const redeem = (reward,rewardId) => d.rpc("twitch.emit", {kind:"points", user:"Kai", reward, rewardId});
+    await redeem("Splat Pack","mock-barrage");
+    await redeem("Splat Pack");
+    await redeem("Renamed on Twitch","mock-splat");
+    await waitFor(async () => (await current()).hits === 2, {label:"linked reward follows ID, not title"});
+    await click("Throw tomato");
+    await waitFor(async () => (await current()).hits === 3, {label:"all reward events processed"});
+    assert((await current()).rewards === 1, "same title with different or absent ID ignored");
   } finally { await browser?.close(); await d.close(); }
 }

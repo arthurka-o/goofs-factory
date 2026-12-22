@@ -34,6 +34,9 @@ fn configured_command(defs: &Value, values: &Value) -> Option<(String, String)> 
             let action = def["actionLabel"].as_str()?;
             let binding = def["bindingId"].as_str()?;
             let line = if let Some(reward) = def["reward"].as_str() {
+                let reward = values[format!("{binding}_reward_title")]
+                    .as_str()
+                    .unwrap_or(reward);
                 format!("Redeem {reward} → {action}")
             } else if let Some(command) = def["command"].as_str()
                 && values[format!("{binding}_enabled")].is_null()
@@ -55,7 +58,7 @@ fn configured_command(defs: &Value, values: &Value) -> Option<(String, String)> 
         }
         found = true;
         let binding = def["bindingId"].as_str()?;
-        if values[format!("{binding}_enabled")] != true {
+        if def["reward"].is_string() || values[format!("{binding}_enabled")] != true {
             continue;
         }
         let action = def["actionLabel"].as_str()?;
@@ -284,7 +287,15 @@ fn simulator(state: &Ui, pal: &Pal, r: &View) -> El {
                 .as_array()
                 .into_iter()
                 .flatten()
-                .find_map(|d| d["reward"].as_str())
+                .find_map(|d| {
+                    let title = d["reward"].as_str()?;
+                    let binding = d["bindingId"].as_str()?;
+                    Some(
+                        r.controls[format!("{binding}_reward_title")]
+                            .as_str()
+                            .unwrap_or(title),
+                    )
+                })
                 .unwrap_or(default)
         } else {
             default

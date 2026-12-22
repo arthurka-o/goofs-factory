@@ -2447,10 +2447,11 @@ function expandActions(raw, controls, seen) {
       bindings.add(b.id);
       let kind;
       if (Object.hasOwn(b, "cheer")) kind = "cheer";
-      else if (b.editable === true) kind = "editableCommand";
       else if (Object.hasOwn(b, "reward") && !Object.hasOwn(b, "command")) kind = "reward";
+      else if (b.editable === true) kind = "editableCommand";
       else kind = "command";
-      const allowed = kind === "cheer" ? ["id", "cheer", "enabled", "values"] : kind === "editableCommand" ? ["id", "command", "editable", "enabled", "cooldown", "globalCooldown", "audience", "values"] : kind === "reward" ? ["id", "reward", "values"] : ["id", "command", "values"];
+      const editableReward = kind === "reward" && b.editable === true;
+      const allowed = kind === "cheer" ? ["id", "cheer", "enabled", "values"] : kind === "editableCommand" ? ["id", "command", "editable", "enabled", "cooldown", "globalCooldown", "audience", "values"] : kind === "reward" ? editableReward ? ["id", "reward", "editable", "values"] : ["id", "reward", "values"] : ["id", "command", "values"];
       if (!Object.keys(b).every((key) => allowed.includes(key))) return b.id + ": invalid binding fields for " + kind;
       const values = b.values === void 0 ? {} : b.values;
       if (!isJsonObject(values) || Object.keys(values).some((key) => !params.has(key))) {
@@ -2474,7 +2475,7 @@ function expandActions(raw, controls, seen) {
         plans.push({ id: b.id, kind, command: b.command, enabled, cooldown, globalCooldown, audience, values });
       } else if (kind === "reward") {
         if (!label(b.reward)) return b.id + ": specify a reward";
-        plans.push({ id: b.id, kind, reward: b.reward, values });
+        plans.push({ id: b.id, kind, reward: b.reward, editable: editableReward, values });
       } else {
         if (!label(b.command)) return b.id + ": specify a command";
         plans.push({ id: b.id, kind, command: b.command, values });
@@ -2482,7 +2483,7 @@ function expandActions(raw, controls, seen) {
     }
     let actionControls = 0;
     for (const plan of plans) {
-      actionControls += params.size + (plan.kind === "editableCommand" ? 5 : plan.kind === "cheer" ? 2 : 0);
+      actionControls += params.size + (plan.kind === "editableCommand" ? 5 : plan.kind === "cheer" ? 2 : plan.kind === "reward" && plan.editable ? 2 : 0);
     }
     if (controls.length + actionControls > MAX_CONTROLS) {
       return actionId + ": controls and bound arguments together exceed " + MAX_CONTROLS;
@@ -2529,6 +2530,16 @@ function expandActions(raw, controls, seen) {
         const triggerDefs = [
           { id: plan.id + "_enabled", kind: "toggle", group: "ready.trigger", label: "Enabled", default: plan.enabled, ...meta },
           { id: plan.id + "_bits", kind: "slider", group: "ready.trigger", label: "Cheer bits", min: 1, max: MAX_CHEER_BITS, step: 1, default: plan.cheer, ...meta }
+        ];
+        for (const def of triggerDefs) {
+          if (!claim(def.id)) return "Invalid or duplicate control id: " + def.id;
+          controls.push(def);
+        }
+      } else if (plan.kind === "reward" && plan.editable) {
+        const meta = { actionId, actionLabel, bindingId: plan.id, reward: plan.reward };
+        const triggerDefs = [
+          { id: plan.id + "_reward_id", kind: "text", group: "ready.trigger", label: "Reward ID", default: "", ...meta },
+          { id: plan.id + "_reward_title", kind: "text", group: "ready.trigger", label: "Reward title", default: plan.reward, ...meta }
         ];
         for (const def of triggerDefs) {
           if (!claim(def.id)) return "Invalid or duplicate control id: " + def.id;

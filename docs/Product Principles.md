@@ -60,8 +60,9 @@ checks as goals and use the linked flows for current coverage. Keep per-goof spe
 Start with [Tomato Throw](../goofs/tomato-throw/) and run `node e2e/run.mjs tomato-studio`.
 Compare the [declared action](../goofs/tomato-throw/controls.ts) with its [handler](../goofs/tomato-throw/logic.ts).
 Follow [the Studio flow](../e2e/flows/tomato-studio.mjs) through independent counts for chat and
-Channel Points, then compare the fresh Live copy and Resume. Use the fake Twitch service
-for event coverage. On a real channel, verify that the reward already exists in Twitch.
+Channel Points, then compare the fresh Live copy and Resume. Check reward discovery and
+renamed rewards against [fake Twitch](../e2e/flows/live-integrations.mjs). Keep reward
+selection read-only and use the selected Twitch ID for redemptions.
 
 At 900×700 and 1280×800, try both sidebar positions using the [shortcut](../apps/desktop/src/rune_ui/shortcuts.rs).
 Open Chat Chaos Meter directly from Dashboard and use a control before opening Workbench.

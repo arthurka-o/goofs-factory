@@ -2433,6 +2433,63 @@ impl TwitchRuntime {
         twitch_scopes_json()
     }
 
+    #[cfg(feature = "rune-ui")]
+    pub(crate) fn reward_catalog(&self) -> GoofResult<Vec<(String, String, u64)>> {
+        match self.backend() {
+            TwitchBackend::Fake(_) => Ok(vec![
+                (
+                    "mock-barrage".to_string(),
+                    "Tomato Barrage".to_string(),
+                    250,
+                ),
+                ("mock-splat".to_string(), "Splat Pack".to_string(), 500),
+            ]),
+            TwitchBackend::Live(service) => {
+                if !matches!(service.status(), TwitchStatus::Connected { .. }) {
+                    return Err(twitch_error(TwitchError::NotConnected));
+                }
+                if !service
+                    .has_scopes(&["channel:read:redemptions"])
+                    .map_err(twitch_error)?
+                    && !service
+                        .has_scopes(&["channel:manage:redemptions"])
+                        .map_err(twitch_error)?
+                {
+                    return Err(twitch_error(TwitchError::ScopeMissing(
+                        "channel:read:redemptions".into(),
+                    )));
+                }
+                let broadcaster = service.helix().user_id().map_err(twitch_error)?;
+                let body = service
+                    .helix()
+                    .custom_rewards(&broadcaster)
+                    .map_err(twitch_error)?;
+                let rewards = body
+                    .get("data")
+                    .and_then(Value::as_array)
+                    .map(|items| {
+                        items
+                            .iter()
+                            .filter(|reward| {
+                                reward.get("is_enabled").and_then(Value::as_bool) == Some(true)
+                                    && reward.get("is_paused").and_then(Value::as_bool)
+                                        != Some(true)
+                            })
+                            .filter_map(|reward| {
+                                let id = reward.get("id").and_then(Value::as_str)?;
+                                let title = reward.get("title").and_then(Value::as_str)?;
+                                let cost = reward.get("cost").and_then(Value::as_u64)?;
+                                (!id.trim().is_empty() && !title.trim().is_empty())
+                                    .then(|| (id.to_string(), title.to_string(), cost))
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default();
+                Ok(rewards)
+            }
+        }
+    }
+
     pub(crate) fn connect(&self, params: &Value) -> GoofResult<Value> {
         match self.backend() {
             TwitchBackend::Fake(_) => Ok(self.status_json()),
@@ -2606,13 +2663,20 @@ impl TwitchRuntime {
             }
             TwitchEvent::StreamOnline { .. } | TwitchEvent::StreamOffline { .. } => {}
         }
-        if let TwitchEvent::Redemption { reward, .. } = &mut event
-            && let Some(value) = params
+        if let TwitchEvent::Redemption {
+            reward, reward_id, ..
+        } = &mut event
+        {
+            if let Some(value) = params
                 .get("reward")
                 .or_else(|| params.get("title"))
                 .and_then(Value::as_str)
-        {
-            *reward = value.to_string();
+            {
+                *reward = value.to_string();
+            }
+            if let Some(value) = params.get("rewardId").and_then(Value::as_str) {
+                *reward_id = value.to_string();
+            }
         }
         if let TwitchEvent::ChatMessage { text, .. } = &mut event {
             if let Some(body) = params.get("text").and_then(Value::as_str) {

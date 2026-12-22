@@ -250,6 +250,7 @@ fn parse_count(detail: &str, what: &str, max: i64) -> GoofResult<i64> {
 }
 
 fn simulate_event(
+    view: &View,
     user: &str,
     kind: &str,
     detail: &str,
@@ -305,6 +306,23 @@ fn simulate_event(
                 channel,
                 user: actor.clone(),
                 reward: detail.clone(),
+                reward_id: view.defs["controls"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .find_map(|def| {
+                        if def["group"] != "ready.trigger" || !def["reward"].is_string() {
+                            return None;
+                        }
+                        let binding = def["bindingId"].as_str()?;
+                        if view.controls[format!("{binding}_reward_title")] != detail {
+                            return None;
+                        }
+                        view.controls[format!("{binding}_reward_id")]
+                            .as_str()
+                            .map(str::to_owned)
+                    })
+                    .unwrap_or_default(),
             },
             actor.clone(),
             0,
@@ -901,7 +919,8 @@ impl Rehearsal {
             }
             Action::Simulate(user, kind, detail) => {
                 let at_ms = self.view.clock + 1000;
-                let (event, label, actor, summary) = simulate_event(&user, &kind, &detail, at_ms)?;
+                let (event, label, actor, summary) =
+                    simulate_event(&self.view, &user, &kind, &detail, at_ms)?;
                 (Some(event), 1000, label, actor, summary)
             }
             Action::Advance => (

@@ -3,6 +3,7 @@ import type { GoofContext, GoofEvent, JsonObject, JsonValue } from "@goofs/goof-
 
 import { chat, cheer, count as parameter, reward } from "./controls";
 import { fromChat, fromCommandEvent, fromCheer, fromRedemption, normalizeCommand } from "./commands";
+import type { Redemption } from "./commands";
 import {
   COOLDOWN_VIEWERS,
   MAX_CHEER_BITS,
@@ -250,8 +251,13 @@ async function applyViewerChat(
   return true;
 }
 
-function isBarrage(title: string): boolean {
-  return title.trim().toLowerCase() === reward.reward.toLowerCase();
+function matchesReward(controls: Readonly<JsonObject>, redemption: Redemption): boolean {
+  const pinnedValue = controls[reward.id + "_reward_id"];
+  const pinned = typeof pinnedValue === "string" ? pinnedValue.trim() : "";
+  if (pinned.length > 0) return redemption.rewardId === pinned;
+  const titleValue = controls[reward.id + "_reward_title"];
+  const title = typeof titleValue === "string" && titleValue.trim().length > 0 ? titleValue : reward.reward;
+  return redemption.reward.trim().toLowerCase() === title.trim().toLowerCase();
 }
 
 async function applyControl(
@@ -320,7 +326,7 @@ async function handle(
     }
     if (event.name === "twitch.redemption" || event.name === REMOTE_REDEMPTION) {
       const redemption = fromRedemption(event.payload ?? null);
-      if (!redemption || !isBarrage(redemption.reward)) return false;
+      if (!redemption || !matchesReward(ctx.controls, redemption)) return false;
       if (redemption.id.length > 0 && consumeSeen(state, "redemption:" + redemption.id)) return false;
       const author = authorOf(redemption.user, "anonymous");
       state.rewards = Math.min(MAX_REWARDS, state.rewards + 1);

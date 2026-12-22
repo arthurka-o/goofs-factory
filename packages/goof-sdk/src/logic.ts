@@ -50,9 +50,9 @@ export interface ActionEditableCommandBinding extends ActionBindingBase {
 
 export interface ActionRewardBinding extends ActionBindingBase {
   readonly reward: string;
+  readonly editable?: true;
   readonly command?: never;
   readonly cheer?: never;
-  readonly editable?: never;
   readonly enabled?: never;
   readonly cooldown?: never;
   readonly globalCooldown?: never;

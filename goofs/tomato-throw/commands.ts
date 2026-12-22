@@ -12,6 +12,7 @@ export type Redemption = {
   id: string;
   user: string;
   reward: string;
+  rewardId: string;
 };
 
 export type Cheer = {
@@ -107,6 +108,19 @@ function eventId(payload: JsonObject): string {
   return "";
 }
 
+function rewardId(payload: JsonObject): string {
+  const direct = textOf(payload["rewardId"]);
+  if (direct.length > 0) return direct;
+  const reward = payload["reward"];
+  if (isJsonObject(reward)) {
+    const id = textOf(reward["id"]);
+    if (id.length > 0) return id;
+  }
+  const event = payload["event"];
+  if (isJsonObject(event)) return rewardId(event);
+  return "";
+}
+
 function numberOf(payload: JsonObject, keys: readonly string[]): number {
   for (const key of keys) {
     const value = payload[key];
@@ -121,8 +135,9 @@ function numberOf(payload: JsonObject, keys: readonly string[]): number {
 export function fromRedemption(payload: JsonValue): Redemption | undefined {
   if (!isJsonObject(payload)) return undefined;
   const reward = rewardTitle(payload).trim();
-  if (reward.length === 0) return undefined;
-  return { id: eventId(payload), user: userName(payload).slice(0, 64), reward };
+  const rewardIdValue = rewardId(payload);
+  if (reward.length === 0 && rewardIdValue.length === 0) return undefined;
+  return { id: eventId(payload), user: userName(payload).slice(0, 64), reward, rewardId: rewardIdValue };
 }
 
 /** Reads a cheer payload from either the host event or a raw EventSub object. */

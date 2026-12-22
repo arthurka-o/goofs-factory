@@ -47,6 +47,8 @@ const TICK: Duration = Duration::from_millis(1500);
 pub enum Command {
     Rehearse(String, Action),
     LoadSetup(String),
+    LoadRewards(uuid::Uuid),
+    ChooseReward(uuid::Uuid, String, String),
     InspectSetup(String),
     ResetSetup(String, String),
     SaveSetup(String, String, bool, uuid::Uuid, Vec<(String, String)>),
@@ -751,6 +753,13 @@ impl Worker {
                     Ok(_) => Vec::new(),
                     Err(e) => vec![Notice::error("Control refused", e.message.to_string())],
                 }
+            }
+            Command::LoadRewards(_) => Vec::new(),
+            Command::ChooseReward(draft, binding, id) => {
+                if let Some(setup) = self.setup.as_mut().filter(|s| s.draft == draft) {
+                    setup.choose_reward(&binding, &id);
+                }
+                Vec::new()
             }
             Command::LoadSetup(id) | Command::InspectSetup(id) => {
                 self.setup = None;
@@ -3343,6 +3352,44 @@ fn publish(worker: &Arc<Mutex<Worker>>, events: &Sender<Event>, waker: &WakerSlo
     }
 }
 
+fn load_rewards(
+    worker: Arc<Mutex<Worker>>,
+    events: Sender<Event>,
+    waker: WakerSlot,
+    draft: uuid::Uuid,
+) {
+    use crate::instances::setup::Rewards;
+    let twitch = {
+        let mut guard = worker.lock().expect("worker lock");
+        let Some(setup) = guard.setup.as_mut().filter(|s| s.draft == draft) else {
+            return;
+        };
+        if matches!(setup.rewards, Rewards::Loading) {
+            return;
+        }
+        setup.rewards = Rewards::Loading;
+        guard.state.services().twitch.clone()
+    };
+    publish(&worker, &events, &waker);
+    let result = match twitch.reward_catalog() {
+        Ok(items) => Rewards::Ready(items),
+        Err(e) => Rewards::Failed(match e.tag.as_str(){
+            "twitch_not_connected"=>"Connect your Twitch channel in Settings, then try again.",
+            "twitch_scope_missing"=>"Reconnect Twitch in Settings to grant access to Channel Points.",
+            "twitch_rate_limited"=>"Twitch is limiting requests. Try again in a minute.",
+            _=>"Couldn’t load rewards. Check that Channel Points are available on your channel, then try again.",
+        }.into()),
+    };
+    {
+        let mut guard = worker.lock().expect("worker lock");
+        let Some(setup) = guard.setup.as_mut().filter(|s| s.draft == draft) else {
+            return;
+        };
+        setup.rewards = result;
+    }
+    publish(&worker, &events, &waker);
+}
+
 async fn run(
     worker: Arc<Mutex<Worker>>,
     mut commands: UnboundedReceiver<Command>,
@@ -3358,6 +3405,10 @@ async fn run(
                 let worker = worker.clone();
                 let events = events.clone();
                 let waker = waker.clone();
+                if let Command::LoadRewards(draft)=command{
+                    tokio::task::spawn_blocking(move ||load_rewards(worker,events,waker,draft));
+                    continue;
+                }
                 let done = tokio::task::spawn_blocking(move || {
                     let mut guard=worker.lock().expect("worker lock");
                     let route=match &command{
