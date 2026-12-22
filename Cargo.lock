@@ -2661,6 +2661,7 @@ dependencies = [
  "procwatch",
  "raw-window-handle",
  "rune-core",
+ "rune-dbus",
  "rune-edit",
  "rune-el",
  "rune-gpu",
@@ -2714,6 +2715,15 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
+]
+
+[[package]]
+name = "rune-dbus"
+version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=ea3b36fa0ac1277c6a35733481398c9e045311f8#ea3b36fa0ac1277c6a35733481398c9e045311f8"
+dependencies = [
+ "libc",
+ "rune-core",
 ]
 
 [[package]]

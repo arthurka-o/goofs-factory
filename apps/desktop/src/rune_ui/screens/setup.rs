@@ -160,8 +160,9 @@ fn media_picker(
     let options = rune::FileDialogOptions::new()
         .filter(label, &[ext])
         .add_to_recent(false);
-    let browse = neutral_button_state(pal, "Browse files…", busy).on_press(
-        move |_: &mut Ui, tx: &mut rune::Tx| {
+    let browse = neutral_button_state(pal, "Browse files…", busy)
+        .disabled(busy)
+        .on_press(move |_: &mut Ui, tx: &mut rune::Tx| {
             let choose = choose.clone();
             tx.open_file(options.clone(), move |s: &mut Ui, result, _| match result {
                 Ok(Some(path)) => choose(s, path),
@@ -173,8 +174,7 @@ fn media_picker(
                     None,
                 ),
             });
-        },
-    );
+        });
     let picker =
         crate::rune_ui::widgets::field(pal, state.input("media.path"), "Or paste a file path")
             .key("media.path")
@@ -182,30 +182,48 @@ fn media_picker(
             .grow(1.)
             .shrink()
             .on_edit(|s: &mut Ui| s.input_mut("media.path"));
-    let add = neutral_button_state(
-        pal,
-        "Import path",
-        busy || state.input_text("media.path").trim().is_empty(),
-    )
-    .on_press(move |s: &mut Ui| {
-        let path = s.input_text("media.path").trim().into();
-        *s.input_mut("media.path") = Default::default();
-        import(s, path);
-    });
+    let empty = state.input_text("media.path").trim().is_empty();
+    let add = neutral_button_state(pal, "Import path", busy)
+        .disabled(busy || empty)
+        .on_press(move |s: &mut Ui| {
+            let path = s.input_text("media.path").trim().into();
+            *s.input_mut("media.path") = Default::default();
+            import(s, path);
+        });
     let format = if group == "audio" {
         "16-bit PCM WAV"
     } else {
         "Static PNG"
     };
-    body=body.child(prose(pal,&format!("{format} · up to 8 MiB. Import copies the file into your local library and assigns it to this slot. Select a bundled option to restore it.")))
-        .child(row().w_full().min_w(0.).gap(6.).items_center().flex_wrap().child(browse).child(picker).child(add));
+    let help = format!(
+        "{format} · up to 8 MiB. Import saves a local copy. Select a bundled option to restore it."
+    );
+    body = body.child(prose(pal, &help)).child(
+        row()
+            .w_full()
+            .min_w(0.)
+            .gap(6.)
+            .items_center()
+            .flex_wrap()
+            .child(browse)
+            .child(picker)
+            .child(add),
+    );
     for item in setup
         .library
         .iter()
         .filter(|i| i.asset.mime.starts_with(group))
     {
         let hash = &item.asset.hash;
-        let name = format!("{} · {}", item.name, &hash[..6]);
+        let duplicate = setup
+            .library
+            .iter()
+            .any(|other| other.name == item.name && other.asset.hash != *hash);
+        let name = if duplicate {
+            format!("{} · {}", item.name, &hash[..6])
+        } else {
+            format!("{} · {} KiB", item.name, item.asset.bytes.div_ceil(1024))
+        };
         let choose = if selected == Some(hash) {
             button(pal, &name)
         } else {
