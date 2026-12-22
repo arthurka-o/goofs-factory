@@ -39,11 +39,15 @@ Track [Studio](../apps/desktop/src/rune_ui/screens/studio.rs) in this order. Che
 step after exercising it in a disposable profile. Keep per-goof spending UI out of this scope.
 Start at the first open step. Record its verification command and remaining blockers here.
 
-**Reference:** inspect the web interaction model with
-`git show '7110539:apps/web/src/app/control/[instanceId]/RehearseStep.tsx'`. Compare sibling
-`ReadyStep.tsx`, `LiveStep.tsx`, `RehearseChat.tsx` and `ActionDeck.tsx`, plus
-`goofs/{bingo,soundboard,spotlight,curtain}/controls.ts` at that revision. Use the desktop
-rules below for lifecycle and safety. Judge the rendered workflow, not just passing RPC tests.
+Start with [Tomato Throw](../goofs/tomato-throw/) and run `node e2e/run.mjs tomato-studio`.
+Follow [the Studio flow](../e2e/flows/tomato-studio.mjs) from first setup through a private
+Channel Points redemption, then compare the fresh Live copy. Use the fake Twitch service
+for event coverage. On a real channel, verify that the reward already exists in Twitch.
+
+At 900×700 and 1280×800, try both sidebar positions using the [shortcut](../apps/desktop/src/rune_ui/shortcuts.rs).
+Open Chat Chaos Meter directly from Dashboard and use a control before opening Workbench.
+Check [fallback controls](../apps/desktop/src/rune_ui/screens/rehearsal.rs) separately from
+[compiled panels](../e2e/flows/panel-composition.mjs).
 
 - [ ] **1. Qualify the embedded preview.** Keep the Linux trial opt-in. Use the same
   [private overlay](../apps/desktop/src/overlay.rs) for the embedded view and browser pop-out.
@@ -106,7 +110,7 @@ rules below for lifecycle and safety. Judge the rendered workflow, not just pass
   against the composition cases below. Run [creation-flow](../e2e/flows/creation-flow.mjs) for
   interpretation recovery and visual revisions. Require final verification even when reusing
   frozen scenarios. Judge generated results separately in the [model trial](#future-model-benchmark).
-- [ ] **8. Verify the workflow.** Capture all tabs at 900×700 and 1280×800. Exercise Censor Bar
+- [ ] **8. Verify the workflow.** Capture Configure and both modes at 900×700 and 1280×800. Exercise Censor Bar
   Pile-Up and its [visual revision](Goof%20Catalog.md), Chat Chaos Meter, RPS, Spotlight,
   Soundboard, Bingo, Curtain and simulated stream stop. Check keyboard use, burst load,
   background cleanup and unchanged live state against the [QA roadmap](Testing%20and%20Debugging%20Plan.md).
