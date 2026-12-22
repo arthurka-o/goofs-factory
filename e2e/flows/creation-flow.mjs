@@ -596,6 +596,10 @@ async function caseInterpretAndEdits() {
     {
       interpret: [
         {
+          outcome: "contract", items: [],
+        },
+        {
+          expectPrompt: ["previous answer was rejected"],
           outcome: "narrow",
           reason: "Reading chat is possible; reading the screen is not.",
           dropped: "read my screen",
@@ -630,6 +634,8 @@ async function caseInterpretAndEdits() {
       const started = await desktop.rpc("creation.start", { description: "Read chat aloud and read my screen" });
       const parked = await waitStage(desktop, started.id, "blocked");
       assert(parked.result.outcome === "narrow" && parked.result.buildable === "When a viewer chats, read it aloud.", "a narrow request parks with a buildable description");
+      const trace = await desktop.rpc("creation.events", { jobId: started.id });
+      assertEqual(trace.events.filter(e => e.kind === "interpret_rejected").length, 1, "invalid initial answer gets one correction before review");
       const narrowed = await desktop.rpc("creation.narrow", { jobId: started.id });
       assert(narrowed.stage === "interpreting" && narrowed.description === "When a viewer chats, read it aloud.", "choosing narrow rewrites the request and re-interprets");
       const ready = await waitStage(desktop, started.id, "awaiting_contract");
@@ -1340,6 +1346,11 @@ async function caseOverlayReview() {
           await desktop.rpc("creation.approve", { jobId: change.id });
           const hidden = await waitStage(desktop, change.id, "done");
           assert(hidden.contract.acceptanceDigest === done.contract.acceptanceDigest, "hiding graphics preserves approved scenarios");
+          const revision = await desktop.rpc("creation.events", { jobId: change.id });
+          assert(revision.events.some(e => e.kind === "acceptance_reused") &&
+            !revision.events.some(e => e.kind === "model_call" && e.payload.stage === "acceptance") &&
+            revision.events.some(e => e.kind === "verification" && e.payload.ok),
+            "an unchanged frozen suite skips acceptance generation but still verifies the revision");
           assert(readFileSync(staged).equals(original), "delivery leaves a running overlay alone");
           await desktop.rpc("instances.stop", { instanceId });
           await desktop.rpc("instances.start", { instanceId });
@@ -1421,7 +1432,6 @@ async function caseManualBingoControl() {
 async function caseCreationNarrowLayout() {
   await withDesktop(
     {
-      title: ["Screen Reader"],
       interpret: [narrowAnswer(), narrowAnswer()],
     },
     null,
@@ -1504,7 +1514,6 @@ async function caseCreationNarrowLayout() {
 async function caseCreationUi() {
   await withDesktop(
     {
-      title: ["Score Counter"],
       interpret: [
         { ...contractAnswer(), delayMs: 2500 },
         {
@@ -1576,11 +1585,11 @@ async function caseCreationUi() {
       const titled = await waitUi(
         (snap) =>
           snap.screen === "Workbench" &&
-          snap.creation.some((job) => job.mode === "create" && job.stage === "interpreting" && job.name === "Score Counter"),
-        "fast title while interpreting",
+          snap.creation.some((job) => job.mode === "create" && job.stage === "interpreting" && job.name === "chats raise the score"),
+        "local title while interpreting",
         5000
       );
-      assert(titled.texts.includes("Score Counter"), "the Workbench shows the generated title before interpretation finishes");
+      assert(titled.texts.includes("chats raise the score"), "Workbench labels the draft immediately");
       const review = await waitUi(
         (snap) => snap.screen === "Workbench" && snap.creation.some((job) => job.mode === "create" && job.stage === "awaiting_contract"),
         "creation contract review",
@@ -1660,10 +1669,10 @@ async function caseCreationUi() {
         "review feedback and updates are traced"
       );
       assert(
-        feedbackEvents.events.some(
+        !feedbackEvents.events.some(
           (event) => event.kind === "model_call" && event.payload.stage === "title"
         ),
-        "the fast title call is traced before interpretation"
+        "naming the draft needs no separate model call"
       );
       await desktop.rpc("ui.click", { target: "Open goof" });
       const studio = await waitUi(

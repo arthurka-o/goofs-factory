@@ -45,6 +45,20 @@ pub struct AgentModelResponse {
     /// The vendor model name, when the broker knows it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// Provider-reported cached prompt tokens, when the vendor measured them.
+    #[serde(
+        default,
+        alias = "cachedInputTokens",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub cached_input_tokens: Option<u64>,
+    /// Why a provider cache figure is unusable, when reported.
+    #[serde(
+        default,
+        alias = "cacheInvalid",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub cache_invalid: Option<String>,
     /// The vendor finish reason, such as stop or length.
     #[serde(
         default,

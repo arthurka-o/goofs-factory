@@ -119,6 +119,19 @@ fn scenario_object_map(source: &str) -> GoofResult<BTreeMap<String, ScenarioObje
     Ok(map)
 }
 
+pub fn needs_control_alignment(source: &str) -> bool {
+    let Ok(scenarios) = parse_scenarios(source) else {
+        return true;
+    };
+    scenarios
+        .iter()
+        .flat_map(|s| &s.steps)
+        .filter_map(|s| s.event.as_ref())
+        .any(|event| {
+            event["type"] == "control" && event["id"].as_str().and_then(camel_to_snake).is_some()
+        })
+}
+
 /// Only control event IDs may change; a string with the same spelling can be test data elsewhere.
 pub fn align_control_ids(source: &str, controls: &Value) -> GoofResult<(String, usize)> {
     let mut count = 0;

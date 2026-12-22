@@ -46,7 +46,8 @@
   ],
   "acceptance": [
     {
-      "source": "export const scenarios = [\n  {\n    id: \"item-1\",\n    description: \"Each chat message raises the score by one.\",\n    seed: 1,\n    steps: [\n      { atMs: 0, event: { type: \"chat\", message: { id: \"m1\", author: \"alice\", body: \"hello\" } }, expect: [{ path: \"score\", equals: 1 }] },\n      { atMs: 100, event: { type: \"chat\", message: { id: \"m2\", author: \"bob\", body: \"yo\" } }, expect: [{ path: \"score\", equals: 2 }] },\n    ],\n  },\n];\n"
+      "source": "export const scenarios = [\n  {\n    id: \"item-1\",\n    description: \"Each chat message raises the score by one.\",\n    seed: 1,\n    steps: [\n      { atMs: 0, event: { type: \"chat\", message: { id: \"m1\", author: \"alice\", body: \"hello\" } }, expect: [{ path: \"score\", equals: 1 }] },\n      { atMs: 100, event: { type: \"chat\", message: { id: \"m2\", author: \"bob\", body: \"yo\" } }, expect: [{ path: \"score\", equals: 2 }] },\n    ],\n  },\n];\n",
+      "cachedInputTokens": 0
     },
     {
       "source": "export const scenarios = [\n  { id: \"item-1\", description: \"Each chat raises the score by two.\", seed: 1, steps: [{ atMs: 0, event: { type: \"chat\", message: { id: \"m1\", author: \"alice\", body: \"hello\" } }, expect: [{ path: \"score\", equals: 2 }] }] },\n];\n"

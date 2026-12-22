@@ -1,5 +1,8 @@
 [
   {
+    "input_tokens": 100,
+    "output_tokens": 20,
+    "cachedInputTokens": 64,
     "tool_calls": [
       {
         "tool": "write_file",

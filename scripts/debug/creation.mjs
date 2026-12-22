@@ -154,6 +154,48 @@ function duration(from, to) {
   return from !== null && to !== null && to >= from ? to - from : null;
 }
 
+function emptyCacheFields() {
+  return {
+    cachedInputTokens: 0,
+    cachePromptInputTokens: 0,
+    cacheReportedCalls: 0,
+    cacheInvalidCalls: 0,
+    cacheUnknownCalls: 0,
+    cacheHitRate: null,
+    cacheReportingCoverage: null,
+  };
+}
+
+function addCacheCall(totals, payload) {
+  if (typeof payload.cacheInvalid === "string") {
+    totals.cacheReportedCalls += 1;
+    totals.cacheInvalidCalls += 1;
+    return;
+  }
+  if (typeof payload.cachedInputTokens !== "number") {
+    totals.cacheUnknownCalls += 1;
+    return;
+  }
+  totals.cacheReportedCalls += 1;
+  if (!Number.isSafeInteger(payload.inputTokens) || payload.inputTokens < 0 ||
+      !Number.isSafeInteger(payload.cachedInputTokens) || payload.cachedInputTokens < 0 ||
+      payload.cachedInputTokens > payload.inputTokens) {
+    totals.cacheInvalidCalls += 1;
+    return;
+  }
+  totals.cachePromptInputTokens += payload.inputTokens;
+  totals.cachedInputTokens += payload.cachedInputTokens;
+}
+
+function finishCache(totals) {
+  totals.cacheHitRate = totals.cachePromptInputTokens > 0
+    ? totals.cachedInputTokens / totals.cachePromptInputTokens
+    : null;
+  totals.cacheReportingCoverage = totals.calls > 0
+    ? totals.cacheReportedCalls / totals.calls
+    : null;
+}
+
 function modelTotals(calls) {
   const out = {
     calls: calls.length,
@@ -161,6 +203,7 @@ function modelTotals(calls) {
     outputTokens: 0,
     totalTokens: 0,
     durationMs: 0,
+    ...emptyCacheFields(),
     byStage: {},
     byModel: {},
   };
@@ -173,21 +216,31 @@ function modelTotals(calls) {
     out.outputTokens += output;
     out.totalTokens += input + output;
     out.durationMs += durationMs;
+    addCacheCall(out, payload);
     const stage = String(payload.stage ?? call.stage ?? "build");
     const model = String(payload.model ?? "unknown");
-    const stageEntry = out.byStage[stage] ?? { calls: 0, inputTokens: 0, outputTokens: 0, durationMs: 0 };
+    const stageEntry = out.byStage[stage] ?? {
+      calls: 0, inputTokens: 0, outputTokens: 0, durationMs: 0, ...emptyCacheFields(),
+    };
     stageEntry.calls += 1;
     stageEntry.inputTokens += input;
     stageEntry.outputTokens += output;
     stageEntry.durationMs += durationMs;
+    addCacheCall(stageEntry, payload);
     out.byStage[stage] = stageEntry;
-    const modelEntry = out.byModel[model] ?? { calls: 0, inputTokens: 0, outputTokens: 0, durationMs: 0 };
+    const modelEntry = out.byModel[model] ?? {
+      calls: 0, inputTokens: 0, outputTokens: 0, durationMs: 0, ...emptyCacheFields(),
+    };
     modelEntry.calls += 1;
     modelEntry.inputTokens += input;
     modelEntry.outputTokens += output;
     modelEntry.durationMs += durationMs;
+    addCacheCall(modelEntry, payload);
     out.byModel[model] = modelEntry;
   }
+  finishCache(out);
+  for (const entry of Object.values(out.byStage)) finishCache(entry);
+  for (const entry of Object.values(out.byModel)) finishCache(entry);
   return out;
 }
 
@@ -213,6 +266,22 @@ function toolTotals(steps) {
     }
   }
   return out;
+}
+
+function processingMs(row, events) {
+  const runs = events.filter(e => e.kind === "worker_run").map(e => e.payload);
+  if (!runs.length || !["done", "answered", "failed", "cancelled", "blocked"].includes(row.stage)) return null;
+  if (row.stage === "done" && !runs.some(r => r.stage === "build")) return null;
+  const end = events.findLast(e => ["delivered", "answered", "failed", "cancelled", "blocked"].includes(e.kind))?.createdAt ?? row.updated_at;
+  let through = row.created_at;
+  let total = 0;
+  // The next stage can start before its predecessor has finished handing off.
+  for (const { startedAt, endedAt } of runs.sort((a, b) => a.startedAt - b.startedAt)) {
+    if (!Number.isSafeInteger(startedAt) || !Number.isSafeInteger(endedAt) || endedAt < startedAt) return null;
+    total += Math.max(0, Math.min(end, endedAt) - Math.max(through, startedAt));
+    through = Math.max(through, endedAt);
+  }
+  return total;
 }
 
 function summarize(db, row, events, steps, secrets, trace) {
@@ -245,6 +314,7 @@ function summarize(db, row, events, steps, secrets, trace) {
     lastVerification: verifications.length ? verifications[verifications.length - 1] : null,
     verifications,
     repairLoops: verifications.filter((verification) => !verification.ok).length,
+    processingMs: processingMs(row, events),
     stageDurationsMs: {
       interpreting: contractReady !== null ? duration(start, contractReady) : duration(start, end),
       awaitingApproval: duration(contractReady, approved),
@@ -282,6 +352,7 @@ function benchmark(db, reference, rates) {
   const sessionId = parseJson(row.result_json, {})?.sessionId;
   const calls = readSteps(db, sessionId).filter(step => step.kind === "model_call");
   const totals = modelTotals([...events.filter(event => event.kind === "model_call"), ...calls]);
+  const buildTotals = modelTotals(calls);
   const start = events.findLast(event => event.kind === "build_started")?.payload;
   const systemChars = calls.at(-1)?.payload.systemChars ?? start?.systemChars;
   // Match the desktop reservation estimator. Provider usage covers the whole request.
@@ -290,9 +361,17 @@ function benchmark(db, reference, rates) {
   const spend = rates ? (totals.inputTokens * rates.input + totals.outputTokens * rates.output) / 1e6 : null;
   return {
     jobId: row.id, stage: row.stage, calls: totals.calls, buildCalls: calls.length,
+    processingMs: processingMs(row, events),
     maxBuildSteps: start?.maxSteps ?? null, maxBuildOutputTokens: start?.maxOutputTokens ?? null,
-    buildOutputTokens: modelTotals(calls).outputTokens,
+    buildOutputTokens: buildTotals.outputTokens,
     inputTokens: totals.inputTokens, outputTokens: totals.outputTokens, totalTokens: totals.totalTokens,
+    cachedInputTokens: totals.cachedInputTokens,
+    cachePromptInputTokens: totals.cachePromptInputTokens,
+    cacheReportedCalls: totals.cacheReportedCalls,
+    cacheInvalidCalls: totals.cacheInvalidCalls,
+    cacheUnknownCalls: totals.cacheUnknownCalls,
+    cacheHitRate: totals.cacheHitRate,
+    cacheReportingCoverage: totals.cacheReportingCoverage,
     estimatedUsd: spend,
     estimatedBuildSystemTokens: estimated(systemChars),
     estimatedViewSdkTokensPerCall: sdk,

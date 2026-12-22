@@ -16,7 +16,6 @@ use crate::integrations::usage::UsageLedger;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CreationModelKind {
-    Title,
     Interpret,
     Delta,
     Acceptance,
@@ -26,16 +25,6 @@ impl CreationModelKind {
     /// Stable stage name of the model kind.
     pub fn as_str(self) -> &'static str {
         match self {
-            Self::Title => "title",
-            Self::Interpret => "interpret",
-            Self::Delta => "delta",
-            Self::Acceptance => "acceptance",
-        }
-    }
-
-    fn script_key(self) -> &'static str {
-        match self {
-            Self::Title => "title",
             Self::Interpret => "interpret",
             Self::Delta => "delta",
             Self::Acceptance => "acceptance",
@@ -66,6 +55,12 @@ pub struct CreationModelReply {
     pub finish_reason: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// Provider-reported cached prompt tokens, when the vendor measured them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cached_input_tokens: Option<u64>,
+    /// Why a provider cache figure is unusable, when reported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_invalid: Option<String>,
 }
 
 /// The model seam of the creation workers.
@@ -136,6 +131,11 @@ impl CreationModelBroker for DesktopCreationModelBroker {
                 .get("model")
                 .and_then(Value::as_str)
                 .map(str::to_string),
+            cached_input_tokens: response.get("cachedInputTokens").and_then(Value::as_u64),
+            cache_invalid: response
+                .get("cacheInvalid")
+                .and_then(Value::as_str)
+                .map(str::to_string),
         })
     }
 }
@@ -167,7 +167,7 @@ impl ScriptedCreationModelBroker {
 
 impl CreationModelBroker for ScriptedCreationModelBroker {
     fn complete(&self, request: &CreationModelRequest) -> GoofResult<CreationModelReply> {
-        let key = request.kind.script_key().to_string();
+        let key = request.kind.as_str().to_string();
         let entry = {
             let mut guard = self
                 .queues
@@ -180,15 +180,6 @@ impl CreationModelBroker for ScriptedCreationModelBroker {
             }
         };
         let Some(mut entry) = entry else {
-            if request.kind == CreationModelKind::Title {
-                return Ok(CreationModelReply {
-                    text: scripted_title(&request.prompt),
-                    input_units: 10.0,
-                    output_units: 4.0,
-                    finish_reason: "stop".to_string(),
-                    model: Some("scripted".to_string()),
-                });
-            }
             return Err(GoofError::new(
                 "script_exhausted",
                 format!("the scripted creation broker has no {key} answer left"),
@@ -236,6 +227,21 @@ impl CreationModelBroker for ScriptedCreationModelBroker {
                 log_ref: None,
             });
         }
+        let cached_input_tokens = entry
+            .get("cachedInputTokens")
+            .or_else(|| entry.get("cached_input_tokens"))
+            .and_then(Value::as_u64);
+        let cache_invalid = entry
+            .get("cacheInvalid")
+            .or_else(|| entry.get("cache_invalid"))
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        if let Some(object) = entry.as_object_mut() {
+            object.remove("cachedInputTokens");
+            object.remove("cached_input_tokens");
+            object.remove("cacheInvalid");
+            object.remove("cache_invalid");
+        }
         let text = match &entry {
             Value::String(text) => text.clone(),
             Value::Object(object) if object.contains_key("text") => object
@@ -257,35 +263,9 @@ impl CreationModelBroker for ScriptedCreationModelBroker {
             output_units: 200.0,
             finish_reason,
             model: Some("scripted".to_string()),
+            cached_input_tokens,
+            cache_invalid,
         })
-    }
-}
-
-fn scripted_title(prompt: &str) -> String {
-    let idea = prompt
-        .split("Streamer idea:\n")
-        .nth(1)
-        .unwrap_or(prompt)
-        .lines()
-        .next()
-        .unwrap_or("")
-        .trim();
-    let words = idea
-        .split(|character: char| !character.is_alphanumeric())
-        .filter(|word| !word.is_empty())
-        .take(4)
-        .map(|word| {
-            let mut chars = word.chars();
-            match chars.next() {
-                Some(first) => format!("{}{}", first.to_uppercase(), chars.as_str()),
-                None => String::new(),
-            }
-        })
-        .collect::<Vec<_>>();
-    if words.is_empty() {
-        "New Goof".to_string()
-    } else {
-        words.join(" ")
     }
 }
 
