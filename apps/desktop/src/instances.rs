@@ -1242,6 +1242,46 @@ impl InstanceManager {
         self.apply_event(&instance_id, event, at)
     }
 
+    #[cfg(feature = "rune-ui")]
+    pub(crate) fn apply_panel_action(
+        &self,
+        instance_id: &str,
+        panel_id: &str,
+        action_id: &str,
+        payload: Option<Value>,
+    ) -> GoofResult<Value> {
+        let action =
+            crate::goofs::panel::checked_action(self.core.storage(), panel_id, action_id, payload)?;
+        if !self
+            .lock()
+            .get(instance_id)
+            .is_some_and(|active| active.goof_id == panel_id && active.status == "running")
+        {
+            return Err(GoofError::new(
+                "instance_not_running",
+                "The selected goof is no longer running.",
+            ));
+        }
+        self.apply_panel_control(instance_id, &action.action_id, action.payload)
+    }
+
+    fn apply_panel_control(
+        &self,
+        instance_id: &str,
+        action_id: &str,
+        payload: Option<Value>,
+    ) -> GoofResult<Value> {
+        let control_id = action_id.strip_prefix("action.").unwrap_or(action_id);
+        let value = match payload {
+            Some(Value::Object(mut map)) if map.contains_key("value") => {
+                map.remove("value").unwrap_or(Value::Null)
+            }
+            Some(value) => value,
+            None => Value::Bool(true),
+        };
+        self.set_controls(&json!({"instanceId":instance_id,"controlId":control_id,"value":value}))
+    }
+
     /// Drains the queued panel actions of one panel into its running instance controls.
     pub fn drain_panel_actions(&self, panel_id: &str) -> GoofResult<Value> {
         let instance_id = {
@@ -1264,24 +1304,7 @@ impl InstanceManager {
         let mut errors = Vec::new();
         let mut last = json!({});
         for action in actions {
-            let control_id = action
-                .action_id
-                .strip_prefix("action.")
-                .unwrap_or(&action.action_id)
-                .to_string();
-            let value = match &action.payload {
-                Some(Value::Object(map)) if map.contains_key("value") => {
-                    map.get("value").cloned().unwrap_or(Value::Null)
-                }
-                Some(value) => value.clone(),
-                None => Value::Bool(true),
-            };
-            let mut controls = serde_json::Map::new();
-            controls.insert(control_id, value);
-            match self.set_controls(&json!({
-                "instanceId": instance_id,
-                "controls": Value::Object(controls),
-            })) {
+            match self.apply_panel_control(&instance_id, &action.action_id, action.payload) {
                 Ok(state) => {
                     applied.push(action.action_id);
                     last = state;
