@@ -850,8 +850,33 @@ async fn obs_page(
             "default-src 'none'; style-src 'unsafe-inline'",
         );
     }
-    let (html, csp) = shell_page(&state, &instance, &capability, &boot);
+    let (mut html, csp) = shell_page(&state, &instance, &capability, &boot);
+    if let Some(mode @ ("scene" | "desktop" | "camera")) = params.get("mock").map(String::as_str)
+        && state.bus.preview(&instance, |_| ()).is_some()
+        && let Some(index) = html.rfind("</head>")
+    {
+        html.insert_str(index, &simulated_scene(mode));
+    }
     html_response(html, &csp)
+}
+
+fn simulated_scene(mode: &str) -> String {
+    let desktop = STANDARD.encode(include_bytes!("rune_ui/desktop.png"));
+    let camera = STANDARD.encode(include_bytes!("rune_ui/webcam.png"));
+    let layer = if mode == "desktop" { 10 } else { -1 };
+    let crop = if mode == "camera" {
+        ",#goofs-view-root,#goofs-scene-canvas"
+    } else {
+        ""
+    };
+    format!(
+        r#"<style>
+html{{background:#12141c;height:100%;display:grid;place-items:center}}
+body{{position:relative;isolation:isolate;transform:translateZ(0);width:min(100vw,177.77778vh);aspect-ratio:16/9;background:url(data:image/png;base64,{desktop}) center/cover}}
+body::after{crop}{{position:absolute;inset:62.22222% auto auto 65%;width:33.33333%;height:33.33333%;transform:translateZ(0)}}
+body::after{{content:"";background:url(data:image/png;base64,{camera}) center/cover;z-index:{layer};pointer-events:none}}
+</style>"#
+    )
 }
 
 async fn obs_asset(

@@ -30,9 +30,10 @@ pub enum PlacementAction {
     Scenes,
     Scene(String),
     Preview(i64),
+    WholeScene,
     Add {
         scene: String,
-        source: i64,
+        source: Option<i64>,
         region: [f32; 4],
     },
     Stop,
@@ -150,6 +151,40 @@ impl Rect {
             self.w, self.h, self.x, self.y
         )
     }
+
+    fn whole_scene_preview(self) -> String {
+        format!("Whole scene · {:.0} × {:.0} px", self.w, self.h)
+    }
+}
+
+fn video_canvas(video: &Value) -> GoofResult<Rect> {
+    let width = video["baseWidth"].as_f64();
+    let height = video["baseHeight"].as_f64();
+    match (width, height) {
+        (Some(w), Some(h))
+            if w.is_finite()
+                && h.is_finite()
+                && (1.0..=8192.0).contains(&w)
+                && (1.0..=8192.0).contains(&h) =>
+        {
+            Ok(Rect {
+                x: 0.0,
+                y: 0.0,
+                w,
+                h,
+            })
+        }
+        _ => Err(error(
+            "OBS reported an invalid base canvas. Check OBS video settings.",
+        )),
+    }
+}
+
+fn read_canvas(client: &ObsWebSocketClient) -> GoofResult<Rect> {
+    let video = client
+        .placement_request(ObsRequest::GetVideoSettings, json!({}))
+        .map_err(obs_error)?;
+    video_canvas(&video)
 }
 
 impl ObsRuntime {
@@ -213,7 +248,10 @@ impl ObsRuntime {
                 current.view.selected = None;
                 current.view.status.clear();
                 current.target = None;
-                if !matches!(action, PlacementAction::Preview(_)) {
+                if !matches!(
+                    action,
+                    PlacementAction::Preview(_) | PlacementAction::WholeScene
+                ) {
                     current.view.scene.clear();
                     current.view.sources.clear();
                 }
@@ -233,7 +271,7 @@ impl ObsRuntime {
         }
         if !client.is_online() {
             return Err(error(
-                "OBS disconnected. Click Choose OBS source to reconnect and preview again.",
+                "OBS disconnected. Reopen the scene list to reconnect and preview again.",
             ));
         }
         if !matches!(action, PlacementAction::Scenes) && !p.client.ptr_eq(&Arc::downgrade(&client))
@@ -271,7 +309,8 @@ impl ObsRuntime {
                     .collect();
                 p.view.scene = scene;
                 if p.view.sources.is_empty() {
-                    p.view.status = "No sources in this scene.".into();
+                    p.view.status =
+                        "This scene is empty. Choose Whole scene to cover its canvas.".into();
                 }
             }
             PlacementAction::Preview(item_id) => {
@@ -292,28 +331,63 @@ impl ObsRuntime {
                 p.view.preview = Some(rect.preview(&target.name));
                 p.target = Some(target);
             }
+            PlacementAction::WholeScene => {
+                if p.view.scene.is_empty() || !p.view.scenes.contains(&p.view.scene) {
+                    return Err(error("Select an OBS scene."));
+                }
+                client.scene_items(&p.view.scene).map_err(obs_error)?;
+                let rect = read_canvas(client.as_ref())?;
+                p.view.canvas = [rect.w as f32, rect.h as f32];
+                p.view.selected = None;
+                p.view.region = rect.region();
+                p.view.preview = Some(rect.whole_scene_preview());
+                p.target = None;
+            }
             PlacementAction::Add {
                 scene,
                 source,
                 region,
             } => {
-                if p.view.scene != scene
-                    || p.view.selected != Some(source)
-                    || p.view.region != region
-                {
-                    return Err(error("The selection changed. Preview the source again."));
+                if p.view.scene != scene || p.view.selected != source || p.view.region != region {
+                    return Err(error(if source.is_some() {
+                        "The selection changed. Preview the source again."
+                    } else {
+                        "The scene selection changed. Preview the whole scene again."
+                    }));
                 }
-                let target = p
-                    .target
-                    .clone()
-                    .ok_or_else(|| error("Preview a source first."))?;
                 let items = client.scene_items(&scene).map_err(obs_error)?;
-                let rect = Rect::read(target.find(&items)?)?;
-                if p.view.region != rect.region() {
-                    return Err(error(
-                        "The source moved. Preview it again before adding the overlay.",
-                    ));
-                }
+                let target = match source {
+                    Some(source_id) => {
+                        let target = p
+                            .target
+                            .clone()
+                            .ok_or_else(|| error("Preview a source first."))?;
+                        if target.id != source_id {
+                            return Err(error("The selection changed. Preview the source again."));
+                        }
+                        let rect = Rect::read(target.find(&items)?)?;
+                        if p.view.region != rect.region() {
+                            return Err(error(
+                                "The source moved. Preview it again before adding the overlay.",
+                            ));
+                        }
+                        Some(target)
+                    }
+                    None => {
+                        if p.view.preview.is_none() || p.target.is_some() {
+                            return Err(error("Preview the whole scene first."));
+                        }
+                        let rect = read_canvas(client.as_ref())?;
+                        if p.view.canvas != [rect.w as f32, rect.h as f32]
+                            || p.view.region != rect.region()
+                        {
+                            return Err(error(
+                                "The canvas changed. Preview the whole scene again.",
+                            ));
+                        }
+                        None
+                    }
+                };
                 if self.mode_for(Some(id)) == ObsWriteMode::ReadOnly {
                     return Err(error(
                         "OBS is read-only. Choose Confirm or Live in Settings before adding an overlay.",
@@ -348,9 +422,16 @@ impl ObsRuntime {
                     generation: p.generation.clone(),
                 };
                 let browser = link.attach(self, &items, &name)?;
-                link.sync(self, &browser, true)?;
+                let rect = link.sync(self, &browser, true)?;
                 p.view.following = true;
-                p.view.status = format!("Following {} in {}.", link.target.name, link.scene);
+                if let Some(target) = &link.target {
+                    p.view.status = format!("Following {} in {}.", target.name, link.scene);
+                } else {
+                    p.view.canvas = [rect.w as f32, rect.h as f32];
+                    p.view.region = rect.region();
+                    p.view.preview = Some(rect.whole_scene_preview());
+                    p.view.status = format!("Following whole scene in {}.", link.scene);
+                }
                 follow = Some((link, browser));
             }
             PlacementAction::Stop => unreachable!(),
@@ -386,17 +467,29 @@ impl ObsRuntime {
                         match result {
                             Ok(rect) => {
                                 current.view.region = rect.region();
-                                current.view.preview = Some(rect.preview(&link.target.name))
+                                if let Some(target) = &link.target {
+                                    current.view.preview = Some(rect.preview(&target.name));
+                                } else {
+                                    current.view.canvas = [rect.w as f32, rect.h as f32];
+                                    current.view.preview = Some(rect.whole_scene_preview());
+                                }
                             }
                             Err(err) => {
                                 current.view.following = false;
                                 current.view.preview = None;
                                 current.view.selected = None;
                                 current.target = None;
-                                current.view.status = format!(
-                                    "Tracking stopped. {} Check the browser source in OBS.",
-                                    err.message
-                                );
+                                current.view.status = if link.target.is_some() {
+                                    format!(
+                                        "Tracking stopped. {} Check the browser source in OBS.",
+                                        err.message
+                                    )
+                                } else {
+                                    format!(
+                                        "Tracking stopped for the whole scene. {} Check the browser source in OBS.",
+                                        err.message
+                                    )
+                                };
                                 return;
                             }
                         }
@@ -415,7 +508,7 @@ struct Link {
     instance: String,
     scene: String,
     client: Arc<ObsWebSocketClient>,
-    target: Item,
+    target: Option<Item>,
     url: String,
     generation: Arc<()>,
 }
@@ -493,30 +586,44 @@ impl Link {
                 json!({"sceneItemEnabled":value}),
             )
         };
-        let placement = self
-            .target
-            .find(&items)
-            .and_then(|t| Ok((t, Rect::read(t)?)));
-        if placement.is_err() && overlay["sceneItemEnabled"] == true {
-            enabled(false)?;
-        }
-        let (target, rect) = placement?;
-        let mut visible = target["sceneItemEnabled"] == true;
-        let mut shown = overlay["sceneItemEnabled"] == true;
         let index = |i: &Value| {
             i["sceneItemIndex"]
                 .as_i64()
                 .ok_or_else(|| error("Unknown layer order."))
         };
         let current = index(overlay)?;
-        let target_index = index(target)?;
-        let desired = target_index + i64::from(current > target_index);
+        let mut shown = overlay["sceneItemEnabled"] == true;
+        let (rect, mut visible, desired) = if let Some(target) = &self.target {
+            let placement = target
+                .find(&items)
+                .and_then(|item| Ok((item, Rect::read(item)?)));
+            if placement.is_err() && shown {
+                enabled(false)?;
+            }
+            let (item, rect) = placement?;
+            let at = index(item)?;
+            let desired = if initial || current < at {
+                at + i64::from(current > at)
+            } else {
+                current
+            };
+            (rect, item["sceneItemEnabled"] == true, desired)
+        } else {
+            // Claim the top layer once. Keep later OBS visibility and stacking edits, including other overlays.
+            let desired = if initial {
+                items
+                    .iter()
+                    .try_fold(current, |highest, item| index(item).map(|i| highest.max(i)))?
+            } else {
+                current
+            };
+            (read_canvas(&self.client)?, initial || shown, desired)
+        };
         if !visible && shown {
             enabled(false)?;
             shown = false;
         }
-        // Other overlays can share a target. Only claim the adjacent layer on initial placement.
-        let reorder = current < target_index || (initial && current != desired);
+        let reorder = current != desired;
         if reorder {
             set(
                 ObsRequest::SetSceneItemIndex,
@@ -537,11 +644,16 @@ impl Link {
         if initial || reorder || moved {
             let check = self.client.scene_items(&self.scene).map_err(obs_error)?;
             let placed = browser.find(&check)?;
-            let source = self.target.find(&check)?;
-            visible = source["sceneItemEnabled"] == true;
             shown = placed["sceneItemEnabled"] == true;
-            if index(placed)? <= index(source)? || !Rect::read(placed)?.matches(Rect::read(source)?)
-            {
+            let confirmed = if let Some(target) = &self.target {
+                let source = target.find(&check)?;
+                visible = source["sceneItemEnabled"] == true;
+                index(placed)? > index(source)? && Rect::read(placed)?.matches(Rect::read(source)?)
+            } else {
+                visible = initial || shown;
+                (!initial || index(placed)? == desired) && Rect::read(placed)?.matches(rect)
+            };
+            if !confirmed {
                 return Err(error("OBS did not confirm the overlay position."));
             }
         }
@@ -549,10 +661,12 @@ impl Link {
             enabled(visible)?;
         }
         if initial {
-            let final_items = self.client.scene_items(&self.scene).map_err(obs_error)?;
-            if browser.find(&final_items)?["sceneItemEnabled"]
-                != self.target.find(&final_items)?["sceneItemEnabled"]
-            {
+            let check = self.client.scene_items(&self.scene).map_err(obs_error)?;
+            let expected = match &self.target {
+                Some(target) => target.find(&check)?["sceneItemEnabled"] == true,
+                None => true,
+            };
+            if browser.find(&check)?["sceneItemEnabled"] != expected {
                 return Err(error("OBS did not confirm the browser source visibility."));
             }
         }

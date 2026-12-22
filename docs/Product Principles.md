@@ -85,7 +85,7 @@ Check [fallback controls](../apps/desktop/src/rune_ui/screens/rehearsal.rs) sepa
   Before enabling by default, repeat on supported GPUs and desktop sessions, including fractional
   scaling, repeated mounts, window closure and packaged fallback without WebKit.
 - [x] **2. Reuse [Configure](../apps/desktop/src/rune_ui/screens/setup.rs) for onboarding and later edits.**
-  Treat Rehearse and Live as modes. Switching modes leaves both runtimes alone. Show running state,
+  Treat Rehearse and Live as modes. Prepare private practice on entry and preserve running sessions across tabs. Show running state,
   Twitch connectivity and OBS readiness independently. Keep Stop reachable while browsing;
   start live explicitly with fresh state. Reuse saved setup, discard rehearsal state.
   Keep revisions and version history accessible through Workbench.
@@ -105,6 +105,8 @@ Check [fallback controls](../apps/desktop/src/rune_ui/screens/rehearsal.rs) sepa
   Show simulated effects in plain language; give nonvisual goofs an activity feed as their stage.
   Exercise the [participation cases](#participation-and-rehearsal) with `node e2e/run.mjs rehearsal`.
   Use the Linux trial in step 1 for the inline preview; check the pop-out and activity feed separately.
+  Exercise the [shared picker](../apps/desktop/src/rune_ui/placement.rs) on the simulated scene first.
+  Verify whole-scene and source placement against [fake OBS](../e2e/flows/obs-placement.mjs).
 - [x] **5. Finish Configure and Live.** In Configure, assign relevant settings, assets and voice roles
   before starting. Show viewer instructions, placement and actionable readiness checks.
   Show only relevant setup: a soundboard can run without Twitch, a nonvisual tool without OBS

@@ -205,6 +205,9 @@ export default function Panel() {
     assertEqual(readFileSync(custom, "utf8"), "changed after import", "removal leaves original untouched");
     await click("Close media");
     await click("Open Other Board");
+    await click("More options");
+    await click("End rehearsal");
+    await screen("clear pinned rehearsal before editing", s => !s.rehearsal);
     await click("Configure");
     const restored = await screen("bundled assignment restored", s => button(s, "chime"));
     assert(!restored.texts.includes("Using Fanfare"), "removed media cannot stay assigned");
@@ -217,7 +220,6 @@ export default function Panel() {
     await importPath(join(personal, "red.jpg"));
     await screen("JPEG assigned", s => s.texts.includes("Using red"));
     await click("Save changes");
-    await click("Begin rehearsal");
     const converted = await screen("converted assignments", s => s.rehearsal?.controls?.cue === "chime");
     const normalized = await config(converted.rehearsal.id, key);
     const audio = await bytes(normalized.assets.chime);

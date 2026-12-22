@@ -43,7 +43,6 @@ cp tone.wav "$6"
   await click("Piper · LJSpeech (high)");
   await click("Save changes");
   await click("Rehearse");
-  await click("Begin rehearsal");
   await click("More options");
   await click("End rehearsal");
   const instanceId = "local-speaker";

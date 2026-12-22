@@ -415,7 +415,7 @@ fn value_text(value: &Value) -> String {
 pub enum Action {
     Begin,
     End,
-    Preview,
+    Preview(&'static str),
     Reset,
     Chat(String, String),
     Control(String, Value),
