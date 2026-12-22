@@ -319,6 +319,7 @@ impl InstanceManager {
             let built = self.bundle_view(&id, &record)?;
             boot.view_hash = Some(built.hash.clone());
             boot.assets = built.assets;
+            boot.audio_cues = built.audio_cues;
             assets.insert(
                 built.hash,
                 ("text/javascript; charset=utf-8".into(), built.bytes),
@@ -334,7 +335,13 @@ impl InstanceManager {
         }
         let key = crate::core::random_capability();
         let mut defaults = controls_map(&defs);
-        self.configure(&record, &defs, &boot.assets, &mut defaults)?;
+        boot.media = self.configure(&record, &defs, &boot.assets, &mut defaults)?;
+        for asset in boot.media.values() {
+            assets.insert(
+                format!("media-{}", asset.hash),
+                (asset.mime.clone(), media::read(&self.core, asset)?),
+            );
+        }
         let mut session = Rehearsal {
             url: format!("{}/obs/{id}?key={key}", self.core.base_url()),
             view: View {

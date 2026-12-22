@@ -883,6 +883,25 @@ async fn obs_asset(
         )
             .into_response();
     }
+    if let Some(digest) = hash.strip_prefix("media-") {
+        let pinned = state
+            .instances
+            .boot_info(&instance)
+            .and_then(|b| b.media.into_values().find(|a| a.hash == digest));
+        if let Some(asset) = pinned
+            && let Ok(bytes) = crate::instances::media::read(&state.core, &asset)
+        {
+            return (
+                [
+                    (header::CONTENT_TYPE, asset.mime),
+                    (header::CACHE_CONTROL, "no-store".to_string()),
+                ],
+                bytes,
+            )
+                .into_response();
+        }
+        return (StatusCode::NOT_FOUND, "unknown media").into_response();
+    }
     let entry = {
         let assets = state
             .assets
@@ -1482,14 +1501,20 @@ fn shell_page(
         .map(|hash| format!("/obs/{instance}/assets/{hash}?ticket={assets_ticket}"))
         .unwrap_or_else(|| shell_url.clone());
     let mut assets_config = serde_json::Map::new();
-    for (id, asset) in &boot.assets {
+    for (id, original) in &boot.assets {
+        let asset = boot.media.get(id).unwrap_or(original);
+        let prefix = if boot.media.contains_key(id) {
+            "media-"
+        } else {
+            ""
+        };
         assets_config.insert(
             id.clone(),
             json!({
                 "mime": asset.mime,
                 "bytes": asset.bytes,
                 "sha256": asset.sha256,
-                "url": format!("/obs/{instance}/assets/{}?ticket={assets_ticket}", asset.hash),
+                "url": format!("/obs/{instance}/assets/{prefix}{}?ticket={assets_ticket}", asset.hash),
             }),
         );
     }

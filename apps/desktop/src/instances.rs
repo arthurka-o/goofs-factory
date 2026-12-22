@@ -1,5 +1,6 @@
 //! Instance lifecycle and the local control loop for running goofs.
 
+pub mod media;
 #[cfg(feature = "rune-ui")]
 pub mod rehearsal;
 pub mod setup;
@@ -60,6 +61,10 @@ pub struct BootInfo {
     pub audio_cues: Vec<String>,
     #[serde(default)]
     pub assets: BTreeMap<String, BootAsset>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub media: BTreeMap<String, BootAsset>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setup_tree: Option<String>,
 }
 
 /// One live integration call: JSON params in, JSON value out.
@@ -953,6 +958,8 @@ impl InstanceManager {
             theme: default_theme(),
             audio_cues,
             assets: boot_assets,
+            media: BTreeMap::new(),
+            setup_tree: None,
         };
         self.store_boot(&boot)?;
         self.prune_staged_assets(&instance_id, &boot);
@@ -1086,12 +1093,21 @@ impl InstanceManager {
             self.ensure_view_asset(instance_id, &mut boot)?;
         }
         if fresh || first_start {
-            self.configure(
+            boot.media = self.configure(
                 &goof_record,
                 &boot.control_defs,
                 &boot.assets,
                 &mut controls,
             )?;
+            boot.setup_tree = Some(build_id.clone());
+        } else if !boot.media.is_empty() && boot.setup_tree.as_ref() != Some(&build_id) {
+            return Err(GoofError::new(
+                "setup",
+                "The goof changed. Check your media in Ready and start fresh.",
+            ));
+        }
+        for asset in boot.media.values() {
+            media::read(&self.core, asset)?;
         }
         validate_controls(&boot.control_defs, &controls)?;
         runner.preset_host_state(state.clone(), controls.clone());
@@ -1371,6 +1387,8 @@ impl InstanceManager {
             scene_spec: None,
             theme: default_theme(),
             audio_cues: Vec::new(),
+            media: BTreeMap::new(),
+            setup_tree: None,
             assets: BTreeMap::new(),
         });
         for (id, value) in &updates {
@@ -2672,6 +2690,8 @@ fn active_boot_placeholder(instance_id: &str, goof_id: &str, name: &str) -> Boot
         scene_spec: None,
         theme: default_theme(),
         audio_cues: Vec::new(),
+        media: BTreeMap::new(),
+        setup_tree: None,
         assets: BTreeMap::new(),
     }
 }
