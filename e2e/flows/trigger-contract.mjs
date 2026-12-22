@@ -4,7 +4,11 @@ import { startDesktop } from "../lib/desktop.mjs";
 import { assert, assertEqual } from "../lib/util.mjs";
 
 const GOOF_ID = "trigger-contract";
-const AUDIENCES = ["Everyone", "Subscribers", "VIPs", "Moderators"];
+const AUDIENCES = [
+  "Everyone", "Subscribers", "VIPs", "Moderators",
+  "Subscribers or VIPs", "Subscribers or Moderators", "VIPs or Moderators",
+  "Subscribers or VIPs or Moderators", "Nobody",
+];
 
 function controlsSource(controls, actions) {
   return `export const controls = ${JSON.stringify(controls)};\nexport const actions = ${JSON.stringify(actions)};\n`;
@@ -78,7 +82,7 @@ export default defineGoof<State>({
       { id: "size", label: "Size", min: 1, max: 10, default: 4 },
     ];
     const bindings = [
-      { id: "tomato", command: "!tomato", editable: true, enabled: false, cooldown: 5, globalCooldown: 7, audience: "Subscribers", values: { count: 3, size: 5 } },
+      { id: "tomato", command: "!tomato", editable: true, enabled: false, cooldown: 5, globalCooldown: 7, audience: "Subscribers or VIPs", values: { count: 3, size: 5 } },
       { id: "splash", command: "!Splash_2", editable: true },
       { id: "cheer", cheer: 100, enabled: false, values: { size: 6 } },
       { id: "bits", cheer: 1000000 },

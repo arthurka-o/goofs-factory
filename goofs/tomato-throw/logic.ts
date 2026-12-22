@@ -25,21 +25,15 @@ const REMOTE_REDEMPTION = "twitch.channel_points_custom_reward_redemption.add";
 const CHEER_EVENTS = ["twitch.cheer", "twitch.channel.cheer"];
 const SOUND_VOLUME = 0.8;
 
-type Audience = "Everyone" | "Subscribers" | "VIPs" | "Moderators";
 type Roles = { badges: readonly string[]; isMod: boolean; isSubscriber: boolean };
 
 type ChatConfig = {
   enabled: boolean;
   command: string;
-  audience: Audience;
+  audience: string;
   cooldown: number;
   globalCooldown: number;
 };
-
-function audienceOf(value: unknown): Audience {
-  if (value === "Subscribers" || value === "VIPs" || value === "Moderators") return value;
-  return "Everyone";
-}
 
 function numberControl(
   controls: Readonly<JsonObject>,
@@ -62,7 +56,7 @@ function chatConfig(controls: Readonly<JsonObject>): ChatConfig {
   return {
     enabled: boolControl(controls, chat.id + "_enabled", true),
     command: normalizeCommand(controls[chat.id + "_command"]) || chat.command,
-    audience: audienceOf(controls[chat.id + "_audience"]),
+    audience: String(controls[chat.id + "_audience"] ?? chat.audience),
     cooldown: numberControl(controls, chat.id + "_cooldown", chat.cooldown, MIN_COOLDOWN, MAX_COOLDOWN),
     globalCooldown: numberControl(
       controls,
@@ -123,15 +117,12 @@ function hasBadge(badges: readonly string[], names: readonly string[]): boolean 
   return false;
 }
 
-function allowed(audience: Audience, roles: Roles): boolean {
+function allowed(audience: string, roles: Roles): boolean {
   if (audience === "Everyone") return true;
-  if (audience === "Moderators") {
-    return roles.isMod || hasBadge(roles.badges, ["moderator", "broadcaster"]);
-  }
-  if (audience === "Subscribers") {
-    return roles.isSubscriber || hasBadge(roles.badges, ["subscriber", "founder"]);
-  }
-  return hasBadge(roles.badges, ["vip"]);
+  const groups = audience.split(" or ");
+  return (groups.includes("Moderators") && (roles.isMod || hasBadge(roles.badges, ["moderator", "broadcaster"])))
+    || (groups.includes("Subscribers") && (roles.isSubscriber || hasBadge(roles.badges, ["subscriber", "founder"])))
+    || (groups.includes("VIPs") && hasBadge(roles.badges, ["vip"]));
 }
 
 function commandRoles(payload: JsonValue | undefined): Roles {

@@ -169,9 +169,9 @@ export default async function run() {
     await click("Decrease Tomatoes for Tomato Barrage");
     await screen("reward adjusted", s => button(s, "Increase Tomatoes for Tomato Barrage"));
     await click("Edit triggers");
-    const role = (s,name) => s.elements.find(e => e.role === "radio" && e.name === name);
+    const role = (s,name) => s.elements.find(e => e.role === "checkbox" && e.name === name);
     const editor = await screen("command editor", s => role(s,"Everyone")?.selected);
-    assert(editor.elements.filter(e => e.role === "radio").length === 4 && !button(editor,"VIPs"), "audience is a single choice");
+    assert(editor.elements.filter(e => e.role === "checkbox").length === 4 && !button(editor,"VIPs"), "audience uses independent checkboxes");
     assertNoOverflow(editor, "Trigger editor");
     const set = (key,value) => d.rpc("ui.setInput",{key,value});
     const edit = async (id,value) => {
@@ -185,10 +185,23 @@ export default async function run() {
     await edit("chat_command","!splat");
     await edit("chat_cooldown","30");
     await edit("chat_global_cooldown","10");
-    await d.rpc("ui.click", {target:"role:radio:Subscribers"});
-    await screen("subscriber audience",s => role(s,"Subscribers")?.selected);
-    await d.rpc("ui.key",{key:"ArrowRight"});
-    await screen("keyboard selects VIPs",s => role(s,"VIPs")?.selected && !role(s,"Subscribers")?.selected);
+    const toggle = name => d.rpc("ui.click",{target:"role:checkbox:"+name});
+    const selected = (...roles) => screen("selected: " + roles.join(", "), s =>
+      ["Everyone","Subscribers","VIPs","Moderators"].every(name => role(s,name)?.selected === roles.includes(name)));
+    await toggle("VIPs");
+    await toggle("Moderators");
+    await selected("VIPs","Moderators");
+    await toggle("Subscribers");
+    await selected("Subscribers","VIPs","Moderators");
+    await toggle("Moderators");
+    await selected("Subscribers","VIPs");
+    await toggle("Everyone");
+    await selected("Everyone");
+    await toggle("Everyone");
+    await selected();
+    await toggle("Subscribers");
+    await toggle("VIPs");
+    await selected("Subscribers","VIPs");
     await click("Cheer · 100+ bits · Off");
     await click("Enable");
     const cheer = await screen("cheer enabled", s => button(s,"Cheer · 100+ bits"));
@@ -212,10 +225,10 @@ export default async function run() {
     const next = await screen("new rehearsal", s => s.rehearsal?.controls.tomato);
     const saved = next.rehearsal.controls;
     assert(saved.tomato === "green" && saved.points_count === 2, "saved choice: " + JSON.stringify(saved));
-    assert(saved.chat_command === "!splat" && saved.chat_cooldown === 30 && saved.chat_global_cooldown === 10 && saved.chat_audience === "VIPs", "chat rules saved");
+    assert(saved.chat_command === "!splat" && saved.chat_cooldown === 30 && saved.chat_global_cooldown === 10 && saved.chat_audience === "Subscribers or VIPs", "chat rules saved");
     assert(saved.points_reward_id === "mock-splat" && saved.points_reward_title === "Splat Pack", "reward identity saved");
     assert(saved.cheer_bits === 250 && saved.cheer_enabled, "cheer rules saved");
-    await screen("updated instructions", s => s.texts.some(t => t.includes("VIPs · Type !splat") && t.includes("Cheer 250+ bits")));
+    await screen("updated instructions", s => s.texts.some(t => t.includes("Subscribers or VIPs · Type !splat") && t.includes("Cheer 250+ bits")));
     await click("Send example");
     await screen("viewer tried new command", s => s.texts.includes("!splat"));
     await click("Viewer details");
@@ -229,10 +242,10 @@ export default async function run() {
     await click("Send example");
     await click("Viewer details");
     await set("practice.user","Blair");
-    await click("VIP");
+    await click("Tier 1");
     await click("Done");
     await click("Send example");
-    await screen("global cooldown blocks a different VIP", s => s.rehearsal?.changes.includes("blocked: 2"));
+    await screen("subscriber also qualifies and hits the shared cooldown", s => s.rehearsal?.changes.includes("blocked: 2"));
     for (const bits of ["249","250"]) {
       await click("+ Event");
       await click("Cheer");
