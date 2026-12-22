@@ -1434,6 +1434,7 @@ function validPanelImageAlias(value) {
 }
 function panelImageAliases(root) {
   const aliases = /* @__PURE__ */ new Set();
+  const ambiguous = /* @__PURE__ */ new Set();
   const assets = join3(root, "assets");
   try {
     const meta = lstatSync(assets);
@@ -1450,7 +1451,6 @@ function panelImageAliases(root) {
     } catch {
       continue;
     }
-    entries.sort((left, right) => left.name < right.name ? -1 : left.name > right.name ? 1 : 0);
     for (const entry of entries) {
       const full = join3(current.dir, entry.name);
       if (entry.isSymbolicLink()) continue;
@@ -1472,10 +1472,13 @@ function panelImageAliases(root) {
       if (size <= 0 || size > MAX_PANEL_IMAGE_BYTES) continue;
       const stem = entry.name.slice(0, dot);
       for (const alias of [entry.name, stem]) {
-        if (validPanelImageAlias(alias)) aliases.add(alias);
+        if (!validPanelImageAlias(alias)) continue;
+        if (aliases.has(alias)) ambiguous.add(alias);
+        aliases.add(alias);
       }
     }
   }
+  for (const alias of ambiguous) aliases.delete(alias);
   return aliases;
 }
 function panelComponents(sf) {
@@ -1701,7 +1704,7 @@ function lowerElement(element, children, context2, depth) {
       }
       if (context2.imageAliases && !context2.imageAliases.has(value)) {
         context2.diagnostics.push(
-          diagnostic("panel_image_alias", "image alias is not a bundled image: " + value, {
+          diagnostic("panel_image_alias", "image alias must identify exactly one bundled image: " + value, {
             path: context2.path,
             expected: "bundled image under assets/"
           })

@@ -94,9 +94,10 @@ pub fn bundled_panel_images(dir: &Path) -> GoofResult<BTreeMap<String, PathBuf>>
         return Ok(BTreeMap::new());
     }
     let assets = super::fsutil::resolve_confined(dir, "assets")?;
-    let mut files: Vec<(String, PathBuf, String)> = Vec::new();
-    let mut stack = vec![(assets, String::new(), 0usize)];
-    while let Some((current, prefix, depth)) = stack.pop() {
+    let mut images = BTreeMap::new();
+    let mut ambiguous = BTreeSet::new();
+    let mut stack = vec![(assets, 0usize)];
+    while let Some((current, depth)) = stack.pop() {
         let entries = std::fs::read_dir(&current).map_err(|error| {
             GoofError::new("io_error", format!("{}: {error}", current.display()))
         })?;
@@ -109,14 +110,9 @@ pub fn bundled_panel_images(dir: &Path) -> GoofResult<BTreeMap<String, PathBuf>>
             if meta.file_type().is_symlink() {
                 continue;
             }
-            let relative = if prefix.is_empty() {
-                name.clone()
-            } else {
-                format!("{prefix}/{name}")
-            };
             if meta.is_dir() {
                 if depth < 8 {
-                    stack.push((path, relative, depth + 1));
+                    stack.push((path, depth + 1));
                 }
                 continue;
             }
@@ -131,23 +127,16 @@ pub fn bundled_panel_images(dir: &Path) -> GoofResult<BTreeMap<String, PathBuf>>
             {
                 continue;
             }
-            files.push((relative, path, stem.to_string()));
-        }
-    }
-    files.sort_by(|left, right| left.0.cmp(&right.0));
-    let mut images = BTreeMap::new();
-    for (_, path, stem) in files {
-        let name = path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or_default()
-            .to_string();
-        for alias in [name, stem] {
-            if valid_panel_image_alias(&alias) {
-                images.entry(alias).or_insert_with(|| path.clone());
+            for alias in [name.as_str(), stem] {
+                if valid_panel_image_alias(alias)
+                    && images.insert(alias.to_owned(), path.clone()).is_some()
+                {
+                    ambiguous.insert(alias.to_owned());
+                }
             }
         }
     }
+    images.retain(|alias, _| !ambiguous.contains(alias));
     Ok(images)
 }
 
@@ -162,7 +151,7 @@ pub fn validate_panel_image_aliases(
         {
             return Err(GoofError::new(
                 "panel_image_alias",
-                "image alias is not a bundled image in assets/",
+                "image alias must identify exactly one bundled image in assets/",
             )
             .with_path(format!("{}.image", node.id))
             .with_expected("bundled image under assets/"));
