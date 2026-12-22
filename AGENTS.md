@@ -22,6 +22,9 @@ proposals until verified, and implement only the scope of the current task.
 
 ## Rules
 
+- Use only GPT Astra or an equally capable high-reasoning model for all design, UI and UX
+  work, including planning, implementation, review and visual QA. For mixed tasks, delegate
+  only clearly separate non-design work to lower-cost models such as DeepSeek.
 - Do not add repository unit tests. Integration, scenario, contract, performance, soak, and e2e
   tests belong in `e2e/` or under the relevant package's `integration/` or `scenarios/` directory.
 - TypeScript footprint stays minimal: generated goofs, `packages/goof-sdk` declarations,
