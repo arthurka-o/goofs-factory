@@ -138,6 +138,7 @@ export const scenarios = [
         event: { type: "control", id: "action.throw", value: true },
         expect: [
           { path: "hits", equals: 5 },
+          { path: "splats", equals: 5 },
           { path: "throws", equals: 5 },
           { path: "lastAuthor", equals: "streamer" },
           { path: "lastSource", equals: "manual" },
@@ -152,6 +153,7 @@ export const scenarios = [
           { path: "hits", equals: 5 },
           { path: "throws", equals: 5 },
           { path: "cleared", equals: true },
+          { path: "splats", equals: 0 },
         ],
       },
       {
@@ -159,6 +161,7 @@ export const scenarios = [
         event: { type: "control", id: "throw", value: true },
         expect: [
           { path: "hits", equals: 6 },
+          { path: "splats", equals: 1 },
           { path: "throws", equals: 6 },
           { path: "cleared", equals: false },
           { path: "lastSource", equals: "manual" },

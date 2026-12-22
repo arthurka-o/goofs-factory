@@ -29,6 +29,7 @@ impl Simulation {
             Step::Scene(scene) => {
                 p.scene = scene;
                 p.sources = vec![(1, "Desktop".into()), (2, "Webcam".into())];
+                self.apply(Step::WholeScene);
             }
             Step::Preview(_) | Step::WholeScene => {
                 p.selected = if let Step::Preview(id) = step {
@@ -396,7 +397,7 @@ pub(super) fn stage(state: &Ui, pal: &Pal, id: &str, width: f32) -> El {
     if !embedded {
         out = out.child(prose(
             pal,
-            "Placement preview only. Open the private preview to see the goof in action.",
+            "Inline playback unavailable. Use Open private preview to see throws and other effects.",
         ));
     }
     out

@@ -15,6 +15,7 @@ export type CooldownRecord = {
 
 export type State = {
   hits: number;
+  splats: number;
   throws: number;
   blocked: number;
   rewards: number;
@@ -76,6 +77,7 @@ export const stateContract = {
     additionalProperties: false,
     required: [
       "hits",
+      "splats",
       "throws",
       "blocked",
       "rewards",
@@ -92,6 +94,7 @@ export const stateContract = {
       "cooldowns",
     ],
     properties: {
+      splats: { type: "integer", minimum: 0, maximum: MAX_HITS },
       hits: { type: "integer", minimum: 0, maximum: MAX_HITS },
       throws: { type: "integer", minimum: 0, maximum: MAX_HITS },
       blocked: { type: "integer", minimum: 0, maximum: MAX_HITS },
@@ -115,6 +118,7 @@ export const stateContract = {
 export function hydrate(raw: Partial<State>): State {
   return {
     hits: raw.hits ?? 0,
+    splats: raw.splats ?? 0,
     throws: raw.throws ?? 0,
     blocked: raw.blocked ?? 0,
     rewards: raw.rewards ?? 0,

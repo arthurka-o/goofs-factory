@@ -17,7 +17,12 @@ export default async function run() {
     mkdirSync(dirname(launcher));
     copyFileSync(join(repoRoot, "scripts/launch-desktop.sh"), launcher);
     stub(".local/bin/notify-send", "exit 0");
-    stub(".local/bin/cargo", '[[ "$CASE" != build ]] || exit 1; echo "    Finished dev profile in 1.05s"');
+    stub(".local/bin/cargo", `
+      [[ "$CASE" != build ]] || exit 1
+      if [[ "$CASE" == launch ]]; then
+        [[ "$*" == *goofs-desktop/embedded-preview* && -x target/debug/goofs-preview ]] || exit 1
+      fi
+      echo "    Finished dev profile in 1.05s"`);
     stub(".local/bin/node", 'echo "resources: up to date at stub"');
     stub("target/debug/goofs-factory", `
       if [[ "$1" == --reopen ]]; then [[ "$CASE" == reopen ]]; exit; fi
@@ -62,6 +67,7 @@ export default async function run() {
     check("reopen", [], "reopened");
     check("build", [], "build_failed");
     chmodSync(join(home, ".config/goofs-factory/restart-server.sh"), 0o600);
+    stub(".local/lib/goofs-factory-dev/goofs-preview", "exit 0");
     check("launch", [], "desktop_exec");
   } finally {
     rmSync(home, { recursive: true, force: true });

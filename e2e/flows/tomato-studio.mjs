@@ -49,9 +49,11 @@ export default async function run() {
     const practice = await screen("private copy", s => s.rehearsal?.controls.tomato === "green");
     const { chat_count, points_count } = practice.rehearsal.controls;
     assert(chat_count === 2 && points_count === 3, "independent arguments for one action");
+    assert(practice.texts.includes("Main Scene · Whole scene"), "rehearsal covers the canvas without any setup");
     await click("OBS setup");
     await click("Choose scene");
     await click("Main Scene");
+    await screen("default scene placement", s => button(s, "Apply to preview"));
     await click("Webcam");
     const placement = await screen("simulated placement", s => button(s, "Apply to preview"));
     assert(!button(placement, "Add to OBS"), "no live write in rehearsal");
@@ -75,8 +77,8 @@ export default async function run() {
         const ctx = new OffscreenCanvas(960, 540).getContext("2d");
         ctx.drawImage(bitmap, 0, 0);
         bitmap.close();
-        return [135, 480, 825].map((x,i) => {
-          const pixels = ctx.getImageData(x - 60, i * 135 + 75, 120, 120).data;
+        return [[480,270],[135,135],[825,405],[825,135],[135,405],[300,250]].map(([x,y]) => {
+          const pixels = ctx.getImageData(x - 60, y - 60, 120, 120).data;
           let green = 0;
           for (let k=0; k<pixels.length; k+=4) {
             if (pixels[k+3] > 128 && pixels[k+1] > pixels[k]) green++;
@@ -93,7 +95,16 @@ export default async function run() {
     await click("Channel Points");
     await click("Send event");
     await screen("reward lands three more", s => s.texts.some(t => t.includes("Tomato Barrage")) && s.rehearsal?.changes.includes("hits: 5"));
-    await splats(3);
+    await splats(5);
+    await click("Throw tomato");
+    await splats(6);
+    await page.reload();
+    await page.waitForFunction(() => window.__GOOFS_OVERLAY__?.isReady());
+    await splats(6);
+    await click("Clear splat");
+    await splats(0);
+    await click("Throw tomato");
+    await splats(1);
     await page.close();
     await click("Live");
     await click("Start");

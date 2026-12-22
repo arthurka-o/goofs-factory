@@ -187,6 +187,18 @@ fn read_canvas(client: &ObsWebSocketClient) -> GoofResult<Rect> {
     video_canvas(&video)
 }
 
+impl Placement {
+    fn preview_scene(&mut self, client: &ObsWebSocketClient) -> GoofResult<()> {
+        let rect = read_canvas(client)?;
+        self.view.canvas = [rect.w as f32, rect.h as f32];
+        self.view.selected = None;
+        self.view.region = rect.region();
+        self.view.preview = Some(rect.whole_scene_preview());
+        self.target = None;
+        Ok(())
+    }
+}
+
 impl ObsRuntime {
     pub(crate) fn placement_view(&self, id: &str) -> PlacementView {
         self.placements
@@ -308,9 +320,8 @@ impl ObsRuntime {
                     .map(|item| (item.id, item.name))
                     .collect();
                 p.view.scene = scene;
-                if p.view.sources.is_empty() {
-                    p.view.status =
-                        "This scene is empty. Choose Whole scene to cover its canvas.".into();
+                if let Err(e) = p.preview_scene(&client) {
+                    p.view.status = e.message.to_string();
                 }
             }
             PlacementAction::Preview(item_id) => {
@@ -336,12 +347,7 @@ impl ObsRuntime {
                     return Err(error("Select an OBS scene."));
                 }
                 client.scene_items(&p.view.scene).map_err(obs_error)?;
-                let rect = read_canvas(client.as_ref())?;
-                p.view.canvas = [rect.w as f32, rect.h as f32];
-                p.view.selected = None;
-                p.view.region = rect.region();
-                p.view.preview = Some(rect.whole_scene_preview());
-                p.target = None;
+                p.preview_scene(&client)?;
             }
             PlacementAction::Add {
                 scene,

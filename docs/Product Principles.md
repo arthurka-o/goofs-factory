@@ -76,6 +76,7 @@ Check [fallback controls](../apps/desktop/src/rune_ui/screens/rehearsal.rs) sepa
   **Linux:** prefer native Wayland. Offer XWayland as an opt-in alternative after verifying
   focus, scaling and teardown on a real Wayland desktop.
   **Linux trial:** build the overlay and enable Cargo's `embedded-preview` feature.
+  For the [development launcher](../scripts/launch-desktop.sh), supply `target/debug/goofs-preview`.
   With WPE WebKit 2.54 development files, run [build-preview.sh](../scripts/build-preview.sh)
   with the binary directory as its argument. Pass `--embedded-preview` to the AppImage packager.
   Trace [WebKit](../apps/desktop/native/preview.c) → [Rune NativeSurface](../apps/desktop/src/rune_ui/preview.rs).

@@ -108,8 +108,9 @@ export default async function run() {
     const choose = async () => {
       await click("Choose scene");
       await click("Scene");
+      await screen(s => s.texts.includes("Whole scene · 1920 × 1080 px") && button(s, "Add to OBS"), "scene defaults to full canvas");
       await click("Webcam");
-      return screen(s => button(s, "Add to OBS"), "preview ready");
+      return screen(s => s.texts.some(t => t.startsWith("Webcam · ")) && button(s, "Add to OBS"), "preview ready");
     };
     await click("Placement Meter");
     await click("OBS setup");
@@ -225,7 +226,6 @@ export default async function run() {
     await screen(s => button(s,"Camera 39") && !button(s,"Camera 1"), "filter sources");
     await click("Change scene");
     await click("Break");
-    await click("Whole scene");
     await click("Add to OBS");
     await following();
     assert(obs.state.sceneItems.get("Break")[0].sceneItemEnabled, "empty scene accepts a whole-scene overlay");

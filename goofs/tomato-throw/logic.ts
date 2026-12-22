@@ -85,6 +85,7 @@ function markCooldown(state: State, viewer: string, now: number, windowMs: numbe
 
 function recordThrow(state: State, author: string, source: ThrowSource, count: number, atMs: number): void {
   const now = cleanTime(atMs);
+  state.splats = Math.min(MAX_HITS, state.splats + count);
   state.hits = Math.min(MAX_HITS, state.hits + count);
   state.throws = Math.min(MAX_HITS, state.throws + 1);
   state.seq = Math.min(MAX_SEQ, state.seq + 1);
@@ -156,6 +157,7 @@ async function applyControl(
     return true;
   }
   if (name === "clear") {
+    state.splats = 0;
     state.cleared = true;
     state.seq = Math.min(MAX_SEQ, state.seq + 1);
     return true;
@@ -241,6 +243,7 @@ export default defineGoof<State, JsonObject>({
   concurrency: 1,
   initialState: {
     hits: 0,
+    splats: 0,
     throws: 0,
     blocked: 0,
     rewards: 0,
