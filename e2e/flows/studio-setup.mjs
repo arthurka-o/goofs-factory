@@ -122,6 +122,14 @@ export default function Panel() {
     const page = await browser.newPage();
     await page.goto(d.ready.url + "/obs/setup-run?key=" + created.capability);
     await page.waitForFunction(() => window.__GOOFS_OVERLAY__?.isReady());
+    const dimensions = await page.evaluate(async () => {
+      const boot = JSON.parse(document.getElementById("goofs-overlay-config").textContent);
+      const image = new Image();
+      image.src = boot.assets.moon.url;
+      await image.decode();
+      return [image.naturalWidth, image.naturalHeight];
+    });
+    assertEqual(dimensions.join("x"), "1x1", "the browser decodes the assigned PNG");
     await click("Configured pads");
     await click("Play clip");
     await page.waitForFunction(() => window.__GOOFS_OVERLAY__.getAudioEvents().some(
