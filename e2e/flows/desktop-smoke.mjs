@@ -39,7 +39,7 @@ export default async function run() {
 
     const listed = await desktop.rpc("goofs.list");
     const ids = listed.goofs.map((goof) => goof.id).sort();
-    assertEqual(ids, ["chat-chaos-meter", "rps-battle-royale"], "the two curated goofs are listed");
+    assertEqual(ids, ["chat-chaos-meter", "rps-battle-royale", "tomato-throw"], "the curated goofs are listed");
     for (const goof of listed.goofs) {
       assert(goof.origin === "builtin" && goof.readOnly === true && !goof.lineage, "curated goof " + goof.id + " stays read-only in resources");
       assert(!existsSync(join(desktop.profile, "workspace", "goofs", goof.id)), "curated goof " + goof.id + " is not copied into the workspace at startup");

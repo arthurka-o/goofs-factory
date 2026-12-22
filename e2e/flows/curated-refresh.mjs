@@ -7,7 +7,7 @@ export default async function run() {
   const curated = tempDir("goofs-e2e-curated-src-");
   const profile = tempDir("goofs-e2e-curated-");
   mkdirSync(join(curated, "goofs"), { recursive: true });
-  const ids = ["chat-chaos-meter", "rps-battle-royale"];
+  const ids = ["chat-chaos-meter", "rps-battle-royale", "tomato-throw"];
   for (const id of ids) {
     cpSync(join(repoRoot, "goofs", id), join(curated, "goofs", id), { recursive: true });
   }
