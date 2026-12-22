@@ -4,7 +4,7 @@ import { parseSource, positionOf } from "./ast";
 import { diagnostic, type Diagnostic } from "./diagnostics";
 import { loadGoof } from "./manifest";
 import { fileExists, normalizeText, readText } from "./paths";
-import { PANEL_ALIASES, PANEL_CAPITALIZED_ALIASES } from "./compilePanel";
+import { panelComponents, PANEL_ALIASES, PANEL_CAPITALIZED_ALIASES } from "./compilePanel";
 
 export type LintFileKind = "logic" | "view" | "panel" | "data";
 
@@ -128,6 +128,7 @@ function lintSource(sf: ts.SourceFile, filePath: string, kind: LintFileKind): Di
     );
   };
 
+  const components = kind === "panel" ? panelComponents(sf) : undefined;
   const allowDomGlobals = sf.fileName.endsWith("bootstrap.tsx");
 
   for (const statement of sf.statements) {
@@ -219,8 +220,8 @@ function lintSource(sf: ts.SourceFile, filePath: string, kind: LintFileKind): Di
         const name = ts.isIdentifier(tag) ? tag.text : tag.getText();
         const dotted = name.startsWith("ui.") ? name : undefined;
         const alias = dotted ? PANEL_ALIASES[dotted.slice(3)] : PANEL_CAPITALIZED_ALIASES[name];
-        if (!alias) {
-          push("panel_component_not_allowed", "panel may only use ui.* components: " + name, tag, "ui.screen, ui.row, ui.column, ...");
+        if (!alias && !components?.has(name)) {
+          push("panel_component_not_allowed", "use ui.* or a local function returning static JSX: " + name, tag, "ui.screen, ui.row, ui.column, ...");
         }
       }
     }

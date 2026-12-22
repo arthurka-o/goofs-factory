@@ -100,11 +100,12 @@ rules below for lifecycle and safety. Judge the rendered workflow, not just pass
 
 #### Panel design decisions for steps 3, 6 and 7
 
-Keep audience graphics expressive and operator controls consistent. Audit the
-[SDK panel tree](../packages/goof-sdk/src/panel.ts), [protocol](../packages/protocol/src/goof.ts),
-[example panel](../goofs/chat-chaos-meter/panel.tsx) and [builder prompt](../packages/harness/prompts/creation/build.md)
-before expanding the language. Route [practice controls](../apps/desktop/src/rune_ui/screens/rehearsal.rs)
-through the shared renderer. Preserve a usable fallback for packages without a panel.
+Keep audience graphics expressive and operator controls consistent. Prove a missing interaction
+in the [composition flow](../e2e/flows/panel-composition.mjs) before adding a primitive.
+Start with the [example](../e2e/fixtures/panel-composition/panel.tsx),
+[compiler](../packages/harness/src/compilePanel.ts), [prop table](../packages/protocol/src/metadata.ts),
+[host validator](../apps/desktop/src/goofs/panel.rs) and [prompt source](../packages/protocol/scripts/emitMetadata.ts).
+Preserve [practice controls](../apps/desktop/src/rune_ui/screens/rehearsal.rs) for packages without a panel.
 
 | Streamer request | Composition to prove |
 |---|---|

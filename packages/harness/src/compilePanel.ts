@@ -24,7 +24,7 @@ export const MAX_PANEL_NODES = 256;
 export const MAX_PANEL_DEPTH = 16;
 export const MAX_PANEL_CHILDREN = 64;
 export const MAX_PANEL_PROPS = 24;
-export const MAX_PANEL_STRING = 4096;
+export const MAX_PANEL_STRING = 1024;
 
 const STATE_PATH_PATTERN = /^state\.[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)*$/;
 const ACTION_PATH_PATTERN = /^action\.[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)*$/;
@@ -52,7 +52,71 @@ export interface CompilePanelResult {
   diagnostics: Diagnostic[];
 }
 
+interface Component {
+  params: string[];
+  body: ts.JsxElement | ts.JsxSelfClosingElement;
+}
+
+export function panelComponents(sf: ts.SourceFile): Map<string, Component> {
+  const components = new Map<string, Component>();
+  for (const fn of sf.statements) {
+    if (!ts.isFunctionDeclaration(fn) || !fn.name || !/^[A-Z]/.test(fn.name.text) ||
+        !fn.body || fn.body.statements.length !== 1 || fn.asteriskToken ||
+        fn.modifiers?.some(m => m.kind === ts.SyntaxKind.DefaultKeyword || m.kind === ts.SyntaxKind.AsyncKeyword)) continue;
+    const statement = fn.body.statements[0];
+    if (!statement || !ts.isReturnStatement(statement) || !statement.expression) continue;
+    const body = ts.isParenthesizedExpression(statement.expression) ? statement.expression.expression : statement.expression;
+    if (!ts.isJsxElement(body) && !ts.isJsxSelfClosingElement(body)) continue;
+    const param = fn.parameters[0];
+    const params: string[] = [];
+    if (param) {
+      if (fn.parameters.length !== 1 || param.initializer || param.dotDotDotToken || !ts.isObjectBindingPattern(param.name)) continue;
+      for (const entry of param.name.elements) {
+        if (!ts.isIdentifier(entry.name) || entry.propertyName || entry.initializer || entry.dotDotDotToken) break;
+        params.push(entry.name.text);
+      }
+      if (params.length !== param.name.elements.length || params.length > MAX_PANEL_PROPS) continue;
+    }
+    components.set(fn.name.text, { params, body });
+  }
+  return components;
+}
+
+function expandComponent(
+  name: string, component: Component, element: ts.JsxOpeningLikeElement,
+  children: readonly ts.JsxChild[], context: CompileContext, depth: number,
+): string | undefined {
+  const fail = (message: string) => {
+    context.diagnostics.push(diagnostic("panel_component", name + ": " + message, {
+      path: context.path, ...positionOf(element),
+    }));
+    return undefined;
+  };
+  if (context.stack.includes(name)) return fail("recursive component");
+  if (context.stack.length >= MAX_PANEL_DEPTH) return fail("component nesting limit reached");
+  if (children.some(child => !ts.isJsxText(child) || child.text.trim())) return fail("pass props only");
+  const args = new Map<string, JsonValue>();
+  for (const attr of element.attributes.properties) {
+    if (!ts.isJsxAttribute(attr)) return fail("use named props");
+    const key = attr.name.getText();
+    if (!component.params.includes(key) || args.has(key)) return fail("unexpected prop " + key);
+    const { value } = attributeValue(attr, context);
+    if (value === undefined) return fail("use a static value for " + key);
+    args.set(key, value);
+  }
+  for (const key of component.params) if (!args.has(key)) return fail("missing prop " + key);
+  const local = { ...context, args, stack: [...context.stack, name] };
+  const body = component.body;
+  return ts.isJsxElement(body)
+    ? lowerElement(body.openingElement, body.children, local, depth)
+    : lowerElement(body, [], local, depth);
+}
 interface CompileContext {
+  components: Map<string, Component>;
+  args: Map<string, JsonValue>;
+  stack: string[];
+  budget: { remaining: number; nodes: number };
+  copies: number;
   path: string;
   nodes: PanelNode[];
   diagnostics: Diagnostic[];
@@ -64,7 +128,7 @@ interface CompileContext {
 function kindOf(tagName: ts.JsxTagNameExpression): PanelKind | undefined {
   if (ts.isIdentifier(tagName)) {
     const direct = PANEL_CAPITALIZED_ALIASES[tagName.text];
-    if (direct) return direct;
+    if (typeof direct === "string") return direct;
     if (tagName.text.startsWith("ui.")) {
       const alias = PANEL_ALIASES[tagName.text.slice(3)];
       if (alias) return alias;
@@ -75,7 +139,7 @@ function kindOf(tagName: ts.JsxTagNameExpression): PanelKind | undefined {
     const object = tagName.expression.getText();
     if (object !== "ui") return undefined;
     const alias = PANEL_ALIASES[tagName.name.text];
-    return alias;
+    return typeof alias === "string" ? alias : undefined;
   }
   return undefined;
 }
@@ -104,17 +168,9 @@ function attributeValue(
   if (!expression) return { value: true };
 
   const unwrapped = ts.isParenthesizedExpression(expression) ? expression.expression : expression;
-  if (ts.isObjectLiteralExpression(unwrapped)) {
-    const keys = unwrapped.properties.map((property) =>
-      ts.isPropertyAssignment(property) ? property.name.getText() : "",
-    );
-    if (keys.length === 1 && (keys[0] === "$bind" || keys[0] === "$action")) {
-      const literal = evaluateJson(unwrapped, { consts: context.consts, depth: 0 });
-      if (literal !== undefined) return { value: literal };
-      return { unsupported: true };
-    }
+  if (ts.isIdentifier(unwrapped) && context.args.has(unwrapped.text)) {
+    return { value: context.args.get(unwrapped.text)! };
   }
-
   const literal = evaluateJson(unwrapped, { consts: context.consts, depth: 0 });
   if (literal !== undefined) return { value: literal };
   return { unsupported: true };
@@ -134,6 +190,16 @@ function lowerElement(
   context: CompileContext,
   depth: number,
 ): string | undefined {
+  // Bound expansion work even when invalid branches never emit a node.
+  if (--context.budget.remaining < 0) {
+    if (context.budget.remaining === -1) context.diagnostics.push(diagnostic("panel_size", "panel expansion limit reached", { path: context.path }));
+    return undefined;
+  }
+  if (ts.isIdentifier(element.tagName)) {
+    const name = element.tagName.text;
+    const component = context.components.get(name);
+    if (component) return expandComponent(name, component, element, children, context, depth);
+  }
   const kind = kindOf(element.tagName);
   if (!kind) {
     const position = positionOf(element.tagName);
@@ -147,7 +213,7 @@ function lowerElement(
     );
     return undefined;
   }
-  if (depth > MAX_PANEL_DEPTH) {
+  if (depth >= MAX_PANEL_DEPTH) {
     context.diagnostics.push(
       diagnostic("panel_depth", "panel tree is nested deeper than " + MAX_PANEL_DEPTH, {
         path: context.path,
@@ -181,6 +247,7 @@ function lowerElement(
     if (name === "id") {
       const resolved = attributeValue(attribute, context);
       if (typeof resolved.value === "string") explicitId = resolved.value;
+      else context.diagnostics.push(diagnostic("panel_node_id", "use a static text ID", { path: context.path }));
       continue;
     }
     if (!ALLOWED_PROPS[kind].includes(name)) {
@@ -206,12 +273,17 @@ function lowerElement(
       continue;
     }
     let value = resolved.value;
-    if (name === "bind" && typeof value === "string") value = { $bind: value } as unknown as JsonValue;
+    if ((name === "bind" || name === "repeat") && typeof value === "string") value = { $bind: value } as unknown as JsonValue;
     if (name === "action" && typeof value === "string") value = { $action: value } as unknown as JsonValue;
 
     const descriptor = descriptorOf(value);
+    if ((name === "action") !== (descriptor?.action !== undefined)) {
+      context.diagnostics.push(diagnostic("panel_action_path", "use a fixed action ID on the action prop", { path: context.path }));
+      continue;
+    }
     if (descriptor?.bind !== undefined) {
-      if (!STATE_PATH_PATTERN.test(descriptor.bind)) {
+      const rowPath = context.copies && descriptor.bind.startsWith("item.");
+      if (descriptor.bind.length > 128 || !STATE_PATH_PATTERN.test(rowPath ? "state." + descriptor.bind.slice(5) : descriptor.bind)) {
         context.diagnostics.push(
           diagnostic("panel_bind_path", "bind path must start with 'state.': " + descriptor.bind, {
             path: context.path,
@@ -223,7 +295,7 @@ function lowerElement(
       context.binds.add(descriptor.bind);
     }
     if (descriptor?.action !== undefined) {
-      if (!ACTION_PATH_PATTERN.test(descriptor.action)) {
+      if (descriptor.action.length > 128 || !ACTION_PATH_PATTERN.test(descriptor.action)) {
         context.diagnostics.push(
           diagnostic("panel_action_path", "action id must start with 'action.': " + descriptor.action, {
             path: context.path,
@@ -234,7 +306,7 @@ function lowerElement(
       }
       context.actions.add(descriptor.action);
     }
-    if (typeof value === "string" && value.length > MAX_PANEL_STRING) {
+    if (typeof value === "string" && Array.from(value).length > MAX_PANEL_STRING) {
       context.diagnostics.push(
         diagnostic("panel_prop_size", "prop '" + name + "' is longer than " + MAX_PANEL_STRING + " characters", {
           path: context.path,
@@ -243,9 +315,30 @@ function lowerElement(
       );
       continue;
     }
+    if ((name === "visible" || name === "disabled") && typeof value !== "boolean" && !descriptor?.bind) {
+      context.diagnostics.push(diagnostic("panel_condition", name + " requires a boolean or binding", { path: context.path }));
+    }
     props[name] = value;
   }
 
+  if (context.copies && ["ui.toggle", "ui.input", "ui.select", "ui.slider", "ui.tabs"].includes(kind)) {
+    context.diagnostics.push(diagnostic("panel_item_control", "use buttons with stable item IDs inside a repeated row", { path: context.path }));
+  }
+  context.budget.nodes += context.copies || 1;
+  if (context.budget.nodes > MAX_PANEL_NODES) {
+    context.diagnostics.push(diagnostic("panel_size", "expanded panel exceeds 256 nodes", { path: context.path }));
+    return undefined;
+  }
+  if (props.repeat !== undefined) {
+    const max = props.maxItems;
+    if (context.copies || !descriptorOf(props.repeat)?.bind?.startsWith("state.") ||
+        typeof max !== "number" || !Number.isInteger(max) || max < 1 || max > 64 ||
+        props.items !== undefined || props.bind !== undefined) {
+      context.diagnostics.push(diagnostic("panel_repeat", "use a single state array and maxItems={1..64} per non-nested repeat", { path: context.path }));
+      return undefined;
+    }
+    context = { ...context, copies: max };
+  }
   const id = explicitId ?? "n" + String(context.nodes.length + 1);
   if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) {
     context.diagnostics.push(
@@ -271,6 +364,7 @@ function lowerElement(
   }
 
   const text = collectTextChildren(children);
+  if (Array.from(text).length > MAX_PANEL_STRING) context.diagnostics.push(diagnostic("panel_prop_size", "text child too long", { path: context.path }));
   if (text.length > 0) {
     if (kind === "ui.text" && props["value"] === undefined) {
       props["value"] = text;
@@ -284,19 +378,8 @@ function lowerElement(
     }
   }
 
-  const childCount = children.filter(
-    (child) => ts.isJsxElement(child) || ts.isJsxSelfClosingElement(child) || ts.isJsxFragment(child),
-  ).length;
-  if (childCount > MAX_PANEL_CHILDREN) {
-    context.diagnostics.push(
-      diagnostic("panel_children_size", "panel node has more than " + MAX_PANEL_CHILDREN + " children", {
-        path: context.path,
-        expected: "<= " + MAX_PANEL_CHILDREN,
-      }),
-    );
-  }
-
   for (const child of children) {
+    if (context.budget.remaining < 0) break;
     if (ts.isJsxElement(child)) {
       const childId = lowerElement(child.openingElement, child.children, context, depth + 1);
       if (childId) node.children.push(childId);
@@ -309,6 +392,7 @@ function lowerElement(
     }
     if (ts.isJsxFragment(child)) {
       for (const fragmentChild of child.children) {
+        if (context.budget.remaining < 0) break;
         if (ts.isJsxElement(fragmentChild)) {
           const childId = lowerElement(fragmentChild.openingElement, fragmentChild.children, context, depth + 1);
           if (childId) node.children.push(childId);
@@ -360,6 +444,10 @@ function lowerElement(
     if (ts.isJsxText(child)) continue;
   }
 
+  if (node.children.length > MAX_PANEL_CHILDREN) {
+    context.diagnostics.push(diagnostic("panel_children_size", "panel node has more than " + MAX_PANEL_CHILDREN + " children", { path: context.path }));
+  }
+  if (props.repeat && !node.children.length) context.diagnostics.push(diagnostic("panel_repeat", "repeat needs a row template", { path: context.path }));
   return id;
 }
 
@@ -403,6 +491,11 @@ export function compilePanelSource(
     binds: new Set<string>(),
     actions: new Set<string>(),
     consts: collectModuleConsts(sf),
+    components: panelComponents(sf),
+    args: new Map(),
+    stack: [],
+    budget: { remaining: MAX_PANEL_NODES * 4, nodes: 0 },
+    copies: 0,
   };
 
   const exported = getDefaultExport(sf);

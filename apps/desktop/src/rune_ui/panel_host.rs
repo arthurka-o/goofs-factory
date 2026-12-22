@@ -210,7 +210,11 @@ pub fn discover(ctx: &CoreCtx) -> Vec<PanelEntry> {
     }
     let mut out: Vec<PanelEntry> = entries.into_values().collect();
     for entry in &mut out {
-        entry.active = store.active(&entry.panel_id).ok().flatten();
+        entry.active = store
+            .active(&entry.panel_id)
+            .ok()
+            .flatten()
+            .filter(|manifest| validate_panel_tree(&manifest.tree).is_ok());
         let Some(candidate) = entry.candidate.clone() else {
             entry.status = if entry.active.is_some() {
                 PanelHostStatus::Active
@@ -244,22 +248,6 @@ fn value_text(value: &Value) -> String {
         Value::Null => "—".to_string(),
         other => other.to_string(),
     }
-}
-
-fn resolve(state: &Value, path: &str) -> Option<Value> {
-    let rest = path.strip_prefix("state.")?;
-    let mut current = state;
-    for (depth, segment) in rest.split('.').enumerate() {
-        if depth >= MAX_PATH_SEGMENTS || segment.is_empty() {
-            return None;
-        }
-        current = match current {
-            Value::Object(map) => map.get(segment)?,
-            Value::Array(items) => items.get(segment.parse::<usize>().ok()?)?,
-            _ => return None,
-        };
-    }
-    Some(current.clone())
 }
 
 fn parse_list(value: &str) -> Vec<String> {
@@ -364,28 +352,49 @@ pub enum PanelTarget {
 struct RenderCtx<'a> {
     ui: &'a Ui,
     pal: &'a Pal,
-    by_id: HashMap<&'a str, &'a PanelUiNode>,
+    by_id: &'a HashMap<&'a str, &'a PanelUiNode>,
+    item: Option<&'a Value>,
     state: &'a Value,
     panel_id: &'a str,
     target: &'a PanelTarget,
 }
 
 impl<'a> RenderCtx<'a> {
+    fn resolve(&self, path: &str) -> Option<&'a Value> {
+        let (root, rest) = path.split_once('.')?;
+        let mut current = match root {
+            "state" => self.state,
+            "item" => self.item?,
+            _ => return None,
+        };
+        for (depth, segment) in rest.split('.').enumerate() {
+            if depth >= MAX_PATH_SEGMENTS || segment.is_empty() {
+                return None;
+            }
+            current = match current {
+                Value::Object(map) => map.get(segment)?,
+                Value::Array(items) => items.get(segment.parse::<usize>().ok()?)?,
+                _ => return None,
+            };
+        }
+        Some(current)
+    }
+
     fn text_value(&self, node: &PanelUiNode, name: &str) -> Option<String> {
         if let Some(path) = bind_path(node, name) {
-            return resolve(self.state, &path).map(|value| value_text(&value));
+            return self.resolve(&path).map(value_text);
         }
         literal_str(node, name)
     }
 
     fn bound_text(&self, node: &PanelUiNode) -> Option<String> {
         let path = node_state_path(node)?;
-        resolve(self.state, &path).map(|value| value_text(&value))
+        self.resolve(&path).map(value_text)
     }
 
     fn bound_num(&self, node: &PanelUiNode) -> Option<f64> {
         let path = node_state_path(node)?;
-        resolve(self.state, &path).and_then(|value| value.as_f64())
+        self.resolve(&path).and_then(|value| value.as_f64())
     }
 
     fn bound_bool(&self, node: &PanelUiNode) -> Option<bool> {
@@ -393,14 +402,14 @@ impl<'a> RenderCtx<'a> {
             return Some(value);
         }
         let path = node_state_path(node)?;
-        resolve(self.state, &path).and_then(|value| value.as_bool())
+        self.resolve(&path).and_then(|value| value.as_bool())
     }
 
     fn list_value(&self, node: &PanelUiNode, name: &str) -> Vec<String> {
         if let Some(path) = bind_path(node, name) {
-            return match resolve(self.state, &path) {
+            return match self.resolve(&path) {
                 Some(Value::Array(items)) => items.iter().map(value_text).collect(),
-                Some(Value::String(text)) => parse_list(&text),
+                Some(Value::String(text)) => parse_list(text),
                 _ => Vec::new(),
             };
         }
@@ -417,21 +426,21 @@ impl<'a> RenderCtx<'a> {
 
     fn prop_text(&self, node: &PanelUiNode, name: &str) -> Option<String> {
         if let Some(path) = bind_path(node, name) {
-            return resolve(self.state, &path).map(|value| value_text(&value));
+            return self.resolve(&path).map(value_text);
         }
         literal_str(node, name)
     }
 
     fn prop_num(&self, node: &PanelUiNode, name: &str) -> Option<f64> {
         if let Some(path) = bind_path(node, name) {
-            return resolve(self.state, &path).and_then(|value| value.as_f64());
+            return self.resolve(&path).and_then(|value| value.as_f64());
         }
         literal_num(node, name)
     }
 
     fn prop_bool(&self, node: &PanelUiNode, name: &str) -> Option<bool> {
         if let Some(path) = bind_path(node, name) {
-            return resolve(self.state, &path).and_then(|value| value.as_bool());
+            return self.resolve(&path).and_then(|value| value.as_bool());
         }
         literal_bool(node, name)
     }
@@ -480,6 +489,67 @@ impl<'a> RenderCtx<'a> {
             })
     }
 
+    fn repeat(&self, node: &PanelUiNode, depth: usize, path: &str) -> El {
+        let max = literal_num(node, "maxItems").unwrap_or(1.).clamp(1., 64.) as usize;
+        let items = self
+            .resolve(path)
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        let mut out = col().w_full().gap(6.);
+        if let Some(label) = self.text_value(node, "label") {
+            out = out.child(text(label).font(UI_SMALL).color(self.pal.text_muted));
+        }
+        if items.is_empty() {
+            let empty = self
+                .text_value(node, "empty")
+                .unwrap_or_else(|| "Nothing here".into());
+            return out.child(text(empty).font(UI).color(self.pal.text_muted));
+        }
+        let mut seen = std::collections::HashSet::new();
+        for item in items.iter().take(max) {
+            let Some(id) = item
+                .get("id")
+                .and_then(Value::as_str)
+                .filter(|id| !id.trim().is_empty() && id.len() <= 128 && seen.insert(*id))
+            else {
+                return text("Each row needs a unique short text ID.").color(self.pal.danger_fg);
+            };
+            let scope = RenderCtx {
+                item: Some(item),
+                ..*self
+            };
+            let row = col()
+                .key(format!("{}:{id}", node.id))
+                .w_full()
+                .gap(4.)
+                .children(scope.children_of(node, depth));
+            out = out.child(row);
+        }
+        if items.len() > max {
+            out = out.child(
+                text(format!("Showing {max} of {}", items.len()))
+                    .font(UI_SMALL)
+                    .color(self.pal.text_muted),
+            );
+        }
+        out
+    }
+
+    fn button_payload(&self, node: &PanelUiNode) -> Option<Value> {
+        let value = match prop(node, "value")? {
+            PanelPropValue::PanelPropValueMember0(s) => Value::String(s.clone()),
+            PanelPropValue::PanelPropValueMember1(n) => json!(n),
+            PanelPropValue::PanelPropValueMember2(b) => Value::Bool(*b),
+            PanelPropValue::PanelPropValueMember3(b) => self.resolve(&b.bind)?.clone(),
+            _ => return None,
+        };
+        if !matches!(value, Value::String(_) | Value::Bool(_) | Value::Number(_)) {
+            return None;
+        }
+        Some(json!({"value":value}))
+    }
+
     fn children_of(&self, node: &PanelUiNode, depth: usize) -> Vec<El> {
         node.children
             .iter()
@@ -494,6 +564,12 @@ impl<'a> RenderCtx<'a> {
         let Some(node) = self.by_id.get(id).copied() else {
             return el();
         };
+        if node.props.contains_key("visible") && self.prop_bool(node, "visible") != Some(true) {
+            return el();
+        }
+        if let Some(path) = bind_path(node, "repeat") {
+            return self.repeat(node, depth, &path);
+        }
         let pal = self.pal;
         let gap = literal_num(node, "gap").unwrap_or(8.0) as f32;
         let children = self.children_of(node, depth);
@@ -592,7 +668,8 @@ impl<'a> RenderCtx<'a> {
             }
             PanelNodeKind::UiText => {
                 let mut value = self
-                    .prop_text(node, "content")
+                    .prop_text(node, "value")
+                    .or_else(|| self.prop_text(node, "content"))
                     .or_else(|| self.bound_text(node))
                     .unwrap_or_default();
                 if self.prop_bool(node, "uppercase").unwrap_or(false) {
@@ -658,7 +735,11 @@ impl<'a> RenderCtx<'a> {
             }
             PanelNodeKind::UiButton => {
                 let label = self.text_value(node, "label").unwrap_or_default();
-                let disabled = self.prop_bool(node, "disabled").unwrap_or(false);
+                let payload = self.button_payload(node);
+                let disabled = (node.props.contains_key("disabled")
+                    && self.prop_bool(node, "disabled") != Some(false))
+                    || (node.props.contains_key("value") && payload.is_none())
+                    || label.trim().is_empty();
                 let tone = self.tone(node);
                 let (fill, foreground) = match (tone, literal_str(node, "variant").as_deref()) {
                     (Tone::Accent, _) | (_, Some("primary")) => (pal.accent, pal.text_contrast),
@@ -676,11 +757,15 @@ impl<'a> RenderCtx<'a> {
                     .border(1.0, pal.border_base)
                     .hover(pal.hover)
                     .press(pal.pressed)
-                    .child(text(label).font(UI_MED).color(foreground));
+                    .child(text(label.clone()).font(UI_MED).color(foreground));
                 if disabled {
-                    element = element.opacity(0.5);
+                    element = element
+                        .role("button")
+                        .label(label)
+                        .disabled(true)
+                        .opacity(0.5);
                 } else {
-                    element = self.press(node, element, None);
+                    element = self.press(node, element, payload);
                 }
                 element
             }
@@ -701,7 +786,7 @@ impl<'a> RenderCtx<'a> {
                     .justify_end()
                     .child(el().size(12.0, 12.0).radius(999.0).fill(pal.text_contrast));
                 let mut element = row()
-                    .w_full()
+                    .min_w(0.)
                     .h(ROW_H)
                     .gap(8.0)
                     .items_center()
@@ -946,8 +1031,10 @@ impl<'a> RenderCtx<'a> {
             }
             PanelNodeKind::UiList => {
                 let mut items = self.list_value(node, "items");
-                let max = self.prop_num(node, "maxItems").unwrap_or(64.0).max(1.0) as usize;
-                let total = items.len();
+                let max = self
+                    .prop_num(node, "maxItems")
+                    .unwrap_or(64.0)
+                    .clamp(1.0, 64.0) as usize;
                 items.truncate(max);
                 let dense = self.prop_bool(node, "dense").unwrap_or(false);
                 let mut out = col().w_full().gap(if dense { 0.0 } else { 2.0 });
@@ -971,7 +1058,6 @@ impl<'a> RenderCtx<'a> {
                             .child(text(item).font(UI).color(pal.text).truncate()),
                     );
                 }
-                let _ = total;
                 out.children(children)
             }
         }
@@ -1027,7 +1113,8 @@ pub fn render(
     let ctx = RenderCtx {
         ui,
         pal,
-        by_id,
+        by_id: &by_id,
+        item: None,
         state,
         panel_id: manifest.panel_id.as_str(),
         target,

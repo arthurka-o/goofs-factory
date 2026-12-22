@@ -166,8 +166,10 @@ pub fn validate_panel_tree(tree: &PanelTree) -> GoofResult<PanelDerived> {
         ));
     }
     let mut visited: BTreeSet<&str> = BTreeSet::new();
-    let mut stack = vec![(tree.root_id.as_str(), 1usize)];
-    while let Some((id, depth)) = stack.pop() {
+    let mut rows = BTreeSet::new();
+    let mut expanded = 0;
+    let mut stack = vec![(tree.root_id.as_str(), 1usize, None)];
+    while let Some((id, depth, copies)) = stack.pop() {
         if depth > MAX_PANEL_DEPTH {
             return Err(
                 GoofError::new("panel_depth", "panel tree is nested too deeply")
@@ -177,8 +179,54 @@ pub fn validate_panel_tree(tree: &PanelTree) -> GoofResult<PanelDerived> {
         if !visited.insert(id) {
             return Err(GoofError::new("panel_tree", "panel tree has a cycle").with_path(id));
         }
-        for child in &by_id[id].children {
-            stack.push((child.as_str(), depth + 1));
+        let node = by_id[id];
+        expanded += copies.unwrap_or(1);
+        if expanded > MAX_PANEL_NODES {
+            return Err(GoofError::new(
+                "panel_size",
+                "expanded panel exceeds the node budget",
+            ));
+        }
+        if copies.is_some() {
+            rows.insert(id);
+            if matches!(
+                node.kind,
+                PanelNodeKind::UiToggle
+                    | PanelNodeKind::UiSlider
+                    | PanelNodeKind::UiSelect
+                    | PanelNodeKind::UiInput
+                    | PanelNodeKind::UiTabs
+            ) {
+                return Err(GoofError::new(
+                    "panel_item_control",
+                    "use buttons with stable item IDs in repeated rows",
+                ));
+            }
+        }
+        let count = if let Some(source) = node.props.get("repeat") {
+            let Some(PanelPropValue::PanelPropValueMember1(max)) = node.props.get("maxItems")
+            else {
+                return Err(GoofError::new("panel_repeat", "repeat needs maxItems"));
+            };
+            if copies.is_some()
+                || !matches!(source, PanelPropValue::PanelPropValueMember3(_))
+                || !(1.0..=64.0).contains(max)
+                || max.fract() != 0.0
+                || node.children.is_empty()
+                || node.props.contains_key("items")
+                || node.props.contains_key("bind")
+            {
+                return Err(GoofError::new(
+                    "panel_repeat",
+                    "use one state array, a child template and maxItems from 1 to 64",
+                ));
+            }
+            Some(*max as usize)
+        } else {
+            copies
+        };
+        for child in &node.children {
+            stack.push((child.as_str(), depth + 1, count));
         }
     }
     if visited.len() != tree.nodes.len() {
@@ -214,9 +262,33 @@ pub fn validate_panel_tree(tree: &PanelTree) -> GoofResult<PanelDerived> {
                 .with_path(format!("{}.{name}", node.id))
                 .with_expected(table.allowed.join(", ")));
             }
+            if (name == "action") != matches!(value, PanelPropValue::PanelPropValueMember4(_)) {
+                return Err(GoofError::new(
+                    "panel_action_path",
+                    "use a fixed action ID on the action prop",
+                ));
+            }
+            if matches!(name.as_str(), "visible" | "disabled")
+                && !matches!(
+                    value,
+                    PanelPropValue::PanelPropValueMember2(_)
+                        | PanelPropValue::PanelPropValueMember3(_)
+                )
+            {
+                return Err(GoofError::new(
+                    "panel_condition",
+                    "condition requires a boolean or binding",
+                ));
+            }
             match value {
                 PanelPropValue::PanelPropValueMember3(bind) => {
-                    check_path(&bind.bind, "state.")?;
+                    let prefix =
+                        if rows.contains(node.id.as_str()) && bind.bind.starts_with("item.") {
+                            "item."
+                        } else {
+                            "state."
+                        };
+                    check_path(&bind.bind, prefix)?;
                     binds.insert(bind.bind.clone());
                 }
                 PanelPropValue::PanelPropValueMember4(action) => {
