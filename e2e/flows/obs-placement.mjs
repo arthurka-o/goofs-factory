@@ -106,15 +106,15 @@ export default async function run() {
       await desktop.rpc("ui.click", {target: "path:" + snap.elements.find(e => e.role === "button" && e.name === name).path});
     };
     const choose = async () => {
-      await click("Choose scene");
+      await click("Place overlay");
       await click("Scene");
       await screen(s => s.texts.includes("Whole scene · 1920 × 1080 px") && button(s, "Add to OBS"), "scene defaults to full canvas");
+      await click("Match a source");
       await click("Webcam");
       return screen(s => s.texts.some(t => t.startsWith("Webcam · ")) && button(s, "Add to OBS"), "preview ready");
     };
     await click("Placement Meter");
-    await click("OBS setup");
-    const studio = await screen(s => s.screen === "Goof Studio" && button(s, "Choose scene"), "Studio");
+    const studio = await screen(s => s.screen === "Goof Studio" && button(s, "Place overlay"), "Studio");
     assert(!button(studio, "Add to OBS"), "a preview is required before placement");
     assert(!(await desktop.rpc("obs.status")).online, "Studio started before OBS");
     obs = await startObs();
@@ -128,9 +128,10 @@ export default async function run() {
     await screen(s => s.obsConnected, "Studio shows the recovered connection");
     await obs.close();
     await screen(s => !s.obsConnected, "Studio notices OBS closed without user interaction");
-    await click("Choose scene");
+    await click("Place overlay");
     await screen(s => JSON.stringify(s).includes("Wait for OBS to finish starting") &&
       !s.pending.some(key => key.startsWith("placement:")), "explain how to retry while OBS is starting");
+    await click("Cancel");
     obs = await startObs();
     const preview = await choose();
     assert(await online(), "the picker uses the recovered connection");
@@ -189,12 +190,12 @@ export default async function run() {
     await until(() => !browser.sceneItemEnabled, "hide if OBS reuses the camera item ID");
     await screen(s => !button(s, "Stop following") && !button(s, "Add to OBS"), "discard the removed camera preview");
     const beforeRetry = writes().length;
-    await click("Webcam");
-    await screen(s => button(s, "Add to OBS"), "preview the replacement camera");
+    await choose();
     obs.updateSceneItem("Scene", 1, {}, { positionX: 900 });
     await click("Add to OBS");
     await screen(s => JSON.stringify(s).includes("source moved"), "refuse stale geometry");
     obs.updateSceneItem("Scene", 1, {}, { rotation: 30 });
+    await click("Match a source");
     await click("Webcam");
     await screen(s => !button(s, "Add to OBS") && JSON.stringify(s).includes("manual placement"), "rotated camera fallback");
     assertEqual(writes().length, beforeRetry, "stale and unsupported previews never change OBS");
@@ -215,16 +216,17 @@ export default async function run() {
     await until(() => rect()[2] === 1920, "follow canvas resize");
     assertEqual(browser.sceneItemIndex, 2, "above all sources");
     await click("Stop following");
-    await click("Choose scene");
+    await click("Place overlay");
     const search = async value => desktop.rpc("ui.setInput", {key:"placement.search", value});
     await screen(s => button(s, "Scene"), "scene list");
     await search("studio 41");
     await screen(s => button(s, "Studio 41") && !button(s, "Scene"), "filter scenes");
     await click("Studio 41");
     await screen(s => button(s, "Whole scene"), "source list");
+    await click("Match a source");
     await search("camera 39");
     await screen(s => button(s,"Camera 39") && !button(s,"Camera 1"), "filter sources");
-    await click("Change scene");
+    await click("Studio 41");
     await click("Break");
     await click("Add to OBS");
     await following();

@@ -117,6 +117,7 @@ pub enum Command {
     Placement {
         instance_id: String,
         action: PlacementAction,
+        request: Option<uuid::Uuid>,
     },
     ApprovalDecide {
         id: String,
@@ -254,6 +255,11 @@ pub enum Event {
     #[cfg(all(feature = "embedded-preview", target_os = "linux"))]
     Preview(Option<super::preview::Endpoint>),
     Snapshot(Box<Snapshot>),
+    Placement(
+        uuid::Uuid,
+        Box<crate::desktop::placement::PlacementView>,
+        String,
+    ),
     SetupRoute(String, bool),
     PracticeReady(String),
     PracticeStopped(String),
@@ -861,6 +867,7 @@ impl Worker {
             Command::Placement {
                 instance_id,
                 action,
+                ..
             } => self.placement_action(&instance_id, action),
             Command::ApprovalDecide { id, allow } => self.decide_approval(&id, allow),
             Command::CodemodeDecide { codemode_id, allow } => {
@@ -3363,7 +3370,16 @@ async fn run(
                         Command::Rehearse(_,Action::End)=>guard.rehearsal.as_ref().map(|r|(r.view.goof_id.clone(),true)),
                         _=>None,
                     };
+                    let placement=match &command{
+                        Command::Placement{instance_id,request:Some(request),..}=>Some((instance_id.clone(),*request)),
+                        _=>None,
+                    };
                     let notices=guard.apply(command);
+                    if let Some((id,request))=placement{
+                        let view=guard.state.services().obs.placement_view(&id);
+                        let message=notices.first().map(|n|n.detail.clone()).unwrap_or_default();
+                        let _=events.send(Event::Placement(request,Box::new(view),message));
+                    }
                     if let Some((id,end))=stopped && (end || !notices.is_empty()){
                         let _=events.send(Event::PracticeStopped(id));
                     }
