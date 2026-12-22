@@ -47,6 +47,10 @@ const TICK: Duration = Duration::from_millis(1500);
 pub enum Command {
     Rehearse(String, Action),
     LoadSetup(String),
+    InspectSetup(String),
+    ResetSetup(String, String),
+    SaveSetup(String, String, bool, uuid::Uuid, Vec<(String, String)>),
+    LiveControl(String, String, Value),
     Media(crate::instances::media::manage::Change),
     ImportMedia(String, String, String, std::path::PathBuf),
     Assign(String, String, String, Value),
@@ -250,6 +254,7 @@ pub enum Event {
     #[cfg(all(feature = "embedded-preview", target_os = "linux"))]
     Preview(Option<super::preview::Endpoint>),
     Snapshot(Box<Snapshot>),
+    SetupRoute(String, bool),
     Notice {
         level: Level,
         title: String,
@@ -617,20 +622,14 @@ impl Worker {
             instance.stream_stop_armed = instances.stream_stop_armed(&instance.id);
             instance.can_arm_stream_stop = instances.can_arm_stream_stop(&instance.id);
             instance.feedback = instances.feedback(&instance.id);
+            if instance.status == "running"
+                && self.focus.goof_id.as_ref() == Some(&instance.goof_id)
+            {
+                (instance.defs, instance.controls) = instances.studio_controls(&instance.id);
+            }
             instance.placement = self.state.services().obs.placement_view(&instance.id);
         }
-        if snapshot
-            .instances
-            .iter()
-            .any(|instance| instance.status == "running")
-        {
-            let raw = self
-                .state
-                .services()
-                .twitch
-                .chat_read(&serde_json::json!({ "limit": model::MAX_LIVE_CHAT }));
-            snapshot.live_chat = model::live_chat_rows(&raw);
-        }
+
         snapshot
     }
 
@@ -655,16 +654,81 @@ impl Worker {
                     Err(e) => vec![Notice::error("Media library", e.message.to_string())],
                 }
             }
-            Command::LoadSetup(id) => match self.state.services().instances.load_setup(&id) {
-                Ok(setup) => {
-                    self.setup = Some(setup);
+            Command::ResetSetup(goof, tree) => {
+                let Some(setup) = self
+                    .setup
+                    .as_mut()
+                    .filter(|s| s.goof == goof && s.tree == tree)
+                else {
+                    return Vec::new();
+                };
+                match self.state.services().instances.reset_setup(setup) {
+                    Ok(()) => Vec::new(),
+                    Err(e) => vec![Notice::error(
+                        "Could not reset settings",
+                        e.message.to_string(),
+                    )],
+                }
+            }
+            Command::SaveSetup(goof, tree, begin, draft, edits) => {
+                let Some(setup) = self
+                    .setup
+                    .as_ref()
+                    .filter(|s| s.goof == goof && s.tree == tree && s.draft == draft)
+                    .cloned()
+                else {
+                    return vec![Notice::error(
+                        "Reopen Configure",
+                        "The selected version changed.",
+                    )];
+                };
+                let mut setup = setup;
+                let instances = &self.state.services().instances;
+                for (id, text) in edits {
+                    if let Err(e) = instances.assign(&mut setup, &id, Value::String(text)) {
+                        return vec![Notice::error("Settings not saved", e.message.to_string())];
+                    }
+                }
+                if let Err(e) = instances.save_setup(&setup) {
+                    return vec![Notice::error("Settings not saved", e.message.to_string())];
+                }
+                setup.configured = true;
+                self.setup = Some(setup);
+                if begin {
+                    self.rehearse(&goof, Action::Begin)
+                } else {
                     Vec::new()
                 }
-                Err(e) => vec![Notice::error(
-                    "Could not check settings",
-                    e.message.to_string(),
-                )],
-            },
+            }
+            Command::LiveControl(id, key, value) => {
+                let instances = &self.state.services().instances;
+                if !instances.accepts_control(&id, self.focus.goof_id.as_deref(), &key)
+                    || self.focus.instance_id.as_ref().is_some_and(|i| i != &id)
+                {
+                    return vec![Notice::warning(
+                        "Control unavailable",
+                        "Check the running goof.",
+                    )];
+                }
+                match instances.set_controls(
+                    &serde_json::json!({"instanceId":id,"controlId":key,"value":value}),
+                ) {
+                    Ok(_) => Vec::new(),
+                    Err(e) => vec![Notice::error("Control refused", e.message.to_string())],
+                }
+            }
+            Command::LoadSetup(id) | Command::InspectSetup(id) => {
+                match self.state.services().instances.load_setup(&id) {
+                    Ok(setup) => {
+                        self.setup = Some(setup);
+                        Vec::new()
+                    }
+                    Err(e) => vec![Notice::error(
+                        "Could not check settings",
+                        e.message.to_string(),
+                    )],
+                }
+            }
             Command::ImportMedia(goof, tree, id, path) => {
                 let Some(setup) = self
                     .setup
@@ -3241,7 +3305,17 @@ async fn run(
                 let events = events.clone();
                 let waker = waker.clone();
                 let done = tokio::task::spawn_blocking(move || {
-                    let notices = worker.lock().expect("worker lock").apply(command);
+                    let mut guard=worker.lock().expect("worker lock");
+                    let route=match &command{
+                        Command::InspectSetup(id)=>Some((id.clone(),true)),
+                        Command::SaveSetup(id,..)=>Some((id.clone(),false)),
+                        _=>None,
+                    };
+                    let notices=guard.apply(command);
+                    if let Some((id,first))=route && notices.is_empty() && (!first||guard.setup.as_ref().is_some_and(|s|!s.configured&&!s.fields.is_empty())){
+                        let _=events.send(Event::SetupRoute(id,first));
+                    }
+                    drop(guard);
                     emit_notices(&events, notices);
                     let _ = events.send(Event::Settled);
                     publish(&worker, &events, &waker);

@@ -2,7 +2,7 @@ use crate::rune_ui::{
     Command, Ui,
     model::GoofRow,
     theme::{Pal, UI_MED},
-    widgets::{button, neutral_button, neutral_button_state, prose, titled_card},
+    widgets::{button, neutral_button, neutral_button_state, prose},
 };
 use rune::{El, row, text};
 
@@ -31,13 +31,9 @@ pub(super) fn card(state: &Ui, pal: &Pal, goof: &GoofRow) -> El {
         );
     };
     if setup.fields.is_empty() {
-        return prose(pal, "No setup choices for this goof.");
+        return prose(pal, "This goof has no configurable settings.");
     }
-    let mut body = titled_card(
-        pal,
-        "Settings",
-        Some("Saved for new rehearsals and fresh starts. Resume keeps the previous controls."),
-    );
+    let mut body = rune::col().w_full().min_w(0.).gap(12.);
     for field in &setup.fields {
         let title = match field.group.as_str() {
             "audio" => "Audio clip",
@@ -45,12 +41,38 @@ pub(super) fn card(state: &Ui, pal: &Pal, goof: &GoofRow) -> El {
             "voice" => "Voice",
             _ => "Setting",
         };
-        body = body.child(
-            text(format!("{title} · {}", field.label))
-                .font(UI_MED)
-                .color(pal.text)
-                .wrap(),
-        );
+        if field.range.is_none() {
+            body = body.child(
+                text(format!("{title} · {}", field.label))
+                    .font(UI_MED)
+                    .color(pal.text)
+                    .wrap(),
+            );
+        }
+        if let Some((min, max, step)) = field.range {
+            let spec = serde_json::json!({"min":min,"max":max,"step":step});
+            let (goof, tree, id) = (name.clone(), setup.tree.clone(), field.id.clone());
+            body = body.child(super::rehearsal::slider(
+                state,
+                pal,
+                format!("setup:{goof}:{id}"),
+                &spec,
+                setup.selected(field),
+                &field.label,
+                160.,
+                move |v| Command::Assign(goof.clone(), tree.clone(), id.clone(), v),
+            ));
+            continue;
+        }
+        if field.text {
+            let key = format!("setting.{}.{}", setup.draft, field.id);
+            body = body.child(
+                crate::rune_ui::widgets::field(pal, state.input(&key), &field.label)
+                    .key(key.clone())
+                    .on_edit(move |s: &mut Ui| s.input_mut(&key)),
+            );
+            continue;
+        }
         if field.group == "voice"
             && let Some(models) = &setup.voices
         {
@@ -130,13 +152,77 @@ pub(super) fn card(state: &Ui, pal: &Pal, goof: &GoofRow) -> El {
             body = body.child(media_picker(state, pal, setup, field));
         }
     }
-    body.child(row().child(
-        neutral_button_state(pal, "Refresh choices", state.is_pending("load-setup")).on_press(
-            move |s: &mut Ui| {
-                s.dispatch("load-setup", Command::LoadSetup(name.clone()));
+    let (id, tree) = (name.clone(), setup.tree.clone());
+    let first = state.onboarding;
+    let pending = state.is_pending("save-setup") || state.is_pending("import-media");
+    let mut footer = row().w_full().min_w(0.).gap(8.).flex_wrap().child(
+        neutral_button(pal, "Reset to defaults").on_press(move |s: &mut Ui| {
+            s.inputs.retain(|k, _| !k.starts_with("setting."));
+            s.send(Command::ResetSetup(id.clone(), tree.clone()));
+        }),
+    );
+    let tree = setup.tree.clone();
+    let draft = setup.draft;
+    let fields: Vec<_> = setup
+        .fields
+        .iter()
+        .filter(|f| f.text)
+        .map(|f| f.id.clone())
+        .collect();
+    footer = footer.child(rune::el().grow(1.)).child(
+        crate::rune_ui::widgets::button_state(
+            pal,
+            if first {
+                "Save & rehearse"
+            } else {
+                "Save changes"
             },
-        ),
-    ))
+            pending,
+        )
+        .disabled(pending)
+        .h(34.)
+        .on_press(move |s: &mut Ui| {
+            let edits = fields
+                .iter()
+                .filter_map(|id| {
+                    s.inputs
+                        .get(&format!("setting.{draft}.{id}"))
+                        .map(|t| (id.clone(), t.text.clone()))
+                })
+                .collect();
+            s.dispatch(
+                "save-setup",
+                Command::SaveSetup(name.clone(), tree.clone(), first, draft, edits),
+            );
+        }),
+    );
+    let body = rune::col()
+        .min_w(0.)
+        .w_full()
+        .gap(12.)
+        .child(footer)
+        .child(crate::rune_ui::widgets::divider(pal))
+        .child(body);
+    let Some(image) = setup
+        .fields
+        .iter()
+        .filter_map(|f| setup.preview(f))
+        .find_map(|path| state.panel_images.get(path))
+    else {
+        return body;
+    };
+    let side = rune::el()
+        .size(260., 260.)
+        .radius(10.)
+        .fill(pal.layer2)
+        .pixels_fit(image.pixels(), rune::SurfaceFit::Fit);
+    row()
+        .w_full()
+        .min_w(0.)
+        .flex_wrap()
+        .gap(20.)
+        .child(side)
+        .child(body.w(470.).min_w(0.).shrink().grow(1.))
 }
 
 fn media_picker(

@@ -37,7 +37,7 @@ pub fn library(core: &AppCore) -> GoofResult<Vec<Item>> {
     Ok(items)
 }
 
-fn path(core: &AppCore, hash: &str) -> GoofResult<PathBuf> {
+pub(super) fn path(core: &AppCore, hash: &str) -> GoofResult<PathBuf> {
     if !is_sha256_digest(hash) {
         return Err(error("Invalid media ID."));
     }
@@ -46,7 +46,7 @@ fn path(core: &AppCore, hash: &str) -> GoofResult<PathBuf> {
 
 pub(crate) fn read(core: &AppCore, asset: &BootAsset) -> GoofResult<Vec<u8>> {
     let bytes = read_bounded(&path(core, &asset.hash)?, MAX_GOOF_ASSET_BYTES)
-        .map_err(|_| error("Media is missing. Import the file again in Ready."))?;
+        .map_err(|_| error("Media is missing. Import the file again in Configure."))?;
     let signature = match asset.mime.as_str() {
         "image/png" => bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
         "audio/wav" => bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WAVE"),
@@ -54,7 +54,7 @@ pub(crate) fn read(core: &AppCore, asset: &BootAsset) -> GoofResult<Vec<u8>> {
     };
     if !signature || bytes.len() as u64 != asset.bytes || fingerprint_bytes(&bytes) != asset.hash {
         return Err(error(
-            "Media changed. Import the original file again in Ready.",
+            "Media changed. Import the original file again in Configure.",
         ));
     }
     Ok(bytes)

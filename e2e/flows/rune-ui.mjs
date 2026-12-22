@@ -56,7 +56,7 @@ export async function checkManualReview(desktop) {
     createdAt: Date.now(), root, source: root, scratch: root, artifacts: root, report };
   await desktop.rpc("settings.set", { key: "goof.candidate.review", value: JSON.stringify(manual) });
   await desktop.rpc("settings.set", { key: "goof.candidates.obs-stream-stop", value: JSON.stringify([manual.id]) });
-  await desktop.rpc("ui.click", { target: "role:button:Ready" });
+  await desktop.rpc("ui.click", { target: "role:button:Configure" });
   await desktop.rpc("ui.click", { target: "role:button:Ask for a change" });
   const gallery = await waitSnapshot(s => s.screen === "Workbench" && s.texts.includes("Review the change") ? s : null, "manual review opens");
   assert(gallery.texts.includes("1 transparent preview state hidden") && !gallery.texts.includes("Idle"), "clean transparent captures collapse");
@@ -148,21 +148,24 @@ export default async function run() {
     assert(studio.texts.join("\n").includes("Chat Chaos Meter"), "the Studio renders the active panel immediately");
     assert(!studio.texts.join("\n").includes("This goof includes a control panel.") && !studio.texts.includes("Apply panel"), "the Studio asks for no separate panel consent");
     assert(studio.elements.some((element) => element.role === "button" && element.name === "Reset"), "the active panel exposes its controls");
-    assert(studio.texts.includes("Live activity") && studio.texts.includes("Commands received") && !studio.texts.includes("Latest input"), "Live summarizes counts without echoing free-form state");
+    assert(studio.texts.includes("Chat & activity") && studio.texts.includes("Events only") && !studio.texts.includes("Latest input"), "Live summarizes counts without echoing free-form state");
     assert(!studio.texts.join("\n").includes('"meter":'), "Live activity renders readable rows instead of a raw state dump");
-    assert(studio.texts.includes("Live chat") && studio.texts.includes("Waiting for Twitch messages."), "Live offers optional chat with its connection state");
+    assert(studio.texts.includes("All") && !studio.texts.includes("!chaos 50"), "Live offers optional chat with its connection state");
     assertA11y(studio, "Studio");
     await desktop.rpc("twitch.emit", { kind: "chat", user: "LiveViewer", text: "hello from chat" });
+    const events = await desktop.rpc("ui.snapshot",{waitMs:250});
+    assert(!events.texts.includes("hello from chat"), "events only is the default");
+    await desktop.rpc("ui.click", { target: "testid:live-chat-show" });
     await waitSnapshot(s => s.texts.includes("LiveViewer:") && s.texts.includes("hello from chat") ? s : null, "Twitch chat reaches Live");
     await desktop.rpc("ui.click", { target: "testid:live-chat-hide" });
-    const chatHidden = await waitSnapshot(s => !s.texts.includes("Live chat") &&
+    const chatHidden = await waitSnapshot(s => s.texts.includes("Chat & activity") &&
       !s.texts.includes("hello from chat") && !s.texts.includes("LiveViewer:") &&
       s.elements.some(e => e.testId === "live-chat-show") ? s : null, "hiding chat removes its messages");
     assert(chatHidden.instances.find((row) => row.id === "ui-ccm").status === "running", "hiding chat leaves the live goof running");
     await desktop.rpc("ui.click", { target: "testid:live-chat-show" });
-    await waitSnapshot((snap) => snap.texts.includes("Live chat") && snap.elements.some((element) => element.testId === "live-chat-hide") ? snap : null, "Live chat can be shown again");
-    await desktop.rpc("ui.click", { target: "role:button:Ready" });
-    const readyView = await waitSnapshot((snap) => snap.screen === "Goof Studio" && snap.texts.includes("Readiness") && snap.texts.includes("Twitch connected") ? snap : null, "Ready shows actionable readiness evidence");
+    await waitSnapshot((snap) => snap.texts.includes("Chat & activity") && snap.elements.some((element) => element.testId === "live-chat-hide") ? snap : null, "Live chat can be shown again");
+    await desktop.rpc("ui.click", { target: "role:button:Permissions" });
+    const readyView = await waitSnapshot((snap) => snap.screen === "Goof Studio" && snap.texts.includes("Hide permissions") && snap.texts.some(t=>t.includes("Twitch connected") || t.includes("Reconnect Twitch")) ? snap : null, "Ready shows actionable readiness evidence");
     assert(readyView.texts.join("\n").includes("twitch.chat.read on twitch/chat"), "Ready cites the goof's actual permission");
     assert(readyView.elements.some((element) => element.role === "button" && element.name === "Open Twitch settings"), "Ready offers the Twitch setup action");
     assert(readyView.texts.join("\n").includes("Browser overlay is ready"), "Ready keeps the browser overlay separate from OBS control");
@@ -514,6 +517,7 @@ export default async function run() {
     assert(stopStudio.elements.some((element) => element.testId === "stream-stop-arm") && stopStudio.texts.includes("Stream stop is not armed"), "the Studio offers to arm stream stop for a granted goof");
     assertA11y(stopStudio, "Stream stop Studio");
     await desktop.rpc("instances.event", { instanceId: "ui-stream-stop", event: { type: "chat", user: "viewer", text: "obs-stop-secret" } });
+    await desktop.rpc("ui.click",{target:"role:button:Details"});
     const refused = await waitSnapshot(s => s.texts.some(t => t === "Last action: Stop OBS stream · Not armed" ||
       t === "Last action: Stop OBS stream · Read only") ? s : null, "Live explains a refused stream stop");
     assert(refused.texts.includes("Last input: Chat message") && !refused.texts.join(" ").includes("obs-stop-secret"),
@@ -533,7 +537,9 @@ export default async function run() {
     assert(stopArmed.instances.find(row => row.id === "ui-stop-sibling")?.streamStopArmed === false, "arming targets only the selected instance");
     assert(stopArmed.toasts.some((toast) => toast.title === "Stream stop armed"), "confirming the arm reports Stream stop armed");
     assert(stopArmed.texts.includes("Stream stop is armed for this goof") && stopArmed.elements.some((element) => element.testId === "stream-stop-disarm"), "the Studio shows the armed state and its disarm action");
-    for (const tab of ["Ready", "Rehearse"]) {
+    for (const tab of ["Configure", "Rehearse"]) {
+      if (tab === "Rehearse") await clickWait("role:button:Cancel",
+        snap => snap.elements.some(e => e.testId === "stream-stop-disarm"), "Cancel returns to the armed instance");
       const other = await clickWait("role:button:" + tab,
         snap => snap.texts.includes("Stream stop armed") && !snap.elements.some(e => e.testId === "stream-stop-disarm"),
         "show the arm without live controls in " + tab);
@@ -544,6 +550,7 @@ export default async function run() {
     const simulated = await clickWait("role:button:Send test message",
       snap => snap.rehearsal?.changes.includes("Would stop the OBS stream"), "simulate a stop while the live copy is armed");
     assert(stopRow(simulated).streamStopArmed && stopRow(simulated).state.chats === 1, "simulation neither consumes the live arm nor sends live chat");
+    await desktop.rpc("ui.click",{target:"role:button:More options"});
     const ended = await clickWait("role:button:End rehearsal", snap => !snap.rehearsal, "end only the private copy");
     const liveTab = ended.elements.find(e => e.role === "button" && e.name === "Live");
     await clickWait("path:" + liveTab.path, snap => snap.elements.some(e => e.testId === "stream-stop-disarm"), "return to the armed instance");

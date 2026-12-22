@@ -20,7 +20,13 @@ struct Def {
     default: &'static str,
 }
 
+pub const KEY_SIDEBAR: &str = "ui.shortcut.sidebar";
 const DEFS: &[Def] = &[
+    Def {
+        key: KEY_SIDEBAR,
+        label: "Toggle sidebar",
+        default: "mod+b",
+    },
     Def {
         key: KEY_SHORTCUT_PALETTE,
         label: "Command palette",

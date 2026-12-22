@@ -64,7 +64,8 @@ rules below for lifecycle and safety. Judge the rendered workflow, not just pass
   Check buffer dimensions against the physical preview area and send an example after resizing.
   Before enabling by default, repeat on supported GPUs and desktop sessions, including fractional
   scaling, repeated mounts, window closure and packaged fallback without WebKit.
-- [x] **2. Separate Ready, Rehearse and Live.** Make tabs navigation only. Show running state,
+- [x] **2. Reuse [Configure](../apps/desktop/src/rune_ui/screens/setup.rs) for onboarding and later edits.**
+  Treat Rehearse and Live as modes. Switching modes leaves both runtimes alone. Show running state,
   Twitch connectivity and OBS readiness independently. Keep Stop reachable while browsing;
   start live explicitly with fresh state. Reuse saved setup, discard rehearsal state.
   Keep revisions and version history accessible through Workbench.
@@ -79,15 +80,17 @@ rules below for lifecycle and safety. Judge the rendered workflow, not just pass
   Run `node e2e/run.mjs panel-composition`. On desktop, Tab between the two image pads,
   activate each with Enter and confirm the same selection with the displayed shortcut.
 - [x] **4. Rebuild Rehearse.** Put the audience preview beside scrolling chat with colored names,
-  badges, a composer and adjustable chatter. Pair named takes with Auto, Step, Next and Reset.
+  badges, a composer and adjustable chatter. Use “Try a situation” for playback and stepping.
   Keep preview, input and response visible together, with the shared controls below.
   Show simulated effects in plain language; give nonvisual goofs an activity feed as their stage.
   Exercise the [participation cases](#participation-and-rehearsal) with `node e2e/run.mjs rehearsal`.
   Use the Linux trial in step 1 for the inline preview; check the pop-out and activity feed separately.
-- [x] **5. Finish Ready and Live.** In Ready, configure relevant settings, assets and voice roles
+- [x] **5. Finish Configure and Live.** In Configure, assign relevant settings, assets and voice roles
   before starting. Show viewer instructions, placement and actionable readiness checks.
   Show only relevant setup: a soundboard can run without Twitch, a nonvisual tool without OBS
-  placement. In Live, prioritize controls, optional chat, pop-out preview and explicit one-shot OBS arming.
+  placement. In Live, keep OBS setup beside the controls and use explicit one-shot OBS arming.
+  Default Live to Events only; All adds ordinary chat. Check manual controls, chat and Channel Points
+  together in [Tomato Throw](../e2e/flows/tomato-studio.mjs).
   Show current inputs and decisions for automations. Expose relevant actions in the palette.
   Run `node e2e/run.mjs <flow>` for `studio-setup`, `rune-ui` and `live-integrations`.
   Check [media](../apps/desktop/src/instances/media.rs) and [voice assignments](../apps/desktop/src/instances/setup.rs)
@@ -98,7 +101,7 @@ rules below for lifecycle and safety. Judge the rendered workflow, not just pass
   Check that ambiguous image names fail without replacing the accepted panel. Use
   [studio-setup](../e2e/flows/studio-setup.mjs) to compare a silent rehearsal pad with its
   Live shortcut and confirm playback at the overlay. Exercise full Bingo and
-  player-list layouts with the same controls. Put assignment in Ready and operation in Rehearse and Live.
+  player-list layouts with the same controls. Put assignment in Configure and operation in Rehearse and Live.
 - [ ] **7. Verify generated panels.** Check [builder guidance](../packages/harness/prompts/panel.md)
   against the composition cases below. Run [creation-flow](../e2e/flows/creation-flow.mjs) for
   interpretation recovery and visual revisions. Require final verification even when reusing
@@ -119,8 +122,8 @@ Preserve [practice controls](../apps/desktop/src/rune_ui/screens/rehearsal.rs) f
 
 | Streamer request | Composition to prove |
 |---|---|
-| Soundboard | Assign clips in Ready. Repeat action tiles with icons, shortcuts, missing-clip and playback feedback. |
-| Viewer Spotlight | Assign portrait and fanfare in Ready. Reroll triggers both; Clear uses destructive styling. |
+| Soundboard | Assign clips in Configure. Repeat action tiles with icons, shortcuts, missing-clip and playback feedback. |
+| Viewer Spotlight | Assign portrait and fanfare in Configure. Reroll triggers both; Clear uses destructive styling. |
 | Bingo | Edit size and multiline labels. Repeat buttons in a grid; bind marked state and dispatch by cell ID. |
 | Elimination game | Repeat image, name, score and compact action per player. Reordering keeps each action on the right player. |
 | Curtain | Configure threshold and direction. Show current count and why the curtain is up or down. |

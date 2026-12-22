@@ -86,11 +86,11 @@ export default async function run() {
     assertEqual((await state()).clip, liveBeforeSuspend.clip, "a shortcut in the palette does not dispatch");
     await d.rpc("ui.key", { key: "Escape" });
     await screen("palette closed", s => !s.palette);
-    await click("Ready");
+    await click("Configure");
     await screen("ready hides panel", s => !button(s, "Pad 1") && (s.panelShortcuts ?? []).length === 0);
     await d.rpc("ui.key", { key: pad1Shortcut.spec });
     assertEqual((await state()).clip, liveBeforeSuspend.clip, "navigation off the live panel suspends shortcuts");
-    await click("Live");
+    await click("Cancel");
     await screen("live panel restored", s => button(s, "Pad 1"));
     await click("Rehearse");
     await click("Begin rehearsal");
@@ -112,6 +112,7 @@ export default async function run() {
     await click("Clear");
     await screen("rehearsal Clear", s => !button(s, "Clear") && !s.texts.includes("a1"));
     assertEqual((await state()).winner, "b2", "rehearsal Clear leaves live selection alone");
+    await click("More options");
     await click("End rehearsal");
     await click("Live");
     await screen("live panel after rehearsal", s => button(s, "Pad 1"));

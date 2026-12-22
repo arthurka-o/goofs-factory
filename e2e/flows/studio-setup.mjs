@@ -52,8 +52,6 @@ export default function Panel() {
     await d.rpc("ui.resize", { width: 900, height: 700 });
     await click("Library");
     await click("Open Audio Matrix");
-    await click("Ready");
-    await click("Check settings");
     const ready = await screen("filtered setup", s => button(s, "moon"));
     assertNoOverflow(ready, "Ready settings");
     for (const name of ["long", "sun"]) {
@@ -94,8 +92,7 @@ export default function Panel() {
       assertEqual(response.headers.get("cache-control"), "no-store", "private media stays out of browser caches");
       return Buffer.from(await response.arrayBuffer());
     };
-    await click("Rehearse");
-    await click("Begin rehearsal");
+    await click("Save & rehearse");
     const chosen = c => c?.cue === "long" && c.portrait === "moon" && c.host === "River" && c.looping;
     const rehearsal = await screen("private copy uses assignments", s => chosen(s.rehearsal?.controls));
     const privateBoot = await config(rehearsal.rehearsal.id, key);
@@ -106,6 +103,7 @@ export default function Panel() {
     assert(!button(rehearsal, "Face: sun"), "assignment stays in Ready");
     await click("Play clip");
     await screen("rehearsal triggers the assigned cue", s => s.texts.includes("assigned-long"));
+    await click("More options");
     await click("Reset rehearsal");
     await screen("reset preserves setup", s => chosen(s.rehearsal?.controls) && s.texts.includes("idle"));
     await click("End rehearsal");
@@ -142,11 +140,12 @@ export default function Panel() {
       e => e.type === "play" && e.cue === "long" && e.ok && e.code === "played"
     ), null, { timeout: 8000 });
     await page.close();
-    await click("Ready");
+    await click("Configure");
     await click("long");
     await screen("restore package sound", s => !s.texts.includes("Using celebration"));
     assert((await bytes(pinned)).equals(wave), "running copy stays pinned");
     await click("Moss");
+    await click("Save changes");
     const current = async () => (await d.rpc("instances.get", { instanceId: "setup-run" })).controls;
     assert(chosen(await current()), "editing setup leaves the running copy unchanged");
     await d.rpc("instances.stop", { instanceId: "setup-run" });
@@ -165,27 +164,24 @@ export default function Panel() {
     const fresh = await config("setup-run",created.capability);
     assert(!fresh.assets.long.url.includes("media-"), "fresh start restores bundled clip");
     assertEqual((await fetch(d.ready.url + pinned.url)).status, 404, "old assignment is no longer served");
-    await click("Ready");
     await d.rpc("settings.set", { key: "integration.tts.mode", value: "local" });
-    await click("Refresh choices");
+    await click("Configure");
     const local = await screen("local model availability", s => s.texts.some(t => t.includes("No matching voice installed")));
     assert(button(local,"Install voices"), "missing voice has a settings action");
     assert(!button(local, "Moss") && !button(local, "River"), "uninstalled models are excluded from local voice assignments");
     await d.rpc("settings.set", { key: "integration.tts.mode", value: "managed" });
     await click("Library");
     await click("Open Other Board");
-    await click("Ready");
-    await click("Check settings");
     await click("Choose audio");
     const shared = await screen("shared audio library", s => s.elements.some(e => e.name?.startsWith("celebration · ")));
     assert(!shared.texts.includes("Using celebration"), "different goof starts without imported media");
     await click(shared.elements.find(e => e.role === "button" && e.name.startsWith("celebration · ")).name);
     await screen("assign from library", s => s.texts.includes("Using celebration"));
-    await click("Rehearse");
-    await click("Begin rehearsal");
+    await click("Save & rehearse");
     const other = await screen("second rehearsal", s => s.rehearsal?.controls?.cue === "chime");
     const otherBoot = await config(other.rehearsal.id, key);
     assert((await bytes(otherBoot.assets.chime)).equals(wave), "another goof reuses the copy under its own alias");
+    await click("More options");
     await click("End rehearsal");
     await click("Library");
     await click("Media");
@@ -209,8 +205,7 @@ export default function Panel() {
     assertEqual(readFileSync(custom, "utf8"), "changed after import", "removal leaves original untouched");
     await click("Close media");
     await click("Open Other Board");
-    await click("Ready");
-    await click("Check settings");
+    await click("Configure");
     const restored = await screen("bundled assignment restored", s => button(s, "chime"));
     assert(!restored.texts.includes("Using Fanfare"), "removed media cannot stay assigned");
     const personal = join(repoRoot, "e2e", "fixtures", "personal-media");
@@ -221,7 +216,7 @@ export default function Panel() {
     await click("Choose image");
     await importPath(join(personal, "red.jpg"));
     await screen("JPEG assigned", s => s.texts.includes("Using red"));
-    await click("Rehearse");
+    await click("Save changes");
     await click("Begin rehearsal");
     const converted = await screen("converted assignments", s => s.rehearsal?.controls?.cue === "chime");
     const normalized = await config(converted.rehearsal.id, key);

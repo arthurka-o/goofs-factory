@@ -26,7 +26,7 @@ pub fn titlebar_height() -> f32 {
 pub fn view(state: &Ui, cx: &mut Cx<Ui>) -> El {
     let win_w = cx.window_width();
     let win_h = cx.window_height();
-    let layout = Layout::new(win_w);
+    let layout = Layout::new(win_w, win_h, state.sidebar_collapsed());
     let pal = Pal::new(state.dark(cx.system_dark()));
     let mut root = col()
         .w_full()
@@ -54,7 +54,10 @@ pub fn view(state: &Ui, cx: &mut Cx<Ui>) -> El {
                 ),
         );
     } else {
-        root = root.child(compact_nav(state, &pal)).child(
+        if layout.narrow() {
+            root = root.child(compact_nav(state, &pal));
+        }
+        root = root.child(
             main_panel(state, &pal, layout)
                 .w_full()
                 .min_w(0.0)
@@ -158,7 +161,27 @@ fn titlebar(state: &Ui, pal: &Pal, layout: Layout) -> El {
         .px(12.0)
         .gap(8.0)
         .items_center()
-        .fill(pal.bg_deep)
+        .fill(pal.bg_deep);
+    if !layout.narrow() {
+        let label = if layout.collapsed {
+            "Show sidebar"
+        } else {
+            "Hide sidebar"
+        };
+        out = out.child(
+            row()
+                .size(28., 28.)
+                .radius(6.)
+                .items_center()
+                .justify_center()
+                .hover(pal.hover)
+                .child(icon_color(IconName::Sidebar, 17., pal.icon_base))
+                .clickable(pal, label)
+                .description(state.shortcut_label(super::shortcuts::KEY_SIDEBAR))
+                .on_press(|s: &mut Ui| s.toggle_sidebar()),
+        );
+    }
+    out = out
         .child(
             text("Goofs Factory")
                 .font(H3)

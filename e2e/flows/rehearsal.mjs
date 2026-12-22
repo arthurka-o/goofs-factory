@@ -21,8 +21,10 @@ export default async function run() {
   const open = async name => {
     await click(name);
     await screen((r,s) => !r && s.elements.some(e => e.name === "Rehearse"), "Studio rehearsal available");
-    await click("Ready");
+    await click("Configure");
     const ready = await screen((_,s) => s.texts.includes("How to play"), "Ready shows instructions");
+    await click("Cancel");
+    await screen((_,s) => s.texts.includes(name.startsWith("Open ") ? "Begin rehearsal" : "Goof running"), "Cancel restores the previous mode");
     await click("Rehearse");
     await screen((r,s) => !r && s.texts.includes("Begin rehearsal"), "navigation alone leaves practice stopped");
     await click("Begin rehearsal");
@@ -69,6 +71,7 @@ export default async function run() {
       assertEqual(current.lastAuthorId, "sim:" + user.toLowerCase(), "stable viewer identity");
     }
     assertEqual((await privateState()).returning, 1, "case changes retain the same simulated viewer");
+    await click("More options");
     await click("End rehearsal");
     await screen(r => !r, "end identity rehearsal");
     await click("Library");
@@ -82,6 +85,7 @@ export default async function run() {
     assertEqual((await d.rpc("instances.list")).instances.length, 0, "Live navigation never starts an instance");
     await click("Rehearse");
     await screen((r,s) => r?.messages === 1 && s.texts.includes("Send example"), "practice survives navigation");
+    await click("More options");
     await click("End rehearsal");
     await screen(r => !r, "return to Studio");
     assertEqual((await d.rpc("instances.list")).instances.length, 0, "rehearsing before Start leaves no live instance");
@@ -145,9 +149,12 @@ export default async function run() {
     assertEqual((await saved()).state.threshold, 65, "live action reaches the running copy");
     assertEqual((await preview()).initialState.threshold, 60, "live action leaves rehearsal alone");
     await d.rpc("instances.event", { instanceId: "live-meter", event: { type: "chat", user: "Pip", text: "!chaos +1" } });
-    await click("Ready");
+    await click("Configure");
     await screen((r,s) => r?.id === id && s.texts.includes("Stop live goof"), "Stop remains available in Ready");
-    await click("Rehearse");
+    await click("Cancel");
+    const back = await screen((_,s) => s.texts.includes("Open overlay"), "Cancel returns to Live");
+    const practice = back.elements.find(e => e.role === "button" && e.name === "Rehearse");
+    await d.rpc("ui.click", { target: "path:" + practice.path });
     await screen((r,s) => r?.id === id && r.messages === 2 && s.texts.includes("Send example"), "return to the private copy");
     const state = (await preview()).initialState;
     assert(state.meter === 2 && state.history.some(h => h.author === "Pip"), "named chat reaches only rehearsal");
@@ -160,14 +167,15 @@ export default async function run() {
     await screen(r => r?.changes.includes("meter: 0"), "practice control");
     assertEqual((await preview()).initialState.meter, 0, "practice control changes preview");
     assertEqual((await saved()).state.meter, 1, "private Reset leaves live progress intact");
-    await click("Step 1");
+    await click("Step through");
     await screen(r => r?.next && r.messages === 1, "scenario stops at first step");
     await click("Next step");
     await screen(r => r?.messages === 2, "step forward");
-    await screen((r,s) => r?.take === 0 && s.texts.some(t=>t.startsWith("Current: ")), "active take name");
-    await click("Play 1");
+    await screen((r,s) => r?.take === 0 && s.texts.includes(r.takes[0]), "active take name");
+    await click("Resume playback");
     await screen(r => r?.playing, "play from start");
     await screen(r => r?.feedback.endsWith("Complete"), "scenario passes");
+    await click("More options");
     await click("Reset rehearsal");
     await screen(r => r?.messages === 0, "private state reset");
     await click("Background chatter");
@@ -198,18 +206,19 @@ export default async function run() {
     assertEqual((await saved()).state.meter, 1, "live meter unchanged");
     const automation = await open("Live stop");
     assert(!automation.studio.texts.includes("Overlay placement"), "nonvisual goof skips placement");
-    assert(automation.started.texts.includes("Simulated activity") && !automation.started.texts.includes("Open private preview"), "nonvisual rehearsal uses activity instead of an empty browser");
+    assert(automation.started.texts.includes("Chat & activity") && !automation.started.texts.includes("Open private preview"), "nonvisual rehearsal uses activity instead of an empty browser");
     await input("message", "obs-stop-secret");
     await click("Send test message");
     await screen(r => r?.changes.includes("Would stop the OBS stream"), "stream stop is simulated");
     assertEqual((await d.rpc("instances.get", { instanceId: "live-stop" })).state.chats, 0, "live automation received no rehearsal chat");
     assertEqual((await d.rpc("instances.list")).instances.length, 2, "practice never creates a durable instance");
+    await click("More options");
     await click("End rehearsal");
     await screen(r => !r, "stop automation practice");
     assertEqual((await saved()).state.meter, 1, "live progress before Stop");
     await open("Live meter");
     await click("Stop live goof");
-    await screen((r,s) => r && s.texts.includes("Stopped"), "Stop leaves the private runner available");
+    await screen((r,s) => r && !s.texts.includes("Stop live goof"), "Stop leaves the private runner available");
     await openLive();
     await screen((r,s) => r && s.texts.includes("Resume"), "stopped instance can resume");
     await click("Resume");

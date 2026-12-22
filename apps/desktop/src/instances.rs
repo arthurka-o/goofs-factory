@@ -1,11 +1,12 @@
 //! Instance lifecycle and the local control loop for running goofs.
 
+mod live_feed;
 pub mod media;
 #[cfg(feature = "rune-ui")]
 pub mod rehearsal;
 pub mod setup;
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, RwLock, Weak};
 use std::time::{Duration, Instant};
@@ -85,9 +86,54 @@ pub struct LiveIntegrations {
 pub struct LiveFeedback {
     pub input: Option<&'static str>,
     pub action: Option<(&'static str, &'static str)>,
+    pub feed: VecDeque<(String, String, String)>,
 }
 
 impl LiveFeedback {
+    fn push(&mut self, actor: String, summary: String, outcome: String) {
+        if self.feed.len() >= live_feed::FEED_LIMIT {
+            self.feed.pop_front();
+        }
+        self.feed.push_back((actor, summary, outcome));
+    }
+
+    fn push_command(&mut self, actor: String, summary: String, raw: &str) {
+        if let Some(last) = self.feed.back()
+            && last.0 == actor
+            && last.1 == raw
+            && last.2.is_empty()
+        {
+            self.feed.pop_back();
+        }
+        self.push(actor, summary, "Command".into());
+    }
+
+    fn record_outcome(&mut self, label: &'static str, status: &'static str) {
+        if status != "Pending"
+            && let Some(entry) = self
+                .feed
+                .iter_mut()
+                .rev()
+                .find(|entry| entry.0 == "Goof" && entry.1 == label && entry.2 == "Pending")
+        {
+            entry.2 = status.to_string();
+            return;
+        }
+        self.push("Goof".into(), label.into(), status.into());
+    }
+
+    fn reclassify_chat(&mut self, actor: &str, body: &str) {
+        if let Some(entry) = self
+            .feed
+            .iter_mut()
+            .rev()
+            .find(|entry| entry.0 == actor && entry.1 == body && entry.2.is_empty())
+        {
+            entry.1 = "Chat message".into();
+            entry.2 = "Triggered".into();
+        }
+    }
+
     fn observe(&mut self, effect: &HostEffect, outcome: Option<&EffectOutcome>) {
         let label = match effect {
             HostEffect::ChatSend { .. } => "Chat reply",
@@ -128,6 +174,7 @@ impl LiveFeedback {
             Some(EffectOutcome::Ok { .. }) => "Accepted",
         };
         self.action = Some((label, status));
+        self.record_outcome(label, status);
     }
 }
 
@@ -1328,6 +1375,26 @@ impl InstanceManager {
     }
 
     #[cfg(feature = "rune-ui")]
+    pub(crate) fn studio_controls(&self, id: &str) -> (Value, Value) {
+        self.lock()
+            .get(id)
+            .map(|a| (a.control_defs.clone(), a.controls.clone()))
+            .unwrap_or_default()
+    }
+
+    #[cfg(feature = "rune-ui")]
+    pub(crate) fn accepts_control(&self, id: &str, goof: Option<&str>, key: &str) -> bool {
+        self.lock().get(id).is_some_and(|a| {
+            Some(a.goof_id.as_str()) == goof
+                && a.status == "running"
+                && a.control_defs["controls"].as_array().is_some_and(|defs| {
+                    defs.iter()
+                        .any(|d| d["id"] == key && setup::assignment(d).is_none())
+                })
+        })
+    }
+
+    #[cfg(feature = "rune-ui")]
     pub(crate) fn apply_panel_action(
         &self,
         instance_id: &str,
@@ -1526,7 +1593,7 @@ impl InstanceManager {
                 return TimerOutcome::Failed;
             }
         };
-        let output = match finalize_active(active, effects) {
+        let output = match finalize_active(active, effects, None) {
             Ok(output) => output,
             Err(error) => {
                 tracing::warn!(instance = %instance_id, error = %error, "timer state failed");
@@ -1591,13 +1658,35 @@ impl InstanceManager {
                 HostEvent::Obs { .. } => Some("OBS event"),
                 _ => None,
             };
+            let pending_feed = live_feed::pending_entry(&event, &active.control_defs);
             active.runner.push_event(event).map_err(runner_error)?;
             if input.is_some() {
                 active.feedback.input = input;
             }
+            let mut triggered_chat = None;
+            if let Some(pending) = pending_feed {
+                match pending {
+                    live_feed::PendingEntry::Chat { actor, body } => {
+                        active
+                            .feedback
+                            .push(actor.clone(), body.clone(), String::new());
+                        triggered_chat = Some((actor, body));
+                    }
+                    live_feed::PendingEntry::Command {
+                        actor,
+                        summary,
+                        raw,
+                    } => active.feedback.push_command(actor, summary, &raw),
+                    live_feed::PendingEntry::Entry {
+                        actor,
+                        summary,
+                        outcome,
+                    } => active.feedback.push(actor, summary, outcome),
+                }
+            }
             active.runner.tick(at_ms).map_err(runner_error)?;
             let effects = self.drain_effects(instance_id, active, at_ms)?;
-            finalize_active(active, effects)
+            finalize_active(active, effects, triggered_chat)
         })();
         let wake = map.get(instance_id).map(|active| active.timer_wake.clone());
         // Publish under the instance lock so a timer wake cannot be overwritten by this event.
@@ -1613,7 +1702,7 @@ impl InstanceManager {
     }
 
     fn finalize(active: &mut Active, effects: Vec<Value>) -> GoofResult<ActiveOutput> {
-        finalize_active(active, effects)
+        finalize_active(active, effects, None)
     }
 
     fn publish_output(
@@ -2861,7 +2950,11 @@ fn controls_map(contract: &Value) -> Value {
     Value::Object(map.into_iter().collect())
 }
 
-fn finalize_active(active: &mut Active, effects: Vec<Value>) -> GoofResult<ActiveOutput> {
+fn finalize_active(
+    active: &mut Active,
+    effects: Vec<Value>,
+    chat: Option<(String, String)>,
+) -> GoofResult<ActiveOutput> {
     let emitted = active.runner.drain_emitted();
     let mut state = active.runner.state();
     let projected = active.runner.controls();
@@ -2886,6 +2979,11 @@ fn finalize_active(active: &mut Active, effects: Vec<Value>) -> GoofResult<Activ
             .runner
             .preset_host_state(active.state.clone(), active.controls.clone());
         return Err(error);
+    }
+    if let Some((actor, body)) = chat
+        && (!effects.is_empty() || state != active.state || controls != active.controls)
+    {
+        active.feedback.reclassify_chat(&actor, &body);
     }
     active.state = state.clone();
     active.controls = controls.clone();

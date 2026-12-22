@@ -38,18 +38,21 @@ cp tone.wav "$6"
   };
   await click("Library");
   await click("Open TTS Audio");
-  await click("Ready");
-  await click("Check settings");
+  await click("Configure");
+
   await click("Piper · LJSpeech (high)");
+  await click("Save changes");
   await click("Rehearse");
   await click("Begin rehearsal");
+  await click("More options");
   await click("End rehearsal");
   const instanceId = "local-speaker";
   const created = await desktop.rpc("instances.create", { goofId: "tts-audio", id: instanceId });
   const start = await desktop.rpc("instances.start", { instanceId });
   assertEqual(start.controls.announcer, "host", "local model preserves the declared alias");
-  await click("Ready");
+  await click("Configure");
   await click("Piper · Lessac (medium)");
+  await click("Save changes");
   await desktop.rpc("ui.stop");
   const ws = await WsClient.connect(desktop.ready.url.replace(/^http/, "ws") + "/ws/obs/" + instanceId + "?key=" + created.capability);
   try {

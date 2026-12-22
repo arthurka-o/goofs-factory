@@ -93,6 +93,7 @@ pub struct TestHost {
     random: Mutex<DeterministicRandom>,
     calls: Mutex<Vec<RecordedCall>>,
     counters: Mutex<BTreeMap<String, u64>>,
+    events: Mutex<std::collections::VecDeque<Value>>,
 }
 
 impl TestHost {
@@ -103,7 +104,17 @@ impl TestHost {
             random: Mutex::new(DeterministicRandom::new(seed)),
             calls: Mutex::new(Vec::new()),
             counters: Mutex::new(BTreeMap::new()),
+            events: Mutex::default(),
         }
+    }
+
+    #[cfg(feature = "rune-ui")]
+    pub(crate) fn remember_twitch(&self, kind: &str, payload: &Value) {
+        let mut events = self.events.lock().unwrap_or_else(|e| e.into_inner());
+        if events.len() >= 40 {
+            events.pop_front();
+        }
+        events.push_back(json!({"kind":kind,"id":payload["id"],"userName":payload["userName"],"amount":payload["amount"],"atMs":payload["atMs"],"payload":payload}));
     }
 
     #[cfg(feature = "rune-ui")]
@@ -241,7 +252,26 @@ impl TestHost {
                 "title": "simulated stream",
                 "viewers": self.next_f64() * 100.0,
             }),
-            "twitch.events.read" => json!([]),
+            "twitch.events.read" => {
+                let kind = args
+                    .get("kind")
+                    .and_then(Value::as_str)
+                    .or_else(|| args.as_str());
+                let events = self.events.lock().unwrap_or_else(|e| e.into_inner());
+                Value::Array(
+                    events
+                        .iter()
+                        .filter(|event| {
+                            kind.is_none_or(|filter| {
+                                event["kind"]
+                                    .as_str()
+                                    .is_some_and(|k| k.eq_ignore_ascii_case(filter))
+                            })
+                        })
+                        .cloned()
+                        .collect(),
+                )
+            }
             "twitch.poll.manage" => json!({
                 "id": self.next_id("poll"),
                 "state": "open",

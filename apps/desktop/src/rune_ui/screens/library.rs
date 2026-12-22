@@ -596,7 +596,7 @@ fn media_library(state: &Ui, pal: &Pal) -> El {
     let items = &library.items;
     let bytes: u64 = items.iter().map(|i| i.asset.bytes).sum();
     let note = format!(
-        "{} of 64 files · {:.1} of 128 MiB. Add images and sounds from Ready.",
+        "{} of 64 files · {:.1} of 128 MiB. Add images and sounds from Configure.",
         items.len(),
         bytes as f64 / 1048576.
     );
@@ -666,7 +666,7 @@ fn media_library(state: &Ui, pal: &Pal) -> El {
             );
             if !affected.is_empty() {
                 warning.push_str(&format!(
-                    " Restore bundled choices in Ready for: {affected}."
+                    " Restore bundled choices in Configure for: {affected}."
                 ));
             }
             line = line

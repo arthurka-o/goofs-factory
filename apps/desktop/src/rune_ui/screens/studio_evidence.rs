@@ -5,53 +5,97 @@ use crate::rune_ui::widgets::{neutral_button, prose, status_dot, titled_card};
 use crate::rune_ui::{SettingsPage, Ui};
 use rune::{El, ScrollSpec, col, row, text};
 
-pub(super) fn live_chat(state: &Ui, pal: &Pal) -> El {
-    let out = titled_card(pal, "Live chat", None).child(
-        row().child(
-            neutral_button(pal, "Hide chat")
-                .test_id("live-chat-hide")
-                .on_press(|s: &mut Ui| s.show_live_chat = false),
-        ),
-    );
-    if !state.snapshot.integrations.twitch.connected {
-        return out.child(prose(pal, "Twitch is not connected"));
-    }
-    if state.snapshot.live_chat.is_empty() {
-        return out.child(prose(pal, "Waiting for Twitch messages."));
-    }
-    let mut feed = col()
-        .key("studio.live.chat")
+pub(super) fn feed(state: &Ui, pal: &Pal, instance: Option<&InstanceRow>, height: f32) -> El {
+    let mut head = row()
         .w_full()
-        .min_w(0.)
-        .h(180.)
         .gap(6.)
-        .scroll(ScrollSpec::stick_bottom());
-    for line in &state.snapshot.live_chat {
-        feed = feed.child(
-            row()
-                .w_full()
-                .min_w(0.)
-                .gap(6.)
-                .flex_wrap()
-                .child(
-                    text(format!("{}:", line.author))
-                        .font(UI_MED)
-                        .color(super::super::rehearsal::viewer_color(pal, &line.author))
-                        .truncate(),
-                )
-                .child(
-                    text(&line.body)
-                        .font(UI)
-                        .color(pal.text)
-                        .min_w(0.)
-                        .shrink()
-                        .wrap(),
-                ),
+        .items_center()
+        .flex_wrap()
+        .child(
+            text("Chat & activity")
+                .font(crate::rune_ui::theme::H2)
+                .color(pal.text),
+        )
+        .child(rune::el().grow(1.));
+    for (label, all) in [("All", true), ("Events only", false)] {
+        let active = state.show_live_chat == all;
+        let item = if active {
+            crate::rune_ui::widgets::button(pal, label)
+        } else {
+            neutral_button(pal, label)
+        };
+        head = head.child(
+            item.checked(active)
+                .test_id(if all {
+                    "live-chat-show"
+                } else {
+                    "live-chat-hide"
+                })
+                .on_press(move |s: &mut Ui| s.show_live_chat = all),
         );
     }
-    out.child(feed)
+    let mut feed = col()
+        .key(format!(
+            "studio.feed:{}:{}",
+            instance.map_or("", |i| &i.id),
+            state.show_live_chat
+        ))
+        .w_full()
+        .min_w(0.)
+        .h(height)
+        .gap(10.)
+        .scroll(ScrollSpec::stick_bottom());
+    let mut empty = true;
+    if let Some(i) = instance {
+        for (actor, summary, outcome) in &i.feedback.feed {
+            if !state.show_live_chat && outcome.is_empty() {
+                continue;
+            }
+            feed = feed.child(super::super::rehearsal::line(
+                pal, actor, summary, outcome, None,
+            ));
+            empty = false;
+        }
+    }
+    if empty {
+        feed = feed.child(prose(
+            pal,
+            if instance.is_none() {
+                "Activity will appear when you start the goof."
+            } else {
+                "Waiting for activity…"
+            },
+        ));
+    }
+    let mut body = col()
+        .min_w(0.)
+        .w_full()
+        .gap(14.)
+        .padding(14.)
+        .radius(10.)
+        .border(1., pal.border_base)
+        .child(head)
+        .child(crate::rune_ui::widgets::divider(pal))
+        .child(feed);
+    if let Some(i) = instance {
+        let details = state.input_text("live.details") == "open";
+        body = body.child(row().child(
+            neutral_button(pal, if details { "Hide details" } else { "Details" }).on_press(
+                move |s: &mut Ui| {
+                    s.input_mut("live.details").text = if details {
+                        String::new()
+                    } else {
+                        "open".into()
+                    }
+                },
+            ),
+        ));
+        if details && let Some(info) = live_activity(pal, i) {
+            body = body.child(info);
+        }
+    }
+    body
 }
-
 pub(super) fn live_activity(pal: &Pal, instance: &InstanceRow) -> Option<El> {
     let mut out = titled_card(pal, "Live activity", None);
     let mut count = 0;
@@ -122,13 +166,37 @@ pub(super) fn readiness(state: &Ui, pal: &Pal, goof: &GoofRow, visual: bool) -> 
         );
     }
     let mut actions = Vec::new();
+    let expanded = state.input_text("live.permissions") == "open";
+    if !goof.grants.is_empty() {
+        out = out.child(
+            row().child(
+                neutral_button(
+                    pal,
+                    if expanded {
+                        "Hide permissions"
+                    } else {
+                        "Permissions"
+                    },
+                )
+                .on_press(move |s: &mut Ui| {
+                    s.input_mut("live.permissions").text = if expanded {
+                        String::new()
+                    } else {
+                        "open".into()
+                    }
+                }),
+            ),
+        );
+    }
     for grant in &goof.grants {
         let action = wire_name(&grant.action);
-        let effect = wire_name(&grant.effect);
-        out = out.child(prose(
-            pal,
-            &format!("{action} on {} ({effect})", grant.resource),
-        ));
+        if expanded {
+            let effect = wire_name(&grant.effect);
+            out = out.child(prose(
+                pal,
+                &format!("{action} on {} ({effect})", grant.resource),
+            ));
+        }
         if grant.effect != goofs_protocol::Effect::Deny {
             actions.push(action);
         }
@@ -162,13 +230,15 @@ pub(super) fn readiness(state: &Ui, pal: &Pal, goof: &GoofRow, visual: bool) -> 
         } else {
             out = out.child(status_dot(pal, "Twitch connected", Tone::Success));
         }
-        if twitch.connected && !has("channel:read:subscriptions") {
+        if expanded && twitch.connected && !has("channel:read:subscriptions") {
             out = out.child(prose(
                 pal,
                 "Subscriber tiers are unknown. Reconnect Twitch to enable tier lookup.",
             ));
         }
-        out = out.child(settings(pal, "Open Twitch settings", SettingsPage::Twitch));
+        if !twitch.connected || missing || expanded {
+            out = out.child(settings(pal, "Open Twitch settings", SettingsPage::Twitch));
+        }
     }
     if needs("obs") {
         if services.obs.online {

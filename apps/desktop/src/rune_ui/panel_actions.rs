@@ -194,7 +194,7 @@ pub fn active_panel(state: &Ui) -> Option<ActivePanel<'_>> {
         .find(|entry| entry.panel_id == goof_id)?;
     let manifest = entry.active.as_ref()?;
     let (target, value) = match state.workspace {
-        Workspace::Ready => return None,
+        Workspace::Configure => return None,
         Workspace::Live => {
             let live = state
                 .focused_instance(goof_id)
@@ -266,7 +266,7 @@ pub fn handle_key(state: &mut Ui, event: &KeyEvent, tx: &Tx) -> bool {
 
 fn suspended(state: &Ui, tx: &Tx) -> bool {
     state.screen != Screen::Studio
-        || state.workspace == Workspace::Ready
+        || state.workspace == Workspace::Configure
         || state.palette
         || state.confirm.is_some()
         || state.alerts_open
