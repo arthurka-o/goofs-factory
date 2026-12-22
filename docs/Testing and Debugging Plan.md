@@ -13,9 +13,16 @@ integration calls separately from successful effects. Exercise exhausted scripts
 fakes and interrupted cleanup. Require a bounded failure and unchanged input files.
 Keep replay inputs private. Redact reports and inspect images separately before sharing.
 
+### Configurable behavior
+
+Use [Tomato Throw](../e2e/flows/tomato-studio.mjs) for [configuration](Product%20Principles.md#configuration-is-a-public-interface).
+Check the result in state and on the overlay. Exercise two triggers for the same action, invalid
+values, cooldown boundaries, private/live isolation and fresh start versus resume. Pair it with a
+direct event consumer in [rehearsal](../e2e/flows/rehearsal.mjs) to catch accidental interception.
+
 ### Q2. Reconstruct a job
 
-- Extend [revision reconstruction](../e2e/flows/qa-revision.mjs) to legacy controls, multiple
+- Extend [revision reconstruction](../e2e/flows/qa-revision.mjs) to parameter edits, multiple
   revisions and repairs that overwrite the same file. Require evidence for each intermediate
   write. Keep [candidate validation](../scripts/debug/creation.mjs) separate from reconstruction.
 - Compare running behavior beyond startup. Require explicit agreement to lower fidelity when

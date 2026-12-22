@@ -16,6 +16,27 @@ for inspiration. Help streamers create original bits with their own assets and b
 - Prefer a browser source for audience graphics. Request OBS control only for actions that
   need to change OBS itself.
 
+## Configuration is a public interface
+
+Let each goof expose only what the streamer should be able to change. A goof can have
+zero settings, zero configurable triggers and zero manual actions, even when it runs continuously.
+
+- **Settings** supply persistent defaults such as difficulty, assets and voices.
+- **Actions** name things the goof can do. Give each parameter a useful default and safe bounds.
+  In [Tomato Throw](../goofs/tomato-throw/), throwing two tomatoes is a count, not a new action.
+- **Triggers** decide when to invoke an action. Let different triggers supply different values
+  and let the streamer try each privately before going live.
+- **Internal logic** owns gameplay, conditions, timing, direct event handling and rendering.
+  Keep [generated logic](../packages/goof-sdk/src/logic.ts) free to implement the idea within
+  host limits, including interactions that would be awkward to describe as a list of actions.
+
+Let the builder propose the interface and Rune present it consistently. Edit values and bindings
+locally. Use “Ask for a change” for new behavior. Keep the approved behavior, runtime grants and
+one-shot arming independent. Pin choices to a run; apply edits to new rehearsals and fresh starts.
+
+Start with fixed arguments. Treat event-derived values, dynamic targets, multiple effects and
+shared conditions as future extensions. A working game or tool is the goal, not a programming editor.
+
 ## Visual direction
 
 Use OpenCode as inspiration for desktop chrome. Keep shared foundations consistent across
@@ -28,16 +49,10 @@ Streamers should be able to inspect prompts, personalize their workspace and sha
 goofs. Preserve local edits across app and library updates. Managed service value comes from
 convenience, billing and curation. Keep Managed vendor credentials on the server.
 
-## Future work
+## Studio verification and remaining work
 
-These are product goals, not a feature list. Prioritize reliable creation and runtime behavior
-before a broad visual polish pass. Remove delivered work from this section as scenarios cover it.
-
-### Studio roadmap
-
-Track [Studio](../apps/desktop/src/rune_ui/screens/studio.rs) in this order. Check off each
-step after exercising it in a disposable profile. Keep per-goof spending UI out of this scope.
-Start at the first open step. Record its verification command and remaining blockers here.
+Check [Studio](../apps/desktop/src/rune_ui/screens/studio.rs) in a disposable profile. Treat open
+checks as goals and use the linked flows for current coverage. Keep per-goof spending UI out of scope.
 
 Start with [Tomato Throw](../goofs/tomato-throw/) and run `node e2e/run.mjs tomato-studio`.
 Follow [the Studio flow](../e2e/flows/tomato-studio.mjs) from first setup through a private
@@ -160,6 +175,8 @@ such as a two-axis picker, demonstrate the missing behavior before extending the
 - Isolate rehearsal state, events and outputs per session. Simulate external actions and
   paid calls. Keep live overlays, permissions, arming and running instances untouched.
   Start live explicitly with fresh state.
+
+## Future work
 
 ### Creative conversation
 
