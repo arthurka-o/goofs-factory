@@ -83,7 +83,7 @@ const compilePanelMethod: MethodHandler = async (params) => {
       expected: "panel.tsx",
     });
   }
-  const compiled = compilePanelFile(panelFile);
+  const compiled = compilePanelFile(panelFile, dir);
   return {
     ok: compiled.diagnostics.every((item) => item.severity !== "error"),
     tree: compiled.tree,

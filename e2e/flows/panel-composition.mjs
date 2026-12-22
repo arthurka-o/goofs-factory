@@ -26,6 +26,10 @@ export default async function run() {
     const panel = await d.rpc("panel.compile", { goofId });
     const nodes = panel.manifest.tree.nodes;
     assert(nodes.every(n => n.kind.startsWith("ui.")), "only primitives reach the host");
+    assert(
+      nodes.some(n => n.kind === "ui.button" && n.props.image === "sun" && n.props.variant === "tile"),
+      "a bundled image alias backs a tile action",
+    );
     assertEqual(nodes.filter(n => n.kind === "ui.toggle").length, 2, "both bingo cells expanded");
     assertEqual(nodes.filter(n => n.props.action?.$action === "action.pick").length, 1, "one reusable row template");
     await d.rpc("instances.create", { goofId, id: "composition", name: "Composition run" });
@@ -115,8 +119,8 @@ export default async function run() {
 export default function Panel() {
   return <ui.screen title="Panel Composition">
     <ui.row>
-      <ui.button label="Compact pad" action="action.pad_1" variant="compact" />
-      <ui.button label="Tile pad" action="action.pad_2" variant="tile" />
+      <ui.button label="Compact pad" action="action.pad_1" variant="compact" image="sun" />
+      <ui.button label="Tile pad" action="action.pad_2" variant="tile" image="moon" />
       <ui.button label="Clear" action="action.clear" variant="destructive" />
     </ui.row>
     <ui.text bind="state.clip" />
@@ -136,6 +140,7 @@ export default function Panel() {
     const compactButton = button(compactPanel, "Compact pad");
     const tileButton = button(compactPanel, "Tile pad");
     assert(compactButton.rect[3] < tileButton.rect[3], "compact and tile variants select distinct panel templates");
+    assertNoOverflow(compactPanel, "image-backed tiles");
     const hidden = compactPanel.panelShortcuts.find(item => item.action === "action.mark_a");
     assert(hidden && !button(compactPanel, "Hidden toggle"), "hidden ancestors reserve but hide shortcuts");
     const ignored = await d.rpc("ui.key", { key: hidden.spec });
@@ -159,6 +164,11 @@ export default function Panel() {
       ["fragment budget", 'export default function Panel() { return <ui.row><>' + "<ui.text />".repeat(65) + '</></ui.row>; }'],
       ["out of scope", 'export default function Panel() { return <ui.text bind="item.name" />; }'],
       ["expanded budget", 'export default function Panel() { return <ui.list repeat="state.players" maxItems={64}><ui.row><ui.text /><ui.text /><ui.text /></ui.row></ui.list>; }'],
+      ["image URL", 'export default function Panel() { return <ui.screen><ui.button label="Bad" action="action.pad_1" image="https://example.com/sun.png" /></ui.screen>; }'],
+      ["image path", 'export default function Panel() { return <ui.screen><ui.button label="Bad" action="action.pad_1" image="assets/sun.png" /></ui.screen>; }'],
+      ["image traversal", 'export default function Panel() { return <ui.screen><ui.button label="Bad" action="action.pad_1" image="../sun.png" /></ui.screen>; }'],
+      ["missing image", 'export default function Panel() { return <ui.screen><ui.button label="Bad" action="action.pad_1" image="missing" /></ui.screen>; }'],
+      ["bound image", 'export default function Panel() { return <ui.screen><ui.button label="Bad" action="action.pad_1" image={{ $bind: "state.clip" }} /></ui.screen>; }'],
     ]) {
       writeFileSync(join(dir, "panel.tsx"), 'import { ui } from "@goofs/goof-sdk";\n' + body);
       const rejected = await d.rpc("panel.compile", { goofId }).then(() => null, error => error);

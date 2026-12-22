@@ -1,3 +1,5 @@
+import { lstatSync, readdirSync } from "node:fs";
+import { dirname, join } from "node:path";
 import ts from "typescript";
 
 import { collectModuleConsts, evaluateJson, getDefaultExport, parseSource, positionOf } from "./ast";
@@ -25,9 +27,69 @@ export const MAX_PANEL_DEPTH = 16;
 export const MAX_PANEL_CHILDREN = 64;
 export const MAX_PANEL_PROPS = 24;
 export const MAX_PANEL_STRING = 1024;
+export const MAX_PANEL_IMAGE_BYTES = 8 * 1024 * 1024;
 
 const STATE_PATH_PATTERN = /^state\.[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)*$/;
 const ACTION_PATH_PATTERN = /^action\.[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)*$/;
+const IMAGE_ALIAS_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const IMAGE_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".svg"]);
+
+/** Whether a literal panel image prop names a safe bundled alias. */
+export function validPanelImageAlias(value: string): boolean {
+  return IMAGE_ALIAS_PATTERN.test(value) && !value.includes("..");
+}
+
+/** Bundled image aliases from the fixed assets directory; no paths or URLs are authored. */
+export function panelImageAliases(root: string): Set<string> {
+  const aliases = new Set<string>();
+  const assets = join(root, "assets");
+  try {
+    const meta = lstatSync(assets);
+    if (meta.isSymbolicLink() || !meta.isDirectory()) return aliases;
+  } catch {
+    return aliases;
+  }
+  const stack: Array<{ dir: string; depth: number }> = [{ dir: assets, depth: 0 }];
+  while (stack.length > 0) {
+    const current = stack.pop()!;
+    let entries;
+    try {
+      entries = readdirSync(current.dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    entries.sort((left, right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0));
+    for (const entry of entries) {
+      const full = join(current.dir, entry.name);
+      if (entry.isSymbolicLink()) continue;
+      if (entry.isDirectory()) {
+        if (current.depth < 8) stack.push({ dir: full, depth: current.depth + 1 });
+        continue;
+      }
+      if (!entry.isFile()) continue;
+      const dot = entry.name.lastIndexOf(".");
+      if (dot <= 0) continue;
+      const extension = entry.name.slice(dot).toLowerCase();
+      if (!IMAGE_EXTENSIONS.has(extension)) continue;
+      let size = 0;
+      try {
+        size = lstatSync(full).size;
+      } catch {
+        continue;
+      }
+      if (size <= 0 || size > MAX_PANEL_IMAGE_BYTES) continue;
+      const stem = entry.name.slice(0, dot);
+      for (const alias of [entry.name, stem]) {
+        if (validPanelImageAlias(alias)) aliases.add(alias);
+      }
+    }
+  }
+  return aliases;
+}
+
+export interface CompilePanelOptions {
+  imageAliases?: ReadonlySet<string>;
+}
 
 export interface PanelNode {
   id: string;
@@ -123,6 +185,7 @@ interface CompileContext {
   binds: Set<string>;
   actions: Set<string>;
   consts: Map<string, ts.Expression>;
+  imageAliases?: ReadonlySet<string>;
 }
 
 function kindOf(tagName: ts.JsxTagNameExpression): PanelKind | undefined {
@@ -306,6 +369,26 @@ function lowerElement(
       }
       context.actions.add(descriptor.action);
     }
+    if (name === "image") {
+      if (typeof value !== "string" || !validPanelImageAlias(value)) {
+        context.diagnostics.push(
+          diagnostic("panel_image_alias", "image must be a literal bundled image alias, without URLs or paths", {
+            path: context.path,
+            expected: "bundled alias under assets/",
+          }),
+        );
+        continue;
+      }
+      if (context.imageAliases && !context.imageAliases.has(value)) {
+        context.diagnostics.push(
+          diagnostic("panel_image_alias", "image alias is not a bundled image: " + value, {
+            path: context.path,
+            expected: "bundled image under assets/",
+          }),
+        );
+        continue;
+      }
+    }
     if (typeof value === "string" && Array.from(value).length > MAX_PANEL_STRING) {
       context.diagnostics.push(
         diagnostic("panel_prop_size", "prop '" + name + "' is longer than " + MAX_PANEL_STRING + " characters", {
@@ -482,6 +565,7 @@ function returnedJsx(
 export function compilePanelSource(
   sf: ts.SourceFile,
   filePath: string,
+  options: CompilePanelOptions = {},
 ): CompilePanelResult {
   const diagnostics: Diagnostic[] = [];
   const context: CompileContext = {
@@ -496,6 +580,7 @@ export function compilePanelSource(
     stack: [],
     budget: { remaining: MAX_PANEL_NODES * 4, nodes: 0 },
     copies: 0,
+    imageAliases: options.imageAliases,
   };
 
   const exported = getDefaultExport(sf);
@@ -565,8 +650,10 @@ export function compilePanelSource(
   return { tree, capabilities, diagnostics };
 }
 
-export function compilePanelFile(filePath: string): CompilePanelResult {
+export function compilePanelFile(filePath: string, rootDir?: string): CompilePanelResult {
   const text = normalizeText(readText(filePath));
   const sf = parseSource(filePath, text, "tsx");
-  return compilePanelSource(sf, filePath);
+  return compilePanelSource(sf, filePath, {
+    imageAliases: panelImageAliases(rootDir ?? dirname(filePath)),
+  });
 }

@@ -749,7 +749,7 @@ var PANEL_NODE_PROPS = {
   "ui.card": ["id", "title", "subtitle", "tone", "visible"],
   "ui.text": ["id", "value", "bind", "tone", "size", "visible"],
   "ui.stat": ["id", "label", "value", "bind", "unit", "tone", "visible"],
-  "ui.button": ["id", "label", "action", "variant", "tone", "value", "disabled", "visible"],
+  "ui.button": ["id", "label", "action", "variant", "tone", "value", "disabled", "image", "visible"],
   "ui.toggle": ["id", "label", "bind", "value", "tone", "action", "visible"],
   "ui.slider": ["id", "label", "bind", "min", "max", "step", "action", "visible"],
   "ui.select": ["id", "label", "bind", "options", "action", "visible"],
@@ -1394,6 +1394,8 @@ function extensionOf(path) {
 }
 
 // src/compilePanel.ts
+import { lstatSync, readdirSync as readdirSync3 } from "node:fs";
+import { dirname as dirname4, join as join3 } from "node:path";
 import ts4 from "typescript";
 
 // src/canonical.ts
@@ -1422,8 +1424,60 @@ var MAX_PANEL_DEPTH = 16;
 var MAX_PANEL_CHILDREN = 64;
 var MAX_PANEL_PROPS = 24;
 var MAX_PANEL_STRING = 1024;
+var MAX_PANEL_IMAGE_BYTES = 8 * 1024 * 1024;
 var STATE_PATH_PATTERN = /^state\.[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)*$/;
 var ACTION_PATH_PATTERN = /^action\.[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)*$/;
+var IMAGE_ALIAS_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+var IMAGE_EXTENSIONS = /* @__PURE__ */ new Set([".png", ".jpg", ".jpeg", ".svg"]);
+function validPanelImageAlias(value) {
+  return IMAGE_ALIAS_PATTERN.test(value) && !value.includes("..");
+}
+function panelImageAliases(root) {
+  const aliases = /* @__PURE__ */ new Set();
+  const assets = join3(root, "assets");
+  try {
+    const meta = lstatSync(assets);
+    if (meta.isSymbolicLink() || !meta.isDirectory()) return aliases;
+  } catch {
+    return aliases;
+  }
+  const stack = [{ dir: assets, depth: 0 }];
+  while (stack.length > 0) {
+    const current = stack.pop();
+    let entries;
+    try {
+      entries = readdirSync3(current.dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    entries.sort((left, right) => left.name < right.name ? -1 : left.name > right.name ? 1 : 0);
+    for (const entry of entries) {
+      const full = join3(current.dir, entry.name);
+      if (entry.isSymbolicLink()) continue;
+      if (entry.isDirectory()) {
+        if (current.depth < 8) stack.push({ dir: full, depth: current.depth + 1 });
+        continue;
+      }
+      if (!entry.isFile()) continue;
+      const dot = entry.name.lastIndexOf(".");
+      if (dot <= 0) continue;
+      const extension = entry.name.slice(dot).toLowerCase();
+      if (!IMAGE_EXTENSIONS.has(extension)) continue;
+      let size = 0;
+      try {
+        size = lstatSync(full).size;
+      } catch {
+        continue;
+      }
+      if (size <= 0 || size > MAX_PANEL_IMAGE_BYTES) continue;
+      const stem = entry.name.slice(0, dot);
+      for (const alias of [entry.name, stem]) {
+        if (validPanelImageAlias(alias)) aliases.add(alias);
+      }
+    }
+  }
+  return aliases;
+}
 function panelComponents(sf) {
   const components = /* @__PURE__ */ new Map();
   for (const fn of sf.statements) {
@@ -1635,6 +1689,26 @@ function lowerElement(element, children, context2, depth) {
       }
       context2.actions.add(descriptor.action);
     }
+    if (name === "image") {
+      if (typeof value !== "string" || !validPanelImageAlias(value)) {
+        context2.diagnostics.push(
+          diagnostic("panel_image_alias", "image must be a literal bundled image alias, without URLs or paths", {
+            path: context2.path,
+            expected: "bundled alias under assets/"
+          })
+        );
+        continue;
+      }
+      if (context2.imageAliases && !context2.imageAliases.has(value)) {
+        context2.diagnostics.push(
+          diagnostic("panel_image_alias", "image alias is not a bundled image: " + value, {
+            path: context2.path,
+            expected: "bundled image under assets/"
+          })
+        );
+        continue;
+      }
+    }
     if (typeof value === "string" && Array.from(value).length > MAX_PANEL_STRING) {
       context2.diagnostics.push(
         diagnostic("panel_prop_size", "prop '" + name + "' is longer than " + MAX_PANEL_STRING + " characters", {
@@ -1796,7 +1870,7 @@ function returnedJsx(fn) {
   }
   return void 0;
 }
-function compilePanelSource(sf, filePath) {
+function compilePanelSource(sf, filePath, options = {}) {
   const diagnostics = [];
   const context2 = {
     path: filePath,
@@ -1809,7 +1883,8 @@ function compilePanelSource(sf, filePath) {
     args: /* @__PURE__ */ new Map(),
     stack: [],
     budget: { remaining: MAX_PANEL_NODES * 4, nodes: 0 },
-    copies: 0
+    copies: 0,
+    imageAliases: options.imageAliases
   };
   const exported = getDefaultExport(sf);
   if (!exported) {
@@ -1872,10 +1947,12 @@ function compilePanelSource(sf, filePath) {
   };
   return { tree, capabilities, diagnostics };
 }
-function compilePanelFile(filePath) {
+function compilePanelFile(filePath, rootDir) {
   const text = normalizeText(readText(filePath));
   const sf = parseSource(filePath, text, "tsx");
-  return compilePanelSource(sf, filePath);
+  return compilePanelSource(sf, filePath, {
+    imageAliases: panelImageAliases(rootDir ?? dirname4(filePath))
+  });
 }
 
 // src/generateDraft.ts
@@ -2818,7 +2895,7 @@ function validateGoof(dir) {
   }
   let panel = null;
   if (files.panel && fileExists(files.panel)) {
-    const compiled = compilePanelFile(files.panel);
+    const compiled = compilePanelFile(files.panel, dir);
     diagnostics.push(...compiled.diagnostics);
     if (compiled.tree) {
       panel = { tree: compiled.tree, capabilities: compiled.capabilities };
@@ -2917,7 +2994,7 @@ var compilePanelMethod = async (params) => {
       expected: "panel.tsx"
     });
   }
-  const compiled = compilePanelFile(panelFile);
+  const compiled = compilePanelFile(panelFile, dir);
   return {
     ok: compiled.diagnostics.every((item) => item.severity !== "error"),
     tree: compiled.tree,

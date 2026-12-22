@@ -148,10 +148,14 @@ fn media_picker(
     let key = format!("{}:{}:{}", setup.goof, setup.tree, field.id);
     let open = state.input_text("media.open") == key;
     let group = field.group.as_str();
-    let (label, ext) = if group == "audio" {
-        ("Choose audio", "wav")
+    let (label, extensions, format): (&str, &[&str], &str) = if group == "audio" {
+        ("Choose audio", &["wav", "mp3"], "16-bit PCM WAV or MP3")
     } else {
-        ("Choose image", "png")
+        (
+            "Choose image",
+            &["png", "jpg", "jpeg"],
+            "Static PNG or JPEG",
+        )
     };
     let selected = setup.replacement(field);
     let current = setup
@@ -198,7 +202,7 @@ fn media_picker(
     let choose = import.clone();
     let busy = state.is_pending("import-media");
     let options = rune::FileDialogOptions::new()
-        .filter(label, &[ext])
+        .filter(label, extensions)
         .add_to_recent(false);
     let browse = neutral_button_state(pal, "Browse files…", busy)
         .disabled(busy)
@@ -230,11 +234,6 @@ fn media_picker(
             *s.input_mut("media.path") = Default::default();
             import(s, path);
         });
-    let format = if group == "audio" {
-        "16-bit PCM WAV"
-    } else {
-        "Static PNG"
-    };
     let help = format!(
         "{format} · up to 8 MiB. Import saves a local copy. Select a bundled option to restore it."
     );

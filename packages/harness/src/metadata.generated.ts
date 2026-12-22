@@ -110,7 +110,7 @@ export const PANEL_NODE_PROPS: Readonly<Record<PanelNodeKind, readonly string[]>
   "ui.card": ["id", "title", "subtitle", "tone", "visible"],
   "ui.text": ["id", "value", "bind", "tone", "size", "visible"],
   "ui.stat": ["id", "label", "value", "bind", "unit", "tone", "visible"],
-  "ui.button": ["id", "label", "action", "variant", "tone", "value", "disabled", "visible"],
+  "ui.button": ["id", "label", "action", "variant", "tone", "value", "disabled", "image", "visible"],
   "ui.toggle": ["id", "label", "bind", "value", "tone", "action", "visible"],
   "ui.slider": ["id", "label", "bind", "min", "max", "step", "action", "visible"],
   "ui.select": ["id", "label", "bind", "options", "action", "visible"],

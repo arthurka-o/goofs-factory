@@ -94,7 +94,7 @@ const panelNodes: readonly PanelNodeSpec[] = [
   { kind: "ui.card", allowed: ["id", "title", "subtitle", "tone"], required: [], leaf: false },
   { kind: "ui.text", allowed: ["id", "value", "bind", "tone", "size"], required: [], leaf: true },
   { kind: "ui.stat", allowed: ["id", "label", "value", "bind", "unit", "tone"], required: ["label"], leaf: true },
-  { kind: "ui.button", allowed: ["id", "label", "action", "variant", "tone", "value", "disabled"], required: ["label", "action"], leaf: true },
+  { kind: "ui.button", allowed: ["id", "label", "action", "variant", "tone", "value", "disabled", "image"], required: ["label", "action"], leaf: true },
   { kind: "ui.toggle", allowed: ["id", "label", "bind", "value", "tone", "action"], required: [], leaf: true },
   { kind: "ui.slider", allowed: ["id", "label", "bind", "min", "max", "step", "action"], required: [], leaf: true },
   { kind: "ui.select", allowed: ["id", "label", "bind", "options", "action"], required: [], leaf: true },

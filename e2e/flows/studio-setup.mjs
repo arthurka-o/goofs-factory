@@ -207,6 +207,25 @@ export default function Panel() {
     await click("Check settings");
     const restored = await screen("bundled assignment restored", s => button(s, "chime"));
     assert(!restored.texts.includes("Using Fanfare"), "removed media cannot stay assigned");
+    const personal = join(repoRoot, "e2e", "fixtures", "personal-media");
+    if (button(restored, "Choose audio")) await click("Choose audio");
+    await importPath(join(personal, "note.mp3"));
+    await screen("MP3 assigned", s => s.texts.includes("Using note"));
+    await click("Close library");
+    await click("Choose image");
+    await importPath(join(personal, "red.jpg"));
+    await screen("JPEG assigned", s => s.texts.includes("Using red"));
+    await click("Rehearse");
+    await click("Begin rehearsal");
+    const converted = await screen("converted assignments", s => s.rehearsal?.controls?.cue === "chime");
+    const normalized = await config(converted.rehearsal.id, key);
+    const audio = await bytes(normalized.assets.chime);
+    const picture = await bytes(normalized.assets.sun);
+    assert(audio.toString("ascii", 0, 4) === "RIFF" && audio.toString("ascii", 8, 12) === "WAVE" &&
+      audio.readUInt16LE(34) === 16 && audio.length > 10000 && !audio.includes("synthetic-private-title"),
+      "MP3 is decoded to PCM without the source title");
+    assert(picture.toString("ascii", 1, 4) === "PNG" && picture.readUInt32BE(16) === 32 &&
+      picture.readUInt32BE(20) === 24, "JPEG is converted to a 32 × 24 PNG");
   } finally {
     await browser?.close();
     await d.close();
