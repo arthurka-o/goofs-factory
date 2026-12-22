@@ -236,7 +236,7 @@ impl GoofService {
         let panels = PanelStore::new(storage.clone());
         let locks = Locks::default();
         let pipeline = Arc::new(Pipeline {
-            launcher: SidecarLauncher::resolve(&paths.resources, &paths.workspace),
+            launcher: SidecarLauncher::resolve(&paths),
             surface: resolve_surface(&paths.resources),
             test_host: hooks.test_host.clone(),
             extensions: extensions.clone(),

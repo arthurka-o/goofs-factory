@@ -68,9 +68,9 @@ try {
 } catch {}
 const platformPackage = "@esbuild/" + process.platform + "-" + process.arch;
 const platformPackageName = platformPackage.split("/")[1];
-const esbuildBinary = process.platform === "win32" ? "esbuild.exe" : "esbuild";
+const esbuildBinary = process.platform === "win32" ? "esbuild.exe" : join("bin", "esbuild");
 const nodeTarget = process.platform === "win32" ? join("node", "node.exe") : join("node", "bin", "node");
-const esbuildTarget = join("node_modules", platformPackage, "bin", esbuildBinary);
+const esbuildTarget = join("node_modules", platformPackage, esbuildBinary);
 function runnable(target) {
   try {
     accessSync(join(out, target), constants.X_OK);
@@ -80,7 +80,7 @@ function runnable(target) {
   }
 }
 const esbuildRoot = dirname(realpathSync(join(repoRoot, "node_modules", "esbuild")));
-if (!existsSync(join(esbuildRoot, "@esbuild", platformPackageName, "bin", esbuildBinary))) {
+if (!existsSync(join(esbuildRoot, "@esbuild", platformPackageName, esbuildBinary))) {
   throw new Error("missing esbuild binary for " + platformPackage + "; run pnpm install on this platform");
 }
 for (const keyName of ["library.pub", "update.pub"]) {

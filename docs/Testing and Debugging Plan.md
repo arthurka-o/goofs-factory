@@ -113,9 +113,12 @@ stage durations include waits. Check invalid, absent and measured-zero cache rep
 
 ## Release readiness
 
-- At external testing, restore Linux, macOS and Windows package builds and smoke tests in
-  [cross-os.yml](../.github/workflows/cross-os.yml). Verify artifact digests before signing and
-  publishing. Rehearse a staged release and rollback with limited publishing permissions.
+- Run [cross-os.yml](../.github/workflows/cross-os.yml) for the Windows x64 portable build.
+  Check the [packaged startup smoke](../e2e/windows-package.mjs), then extract the artifact on a
+  clean Windows machine and rehearse Tomato Throw. Verify OBS and Twitch separately.
+- Restore Linux and macOS package checks before external testing on those platforms.
+  Verify artifact digests before signing and publishing. Rehearse a staged release and rollback
+  with limited publishing permissions.
 - At release hardening, schedule the long runner soak in [nightly.yml](../.github/workflows/nightly.yml).
 
 ## Development iteration baseline

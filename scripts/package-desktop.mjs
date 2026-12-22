@@ -67,6 +67,13 @@ function writeAppRun(path) {
   writeFileSync(path, lines.join("\n") + "\n", { mode: 0o755 });
 }
 
+function copyOverlay(overlay) {
+  mkdirSync(overlay, { recursive: true });
+  for (const asset of ["assets.json", "shell.js", "pixi.backend.js"]) {
+    cpSync(join(repoRoot, "packages", "overlay-runtime", "dist", asset), join(overlay, asset));
+  }
+}
+
 function packageAppImage() {
   const arch = process.arch === "arm64" ? "aarch64" : "x86_64";
   const appDir = mkdtempSync(join(tmpdir(), "goofs-appdir-"));
@@ -82,11 +89,7 @@ function packageAppImage() {
       const helper = join(dirname(binary), "goofs-preview");
       cpSync(helper, join(appDir, "usr", "bin", "goofs-preview"));
     }
-    const overlay = join(appDir, "usr", "share", "goofs-factory", "overlay");
-    mkdirSync(overlay);
-    for (const asset of ["assets.json", "shell.js", "pixi.backend.js"]) {
-      cpSync(join(repoRoot, "packages", "overlay-runtime", "dist", asset), join(overlay, asset));
-    }
+    copyOverlay(join(appDir, "usr", "share", "goofs-factory", "overlay"));
     cpSync(resources, join(appDir, "usr", "share", "goofs-factory", "resources"), {
       recursive: true,
       dereference: true,
@@ -127,6 +130,11 @@ if (process.platform === "linux") {
 const binaryName = process.platform === "win32" ? "goofs-factory.exe" : "goofs-factory";
 cpSync(binary, join(out, binaryName));
 cpSync(resources, join(out, "resources"), { recursive: true, dereference: true });
+if (process.platform === "win32") {
+  copyOverlay(join(out, "resources", "overlay"));
+  process.stderr.write("package: wrote " + out + " (win32-" + process.arch + ")\n");
+  process.exit(0);
+}
 mkdirSync(join(out, "share", "applications"), { recursive: true });
 mkdirSync(join(out, "share", "icons"), { recursive: true });
 cpSync(join(repoRoot, "packaging", "goofs-factory.desktop"), join(out, "share", "applications", "goofs-factory.desktop"));

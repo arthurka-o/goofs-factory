@@ -250,12 +250,23 @@ pub fn confined_command(
             .arg(&heap)
             .arg(&script)
             .env_clear()
-            .env("PATH", "/usr/bin:/bin")
             .env("HOME", &scratch)
             .env("TMPDIR", &scratch)
             .env("GOOFS_SCRATCH_DIR", &scratch)
             .env("NO_COLOR", "1")
             .env("NODE_NO_WARNINGS", "1");
+        #[cfg(windows)]
+        {
+            let system = std::env::var_os("SystemRoot").ok_or("SystemRoot is not set")?;
+            command
+                .env("PATH", Path::new(&system).join("System32"))
+                .env("SystemRoot", system)
+                .env("USERPROFILE", &scratch)
+                .env("TEMP", &scratch)
+                .env("TMP", &scratch);
+        }
+        #[cfg(not(windows))]
+        command.env("PATH", "/usr/bin:/bin");
         command
     };
     command

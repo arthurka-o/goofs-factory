@@ -229,7 +229,8 @@ pub struct SidecarLauncher {
 
 impl SidecarLauncher {
     /// Resolves the pinned node, sidecar script, authoring packages and confinement binds.
-    pub fn resolve(resources: &Path, workspace: &Path) -> Self {
+    pub fn resolve(profile: &crate::core::ProfilePaths) -> Self {
+        let resources = &profile.resources;
         let paths = HarnessPaths::resolve(resources);
         let mut binds = Vec::new();
         let mut bind = |path: &Path, writable: bool| {
@@ -247,20 +248,18 @@ impl SidecarLauncher {
             &resources.join("harness/node_modules/@types/react-dom"),
             false,
         );
-        bind(workspace, false);
-        if let Some(root) = resources.parent() {
-            for (name, writable) in [
-                ("candidates", true),
-                ("instances", true),
-                ("scratch", true),
-                ("imports", true),
-                ("extensions", true),
-                ("backups", true),
-            ] {
-                let path = root.join(name);
-                let _ = std::fs::create_dir_all(&path);
-                bind(&path, writable);
-            }
+        bind(&profile.workspace, false);
+        for name in [
+            "candidates",
+            "instances",
+            "scratch",
+            "imports",
+            "extensions",
+            "backups",
+        ] {
+            let path = profile.root.join(name);
+            let _ = std::fs::create_dir_all(&path);
+            bind(&path, true);
         }
         for path in [
             &paths.sdk,

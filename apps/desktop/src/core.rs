@@ -51,7 +51,7 @@ impl ProfilePaths {
         Ok(Self {
             database: root.join(DATABASE_FILE_NAME),
             service_file: root.join(SERVICE_FILE_NAME),
-            resources: root.join("resources"),
+            resources: resource_dir(&root)?,
             scratch: root.join("scratch"),
             secrets: root.join("secrets.json"),
             workspace,
@@ -470,6 +470,26 @@ pub(crate) fn profile_root(profile: Option<&Path>) -> Result<PathBuf> {
     }
 }
 
+fn resource_dir(root: &Path) -> Result<PathBuf> {
+    #[cfg(windows)]
+    if let Some(dir) = std::env::current_exe()?.parent() {
+        let bundled = dir.join("resources");
+        if bundled.is_dir() {
+            return Ok(bundled);
+        }
+    }
+    Ok(root.join("resources"))
+}
+
+#[cfg(windows)]
+fn default_profile_dir() -> Result<PathBuf> {
+    Ok(
+        PathBuf::from(std::env::var_os("LOCALAPPDATA").context("LOCALAPPDATA is not set")?)
+            .join("Goofs Factory"),
+    )
+}
+
+#[cfg(not(windows))]
 fn default_profile_dir() -> Result<PathBuf> {
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
@@ -478,10 +498,9 @@ fn default_profile_dir() -> Result<PathBuf> {
 }
 
 fn default_workspace_dir() -> Result<PathBuf> {
-    let home = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .context("HOME is not set")?;
-    Ok(home.join("Goofs"))
+    let key = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    let home = std::env::var_os(key).with_context(|| format!("{key} is not set"))?;
+    Ok(PathBuf::from(home).join("Goofs"))
 }
 
 fn load_config(path: &Path) -> Result<AppConfig> {
