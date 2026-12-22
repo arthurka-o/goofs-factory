@@ -616,6 +616,7 @@ impl Worker {
         for instance in &mut snapshot.instances {
             instance.stream_stop_armed = instances.stream_stop_armed(&instance.id);
             instance.can_arm_stream_stop = instances.can_arm_stream_stop(&instance.id);
+            instance.feedback = instances.feedback(&instance.id);
             instance.placement = self.state.services().obs.placement_view(&instance.id);
         }
         if snapshot

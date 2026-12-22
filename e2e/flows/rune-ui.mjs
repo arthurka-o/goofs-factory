@@ -513,6 +513,11 @@ export default async function run() {
     const stopStudio = await clickWait("UI Stream Stop", (snap) => snap.screen === "Goof Studio" && snap.focus.instanceId === "ui-stream-stop" && stopRow(snap)?.canArmStreamStop === true && snap.elements.some((element) => element.testId === "stream-stop-arm") ? snap : null, "the stream stop instance opens its Studio");
     assert(stopStudio.elements.some((element) => element.testId === "stream-stop-arm") && stopStudio.texts.includes("Stream stop is not armed"), "the Studio offers to arm stream stop for a granted goof");
     assertA11y(stopStudio, "Stream stop Studio");
+    await desktop.rpc("instances.event", { instanceId: "ui-stream-stop", event: { type: "chat", user: "viewer", text: "obs-stop-secret" } });
+    const refused = await waitSnapshot(s => s.texts.some(t => t === "Last action: Stop OBS stream · Not armed" ||
+      t === "Last action: Stop OBS stream · Read only") ? s : null, "Live explains a refused stream stop");
+    assert(refused.texts.includes("Last input: Chat message") && !refused.texts.join(" ").includes("obs-stop-secret"),
+      "Live gives feedback without revealing the trigger");
 
     await desktop.rpc("ui.click", { target: "testid:stream-stop-arm" });
     const armPrompt = await waitSnapshot((snap) => snap.confirm && snap.confirm.title === "Arm stream stop for this goof?" ? snap : null, "arm stream stop confirmation");
@@ -538,7 +543,7 @@ export default async function run() {
     await desktop.rpc("ui.setInput", { key: "practice.message", value: "obs-stop-secret" });
     const simulated = await clickWait("role:button:Send test message",
       snap => snap.rehearsal?.changes.includes("Would stop the OBS stream"), "simulate a stop while the live copy is armed");
-    assert(stopRow(simulated).streamStopArmed && stopRow(simulated).state.chats === 0, "simulation neither consumes the live arm nor sends live chat");
+    assert(stopRow(simulated).streamStopArmed && stopRow(simulated).state.chats === 1, "simulation neither consumes the live arm nor sends live chat");
     const ended = await clickWait("role:button:End rehearsal", snap => !snap.rehearsal, "end only the private copy");
     const liveTab = ended.elements.find(e => e.role === "button" && e.name === "Live");
     await clickWait("path:" + liveTab.path, snap => snap.elements.some(e => e.testId === "stream-stop-disarm"), "return to the armed instance");
@@ -561,6 +566,7 @@ export default async function run() {
     await desktop.rpc("instances.start", { instanceId: "ui-stream-stop" });
     const stopRestarted = await waitSnapshot((snap) => stopRow(snap)?.status === "running" ? snap : null, "the stream stop instance restarts");
     assert(stopRow(stopRestarted).streamStopArmed === false && stopRow(stopRestarted).canArmStreamStop === true, "restarting the instance starts disarmed and armable");
+    assert(!stopRestarted.texts.some(t => t.startsWith("Last action:")), "a restarted run begins with no previous action");
     assert(stopRestarted.texts.includes("Stream stop is not armed") && stopRestarted.elements.some((element) => element.testId === "stream-stop-arm"), "the Studio after restart shows the unarmed arm action");
 
     await desktop.rpc("ui.resize", { width: 900, height: 700 });

@@ -55,6 +55,14 @@ pub(super) fn live_chat(state: &Ui, pal: &Pal) -> El {
 pub(super) fn live_activity(pal: &Pal, instance: &InstanceRow) -> Option<El> {
     let mut out = titled_card(pal, "Live activity", None);
     let mut count = 0;
+    if let Some(input) = instance.feedback.input {
+        out = out.child(prose(pal, &format!("Last input: {input}")));
+        count += 1;
+    }
+    if let Some((action, status)) = instance.feedback.action {
+        out = out.child(prose(pal, &format!("Last action: {action} · {status}")));
+        count += 1;
+    }
     for (key, label) in [
         ("commands", "Commands received"),
         ("chats", "Chat messages seen"),
