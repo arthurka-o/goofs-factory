@@ -223,6 +223,7 @@ fn snapshot(rt: &mut Runtime<Ui>, wait_ms: u64) -> Value {
                 "path": element.path,
                 "role": element.role,
                 "label": element.label,
+                "description": element.description,
                 "accessibleName": element.accessible_name,
                 "name": element
                     .accessible_name
@@ -290,6 +291,7 @@ fn snapshot(rt: &mut Runtime<Ui>, wait_ms: u64) -> Value {
                 "role": element.role,
                 "testId": element.test_id,
                 "label": element.label,
+                "description": element.description,
                 "accessibleName": element.accessible_name,
                 "name": element
                     .accessible_name
@@ -443,6 +445,7 @@ fn snapshot(rt: &mut Runtime<Ui>, wait_ms: u64) -> Value {
     json!({
         "screen": ui.screen.label(),
         "palette": ui.palette,
+        "panelShortcuts": super::panel_actions::snapshot_shortcuts(ui),
         "paletteQuery": ui.palette_query.text,
         "paletteSelected": palette_selected,
         "paletteLabel": palette_label,
@@ -649,7 +652,10 @@ fn parse_key(key: &str) -> Result<KeyEvent, String> {
             mods: rune::Mods::SHIFT,
         }),
         _ => {
-            if let Some(chord) = normalized.strip_prefix("cmd+") {
+            if let Some(chord) = normalized
+                .strip_prefix("cmd+")
+                .or_else(|| normalized.strip_prefix("mod+"))
+            {
                 let mut chars = chord.chars();
                 if let (Some(ch), None) = (chars.next(), chars.next()) {
                     return Ok(KeyEvent {

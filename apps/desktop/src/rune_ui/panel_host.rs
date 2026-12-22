@@ -13,10 +13,11 @@ use crate::goofs::panel::{PanelStore, panel_manifest, parse_panel_tree, validate
 
 use super::Ui;
 use super::model::CoreCtx;
+use super::panel_actions::{self, ActionLayout, ActionStyle, ActionTemplate, PanelShortcut};
 use super::theme::{
     BADGE, CARD_RADIUS, H1, H2, H3, Pal, ROW_H, ROW_RADIUS, Tone, UI, UI_MED, UI_SMALL,
 };
-use super::widgets::Clickable;
+use super::widgets::{Clickable, keycap};
 
 /// Most panel bytes the host reads.
 pub const MAX_PANEL_BYTES: usize = 512 * 1024;
@@ -268,7 +269,7 @@ fn prop<'a>(node: &'a PanelUiNode, name: &str) -> Option<&'a PanelPropValue> {
     node.props.get(name)
 }
 
-fn literal_str(node: &PanelUiNode, name: &str) -> Option<String> {
+pub(super) fn literal_str(node: &PanelUiNode, name: &str) -> Option<String> {
     match prop(node, name)? {
         PanelPropValue::PanelPropValueMember0(value) => Some(value.clone()),
         PanelPropValue::PanelPropValueMember1(value) => Some(value.to_string()),
@@ -307,7 +308,7 @@ fn action_prop(node: &PanelUiNode, name: &str) -> Option<String> {
 }
 
 /// The action a node dispatches: its own prop first, then the node binding, then a control default.
-fn node_action(node: &PanelUiNode) -> Option<String> {
+pub(super) fn node_action(node: &PanelUiNode) -> Option<String> {
     action_prop(node, "action")
         .or_else(|| {
             node.binding
@@ -349,17 +350,29 @@ pub enum PanelTarget {
     Rehearsal(String),
 }
 
+pub(super) struct Bindings<'a> {
+    pub state: &'a Value,
+    pub item: Option<&'a Value>,
+}
+
 struct RenderCtx<'a> {
     ui: &'a Ui,
     pal: &'a Pal,
     by_id: &'a HashMap<&'a str, &'a PanelUiNode>,
-    item: Option<&'a Value>,
-    state: &'a Value,
+    bindings: Bindings<'a>,
     panel_id: &'a str,
     target: &'a PanelTarget,
+    shortcuts: &'a HashMap<String, PanelShortcut>,
 }
 
-impl<'a> RenderCtx<'a> {
+impl<'a> std::ops::Deref for RenderCtx<'a> {
+    type Target = Bindings<'a>;
+    fn deref(&self) -> &Self::Target {
+        &self.bindings
+    }
+}
+
+impl<'a> Bindings<'a> {
     fn resolve(&self, path: &str) -> Option<&'a Value> {
         let (root, rest) = path.split_once('.')?;
         let mut current = match root {
@@ -387,6 +400,39 @@ impl<'a> RenderCtx<'a> {
         literal_str(node, name)
     }
 
+    pub(super) fn button_payload(&self, node: &PanelUiNode) -> Option<Value> {
+        let value = match prop(node, "value")? {
+            PanelPropValue::PanelPropValueMember0(s) => Value::String(s.clone()),
+            PanelPropValue::PanelPropValueMember1(n) => json!(n),
+            PanelPropValue::PanelPropValueMember2(b) => Value::Bool(*b),
+            PanelPropValue::PanelPropValueMember3(b) => self.resolve(&b.bind)?.clone(),
+            _ => return None,
+        };
+        if !matches!(value, Value::String(_) | Value::Bool(_) | Value::Number(_)) {
+            return None;
+        }
+        Some(json!({"value":value}))
+    }
+
+    fn prop_bool(&self, node: &PanelUiNode, name: &str) -> Option<bool> {
+        if let Some(path) = bind_path(node, name) {
+            return self.resolve(&path).and_then(|value| value.as_bool());
+        }
+        literal_bool(node, name)
+    }
+
+    pub(super) fn visible(&self, node: &PanelUiNode) -> bool {
+        !node.props.contains_key("visible") || self.prop_bool(node, "visible") == Some(true)
+    }
+    pub(super) fn disabled(&self, node: &PanelUiNode, payload: &Option<Value>) -> bool {
+        (node.props.contains_key("disabled") && self.prop_bool(node, "disabled") != Some(false))
+            || (node.props.contains_key("value") && payload.is_none())
+            || self
+                .text_value(node, "label")
+                .is_none_or(|s| s.trim().is_empty())
+    }
+}
+impl<'a> RenderCtx<'a> {
     fn bound_text(&self, node: &PanelUiNode) -> Option<String> {
         let path = node_state_path(node)?;
         self.resolve(&path).map(value_text)
@@ -436,13 +482,6 @@ impl<'a> RenderCtx<'a> {
             return self.resolve(&path).and_then(|value| value.as_f64());
         }
         literal_num(node, name)
-    }
-
-    fn prop_bool(&self, node: &PanelUiNode, name: &str) -> Option<bool> {
-        if let Some(path) = bind_path(node, name) {
-            return self.resolve(&path).and_then(|value| value.as_bool());
-        }
-        literal_bool(node, name)
     }
 
     fn paint(&self, node: &PanelUiNode, name: &str, fallback: rune::Color) -> rune::Color {
@@ -516,7 +555,10 @@ impl<'a> RenderCtx<'a> {
                 return text("Each row needs a unique short text ID.").color(self.pal.danger_fg);
             };
             let scope = RenderCtx {
-                item: Some(item),
+                bindings: Bindings {
+                    item: Some(item),
+                    state: self.state,
+                },
                 ..*self
             };
             let row = col()
@@ -536,20 +578,6 @@ impl<'a> RenderCtx<'a> {
         out
     }
 
-    fn button_payload(&self, node: &PanelUiNode) -> Option<Value> {
-        let value = match prop(node, "value")? {
-            PanelPropValue::PanelPropValueMember0(s) => Value::String(s.clone()),
-            PanelPropValue::PanelPropValueMember1(n) => json!(n),
-            PanelPropValue::PanelPropValueMember2(b) => Value::Bool(*b),
-            PanelPropValue::PanelPropValueMember3(b) => self.resolve(&b.bind)?.clone(),
-            _ => return None,
-        };
-        if !matches!(value, Value::String(_) | Value::Bool(_) | Value::Number(_)) {
-            return None;
-        }
-        Some(json!({"value":value}))
-    }
-
     fn children_of(&self, node: &PanelUiNode, depth: usize) -> Vec<El> {
         node.children
             .iter()
@@ -564,7 +592,7 @@ impl<'a> RenderCtx<'a> {
         let Some(node) = self.by_id.get(id).copied() else {
             return el();
         };
-        if node.props.contains_key("visible") && self.prop_bool(node, "visible") != Some(true) {
+        if !self.visible(node) {
             return el();
         }
         if let Some(path) = bind_path(node, "repeat") {
@@ -595,7 +623,13 @@ impl<'a> RenderCtx<'a> {
                 }
                 out = align_items(out, literal_str(node, "align").as_deref());
                 out = justify(out, literal_str(node, "justify").as_deref());
-                if self.prop_bool(node, "wrap").unwrap_or(false) {
+                if self.prop_bool(node, "wrap").unwrap_or_else(|| {
+                    node.children.iter().any(|id| {
+                        self.by_id
+                            .get(id.as_str())
+                            .is_some_and(|child| child.kind == PanelNodeKind::UiButton)
+                    })
+                }) {
                     out = out.flex_wrap();
                 }
                 out.children(children)
@@ -735,29 +769,96 @@ impl<'a> RenderCtx<'a> {
             }
             PanelNodeKind::UiButton => {
                 let label = self.text_value(node, "label").unwrap_or_default();
+                let action = node_action(node);
                 let payload = self.button_payload(node);
-                let disabled = (node.props.contains_key("disabled")
-                    && self.prop_bool(node, "disabled") != Some(false))
-                    || (node.props.contains_key("value") && payload.is_none())
-                    || label.trim().is_empty();
+                let disabled = self.disabled(node, &payload);
                 let tone = self.tone(node);
-                let (fill, foreground) = match (tone, literal_str(node, "variant").as_deref()) {
-                    (Tone::Accent, _) | (_, Some("primary")) => (pal.accent, pal.text_contrast),
-                    (Tone::Danger, _) | (_, Some("danger")) => (pal.danger_bg, pal.danger_fg),
-                    (_, Some("ghost")) => (pal.layer1, pal.text),
-                    _ => (pal.button_neutral, tone.fg(pal)),
+                let template = ActionTemplate::for_node(node);
+                let pending = !disabled
+                    && action.as_ref().is_some_and(|action| {
+                        let key = panel_actions::action_key(
+                            self.target,
+                            self.panel_id,
+                            action,
+                            payload.as_ref(),
+                        );
+                        self.ui.is_pending(&key)
+                    });
+                let (fill, foreground) = match template.style {
+                    ActionStyle::Primary => (pal.accent, pal.text_contrast),
+                    ActionStyle::Destructive => (pal.danger_bg, pal.danger_fg),
+                    ActionStyle::Ghost => (pal.layer1, pal.text),
+                    ActionStyle::Secondary => (pal.button_neutral, tone.fg(pal)),
                 };
-                let mut element = row()
-                    .h(ROW_H)
-                    .px(11.0)
-                    .gap(6.0)
-                    .center_y()
-                    .radius(ROW_RADIUS)
-                    .fill(fill)
-                    .border(1.0, pal.border_base)
-                    .hover(pal.hover)
-                    .press(pal.pressed)
-                    .child(text(label.clone()).font(UI_MED).color(foreground));
+                let (fill, foreground) = if pending {
+                    (pal.layer3, pal.text_faint)
+                } else {
+                    (fill, foreground)
+                };
+                let shortcut = self.shortcuts.get(node.id.as_str());
+                let mut element = (match template.layout {
+                    ActionLayout::Compact | ActionLayout::Default => {
+                        let compact = template.layout == ActionLayout::Compact;
+                        let height = if compact { 24.0 } else { ROW_H };
+                        let padding = if compact { 8.0 } else { 11.0 };
+                        let gap = if compact { 4.0 } else { 6.0 };
+                        let font = if compact { UI_SMALL } else { UI_MED };
+                        let mut body = row()
+                            .h(height)
+                            .px(padding)
+                            .gap(gap)
+                            .center_y()
+                            .radius(ROW_RADIUS)
+                            .fill(fill)
+                            .border(1.0, pal.border_base)
+                            .hover(pal.hover)
+                            .press(pal.pressed)
+                            .child(text(label.clone()).font(font).color(foreground));
+                        if pending {
+                            body = body.child(text("…").font(font).color(pal.text_faint));
+                        }
+                        if let Some(shortcut) = shortcut {
+                            body = body.child(keycap(pal, &shortcut.label));
+                        }
+                        body
+                    }
+                    ActionLayout::Tile => {
+                        let mut body = col()
+                            .w(84.0)
+                            .h(64.0)
+                            .px(6.0)
+                            .py(6.0)
+                            .gap(4.0)
+                            .items_center()
+                            .justify_center()
+                            .radius(ROW_RADIUS)
+                            .fill(fill)
+                            .border(1.0, pal.border_base)
+                            .hover(pal.hover)
+                            .press(pal.pressed)
+                            .child(
+                                text(label.clone())
+                                    .font(UI_SMALL)
+                                    .color(foreground)
+                                    .w_full()
+                                    .align(rune::Align::Center)
+                                    .truncate(),
+                            );
+                        if shortcut.is_some() || pending {
+                            let mut footer = row().gap(4.0).items_center();
+                            if let Some(shortcut) = shortcut {
+                                footer = footer.child(keycap(pal, &shortcut.label));
+                            }
+                            if pending {
+                                footer =
+                                    footer.child(text("…").font(UI_SMALL).color(pal.text_faint));
+                            }
+                            body = body.child(footer);
+                        }
+                        body
+                    }
+                })
+                .busy(pending);
                 if disabled {
                     element = element
                         .role("button")
@@ -766,6 +867,9 @@ impl<'a> RenderCtx<'a> {
                         .opacity(0.5);
                 } else {
                     element = self.press(node, element, payload);
+                }
+                if let Some(shortcut) = shortcut {
+                    element = element.description(format!("Shortcut {}", shortcut.label));
                 }
                 element
             }
@@ -1110,14 +1214,19 @@ pub fn render(
         .iter()
         .map(|node| (node.id.as_str(), node))
         .collect();
+    let shortcuts: HashMap<String, PanelShortcut> =
+        panel_actions::shortcuts_for(ui, manifest, state)
+            .into_iter()
+            .map(|shortcut| (shortcut.node_id.clone(), shortcut))
+            .collect();
     let ctx = RenderCtx {
         ui,
         pal,
         by_id: &by_id,
-        item: None,
-        state,
+        bindings: Bindings { item: None, state },
         panel_id: manifest.panel_id.as_str(),
         target,
+        shortcuts: &shortcuts,
     };
     ctx.node(&manifest.tree.root_id, 0)
 }

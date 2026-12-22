@@ -16,6 +16,9 @@ export default async function run() {
     const s = await screen(name, s => button(s, name));
     await d.rpc("ui.click", { target: "path:" + button(s, name).path });
   };
+  const shortcutsByAction = snapshot => Object.fromEntries(
+    (snapshot.panelShortcuts ?? []).map(item => [item.action, item]),
+  );
   try {
     cpSync(join(repoRoot, "e2e", "fixtures", goofId), dir, { recursive: true });
     const validation = await d.rpc("goofs.validate", { goofId });
@@ -27,6 +30,7 @@ export default async function run() {
     assertEqual(nodes.filter(n => n.props.action?.$action === "action.pick").length, 1, "one reusable row template");
     await d.rpc("instances.create", { goofId, id: "composition", name: "Composition run" });
     await d.rpc("instances.start", { instanceId: "composition" });
+    await d.rpc("settings.set", { key: "ui.shortcut.settings", value: "mod+3" });
     await d.rpc("ui.start");
     await d.rpc("ui.resize", { width: 900, height: 700 });
     await click("Composition run");
@@ -35,6 +39,27 @@ export default async function run() {
     assert(initial.elements.some(e => e.role === "button" && e.name === "Lin" && e.disabled), "locked rows expose a disabled control");
     assertNoOverflow(initial, "composed controls");
     const state = async () => (await d.rpc("instances.get", { instanceId: "composition" })).state;
+    const liveShortcuts = shortcutsByAction(initial);
+    for (const action of ["action.pad_1", "action.pad_2"]) {
+      assert(liveShortcuts[action], "eligible panel button exposes a shortcut: " + action);
+    }
+    assert(!liveShortcuts["action.reverse"], "configured app chord wins over a panel shortcut");
+    assert(!liveShortcuts["action.clear"], "destructive actions stay click-only");
+    assert(!liveShortcuts["action.pick"], "repeated row templates do not claim shortcuts");
+    assertEqual(
+      new Set(Object.values(liveShortcuts).map(item => item.spec)).size,
+      Object.keys(liveShortcuts).length,
+      "eligible panel buttons get unique shortcuts",
+    );
+    const pad1Shortcut = liveShortcuts["action.pad_1"];
+    assert(initial.texts.includes(pad1Shortcut.label), "the shortcut hint renders on the panel button");
+    assert(
+      initial.elements.some(e => e.role === "button" && e.name === "Pad 1" && e.description === "Shortcut " + pad1Shortcut.label),
+      "the panel button describes its shortcut",
+    );
+    await d.rpc("ui.key", { key: pad1Shortcut.spec });
+    await screen("shortcut sends pad 1", s => s.texts.includes("pad_1"));
+    assertEqual((await state()).clip, "pad_1", "a stable shortcut dispatches the panel action");
     await click("Chat pick");
     await click("Pad 2");
     await screen("second pad action", s => s.texts.includes("pad_2"));
@@ -49,13 +74,79 @@ export default async function run() {
     await click("Grace");
     await screen("same ID after reorder", s => s.texts.includes("b2"));
     assertEqual((await state()).winner, "b2", "action carries the stable row ID");
+    const liveBeforeSuspend = await state();
+    await d.rpc("ui.key", { key: "cmd+k" });
+    await screen("palette open", s => s.palette);
+    const paletteAfterShortcut = await d.rpc("ui.key", { key: pad1Shortcut.spec });
+    assert(paletteAfterShortcut.palette && paletteAfterShortcut.paletteQuery === "", "panel shortcuts stay suspended in the palette");
+    assertEqual((await state()).clip, liveBeforeSuspend.clip, "a shortcut in the palette does not dispatch");
+    await d.rpc("ui.key", { key: "Escape" });
+    await screen("palette closed", s => !s.palette);
+    await click("Ready");
+    await screen("ready hides panel", s => !button(s, "Pad 1") && (s.panelShortcuts ?? []).length === 0);
+    await d.rpc("ui.key", { key: pad1Shortcut.spec });
+    assertEqual((await state()).clip, liveBeforeSuspend.clip, "navigation off the live panel suspends shortcuts");
+    await click("Live");
+    await screen("live panel restored", s => button(s, "Pad 1"));
     await click("Rehearse");
     await click("Begin rehearsal");
-    await screen("fresh private list", s => button(s, "Ada") && !button(s, "Clear"));
+    const rehearsal = await screen("fresh private list", s => button(s, "Ada") && !button(s, "Clear"));
+    const rehearsalShortcuts = shortcutsByAction(rehearsal);
+    for (const [action, liveShortcut] of Object.entries(liveShortcuts)) {
+      assertEqual(rehearsalShortcuts[action]?.spec, liveShortcut.spec, "shortcut stays stable across Live and Rehearse: " + action);
+    }
+    await d.rpc("ui.key", { key: rehearsalShortcuts["action.pad_1"].spec });
+    await screen("rehearsal shortcut sends pad 1", s => s.texts.includes("pad_1"));
+    assertEqual((await state()).clip, liveBeforeSuspend.clip, "rehearsal shortcut leaves live state alone");
+    await d.rpc("ui.click", { target: "key:practice.message" });
+    await screen("message field focused", s => s.focusedKey === "practice.message");
+    const typing = await d.rpc("ui.key", { key: rehearsalShortcuts["action.pad_2"].spec });
+    assert(!typing.pending.some(key => key.includes("action.pad_2")), "typing suspends action shortcuts");
     await click("Ada");
-    await screen("private selection", s => s.texts.includes("a1") && button(s, "Clear"));
+    await screen("private selection", s => s.texts.includes("a1") && button(s, "Clear") && s.texts.includes("pad_1"));
     assertEqual((await state()).winner, "b2", "private row click leaves live selection alone");
+    await click("Clear");
+    await screen("rehearsal Clear", s => !button(s, "Clear") && !s.texts.includes("a1"));
+    assertEqual((await state()).winner, "b2", "rehearsal Clear leaves live selection alone");
     await click("End rehearsal");
+    await click("Live");
+    await screen("live panel after rehearsal", s => button(s, "Pad 1"));
+    writeFileSync(join(dir, "panel.tsx"), `import { ui } from "@goofs/goof-sdk";
+export default function Panel() {
+  return <ui.screen title="Panel Composition">
+    <ui.row>
+      <ui.button label="Compact pad" action="action.pad_1" variant="compact" />
+      <ui.button label="Tile pad" action="action.pad_2" variant="tile" />
+      <ui.button label="Clear" action="action.clear" variant="destructive" />
+    </ui.row>
+    <ui.text bind="state.clip" />
+    <ui.column visible={false}>
+      <ui.button label="Hidden reverse" action="action.reverse" />
+      <ui.button label="Hidden toggle" action="action.mark_a" />
+    </ui.column>
+  </ui.screen>;
+}`);
+    await d.rpc("panel.compile", { goofId });
+    await d.rpc("ui.key", { key: "cmd+k" });
+    await screen("palette open to reload panels", s => s.palette);
+    await d.rpc("ui.setInput", { key: "palette", value: "Reload the panels" });
+    await screen("palette filters to reload", s => s.paletteQuery === "Reload the panels" && s.paletteLabel === "Reload the panels");
+    await d.rpc("ui.key", { key: "Enter" });
+    const compactPanel = await screen("compact and tile panel", s => button(s, "Compact pad") && button(s, "Tile pad") && s.panelShortcuts?.length === 3);
+    const compactButton = button(compactPanel, "Compact pad");
+    const tileButton = button(compactPanel, "Tile pad");
+    assert(compactButton.rect[3] < tileButton.rect[3], "compact and tile variants select distinct panel templates");
+    const hidden = compactPanel.panelShortcuts.find(item => item.action === "action.mark_a");
+    assert(hidden && !button(compactPanel, "Hidden toggle"), "hidden ancestors reserve but hide shortcuts");
+    const ignored = await d.rpc("ui.key", { key: hidden.spec });
+    assert(!ignored.pending.some(key => key.includes("action.mark_a")), "a hidden branch cannot dispatch");
+    const compactShortcut = compactPanel.panelShortcuts.find(item => item.action === "action.pad_1");
+    const pressed = await d.rpc("ui.key", { key: compactShortcut.spec });
+    assert(pressed.pending.some(key => key.includes("action.pad_1")), "panel action exposes pending feedback");
+    assert(pressed.elements.some(e => e.role === "button" && e.name === "Compact pad" && e.busy), "pending panel buttons show busy status");
+    await screen("compact shortcut sends pad 1", s => s.texts.includes("pad_1"));
+    assertEqual((await state()).clip, "pad_1", "compact panel shortcut still dispatches to live");
+    assert(!(await state()).bingo_free, "hidden toggle never fired");
     await d.rpc("instances.stop", { instanceId: "composition" });
     const installed = readFileSync(join(dir, "panel.json"), "utf8");
     for (const [label, body] of [

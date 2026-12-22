@@ -9,6 +9,7 @@ mod cards;
 pub mod headless;
 mod model;
 mod palette;
+mod panel_actions;
 mod panel_host;
 #[cfg(all(feature = "embedded-preview", target_os = "linux"))]
 mod preview;
@@ -805,6 +806,14 @@ impl Ui {
         {
             return;
         }
+        let key = panel_actions::action_key(target, panel_id, action_id, payload.as_ref());
+        self.pending.insert(
+            key,
+            PendingAction {
+                started_at: self.now,
+                settled: false,
+            },
+        );
         self.send(Command::PanelAction {
             target: target.clone(),
             panel_id: panel_id.to_string(),
@@ -1102,7 +1111,7 @@ fn on_key(state: &mut Ui, event: &KeyEvent, tx: &mut Tx) -> bool {
         tx.quit();
         return true;
     }
-    false
+    panel_actions::handle_key(state, event, tx)
 }
 
 /// The view of the window.
