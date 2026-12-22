@@ -603,6 +603,9 @@ impl Ui {
             self.return_mode = self.workspace;
             self.onboarding = false;
             if let Some(id) = self.focus.goof_id.clone() {
+                // A quick Cancel → Configure still needs a new draft, even within the button hold.
+                self.snapshot.setup = None;
+                self.pending.remove("load-setup");
                 self.dispatch("load-setup", Command::LoadSetup(id));
             }
         }

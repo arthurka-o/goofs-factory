@@ -1035,24 +1035,24 @@ function loadGoof(dir) {
   };
   if (manifest.panel) files.panel = resolve3(dir, manifest.panel);
   if (manifest.scenarios && manifest.scenarios.length > 0) files.test = resolve3(dir, manifest.scenarios[0]);
-  for (const [label, file] of Object.entries(files)) {
+  for (const [label2, file] of Object.entries(files)) {
     if (!file) continue;
     if (!isInside(dir, file)) {
       diagnostics.push(
-        diagnostic("manifest_path", "goof file escapes the goof directory: " + label, {
+        diagnostic("manifest_path", "goof file escapes the goof directory: " + label2, {
           path: file,
           expected: "a file inside " + dir
         })
       );
     }
   }
-  for (const [label, file] of Object.entries(files)) {
+  for (const [label2, file] of Object.entries(files)) {
     if (!file) continue;
     if (!fileExists(file)) {
       diagnostics.push(
-        diagnostic("missing_file", "goof file is missing: " + label, {
+        diagnostic("missing_file", "goof file is missing: " + label2, {
           path: file,
-          expected: label
+          expected: label2
         })
       );
     }
@@ -2378,6 +2378,85 @@ import ts7 from "typescript";
 
 // src/controls.ts
 var CONTROL_ID_RULE = "[" + CONTROL_ID_INITIAL + "][" + CONTROL_ID_CONTINUATION + "]{0," + String(MAX_CONTROL_ID_LENGTH - 1) + "}";
+function validId(value) {
+  return typeof value === "string" && validControlId(value);
+}
+function label(value) {
+  return typeof value === "string" && value.trim().length > 0 && value.length <= 256;
+}
+function integer(value) {
+  return typeof value === "number" && Number.isSafeInteger(value) && Math.abs(value) <= 1e12;
+}
+function fields(value, keys) {
+  return isJsonObject(value) && Object.keys(value).every((key) => keys.includes(key));
+}
+function expandActions(raw, controls, seen) {
+  if (!Array.isArray(raw)) return "Export actions as a static array";
+  const actions = /* @__PURE__ */ new Set();
+  const bindings = /* @__PURE__ */ new Set();
+  for (const action of raw) {
+    if (!fields(action, ["id", "label", "parameters", "bindings"]) || !validId(action.id) || !label(action.label)) {
+      return "Each action needs a valid id and label, parameters and bindings";
+    }
+    const { id: actionId, label: actionLabel, parameters, bindings: triggers } = action;
+    if (actions.has(actionId)) return "Duplicate action: " + actionId;
+    actions.add(actionId);
+    if (!Array.isArray(parameters) || !parameters.length || !Array.isArray(triggers) || !triggers.length) {
+      return actionId + ": supply non-empty parameters and bindings";
+    }
+    if (controls.length + parameters.length * triggers.length > MAX_CONTROLS) {
+      return actionId + ": controls and bound arguments together exceed " + MAX_CONTROLS;
+    }
+    const params = /* @__PURE__ */ new Map();
+    for (const p of parameters) {
+      if (!fields(p, ["id", "label", "min", "max", "default"]) || !validId(p.id) || !label(p.label)) {
+        return actionId + ": expected parameter id, label, min, max and default";
+      }
+      if (params.has(p.id)) return actionId + ": duplicate parameter " + p.id;
+      const { min, max, default: initial } = p;
+      if (!integer(min) || !integer(max) || !integer(initial) || min >= max || initial < min || initial > max) {
+        return actionId + "." + p.id + ": use integer min < max and a default in range";
+      }
+      params.set(p.id, { label: p.label, min, max, initial });
+    }
+    for (const b of triggers) {
+      if (!fields(b, ["id", "command", "reward", "values"]) || !validId(b.id)) {
+        return actionId + ": expected binding id, command or reward, and optional values";
+      }
+      if (bindings.has(b.id)) return "Duplicate binding: " + b.id;
+      bindings.add(b.id);
+      const source = label(b.command) && b.reward === void 0 ? { command: b.command } : label(b.reward) && b.command === void 0 ? { reward: b.reward } : void 0;
+      if (!source) return b.id + ": specify exactly one command or reward";
+      const values = b.values === void 0 ? {} : b.values;
+      if (!isJsonObject(values) || Object.keys(values).some((key) => !params.has(key))) {
+        return b.id + ": values must map declared parameter ids to integers";
+      }
+      for (const [key, p] of params) {
+        const id = b.id + "_" + key;
+        if (!validControlId(id) || seen.has(id)) return "Invalid or duplicate control id: " + id;
+        seen.add(id);
+        const value = Object.hasOwn(values, key) ? values[key] : p.initial;
+        if (!integer(value) || value < p.min || value > p.max) {
+          return id + ": expected an integer from " + p.min + " to " + p.max;
+        }
+        controls.push({
+          id,
+          kind: "slider",
+          group: "ready.argument",
+          label: p.label,
+          min: p.min,
+          max: p.max,
+          step: 1,
+          default: value,
+          actionId,
+          actionLabel,
+          bindingId: b.id,
+          ...source
+        });
+      }
+    }
+  }
+}
 function normalizeKind(raw) {
   if (raw === "number") return { kind: "slider", renamed: "slider" };
   if (raw === "input") return { kind: "text", renamed: "text" };
@@ -2470,9 +2549,13 @@ function extractControls(sf, filePath) {
       );
     }
     const control = { id, kind };
-    const label = entry["label"];
-    if (typeof label === "string") control.label = label;
+    const label2 = entry["label"];
+    if (typeof label2 === "string") control.label = label2;
     const group = entry["group"];
+    if (group === "ready.argument") {
+      diagnostics.push(diagnostic("control_group", "Declare action arguments in the actions export", { path: filePath }));
+      return;
+    }
     if (typeof group === "string") control.group = group;
     const defaultValue = entry["default"];
     if (defaultValue !== void 0) control.default = defaultValue;
@@ -2525,6 +2608,14 @@ function extractControls(sf, filePath) {
     }
     controls.push(control);
   });
+  const actions = getNamedExport(sf, "actions");
+  if (actions) {
+    const error = expandActions(evaluateJson(actions, context2), controls, seen);
+    if (error) {
+      diagnostics.push(diagnostic("action_invalid", error, { path: filePath }));
+      return { diagnostics };
+    }
+  }
   const contract = {
     controls,
     fingerprint: fingerprint(canonicalJson(controls))
@@ -3052,10 +3143,10 @@ function formatField(value) {
 }
 function createLogger(correlationId) {
   return {
-    log(level, message, fields) {
+    log(level, message, fields2) {
       const parts = ["[" + correlationId + "]", level.toUpperCase(), message];
-      if (fields) {
-        for (const key of Object.keys(fields).sort()) parts.push(key + "=" + formatField(fields[key]));
+      if (fields2) {
+        for (const key of Object.keys(fields2).sort()) parts.push(key + "=" + formatField(fields2[key]));
       }
       process.stderr.write(parts.join(" ") + "\n");
     }

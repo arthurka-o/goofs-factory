@@ -1,7 +1,7 @@
 {
   "id": "tomato-throw",
   "name": "Tomato Throw",
-  "description": "Type !tomato to throw one. For three at once, set up a Twitch reward named Tomato Barrage (suggested cost: 250 points).",
+  "description": "Type !tomato or redeem Tomato Barrage. Set the number of tomatoes for each in Configure.",
   "version": "1.0.0",
   "author": "Goofs Factory",
   "license": "MIT",

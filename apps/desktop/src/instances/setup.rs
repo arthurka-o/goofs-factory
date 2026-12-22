@@ -25,6 +25,7 @@ pub struct Field {
     pub options: Vec<Value>,
     pub range: Option<(f64, f64, f64)>,
     pub text: bool,
+    pub argument: Option<(String, String)>,
 }
 
 impl Field {
@@ -173,7 +174,8 @@ impl Setup {
 pub(crate) fn assignment(def: &Value) -> Option<&str> {
     let group = def["group"].as_str()?.strip_prefix("ready.")?;
     match (def["kind"].as_str()?, group) {
-        ("select", "audio" | "image" | "voice" | "setting")
+        ("slider", "argument")
+        | ("select", "audio" | "image" | "voice" | "setting")
         | ("toggle" | "slider" | "text", "setting") => Some(group),
         _ => None,
     }
@@ -184,7 +186,7 @@ fn fields(defs: &Value, assets: &BTreeMap<String, BootAsset>) -> Vec<Field> {
     list.filter_map(|def| {
         let group = assignment(def)?;
         let mime = match group {
-            "setting" | "voice" => None,
+            "argument" | "setting" | "voice" => None,
             "audio" => Some("audio/"),
             "image" => Some("image/"),
             _ => return None,
@@ -229,6 +231,17 @@ fn fields(defs: &Value, assets: &BTreeMap<String, BootAsset>) -> Vec<Field> {
             options,
             range,
             text: kind == "text",
+            argument: if group == "argument" {
+                Some((
+                    def["command"]
+                        .as_str()
+                        .or_else(|| def["reward"].as_str())?
+                        .into(),
+                    def["actionLabel"].as_str()?.into(),
+                ))
+            } else {
+                None
+            },
         })
     })
     .collect()

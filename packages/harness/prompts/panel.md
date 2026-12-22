@@ -37,7 +37,7 @@ maxItems within 1–64 and the expanded tree within 256 nodes.
 Rules:
 
 - Title the panel with the goof name.
-- Expose operating controls from controls.ts. Leave ready.* groups in Ready.
+- Expose operating controls from controls.ts. Keep ready.* groups and action arguments in Configure.
 - Choose button variant primary, secondary or destructive. Add compact or tile for layout,
   e.g. primary-tile. The host assigns shortcuts to unique, non-destructive buttons outside lists.
 - Back a tile button with a bundled image by passing a literal alias, for example

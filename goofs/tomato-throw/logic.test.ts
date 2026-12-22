@@ -1,7 +1,7 @@
 export const scenarios = [
   {
     id: "cooldown",
-    description: "Type !tomato to throw one. Try again before and after the cooldown.",
+    description: "Type !tomato to throw tomatoes. Try again before and after the cooldown.",
     seed: 1,
     steps: [
       {

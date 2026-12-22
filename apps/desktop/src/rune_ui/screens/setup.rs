@@ -2,7 +2,7 @@ use crate::rune_ui::{
     Command, Ui,
     model::GoofRow,
     theme::{Pal, UI_MED},
-    widgets::{button, neutral_button, neutral_button_state, prose},
+    widgets::{Clickable, button, neutral_button, neutral_button_state, prose},
 };
 use rune::{El, row, text};
 
@@ -35,6 +35,65 @@ pub(super) fn card(state: &Ui, pal: &Pal, goof: &GoofRow) -> El {
     }
     let mut body = rune::col().w_full().min_w(0.).gap(12.);
     for field in &setup.fields {
+        if let Some((source, action)) = &field.argument
+            && let Some((min, max, _)) = field.range
+            && let Some(value) = setup.selected(field).as_f64()
+        {
+            let adjust = |delta: i64, symbol: &str, verb: &str| {
+                let (goof, tree, id) = (name.clone(), setup.tree.clone(), field.id.clone());
+                let n = value as i64 + delta;
+                let disabled = (n as f64) < min || (n as f64) > max;
+                row()
+                    .size(32., 32.)
+                    .items_center()
+                    .justify_center()
+                    .radius(6.)
+                    .border(1., pal.border_base)
+                    .hover(pal.hover)
+                    .clickable(pal, format!("{verb} {} for {source}", field.label))
+                    .child(text(symbol).font(UI_MED).color(if disabled {
+                        pal.text_faint
+                    } else {
+                        pal.text
+                    }))
+                    .disabled(disabled)
+                    .on_press(move |s: &mut Ui| {
+                        s.send(Command::Assign(
+                            goof.clone(),
+                            tree.clone(),
+                            id.clone(),
+                            serde_json::json!(n),
+                        ))
+                    })
+            };
+            let counter = row()
+                .items_center()
+                .gap(10.)
+                .child(text(&field.label).font(UI_MED).color(pal.text_muted))
+                .child(adjust(-1, "−", "Decrease"))
+                .child(text(value.to_string()).font(UI_MED).color(pal.text))
+                .child(adjust(1, "+", "Increase"));
+            body = body.child(
+                row()
+                    .key(field.id.clone())
+                    .w_full()
+                    .max_w(470.)
+                    .min_w(0.)
+                    .flex_wrap()
+                    .gap(10.)
+                    .items_center()
+                    .child(
+                        rune::col()
+                            .min_w(0.)
+                            .grow(1.)
+                            .gap(3.)
+                            .child(text(source).font(UI_MED).color(pal.text_accent).wrap())
+                            .child(text(action).font(UI_MED).color(pal.text).wrap()),
+                    )
+                    .child(counter),
+            );
+            continue;
+        }
         let title = match field.group.as_str() {
             "audio" => "Audio clip",
             "image" => "Image",

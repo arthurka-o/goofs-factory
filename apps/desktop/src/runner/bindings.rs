@@ -522,6 +522,11 @@ fn prepare_effect(
     }
 
     let effect = build_effect(id, &args_json).map_err(BindingError::into_host)?;
+    if let HostEffect::ControlUpdate { id, .. } = &effect
+        && inner.config.pinned_arguments.contains(id)
+    {
+        return Err(BindingError::invalid("Action arguments are fixed for this run").into_host());
+    }
     let at_ms = inner.clock.now_ms();
     let task_id = inner.current_task.clone();
     let entry = super::psycho::EffectEntry {

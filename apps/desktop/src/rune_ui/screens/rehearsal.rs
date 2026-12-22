@@ -180,8 +180,13 @@ fn simulator(state: &Ui, pal: &Pal, r: &View) -> El {
         .gap(8.)
         .child(text(format!("Simulate as {user}")).font(H2).color(pal.text));
     for &(kind, name, default) in EVENTS {
-        let default = if kind == "redemption" && r.goof_id == "tomato-throw" {
-            "Tomato Barrage"
+        let default = if kind == "redemption" {
+            r.defs["controls"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find_map(|d| d["reward"].as_str())
+                .unwrap_or(default)
         } else {
             default
         };
@@ -216,6 +221,7 @@ fn simulator(state: &Ui, pal: &Pal, r: &View) -> El {
                     .child(text(label).font(UI_SMALL).color(pal.text_muted))
                     .child(input(state, pal, "practice.detail", default));
             }
+            let default = default.to_owned();
             out = out.child(actions().child(button(pal, "Send event").on_press(
                 move |s: &mut Ui| {
                     let detail = s.input_text("practice.detail");

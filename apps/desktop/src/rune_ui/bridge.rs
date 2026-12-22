@@ -718,6 +718,7 @@ impl Worker {
                 }
             }
             Command::LoadSetup(id) | Command::InspectSetup(id) => {
+                self.setup = None;
                 match self.state.services().instances.load_setup(&id) {
                     Ok(setup) => {
                         self.setup = Some(setup);

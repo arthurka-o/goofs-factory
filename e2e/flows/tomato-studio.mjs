@@ -1,8 +1,12 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { launchBrowser } from "../lib/browser.mjs";
 import { startDesktop } from "../lib/desktop.mjs";
-import { assert, assertNoOverflow, waitFor } from "../lib/util.mjs";
+import { assert, assertNoOverflow, expectRpcError, waitFor } from "../lib/util.mjs";
 
 export default async function run() {
   const d = await startDesktop();
+  let browser;
   const screen = (label, check) => waitFor(async () => {
     const s = await d.rpc("ui.snapshot", { waitMs: 120 });
     return check(s) ? s : null;
@@ -21,15 +25,47 @@ export default async function run() {
     await click("Open Tomato Throw");
     const first = await screen("first setup", s => button(s, "Save & rehearse"));
     assertNoOverflow(first, "Tomato Throw setup");
+    assert(!button(first, "Decrease Tomatoes for !tomato"), "one is the minimum");
+    assert(!button(first, "Increase Tomatoes for Tomato Barrage"), "three is the maximum");
+    await click("Increase Tomatoes for !tomato");
+    await screen("command adjusted", s => button(s, "Decrease Tomatoes for !tomato"));
     await click("green");
     await click("Save & rehearse");
-    await screen("private copy", s => s.rehearsal?.controls.tomato === "green");
+    const practice = await screen("private copy", s => s.rehearsal?.controls.tomato === "green");
+    const { chat_count, points_count } = practice.rehearsal.controls;
+    assert(chat_count === 2 && points_count === 3, "independent arguments for one action");
+    browser = await launchBrowser();
+    const page = await browser.newPage({ viewport: {width:960,height:540} });
+    const key = JSON.parse(readFileSync(join(d.profile, "service.json"))).install_capability;
+    await page.goto(d.ready.url + "/obs/" + practice.rehearsal.id + "?key=" + key);
+    await page.waitForFunction(() => window.__GOOFS_OVERLAY__?.isReady());
+    const splats = n => waitFor(async () => {
+      const shot = await page.screenshot({omitBackground:true});
+      const visible = await page.evaluate(async png => {
+        const bitmap = await createImageBitmap(new Blob([Uint8Array.fromBase64(png)], {type:"image/png"}));
+        const ctx = new OffscreenCanvas(960, 540).getContext("2d");
+        ctx.drawImage(bitmap, 0, 0);
+        bitmap.close();
+        return [135, 480, 825].map((x,i) => {
+          const pixels = ctx.getImageData(x - 60, i * 135 + 75, 120, 120).data;
+          let green = 0;
+          for (let k=0; k<pixels.length; k+=4) {
+            if (pixels[k+3] > 128 && pixels[k+1] > pixels[k]) green++;
+          }
+          return green > 1000;
+        });
+      }, shot.toString("base64"));
+      return visible.every((on,i) => on === (i < n));
+    }, {label:"overlay renders " + n + " green tomatoes", timeout:8000});
     await click("Send example");
-    await screen("one tomato", s => s.rehearsal?.changes.includes("hits: 1"));
+    await screen("two tomatoes", s => s.rehearsal?.changes.includes("hits: 2"));
+    await splats(2);
     await click("+ Event");
     await click("Channel Points");
     await click("Send event");
-    await screen("reward lands three more", s => s.texts.some(t => t.includes("Tomato Barrage")) && s.rehearsal?.changes.includes("hits: 4"));
+    await screen("reward lands three more", s => s.texts.some(t => t.includes("Tomato Barrage")) && s.rehearsal?.changes.includes("hits: 5"));
+    await splats(3);
+    await page.close();
     await click("Live");
     await click("Start");
     const running = await screen("live starts", s => button(s, "Throw tomato") && button(s, "Events only"));
@@ -37,6 +73,12 @@ export default async function run() {
     const id = running.instances.find(i => i.goofId === "tomato-throw").id;
     const current = async () => (await d.rpc("instances.get", { instanceId: id })).state;
     assert((await current()).hits === 0, "fresh live copy");
+    for (const value of [0, 1.5, 4, 3]) {
+      await expectRpcError(d.rpc("instances.controls.set", {instanceId:id, controlId:"chat_count", value}),
+        value === 3 ? "control_pinned" : "control_invalid");
+    }
+    await expectRpcError(d.rpc("instances.event", {instanceId:id,
+      event:{type:"control", id:"chat_count", value:1}}), "control_pinned");
     await click("Throw tomato");
     await waitFor(async () => (await current()).hits === 1, { label: "bundled controls without editing" });
     await d.rpc("instances.event", { instanceId:id, event:{type:"chat",user:"Ada",text:"just talking"} });
@@ -47,7 +89,7 @@ export default async function run() {
     const reward = await screen("live reward attribution", s => s.texts.includes("Kai:") &&
       s.texts.includes("Redeemed Tomato Barrage (250 points)"));
     assert(!reward.texts.includes("just talking"), "redemptions do not opt into chat");
-    assert((await current()).hits === 5, "one manual, one command and three reward hits");
+    assert((await current()).hits === 6, "one manual, two command and three reward hits");
     const events = [
       ["subscription", "Subscribed"], ["raid", "Raided"], ["cheer", "Cheered"],
       ["follow", "Followed"], ["gift", "Gifted"], ["poll", "Poll "],
@@ -60,13 +102,30 @@ export default async function run() {
     await click("All");
     await screen("chat opt-in", s => s.texts.includes("just talking"));
     await click("Configure");
+    await click("Decrease Tomatoes for Tomato Barrage");
     await click("red");
     await click("Cancel");
+    await click("Configure");
+    await click("Decrease Tomatoes for Tomato Barrage");
+    await screen("reward adjusted", s => button(s, "Increase Tomatoes for Tomato Barrage"));
+    await click("Save changes");
+    const counts = async () => (await d.rpc("instances.get", { instanceId:id })).controls;
+    assert((await counts()).points_count === 3, "running instance keeps original binding");
+    await click("Stop live goof");
+    await click("Resume");
+    await screen("resumed", s => button(s, "Stop live goof"));
+    assert((await counts()).points_count === 3, "resume preserves original binding");
     await click("Stop live goof");
     await screen("stopped", s => button(s,"Resume"));
     await click("Library");
     await click("Open Tomato Throw");
     await click("Begin rehearsal");
-    await screen("cancel retained saved choice", s => s.rehearsal?.controls.tomato === "green");
-  } finally { await d.close(); }
+    const next = await screen("new rehearsal", s => s.rehearsal?.controls.tomato);
+    const saved = next.rehearsal.controls;
+    assert(saved.tomato === "green" && saved.points_count === 2, "saved choice: " + JSON.stringify(saved));
+    await click("+ Event");
+    await click("Channel Points");
+    await click("Send event");
+    await screen("new reward count", s => s.rehearsal?.changes.includes("hits: 2"));
+  } finally { await browser?.close(); await d.close(); }
 }

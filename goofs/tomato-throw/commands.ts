@@ -1,4 +1,7 @@
 import { isJsonObject, type JsonObject, type JsonValue } from "@goofs/goof-sdk";
+import { chat } from "./controls";
+
+const COMMAND = chat.command.slice(1).toLowerCase();
 
 export type TomatoCommand =
   | { kind: "throw"; user: string }
@@ -23,7 +26,7 @@ function commandName(raw: string): string {
 export function fromCommandEvent(payload: JsonValue): TomatoCommand {
   if (!isJsonObject(payload)) return { kind: "unknown", name: "" };
   const name = commandName(textOf(payload["name"]));
-  if (name !== "tomato") return { kind: "unknown", name };
+  if (name !== COMMAND) return { kind: "unknown", name };
   return { kind: "throw", user: textOf(payload["user"]).slice(0, 64) };
 }
 
@@ -37,7 +40,7 @@ export function fromChat(author: string, body: string): TomatoCommand {
   const first = words[0] as string;
   if (!first.startsWith("!") && !first.startsWith("/")) return { kind: "unknown", name: "" };
   const name = commandName(first);
-  if (name !== "tomato") return { kind: "unknown", name };
+  if (name !== COMMAND) return { kind: "unknown", name };
   return { kind: "throw", user: author.slice(0, 64) };
 }
 
