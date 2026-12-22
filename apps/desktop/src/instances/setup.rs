@@ -1,5 +1,6 @@
 //! Ready edits defaults for a checked goof version, separate from running controls.
 use super::*;
+use crate::integrations::local_tts;
 
 #[derive(Clone, Debug)]
 pub struct Setup {
@@ -9,6 +10,8 @@ pub struct Setup {
     defs: Value,
     values: Value,
     pub library: Vec<media::Item>,
+    pub voices: Option<Vec<&'static local_tts::TtsModelSpec>>,
+    active_voice: Option<&'static str>,
 }
 
 #[derive(Clone, Debug)]
@@ -27,6 +30,53 @@ impl Setup {
 
     pub fn replacement(&self, field: &Field) -> Option<&str> {
         self.values[&field.id].get("media")?.as_str()
+    }
+
+    pub fn voice(&self, field: &Field) -> Option<&str> {
+        let models = self.voices.as_ref()?;
+        let saved = self.values[&field.id]
+            .get("localVoice")
+            .and_then(Value::as_str);
+        let requested = saved.or_else(|| self.selected(field).as_str());
+        models
+            .iter()
+            .find(|m| Some(m.id) == requested)
+            .map(|m| m.id)
+            .or_else(|| {
+                if saved.is_none() {
+                    self.active_voice
+                } else {
+                    None
+                }
+            })
+    }
+
+    fn voice_bindings(&self) -> GoofResult<BTreeMap<String, String>> {
+        let mut aliases = BTreeMap::new();
+        if self.voices.is_some() {
+            for field in self.fields.iter().filter(|f| f.group == "voice") {
+                let alias = self
+                    .selected(field)
+                    .as_str()
+                    .ok_or_else(|| GoofError::new("setup", "Choose a voice alias."))?;
+                let model = self.voice(field).ok_or_else(|| {
+                    GoofError::new(
+                        "setup",
+                        format!("Choose an installed voice for {} in Ready.", field.label),
+                    )
+                })?;
+                if aliases
+                    .insert(alias.to_owned(), model.to_owned())
+                    .is_some_and(|other| other != model)
+                {
+                    return Err(GoofError::new(
+                        "setup",
+                        "Use distinct voice aliases for different voices.",
+                    ));
+                }
+            }
+        }
+        Ok(aliases)
     }
 
     fn overrides(&self) -> GoofResult<BTreeMap<String, BootAsset>> {
@@ -162,6 +212,8 @@ impl InstanceManager {
             defs: defs.clone(),
             values: json!({}),
             library: vec![],
+            voices: None,
+            active_voice: None,
         };
         if setup.fields.iter().any(|field| field.group == "voice")
             && self
@@ -170,24 +222,11 @@ impl InstanceManager {
                 .setting("integration.tts.mode")?
                 .is_some_and(|mode| mode.eq_ignore_ascii_case("local"))
         {
-            use crate::integrations::local_tts;
             let root = &self.core.paths().root;
-            for field in setup
-                .fields
-                .iter_mut()
-                .filter(|field| field.group == "voice")
-            {
-                field.options.retain(|value| {
-                    value.as_str().is_some_and(|id| {
-                        if id == "default" {
-                            local_tts::resolve_active_model(self.core.storage(), root, None).is_ok()
-                        } else {
-                            local_tts::find(id)
-                                .is_some_and(|spec| local_tts::is_installed(root, spec))
-                        }
-                    })
-                });
-            }
+            setup.voices = Some(local_tts::installed_models(root));
+            setup.active_voice = local_tts::resolve_active_model(self.core.storage(), root, None)
+                .ok()
+                .map(|m| m.id);
         }
         if setup
             .fields
@@ -215,8 +254,9 @@ impl InstanceManager {
                 if field.options.contains(value) {
                     validate_control_update(defs, &field.id, value)?;
                     setup.values[&field.id] = if slot == value
-                        && entry.get("media").is_some()
-                        && matches!(field.group.as_str(), "audio" | "image")
+                        && ((entry.get("media").is_some()
+                            && matches!(field.group.as_str(), "audio" | "image"))
+                            || (entry.get("localVoice").is_some() && field.group == "voice"))
                     {
                         entry.clone()
                     } else {
@@ -267,6 +307,14 @@ impl InstanceManager {
         validate_control_update(&setup.defs, id, slot)?;
         let mut next = setup.clone();
         next.values[id] = value;
+        if next.values[id].get("localVoice").is_some()
+            && !next
+                .fields
+                .iter()
+                .any(|f| f.id == id && f.group == "voice" && next.voice(f).is_some())
+        {
+            return Err(GoofError::new("setup", "Refresh the installed voices."));
+        }
         next.overrides()?;
         self.core
             .storage()
@@ -278,11 +326,10 @@ impl InstanceManager {
     pub(super) fn configure(
         &self,
         record: &GoofRecord,
-        defs: &Value,
-        assets: &BTreeMap<String, BootAsset>,
+        boot: &mut BootInfo,
         controls: &mut Value,
-    ) -> GoofResult<BTreeMap<String, BootAsset>> {
-        let setup = self.read_setup(record, defs, assets)?;
+    ) -> GoofResult<()> {
+        let setup = self.read_setup(record, &boot.control_defs, &boot.assets)?;
         for field in &setup.fields {
             if setup.selected(field).is_null() {
                 return Err(GoofError::new(
@@ -292,6 +339,9 @@ impl InstanceManager {
             }
         }
         setup.apply(controls);
-        setup.overrides()
+        boot.media = setup.overrides()?;
+        boot.local_voices = setup.voice_bindings()?;
+        boot.setup_tree = Some(record.tree_sha256.clone());
+        Ok(())
     }
 }

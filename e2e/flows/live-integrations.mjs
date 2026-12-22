@@ -8,6 +8,70 @@ import { startFakeObs, startFakeTwitch } from "../lib/fake-services.mjs";
 import { assert, assertEqual, waitFor } from "../lib/util.mjs";
 import { WsClient } from "../lib/ws.mjs";
 
+async function checkLocalVoice(desktop, vendor) {
+  const root = join(desktop.profile, "tts");
+  const engine = join(root, "piper");
+  mkdirSync(join(engine, "espeak-ng-data"), { recursive: true });
+  for (const [id, file] of [["piper-lessac-medium", "en_US-lessac-medium"], ["piper-ljspeech-high", "en_US-ljspeech-high"]]) {
+    const dir = join(root, "models", id);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, file + ".onnx"), "fixture");
+    writeFileSync(join(dir, file + ".onnx.json"), "{}");
+  }
+  writeFileSync(join(engine, "piper"), `#!/bin/sh
+set -eu
+test "$1" = -m
+test "$5" = -f
+printf '%s\\n' "$2" > selected
+cat > phrase
+cp tone.wav "$6"
+`, { mode: 0o755 });
+  writeFileSync(join(engine, "tone.wav"), vendor.ttsAudioBytes);
+  await desktop.rpc("tts.use", { modelId: "piper-lessac-medium" });
+  await desktop.rpc("ui.start");
+  const click = async name => {
+    const path = await waitFor(async () => {
+      const snap = await desktop.rpc("ui.snapshot", { waitMs: 120 });
+      return snap.elements.find(e => e.role === "button" && !e.disabled && e.name === name)?.path;
+    }, { timeout: 15000, label: name });
+    await desktop.rpc("ui.click", { target: "path:" + path });
+  };
+  await click("Library");
+  await click("Open TTS Audio");
+  await click("Ready");
+  await click("Check settings");
+  await click("Piper · LJSpeech (high)");
+  await click("Rehearse");
+  await click("Begin rehearsal");
+  await click("End rehearsal");
+  const instanceId = "local-speaker";
+  const created = await desktop.rpc("instances.create", { goofId: "tts-audio", id: instanceId });
+  const start = await desktop.rpc("instances.start", { instanceId });
+  assertEqual(start.controls.announcer, "host", "local model preserves the declared alias");
+  await click("Ready");
+  await click("Piper · Lessac (medium)");
+  await desktop.rpc("ui.stop");
+  const ws = await WsClient.connect(desktop.ready.url.replace(/^http/, "ws") + "/ws/obs/" + instanceId + "?key=" + created.capability);
+  try {
+    ws.send({ type: "hello", instanceId });
+    await ws.next(m => m?.type === "state", 5000, "local speaker initial state");
+    const speak = () => desktop.rpc("instances.event", { instanceId, event: { type: "custom", name: "speak", payload: {} } });
+    await speak();
+    const clip = await ws.next(m => m?.type === "audio", 8000, "local voice delivered");
+    assertEqual(clip.mime, "audio/wav", "assigned voice emits WAV");
+    assert(Buffer.from(clip.bytes, "base64").equals(vendor.ttsAudioBytes), "local engine bytes reach the instance");
+    assert(readFileSync(join(engine, "selected"), "utf8").includes("en_US-ljspeech-high.onnx"), "assigned voice stays pinned independently of settings");
+    assertEqual(readFileSync(join(engine, "phrase"), "utf8"), "hello tts", "local engine gets the phrase");
+    await desktop.rpc("settings.set", { key: "integration.tts.mode", value: "byok" });
+    await speak();
+    await waitFor(async () => (await desktop.rpc("instances.state", { instanceId })).state.error, { timeout: 8000, label: "local role refuses provider change" });
+    assertEqual(vendor.ttsCalls.length, 1, "a local voice never falls through to the vendor");
+  } finally {
+    ws.close();
+    await desktop.rpc("instances.stop", { instanceId });
+  }
+}
+
 async function freePort() {
   const server = createServer();
   await new Promise((resolve, reject) => {
@@ -887,6 +951,8 @@ export default async function run() {
     } finally {
       ttsWs.close();
     }
+
+    await checkLocalVoice(desktop, slowLlm);
 
     const brokerSession = await desktop.rpc("agent.session.create", { kind: "app", title: "broker agent" });
     const brokerTurn = await desktop.rpc("agent.session.message", {

@@ -51,14 +51,54 @@ pub(super) fn card(state: &Ui, pal: &Pal, goof: &GoofRow) -> El {
                 .color(pal.text)
                 .wrap(),
         );
+        if field.group == "voice"
+            && let Some(models) = &setup.voices
+        {
+            if models.is_empty() {
+                body = body
+                    .child(prose(
+                        pal,
+                        "No matching voice installed. Install a voice and refresh choices.",
+                    ))
+                    .child(row().child(neutral_button(pal, "Install voices").on_press(
+                        |s: &mut Ui| s.goto_settings(crate::rune_ui::SettingsPage::Tts),
+                    )));
+            } else {
+                if setup.voice(field).is_none() {
+                    body = body.child(prose(
+                        pal,
+                        "The assigned voice is missing. Choose another installed voice.",
+                    ));
+                }
+                let mut choices = row().w_full().min_w(0.).gap(6.).flex_wrap();
+                for model in models {
+                    let choice = if setup.voice(field) == Some(model.id) {
+                        button(pal, model.name)
+                    } else {
+                        neutral_button(pal, model.name)
+                    };
+                    let goof = name.clone();
+                    let tree = setup.tree.clone();
+                    let id = field.id.clone();
+                    let value =
+                        serde_json::json!({"slot":setup.selected(field),"localVoice":model.id});
+                    choices = choices.child(choice.on_press(move |s: &mut Ui| {
+                        s.send(Command::Assign(
+                            goof.clone(),
+                            tree.clone(),
+                            id.clone(),
+                            value.clone(),
+                        ))
+                    }));
+                }
+                body = body.child(choices);
+            }
+            continue;
+        }
         if field.options.is_empty() {
             body = body.child(prose(
                 pal,
-                if field.group == "voice" {
-                    "No matching voice installed. Check voice settings, then refresh choices."
-                } else {
-                    "No matching assets in this version. Request a change in Workbench."
-                },
+                "No matching assets in this version. Request a change in Workbench.",
             ));
             continue;
         }

@@ -65,6 +65,8 @@ pub struct BootInfo {
     pub media: BTreeMap<String, BootAsset>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub setup_tree: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub local_voices: BTreeMap<String, String>,
 }
 
 /// One live integration call: JSON params in, JSON value out.
@@ -960,6 +962,7 @@ impl InstanceManager {
             assets: boot_assets,
             media: BTreeMap::new(),
             setup_tree: None,
+            local_voices: BTreeMap::new(),
         };
         self.store_boot(&boot)?;
         self.prune_staged_assets(&instance_id, &boot);
@@ -1093,17 +1096,13 @@ impl InstanceManager {
             self.ensure_view_asset(instance_id, &mut boot)?;
         }
         if fresh || first_start {
-            boot.media = self.configure(
-                &goof_record,
-                &boot.control_defs,
-                &boot.assets,
-                &mut controls,
-            )?;
-            boot.setup_tree = Some(build_id.clone());
-        } else if !boot.media.is_empty() && boot.setup_tree.as_ref() != Some(&build_id) {
+            self.configure(&goof_record, &mut boot, &mut controls)?;
+        } else if (!boot.media.is_empty() || !boot.local_voices.is_empty())
+            && boot.setup_tree.as_ref() != Some(&build_id)
+        {
             return Err(GoofError::new(
                 "setup",
-                "The goof changed. Check your media in Ready and start fresh.",
+                "The goof changed. Check your assignments in Ready and start fresh.",
             ));
         }
         for asset in boot.media.values() {
@@ -1389,6 +1388,7 @@ impl InstanceManager {
             audio_cues: Vec::new(),
             media: BTreeMap::new(),
             setup_tree: None,
+            local_voices: BTreeMap::new(),
             assets: BTreeMap::new(),
         });
         for (id, value) in &updates {
@@ -1662,6 +1662,12 @@ impl InstanceManager {
                     let instance = instance_id.to_string();
                     let effect_id = id.clone();
                     let effect_for_thread = effect.clone();
+                    let local_voice = match &effect {
+                        HostEffect::TtsSpeak {
+                            voice: Some(alias), ..
+                        } => active.boot.local_voices.get(alias).cloned(),
+                        _ => None,
+                    };
                     let lifetime = active.timer_wake.clone();
                     let spawned = std::thread::Builder::new()
                         .name("goofs-effect".to_string())
@@ -1671,8 +1677,12 @@ impl InstanceManager {
                             let effect_id = effect_id.clone();
                             let lifetime = lifetime.clone();
                             move || {
-                                let (outcome, overlay) =
-                                    manager.resolve_effect(&instance, &effect_for_thread, at_ms);
+                                let (outcome, overlay) = manager.resolve_effect(
+                                    &instance,
+                                    &effect_for_thread,
+                                    at_ms,
+                                    local_voice.as_deref(),
+                                );
                                 manager.finish_async_effect(
                                     &instance, &lifetime, &effect_id, outcome, overlay,
                                 );
@@ -1689,7 +1699,7 @@ impl InstanceManager {
                     seen.push(json!({ "id": id, "effect": effect, "pending": true }));
                     continue;
                 }
-                let (outcome, overlay) = self.resolve_effect(instance_id, &effect, at_ms);
+                let (outcome, overlay) = self.resolve_effect(instance_id, &effect, at_ms, None);
                 if let Some(message) = overlay {
                     if message.get("type").and_then(Value::as_str) == Some("scene.spec") {
                         active.boot.scene_spec = message.get("spec").cloned();
@@ -1709,6 +1719,7 @@ impl InstanceManager {
         instance_id: &str,
         effect: &HostEffect,
         at_ms: i64,
+        local_voice: Option<&str>,
     ) -> (EffectOutcome, Option<Value>) {
         match effect {
             HostEffect::SceneDraw {
@@ -1809,7 +1820,7 @@ impl InstanceManager {
                 Err(error) => (EffectOutcome::failed(error.tag, error.message), None),
             },
             HostEffect::TtsSpeak { text, voice, .. } if !self.test_mode => {
-                match self.resolve_live_tts(text, voice.as_deref()) {
+                match self.resolve_live_tts(text, voice.as_deref(), local_voice) {
                     Ok((value, message)) => (EffectOutcome::ok(value), Some(message)),
                     Err(error) => (EffectOutcome::failed(error.tag, error.message), None),
                 }
@@ -1858,7 +1869,12 @@ impl InstanceManager {
         live.obs.stream_stop(instance_id, arm)
     }
 
-    fn resolve_live_tts(&self, text: &str, voice: Option<&str>) -> GoofResult<(Value, Value)> {
+    fn resolve_live_tts(
+        &self,
+        text: &str,
+        voice: Option<&str>,
+        local_voice: Option<&str>,
+    ) -> GoofResult<(Value, Value)> {
         let live = self
             .live
             .lock()
@@ -1871,7 +1887,24 @@ impl InstanceManager {
                 )
             })?;
         let mut params = json!({ "text": text });
-        if let Some(voice) = voice {
+        if let Some(model) = local_voice {
+            use crate::integrations::local_tts;
+            if !self
+                .core
+                .storage()
+                .setting("integration.tts.mode")?
+                .is_some_and(|m| m.eq_ignore_ascii_case("local"))
+                || !local_tts::find(model)
+                    .is_some_and(|m| local_tts::is_installed(&self.core.paths().root, m))
+            {
+                return Err(GoofError::new(
+                    "setup",
+                    "The assigned local voice is unavailable. Check voice settings.",
+                ));
+            }
+            params["mode"] = json!("local");
+            params["voice"] = json!(model);
+        } else if let Some(voice) = voice {
             params["voice"] = json!(voice);
         }
         let response = (live.tts)(&params)?;
@@ -2692,6 +2725,7 @@ fn active_boot_placeholder(instance_id: &str, goof_id: &str, name: &str) -> Boot
         audio_cues: Vec::new(),
         media: BTreeMap::new(),
         setup_tree: None,
+        local_voices: BTreeMap::new(),
         assets: BTreeMap::new(),
     }
 }

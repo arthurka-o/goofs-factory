@@ -335,7 +335,8 @@ impl InstanceManager {
         }
         let key = crate::core::random_capability();
         let mut defaults = controls_map(&defs);
-        boot.media = self.configure(&record, &defs, &boot.assets, &mut defaults)?;
+        boot.control_defs = defs.clone();
+        self.configure(&record, &mut boot, &mut defaults)?;
         for asset in boot.media.values() {
             assets.insert(
                 format!("media-{}", asset.hash),
