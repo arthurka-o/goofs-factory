@@ -36,7 +36,7 @@ pub fn view(state: &Ui, pal: &Pal, _layout: Layout) -> El {
         .as_ref()
         .filter(|r| r.goof_id == goof.id)
     {
-        return super::rehearsal::view(state, pal, goof, session, running);
+        return super::rehearsal::view(state, pal, goof, session, running, _layout);
     }
     let mut actions = Vec::new();
     if running {

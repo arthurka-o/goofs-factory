@@ -1567,19 +1567,24 @@ pub fn placeholder_html(reason: &str) -> String {
     )
 }
 
-/// Locates the overlay runtime build inside a repository checkout.
+/// Prefer the packaged shell over a checkout in the launch directory.
 pub fn find_overlay_dist() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok();
+    if let Some(prefix) = exe.as_deref().and_then(Path::parent).and_then(Path::parent) {
+        let bundled = prefix.join("share/goofs-factory/overlay");
+        if bundled.is_dir() {
+            return Some(bundled);
+        }
+    }
     let candidates = [
+        exe.as_deref().and_then(Path::parent).map(Path::to_path_buf),
         std::env::current_dir().ok(),
-        std::env::current_exe()
-            .ok()
-            .and_then(|exe| exe.parent().map(Path::to_path_buf)),
     ];
     for start in candidates.into_iter().flatten() {
         let mut current = Some(start.as_path());
         while let Some(dir) = current {
             let dist = dir.join("packages").join("overlay-runtime").join("dist");
-            if dist.is_dir() {
+            if dist.join("assets.json").is_file() {
                 return Some(dist);
             }
             current = dir.parent();

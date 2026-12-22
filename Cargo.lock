@@ -1053,6 +1053,7 @@ dependencies = [
  "reqwest",
  "rune",
  "rusqlite",
+ "rustix",
  "schemars",
  "serde",
  "serde_json",
@@ -2665,6 +2666,7 @@ dependencies = [
  "rune-gpu",
  "rune-image",
  "rune-layout",
+ "rune-media",
  "rune-motion",
  "rune-objc",
  "rune-paint",
@@ -2799,6 +2801,21 @@ version = "0.0.1"
 source = "git+https://github.com/anomalyco/rune?rev=ea3b36fa0ac1277c6a35733481398c9e045311f8#ea3b36fa0ac1277c6a35733481398c9e045311f8"
 
 [[package]]
+name = "rune-media"
+version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=ea3b36fa0ac1277c6a35733481398c9e045311f8#ea3b36fa0ac1277c6a35733481398c9e045311f8"
+dependencies = [
+ "bytemuck",
+ "libc",
+ "rune-core",
+ "rune-gpu",
+ "rune-image",
+ "rune-objc",
+ "rune-staging",
+ "rune-win32",
+]
+
+[[package]]
 name = "rune-motion"
 version = "0.1.0"
 source = "git+https://github.com/anomalyco/rune?rev=ea3b36fa0ac1277c6a35733481398c9e045311f8#ea3b36fa0ac1277c6a35733481398c9e045311f8"
@@ -2850,6 +2867,7 @@ dependencies = [
  "rune-core",
  "rune-gpu",
  "rune-image",
+ "rune-media",
  "rune-motion",
  "rune-objc",
  "rune-paint",

@@ -21,6 +21,10 @@ headless = []
 test-tooling = []
 tooling = ["dep:rune", "rune/tooling", "rune/devtools"]
 rune-ui = ["dep:rune"]
+embedded-preview = ["rune-ui", "rune/media", "dep:rustix"]
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { version = "1", features = ["net"], optional = true }
 
 [dependencies]
 goofs-protocol = { workspace = true }

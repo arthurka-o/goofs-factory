@@ -57,16 +57,13 @@ rules below for lifecycle and safety. Judge the rendered workflow, not just pass
   **Linux:** prefer native Wayland. Accept XWayland as an interim option after testing on a
   real Wayland desktop. Verify scaling, focus, resize, resource use and teardown. Keep the
   pop-out available on native Wayland. Make any switch of the whole app to XWayland opt-in.
-  Pinned Rune's `crates/rune/src/native_view/linux/mod.rs` explains why WebKitGTK cannot
-  attach to its Wayland slot. Prefer WPE WebKit 2.0 with a custom `WPEView::render_buffer`:
-  submit DMA-BUF planes to Rune's `NativeView` on its own connection. Match frame callbacks
-  and buffer releases separately. Coordinate synchronized subsurface commits with Rune.
-  **Probe:** isolated native Sway, XWayland disabled: motion, Censor Bar inputs, transparent
-  Clear, outer resize, HTTP 404 on End, WebKit helper exit and zero instances verified.
-  Before shipping, check normal session D-Bus startup (probe required an unset bus address),
-  final buffer release across repeated mounts, viewport resize, scaling, idle work, packaging,
-  unsupported GPUs and the pop-out comparison. Keep this phase open until then.
-  Run `node e2e/run.mjs rehearsal` separately for session isolation.
+  **Linux trial:** build the overlay and enable Cargo's `embedded-preview` feature.
+  With WPE WebKit 2.54 development files, run [build-preview.sh](../scripts/build-preview.sh)
+  with the binary directory as its argument. Pass `--embedded-preview` to the AppImage packager.
+  Trace [WebKit](../apps/desktop/native/preview.c) → [Rune NativeSurface](../apps/desktop/src/rune_ui/preview.rs).
+  Compare independent presentation after [Rune #11379](https://github.com/anomalyco/rune/issues/11379).
+  Before enabling by default, check normal desktop startup, repeated mounts and window closure,
+  viewport resize, scaling, idle work, packaging, unsupported GPUs and the pop-out comparison.
 - [ ] **2. Separate Ready, Rehearse and Live.** Make tabs navigation only. Show running state,
   Twitch connectivity and OBS readiness independently. Keep Stop reachable while browsing;
   start live explicitly with fresh state. Reuse saved setup, discard rehearsal state.

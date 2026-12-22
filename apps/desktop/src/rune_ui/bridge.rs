@@ -237,6 +237,8 @@ pub enum Level {
 /// Everything the core tells the window.
 #[derive(Debug)]
 pub enum Event {
+    #[cfg(all(feature = "embedded-preview", target_os = "linux"))]
+    Preview(Option<super::preview::Endpoint>),
     Snapshot(Box<Snapshot>),
     Notice {
         level: Level,
@@ -3024,7 +3026,26 @@ fn open_browser(url: &str) -> bool {
 }
 
 fn publish(worker: &Arc<Mutex<Worker>>, events: &Sender<Event>, waker: &WakerSlot) {
-    let snapshot = worker.lock().expect("worker lock").refresh();
+    let mut worker = worker.lock().expect("worker lock");
+    let snapshot = worker.refresh();
+    #[cfg(all(feature = "embedded-preview", target_os = "linux"))]
+    if !worker.ctx.core.mode().headless {
+        let endpoint = worker
+            .rehearsal
+            .as_ref()
+            .filter(|s| s.view.visual)
+            .filter(|_| {
+                worker
+                    .state
+                    .overlay_state()
+                    .assets
+                    .read()
+                    .is_ok_and(|assets| assets.shell().is_some())
+            })
+            .map(|s| super::preview::Endpoint(s.view.id.clone(), s.url().to_owned()));
+        let _ = events.send(Event::Preview(endpoint));
+    }
+    drop(worker);
     if events.send(Event::Snapshot(Box::new(snapshot))).is_err() {
         return;
     }

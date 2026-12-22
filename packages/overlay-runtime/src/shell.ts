@@ -86,7 +86,9 @@ export async function bootShell(options: ShellOptions = {}): Promise<OverlayShel
       record("scene", "the scene " + sceneId + " asked for a resync");
     },
   });
-  await renderer.init();
+  // Pixi's system ticker runs even when its application ticker is stopped.
+  let started = !!config.sceneSpec;
+  if (started) await renderer.init();
 
   let rev = 0;
   let state: JsonValue = config.initialState;
@@ -94,7 +96,25 @@ export async function bootShell(options: ShellOptions = {}): Promise<OverlayShel
   let phase = "booting";
   let ready = false;
   let disposed = false;
-  let frame = 0;
+  let frame: number | null = null;
+  const scheduleScene = (): void => {
+    if (disposed || frame !== null || documentRef.visibilityState === "hidden" || !renderer.hasScenes) return;
+    if (!started) {
+      started = true;
+      void renderer.init().then(() => {
+        if (disposed) renderer.dispose();
+        else scheduleScene();
+      }).catch(error => record("scene", describe(error)));
+      return;
+    }
+    if (renderer.backend) frame = scope.requestAnimationFrame(tick);
+  };
+  const tick = (now: number): void => {
+    frame = null;
+    if (disposed) return;
+    renderer.render(now);
+    scheduleScene();
+  };
   const summarySent = new Map<string, number>();
 
   const audioEvents: AudioEvent[] = [];
@@ -176,10 +196,12 @@ export async function bootShell(options: ShellOptions = {}): Promise<OverlayShel
       }
       case "scene.mount": {
         renderer.setMount(message.sceneId, message.rect, message.z, message.fit, message.visible);
+        scheduleScene();
         return;
       }
       case "scene.spec": {
         renderer.upsertScene(message.sceneId, message.generation, message.spec);
+        scheduleScene();
         return;
       }
       case "scene.batch": {
@@ -264,6 +286,7 @@ export async function bootShell(options: ShellOptions = {}): Promise<OverlayShel
         socket?.send({ type: "scene.context", state: "lost", sceneIds: event.sceneIds });
         return;
       case "recovered":
+        scheduleScene();
         record("scene", "the scene context was restored on " + event.backend);
         socket?.send({ type: "scene.context", state: "recovered", backend: event.backend });
         return;
@@ -323,6 +346,7 @@ export async function bootShell(options: ShellOptions = {}): Promise<OverlayShel
       }
       case "scene.spec": {
         renderer.upsertScene(event.sceneId, event.generation, event.spec);
+        scheduleScene();
         post({ tag: "scene.spec", sceneId: event.sceneId, generation: event.generation, spec: event.spec });
         return;
       }
@@ -416,21 +440,16 @@ export async function bootShell(options: ShellOptions = {}): Promise<OverlayShel
     socket.connect();
   }
 
-  const tick = (now: number): void => {
-    if (disposed) return;
-    renderer.render(now);
-    frame = scope.requestAnimationFrame(tick);
-  };
-  frame = scope.requestAnimationFrame(tick);
+  scheduleScene();
 
   const onVisibility = (): void => {
     if (disposed) return;
     if (documentRef.visibilityState === "hidden") {
-      scope.cancelAnimationFrame(frame);
-      frame = 0;
+      if (frame !== null) scope.cancelAnimationFrame(frame);
+      frame = null;
       return;
     }
-    if (frame === 0) frame = scope.requestAnimationFrame(tick);
+    scheduleScene();
   };
   documentRef.addEventListener("visibilitychange", onVisibility);
 
@@ -460,7 +479,7 @@ export async function bootShell(options: ShellOptions = {}): Promise<OverlayShel
     dispose: () => {
       if (disposed) return;
       disposed = true;
-      scope.cancelAnimationFrame(frame);
+      if (frame !== null) scope.cancelAnimationFrame(frame);
       documentRef.removeEventListener("visibilitychange", onVisibility);
       sandbox?.dispose();
       socket?.close();

@@ -2,6 +2,7 @@ import { cpSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { repoRoot, startDesktop } from "../lib/desktop.mjs";
 import { assert, assertEqual, assertNoOverflow, waitFor } from "../lib/util.mjs";
+import { WsClient } from "../lib/ws.mjs";
 
 export default async function run() {
   const d = await startDesktop();
@@ -45,13 +46,21 @@ export default async function run() {
     assert(!started.elements.some(e => ["Stop", "Copy URL", "Add to OBS"].includes(e.name)), "live controls are separate");
     const id = started.rehearsal.id;
     const url = d.ready.url + "/obs/" + id;
-    assertEqual((await fetch(url)).status, 403, "private preview requires a capability");
-    const key = JSON.parse(readFileSync(join(d.profile, "service.json"))).install_capability;
-    const preview = async () => {
-      const html = await (await fetch(url + "?key=" + key)).text();
+    const get = target => fetch(target, { signal: AbortSignal.timeout(5000) });
+    assertEqual((await get(url)).status, 403, "private preview requires a capability");
+    const installKey = JSON.parse(readFileSync(join(d.profile, "service.json"))).install_capability;
+    const readPreview = async credential => {
+      const response = await get(url + "?key=" + credential);
+      assertEqual(response.status, 200, "a valid capability opens the private preview");
+      const html = await response.text();
       return JSON.parse(html.match(/id="goofs-overlay-config">([^<]+)<\/script>/)[1]);
     };
-    assertEqual((await preview()).initialState.meter, 0, "fresh preview");
+    const boot = await readPreview(installKey);
+    const sessionKey = new URL(boot.wsUrl).searchParams.get("key");
+    assert(sessionKey && sessionKey !== installKey, "private preview boot config carries a session-scoped key");
+    const preview = () => readPreview(sessionKey);
+    assertEqual(boot.initialState.meter, 0, "fresh preview");
+    assertEqual((await preview()).initialState.meter, 0, "session key opens fresh preview");
     await click("Send example");
     await screen(r => r?.messages === 1, "one-click example");
     assertEqual((await preview()).initialState.meter, 1, "example runs the real logic");
@@ -77,9 +86,25 @@ export default async function run() {
     await screen(r => r?.messages > 0, "background chat");
     await click("Stop chatter");
     await screen(r => !r?.chatter, "background chat stopped");
-    await click("End rehearsal");
-    await screen(r => !r, "preview closed");
-    assertEqual((await fetch(url + "?key=" + key)).status, 404, "ending revokes the private preview");
+    let socket;
+    try {
+      try {
+        socket = await WsClient.connect(boot.wsUrl, 5000);
+      } catch {
+        assert(false, "private session key opens the preview socket");
+      }
+      socket.send({ type: "ping" });
+      const pong = await socket.next(m => m?.type === "pong", 5000, "private preview socket pong")
+        .catch(() => { throw new Error("private preview socket did not reply"); });
+      assertEqual(pong.type, "pong", "private preview socket is live before End");
+      await click("End rehearsal");
+      await screen(r => !r, "preview closed");
+      await socket.waitClosed(5000);
+      assert(socket.closed, "ending rehearsal closes the existing private preview socket");
+      assertEqual((await get(url + "?key=" + sessionKey)).status, 404, "ending rejects the old private session key");
+    } finally {
+      socket?.close();
+    }
     assertEqual((await d.rpc("instances.get", { instanceId: "live-meter" })).state.meter, 0, "live meter unchanged");
     await open("Live stop");
     await input("message", "obs-stop-secret");

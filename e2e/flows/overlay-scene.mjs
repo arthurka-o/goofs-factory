@@ -138,7 +138,8 @@ export default async function run() {
     const rpsUrl = desktop.ready.url + "/obs/rps?key=" + rps.capability;
     const { page: rpsPage, frame: rpsFrame, errors: rpsErrors } = await openOverlay(browser, rpsUrl);
 
-    const backend = await rpsPage.evaluate(() => window.__GOOFS_OVERLAY__.getBackend());
+    const backend = await waitFor(() => rpsPage.evaluate(() => window.__GOOFS_OVERLAY__.getBackend()),
+      { timeout: 8000, label: "the first scene starts the overlay backend" });
     assertEqual(backend, "pixi-webgl2", "the scene renderer defaults to the PixiJS WebGL2 backend");
     const webgl = await rpsPage.evaluate(() => {
       const canvas = document.getElementById("goofs-scene-canvas");
@@ -500,6 +501,23 @@ export default async function run() {
     assertEqual(acCue.code, "played", "a view audio request plays the asset from the host catalog");
     const acText = await acFrame.evaluate(() => document.getElementById("root")?.innerText ?? "");
     assert(acText.includes("Audio cue 0"), "the audio-cue view renders its state");
+    assertEqual(await acPage.evaluate(() => window.__GOOFS_OVERLAY__.getBackend()), null,
+      "a DOM-only overlay avoids loading a GPU backend");
+    const idleRequests = await acPage.evaluate(async () => {
+      const request = window.requestAnimationFrame;
+      let requests = 0;
+      window.requestAnimationFrame = callback => {
+        requests++;
+        return request.call(window, callback);
+      };
+      try {
+        for (let i = 0; i < 4; i++) await new Promise(resolve => request.call(window, resolve));
+        return requests;
+      } finally {
+        window.requestAnimationFrame = request;
+      }
+    });
+    assertEqual(idleRequests, 0, "a DOM-only overlay leaves the scene canvas idle");
     assert(acErrors.length === 0, "the audio-cue overlay produced no page or console errors: " + acErrors.join("; "));
     await acPage.close();
 
