@@ -21,6 +21,7 @@ pub mod runtime;
 pub mod service;
 #[allow(unsafe_code)]
 pub mod sidecar_job;
+pub(crate) mod sounds;
 pub mod state;
 pub mod workspace;
 

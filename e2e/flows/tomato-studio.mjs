@@ -51,11 +51,12 @@ export default async function run() {
     await click("Throw tomato");
     await screen("original red throw", s => s.rehearsal?.changes.includes("hits: 1"));
     await click("Configure");
-    await click("squeak");
+    assert(button(first, "squeak") && button(first, "squish") && button(first, "cartoon"), "recorded and procedural clips share the selector");
+    await click("drippy");
     await click("green");
     await click("Save changes");
     const practice = await screen("private copy", s => s.rehearsal?.controls.tomato === "green");
-    assert(practice.rehearsal.controls.sound === "squeak", "chosen clip reaches rehearsal");
+    assert(practice.rehearsal.controls.sound === "drippy", "chosen clip reaches rehearsal");
     assert(practice.rehearsal.id !== red.rehearsal.id, "saving changes replaces the private session");
     const { chat_count, points_count } = practice.rehearsal.controls;
     assert(chat_count === 2 && points_count === 3, "independent arguments for one action");
@@ -79,6 +80,11 @@ export default async function run() {
     const key = JSON.parse(readFileSync(join(d.profile, "service.json"))).install_capability;
     await page.goto(d.ready.url + "/obs/" + practice.rehearsal.id + "?key=" + key);
     await page.waitForFunction(() => window.__GOOFS_OVERLAY__?.isReady());
+    const privateClip = await page.evaluate(() =>
+      JSON.parse(document.getElementById("goofs-overlay-config").textContent).assets.drippy.url);
+    const wav = Buffer.from(await (await fetch(d.ready.url + privateClip)).arrayBuffer());
+    assert(wav.toString("ascii", 0, 4) === "RIFF" && wav.readUInt32LE(24) === 24000 &&
+      wav.length === 44 + 582 * 48, "the final delayed layer sets the PCM duration");
     const mock = await browser.newPage({ viewport: {width:960,height:540} });
     await mock.goto(page.url()+"&mock=camera");
     await mock.waitForFunction(() => window.__GOOFS_OVERLAY__?.isReady());
@@ -128,6 +134,11 @@ export default async function run() {
     const id = running.instances.find(i => i.goofId === "tomato-throw").id;
     const audience = await fetch(d.ready.url + "/obs/" + id + "?key=" + key + "&mock=camera");
     assert(audience.ok && !(await audience.text()).includes("body::after"), "the simulated scene stays out of Live");
+    const liveConfig = await fetch(d.ready.url + "/obs/" + id + "?key=" + key).then(r => r.text());
+    const live = JSON.parse(liveConfig.match(/<script[^>]+id="goofs-overlay-config"[^>]*>(.*?)<\/script>/s)[1]);
+    const clip = await fetch(d.ready.url + live.assets.drippy.url);
+    assert(live.audioCues.includes("drippy") && Buffer.from(await clip.arrayBuffer()).equals(wav),
+      "fresh Live reproduces the private sound exactly");
     const current = async () => (await d.rpc("instances.get", { instanceId: id })).state;
     assert((await current()).hits === 0, "fresh live copy");
     for (const value of [0, 1.5, 4, 3]) {

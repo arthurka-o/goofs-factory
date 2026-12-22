@@ -235,6 +235,11 @@ Treat overlapping clips as a creative choice. Explore a per-goof overlap setting
 and immediate mute. Bound simultaneous playback and mixed output across all goofs, so a deliberate
 cacophony stays playable without leaving a backlog after the joke ends.
 
+Use [Tomato Throw](../goofs/tomato-throw/sounds.json) to audition original effects. Check the
+[builder guidance](../packages/harness/prompts/logic.md#original-sound-effects) against the
+[renderer](../apps/desktop/src/goofs/sounds.rs) and [playback flow](../e2e/flows/audio-lifecycle.mjs).
+Preserve the sound of accepted recipes when extending the toolkit.
+
 ### Streamer assets
 
 Use [studio-setup](../e2e/flows/studio-setup.mjs) for JPEG and MP3 import, reuse, removal and

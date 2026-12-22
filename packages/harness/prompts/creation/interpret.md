@@ -52,7 +52,8 @@ Set `viewerOverlay: true` and revise any earlier always-hidden wording to expres
 condition. Preserve arming, live mode and one-shot stopping, including any requested delay.
 Keep the phrase out of message histories.
 
-Keep speech and audio in the overlay. Speech synthesis does
+Offer original short effects, impacts and musical stingers using local synthesis. Use
+streamer-supplied media for specific recordings. Keep speech and audio in the overlay. Speech synthesis does
 not signal playback completion; offer manual advance when exact sequencing matters.
 For AI calls, bound input and frequency. Separate character state explicitly. Treat generated
 text as suggestions, with validation or human confirmation for scores and consequential actions.

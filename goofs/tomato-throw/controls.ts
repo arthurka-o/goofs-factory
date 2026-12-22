@@ -21,7 +21,7 @@ export const actions = [{
 
 export const controls = [
   { id: "tomato", label: "Tomato", kind: "select", group: "ready.image", options: ["red", "green"], default: "red" },
-  { id: "sound", label: "Impact sound", kind: "select", group: "ready.audio", options: ["splat", "squeak"], default: "splat" },
+  { id: "sound", label: "Impact sound", kind: "select", group: "ready.audio", options: ["splat", "squeak", "squish", "drippy", "cartoon"], default: "splat" },
   { id: "throw", label: "Throw tomato", kind: "button" },
   { id: "clear", label: "Clear splat", kind: "button" },
 ];
