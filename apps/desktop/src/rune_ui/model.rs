@@ -205,6 +205,7 @@ pub struct InstanceRow {
     pub state: Value,
     pub stream_stop_armed: bool,
     pub can_arm_stream_stop: bool,
+    pub feedback: crate::instances::LiveFeedback,
     /// The OBS placement of this instance's overlay.
     pub placement: PlacementView,
 }
@@ -885,6 +886,7 @@ fn instance_rows(ctx: &CoreCtx) -> Vec<InstanceRow> {
             updated_at: record.updated_at,
             stream_stop_armed: false,
             can_arm_stream_stop: false,
+            feedback: Default::default(),
             placement: PlacementView::default(),
         })
         .collect()

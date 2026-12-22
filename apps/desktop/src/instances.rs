@@ -81,6 +81,56 @@ pub struct LiveIntegrations {
     pub tts: IntegrationCall,
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct LiveFeedback {
+    pub input: Option<&'static str>,
+    pub action: Option<(&'static str, &'static str)>,
+}
+
+impl LiveFeedback {
+    fn observe(&mut self, effect: &HostEffect, outcome: Option<&EffectOutcome>) {
+        let label = match effect {
+            HostEffect::ChatSend { .. } => "Chat reply",
+            HostEffect::TtsSpeak { .. } => "Speech request",
+            HostEffect::LlmComplete { .. } => "AI request",
+            HostEffect::ObsWrite { .. } => "OBS change",
+            HostEffect::ObsRead { .. } => "OBS lookup",
+            HostEffect::ObsStreamStop => "Stop OBS stream",
+            HostEffect::Twitch { .. } => "Twitch request",
+            HostEffect::AudioPlay { .. } => "Audio cue",
+            _ => return,
+        };
+        let status = match outcome {
+            None => "Pending",
+            Some(EffectOutcome::Error { tag, .. }) => match tag.as_str() {
+                "goofs_denied" | "permission_denied" => "Permission denied",
+                "integration_unavailable" => "Unavailable",
+                _ => "Failed",
+            },
+            Some(EffectOutcome::Ok { value }) if value["pendingId"].is_string() => {
+                "Awaiting approval"
+            }
+            Some(EffectOutcome::Ok { value })
+                if value["result"]["Rejected"]["reason"] == "the stream stop is not armed" =>
+            {
+                "Not armed"
+            }
+            Some(EffectOutcome::Ok { value })
+                if value["result"]["Rejected"]["reason"] == "the instance is read only" =>
+            {
+                "Read only"
+            }
+            Some(EffectOutcome::Ok { value })
+                if value["ok"] == false || value["played"] == false =>
+            {
+                "Not applied"
+            }
+            Some(EffectOutcome::Ok { .. }) => "Accepted",
+        };
+        self.action = Some((label, status));
+    }
+}
+
 struct Active {
     runner: Box<dyn GoofRunner>,
     config: RunnerConfig,
@@ -96,6 +146,7 @@ struct Active {
     control_defs: Value,
     status: String,
     in_flight: HashSet<String>,
+    feedback: LiveFeedback,
     stream_stop_arm: Arc<StreamStopArm>,
     clock_ms: i64,
     timer_wake: Arc<TimerWake>,
@@ -1141,6 +1192,7 @@ impl InstanceManager {
             control_defs: boot.control_defs.clone(),
             status: "running".to_string(),
             in_flight: HashSet::new(),
+            feedback: LiveFeedback::default(),
             stream_stop_arm: StreamStopArm::new(),
             clock_ms,
             timer_wake: timer_wake.clone(),
@@ -1512,6 +1564,13 @@ impl InstanceManager {
             })
     }
 
+    pub fn feedback(&self, id: &str) -> LiveFeedback {
+        self.lock()
+            .get(id)
+            .map(|a| a.feedback.clone())
+            .unwrap_or_default()
+    }
+
     fn apply_event(&self, instance_id: &str, event: HostEvent, at_ms: i64) -> GoofResult<Value> {
         let record = self.record(instance_id)?;
         let mut map = self.lock();
@@ -1524,7 +1583,18 @@ impl InstanceManager {
             };
             active.runner.tick(at_ms).map_err(runner_error)?;
             active.clock_ms = active.clock_ms.max(at_ms);
+            let input = match &event {
+                HostEvent::Chat { .. } => Some("Chat message"),
+                HostEvent::Command { .. } => Some("Viewer command"),
+                HostEvent::Control { .. } => Some("Panel control"),
+                HostEvent::Twitch { .. } => Some("Twitch event"),
+                HostEvent::Obs { .. } => Some("OBS event"),
+                _ => None,
+            };
             active.runner.push_event(event).map_err(runner_error)?;
+            if input.is_some() {
+                active.feedback.input = input;
+            }
             active.runner.tick(at_ms).map_err(runner_error)?;
             let effects = self.drain_effects(instance_id, active, at_ms)?;
             finalize_active(active, effects)
@@ -1603,6 +1673,7 @@ impl InstanceManager {
         instance_id: &str,
         lifetime: &Arc<TimerWake>,
         effect_id: &str,
+        effect: &HostEffect,
         outcome: EffectOutcome,
         overlay: Option<Value>,
     ) {
@@ -1620,6 +1691,7 @@ impl InstanceManager {
             return;
         }
         active.in_flight.remove(effect_id);
+        active.feedback.observe(effect, Some(&outcome));
         if let Some(message) = overlay {
             if message.get("type").and_then(Value::as_str) == Some("scene.spec") {
                 active.boot.scene_spec = message.get("spec").cloned();
@@ -1666,6 +1738,7 @@ impl InstanceManager {
                 }
                 if self.should_resolve_async(&effect) {
                     active.in_flight.insert(id.clone());
+                    active.feedback.observe(&effect, None);
                     let manager = self.clone();
                     let instance = instance_id.to_string();
                     let effect_id = id.clone();
@@ -1692,7 +1765,12 @@ impl InstanceManager {
                                     local_voice.as_deref(),
                                 );
                                 manager.finish_async_effect(
-                                    &instance, &lifetime, &effect_id, outcome, overlay,
+                                    &instance,
+                                    &lifetime,
+                                    &effect_id,
+                                    &effect_for_thread,
+                                    outcome,
+                                    overlay,
                                 );
                             }
                         });
@@ -1702,6 +1780,7 @@ impl InstanceManager {
                             "goofs_internal",
                             "the effect worker could not be started",
                         );
+                        active.feedback.observe(&effect, Some(&outcome));
                         let _ = active.runner.settle_effect(&id, outcome);
                     }
                     seen.push(json!({ "id": id, "effect": effect, "pending": true }));
@@ -1715,6 +1794,7 @@ impl InstanceManager {
                     }
                     self.bus.publish_value(instance_id, message);
                 }
+                active.feedback.observe(&effect, Some(&outcome));
                 seen.push(json!({ "id": id, "effect": effect }));
                 let _ = active.runner.settle_effect(&id, outcome);
             }
