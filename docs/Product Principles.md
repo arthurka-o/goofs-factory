@@ -68,7 +68,7 @@ rules below for lifecycle and safety. Judge the rendered workflow, not just pass
   Twitch connectivity and OBS readiness independently. Keep Stop reachable while browsing;
   start live explicitly with fresh state. Reuse saved setup, discard rehearsal state.
   Keep revisions and version history accessible through Workbench.
-- [ ] **3. Share the controls.** Render the same [panel](../apps/desktop/src/rune_ui/panel_host.rs)
+- [x] **3. Share the controls.** Render the same [panel](../apps/desktop/src/rune_ui/panel_host.rs)
   against either a private session or a live instance. Test target isolation with both running.
   Give builders shared action templates for primary, secondary and destructive actions, with
   compact and tile layouts. Let goofs supply intent, label, icon or image and state. Let the
@@ -76,8 +76,8 @@ rules below for lifecycle and safety. Judge the rendered workflow, not just pass
   stable across tabs and suspend them during typing and dialogs.
   Bind every action to its session or instance ID. Reject stale actions after switching
   targets. Verify that pressing Clear in rehearsal leaves a running copy and its arming intact.
-  Verify with `node e2e/run.mjs panel-composition`. Check image-backed actions and keyboard focus
-  in the desktop before closing this step.
+  Run `node e2e/run.mjs panel-composition`. On desktop, Tab between the two image pads,
+  activate each with Enter and confirm the same selection with the displayed shortcut.
 - [x] **4. Rebuild Rehearse.** Put the audience preview beside scrolling chat with colored names,
   badges, a composer and adjustable chatter. Pair named takes with Auto, Step, Next and Reset.
   Keep preview, input and response visible together, with the shared controls below.
@@ -91,8 +91,8 @@ rules below for lifecycle and safety. Judge the rendered workflow, not just pass
   Show current inputs and decisions for automations. Expose relevant actions in the palette.
   Run `node e2e/run.mjs <flow>` for `studio-setup`, `rune-ui` and `live-integrations`.
   Check [media](../apps/desktop/src/instances/media.rs) and [voice assignments](../apps/desktop/src/instances/setup.rs)
-  with the native file chooser and an actual installed voice. Check library cleanup and give
-  automations explicit feedback beyond counters.
+  with the native file chooser and an installed voice. Check removal against saved runs and
+  review [Live activity](../apps/desktop/src/rune_ui/screens/studio_evidence.rs) for rejected actions.
 - [ ] **6. Prove a small panel language.** Compose inputs, actions, displays and layouts with
   state bindings and bounded repetition. Build Bingo, a soundboard and a player list from
   these primitives. Use one typed asset picker for images and audio. Put assignment in Ready
@@ -189,7 +189,8 @@ Target under 60 seconds of processing per request, excluding time waiting for th
 Let generation continue across navigation and window closure, with a way to reopen and an
 explicit Quit. Consider a separate service later. Verify interruption recovery separately.
 
-Measure prompt growth, tool output, cache coverage and hits, stage latency and cost before
+Use [creation benchmark](../scripts/debug/creation.mjs) to compare processing time apart from
+approval waits. Measure prompt growth, tool output, cache coverage and hits, stage latency and cost before
 changing context retention. Compare trimming superseded tool exchanges against keeping a stable
 cached prefix. Preserve approved behavior, current artifacts and unresolved failures.
 
