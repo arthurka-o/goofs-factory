@@ -46,6 +46,13 @@ Keep replay inputs private. Redact reports and inspect images separately before 
   Report the observed defect, user consequence and reproduction step. Reserve timing and
   taste judgments for the streamer.
 
+### Generation measurements
+
+Run `node e2e/run.mjs creation-flow` for interruption and recovery, then
+`node e2e/run.mjs debug-tooling` for [offline comparisons](../scripts/debug/creation.mjs).
+Use `processingMs` for the one-minute target. Treat incomplete worker intervals as unknown;
+stage durations include waits. Check invalid, absent and measured-zero cache reports separately.
+
 ### Q5. Compare models only with explicit authorization
 
 - Obtain approval for cases, run count, spend ceiling and expiry. Enforce pricing and remaining

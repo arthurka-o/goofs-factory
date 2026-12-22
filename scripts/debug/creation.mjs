@@ -271,6 +271,12 @@ function toolTotals(steps) {
 function processingMs(row, events) {
   const runs = events.filter(e => e.kind === "worker_run").map(e => e.payload);
   if (!runs.length || !["done", "answered", "failed", "cancelled", "blocked"].includes(row.stage)) return null;
+  // A crash can lose the last interval. A terminal event can also precede its worker's return.
+  const starts = events.filter(e => e.kind === "worker_started");
+  if (starts.length || runs.some(run => run.runId)) {
+    const pending = new Set(starts.map(e => e.payload.runId));
+    if (pending.size !== starts.length || runs.some(run => !run.runId || !pending.delete(run.runId)) || pending.size) return null;
+  } else if (events.some(e => e.kind === "interrupted")) return null;
   if (row.stage === "done" && !runs.some(r => r.stage === "build")) return null;
   const end = events.findLast(e => ["delivered", "answered", "failed", "cancelled", "blocked"].includes(e.kind))?.createdAt ?? row.updated_at;
   let through = row.created_at;
