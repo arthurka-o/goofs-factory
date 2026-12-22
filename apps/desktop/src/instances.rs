@@ -2763,7 +2763,7 @@ impl InstanceManager {
         build_id: &str,
     ) -> GoofResult<LogicBundle> {
         let paths = self.core.paths();
-        let launcher = SidecarLauncher::resolve(&paths.resources, &paths.workspace);
+        let launcher = SidecarLauncher::resolve(paths);
         let dir = record.path.clone();
         let entry = record.authoring.files().logic;
         let out_dir = self.core.paths().root.join("instances").join(instance_id);
@@ -2805,7 +2805,7 @@ impl InstanceManager {
 
     fn bundle_view(&self, instance_id: &str, record: &GoofRecord) -> GoofResult<BundledView> {
         let paths = self.core.paths();
-        let launcher = SidecarLauncher::resolve(&paths.resources, &paths.workspace);
+        let launcher = SidecarLauncher::resolve(paths);
         let dir = record.path.clone();
         let entry = record.authoring.files().view;
         let scratch = crate::sidecar::create_scratch_dir(
