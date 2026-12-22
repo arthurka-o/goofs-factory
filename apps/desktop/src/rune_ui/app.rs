@@ -74,7 +74,7 @@ pub fn view(state: &Ui, cx: &mut Cx<Ui>) -> El {
             titlebar_height() + 4.0,
         ));
     }
-    if state.picker.is_some() {
+    if let Some(picker) = &state.picker {
         root = root
             .child(
                 el().key("placement-scrim")
@@ -83,7 +83,7 @@ pub fn view(state: &Ui, cx: &mut Cx<Ui>) -> El {
                     .h_full()
                     .fill(pal.scrim),
             )
-            .child(super::placement::dialog(state, &pal, win_w, win_h));
+            .child(super::placement::dialog(state, picker, &pal, win_w, win_h));
     }
     if !state.toasts.is_empty() && state.picker.is_none() {
         root = root.child(toast_stack(state, &pal, win_w));
