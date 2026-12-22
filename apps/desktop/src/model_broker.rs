@@ -189,6 +189,11 @@ impl AgentModelBroker for DesktopAgentModelBroker {
             .unwrap_or(0);
         parsed.input_tokens = input_tokens;
         parsed.output_tokens = output_tokens;
+        parsed.cached_input_tokens = response.get("cachedInputTokens").and_then(Value::as_u64);
+        parsed.cache_invalid = response
+            .get("cacheInvalid")
+            .and_then(Value::as_str)
+            .map(str::to_string);
         parsed.model = model;
         parsed.finish_reason = finish_reason;
         Ok(parsed)

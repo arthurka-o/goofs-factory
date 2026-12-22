@@ -306,7 +306,7 @@ impl CreationService {
         self.ensure_background_capacity()?;
         let draft_id = format!("draft-{}", uuid::Uuid::new_v4());
         self.ensure_target_free(&draft_id)?;
-        let job = CreationJob::new(
+        let mut job = CreationJob::new(
             draft_id,
             CreationRequest {
                 description,
@@ -315,6 +315,7 @@ impl CreationService {
                 base_contract: None,
             },
         );
+        job.result = Some(json!({"title":goof_title(&job.description)}));
         self.save_job(&job)?;
         self.add_event(
             &job.id,
@@ -335,10 +336,9 @@ impl CreationService {
         Ok(job)
     }
 
-    /// Starts a creation job with its fast title worker before interpretation.
     pub fn start_creation(&self, request: StartCreationRequest) -> GoofResult<CreationJob> {
         let job = self.create_job(request)?;
-        self.spawn_title(&job.id);
+        self.spawn_interpret(&job.id);
         Ok(job)
     }
 
@@ -640,6 +640,10 @@ impl CreationService {
         job_id: &str,
         inputs: Vec<ContractItemInput>,
     ) -> GoofResult<ContractEdit> {
+        self.measure(job_id, "edit", || self.edit_inner(job_id, inputs))
+    }
+
+    fn edit_inner(&self, job_id: &str, inputs: Vec<ContractItemInput>) -> GoofResult<ContractEdit> {
         let (base_contract, mut edit, base_fields) = {
             let _guard = self.lock();
             let job = self.load_job(job_id)?;
@@ -764,6 +768,10 @@ impl CreationService {
 
     /// Continues a brainstorm or refines a contract before approval.
     pub fn refine_contract(&self, job_id: &str, message: &str) -> GoofResult<CreationJob> {
+        self.measure(job_id, "review", || self.refine_inner(job_id, message))
+    }
+
+    fn refine_inner(&self, job_id: &str, message: &str) -> GoofResult<CreationJob> {
         let message = message.trim();
         if message.is_empty() {
             return Err(
@@ -1444,27 +1452,29 @@ impl CreationService {
                 units =
                     ((system.len() + current_prompt.len() + reply.text.len()) as f64 / 4.0).ceil();
             }
-            self.add_event(
-                job_id,
-                "model_call",
-                json!({
-                    "stage": kind.as_str(),
-                    "model": reply.model.as_deref(),
-                    "attempt": attempt,
-                    "continuation": continuations,
-                    "maxOutputTokens": max_output_tokens,
-                    "promptChars": current_prompt.chars().count(),
-                    "systemChars": system.chars().count(),
-                    "textChars": reply.text.chars().count(),
-                    "inputTokens": reply.input_units.round() as i64,
-                    "outputTokens": reply.output_units.round() as i64,
-                    "totalTokens": reply.input_units.round() as i64 + reply.output_units.round() as i64,
-                    "units": units,
-                    "durationMs": duration_ms,
-                    "finishReason": &reply.finish_reason,
-                }),
-            )
-            .ok();
+            let mut event = json!({
+                "stage": kind.as_str(),
+                "model": reply.model.as_deref(),
+                "attempt": attempt,
+                "continuation": continuations,
+                "maxOutputTokens": max_output_tokens,
+                "promptChars": current_prompt.chars().count(),
+                "systemChars": system.chars().count(),
+                "textChars": reply.text.chars().count(),
+                "inputTokens": reply.input_units.round() as i64,
+                "outputTokens": reply.output_units.round() as i64,
+                "totalTokens": reply.input_units.round() as i64 + reply.output_units.round() as i64,
+                "units": units,
+                "durationMs": duration_ms,
+                "finishReason": &reply.finish_reason,
+            });
+            if let Some(cached) = reply.cached_input_tokens {
+                event["cachedInputTokens"] = json!(cached);
+            }
+            if let Some(reason) = &reply.cache_invalid {
+                event["cacheInvalid"] = json!(reason);
+            }
+            self.add_event(job_id, "model_call", event).ok();
             self.save_meter(
                 job_id,
                 &JobMeter {
@@ -1492,61 +1502,58 @@ impl CreationService {
 
     // ----- workers --------------------------------------------------------
 
-    fn spawn_title(&self, job_id: &str) {
-        if self.model.is_none() {
-            self.spawn_interpret(job_id);
-            return;
-        }
+    fn spawn_worker(
+        &self,
+        job_id: &str,
+        stage: &'static str,
+        run: fn(&Self, &str) -> GoofResult<()>,
+    ) {
         let service = self.clone();
-        let job_id = job_id.to_string();
-        let _ = thread::Builder::new()
-            .name("creation-title".to_string())
+        let id = job_id.to_owned();
+        if let Err(error) = thread::Builder::new()
+            .name(format!("creation-{stage}"))
             .spawn(move || {
-                let _ = service.run_title(&job_id);
-                service.spawn_interpret(&job_id);
-            });
+                let outcome = service.measure(&id, stage, || run(&service, &id));
+                if let Err(error) = outcome {
+                    service.fail_job_if_active(&id, error);
+                }
+            })
+        {
+            self.fail_job_if_active(
+                job_id,
+                GoofError::new(
+                    "worker_unavailable",
+                    format!("Could not start {stage}: {error}"),
+                ),
+            );
+        }
+    }
+
+    fn measure<T>(&self, id: &str, stage: &str, run: impl FnOnce() -> T) -> T {
+        let started = now_ms();
+        let result = run();
+        let _ = self.add_event(
+            id,
+            "worker_run",
+            json!({"stage":stage,"startedAt":started,"endedAt":now_ms()}),
+        );
+        result
     }
 
     fn spawn_interpret(&self, job_id: &str) {
-        if self.model.is_none() {
-            return;
+        if self.model.is_some() {
+            self.spawn_worker(job_id, "interpret", Self::run_interpret);
         }
-        let service = self.clone();
-        let job_id = job_id.to_string();
-        let _ = thread::Builder::new()
-            .name("creation-interpret".to_string())
-            .spawn(move || {
-                if let Err(error) = service.run_interpret(&job_id) {
-                    service.fail_job_if_active(&job_id, error);
-                }
-            });
     }
 
     fn spawn_acceptance(&self, job_id: &str) {
-        if self.model.is_none() {
-            return;
+        if self.model.is_some() {
+            self.spawn_worker(job_id, "acceptance", Self::run_acceptance);
         }
-        let service = self.clone();
-        let job_id = job_id.to_string();
-        let _ = thread::Builder::new()
-            .name("creation-acceptance".to_string())
-            .spawn(move || {
-                if let Err(error) = service.run_acceptance(&job_id) {
-                    service.fail_job_if_active(&job_id, error);
-                }
-            });
     }
 
     fn spawn_build(&self, job_id: &str) {
-        let service = self.clone();
-        let job_id = job_id.to_string();
-        let _ = thread::Builder::new()
-            .name("creation-build".to_string())
-            .spawn(move || {
-                if let Err(error) = service.run_build(&job_id) {
-                    service.fail_job_if_active(&job_id, error);
-                }
-            });
+        self.spawn_worker(job_id, "build", Self::run_build);
     }
 
     fn fail_job_if_active(&self, job_id: &str, error: GoofError) {
@@ -1595,66 +1602,6 @@ impl CreationService {
             }),
         )
         .ok();
-    }
-
-    fn run_title(&self, job_id: &str) -> GoofResult<()> {
-        let job = self.job(job_id)?;
-        if job.stage != JobStage::Interpreting {
-            return Ok(());
-        }
-        let fallback = goof_title(&job.description);
-        let system =
-            include_str!("../../../../packages/harness/prompts/creation/title.md").to_string();
-        let prompt = format!(
-            "Streamer idea:\n{}\n\nReturn only the goof name.",
-            job.description
-        );
-        let title = match self.call_model(
-            job_id,
-            job.diagnostic_fields(),
-            CreationModelKind::Title,
-            system,
-            prompt,
-            96,
-        ) {
-            Ok(text) => parse_generated_title(&text).unwrap_or(fallback),
-            Err(error) => {
-                let mut fields = job.diagnostic_fields();
-                if let Some(object) = fields.as_object_mut() {
-                    object.insert("stage".to_string(), json!("title"));
-                    add_error_metadata(object, &error);
-                    object.insert("fallback".to_string(), json!(true));
-                    object.insert("fatal".to_string(), json!(false));
-                }
-                crate::diagnostics::record("creation.error", fields);
-                self.add_event(
-                    job_id,
-                    "title_failed",
-                    json!({ "tag": error.tag, "message": error.message.to_string() }),
-                )
-                .ok();
-                fallback
-            }
-        };
-        let _guard = self.lock();
-        let mut job = self.load_job(job_id)?;
-        if job.stage != JobStage::Interpreting {
-            return Ok(());
-        }
-        let mut map = match job.result.take() {
-            Some(Value::Object(map)) => map,
-            _ => Map::new(),
-        };
-        map.insert("title".to_string(), Value::String(title.clone()));
-        job.result = Some(Value::Object(map));
-        job.updated_at = now_ms();
-        self.save_job(&job)?;
-        self.add_event(
-            job_id,
-            "title_ready",
-            json!({ "chars": title.chars().count() }),
-        )?;
-        Ok(())
     }
 
     fn run_interpret(&self, job_id: &str) -> GoofResult<()> {
@@ -1711,18 +1658,34 @@ Your previous answer was rejected: {}. Return only a corrected JSON object. An o
                 GoofError::new("invalid_interpret", "the revision answer was rejected")
             }));
         }
-        let prompt = interpret_prompt(&job, &tts);
-        let text = self.call_model(
-            job_id,
-            job.diagnostic_fields(),
-            CreationModelKind::Interpret,
-            system,
-            prompt,
-            16_384,
-        )?;
-        let answer = parse_interpret_answer(&text)?;
-        self.apply_interpret(job_id, answer)?;
-        Ok(())
+        let mut prompt = interpret_prompt(&job, &tts);
+        for attempt in 0..2 {
+            let text = self.call_model(
+                job_id,
+                job.diagnostic_fields(),
+                CreationModelKind::Interpret,
+                system.clone(),
+                prompt.clone(),
+                16_384,
+            )?;
+            let parsed = parse_interpret_answer(&text).and_then(|answer| {
+                normalize(answer.clone())?;
+                Ok(answer)
+            });
+            match parsed {
+                Ok(answer) => return self.apply_interpret(job_id, answer).map(|_| ()),
+                Err(error) if attempt == 0 => {
+                    if self.job(job_id)?.stage != JobStage::Interpreting {
+                        return Ok(());
+                    }
+                    self.add_event(job_id, "interpret_rejected", json!({"tag":error.tag}))?;
+                    let reason: String = error.message.chars().take(400).collect();
+                    prompt.push_str(&format!("\n\nYour previous answer was rejected: {reason}. Return only a corrected JSON object."));
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        unreachable!()
     }
 
     fn run_acceptance(&self, job_id: &str) -> GoofResult<()> {
@@ -1745,15 +1708,6 @@ Your previous answer was rejected: {}. Return only a corrected JSON object. An o
         } else {
             None
         };
-        let controls = if revision {
-            let id = job
-                .goof_id
-                .as_deref()
-                .ok_or_else(|| GoofError::new("invalid_job", "the revision has no target goof"))?;
-            self.goofs.revision_controls(id)?
-        } else {
-            Value::Null
-        };
         // An overlay-only revision keeps the frozen acceptance tests unchanged.
         let reusable_source = base_contract.as_ref().and_then(|base| {
             let plan = acceptance::revision_plan(base, &contract);
@@ -1768,6 +1722,20 @@ Your previous answer was rejected: {}. Return only a corrected JSON object. An o
                 None
             }
         });
+        let frozen = reusable_source.as_deref().filter(|source| {
+            base_contract
+                .as_ref()
+                .is_some_and(|base| acceptance::matches_frozen(base, source))
+        });
+        let controls = if revision && frozen.is_none_or(acceptance::needs_control_alignment) {
+            let id = job
+                .goof_id
+                .as_deref()
+                .ok_or_else(|| GoofError::new("invalid_job", "the revision has no target goof"))?;
+            self.goofs.revision_controls(id)?
+        } else {
+            Value::Null
+        };
         let mut last_errors = String::new();
         let mut candidate_id: Option<String> = None;
         let mut allocated_goof_id: Option<String> = job.goof_id.clone();
@@ -1900,7 +1868,18 @@ Your previous answer was rejected: {}. Return only a corrected JSON object. An o
                 object.insert("attempt".to_string(), json!(attempt + 1));
             }
             crate::diagnostics::record("creation.candidate", candidate_fields);
-            let errors = match self.goofs.check_candidate_static(&candidate_id) {
+            // Only the pre-build acceptance check is redundant. Delivery still verifies the entire candidate.
+            let check = if frozen == Some(source.as_str()) {
+                self.add_event(
+                    job_id,
+                    "acceptance_reused",
+                    json!({"revision":job.contract_revision}),
+                )?;
+                Ok(Vec::new())
+            } else {
+                self.goofs.check_candidate_static(&candidate_id)
+            };
+            let errors = match check {
                 Ok(errors) => errors,
                 Err(error) => {
                     let mut fields = job.diagnostic_fields();
@@ -2966,19 +2945,6 @@ fn session_called_finish(session: &Session) -> bool {
         .rposition(|message| message.role == MessageRole::User)
         .map_or(0, |index| index + 1);
     session.messages[start..].iter().any(message_called_finish)
-}
-
-fn parse_generated_title(text: &str) -> Option<String> {
-    let line = text.trim().lines().next().unwrap_or("").trim();
-    let line = line
-        .trim_matches(['"', '\'', '`', '*'])
-        .trim_end_matches(['.', '!', '?', ':'])
-        .trim();
-    if line.is_empty() {
-        None
-    } else {
-        super::contract::clean_generated_name(Some(line))
-    }
 }
 
 fn goof_title(description: &str) -> String {

@@ -1052,32 +1052,35 @@ impl AgentService {
             }
             let (response, meta) = self.complete(session_id, &call_prompt, tools_enabled)?;
             model_calls = model_calls.saturating_add(1);
-            self.record_step(
-                session_id,
-                "model_call",
-                json!({
-                    "step": model_calls,
-                    "model": response.model.as_deref(),
-                    "promptChars": call_prompt.chars().count(),
-                    "historyMessages": meta.history_messages,
-                    "toolProtocol": if tools_enabled { "native" } else { "none" },
-                    "historyChars": meta.history_chars,
-                    "systemChars": meta.system_chars,
-                    "toolsCount": meta.tools_count,
-                    "toolsEnabled": tools_enabled,
-                    "turnElapsedMs": turn_started.elapsed().as_millis() as u64,
-                    "inputTokens": response.input_tokens,
-                    "outputTokens": response.output_tokens,
-                    "durationMs": model_started.elapsed().as_millis() as u64,
-                    "finishReason": response.finish_reason.as_deref(),
-                    "messageChars": response.message.as_deref().map(str::len).unwrap_or(0),
-                    "responseChars": response.message.as_deref().map(str::len).unwrap_or(0)
-                        + response.tool_calls.iter().map(|tool| serde_json::to_string(tool).map(|text| text.len()).unwrap_or(0)).sum::<usize>(),
-                    "toolCallCount": response.tool_calls.len(),
-                    "tools": response.tool_calls.iter().map(|tool| tool.action()).collect::<Vec<_>>(),
-                    "codemode": response.codemode.is_some(),
-                }),
-            );
+            let mut step = json!({
+                "step": model_calls,
+                "model": response.model.as_deref(),
+                "promptChars": call_prompt.chars().count(),
+                "historyMessages": meta.history_messages,
+                "toolProtocol": if tools_enabled { "native" } else { "none" },
+                "historyChars": meta.history_chars,
+                "systemChars": meta.system_chars,
+                "toolsCount": meta.tools_count,
+                "toolsEnabled": tools_enabled,
+                "turnElapsedMs": turn_started.elapsed().as_millis() as u64,
+                "inputTokens": response.input_tokens,
+                "outputTokens": response.output_tokens,
+                "durationMs": model_started.elapsed().as_millis() as u64,
+                "finishReason": response.finish_reason.as_deref(),
+                "messageChars": response.message.as_deref().map(str::len).unwrap_or(0),
+                "responseChars": response.message.as_deref().map(str::len).unwrap_or(0)
+                    + response.tool_calls.iter().map(|tool| serde_json::to_string(tool).map(|text| text.len()).unwrap_or(0)).sum::<usize>(),
+                "toolCallCount": response.tool_calls.len(),
+                "tools": response.tool_calls.iter().map(|tool| tool.action()).collect::<Vec<_>>(),
+                "codemode": response.codemode.is_some(),
+            });
+            if let Some(cached) = response.cached_input_tokens {
+                step["cachedInputTokens"] = json!(cached);
+            }
+            if let Some(reason) = &response.cache_invalid {
+                step["cacheInvalid"] = json!(reason);
+            }
+            self.record_step(session_id, "model_call", step);
             if let Some(limits) = self.inner.limits.clone() {
                 let mut state = self.load_budget(session_id)?;
                 state.steps = state.steps.saturating_add(1);

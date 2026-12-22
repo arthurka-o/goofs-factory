@@ -296,6 +296,20 @@ async function caseCreate() {
     const showReport = parseJson(show.stdout, "debug creation show");
     assert(showReport.ok === true && showReport.job.stage === "done" && showReport.modelCalls.creation.calls >= 2, "debug creation show reports model call metrics");
     assert(showReport.modelCalls.creation.inputTokens > 0 && showReport.modelCalls.creation.outputTokens > 0 && showReport.toolCalls.calls >= 1, "debug creation show reports tokens and tool calls");
+    assert(showReport.modelCalls.creation.cachedInputTokens === 0 &&
+      showReport.modelCalls.creation.cacheReportedCalls === 1 &&
+      showReport.modelCalls.creation.cacheUnknownCalls === 1 &&
+      showReport.modelCalls.creation.cacheInvalidCalls === 0 &&
+      showReport.modelCalls.creation.cachePromptInputTokens === 100 &&
+      showReport.modelCalls.creation.cacheHitRate === 0 &&
+      showReport.modelCalls.creation.cacheReportingCoverage === 1 / 2,
+      "debug creation show preserves a measured zero cache figure beside an unreported call");
+    assert(showReport.modelCalls.build.cachedInputTokens === 64 &&
+      showReport.modelCalls.build.cachePromptInputTokens === 100 &&
+      showReport.modelCalls.build.cacheReportedCalls === 1 &&
+      showReport.modelCalls.build.cacheUnknownCalls === 0 &&
+      showReport.modelCalls.build.cacheHitRate === 64 / 100,
+      "debug creation show records cached tokens on build steps");
     assert(Array.isArray(showReport.verifications) && showReport.stageDurationsMs.total >= 0, "debug creation show reports verification rounds and timings");
     assert(Array.isArray(showReport.steps) && showReport.steps.some((step) => step.kind === "model_call"), "debug creation show --trace includes agent steps");
     assert(showReport.budgets.agent && showReport.budgets.agent.steps > 0 && showReport.budgets.creationMeter, "debug creation show reports budgets");
@@ -304,7 +318,17 @@ async function caseCreate() {
       "--baseline", showReport.job.id, "--input-usd-per-million", "1", "--output-usd-per-million", "2"]);
     const metrics = parseJson(bench.stdout, "creation benchmark");
     const { current, delta } = metrics;
+    assert(showReport.processingMs > 0 && showReport.processingMs <= showReport.stageDurationsMs.total &&
+      current.processingMs === showReport.processingMs && delta.processingMs === 0, "offline timing counts worker time once");
     assert(bench.status === 0 && current.buildCalls === showReport.modelCalls.build.calls && delta.totalTokens === 0, "offline benchmark compares the same job without new calls");
+    assert(current.cachedInputTokens === 64 && current.cachePromptInputTokens === 200 &&
+      current.cacheReportedCalls === 2 && current.cacheInvalidCalls === 0 && current.cacheUnknownCalls === 1 &&
+      current.cacheHitRate === 64 / 200 && current.cacheReportingCoverage === 2 / 3,
+      "benchmark reports measured cache hits and keeps missing separate from zero");
+    assert(delta.cachedInputTokens === 0 && delta.cacheHitRate === 0, "offline benchmark compares cache totals without new calls");
+    assert(current.totalTokens === current.inputTokens + current.outputTokens &&
+      current.inputTokens === showReport.modelCalls.creation.inputTokens + showReport.modelCalls.build.inputTokens,
+      "benchmark keeps cached tokens inside prompt tokens without double counting");
     assert(current.estimatedUsd === (current.inputTokens + 2 * current.outputTokens) / 1e6, "spend uses separate input and output rates");
     assert(current.estimatedViewSdkTokensPerCall === 0 && current.estimatedBuildSystemTokens > 0, "private builds skip the overlay reference");
     const diagnostics = runDebug(["diagnostics", "latest", "--profile", keptProfile, "--server-dir", join(keptProfile, "test-server")]);
