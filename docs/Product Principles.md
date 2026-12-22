@@ -45,25 +45,25 @@ Start at the first open step. Record its verification command and remaining bloc
 `goofs/{bingo,soundboard,spotlight,curtain}/controls.ts` at that revision. Use the desktop
 rules below for lifecycle and safety. Judge the rendered workflow, not just passing RPC tests.
 
-- [ ] **1. Prove the preview.** Try a platform WebView hosted beside Rune controls with the
-  [private overlay](../apps/desktop/src/overlay.rs) URL. Compare against the browser pop-out for visual parity, startup, CPU,
-  memory and input latency at idle, under motion and after closing. Check resize and cleanup.
-  Keep the pop-out fallback. Review measurements before adding a bundled browser or frame copy.
+- [ ] **1. Qualify the embedded preview.** Keep the Linux trial opt-in. Use the same
+  [private overlay](../apps/desktop/src/overlay.rs) for the embedded view and browser pop-out.
+  Compare visual parity, startup, CPU, memory and input latency at idle, under motion and
+  after closing. Review measurements before adding a bundled browser or frame copy.
   Start with a disposable Censor Bar Pile-Up copy before pressing Start. From one window,
   send `hello` → one bar, pause → no new bar, clear → transparent again. End rehearsal →
   preview revoked, renderer released, zero live instances. Use [the rehearsal flow](../e2e/flows/rehearsal.mjs)
-  for repeatable isolation checks. If embedding fails, report the platform constraint and
-  retain the pop-out while choosing a path. A static capture proves neither motion nor latency.
-  **Linux:** prefer native Wayland. Accept XWayland as an interim option after testing on a
-  real Wayland desktop. Verify scaling, focus, resize, resource use and teardown. Keep the
-  pop-out available on native Wayland. Make any switch of the whole app to XWayland opt-in.
+  for repeatable isolation checks. Keep the pop-out fallback available.
+  **Linux:** prefer native Wayland. Offer XWayland as an opt-in alternative after verifying
+  focus, scaling and teardown on a real Wayland desktop.
   **Linux trial:** build the overlay and enable Cargo's `embedded-preview` feature.
   With WPE WebKit 2.54 development files, run [build-preview.sh](../scripts/build-preview.sh)
   with the binary directory as its argument. Pass `--embedded-preview` to the AppImage packager.
   Trace [WebKit](../apps/desktop/native/preview.c) → [Rune NativeSurface](../apps/desktop/src/rune_ui/preview.rs).
   Compare independent presentation after [Rune #11379](https://github.com/anomalyco/rune/issues/11379).
-  Before enabling by default, check normal desktop startup, repeated mounts and window closure,
-  viewport resize, scaling, idle work, packaging, unsupported GPUs and the pop-out comparison.
+  For resize and scale regressions, use [Chat Identity](../e2e/fixtures/chat-identity) at 1× and 2×.
+  Check buffer dimensions against the physical preview area and send an example after resizing.
+  Before enabling by default, repeat on supported GPUs and desktop sessions, including fractional
+  scaling, repeated mounts, window closure and packaged fallback without WebKit.
 - [x] **2. Separate Ready, Rehearse and Live.** Make tabs navigation only. Show running state,
   Twitch connectivity and OBS readiness independently. Keep Stop reachable while browsing;
   start live explicitly with fresh state. Reuse saved setup, discard rehearsal state.
@@ -84,22 +84,25 @@ rules below for lifecycle and safety. Judge the rendered workflow, not just pass
   Show simulated effects in plain language; give nonvisual goofs an activity feed as their stage.
   Exercise the [participation cases](#participation-and-rehearsal) with `node e2e/run.mjs rehearsal`.
   Use the Linux trial in step 1 for the inline preview; check the pop-out and activity feed separately.
-- [ ] **5. Finish Ready and Live.** In Ready, configure relevant settings, assets and voice roles
+- [x] **5. Finish Ready and Live.** In Ready, configure relevant settings, assets and voice roles
   before starting. Show viewer instructions, placement and actionable readiness checks.
   Show only relevant setup: a soundboard can run without Twitch, a nonvisual tool without OBS
   placement. In Live, prioritize controls, optional chat, pop-out preview and explicit one-shot OBS arming.
   Show current inputs and decisions for automations. Expose relevant actions in the palette.
   Run `node e2e/run.mjs <flow>` for `studio-setup`, `rune-ui` and `live-integrations`.
   Check [media](../apps/desktop/src/instances/media.rs) and [voice assignments](../apps/desktop/src/instances/setup.rs)
-  with the native file chooser and an installed voice. Check removal against saved runs and
-  review [Live activity](../apps/desktop/src/rune_ui/screens/studio_evidence.rs) for rejected actions.
-- [ ] **6. Prove a small panel language.** Compose inputs, actions, displays and layouts with
-  state bindings and bounded repetition. Build Bingo, a soundboard and a player list from
-  these primitives. Use one typed asset picker for images and audio. Put assignment in Ready
-  and show operation in Rehearse and Live. Place controls by task, not by input type.
-- [ ] **7. Teach generation.** Let builders compose custom panels from supported elements and
-  bounded data bindings. Add new host-rendered primitives for demonstrated gaps. Validate
-  actions through the same Rust gate. Exercise existing packages and separate visual revisions.
+  with the native file chooser and an installed voice. Verify the WAV at the overlay, separately
+  from judging speech quality. Check removal against saved runs. In [Live activity](../apps/desktop/src/rune_ui/screens/studio_evidence.rs),
+  check refused stream stops, trigger privacy and a clean slate on restart.
+- [ ] **6. Prove a small panel language.** Start with the [composition flow](../e2e/flows/panel-composition.mjs).
+  Check that ambiguous image names fail without replacing the accepted panel. Use
+  [studio-setup](../e2e/flows/studio-setup.mjs) to compare a silent rehearsal pad with its
+  Live shortcut and confirm playback at the overlay. Exercise full Bingo and
+  player-list layouts with the same controls. Put assignment in Ready and operation in Rehearse and Live.
+- [ ] **7. Verify generated panels.** Check [builder guidance](../packages/harness/prompts/panel.md)
+  against the composition cases below. Run [creation-flow](../e2e/flows/creation-flow.mjs) for
+  interpretation recovery and visual revisions. Require final verification even when reusing
+  frozen scenarios. Judge generated results separately in the [model trial](#future-model-benchmark).
 - [ ] **8. Verify the workflow.** Capture all tabs at 900×700 and 1280×800. Exercise Censor Bar
   Pile-Up and its [visual revision](Goof%20Catalog.md), Chat Chaos Meter, RPS, Spotlight,
   Soundboard, Bingo, Curtain and simulated stream stop. Check keyboard use, burst load,
@@ -179,8 +182,8 @@ cacophony stays playable without leaving a backlog after the joke ends.
 
 ### Streamer assets
 
-Let streamers name, preview and reuse local assets. Show affected goofs before deletion.
-Give each goof access to the selected assets. Test a streamer-supplied portrait split at the mouth
+Use [studio-setup](../e2e/flows/studio-setup.mjs) for JPEG and MP3 import, reuse, removal and
+saved-run protection. Check previews before assignment. Test a streamer-supplied portrait split at the mouth
 for speech and streamer-positioned HUD images whose visibility changes on a timer.
 
 ### Generation and measurement
@@ -189,8 +192,8 @@ Target under 60 seconds of processing per request, excluding time waiting for th
 Let generation continue across navigation and window closure, with a way to reopen and an
 explicit Quit. Consider a separate service later. Verify interruption recovery separately.
 
-Use [creation benchmark](../scripts/debug/creation.mjs) to compare processing time apart from
-approval waits. Measure prompt growth, tool output, cache coverage and hits, stage latency and cost before
+Follow [generation measurements](Testing%20and%20Debugging%20Plan.md#generation-measurements).
+Measure prompt growth, tool output, cache coverage and hits, stage latency and cost before
 changing context retention. Compare trimming superseded tool exchanges against keeping a stable
 cached prefix. Preserve approved behavior, current artifacts and unresolved failures.
 
