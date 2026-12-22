@@ -12,6 +12,12 @@ export default async function run() {
     const s = await d.rpc("ui.snapshot", { waitMs: 150 });
     return predicate(s.rehearsal, s) ? s : null;
   }, { label, timeout: 20000, interval: 100 });
+  const openLive = async () => {
+    // Role selectors also match sidebar names like “Live meter”.
+    const s = await d.rpc("ui.snapshot", {});
+    const tab = s.elements.find(e => e.role === "button" && e.name === "Live");
+    await d.rpc("ui.click", { target: "path:" + tab.path });
+  };
   const open = async name => {
     await click(name);
     await screen((r,s) => !r && s.elements.some(e => e.name === "Rehearse"), "Studio rehearsal available");
@@ -33,9 +39,10 @@ export default async function run() {
     await open("Open Chat Chaos Meter");
     await click("Send example");
     await screen(r => r?.messages === 1, "practice before starting");
-    await click("Live");
-    const idle = await screen((r,s) => r?.messages === 1 && s.texts.includes("Start"), "Live waits for an explicit Start");
-    assert(!idle.texts.includes("Send example"), "Live hides private inputs");
+    await openLive();
+    await screen((r,s) => r?.messages === 1 && s.texts.includes("Live controls") &&
+      s.texts.includes("Start") && !s.texts.includes("Send example"),
+      "Live hides private inputs and waits for an explicit Start");
     assertEqual((await d.rpc("instances.list")).instances.length, 0, "Live navigation never starts an instance");
     await click("Rehearse");
     await screen((r,s) => r?.messages === 1 && s.texts.includes("Send example"), "practice survives navigation");
@@ -79,7 +86,7 @@ export default async function run() {
     await input("message", "!chaos +1");
     await click("Send test message");
     await screen(r => r?.messages === 2, "named viewer");
-    await click("Live");
+    await openLive();
     await screen((r,s) => r?.id === id && s.texts.includes("Open overlay"), "operate live without replacing the private copy");
     await click("Ready");
     await screen((r,s) => r?.id === id && s.texts.includes("Stop live goof"), "Stop remains available in Ready");
@@ -137,7 +144,7 @@ export default async function run() {
     await open("Live meter");
     await click("Stop live goof");
     await screen((r,s) => r && s.texts.includes("Stopped"), "Stop leaves the private runner available");
-    await click("Live");
+    await openLive();
     await screen((r,s) => r && s.texts.includes("Resume"), "stopped instance can resume");
     await click("Resume");
     await screen((r,s) => !r && s.texts.includes("Stop live goof"), "Resume ends practice");
