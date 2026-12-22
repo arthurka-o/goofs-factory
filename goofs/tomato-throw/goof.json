@@ -1,0 +1,21 @@
+{
+  "id": "tomato-throw",
+  "name": "Tomato Throw",
+  "description": "Type !tomato to throw one. For three at once, set up a Twitch reward named Tomato Barrage (suggested cost: 250 points).",
+  "version": "1.0.0",
+  "author": "Goofs Factory",
+  "license": "MIT",
+  "provenance": "curated:goofs-factory@0.1.0",
+  "entry": "logic.ts",
+  "state": "state.ts",
+  "controls": "controls.ts",
+  "view": "view.tsx",
+  "panel": "panel.tsx",
+  "permissions": [
+    { "action": "twitch.chat.read", "resource": "twitch/chat", "effect": "allow" },
+    { "action": "twitch.events.read", "resource": "twitch/events", "effect": "allow" },
+    { "action": "audio.play", "resource": "audio/*", "effect": "allow" }
+  ],
+  "integrations": ["twitch", "audio"],
+  "scenarios": ["logic.test.ts"]
+}
