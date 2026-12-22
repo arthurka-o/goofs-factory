@@ -10,6 +10,23 @@ export interface ControlOption {
   readonly label?: string;
 }
 
+/** Optional static actions in controls.ts. Each binding supplies independent integer arguments. */
+export interface ActionDefinition {
+  readonly id: string;
+  readonly label: string;
+  readonly parameters: readonly {
+    readonly id: string;
+    readonly label: string;
+    readonly min: number;
+    readonly max: number;
+    readonly default: number;
+  }[];
+  readonly bindings: readonly ({
+    readonly id: string;
+    readonly values?: Readonly<Record<string, number>>;
+  } & ({ readonly command: string; readonly reward?: never } | { readonly reward: string; readonly command?: never }))[];
+}
+
 /** One control in the goofy control panel. */
 export interface ControlDef {
   readonly id: string;

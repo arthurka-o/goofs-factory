@@ -166,6 +166,16 @@ pub struct ControlDef {
     pub options: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action_label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub binding_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reward: Option<String>,
 }
 
 impl ControlDef {
@@ -194,6 +204,21 @@ impl ControlDef {
         }
         if let Some(value) = &self.group {
             check_string(value, "group", 1, 256)?;
+        }
+        if let Some(value) = &self.action_id {
+            check_string(value, "actionId", 1, 64)?;
+        }
+        if let Some(value) = &self.action_label {
+            check_string(value, "actionLabel", 1, 256)?;
+        }
+        if let Some(value) = &self.binding_id {
+            check_string(value, "bindingId", 1, 64)?;
+        }
+        if let Some(value) = &self.command {
+            check_string(value, "command", 1, 256)?;
+        }
+        if let Some(value) = &self.reward {
+            check_string(value, "reward", 1, 256)?;
         }
         Ok(())
     }

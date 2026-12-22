@@ -19,6 +19,11 @@ export interface ControlDef {
   step?: number;
   options?: string[];
   group?: string;
+  actionId?: string;
+  actionLabel?: string;
+  bindingId?: string;
+  command?: string;
+  reward?: string;
 }
 
 export interface ControlsContract {
@@ -28,6 +33,82 @@ export interface ControlsContract {
 
 const CONTROL_ID_RULE =
   "[" + CONTROL_ID_INITIAL + "][" + CONTROL_ID_CONTINUATION + "]{0," + String(MAX_CONTROL_ID_LENGTH - 1) + "}";
+function validId(value: unknown): value is string {
+  return typeof value === "string" && validControlId(value);
+}
+
+function label(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0 && value.length <= 256;
+}
+
+function integer(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && Math.abs(value) <= 1_000_000_000_000;
+}
+
+function fields(value: unknown, keys: string[]): value is Record<string, JsonValue> {
+  return isJsonObject(value) && Object.keys(value).every(key => keys.includes(key));
+}
+
+// Reject the product before expanding: authoring input is untrusted.
+function expandActions(raw: JsonValue | undefined, controls: ControlDef[], seen: Set<string>): string | undefined {
+  if (!Array.isArray(raw)) return "Export actions as a static array";
+  const actions = new Set<string>();
+  const bindings = new Set<string>();
+  for (const action of raw) {
+    if (!fields(action, ["id", "label", "parameters", "bindings"]) || !validId(action.id) || !label(action.label)) {
+      return "Each action needs a valid id and label, parameters and bindings";
+    }
+    const { id: actionId, label: actionLabel, parameters, bindings: triggers } = action;
+    if (actions.has(actionId)) return "Duplicate action: " + actionId;
+    actions.add(actionId);
+    if (!Array.isArray(parameters) || !parameters.length || !Array.isArray(triggers) || !triggers.length) {
+      return actionId + ": supply non-empty parameters and bindings";
+    }
+    if (controls.length + parameters.length * triggers.length > MAX_CONTROLS) {
+      return actionId + ": controls and bound arguments together exceed " + MAX_CONTROLS;
+    }
+    const params = new Map<string, { label: string; min: number; max: number; initial: number }>();
+    for (const p of parameters) {
+      if (!fields(p, ["id", "label", "min", "max", "default"]) || !validId(p.id) || !label(p.label)) {
+        return actionId + ": expected parameter id, label, min, max and default";
+      }
+      if (params.has(p.id)) return actionId + ": duplicate parameter " + p.id;
+      const { min, max, default: initial } = p;
+      if (!integer(min) || !integer(max) || !integer(initial) || min >= max || initial < min || initial > max) {
+        return actionId + "." + p.id + ": use integer min < max and a default in range";
+      }
+      params.set(p.id, { label: p.label, min, max, initial });
+    }
+    for (const b of triggers) {
+      if (!fields(b, ["id", "command", "reward", "values"]) || !validId(b.id)) {
+        return actionId + ": expected binding id, command or reward, and optional values";
+      }
+      if (bindings.has(b.id)) return "Duplicate binding: " + b.id;
+      bindings.add(b.id);
+      const source = label(b.command) && b.reward === undefined ? { command: b.command }
+        : label(b.reward) && b.command === undefined ? { reward: b.reward } : undefined;
+      if (!source) return b.id + ": specify exactly one command or reward";
+      const values = b.values === undefined ? {} : b.values;
+      if (!isJsonObject(values) || Object.keys(values).some(key => !params.has(key))) {
+        return b.id + ": values must map declared parameter ids to integers";
+      }
+      for (const [key, p] of params) {
+        const id = b.id + "_" + key;
+        if (!validControlId(id) || seen.has(id)) return "Invalid or duplicate control id: " + id;
+        seen.add(id);
+        const value = Object.hasOwn(values, key) ? values[key] : p.initial;
+        if (!integer(value) || value < p.min || value > p.max) {
+          return id + ": expected an integer from " + p.min + " to " + p.max;
+        }
+        controls.push({
+          id, kind: "slider", group: "ready.argument", label: p.label,
+          min: p.min, max: p.max, step: 1, default: value,
+          actionId, actionLabel, bindingId: b.id, ...source,
+        });
+      }
+    }
+  }
+}
 
 function normalizeKind(raw: string): { kind: ControlKind; renamed?: string } {
   if (raw === "number") return { kind: "slider", renamed: "slider" };
@@ -135,6 +216,10 @@ export function extractControls(
     const label = entry["label"];
     if (typeof label === "string") control.label = label;
     const group = entry["group"];
+    if (group === "ready.argument") {
+      diagnostics.push(diagnostic("control_group", "Declare action arguments in the actions export", { path: filePath }));
+      return;
+    }
     if (typeof group === "string") control.group = group;
     const defaultValue = entry["default"];
     if (defaultValue !== undefined) control.default = defaultValue;
@@ -190,6 +275,15 @@ export function extractControls(
 
     controls.push(control);
   });
+
+  const actions = getNamedExport(sf, "actions");
+  if (actions) {
+    const error = expandActions(evaluateJson(actions, context), controls, seen);
+    if (error) {
+      diagnostics.push(diagnostic("action_invalid", error, { path: filePath }));
+      return { diagnostics };
+    }
+  }
 
   const contract: ControlsContract = {
     controls,

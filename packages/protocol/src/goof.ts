@@ -83,6 +83,11 @@ export const ControlDef = Schema.Struct({
   step: Optional(BoundedNumber(-1_000_000_000_000, 1_000_000_000_000)),
   options: Optional(BoundedArray(ShortText(), 64)),
   group: Optional(ShortText()),
+  actionId: Optional(Identifier()),
+  actionLabel: Optional(ShortText()),
+  bindingId: Optional(Identifier()),
+  command: Optional(ShortText()),
+  reward: Optional(ShortText()),
 }).annotate({ identifier: "ControlDef" })
 
 /** The controls a goof exposes. */

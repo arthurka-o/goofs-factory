@@ -506,6 +506,8 @@ pub struct RunnerConfig {
     pub random_seed: u64,
     pub limits: RunnerLimits,
     pub test_mode: bool,
+    #[serde(default)]
+    pub(crate) pinned_arguments: Vec<String>,
     /// Bound on the concurrent event loops inside one VM.
     #[serde(default = "default_concurrency")]
     pub concurrency: u32,
@@ -530,6 +532,7 @@ impl RunnerConfig {
             random_seed: 0,
             limits: RunnerLimits::default(),
             test_mode: false,
+            pinned_arguments: Vec::new(),
             concurrency: 1,
         }
     }

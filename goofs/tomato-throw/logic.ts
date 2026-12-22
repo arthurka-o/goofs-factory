@@ -1,6 +1,7 @@
 import { defineGoof } from "@goofs/goof-sdk";
 import type { GoofContext, GoofEvent, JsonObject, JsonValue } from "@goofs/goof-sdk";
 
+import { chat, count as parameter, reward } from "./controls";
 import { fromChat, fromCommandEvent, fromRedemption } from "./commands";
 import {
   COOLDOWN_VIEWERS,
@@ -12,8 +13,6 @@ import {
   MAX_TIME,
   MIN_COOLDOWN,
   RECENT_LIMIT,
-  REWARD_HITS,
-  REWARD_TITLE,
   SOUND_CHOICES,
   TOMATO_CHOICES,
   hydrate,
@@ -22,6 +21,14 @@ import type { CooldownRecord, State, ThrowRecord, ThrowSource } from "./state";
 
 const REMOTE_REDEMPTION = "twitch.channel_points_custom_reward_redemption.add";
 const SOUND_VOLUME = 0.8;
+
+function throwCount(controls: Readonly<JsonObject>, source: ThrowSource): number {
+  if (source === "manual") return parameter.default;
+  const binding = source === "chat" ? chat : reward;
+  const value = controls[binding.id + "_" + parameter.id];
+  if (typeof value === "number" && Number.isInteger(value) && value >= parameter.min && value <= parameter.max) return value;
+  return "values" in binding ? binding.values.count : parameter.default;
+}
 
 function cleanTime(value: number): number {
   if (!Number.isFinite(value)) return 0;
@@ -104,10 +111,9 @@ async function landTomatoes(
   state: State,
   author: string,
   source: ThrowSource,
-  count: number,
   atMs: number,
 ): Promise<void> {
-  recordThrow(state, author, source, count, atMs);
+  recordThrow(state, author, source, throwCount(ctx.controls, source), atMs);
   if (choiceOf(state.sound, SOUND_CHOICES).length > 0) {
     await ctx.audio.play({ cue: state.sound, volume: SOUND_VOLUME });
   }
@@ -129,12 +135,12 @@ async function applyViewerThrow(
     return true;
   }
   markCooldown(state, viewer, now, windowMs);
-  await landTomatoes(ctx, state, author, "chat", 1, now);
+  await landTomatoes(ctx, state, author, "chat", now);
   return true;
 }
 
-function isBarrage(reward: string): boolean {
-  return reward.trim().toLowerCase() === REWARD_TITLE.toLowerCase();
+function isBarrage(title: string): boolean {
+  return title.trim().toLowerCase() === reward.reward.toLowerCase();
 }
 
 async function applyControl(
@@ -146,7 +152,7 @@ async function applyControl(
 ): Promise<boolean> {
   const name = id.startsWith("action.") ? id.slice(7) : id;
   if (name === "throw") {
-    await landTomatoes(ctx, state, "streamer", "manual", 1, atMs);
+    await landTomatoes(ctx, state, "streamer", "manual", atMs);
     return true;
   }
   if (name === "clear") {
@@ -196,7 +202,7 @@ async function handle(
       if (!redemption || !isBarrage(redemption.reward)) return false;
       const author = authorOf(redemption.user, "anonymous");
       state.rewards = Math.min(MAX_REWARDS, state.rewards + 1);
-      await landTomatoes(ctx, state, author, "reward", REWARD_HITS, event.atMs);
+      await landTomatoes(ctx, state, author, "reward", event.atMs);
       return true;
     }
     return false;

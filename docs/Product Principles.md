@@ -55,8 +55,9 @@ Check [Studio](../apps/desktop/src/rune_ui/screens/studio.rs) in a disposable pr
 checks as goals and use the linked flows for current coverage. Keep per-goof spending UI out of scope.
 
 Start with [Tomato Throw](../goofs/tomato-throw/) and run `node e2e/run.mjs tomato-studio`.
-Follow [the Studio flow](../e2e/flows/tomato-studio.mjs) from first setup through a private
-Channel Points redemption, then compare the fresh Live copy. Use the fake Twitch service
+Compare the [declared action](../goofs/tomato-throw/controls.ts) with its [handler](../goofs/tomato-throw/logic.ts).
+Follow [the Studio flow](../e2e/flows/tomato-studio.mjs) through independent counts for chat and
+Channel Points, then compare the fresh Live copy and Resume. Use the fake Twitch service
 for event coverage. On a real channel, verify that the reward already exists in Twitch.
 
 At 900×700 and 1280×800, try both sidebar positions using the [shortcut](../apps/desktop/src/rune_ui/shortcuts.rs).

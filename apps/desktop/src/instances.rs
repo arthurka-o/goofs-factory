@@ -1132,6 +1132,7 @@ impl InstanceManager {
         let grants = grants_for(&goof_record, &permissions)?;
         let mut config = RunnerConfig::new(instance_id, &goof_id, &build_id);
         config.test_mode = self.test_mode;
+        config.pinned_arguments = pinned_arguments(&boot.control_defs);
         config.concurrency = if self.test_mode { 1 } else { 4 };
         // Live instances run on the wall clock so startup timers are epoch deadlines.
         // Test instances keep the zero seed and drive the clock with explicit atMs.
@@ -1205,7 +1206,7 @@ impl InstanceManager {
         {
             return Err(GoofError::new(
                 "setup",
-                "The goof changed. Check your assignments in Ready and start fresh.",
+                "The goof changed. Check your assignments in Configure and start fresh.",
             ));
         }
         // Keep removal from racing the interval between checking a copy and pinning it in boot.
@@ -1519,7 +1520,7 @@ impl InstanceManager {
             assets: BTreeMap::new(),
         });
         for (id, value) in &updates {
-            validate_control_update(&boot.control_defs, id, value)?;
+            validate_runtime_update(&boot.control_defs, id, value)?;
         }
         if let Some(controls) = boot.controls.as_object_mut() {
             for (id, value) in &updates {
@@ -1648,6 +1649,9 @@ impl InstanceManager {
                         .with_path(instance_id),
                 );
             };
+            if let HostEvent::Control { id, .. } = &event {
+                ensure_unpinned(&active.control_defs, id)?;
+            }
             active.runner.tick(at_ms).map_err(runner_error)?;
             active.clock_ms = active.clock_ms.max(at_ms);
             let input = match &event {
@@ -3023,6 +3027,36 @@ fn validate_controls(control_defs: &Value, controls: &Value) -> GoofResult<()> {
     Ok(())
 }
 
+fn pinned_arguments(defs: &Value) -> Vec<String> {
+    defs["controls"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|d| d["group"] == "ready.argument")
+        .filter_map(|d| d["id"].as_str().map(str::to_owned))
+        .collect()
+}
+
+fn validate_runtime_update(defs: &Value, id: &str, value: &Value) -> GoofResult<()> {
+    validate_control_update(defs, id, value)?;
+    ensure_unpinned(defs, id)
+}
+
+fn ensure_unpinned(defs: &Value, id: &str) -> GoofResult<()> {
+    if defs["controls"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|d| d["id"] == id && d["group"] == "ready.argument")
+    {
+        return Err(GoofError::new(
+            "control_pinned",
+            "Edit this action in Configure for the next run.",
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn validate_control_update(
     control_defs: &Value,
     id: &str,
@@ -3060,7 +3094,7 @@ pub(crate) fn validate_control_update(
                 .get("max")
                 .and_then(Value::as_f64)
                 .is_none_or(|max| number <= max);
-            min_ok && max_ok
+            min_ok && max_ok && (def["group"] != "ready.argument" || number.fract() == 0.)
         }
         "toggle" => value.is_boolean(),
         "select" => {

@@ -143,6 +143,31 @@
           "type": "string",
           "maxLength": 256,
           "minLength": 1
+        },
+        "actionId": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "actionLabel": {
+          "type": "string",
+          "maxLength": 256,
+          "minLength": 1
+        },
+        "bindingId": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "command": {
+          "type": "string",
+          "maxLength": 256,
+          "minLength": 1
+        },
+        "reward": {
+          "type": "string",
+          "maxLength": 256,
+          "minLength": 1
         }
       },
       "required": [
@@ -150,7 +175,7 @@
         "kind"
       ],
       "additionalProperties": false,
-      "maxProperties": 9
+      "maxProperties": 14
     },
     "ControlKind": {
       "type": "string",

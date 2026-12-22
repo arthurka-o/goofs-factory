@@ -639,12 +639,13 @@ impl Rehearsal {
     }
 
     fn reset(&mut self, seed: u64) -> GoofResult<()> {
-        let config = RunnerConfig::for_test(
+        let mut config = RunnerConfig::for_test(
             &self.view.id,
             &self.view.goof_id,
             &self.logic.build_id,
             seed,
         );
+        config.pinned_arguments = pinned_arguments(&self.view.defs);
         let host = Arc::new(TestHost::new(seed));
         let mut runner = PsychoRunner::new().with_simulation_host(host.clone());
         runner
@@ -993,7 +994,7 @@ impl Rehearsal {
         self.view.clock = clock;
         if let Some(event) = event {
             if let HostEvent::Control { id, value } = &event {
-                validate_control_update(&self.view.defs, id, value)?;
+                validate_runtime_update(&self.view.defs, id, value)?;
                 self.view.controls[id] = value.clone();
                 self.runner
                     .preset_host_state(self.runner.state(), self.view.controls.clone());
