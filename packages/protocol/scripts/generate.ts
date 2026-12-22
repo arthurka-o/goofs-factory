@@ -265,6 +265,8 @@ const buildArtifacts = (): Map<string, string> => {
     `Maximum depth ${MAX_SCHEMA_DEPTH}, properties ${MAX_SCHEMA_PROPERTIES}, enum entries ${MAX_ENUM_ITEMS}.`,
     `Control kinds: ${CONTROL_KINDS.join(", ")}. Maximum controls ${MAX_CONTROLS}, options ${MAX_CONTROL_OPTIONS}.`,
     controlIdGuidance,
+    "Use authorId for viewer identity when present. Role badges and subscription are independent.",
+    "Treat an absent subscriptionTier as unknown, even for subscribers. A first message may precede tier lookup.",
     "```ts",
     sdkSurface([logic], ["GoofContext"]),
     "```", "",

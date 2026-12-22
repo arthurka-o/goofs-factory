@@ -1,0 +1,106 @@
+import { cpSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { launchBrowser } from "../lib/browser.mjs";
+import { repoRoot, startDesktop } from "../lib/desktop.mjs";
+import { assert, assertEqual, assertNoOverflow, waitFor } from "../lib/util.mjs";
+
+export default async function run() {
+  const d = await startDesktop();
+  let browser;
+  const goofId = "audio-matrix";
+  const dir = join(d.profile, "workspace", "goofs", goofId);
+  const screen = (label, predicate) => waitFor(async () => {
+    const s = await d.rpc("ui.snapshot", { waitMs: 120 });
+    return predicate(s) ? s : null;
+  }, { label, timeout: 25000, interval: 100 });
+  const button = (s, name) => s.elements.find(e => e.role === "button" && e.name === name && !e.disabled);
+  const click = async name => {
+    const s = await screen(name, s => button(s, name));
+    await d.rpc("ui.click", { target: "path:" + button(s, name).path });
+  };
+  try {
+    cpSync(join(repoRoot, "e2e", "fixtures", goofId), dir, { recursive: true });
+    const pixel = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
+    for (const name of ["sun", "moon"]) writeFileSync(join(dir, "assets", name + ".png"), pixel);
+    const defs = [
+      { id: "play", kind: "button", label: "Play clip" },
+      { id: "cue", group: "ready.audio", kind: "select", label: "Winner", options: ["chime", "long", "sun", "missing"], default: "chime" },
+      { id: "portrait", group: "ready.image", kind: "select", label: "Face", options: ["sun", "moon", "long"], default: "sun" },
+      { id: "host", group: "ready.voice", kind: "select", label: "Announcer", options: ["Moss", "River"], default: "Moss" },
+      { id: "looping", group: "ready.setting", kind: "toggle", label: "Repeat", default: false },
+    ];
+    writeFileSync(join(dir, "controls.ts"), `export const controls = ${JSON.stringify(defs)};`);
+    const metadata = join(dir, "goof.json");
+    writeFileSync(metadata, JSON.stringify({ ...JSON.parse(readFileSync(metadata, "utf8")), panel: "panel.tsx" }));
+    writeFileSync(join(dir, "panel.tsx"), `import { ui } from "@goofs/goof-sdk";
+export default function Panel() {
+  return <ui.screen title="Audio Matrix">
+    <ui.button label="Play clip" action="action.play" variant="primary-tile" />
+    <ui.text bind="state.phase" />
+  </ui.screen>;
+}`);
+    const validation = await d.rpc("goofs.validate", { goofId });
+    assert(validation.ok, "setting definitions validate: " + JSON.stringify(validation.report?.diagnostics ?? []).slice(0, 900));
+    await d.rpc("panel.compile", { goofId });
+    await d.rpc("ui.start");
+    await d.rpc("ui.resize", { width: 900, height: 700 });
+    await click("Library");
+    await click("Open Audio Matrix");
+    await click("Ready");
+    await click("Check settings");
+    const ready = await screen("filtered setup", s => button(s, "moon"));
+    assertNoOverflow(ready, "Ready settings");
+    for (const name of ["long", "sun"]) {
+      assertEqual(ready.elements.filter(e => e.role === "button" && e.name === name).length, 1, "media type filter " + name);
+    }
+    assert(!button(ready, "missing"), "absent assets cannot be assigned");
+    for (const name of ["long", "moon", "River", "On"]) await click(name);
+    await click("Rehearse");
+    await click("Begin rehearsal");
+    const chosen = c => c?.cue === "long" && c.portrait === "moon" && c.host === "River" && c.looping;
+    const rehearsal = await screen("private copy uses assignments", s => chosen(s.rehearsal?.controls));
+    assert(!button(rehearsal, "Face: sun"), "assignment stays in Ready");
+    await click("Play clip");
+    await screen("rehearsal triggers the assigned cue", s => s.texts.includes("assigned-long"));
+    await click("Reset rehearsal");
+    await screen("reset preserves setup", s => chosen(s.rehearsal?.controls) && s.texts.includes("idle"));
+    await click("End rehearsal");
+    const created = await d.rpc("instances.create", { goofId, id: "setup-run", name: "Configured pads" });
+    const live = await d.rpc("instances.start", { instanceId: "setup-run" });
+    assert(chosen(live.controls), "live starts with the same configuration");
+    browser = await launchBrowser();
+    const page = await browser.newPage();
+    await page.goto(d.ready.url + "/obs/setup-run?key=" + created.capability);
+    await page.waitForFunction(() => window.__GOOFS_OVERLAY__?.isReady());
+    await click("Configured pads");
+    await click("Play clip");
+    await page.waitForFunction(() => window.__GOOFS_OVERLAY__.getAudioEvents().some(
+      e => e.type === "play" && e.cue === "long" && e.ok && e.code === "played"
+    ), null, { timeout: 8000 });
+    await page.close();
+    await click("Ready");
+    await click("Moss");
+    const current = async () => (await d.rpc("instances.get", { instanceId: "setup-run" })).controls;
+    assert(chosen(await current()), "editing setup leaves the running copy unchanged");
+    await d.rpc("instances.stop", { instanceId: "setup-run" });
+    await d.rpc("instances.start", { instanceId: "setup-run" });
+    assert(chosen(await current()), "resume keeps controls");
+    await click("Live");
+    await click("Stop live goof");
+    await click("Start fresh");
+    const prompt = await screen("confirm fresh setup", s => s.confirm?.label === "Start fresh");
+    const dialog = prompt.elements.find(e => e.role === "alertdialog");
+    const accept = prompt.elements.find(e => e.name === "Start fresh" && e.role === "button" && e.path.startsWith(dialog.path + "/"));
+    await d.rpc("ui.click", { target: "path:" + accept.path });
+    await screen("fresh copy starts", s => button(s, "Stop live goof"));
+    assertEqual((await current()).host, "Moss", "confirmed fresh start applies the revised assignment");
+    await click("Ready");
+    await d.rpc("settings.set", { key: "integration.tts.mode", value: "local" });
+    await click("Refresh choices");
+    const local = await screen("local model availability", s => s.texts.some(t => t.includes("No matching voice installed")));
+    assert(!button(local, "Moss") && !button(local, "River"), "uninstalled models are excluded from local voice assignments");
+  } finally {
+    await browser?.close();
+    await d.close();
+  }
+}

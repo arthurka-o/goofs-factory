@@ -252,6 +252,10 @@ pub enum HostEvent {
         is_mod: bool,
         #[serde(default)]
         is_subscriber: bool,
+        #[serde(default)]
+        author_id: Option<String>,
+        #[serde(default)]
+        subscription_tier: Option<u8>,
     },
     Command {
         channel: String,

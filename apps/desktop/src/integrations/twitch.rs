@@ -1,9 +1,9 @@
 //! Twitch integration: OAuth, Helix calls and the multiplexed EventSub socket.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{Read, Write};
 use std::sync::{Arc, Mutex, mpsc as std_mpsc};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use futures_util::{SinkExt, StreamExt};
@@ -41,6 +41,16 @@ const REFRESH_MARGIN_MS: i64 = 60_000;
 const ERROR_CHARS: usize = 200;
 /// How often a dropped EventSub socket is retried.
 const RECONNECT_ATTEMPTS: u32 = 5;
+/// The scope that permits subscription tier lookups.
+const SUBSCRIPTIONS_SCOPE: &str = "channel:read:subscriptions";
+/// Most subscription tiers kept in the bounded cache.
+const TIER_CACHE_CAPACITY: usize = 256;
+/// How long a known subscription tier stays cached.
+const TIER_CACHE_TTL: Duration = Duration::from_secs(300);
+/// How long an unknown or failed tier lookup stays cached.
+const TIER_UNKNOWN_TTL: Duration = Duration::from_secs(60);
+/// Most pending subscription tier lookups queued off the EventSub loop.
+const TIER_LOOKUP_QUEUE: usize = 64;
 
 type Socket =
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
@@ -260,6 +270,12 @@ pub enum TwitchEvent {
         user: String,
         text: String,
         badges: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        author_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        subscription_tier: Option<u8>,
     },
     Subscription {
         channel: String,
@@ -1176,6 +1192,31 @@ impl HelixClient {
         )
     }
 
+    /// Whether the stored token carries one scope.
+    pub fn has_scope(&self, scope: &str) -> Result<bool, TwitchError> {
+        let token = self.tokens.load()?.ok_or(TwitchError::NotConnected)?;
+        Ok(token.scopes.iter().any(|known| known == scope))
+    }
+
+    /// The tier of one subscribed user when the broadcaster granted subscription reads.
+    pub fn subscription_tier(
+        &self,
+        broadcaster_id: &str,
+        user_id: &str,
+    ) -> Result<Option<u8>, TwitchError> {
+        if !self.has_scope(SUBSCRIPTIONS_SCOPE)? {
+            return Ok(None);
+        }
+        let body = self.get(
+            "subscriptions",
+            &[
+                ("broadcaster_id", broadcaster_id.to_string()),
+                ("user_id", user_id.to_string()),
+            ],
+        )?;
+        Ok(tier_from_subscriptions(&body))
+    }
+
     /// The cheer leaderboard of a broadcaster.
     pub fn cheers(&self, broadcaster_id: &str) -> Result<Value, TwitchError> {
         self.get(
@@ -1434,6 +1475,119 @@ fn helix_error(status: u16, body: &Value) -> TwitchError {
     }
 }
 
+/// Parses a Helix subscription tier string into the SDK tier number.
+fn tier_from_subscriptions(body: &Value) -> Option<u8> {
+    let tier = body
+        .get("data")
+        .and_then(|data| data.as_array())
+        .and_then(|data| data.first())
+        .map(|subscription| string_field(subscription, "tier"))
+        .unwrap_or_default();
+    match tier.trim() {
+        "1000" | "1" => Some(1),
+        "2000" | "2" => Some(2),
+        "3000" | "3" => Some(3),
+        _ => None,
+    }
+}
+
+/// One cached subscription tier with its expiry.
+struct TierEntry {
+    tier: Option<u8>,
+    expires_at: Instant,
+}
+
+/// The bounded cache and pending state of one EventSub session's tier lookups.
+struct TierCache {
+    entries: HashMap<String, TierEntry>,
+    order: VecDeque<String>,
+    in_flight: HashSet<String>,
+}
+
+/// Resolves subscription tiers off the socket loop through a bounded cache and worker.
+struct TierLookup {
+    cache: Arc<Mutex<TierCache>>,
+    queue: std_mpsc::SyncSender<String>,
+}
+
+impl TierLookup {
+    /// Starts the single lookup worker of one EventSub session.
+    fn new(helix: Arc<HelixClient>, broadcaster_id: String) -> Option<Self> {
+        let (queue, receiver) = std_mpsc::sync_channel::<String>(TIER_LOOKUP_QUEUE);
+        let cache = Arc::new(Mutex::new(TierCache {
+            entries: HashMap::new(),
+            order: VecDeque::new(),
+            in_flight: HashSet::new(),
+        }));
+        let worker_cache = Arc::downgrade(&cache);
+        let worker = std::thread::Builder::new()
+            .name("goofs-twitch-tier".to_string())
+            .spawn(move || {
+                while let Ok(user_id) = receiver.recv() {
+                    // Dropping the EventSub session cancels the backlog, including after a reconnect.
+                    let Some(worker_cache) = worker_cache.upgrade() else {
+                        break;
+                    };
+                    let tier = helix
+                        .subscription_tier(&broadcaster_id, &user_id)
+                        .ok()
+                        .flatten();
+                    let mut state = worker_cache
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    state.in_flight.remove(&user_id);
+                    state.order.retain(|known| known != &user_id);
+                    state.order.push_back(user_id.clone());
+                    let ttl = if tier.is_some() {
+                        TIER_CACHE_TTL
+                    } else {
+                        TIER_UNKNOWN_TTL
+                    };
+                    state.entries.insert(
+                        user_id,
+                        TierEntry {
+                            tier,
+                            expires_at: Instant::now() + ttl,
+                        },
+                    );
+                    while state.entries.len() > TIER_CACHE_CAPACITY {
+                        let Some(oldest) = state.order.pop_front() else {
+                            break;
+                        };
+                        state.entries.remove(&oldest);
+                    }
+                }
+            })
+            .ok()?;
+        drop(worker);
+        Some(Self { cache, queue })
+    }
+
+    /// Returns a fresh cached tier, queueing one nonblocking lookup on a miss.
+    fn resolve(&self, user_id: &str) -> Option<u8> {
+        let now = Instant::now();
+        let mut state = self
+            .cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(entry) = state.entries.get(user_id)
+            && entry.expires_at > now
+        {
+            return entry.tier;
+        }
+        if state.entries.remove(user_id).is_some() {
+            state.order.retain(|known| known != user_id);
+        }
+        if state.in_flight.contains(user_id) {
+            return None;
+        }
+        if self.queue.try_send(user_id.to_string()).is_ok() {
+            state.in_flight.insert(user_id.to_string());
+        }
+        None
+    }
+}
+
 /// The EventSub socket of one identity; subscriptions are multiplexed on one session.
 pub struct TwitchEventSub {
     url: String,
@@ -1444,6 +1598,7 @@ pub struct TwitchEventSub {
     sink: Option<TwitchEventSink>,
     status: Arc<Mutex<TwitchStatus>>,
     dedup: Arc<Mutex<RecentIds>>,
+    tiers: Option<TierLookup>,
 }
 
 impl std::fmt::Debug for TwitchEventSub {
@@ -1466,15 +1621,24 @@ impl TwitchEventSub {
         sink: Option<TwitchEventSink>,
         status: Arc<Mutex<TwitchStatus>>,
     ) -> Self {
+        let broadcaster_id = broadcaster_id.into();
+        let tiers = if kinds.contains(&TwitchEventKind::ChatMessage)
+            && helix.has_scope(SUBSCRIPTIONS_SCOPE).unwrap_or(false)
+        {
+            TierLookup::new(helix.clone(), broadcaster_id.clone())
+        } else {
+            None
+        };
         Self {
             url: url.into(),
             helix,
-            broadcaster_id: broadcaster_id.into(),
+            broadcaster_id,
             user_id: user_id.into(),
             kinds,
             sink,
             status,
             dedup: Arc::new(Mutex::new(RecentIds::default())),
+            tiers,
         }
     }
 
@@ -1495,6 +1659,15 @@ impl TwitchEventSub {
             .status
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = status;
+    }
+
+    /// Reads a subscribed chatter's cached tier and queues a lookup on a miss.
+    fn chat_tier(&self, event: &Value) -> Option<u8> {
+        if !event_has_subscriber_badge(event) {
+            return None;
+        }
+        let user_id = chat_author_id(event)?;
+        self.tiers.as_ref()?.resolve(&user_id)
     }
 }
 
@@ -1693,9 +1866,16 @@ async fn run_session(
                             .and_then(|payload| payload.get("event"))
                             .cloned()
                             .unwrap_or(Value::Null);
-                        if let (Some(sink), Some(normalized)) =
-                            (&shared.sink, normalize_event(&subscription_type, &event))
-                        {
+                        let tier = if subscription_type == "channel.chat.message" {
+                            shared.chat_tier(&event)
+                        } else {
+                            None
+                        };
+                        let stable_id = (!message_id.is_empty()).then_some(message_id.as_str());
+                        if let (Some(sink), Some(normalized)) = (
+                            &shared.sink,
+                            normalize_event_parts(&subscription_type, &event, stable_id, tier),
+                        ) {
                             sink(normalized);
                         }
                     }
@@ -1706,8 +1886,39 @@ async fn run_session(
     }
 }
 
+/// Whether a chat event carries a subscriber or founder badge.
+fn event_has_subscriber_badge(event: &Value) -> bool {
+    event
+        .get("badges")
+        .and_then(|badges| badges.as_array())
+        .is_some_and(|badges| {
+            badges.iter().any(|badge| {
+                matches!(
+                    string_field(badge, "set_id").as_str(),
+                    "subscriber" | "founder"
+                )
+            })
+        })
+}
+
+/// The stable user id of a chat author.
+fn chat_author_id(event: &Value) -> Option<String> {
+    let id = first_non_empty(event, &["chatter_user_id", "user_id"]);
+    (!id.is_empty()).then_some(id)
+}
+
 /// Turns one EventSub notification into the normalized event the goofs see.
 pub fn normalize_event(subscription_type: &str, event: &Value) -> Option<TwitchEvent> {
+    normalize_event_parts(subscription_type, event, None, None)
+}
+
+/// Normalizes one EventSub notification with its stable id and resolved tier.
+fn normalize_event_parts(
+    subscription_type: &str,
+    event: &Value,
+    event_id: Option<&str>,
+    subscription_tier: Option<u8>,
+) -> Option<TwitchEvent> {
     let channel = first_non_empty(
         event,
         &["broadcaster_user_name", "to_broadcaster_user_name"],
@@ -1731,6 +1942,15 @@ pub fn normalize_event(subscription_type: &str, event: &Value) -> Option<TwitchE
                         .collect::<Vec<_>>()
                 })
                 .unwrap_or_default(),
+            id: event_id
+                .map(str::to_string)
+                .filter(|id| !id.is_empty())
+                .or_else(|| {
+                    let id = string_field(event, "message_id");
+                    (!id.is_empty()).then_some(id)
+                }),
+            author_id: chat_author_id(event),
+            subscription_tier: subscription_tier.filter(|tier| (1..=3).contains(tier)),
         }),
         "channel.subscribe" => Some(TwitchEvent::Subscription {
             channel,
@@ -2208,6 +2428,9 @@ pub fn deterministic_event(kind: TwitchEventKind) -> TwitchEvent {
             user: "viewer".to_string(),
             text: "!goof".to_string(),
             badges: vec!["subscriber".to_string()],
+            id: None,
+            author_id: Some("viewer-id".to_string()),
+            subscription_tier: Some(1),
         },
         TwitchEventKind::Subscription => TwitchEvent::Subscription {
             channel: "goofs".to_string(),

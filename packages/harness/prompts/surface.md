@@ -5,10 +5,12 @@ State types: object, array, string, number, integer, boolean, null
 Maximum depth 12, properties 128, enum entries 64.
 Control kinds: slider, toggle, select, button, text. Maximum controls 64, options 64.
 Control ids: at most 64 characters, the first from `abcdefghijklmnopqrstuvwxyz0123456789`, each later one from `abcdefghijklmnopqrstuvwxyz0123456789_`.
+Use authorId for viewer identity when present. Role badges and subscription are independent.
+Treat an absent subscriptionTier as unknown, even for subscribers. A first message may precede tier lookup.
 ```ts
 export type StatePatch<S extends JsonObject> = Partial<S> | ((current: Readonly<S>) => Partial<S>);
 export interface GoofEventBase { readonly type: string; readonly atMs: number; }
-export interface ChatMessage { readonly id: string; readonly author: string; readonly authorId?: string; readonly body: string; readonly atMs: number; readonly badges?: readonly string[]; readonly isMod?: boolean; readonly isSubscriber?: boolean; }
+export interface ChatMessage { readonly id: string; readonly author: string; readonly authorId?: string; readonly body: string; readonly atMs: number; readonly badges?: readonly string[]; readonly isMod?: boolean; readonly isSubscriber?: boolean; readonly subscriptionTier?: 1 | 2 | 3; }
 export interface ChatEvent extends GoofEventBase { readonly type: "chat"; readonly message: ChatMessage; }
 export interface ControlEvent extends GoofEventBase { readonly type: "control"; readonly id: string; readonly value: JsonValue; }
 export interface TimerEvent extends GoofEventBase { readonly type: "timer"; /** The id passed to ctx.clock.schedule. */ readonly id: string; }

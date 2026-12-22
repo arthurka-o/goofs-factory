@@ -8,6 +8,10 @@ export default defineGoof<State>({
     for (;;) {
       const event = await ctx.nextEvent();
       if (!event) break;
+      if (event.type === "control" && event.id === "play") {
+        await ctx.setState({ phase: "assigned-" + String(ctx.controls.cue), seq: ctx.state.seq + 1 });
+        continue;
+      }
       if (event.type !== "custom" || event.name !== "phase") continue;
       const payload = (event.payload ?? {}) as { phase?: string };
       const phase = String(payload.phase ?? "").slice(0, 32);

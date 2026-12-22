@@ -4,7 +4,9 @@ import type { AudioApi } from "@goofs/overlay-primitives";
 import type { State } from "./state";
 
 async function runPhase(audio: AudioApi, phase: string) {
-  if (phase === "allow") {
+  if (phase.startsWith("assigned-")) {
+    await audio.play(phase.slice(9));
+  } else if (phase === "allow") {
     await audio.play("chime");
   } else if (phase === "deny") {
     await audio.play(["miss", "ing"].join(""));

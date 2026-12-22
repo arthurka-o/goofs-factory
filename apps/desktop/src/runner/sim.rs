@@ -535,6 +535,18 @@ pub fn host_event_from_sdk(value: &Value, at_ms: i64) -> Result<HostEvent, Scena
                     .get("isSubscriber")
                     .and_then(Value::as_bool)
                     .unwrap_or(false),
+                author_id: message
+                    .get("authorId")
+                    .or_else(|| message.get("author_id"))
+                    .and_then(Value::as_str)
+                    .filter(|value| !value.is_empty())
+                    .map(str::to_string),
+                subscription_tier: message
+                    .get("subscriptionTier")
+                    .or_else(|| message.get("subscription_tier"))
+                    .and_then(Value::as_u64)
+                    .and_then(|tier| u8::try_from(tier).ok())
+                    .filter(|tier| (1..=3).contains(tier)),
             })
         }
         "control" => Ok(HostEvent::Control {

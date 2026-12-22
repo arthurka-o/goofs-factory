@@ -5,7 +5,7 @@ Control ids: at most 64 characters, the first from `abcdefghijklmnopqrstuvwxyz01
 
 ```ts
 export interface GoofEventBase { readonly type: string; readonly atMs: number; }
-export interface ChatMessage { readonly id: string; readonly author: string; readonly authorId?: string; readonly body: string; readonly atMs: number; readonly badges?: readonly string[]; readonly isMod?: boolean; readonly isSubscriber?: boolean; }
+export interface ChatMessage { readonly id: string; readonly author: string; readonly authorId?: string; readonly body: string; readonly atMs: number; readonly badges?: readonly string[]; readonly isMod?: boolean; readonly isSubscriber?: boolean; readonly subscriptionTier?: 1 | 2 | 3; }
 export interface ChatEvent extends GoofEventBase { readonly type: "chat"; readonly message: ChatMessage; }
 export interface ControlEvent extends GoofEventBase { readonly type: "control"; readonly id: string; readonly value: JsonValue; }
 export interface TimerEvent extends GoofEventBase { readonly type: "timer"; /** The id passed to ctx.clock.schedule. */ readonly id: string; }

@@ -31,6 +31,10 @@ pub const MAX_MESSAGES: usize = 200;
 pub const MAX_APPROVALS: usize = 64;
 /// Most workspace snapshots of one session.
 pub const MAX_SNAPSHOTS: usize = 32;
+/// Most recent Twitch chat messages loaded into one snapshot.
+pub const MAX_LIVE_CHAT: usize = 40;
+const MAX_LIVE_CHAT_AUTHOR: usize = 48;
+const MAX_LIVE_CHAT_BODY: usize = 200;
 
 /// Settings key of the appearance: "dark", "light" or "system".
 pub const KEY_THEME: &str = "ui.theme";
@@ -166,6 +170,8 @@ pub struct ProfileRow {
 /// One goof of the library.
 #[derive(Debug, Clone, Default)]
 pub struct GoofRow {
+    pub grants: Vec<PermissionGrant>,
+    pub consent_error: Option<String>,
     pub id: String,
     pub name: String,
     pub description: String,
@@ -201,6 +207,13 @@ pub struct InstanceRow {
     pub can_arm_stream_stop: bool,
     /// The OBS placement of this instance's overlay.
     pub placement: PlacementView,
+}
+
+/// One recent Twitch chat message shown beside a live goof.
+#[derive(Debug, Clone, Default)]
+pub struct LiveChatRow {
+    pub author: String,
+    pub body: String,
 }
 
 /// One behaviour sentence of a creation contract.
@@ -609,6 +622,7 @@ pub struct Integrations {
 /// One snapshot of the core the window renders.
 #[derive(Debug, Clone, Default)]
 pub struct Snapshot {
+    pub setup: Option<crate::instances::setup::Setup>,
     pub rehearsal: Option<crate::instances::rehearsal::View>,
     pub generated_at: i64,
     pub focus: Focus,
@@ -617,6 +631,8 @@ pub struct Snapshot {
     /// Built-in and curated goofs recommended on the dashboard, including the ones copied into the workspace.
     pub recommended: Vec<GoofRow>,
     pub instances: Vec<InstanceRow>,
+    /// Recent Twitch chat, bounded and clipped for the live studio.
+    pub live_chat: Vec<LiveChatRow>,
     pub sessions: Vec<SessionRow>,
     pub messages: Vec<MessageRow>,
     pub approvals: Vec<ApprovalRow>,
@@ -683,6 +699,8 @@ pub fn wire_name<T: serde::Serialize>(value: &T) -> String {
 
 fn goof_row(record: &GoofRecord) -> GoofRow {
     GoofRow {
+        grants: record.authoring.permissions.clone(),
+        consent_error: None,
         id: record.id.clone(),
         name: record.authoring.name.clone(),
         description: record.authoring.description.clone().unwrap_or_default(),
@@ -725,8 +743,17 @@ fn goof_row(record: &GoofRecord) -> GoofRow {
 /// Whether the goof has an overlay: known once its view file or generated manifest is read.
 fn goof_visual(record: &GoofRecord) -> Option<bool> {
     let view = record.authoring.files().view;
-    if record.files.iter().any(|file| file.path == view) {
-        Some(true)
+    if let Some(file) = record.files.iter().find(|file| file.path == view) {
+        use crate::goofs::fsutil::{read_bounded, resolve_confined};
+        let empty = file.size <= 256
+            && resolve_confined(&record.path, &view)
+                .and_then(|path| read_bounded(&path, 256))
+                .is_ok_and(|bytes| {
+                    String::from_utf8_lossy(&bytes)
+                        .split_whitespace()
+                        .eq(crate::goofs::jobs::EMPTY_VIEW.split_whitespace())
+                });
+        Some(!empty)
     } else if record.generated.is_some() {
         Some(false)
     } else {
@@ -806,6 +833,37 @@ fn profile_row(ctx: &CoreCtx) -> ProfileRow {
         theme: setting_or(ctx, KEY_THEME, "system"),
         shortcuts: crate::rune_ui::shortcuts::rows(ctx),
     }
+}
+
+/// Bounds and clips the recent chat messages returned by the Twitch cache.
+pub(super) fn live_chat_rows(raw: &Value) -> Vec<LiveChatRow> {
+    let Some(messages) = raw.get("messages").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let start = messages.len().saturating_sub(MAX_LIVE_CHAT);
+    messages[start..]
+        .iter()
+        .filter_map(|message| {
+            let author = message.get("author").and_then(Value::as_str)?;
+            let body = message.get("body").and_then(Value::as_str)?;
+            if author.trim().is_empty() && body.trim().is_empty() {
+                return None;
+            }
+            Some(LiveChatRow {
+                author: clip_chat(author, MAX_LIVE_CHAT_AUTHOR),
+                body: clip_chat(body, MAX_LIVE_CHAT_BODY),
+            })
+        })
+        .collect()
+}
+
+fn clip_chat(value: &str, max: usize) -> String {
+    let flat = value.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut out: String = flat.chars().take(max).collect();
+    if flat.chars().count() > max {
+        out.push('…');
+    }
+    out
 }
 
 fn instance_rows(ctx: &CoreCtx) -> Vec<InstanceRow> {
@@ -1387,11 +1445,13 @@ pub fn build(
 ) -> Snapshot {
     let alerts = alerts::collect(ctx, probe, &goofs);
     Snapshot {
+        setup: None,
         rehearsal: None,
         generated_at: now_ms(),
         focus: focus.clone(),
         profile: profile_row(ctx),
         instances: instance_rows(ctx),
+        live_chat: Vec::new(),
         sessions: session_rows(ctx),
         messages: message_rows(ctx, focus.session_id.as_deref()),
         approvals: approval_rows(ctx, focus.session_id.as_deref()),

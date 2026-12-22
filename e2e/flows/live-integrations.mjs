@@ -225,7 +225,17 @@ async function startSlowLlm() {
 export default async function run() {
   const slowLlm = await startSlowLlm();
   const obs = await startFakeObs({ password: "obs-secret" });
-  const twitch = await startFakeTwitch({ clientId: "client-123", accessToken: "access-123" });
+  const lookups = [];
+  const slowHold = Promise.withResolvers();
+  const twitch = await startFakeTwitch({
+    clientId: "client-123", accessToken: "access-123",
+    async subscription(userId, broadcasterId) {
+      lookups.push({ userId, broadcasterId });
+      if (userId === "u-tier-slow") return slowHold.promise;
+      if (userId === "u-tier-fail") throw new Error("lookup down");
+      return "2000";
+    },
+  });
   const obsConfigDir = mkdtempSync(join(tmpdir(), "goofs-obs-live-"));
   mkdirSync(join(obsConfigDir, "plugin_config", "obs-websocket"), { recursive: true });
   writeFileSync(join(obsConfigDir, "plugin_config", "obs-websocket", "config.json"), JSON.stringify({
@@ -646,6 +656,174 @@ export default async function run() {
     const deduped = await desktop.rpc("twitch.chatRead", { limit: 200 });
     assertEqual(deduped.messages.filter((message) => message.body === "dedup-check").length, 1, "EventSub drops a replayed notification message id");
 
+    const identitySource = join(repoRoot, "e2e", "fixtures", "chat-identity");
+    const identityDest = join(desktop.profile, "workspace", "goofs", "chat-identity");
+    mkdirSync(identityDest, { recursive: true });
+    cpSync(identitySource, identityDest, { recursive: true });
+    const identityValidation = await desktop.rpc("goofs.validate", { goofId: "chat-identity" });
+    assert(identityValidation.ok === true, "the chat-identity fixture validates");
+    await desktop.rpc("instances.create", { goofId: "chat-identity", id: "chat-identity" });
+    await desktop.rpc("instances.start", { instanceId: "chat-identity" });
+    const sendIdentityChat = async (message) => {
+      const result = await desktop.rpc("instances.event", {
+        instanceId: "chat-identity",
+        event: { type: "chat", message },
+      });
+      return result.state;
+    };
+    const broadcasterState = await sendIdentityChat({
+      id: "msg-broadcaster",
+      author: "Streamer",
+      authorId: "id-broadcaster",
+      body: "hello",
+      badges: ["broadcaster"],
+    });
+    assert(broadcasterState.chats === 1 && broadcasterState.lastId === "msg-broadcaster" && broadcasterState.lastAuthorId === "id-broadcaster" && broadcasterState.lastRole === "broadcaster" && broadcasterState.lastSubscriber === false && broadcasterState.lastTier === 0 && broadcasterState.lastTierKnown === false, "chat events preserve id and authorId with the broadcaster role");
+    const modState = await sendIdentityChat({
+      id: "msg-mod",
+      author: "Mod",
+      authorId: "id-mod",
+      body: "mod chat",
+      badges: ["moderator", "subscriber"],
+      isMod: true,
+      isSubscriber: true,
+      subscriptionTier: 2,
+    });
+    assert(modState.lastRole === "moderator" && modState.lastSubscriber === true && modState.lastTier === 2 && modState.lastTierKnown === true, "a subscribed moderator keeps role and tier independently");
+    const vipState = await sendIdentityChat({
+      id: "msg-vip",
+      author: "Vip",
+      authorId: "id-vip",
+      body: "vip chat",
+      badges: ["vip", "subscriber"],
+      isSubscriber: true,
+      subscriptionTier: 1,
+    });
+    assert(vipState.lastRole === "vip" && vipState.lastSubscriber === true && vipState.lastTier === 1, "a VIP subscriber carries tier 1");
+    const tierThreeState = await sendIdentityChat({
+      id: "msg-tier3",
+      author: "Sub",
+      authorId: "id-tier3",
+      body: "tier three",
+      badges: ["subscriber"],
+      isSubscriber: true,
+      subscriptionTier: 3,
+    });
+    assert(tierThreeState.lastRole === "viewer" && tierThreeState.lastSubscriber === true && tierThreeState.lastTier === 3, "an ordinary viewer subscriber carries tier 3");
+    const unknownTierState = await sendIdentityChat({
+      id: "msg-unknown-tier",
+      author: "UnknownSub",
+      authorId: "id-unknown-tier",
+      body: "unknown tier",
+      badges: ["subscriber"],
+      isSubscriber: true,
+    });
+    assert(unknownTierState.lastRole === "viewer" && unknownTierState.lastSubscriber === true && unknownTierState.lastTier === 0 && unknownTierState.lastTierKnown === false, "a subscriber with an unknown tier stays subscribed without a tier");
+    const plainViewerState = await sendIdentityChat({
+      id: "msg-plain",
+      author: "Plain",
+      authorId: "id-plain",
+      body: "plain chat",
+      badges: [],
+    });
+    assert(plainViewerState.lastRole === "viewer" && plainViewerState.lastSubscriber === false && plainViewerState.lastTier === 0, "an ordinary non-subscriber has no role badge or tier");
+    const returningState = await sendIdentityChat({
+      id: "msg-broadcaster-2",
+      author: "StreamerRenamed",
+      authorId: "id-broadcaster",
+      body: "back again",
+      badges: ["broadcaster"],
+    });
+    assert(returningState.chats === 7 && returningState.returning === 1 && returningState.lastAuthor === "StreamerRenamed" && returningState.lastAuthorId === "id-broadcaster", "a returning viewer matches the previous stable authorId");
+    assertEqual(returningState.roles, ["broadcaster", "moderator", "vip", "viewer"], "the fixture sees every role");
+    assertEqual(returningState.tiers, [0, 2, 1, 3], "the fixture sees every tier plus unknown");
+
+    const emitLiveChat = (messageId, fields) => twitch.emitNotification("channel.chat.message", {
+      broadcaster_user_id: "12345",
+      broadcaster_user_name: "streamer",
+      chatter_user_id: fields.authorId,
+      chatter_user_login: fields.author.toLowerCase(),
+      chatter_user_name: fields.author,
+      badges: fields.badges.map((setId) => ({ set_id: setId, version: "1" })),
+      message: { text: fields.body },
+    }, messageId);
+    const waitCachedChat = (body) => waitFor(async () => {
+      const chat = await desktop.rpc("twitch.chatRead", { limit: 200 });
+      return [...chat.messages].reverse().find((entry) => entry.body === body) || null;
+    }, { timeout: 8000, interval: 25, label: "EventSub chat " + body });
+    const waitIdentityState = (expected) => waitFor(async () => {
+      const current = (await desktop.rpc("instances.state", { instanceId: "chat-identity" })).state;
+      return Object.entries(expected).every(([key, value]) => current[key] === value) ? current : null;
+    }, { timeout: 8000, interval: 25, label: "chat-identity state " + JSON.stringify(expected) });
+    const waitKnown = async (id, fields) => {
+      let n = 0;
+      return waitFor(async () => {
+        const body = id + "-" + (++n);
+        emitLiveChat(body, { ...fields, body });
+        const chat = await waitCachedChat(body);
+        return chat.subscriptionTier ? chat : null;
+      }, { timeout: 8000, interval: 50, label: "tier cache for " + fields.authorId });
+    };
+    emitLiveChat("live-identity-1", { authorId: "u-tier-two", author: "TierTwo", badges: ["subscriber"], body: "identity-tier-warm" });
+    const liveFirst = await waitCachedChat("identity-tier-warm");
+    assertEqual(liveFirst.id, "live-identity-1", "live chat keeps the stable EventSub notification id");
+    assertEqual(liveFirst.authorId, "u-tier-two", "live chat carries the chatter user id");
+    assert(liveFirst.isSubscriber === true && liveFirst.badges.includes("subscriber"), "live chat preserves subscriber badges");
+    assert(liveFirst.subscriptionTier === undefined, "a cold tier lookup starts unknown without blocking chat");
+    await waitIdentityState({ lastId: "live-identity-1", lastAuthorId: "u-tier-two", lastRole: "viewer", lastSubscriber: true, lastTier: 0, lastTierKnown: false });
+    const liveSecond = await waitKnown("live-identity-2", { authorId: "u-tier-two", author: "TierTwo", badges: ["subscriber"] });
+    assert(lookups.some(l => l.userId === "u-tier-two" && l.broadcasterId === "12345"), "tier lookup uses the broadcaster and stable user id");
+    assertEqual(liveSecond.subscriptionTier, 2, "a cached tier resolves the subscriber's next chat");
+    await waitIdentityState({ lastId: liveSecond.id, lastAuthorId: "u-tier-two", lastTier: 2, lastTierKnown: true });
+    assertEqual(lookups.filter((lookup) => lookup.userId === "u-tier-two").length, 1, "the bounded tier cache reuses the first lookup");
+
+    emitLiveChat("live-slow-1", { authorId: "u-tier-slow", author: "Slow", badges: ["subscriber"], body: "slow-tier-warm" });
+    const slowFirst = await waitCachedChat("slow-tier-warm");
+    assert(slowFirst.id === "live-slow-1" && slowFirst.authorId === "u-tier-slow" && slowFirst.subscriptionTier === undefined, "a pending tier lookup never blocks live chat");
+    await waitFor(() => lookups.some(l => l.userId === "u-tier-slow"), { label: "held subscription lookup" });
+    emitLiveChat("live-slow-pending", { authorId: "u-tier-slow", author: "Slow", badges: ["subscriber"], body: "still-pending" });
+    assertEqual((await waitCachedChat("still-pending")).subscriptionTier, undefined, "chat continues while lookup is pending");
+    slowHold.resolve("3000");
+    const slowSecond = await waitKnown("live-slow-2", { authorId: "u-tier-slow", author: "Slow", badges: ["subscriber"] });
+    assertEqual(slowSecond.subscriptionTier, 3, "the released lookup fills the tier cache");
+    assertEqual(lookups.filter((lookup) => lookup.userId === "u-tier-slow").length, 1, "the slow subscriber reuses its cached tier");
+
+    emitLiveChat("live-fail-1", { authorId: "u-tier-fail", author: "Fail", badges: ["subscriber"], body: "tier-error-warm" });
+    const failFirst = await waitCachedChat("tier-error-warm");
+    assert(failFirst.id === "live-fail-1" && failFirst.authorId === "u-tier-fail" && failFirst.subscriptionTier === undefined, "a failed tier lookup leaves chat unknown safely");
+    await waitFor(() => lookups.some((lookup) => lookup.userId === "u-tier-fail") ? true : null, { timeout: 8000, interval: 25, label: "failed subscription tier lookup" });
+    emitLiveChat("live-fail-2", { authorId: "u-tier-fail", author: "Fail", badges: ["subscriber"], body: "tier-error-second" });
+    const failSecond = await waitCachedChat("tier-error-second");
+    assert(failSecond.subscriptionTier === undefined, "a failed tier stays unknown on the next chat");
+    assertEqual(lookups.filter((lookup) => lookup.userId === "u-tier-fail").length, 1, "the bounded tier cache also remembers failed lookups");
+
+    const plainLookups = lookups.length;
+    emitLiveChat("live-plain", { authorId: "u-plain", author: "Plain", badges: [], body: "plain-chat" });
+    const plainLive = await waitCachedChat("plain-chat");
+    assert(plainLive.authorId === "u-plain" && plainLive.isSubscriber === false && plainLive.subscriptionTier === undefined, "a non-subscriber chat carries identity without a tier");
+    assertEqual(lookups.length, plainLookups, "a non-subscriber chat performs no subscription tier lookup");
+
+    const chatOnlySubscriptions = twitch.subscriptions.length;
+    await desktop.rpc("twitch.connect", {
+      clientId: twitch.clientId,
+      identity: "chat-only",
+      token: "loopback-token",
+      refreshToken: "loopback-refresh",
+      scopes: ["user:read:chat"],
+    });
+    await waitFor(async () => (await desktop.rpc("twitch.status", {})).connected, { timeout: 8000, label: "chat-only connection" });
+    await waitFor(() => twitch.subscriptions.length > chatOnlySubscriptions && twitch.eventSub.clients.size === 1 ? true : null, { timeout: 8000, interval: 25, label: "chat-only EventSub connects" });
+    await waitFor(async () => {
+      const current = (await desktop.rpc("instances.state", { instanceId: "chat-identity" })).state;
+      return current.lastBody === "!hello" ? true : null;
+    }, { timeout: 8000, interval: 25, label: "chat-only subscription auto chat" });
+    const noGrantLookups = lookups.length;
+    emitLiveChat("live-no-grant", { authorId: "u-no-grant", author: "NoGrant", badges: ["subscriber"], body: "no-grant-chat" });
+    const noGrantChat = await waitCachedChat("no-grant-chat");
+    assert(noGrantChat.id === "live-no-grant" && noGrantChat.authorId === "u-no-grant" && noGrantChat.subscriptionTier === undefined, "a missing subscription grant leaves live chat with an unknown tier");
+    await waitIdentityState({ lastId: "live-no-grant", lastAuthorId: "u-no-grant", lastSubscriber: true, lastTier: 0, lastTierKnown: false });
+    assertEqual(lookups.length, noGrantLookups, "a missing subscription grant performs no live tier lookup");
+
     const slowSource = join(repoRoot, "e2e", "fixtures", "slow-effect");
     const slowDest = join(desktop.profile, "workspace", "goofs", "slow-effect");
     mkdirSync(slowDest, { recursive: true });
@@ -898,6 +1076,7 @@ export default async function run() {
     }
   } finally {
     await desktop.close();
+    slowHold.resolve("3000");
     await obs.close();
     await twitch.close();
     await slowLlm.close();
