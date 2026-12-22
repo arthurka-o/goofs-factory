@@ -2090,6 +2090,10 @@ impl GoofService {
                     if let Some(error) = &record.generated_error {
                         set_status("needs_regeneration", &mut status);
                         reasons.push(format!("load_failed: {error}"));
+                    } else if record.unchanged_curated_copy() {
+                        // Refresh replaces the source without copying generated artifacts. Start fresh verifies it against the bundle.
+                        set_status("needs_regeneration", &mut status);
+                        reasons.push("tree_changed".to_string());
                     } else {
                         set_status("blocked", &mut status);
                         reasons.push("unvalidated: the goof has no generated manifest".to_string());
@@ -2129,6 +2133,14 @@ impl GoofService {
                     }
                     if let Some(current) = accepted_contract(storage, &instance.goof_id)? {
                         if let Some(base) = self.inner.records.instance_contract(instance_id)? {
+                            // Another instance can rebuild the shared manifest while this saved run still has old controls.
+                            if !record.stale()
+                                && record.unchanged_curated_copy()
+                                && base.tree_sha256 != record.tree_sha256
+                            {
+                                set_status("needs_reset", &mut status);
+                                reasons.push("example_updated".into());
+                            }
                             if let Ok(comparison) = state::compare_contracts(
                                 &base.contract.schema,
                                 &current.contract.schema,

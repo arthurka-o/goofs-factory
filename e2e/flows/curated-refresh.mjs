@@ -1,7 +1,7 @@
-import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { startDesktop, repoRoot } from "../lib/desktop.mjs";
-import { assert, tempDir } from "../lib/util.mjs";
+import { assert, tempDir, waitFor } from "../lib/util.mjs";
 
 export default async function run() {
   const curated = tempDir("goofs-e2e-curated-src-");
@@ -23,6 +23,16 @@ export default async function run() {
       const edited = await desktop.rpc("goofs.edit", { goofId: id });
       assert(edited.origin === "workspace" && edited.lineage?.kind === "curated", "editing " + id + " creates a curated copy");
     }
+    const saved = {instanceId:"saved-tomatoes"};
+    await desktop.rpc("instances.create",{...saved,goofId:"tomato-throw", name:"Saved tomatoes"});
+    await desktop.rpc("instances.start",saved);
+    await desktop.rpc("instances.event",{...saved,event:{type:"chat",user:"Ana",text:"!tomato"}});
+    await waitFor(async () => (await desktop.rpc("instances.get",saved)).state.hits === 1, {label:"original progress"});
+    await desktop.rpc("instances.stop",saved);
+    const sibling = { instanceId: "other-tomatoes" };
+    await desktop.rpc("instances.create", { ...sibling, goofId: "tomato-throw", name: "Other tomatoes" });
+    await desktop.rpc("instances.start", sibling);
+    await desktop.rpc("instances.stop", sibling);
     const keptPath = join(profile, "workspace", "goofs", "rps-battle-royale", "controls.ts");
     const userEdit = readFileSync(keptPath, "utf8") + "\n// user edit kept\n";
     writeFileSync(keptPath, userEdit);
@@ -42,6 +52,47 @@ export default async function run() {
     assert(keptControls === userEdit && !keptControls.includes("curated refresh"), "a user-edited curated copy is not overwritten by a refresh");
     const keptLineage = JSON.parse(readFileSync(join(profile, "workspace", "goofs", "rps-battle-royale", "lineage.json"), "utf8"));
     assert(keptLineage.kind === "curated" && keptLineage.parentId === "rps-battle-royale", "the refreshed lineage names the curated parent");
+    const dir = join(profile,"workspace","goofs","tomato-throw");
+    const generated = join(dir,"manifest.json");
+    assert(!existsSync(generated), "refresh discards the previous manifest");
+    const logic = join(dir, "logic.ts");
+    const source = readFileSync(logic, "utf8");
+    writeFileSync(logic, source + "\n// local edit\n");
+    const edited = await desktop.rpc("goofs.readiness", saved);
+    assert(edited.status === "blocked" && edited.reasons.some(r => r.startsWith("unvalidated:")),
+      "an unvalidated local edit stays blocked");
+    writeFileSync(logic, source);
+    await desktop.rpc("ui.start");
+    const button = (s,name) => s.elements.find(e => e.role === "button" && !e.disabled && e.name === name);
+    const screen = (label, check) => waitFor(async () => {
+      const s = await desktop.rpc("ui.snapshot",{waitMs:120});
+      return check(s) ? s : null;
+    }, {label,timeout:15000});
+    const click = async name => {
+      const s = await screen(name,s => button(s,name));
+      await desktop.rpc("ui.click",{target:"path:"+button(s,name).path});
+    };
+    await click("Saved tomatoes");
+    await click("Resume");
+    await screen("Resume explains how to recover", s => s.toasts.some(t => t.detail.includes("Start fresh")));
+    assert(!existsSync(generated) && (await desktop.rpc("instances.get",saved)).state.hits === 1,
+      "Resume leaves the saved run and missing manifest untouched");
+    await click("Start fresh");
+    const prompt = await screen("confirm fresh start",s => s.confirm?.label === "Start fresh");
+    const dialog = prompt.elements.find(e => e.role === "alertdialog");
+    const accept = prompt.elements.find(e => e.name === "Start fresh" && e.role === "button" && e.path.startsWith(dialog.path+"/"));
+    await desktop.rpc("ui.click",{target:"path:"+accept.path});
+    await screen("revalidate refreshed example", s => button(s, "Stop live goof"));
+    const other = await desktop.rpc("goofs.readiness", sibling);
+    assert(other.status === "needs_reset" && other.reasons.includes("example_updated"),
+      "refreshing one saved run keeps the other run from using outdated controls");
+    const manifest = JSON.parse(readFileSync(generated,"utf8"));
+    const tomato = refreshed.goofs.find(g => g.id === "tomato-throw");
+    assert(manifest.fingerprints.treeSha256 === tomato.treeSha256, "generated manifest belongs to the updated copy");
+    assert((await desktop.rpc("instances.get",saved)).state.hits === 0, "fresh state replaces progress after confirmation");
+    await click("Stop live goof");
+    await click("Resume");
+    await screen("updated example resumes",s => button(s,"Stop live goof"));
   } finally {
     await desktop.close();
     rmSync(curated, { recursive: true, force: true });

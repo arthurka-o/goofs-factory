@@ -1169,7 +1169,11 @@ impl InstanceManager {
         }
         let mut boot = boot;
         let mut readiness = self.goofs.evaluate_instance(instance_id)?;
-        if fresh && readiness.reasons == ["tree_changed"] {
+        if fresh
+            && (readiness.reasons == ["tree_changed"]
+                || (readiness.status == "needs_reset"
+                    && readiness.reasons.iter().any(|r| r == "example_updated")))
+        {
             self.refresh_example(&self.goofs.record(&goof_id)?, &mut boot)?;
             readiness = self.goofs.evaluate_instance(instance_id)?;
         }
