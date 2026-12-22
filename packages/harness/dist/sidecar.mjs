@@ -1131,7 +1131,7 @@ async function bundleLogic(dir, options = {}, signal) {
 }
 
 // src/bundleView.ts
-import { readFileSync as readFileSync3, readdirSync as readdirSync2, statSync as statSync3 } from "node:fs";
+import { readFileSync as readFileSync3, readdirSync as readdirSync2, realpathSync, statSync as statSync3 } from "node:fs";
 import { dirname as dirname3, isAbsolute as isAbsolute2, join as join2, relative as relative2, resolve as resolve4 } from "node:path";
 import ts3 from "typescript";
 var MAX_VIEW_BUNDLE_BYTES = 512 * 1024;
@@ -1237,6 +1237,7 @@ function isNodeModulesPath(file) {
   return file.includes("/node_modules/") || file.includes("\\node_modules\\");
 }
 async function bundleView(dir, options = {}, signal) {
+  dir = realpathSync(dir);
   const loaded = loadGoof(dir);
   const goof = loaded.goof;
   if (!goof) {

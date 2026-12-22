@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import ts from "typescript";
 
@@ -157,6 +157,8 @@ export async function bundleView(
   options: BundleViewOptions = {},
   signal: AbortSignal,
 ): Promise<BundleViewResult> {
+  // esbuild resolves the working directory before reporting relative metafile inputs.
+  dir = realpathSync(dir);
   const loaded = loadGoof(dir);
   const goof = loaded.goof;
   if (!goof) {
