@@ -1,4 +1,4 @@
-import { STATE_KEYWORDS, STATE_TYPES, MAX_SCHEMA_PROPERTIES, MAX_SCHEMA_DEPTH, MAX_ENUM_ITEMS, MAX_STRING_LENGTH, CONTROL_KINDS, MAX_CONTROLS, MAX_CONTROL_OPTIONS, MAX_CONTROL_ID_LENGTH, CONTROL_ID_INITIAL, CONTROL_ID_CONTINUATION } from "../src/metadata.ts"
+import { GOOF_API, STATE_KEYWORDS, STATE_TYPES, MAX_SCHEMA_PROPERTIES, MAX_SCHEMA_DEPTH, MAX_ENUM_ITEMS, MAX_STRING_LENGTH, CONTROL_KINDS, MAX_CONTROLS, MAX_CONTROL_OPTIONS, MAX_CONTROL_ID_LENGTH, CONTROL_ID_INITIAL, CONTROL_ID_CONTINUATION } from "../src/metadata.ts"
 import type {
   ComponentCatalogEntry,
   HostBindingMeta,
@@ -63,6 +63,8 @@ export const emitMetadataTypeScript = (
     )
   }
   lines.push("]")
+  lines.push("")
+  lines.push("export const GOOF_API = " + GOOF_API)
   lines.push("")
   lines.push("export const HOST_ACTIONS = [")
   for (const action of hostActions) {
@@ -179,6 +181,8 @@ export const emitMetadataRust = (
     lines.push("    },")
   }
   lines.push("];")
+  lines.push("")
+  lines.push("pub const GOOF_API: i64 = " + GOOF_API + ";")
   lines.push("")
   lines.push("pub const HOST_ACTIONS: &[&str] = &[")
   for (const action of hostActions) {

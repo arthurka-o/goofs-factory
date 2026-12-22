@@ -1,4 +1,5 @@
 {
+  "goofApi": 1,
   "id": "host-timers",
   "name": "Host Timers",
   "description": "Schedules, replaces and cancels host-owned timers and records the timer events they deliver.",

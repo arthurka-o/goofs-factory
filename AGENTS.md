@@ -25,6 +25,8 @@ proposals until verified, and implement only the scope of the current task.
 - During stealth development, Arthur is the only user. Treat existing goofs as disposable.
   Design for the current contract and update bundled examples and fixtures directly. Prefer
   breaking changes over compatibility layers, legacy paths or migrations for old goofs.
+- For changes to goof contracts, installation or startup, follow the [upgrade policy](docs/Product%20Principles.md#updating-the-app-and-updating-a-goof).
+  Update the [upgrade checks](docs/Testing%20and%20Debugging%20Plan.md#goof-upgrades) alongside the flows that prove them.
 - Use only GPT Astra or an equally capable high-reasoning model for all design, UI and UX
   work, including planning, implementation, review and visual QA. For mixed tasks, delegate
   only clearly separate non-design work to lower-cost models such as DeepSeek.

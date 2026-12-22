@@ -1,4 +1,5 @@
 {
+  "goofApi": 1,
   "id": "chat-identity",
   "name": "Chat Identity",
   "description": "Shows stable chat identity, roles and subscription tiers, including unknown tiers.",

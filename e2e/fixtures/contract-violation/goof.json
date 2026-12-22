@@ -1,4 +1,5 @@
 {
+  "goofApi": 1,
   "id": "contract-violation",
   "name": "Contract Violation",
   "description": "Writes state outside its contract to prove the host rejects it.",

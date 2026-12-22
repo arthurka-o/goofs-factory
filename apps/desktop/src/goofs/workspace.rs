@@ -296,7 +296,7 @@ impl Workspace {
         let target_id = new_id.unwrap_or(id);
         let manifest = AuthoringManifest::read(&source)?;
         let parent_version = manifest.version_or_default();
-        let (parent_digest, _) = fsutil::tree_sha256_of(&source, Skip::TREE)?;
+        let (parent_digest, _) = fsutil::tree_sha256_of(&source, super::manifest::tree_skip())?;
         let lineage = Lineage {
             kind: kind.to_string(),
             parent_id: manifest.id.clone(),

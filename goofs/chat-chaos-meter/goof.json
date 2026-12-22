@@ -1,4 +1,5 @@
 {
+  "goofApi": 1,
   "id": "chat-chaos-meter",
   "name": "Chat Chaos Meter",
   "description": "Chat drives a chaos meter with typed commands, and the overlay shows the mood of the room.",

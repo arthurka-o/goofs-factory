@@ -12,6 +12,7 @@ pub fn starter_files_for(goal: &str, id: &str, name: &str) -> GoofResult<BTreeMa
     let id_json = serde_json::to_string(id)?;
     let name_json = serde_json::to_string(name)?;
     let manifest = AuthoringManifest {
+        goof_api: goofs_protocol::GOOF_API,
         id: id.to_string(),
         name: name.to_string(),
         description: Some(goal.to_string()),

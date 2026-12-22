@@ -190,6 +190,8 @@ pub const HOST_BINDINGS: &[HostBindingMeta] = &[
     },
 ];
 
+pub const GOOF_API: i64 = 1;
+
 pub const HOST_ACTIONS: &[&str] = &[
     "chat.send",
     "twitch.chat.read",

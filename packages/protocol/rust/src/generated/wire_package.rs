@@ -35,6 +35,7 @@ impl GoofPackageFile {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct GoofPackageManifest {
     pub format: String,
+    pub goof_api: i64,
     pub id: String,
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -61,6 +62,7 @@ pub struct GoofPackageManifest {
 impl GoofPackageManifest {
     pub fn validate(&self) -> Result<(), ContractError> {
         check_literal(&self.format, "format", "goof")?;
+        check_literal_integer(&self.goof_api, "goofApi", 1)?;
         check_string(&self.id, "id", 1, 64)?;
         check_string(&self.name, "name", 1, 128)?;
         if let Some(value) = &self.description {

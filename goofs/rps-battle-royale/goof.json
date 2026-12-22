@@ -1,4 +1,5 @@
 {
+  "goofApi": 1,
   "id": "rps-battle-royale",
   "name": "RPS Battle Royale",
   "description": "Chat joins a rock, paper or scissors team and the arena fights itself until one team is left standing.",

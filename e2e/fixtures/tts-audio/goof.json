@@ -1,4 +1,5 @@
 {
+  "goofApi": 1,
   "id": "tts-audio",
   "name": "TTS Audio",
   "description": "Speaks a live TTS phrase and publishes the audio clip to the overlay.",

@@ -418,6 +418,10 @@
     "GoofManifest": {
       "type": "object",
       "properties": {
+        "goofApi": {
+          "type": "number",
+          "const": 1
+        },
         "id": {
           "type": "string",
           "maxLength": 64,
@@ -530,6 +534,7 @@
         }
       },
       "required": [
+        "goofApi",
         "id",
         "name",
         "version",
@@ -545,7 +550,7 @@
         "scenarios"
       ],
       "additionalProperties": false,
-      "maxProperties": 20
+      "maxProperties": 21
     },
     "GoofProvenance": {
       "type": "object",

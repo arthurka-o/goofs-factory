@@ -1,4 +1,5 @@
 {
+  "goofApi": 1,
   "id": "outward-denied",
   "name": "Outward Denied",
   "description": "Attempts outward bindings without permissions to prove the host gate denies them.",

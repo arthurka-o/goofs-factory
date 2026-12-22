@@ -77,6 +77,8 @@ export default async function run() {
     const goof = await installed();
     assert(goof && goof.version, "the build installed the goof with a version");
     const manifest = JSON.parse(readFileSync(join(profile, "workspace", "goofs", GOOF_ID, "goof.json"), "utf8"));
+    assertEqual(manifest.goofApi, 1, "the delivered source names its Goof API");
+    assertEqual(goof.goofApi, manifest.goofApi, "the library reads the delivered API");
     assertEqual(goof.version, manifest.version ?? "0.0.0", "the installed version matches the delivered manifest");
 
     await desktop.rpc("ui.click", { target: "role:button:Library" });
@@ -89,9 +91,11 @@ export default async function run() {
     await desktop.rpc("ui.click", { target: "Open " + GOOF_NAME });
     const studio = await waitUi((snap) => snap.screen === "Goof Studio" && snap.focus.goofId === GOOF_ID,
       "reopening Studio for the same goof");
-    assert(studio.texts.includes(GOOF_NAME) && studio.texts.includes(goof.version),
+    const opened = studio.goofs.find(row => row.id === studio.focus.goofId);
+    assert(studio.texts.includes(GOOF_NAME) && opened.version === goof.version,
       "Studio opens the installed goof version");
-    assert(studio.texts.includes("Ask for a change"), "the reopened Studio offers changes to the installed goof");
+    if (studio.texts.includes("Configure")) await desktop.rpc("ui.click", { target: "role:button:Configure" });
+    await waitUi(snap => snap.texts.includes("Ask for a change"), "the reopened Studio offers changes in Configure");
 
     await desktop.rpc("ui.key", { key: "cmd+k" });
     await desktop.rpc("ui.setInput", { key: "palette", value: "Quit Goofs Factory" });

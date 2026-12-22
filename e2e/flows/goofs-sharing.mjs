@@ -58,6 +58,15 @@ export default async function run() {
       assertEqual(data.length, file.sizeBytes, "manifest size matches " + file.path);
     }
 
+    assert(manifest.goofApi === 1 && JSON.parse(entries.get("goof.json")).goofApi === 1,
+      "the archive and source declare the same Goof API");
+    for (const target of ["manifest.json", "goof.json"]) {
+      const future = mutatePackage(archive, (files, pkg) => {
+        if (target === "manifest.json") pkg.goofApi = 999;
+        else replaceFile(files, pkg, target, JSON.stringify({ ...JSON.parse(entries.get(target)), goofApi: 999 }));
+      });
+      await expectRpcError(desktop.rpc("goofs.import", { bytesBase64: future.toString("base64") }), "unsupported_goof_api");
+    }
     const duplicate = await desktop.rpc("goofs.import", { bytesBase64: first.bytesBase64 });
     assert(duplicate.status === "staged" && duplicate.ok === true, "duplicate package stages cleanly");
     const previewKeys = duplicate.preview.requiredPermissions.map((permission) => permission.action + ":" + permission.resource).sort();
