@@ -12,6 +12,12 @@ use rustix::net::{
     self, RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, SendFlags, Shutdown,
 };
 
+const RESIZE_MAGIC: u32 = 0x5750_4552;
+const MAX_FRAME_EDGE: u32 = 4096;
+const MAX_VIEWPORT_EDGE: f32 = 2048.0;
+const MIN_SCALE: f32 = 0.25;
+const MAX_SCALE: f32 = 4.0;
+
 pub struct Endpoint(pub String, pub String);
 
 impl std::fmt::Debug for Endpoint {
@@ -61,6 +67,19 @@ impl Preview {
             .filter(|r| r.id == id && r.socket.is_some())
             .map(|r| &r.surface)
     }
+
+    pub fn resize(&mut self, id: &str, width: f32, height: f32, scale: f32) {
+        let Some(renderer) = self.active.as_mut() else {
+            return;
+        };
+        if renderer.id != id || !width.is_finite() || !height.is_finite() || !scale.is_finite() {
+            return;
+        }
+        let width = width.round().clamp(1.0, MAX_VIEWPORT_EDGE) as u32;
+        let height = height.round().clamp(1.0, MAX_VIEWPORT_EDGE) as u32;
+        let limit = MAX_SCALE.min(MAX_FRAME_EDGE as f32 / width.max(height) as f32);
+        renderer.resize(width, height, scale.clamp(MIN_SCALE, limit));
+    }
 }
 
 struct Renderer {
@@ -68,6 +87,7 @@ struct Renderer {
     socket: Option<Arc<OwnedFd>>,
     surface: NativeSurface,
     failed: Arc<AtomicBool>,
+    viewport: Option<(u32, u32, u32)>,
 }
 
 impl Drop for Renderer {
@@ -86,6 +106,7 @@ impl Renderer {
             socket: None,
             surface: NativeSurface::new(),
             failed: Arc::new(AtomicBool::new(false)),
+            viewport: Some((640, 360, 1.0f32.to_bits())),
         };
         let Some(node) = linux::import_target().and_then(|gpu| gpu.render_node) else {
             return renderer;
@@ -98,16 +119,18 @@ impl Renderer {
         ) else {
             return renderer;
         };
+        if net::send(&host, endpoint.1.as_bytes(), SendFlags::NOSIGNAL).is_err() {
+            return renderer;
+        }
         renderer.surface.set_waker(wake.clone());
         let host = Arc::new(host);
         let socket = host.clone();
         let surface = renderer.surface.clone();
         let failed = renderer.failed.clone();
-        let url = endpoint.1.clone();
         let task = std::thread::Builder::new()
             .name("private-preview".into())
             .spawn(move || {
-                let result = run(&socket, peer, &node, &url, &surface);
+                let result = run(&socket, peer, &node, &surface);
                 if result.is_err() {
                     failed.store(true, Ordering::Release);
                     wake();
@@ -117,6 +140,25 @@ impl Renderer {
             renderer.socket = Some(host);
         }
         renderer
+    }
+
+    fn resize(&mut self, width: u32, height: u32, scale: f32) {
+        let Some(socket) = self.socket.as_ref() else {
+            return;
+        };
+        let scale = scale.to_bits();
+        if self.viewport == Some((width, height, scale)) {
+            return;
+        }
+        let mut message = [0u8; 16];
+        for (index, word) in [RESIZE_MAGIC, width, height, scale].into_iter().enumerate() {
+            message[index * 4..index * 4 + 4].copy_from_slice(&word.to_ne_bytes());
+        }
+        if net::send(socket, &message, SendFlags::NOSIGNAL | SendFlags::DONTWAIT).is_ok() {
+            self.viewport = Some((width, height, scale));
+        } else {
+            let _ = net::shutdown(socket, Shutdown::Both);
+        }
     }
 }
 
@@ -128,7 +170,6 @@ fn run(
     socket: &Arc<OwnedFd>,
     peer: OwnedFd,
     node: &str,
-    url: &str,
     surface: &NativeSurface,
 ) -> anyhow::Result<()> {
     let path = std::env::current_exe()?.with_file_name("goofs-preview");
@@ -149,7 +190,7 @@ fn run(
         .stderr(Stdio::null())
         .spawn()?;
     drop(command);
-    let result = frames(socket, url, surface);
+    let result = frames(socket, surface);
     let _ = child.kill();
     let _ = child.wait();
     result
@@ -171,10 +212,9 @@ impl Drop for Lease {
     }
 }
 
-fn frames(socket: &Arc<OwnedFd>, url: &str, surface: &NativeSurface) -> anyhow::Result<()> {
+fn frames(socket: &Arc<OwnedFd>, surface: &NativeSurface) -> anyhow::Result<()> {
     use net::sockopt::{Timeout, set_socket_timeout};
     set_socket_timeout(socket, Timeout::Recv, Some(Duration::from_secs(8)))?;
-    net::send(socket, url.as_bytes(), SendFlags::NOSIGNAL)?;
     let formats = linux::import_formats();
     for frame in 1u64.. {
         let mut bytes = [0u8; 60];
@@ -196,9 +236,12 @@ fn frames(socket: &Arc<OwnedFd>, url: &str, surface: &NativeSurface) -> anyhow::
         let word = |i: usize| u32::from_ne_bytes(bytes.as_chunks::<4>().0[i]);
         let modifier = u64::from(word(4)) | (u64::from(word(5)) << 32);
         let n = word(6) as usize;
+        let width = word(1);
+        let height = word(2);
         anyhow::ensure!(
             word(0) < 8
-                && [word(1), word(2)] == [640, 360]
+                && (1..=MAX_FRAME_EDGE).contains(&width)
+                && (1..=MAX_FRAME_EDGE).contains(&height)
                 && (1..=4).contains(&n)
                 && formats.contains(&(word(3), modifier)),
             "unsupported frame"
@@ -221,8 +264,8 @@ fn frames(socket: &Arc<OwnedFd>, url: &str, surface: &NativeSurface) -> anyhow::
                 modifier,
             })
             .collect();
-        let buffer =
-            DmabufBuffer::from_planes(planes, [640, 360], word(3)).map_err(anyhow::Error::msg)?;
+        let buffer = DmabufBuffer::from_planes(planes, [width, height], word(3))
+            .map_err(anyhow::Error::msg)?;
         let lease = Lease(socket.clone(), word(0));
         let image = Dmabuf::new(Arc::new(buffer))
             .acquire_fence(fence)
