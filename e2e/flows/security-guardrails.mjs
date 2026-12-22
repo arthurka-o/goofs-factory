@@ -109,7 +109,11 @@ export default async function run() {
   const serverSource = read("apps/desktop/src/integrations/server.rs");
   assert(serverSource.includes("ensure_manifest_policy") && serverSource.includes("install_update") && serverSource.includes("rollback_update") && serverSource.includes("MAX_UPDATE_AGE_MS"), "the server client enforces update rollback/freeze policy and installs with rollback");
   assert(read("scripts/package-desktop.mjs").includes("packageAppImage"), "Linux packaging produces a universal AppImage");
-  assert(read(".github/workflows/cross-os.yml").includes("parked") && read(".github/workflows/nightly.yml").includes("parked"), "cross-OS and nightly workflows stay parked until release testing");
+  const windows = read(".github/workflows/cross-os.yml");
+  assert(windows.includes("runs-on: windows-") && windows.includes("cargo build --locked --release") &&
+    windows.includes("node e2e/windows-package.mjs") && !windows.includes("test-tooling"),
+    "Windows CI builds and launches the production package without test tooling");
+  assert(read(".github/workflows/nightly.yml").includes("parked"), "nightly soak stays parked until release hardening");
   assert(read(".github/workflows/check.yml").includes("pnpm check"), "the Linux CI runs the typecheck and Rust check command");
   const coreSource = read("apps/desktop/src/core.rs");
   assert(coreSource.includes("allow_env_store") && coreSource.includes("cfg!(debug_assertions)") && coreSource.includes("GOOFS_FILE_SECRETS"), "the file-secret env override is gated to test and debug builds");
