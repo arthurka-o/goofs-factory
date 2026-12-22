@@ -176,6 +176,7 @@ pub struct Ui {
     pub snapshot: Snapshot,
     pub screen: Screen,
     pub workspace: Workspace,
+    pub show_live_chat: bool,
     /// Whether the command palette is open.
     pub palette: bool,
     /// Whether the titlebar alerts popover is open.
@@ -248,6 +249,7 @@ impl Ui {
             snapshot: Snapshot::default(),
             screen: Screen::Dashboard,
             workspace: Workspace::Ready,
+            show_live_chat: true,
             palette: false,
             alerts_open: false,
             palette_query: TextEdit::default(),

@@ -148,7 +148,28 @@ export default async function run() {
     assert(studio.texts.join("\n").includes("Chat Chaos Meter"), "the Studio renders the active panel immediately");
     assert(!studio.texts.join("\n").includes("This goof includes a control panel.") && !studio.texts.includes("Apply panel"), "the Studio asks for no separate panel consent");
     assert(studio.elements.some((element) => element.role === "button" && element.name === "Reset"), "the active panel exposes its controls");
+    assert(studio.texts.includes("Live activity") && studio.texts.includes("Commands received") && !studio.texts.includes("Latest input"), "Live summarizes counts without echoing free-form state");
+    assert(!studio.texts.join("\n").includes('"meter":'), "Live activity renders readable rows instead of a raw state dump");
+    assert(studio.texts.includes("Live chat") && studio.texts.includes("Waiting for Twitch messages."), "Live offers optional chat with its connection state");
     assertA11y(studio, "Studio");
+    await desktop.rpc("twitch.emit", { kind: "chat", user: "LiveViewer", text: "hello from chat" });
+    await waitSnapshot(s => s.texts.includes("LiveViewer:") && s.texts.includes("hello from chat") ? s : null, "Twitch chat reaches Live");
+    await desktop.rpc("ui.click", { target: "testid:live-chat-hide" });
+    const chatHidden = await waitSnapshot(s => !s.texts.includes("Live chat") &&
+      !s.texts.includes("hello from chat") && !s.texts.includes("LiveViewer:") &&
+      s.elements.some(e => e.testId === "live-chat-show") ? s : null, "hiding chat removes its messages");
+    assert(chatHidden.instances.find((row) => row.id === "ui-ccm").status === "running", "hiding chat leaves the live goof running");
+    await desktop.rpc("ui.click", { target: "testid:live-chat-show" });
+    await waitSnapshot((snap) => snap.texts.includes("Live chat") && snap.elements.some((element) => element.testId === "live-chat-hide") ? snap : null, "Live chat can be shown again");
+    await desktop.rpc("ui.click", { target: "role:button:Ready" });
+    const readyView = await waitSnapshot((snap) => snap.screen === "Goof Studio" && snap.texts.includes("Readiness") && snap.texts.includes("Twitch connected") ? snap : null, "Ready shows actionable readiness evidence");
+    assert(readyView.texts.join("\n").includes("twitch.chat.read on twitch/chat"), "Ready cites the goof's actual permission");
+    assert(readyView.elements.some((element) => element.role === "button" && element.name === "Open Twitch settings"), "Ready offers the Twitch setup action");
+    assert(readyView.texts.join("\n").includes("Browser overlay is ready"), "Ready keeps the browser overlay separate from OBS control");
+    assert(!readyView.texts.join("\n").includes("OBS is offline"), "a goof without OBS permissions is not asked to connect OBS");
+    assertEqual((await desktop.rpc("instances.get", { instanceId: created.id })).state.meter, 50, "navigating Studio tabs does not change live state");
+    await desktop.rpc("ui.click", { target: "role:button:Live" });
+    await waitSnapshot((snap) => snap.screen === "Goof Studio" && snap.elements.some((element) => element.role === "button" && element.name === "Reset") ? snap : null, "Live returns to operating controls");
     await desktop.rpc("ui.click", { target: "Reset" });
     const panelAction = await waitSnapshot((snap) => snap.toasts.some((toast) => toast.title === "Action applied") ? snap : null, "a panel action reaches the instance");
     assert(!panelAction.toasts.some((toast) => toast.title === "The action was refused"), "a panel action from the Studio is accepted");
@@ -198,6 +219,12 @@ export default async function run() {
     const escaped = await desktop.rpc("ui.key", { key: "Escape" });
     assert(escaped.palette === false && escaped.screen === "Dashboard" && escaped.paletteQuery === "", "Escape closes the palette without navigating");
     assert(escaped.focusedKey !== "palette.input", "closing the palette releases its input focus");
+    await desktop.rpc("ui.key", { key: "cmd+p" });
+    await waitSnapshot((snap) => snap.palette === true ? snap : null, "palette opens for instance actions");
+    await desktop.rpc("ui.setInput", { key: "palette", value: "Copy overlay URL Live Meter" });
+    await waitSnapshot((snap) => snap.paletteQuery === "Copy overlay URL Live Meter" && snap.paletteLabel === "Copy overlay URL Live Meter" ? snap : null, "the palette exposes overlay URL copying for a running instance");
+    await desktop.rpc("ui.key", { key: "Escape" });
+    await waitSnapshot((snap) => snap.palette === false ? snap : null, "instance action palette closes without running");
 
     const openSettings = async (page) => {
       await desktop.rpc("ui.key", { key: "cmd+p" });
