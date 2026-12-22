@@ -58,7 +58,7 @@ approved command and Twitch reward triggers; leave other command and reward bind
     }];
 
 Editable command bindings add ready.trigger controls <binding>_enabled (toggle, default true),
-<binding>_command (text), <binding>_audience (select: Everyone, Subscribers, VIPs, Moderators),
+<binding>_command (text), <binding>_audience (Everyone, Nobody, or selected roles),
 <binding>_cooldown and <binding>_global_cooldown (integer sliders 0..3600, default 0). Editable
 reward bindings add <binding>_reward_id (text, default "") and <binding>_reward_title (text,
 default the binding's reward title) ready.trigger controls with the action and reward metadata;
@@ -66,6 +66,10 @@ static reward bindings add no trigger controls. Cheer bindings add <binding>_ena
 <binding>_bits (integer slider 1..1000000). Commands match !name with 1-32 letters, digits or
 underscores. Every binding keeps its ready.argument slider controls for each parameter; cheer
 argument controls carry cheer metadata.
+
+For chat, allow Everyone, deny Nobody, and split other audience values on " or " to match
+any selected role (Subscribers, VIPs, Moderators in that order). Count a message once even
+when several roles match. Apply the same checks to parsed commands.
 
 In logic.ts read the pinned trigger controls from ctx.controls and match each approved event once.
 Check <binding>_enabled, match <binding>_command, apply <binding>_audience and the per-viewer and

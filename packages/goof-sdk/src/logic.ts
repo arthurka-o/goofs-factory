@@ -11,7 +11,10 @@ export interface ControlOption {
 }
 
 /** Audience allowed to trigger an editable action binding. */
-export type ActionAudience = "Everyone" | "Subscribers" | "VIPs" | "Moderators";
+export type ActionAudience =
+  | "Everyone" | "Subscribers" | "VIPs" | "Moderators"
+  | "Subscribers or VIPs" | "Subscribers or Moderators" | "VIPs or Moderators"
+  | "Subscribers or VIPs or Moderators" | "Nobody";
 
 export interface ActionParameterDefinition {
   readonly id: string;

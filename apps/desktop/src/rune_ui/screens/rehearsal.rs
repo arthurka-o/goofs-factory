@@ -67,6 +67,9 @@ fn configured_command(defs: &Value, values: &Value) -> Option<(String, String)> 
             let audience = values[format!("{binding}_audience")]
                 .as_str()
                 .unwrap_or("Everyone");
+            if audience == "Nobody" {
+                continue;
+            }
             lines.push(format!("{audience} · Type {command} in chat → {action}"));
             if sample.is_empty() {
                 sample = command.into();

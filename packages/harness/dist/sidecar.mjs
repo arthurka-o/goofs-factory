@@ -2391,7 +2391,17 @@ function integer(value) {
 function fields(value, keys) {
   return isJsonObject(value) && Object.keys(value).every((key) => keys.includes(key));
 }
-var TRIGGER_AUDIENCES = ["Everyone", "Subscribers", "VIPs", "Moderators"];
+var TRIGGER_AUDIENCES = [
+  "Everyone",
+  "Subscribers",
+  "VIPs",
+  "Moderators",
+  "Subscribers or VIPs",
+  "Subscribers or Moderators",
+  "VIPs or Moderators",
+  "Subscribers or VIPs or Moderators",
+  "Nobody"
+];
 var EDITABLE_COMMAND_PATTERN = /^![a-zA-Z0-9_]{1,32}$/;
 var MAX_TRIGGER_COOLDOWN = 3600;
 var MAX_CHEER_BITS = 1e6;
@@ -2471,7 +2481,7 @@ function expandActions(raw, controls, seen) {
         const globalCooldown = b.globalCooldown === void 0 ? 0 : b.globalCooldown;
         if (!validTriggerCooldown(globalCooldown)) return b.id + ": globalCooldown must be an integer from 0 to " + MAX_TRIGGER_COOLDOWN;
         const audience = b.audience === void 0 ? "Everyone" : b.audience;
-        if (!validAudience(audience)) return b.id + ": audience must be Everyone, Subscribers, VIPs or Moderators";
+        if (!validAudience(audience)) return b.id + ": use Everyone, Nobody or one or more of Subscribers, VIPs, Moderators in that order joined with or";
         plans.push({ id: b.id, kind, command: b.command, enabled, cooldown, globalCooldown, audience, values });
       } else if (kind === "reward") {
         if (!label(b.reward)) return b.id + ": specify a reward";

@@ -49,6 +49,7 @@ pub enum Command {
     LoadSetup(String),
     LoadRewards(uuid::Uuid),
     ChooseReward(uuid::Uuid, String, String),
+    ToggleAudience(uuid::Uuid, String, String),
     InspectSetup(String),
     ResetSetup(String, String),
     SaveSetup(String, String, bool, uuid::Uuid, Vec<(String, String)>),
@@ -755,6 +756,12 @@ impl Worker {
                 }
             }
             Command::LoadRewards(_) => Vec::new(),
+            Command::ToggleAudience(draft, id, role) => {
+                if let Some(setup) = self.setup.as_mut().filter(|s| s.draft == draft) {
+                    setup.toggle_audience(&id, &role);
+                }
+                Vec::new()
+            }
             Command::ChooseReward(draft, binding, id) => {
                 if let Some(setup) = self.setup.as_mut().filter(|s| s.draft == draft) {
                     setup.choose_reward(&binding, &id);

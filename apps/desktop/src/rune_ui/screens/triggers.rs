@@ -282,30 +282,20 @@ pub(super) fn editor(state: &Ui, p: &Pal, setup: &Setup) -> El {
         )));
     }
     if let Some(f) = option("audience") {
-        let actions = f
-            .options
-            .iter()
-            .map(|value| assign(setup, f, value.clone()))
-            .collect::<Vec<_>>();
-        let mut choices = line()
-            .role("radiogroup")
-            .label("Who can use it")
-            .focus_group()
-            .on_focus_group_move(move |s: &mut Ui, mv, _| {
-                if let Some(select) = actions.get(mv.index) {
-                    select(s);
-                }
-            });
-        for value in &f.options {
-            let title = value.as_str().unwrap_or_default();
-            let selected = setup.selected(f) == value;
+        let current = setup.selected(f).as_str().unwrap_or_default();
+        let mut choices = line().role("group").label("Who can use it");
+        for title in ["Everyone", "Subscribers", "VIPs", "Moderators"] {
+            let selected = current.split(" or ").any(|name| name == title);
+            let draft = setup.draft;
+            let id = f.id.clone();
             let indicator = el()
                 .size(16., 16.)
-                .radius(8.)
+                .radius(3.)
                 .items_center()
                 .justify_center()
+                .fill(if selected { p.accent } else { p.bg_base })
                 .border(1.5, if selected { p.accent } else { p.text_muted })
-                .children(selected.then(|| el().size(8., 8.).radius(4.).fill(p.accent)));
+                .children(selected.then(|| text("✓").font(UI_MED).color(p.text_contrast)));
             choices = choices.child(
                 row()
                     .key(title)
@@ -315,7 +305,7 @@ pub(super) fn editor(state: &Ui, p: &Pal, setup: &Setup) -> El {
                     .gap(7.)
                     .items_center()
                     .radius(5.)
-                    .role("radio")
+                    .role("checkbox")
                     .label(title)
                     .focusable(true)
                     .focus_ring(2., 1., p.border_focus)
@@ -325,14 +315,20 @@ pub(super) fn editor(state: &Ui, p: &Pal, setup: &Setup) -> El {
                     .hover(p.hover)
                     .child(indicator)
                     .child(label(p, title))
-                    .on_press(assign(setup, f, value.clone())),
+                    .on_press(move |s: &mut Ui| {
+                        s.send(Command::ToggleAudience(draft, id.clone(), title.into()))
+                    }),
             );
         }
         panel = panel.child(
             col()
                 .gap(6.)
                 .child(label(p, "Who can use it"))
-                .child(choices),
+                .child(choices)
+                .children(
+                    (current == "Nobody")
+                        .then(|| note(p, "No one can use this command until you select a group.")),
+                ),
         );
     }
     if let (Some(viewer), Some(global)) = (option("cooldown"), option("global_cooldown")) {

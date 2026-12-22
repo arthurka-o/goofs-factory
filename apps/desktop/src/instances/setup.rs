@@ -106,6 +106,37 @@ impl Setup {
         }
     }
 
+    #[cfg(feature = "rune-ui")]
+    pub fn toggle_audience(&mut self, id: &str, role: &str) {
+        let Some(field) = self
+            .fields
+            .iter()
+            .find(|f| f.id == id && f.group == "trigger" && f.id.ends_with("_audience"))
+        else {
+            return;
+        };
+        let current = self.selected(field).as_str().unwrap_or_default();
+        let mut next = if role == "Everyone" {
+            if current == "Everyone" {
+                String::new()
+            } else {
+                "Everyone".to_owned()
+            }
+        } else {
+            ["Subscribers", "VIPs", "Moderators"]
+                .into_iter()
+                .filter(|name| current.split(" or ").any(|r| r == *name) != (*name == role))
+                .collect::<Vec<_>>()
+                .join(" or ")
+        };
+        if next.is_empty() {
+            next = "Nobody".into();
+        }
+        if field.options.iter().any(|v| v == &next) {
+            self.values[id] = Value::String(next);
+        }
+    }
+
     pub fn selected(&self, field: &Field) -> &Value {
         let v = &self.values[&field.id];
         v.get("slot").unwrap_or(v)
