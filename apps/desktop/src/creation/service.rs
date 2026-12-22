@@ -1531,11 +1531,13 @@ impl CreationService {
 
     fn measure<T>(&self, id: &str, stage: &str, run: impl FnOnce() -> T) -> T {
         let started = now_ms();
+        let run_id = uuid::Uuid::new_v4().to_string();
+        let _ = self.add_event(id, "worker_started", json!({"stage":stage,"runId":run_id}));
         let result = run();
         let _ = self.add_event(
             id,
             "worker_run",
-            json!({"stage":stage,"startedAt":started,"endedAt":now_ms()}),
+            json!({"stage":stage,"runId":run_id,"startedAt":started,"endedAt":now_ms()}),
         );
         result
     }

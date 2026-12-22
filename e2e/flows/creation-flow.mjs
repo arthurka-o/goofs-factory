@@ -1,6 +1,7 @@
 import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { runCreation } from "../../scripts/debug/creation.mjs";
 import { linkProfileResources, startDesktop } from "../lib/desktop.mjs";
 import { assert, assertEqual, assertNoOverflow, expectRpcError, sha256Hex, tempDir, waitFor } from "../lib/util.mjs";
 
@@ -956,6 +957,10 @@ async function caseRestartAwaitingAndInterrupted() {
     const message = "the first one, add one per message";
     const active = await desktop.rpc("creation.feedback", { jobId: idea.id, message });
     assert(active.stage === "interpreting", "the delayed job starts interpreting");
+    await waitFor(async () => {
+      const { events } = await desktop.rpc("creation.events", { jobId: active.id });
+      return events.filter(e => e.kind === "worker_started" && e.payload.stage === "interpret").length === 2;
+    }, { timeout: 5000, interval: 50, label: "second interpretation worker starts before interruption" });
     await desktop.close({ keepProfile: true });
 
     const answer = { ...contractAnswer(), expectPrompt: [pitch.reply, message] };
@@ -968,6 +973,10 @@ async function caseRestartAwaitingAndInterrupted() {
     assert(finished.contract.items.length === 1, "the resumed interpret worker reaches a contract");
     const events = await desktop.rpc("creation.events", { jobId: active.id });
     assert(events.events.some((event) => event.kind === "interrupted") && events.events.some((event) => event.kind === "resumed") && events.events.some((event) => event.kind === "contract_ready"), "the event log records interrupt, resume and contract");
+    await desktop.rpc("creation.cancel", { jobId: active.id });
+    const { report } = await runCreation(["benchmark", active.id], { profile });
+    assert(report.current.stage === "cancelled" && report.current.processingMs === null,
+      "a completed resume cannot hide time lost in the interrupted worker");
   } finally {
     if (desktop) await desktop.close();
   }

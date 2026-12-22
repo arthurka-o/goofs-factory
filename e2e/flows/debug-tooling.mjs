@@ -349,6 +349,18 @@ async function caseCreate() {
     const replayReport = parseJson(replay.stdout, "debug creation replay");
     assert(replayReport.ok === true && replayReport.result.status === "ready" && replayReport.result.errors.length === 0, "debug creation replay prints the compact candidate result");
     assert(!replay.stdout.includes("data:image"), "debug creation replay omits embedded preview images");
+    const db = new DatabaseSync(join(keptProfile, "goofs.db"));
+    try {
+      db.prepare(`UPDATE creation_events SET payload_json = json_set(payload_json, '$.cachedInputTokens', 101)
+        WHERE job_id = ? AND kind = 'model_call' AND json_extract(payload_json, '$.cachedInputTokens') = 0`).run(showReport.job.id);
+    } finally {
+      db.close();
+    }
+    const invalid = runDebug(["creation", "benchmark", showReport.job.id, "--profile", keptProfile]);
+    const { current: degraded } = parseJson(invalid.stdout, "invalid cache benchmark");
+    assert(degraded.cacheInvalidCalls === 1 && degraded.cacheUnknownCalls === 1 &&
+      degraded.cachePromptInputTokens === 100 && degraded.cacheHitRate === 64 / 100 &&
+      degraded.totalTokens === current.totalTokens, "invalid cache counts affect neither weighted hits nor usage");
   } finally {
     rmSync(keptProfile, { recursive: true, force: true });
   }
