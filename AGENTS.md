@@ -22,6 +22,9 @@ proposals until verified, and implement only the scope of the current task.
 
 ## Rules
 
+- During stealth development, Arthur is the only user. Treat existing goofs as disposable.
+  Design for the current contract and update bundled examples and fixtures directly. Prefer
+  breaking changes over compatibility layers, legacy paths or migrations for old goofs.
 - Use only GPT Astra or an equally capable high-reasoning model for all design, UI and UX
   work, including planning, implementation, review and visual QA. For mixed tasks, delegate
   only clearly separate non-design work to lower-cost models such as DeepSeek.
