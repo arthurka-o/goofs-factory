@@ -108,6 +108,7 @@ export default async function run() {
       return screen(s => button(s, "Add to OBS"), "preview ready");
     };
     await click("Placement Meter");
+    await click("Ready");
     const studio = await screen(s => s.screen === "Goof Studio" && button(s, "Choose OBS source"), "Studio");
     assert(!button(studio, "Add to OBS"), "a preview is required before placement");
     assert(!(await desktop.rpc("obs.status")).online, "Studio started before OBS");

@@ -12,6 +12,47 @@ use crate::rune_ui::{Layout, Screen, Ui};
 
 /// The Workbench screen: history on the left, selected entry on the right.
 pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
+    if let Some(id) = state
+        .workbench_selected
+        .as_deref()
+        .and_then(|k| k.strip_prefix("changes:"))
+        && let Some(goof) = state.snapshot.goofs.iter().find(|g| g.id == id)
+    {
+        let target = goof.id.clone();
+        let history = goof.id.clone();
+        let header = page_header(
+            pal,
+            "Workbench",
+            &goof.name,
+            vec![
+                neutral_button(pal, "History").on_press(move |s: &mut Ui| {
+                    s.workbench_selected = s
+                        .creation_for_goof(&history)
+                        .map(|id| format!("creation:{id}"));
+                }),
+                neutral_button(pal, "Back to Studio").on_press(move |s: &mut Ui| {
+                    if s.focus.goof_id.as_ref() == Some(&target) {
+                        s.goto(Screen::Studio);
+                    } else {
+                        s.open_goof(&target);
+                    }
+                }),
+            ],
+        );
+        return col()
+            .w_full()
+            .h_full()
+            .min_w(0.)
+            .gap(8.)
+            .child(header)
+            .child(
+                super::studio::changes(state, pal, goof)
+                    .scroll(rune::ScrollSpec::default())
+                    .min_h(0.)
+                    .shrink()
+                    .grow(1.),
+            );
+    }
     let mut jobs: Vec<&CreationRow> = state.snapshot.creation.iter().collect();
     jobs.sort_by_key(|job| std::cmp::Reverse(job.updated_at));
     let mut sessions: Vec<&SessionRow> = state.snapshot.sessions.iter().collect();
@@ -122,6 +163,11 @@ fn history_list(
             title.clone()
         };
         let id = job.id.clone();
+        let mode = mode_label(&job.mode);
+        let detail = match job.result_text("version") {
+            Some(version) if job.stage == "done" => format!("{mode} · {version}"),
+            _ => mode.to_string(),
+        };
         let row = col()
             .w_full()
             .min_w(0.0)
@@ -151,11 +197,7 @@ fn history_list(
                     .items_center()
                     .flex_wrap()
                     .child(badge(pal, stage_label(&job.stage), stage_tone(&job.stage)))
-                    .child(
-                        text(mode_label(&job.mode))
-                            .font(UI_SMALL)
-                            .color(pal.text_muted),
-                    )
+                    .child(text(detail).font(UI_SMALL).color(pal.text_muted))
                     .child(el().grow(1.0))
                     .child(
                         text(age_label(state.now, job.updated_at))

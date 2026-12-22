@@ -64,7 +64,7 @@ rules below for lifecycle and safety. Judge the rendered workflow, not just pass
   Compare independent presentation after [Rune #11379](https://github.com/anomalyco/rune/issues/11379).
   Before enabling by default, check normal desktop startup, repeated mounts and window closure,
   viewport resize, scaling, idle work, packaging, unsupported GPUs and the pop-out comparison.
-- [ ] **2. Separate Ready, Rehearse and Live.** Make tabs navigation only. Show running state,
+- [x] **2. Separate Ready, Rehearse and Live.** Make tabs navigation only. Show running state,
   Twitch connectivity and OBS readiness independently. Keep Stop reachable while browsing;
   start live explicitly with fresh state. Reuse saved setup, discard rehearsal state.
   Keep revisions and version history accessible through Workbench.

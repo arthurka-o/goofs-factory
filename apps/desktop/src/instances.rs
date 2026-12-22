@@ -978,6 +978,10 @@ impl InstanceManager {
 
     /// Starts the runner of an instance.
     pub fn start(&self, instance_id: &str) -> GoofResult<Value> {
+        self.start_with_state(instance_id, false)
+    }
+
+    pub(crate) fn start_with_state(&self, instance_id: &str, fresh: bool) -> GoofResult<Value> {
         let record = self.record(instance_id)?;
         let goof_id = record.goof_id.clone();
         let boot = match self.load_boot(instance_id)? {
@@ -1034,26 +1038,35 @@ impl InstanceManager {
             .and_then(|manifest| manifest.fingerprints.view_bundle_sha256.as_deref())
             .map(crate::goofs::fingerprint::normalize_digest);
         let state_schema = accepted
-            .map(|accepted| accepted.contract.schema)
+            .as_ref()
+            .map(|accepted| accepted.contract.schema.clone())
             .unwrap_or_else(|| json!({ "type": "object", "additionalProperties": true }));
-        let stored = self
-            .core
-            .storage()
-            .durable_state(instance_id)?
-            .map(|(state, _, _)| state);
-        let state = stored.unwrap_or_else(|| boot.initial_state.clone());
+        let stored = self.core.storage().durable_state(instance_id)?;
+        let rev = stored
+            .as_ref()
+            .map(|(_, _, rev)| rev.saturating_add(i64::from(fresh)))
+            .unwrap_or(1)
+            .max(1);
+        let state = if fresh {
+            accepted
+                .filter(|a| a.tree_sha256 == build_id)
+                .ok_or_else(|| {
+                    GoofError::new(
+                        "instance_not_ready",
+                        "Validate the installed version before starting fresh.",
+                    )
+                })?
+                .initial_state
+        } else {
+            stored
+                .map(|(state, _, _)| state)
+                .unwrap_or_else(|| boot.initial_state.clone())
+        };
         let controls = boot.controls.clone();
         state::validate_value(&state_schema, &state)?;
         validate_controls(&boot.control_defs, &controls)?;
         runner.preset_host_state(state.clone(), controls.clone());
         runner.start().map_err(runner_error)?;
-        let rev = self
-            .core
-            .storage()
-            .durable_state(instance_id)?
-            .map(|(_, _, rev)| rev)
-            .unwrap_or(1)
-            .max(1);
         let mut boot = boot;
         // Switch only on Start, and only to a view verified with the accepted logic.
         if let Some(expected) = approved_view

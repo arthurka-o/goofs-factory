@@ -56,7 +56,9 @@ export async function checkManualReview(desktop) {
     createdAt: Date.now(), root, source: root, scratch: root, artifacts: root, report };
   await desktop.rpc("settings.set", { key: "goof.candidate.review", value: JSON.stringify(manual) });
   await desktop.rpc("settings.set", { key: "goof.candidates.obs-stream-stop", value: JSON.stringify([manual.id]) });
-  const gallery = await waitSnapshot(s => s.texts.includes("Review the change") ? s : null, "manual review opens");
+  await desktop.rpc("ui.click", { target: "role:button:Ready" });
+  await desktop.rpc("ui.click", { target: "role:button:Ask for a change" });
+  const gallery = await waitSnapshot(s => s.screen === "Workbench" && s.texts.includes("Review the change") ? s : null, "manual review opens");
   assert(gallery.texts.includes("1 transparent preview state hidden") && !gallery.texts.includes("Idle"), "clean transparent captures collapse");
   assert(gallery.texts.includes("Open preview Winner") && gallery.texts.includes("Preview diagnostic"), "visible frames and diagnostics remain available");
 
@@ -78,6 +80,8 @@ export async function checkManualReview(desktop) {
   } finally {
     db.close();
   }
+  await desktop.rpc("ui.click", { target: "role:button:Back to Studio" });
+  await waitSnapshot(s => s.screen === "Goof Studio" && s.focus.instanceId === "ui-stream-stop" && s.texts.includes("How to play"), "return to the selected instance in Ready");
   return gallery;
 }
 
@@ -137,7 +141,7 @@ export default async function run() {
     await waitSnapshot((snap) => snap.palette === false ? snap : null, "reloading panels closes the palette");
 
     const studio = await clickWait("Live Meter", (snap) => snap.screen === "Goof Studio" && snap.focus.instanceId === "ui-ccm" && snap.focus.goofId === "chat-chaos-meter", "clicking a live instance opens its control surface");
-    assert(studio.texts.includes("Control panel") && studio.texts.includes("Ask for a change"), "the Studio shows the control panel and the change card");
+    assert(studio.texts.includes("Control panel") && !studio.texts.includes("Ask for a change"), "Live separates operating controls from revisions");
     assert(studio.texts.join("\n").includes("Chat Chaos Meter"), "the Studio renders the active panel immediately");
     assert(!studio.texts.join("\n").includes("This goof includes a control panel.") && !studio.texts.includes("Apply panel"), "the Studio asks for no separate panel consent");
     assert(studio.elements.some((element) => element.role === "button" && element.name === "Reset"), "the active panel exposes its controls");
@@ -491,6 +495,14 @@ export default async function run() {
     assert(stopArmed.instances.find(row => row.id === "ui-stop-sibling")?.streamStopArmed === false, "arming targets only the selected instance");
     assert(stopArmed.toasts.some((toast) => toast.title === "Stream stop armed"), "confirming the arm reports Stream stop armed");
     assert(stopArmed.texts.includes("Stream stop is armed for this goof") && stopArmed.elements.some((element) => element.testId === "stream-stop-disarm"), "the Studio shows the armed state and its disarm action");
+    for (const tab of ["Ready", "Rehearse"]) {
+      const other = await clickWait("role:button:" + tab,
+        snap => snap.texts.includes("Stream stop armed") && !snap.elements.some(e => e.testId === "stream-stop-disarm"),
+        "show the arm without live controls in " + tab);
+      assert(stopRow(other).streamStopArmed && other.texts.includes("Stop live goof"), "navigation preserves the arm and Stop");
+    }
+    const liveTab = (await snapshot()).elements.find(e => e.role === "button" && e.name === "Live");
+    await clickWait("path:" + liveTab.path, snap => snap.elements.some(e => e.testId === "stream-stop-disarm"), "return to the armed instance");
 
     await waitActionRelease("stream-stop:ui-stream-stop");
     await desktop.rpc("ui.click", { target: "testid:stream-stop-disarm" });
