@@ -49,11 +49,25 @@ export default async function run() {
     const practice = await screen("private copy", s => s.rehearsal?.controls.tomato === "green");
     const { chat_count, points_count } = practice.rehearsal.controls;
     assert(chat_count === 2 && points_count === 3, "independent arguments for one action");
+    await click("OBS setup");
+    await click("Choose scene");
+    await click("Main Scene");
+    await click("Webcam");
+    const placement = await screen("simulated placement", s => button(s, "Apply to preview"));
+    assert(!button(placement, "Add to OBS"), "no live write in rehearsal");
+    await click("Apply to preview");
+    await screen("camera placement", s => s.texts.includes("Main Scene · Webcam"));
     browser = await launchBrowser();
     const page = await browser.newPage({ viewport: {width:960,height:540} });
     const key = JSON.parse(readFileSync(join(d.profile, "service.json"))).install_capability;
     await page.goto(d.ready.url + "/obs/" + practice.rehearsal.id + "?key=" + key);
     await page.waitForFunction(() => window.__GOOFS_OVERLAY__?.isReady());
+    const mock = await browser.newPage({ viewport: {width:960,height:540} });
+    await mock.goto(page.url()+"&mock=camera");
+    await mock.waitForFunction(() => window.__GOOFS_OVERLAY__?.isReady());
+    const rect = await mock.locator("#goofs-view-frame").boundingBox();
+    assert(rect && [rect.x-624,rect.y-336,rect.width-320,rect.height-180].every(v => Math.abs(v)<1), "private camera crop: "+JSON.stringify(rect));
+    await mock.close();
     const splats = n => waitFor(async () => {
       const shot = await page.screenshot({omitBackground:true});
       const visible = await page.evaluate(async png => {
@@ -86,6 +100,8 @@ export default async function run() {
     const running = await screen("live starts", s => button(s, "Throw tomato") && button(s, "Events only"));
     assertNoOverflow(running, "Tomato Throw live");
     const id = running.instances.find(i => i.goofId === "tomato-throw").id;
+    const audience = await fetch(d.ready.url + "/obs/" + id + "?key=" + key + "&mock=camera");
+    assert(audience.ok && !(await audience.text()).includes("body::after"), "the simulated scene stays out of Live");
     const current = async () => (await d.rpc("instances.get", { instanceId: id })).state;
     assert((await current()).hits === 0, "fresh live copy");
     for (const value of [0, 1.5, 4, 3]) {
@@ -134,7 +150,6 @@ export default async function run() {
     await screen("stopped", s => button(s,"Resume"));
     await click("Library");
     await click("Open Tomato Throw");
-    await click("Begin rehearsal");
     const next = await screen("new rehearsal", s => s.rehearsal?.controls.tomato);
     const saved = next.rehearsal.controls;
     assert(saved.tomato === "green" && saved.points_count === 2, "saved choice: " + JSON.stringify(saved));

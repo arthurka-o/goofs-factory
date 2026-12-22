@@ -251,7 +251,13 @@ pub(super) fn card(state: &Ui, pal: &Pal, goof: &GoofRow) -> El {
                 .collect();
             s.dispatch(
                 "save-setup",
-                Command::SaveSetup(name.clone(), tree.clone(), first, draft, edits),
+                Command::SaveSetup(
+                    name.clone(),
+                    tree.clone(),
+                    first || s.return_mode == crate::rune_ui::Workspace::Rehearse,
+                    draft,
+                    edits,
+                ),
             );
         }),
     );

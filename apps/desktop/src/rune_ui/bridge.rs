@@ -255,6 +255,8 @@ pub enum Event {
     Preview(Option<super::preview::Endpoint>),
     Snapshot(Box<Snapshot>),
     SetupRoute(String, bool),
+    PracticeReady(String),
+    PracticeStopped(String),
     Notice {
         level: Level,
         title: String,
@@ -1371,6 +1373,13 @@ impl Worker {
 
     fn rehearse(&mut self, id: &str, action: Action) -> Vec<Notice> {
         if matches!(action, Action::Begin) {
+            if self
+                .rehearsal
+                .as_ref()
+                .is_some_and(|r| r.view.goof_id == id)
+            {
+                return Vec::new();
+            }
             return match self.state.services().instances.rehearse(id) {
                 Ok(session) => {
                     self.rehearsal = Some(session);
@@ -1387,8 +1396,10 @@ impl Worker {
         };
         match action {
             Action::End => self.rehearsal = None,
-            Action::Preview => {
-                if !self.ctx.core.mode().headless && !open_browser(session.url()) {
+            Action::Preview(mode) => {
+                if !self.ctx.core.mode().headless
+                    && !open_browser(&format!("{}&mock={mode}", session.url()))
+                {
                     return vec![Notice::warning(
                         "Preview did not open",
                         "Check your default browser.",
@@ -1414,11 +1425,11 @@ impl Worker {
                     return notices;
                 }
                 let hint = if !self.probe.obs_running {
-                    "Start OBS, then click Choose OBS source again."
+                    "Start OBS, then click Choose scene again."
                 } else if !self.probe.obs_config_enabled {
-                    "In OBS, open Tools > WebSocket Server Settings, enable the server, then click Choose OBS source again."
+                    "In OBS, open Tools > WebSocket Server Settings, enable the server, then click Choose scene again."
                 } else {
-                    "Wait for OBS to finish starting, then click Choose OBS source again."
+                    "Wait for OBS to finish starting, then click Choose scene again."
                 };
                 return vec![Notice::warning("OBS is not connected", hint)];
             }
@@ -3312,9 +3323,22 @@ async fn run(
                         Command::SaveSetup(id,..)=>Some((id.clone(),false)),
                         _=>None,
                     };
+                    let stopped=match &command {
+                        Command::Rehearse(id,Action::Begin)|Command::InspectSetup(id)=>Some((id.clone(),false)),
+                        Command::Rehearse(_,Action::End)=>guard.rehearsal.as_ref().map(|r|(r.view.goof_id.clone(),true)),
+                        _=>None,
+                    };
                     let notices=guard.apply(command);
-                    if let Some((id,first))=route && notices.is_empty() && (!first||guard.setup.as_ref().is_some_and(|s|!s.configured&&!s.fields.is_empty())){
-                        let _=events.send(Event::SetupRoute(id,first));
+                    if let Some((id,end))=stopped && (end || !notices.is_empty()){
+                        let _=events.send(Event::PracticeStopped(id));
+                    }
+                    if let Some((id,first))=route && notices.is_empty(){
+                        let event = if first && !guard.setup.as_ref().is_some_and(|s|!s.configured&&!s.fields.is_empty()){
+                            Event::PracticeReady(id)
+                        } else {
+                            Event::SetupRoute(id,first)
+                        };
+                        let _=events.send(event);
                     }
                     drop(guard);
                     emit_notices(&events, notices);

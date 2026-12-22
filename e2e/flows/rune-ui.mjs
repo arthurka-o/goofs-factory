@@ -545,7 +545,7 @@ export default async function run() {
         "show the arm without live controls in " + tab);
       assert(stopRow(other).streamStopArmed && other.texts.includes("Stop live goof"), "navigation preserves the arm and Stop");
     }
-    await clickWait("role:button:Begin rehearsal", snap => snap.rehearsal?.messages === 0, "private copy starts while Live is armed", 20000);
+    await waitSnapshot(snap => snap.rehearsal?.messages === 0 ? snap : null, "private copy starts while Live is armed", 20000);
     await desktop.rpc("ui.setInput", { key: "practice.message", value: "obs-stop-secret" });
     const simulated = await clickWait("role:button:Send test message",
       snap => snap.rehearsal?.changes.includes("Would stop the OBS stream"), "simulate a stop while the live copy is armed");

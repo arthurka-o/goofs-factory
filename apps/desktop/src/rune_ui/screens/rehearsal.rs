@@ -782,22 +782,10 @@ pub(super) fn view(
         (available * 0.68).min(available - 304.)
     }
     .min(((layout.height - 325.).max(230.)) * 16. / 9.);
-    let stage = participation(state, pal, goof);
-    #[cfg(all(feature = "embedded-preview", target_os = "linux"))]
-    let stage = if let Some(surface) = state.preview.surface(id).filter(|_| visual) {
-        let session = id.clone();
-        col()
-            .key("audience")
-            .w(width)
-            .h(width * 9. / 16.)
-            .fill(rune::Color::srgb_u8(117, 117, 117))
-            .native_surface(surface, rune::SurfaceFit::Fit)
-            .on_layout_tx(move |s: &mut Ui, [_, _, w, h], tx: &mut rune::Tx| {
-                s.preview.resize(&session, w, h, tx.scale());
-                tx.live_only();
-            })
+    let stage = if visual {
+        crate::rune_ui::placement::stage(state, pal, id, width)
     } else {
-        stage
+        participation(state, pal, goof)
     };
     let mut left = col().min_w(0.).gap(12.).child(stage);
 
@@ -862,11 +850,6 @@ pub(super) fn view(
             }),
         )
         .child(el().grow(1.));
-    let footer = if visual {
-        footer.child(send(pal, id, "Open private preview", Action::Preview))
-    } else {
-        footer
-    };
     let mut body = col()
         .w_full()
         .min_w(0.)

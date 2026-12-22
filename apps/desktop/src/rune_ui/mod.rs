@@ -12,6 +12,7 @@ mod model;
 mod palette;
 mod panel_actions;
 mod panel_host;
+mod placement;
 #[cfg(all(feature = "embedded-preview", target_os = "linux"))]
 mod preview;
 mod screens;
@@ -187,6 +188,9 @@ pub struct Ui {
     pub return_mode: Workspace,
     pub onboarding: bool,
     pub details_open: bool,
+    simulation: placement::Simulation,
+    practice_stopped: bool,
+    template: Option<[Image; 2]>,
     sidebar_override: Option<bool>,
     pub slider_drag: Option<(String, f64)>,
     /// Whether the command palette is open.
@@ -281,6 +285,9 @@ impl Ui {
             return_mode: Workspace::Rehearse,
             onboarding: false,
             details_open: false,
+            simulation: Default::default(),
+            practice_stopped: false,
+            template: None,
             sidebar_override: None,
             slider_drag: None,
 
@@ -579,6 +586,7 @@ impl Ui {
             Workspace::Rehearse
         };
         self.onboarding = false;
+        self.practice_stopped = false;
         self.details_open = false;
         self.cancel_goof_rename();
         self.focus.instance_id = None;
@@ -598,7 +606,26 @@ impl Ui {
         }
     }
 
+    fn prepare_practice(&mut self) {
+        if let Some(id) = self.focus.goof_id.clone()
+            && !self
+                .snapshot
+                .rehearsal
+                .as_ref()
+                .is_some_and(|r| r.goof_id == id)
+        {
+            self.practice_stopped = false;
+            self.dispatch(
+                format!("practice-start:{id}"),
+                Command::Rehearse(id, crate::instances::rehearsal::Action::Begin),
+            );
+        }
+    }
+
     pub fn select_workspace(&mut self, mode: Workspace) {
+        if mode == Workspace::Rehearse {
+            self.prepare_practice();
+        }
         if mode == Workspace::Configure && self.workspace != mode {
             self.inputs.retain(|k, _| !k.starts_with("setting."));
             self.return_mode = self.workspace;
@@ -922,6 +949,10 @@ fn poll(state: &mut Ui, now: f64, tx: &mut Tx) -> bool {
                     != snapshot.rehearsal.as_ref().map(|r| &r.id)
                 {
                     state.slider_drag = None;
+                    state.simulation = Default::default();
+                    if snapshot.rehearsal.is_some() {
+                        state.practice_stopped = false;
+                    }
                     state.inputs.retain(|key, _| !key.starts_with("practice."));
                     state
                         .panel_inputs
@@ -942,6 +973,20 @@ fn poll(state: &mut Ui, now: f64, tx: &mut Tx) -> bool {
                 let action = notice_action(&title);
                 state.push_toast(level, title, detail, action);
                 changed = true;
+            }
+            Event::PracticeStopped(id) => {
+                if state.focus.goof_id.as_ref() == Some(&id) {
+                    state.practice_stopped = true;
+                    changed = true;
+                }
+            }
+            Event::PracticeReady(id) => {
+                if state.screen == Screen::Studio
+                    && state.workspace == Workspace::Rehearse
+                    && state.focus.goof_id.as_ref() == Some(&id)
+                {
+                    state.prepare_practice();
+                }
             }
             Event::SetupRoute(id, first) => {
                 if state.screen == Screen::Studio && state.focus.goof_id.as_ref() == Some(&id) {
@@ -1114,6 +1159,15 @@ fn seed_fields(state: &mut Ui) {
 
 /// Schedules the candidate preview files for off-thread decode and drops stale ones.
 fn sync_preview_images(state: &mut Ui) {
+    if state.snapshot.rehearsal.as_ref().is_some_and(|r| r.visual)
+        && state.template.is_none()
+        && let Some(cache) = &state.image_cache
+    {
+        state.template = Some([
+            cache.load(&include_bytes!("desktop.png")[..]),
+            cache.load(&include_bytes!("webcam.png")[..]),
+        ]);
+    }
     // Rune's image cache holds weak references. Keep visible panel thumbnails alive across frames.
     let mut images = HashMap::new();
     if let Some(cache) = &state.image_cache

@@ -20,14 +20,14 @@ export default async function run() {
   };
   const open = async name => {
     await click(name);
-    await screen((r,s) => !r && s.elements.some(e => e.name === "Rehearse"), "Studio rehearsal available");
+    await screen((_,s) => s.elements.some(e => e.name === "Rehearse"), "Studio rehearsal available");
     await click("Configure");
     const ready = await screen((_,s) => s.texts.includes("How to play"), "Ready shows instructions");
     await click("Cancel");
-    await screen((_,s) => s.texts.includes(name.startsWith("Open ") ? "Begin rehearsal" : "Goof running"), "Cancel restores the previous mode");
-    await click("Rehearse");
-    await screen((r,s) => !r && s.texts.includes("Begin rehearsal"), "navigation alone leaves practice stopped");
-    await click("Begin rehearsal");
+    if (!name.startsWith("Open ")) {
+      await screen((_,s) => s.texts.includes("Goof running"), "Cancel restores Live");
+      await click("Rehearse");
+    }
     const started = await screen(r => r?.messages === 0, "private runner ready");
     return { studio: ready, started };
   };

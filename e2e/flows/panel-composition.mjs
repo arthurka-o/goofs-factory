@@ -93,7 +93,6 @@ export default async function run() {
     await click("Cancel");
     await screen("live panel restored", s => button(s, "Pad 1"));
     await click("Rehearse");
-    await click("Begin rehearsal");
     const rehearsal = await screen("fresh private list", s => button(s, "Ada") && !button(s, "Clear"));
     const rehearsalShortcuts = shortcutsByAction(rehearsal);
     for (const [action, liveShortcut] of Object.entries(liveShortcuts)) {
