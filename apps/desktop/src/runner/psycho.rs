@@ -880,21 +880,31 @@ pub(crate) fn event_json(event: &HostEvent, at_ms: i64, task_id: &str) -> Value 
             badges,
             is_mod,
             is_subscriber,
-        } => json!({
-            "type": "chat",
-            "atMs": at_ms,
-            "message": {
+            author_id,
+            subscription_tier,
+        } => {
+            let mut message = json!({
                 "id": id.clone().unwrap_or_else(|| format!("chat-{task_id}")),
                 "author": user,
-                "authorId": user,
+                "authorId": author_id.clone().unwrap_or_else(|| user.clone()),
                 "body": text,
                 "atMs": at_ms,
                 "badges": badges,
                 "isMod": is_mod,
                 "isSubscriber": is_subscriber,
                 "channel": channel,
+            });
+            if let Some(tier) = (*subscription_tier).filter(|tier| (1..=3).contains(tier))
+                && let Some(object) = message.as_object_mut()
+            {
+                object.insert("subscriptionTier".to_string(), json!(tier));
             }
-        }),
+            json!({
+                "type": "chat",
+                "atMs": at_ms,
+                "message": message,
+            })
+        }
         HostEvent::Command {
             channel,
             user,

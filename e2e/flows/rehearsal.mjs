@@ -32,10 +32,46 @@ export default async function run() {
   try {
     cpSync(join(repoRoot, "e2e", "fixtures", "obs-stream-stop"),
       join(d.profile, "workspace", "goofs", "obs-stream-stop"), { recursive: true });
+    cpSync(join(repoRoot, "e2e", "fixtures", "chat-identity"),
+      join(d.profile, "workspace", "goofs", "chat-identity"), { recursive: true });
     await d.rpc("ui.start");
     await d.rpc("ui.resize", { width: 900, height: 700 });
     await click("Library");
     await screen((_, s) => s.elements.some(e => e.name === "Open Chat Chaos Meter"), "library loaded");
+    const { started: identity } = await open("Open Chat Identity");
+    const key = JSON.parse(readFileSync(join(d.profile, "service.json"))).install_capability;
+    const privateState = async () => {
+      const response = await fetch(d.ready.url + "/obs/" + identity.rehearsal.id + "?key=" + key);
+      const html = await response.text();
+      return JSON.parse(html.match(/id="goofs-overlay-config">([^<]+)<\/script>/)[1]).initialState;
+    };
+    let messages = 0;
+    for (const [user, role, tier] of [
+      ["Ada", "moderator", 2], ["Kai", "vip", 0], ["Mo", "viewer", 1],
+      ["Rae", "viewer", 3], ["Nico", "broadcaster", 0], ["Sam", "viewer", 0], ["ADA", "moderator", 2],
+    ]) {
+      if (user === "Ada") {
+        await click("Viewer details");
+        await click("Ada");
+        await screen((_,s) => s.texts.includes("Moderator · Tier 2"), "choose a preset viewer");
+        await click("Done");
+      } else {
+        await input("user", user);
+      }
+      await input("message", "hello");
+      await click("Send test message");
+      messages++;
+      await screen(r => r?.messages === messages, "simulate " + user);
+      const current = await privateState();
+      assertEqual(current.lastRole, role, "role for " + user);
+      assertEqual(current.lastTier, tier, "tier for " + user);
+      assertEqual(current.lastSubscriber, tier > 0 || user === "Kai", "unknown tier remains subscribed");
+      assertEqual(current.lastAuthorId, "sim:" + user.toLowerCase(), "stable viewer identity");
+    }
+    assertEqual((await privateState()).returning, 1, "case changes retain the same simulated viewer");
+    await click("End rehearsal");
+    await screen(r => !r, "end identity rehearsal");
+    await click("Library");
     await open("Open Chat Chaos Meter");
     await click("Send example");
     await screen(r => r?.messages === 1, "practice before starting");
@@ -88,10 +124,19 @@ export default async function run() {
     await click("Send example");
     await screen(r => r?.messages === 1, "one-click example");
     assertEqual((await preview()).initialState.meter, 1, "example runs the real logic");
+    await d.rpc("ui.resize", { width: 1280, height: 800 });
     await input("user", "Pip");
+    await click("Viewer details");
+    await click("Moderator");
+    await screen((_,s) => s.texts.includes("Moderator · Not subscribed"), "independent moderator role");
+    await click("Tier 3");
+    const profile = await screen((_,s) => s.texts.includes("Moderator · Tier 3"), "moderator can also subscribe");
+    assertNoOverflow(profile, "wide viewer picker");
+    await click("Done");
     await input("message", "!chaos +1");
     await click("Send test message");
-    await screen(r => r?.messages === 2, "named viewer");
+    const chat = await screen((r,s) => r?.messages === 2 && s.texts.includes("Pip:") && s.texts.includes("Tier 3") && s.texts.includes("Moderator"), "named viewer and chat badges");
+    assertNoOverflow(chat, "wide transcript");
     await openLive();
     await screen((r,s) => r?.id === id && s.texts.includes("Open overlay"), "operate live without replacing the private copy");
     await click("Threshold up");
@@ -107,7 +152,7 @@ export default async function run() {
     const state = (await preview()).initialState;
     assert(state.meter === 2 && state.history.some(h => h.author === "Pip"), "named chat reaches only rehearsal");
     await click("Threshold down");
-    const changed = await screen((r,s) => r?.feedback === "Control" && s.texts.includes("55"), "private binding tracks only private state");
+    const changed = await screen((r,s) => r?.feedback === "Lower the threshold" && s.texts.includes("55"), "private binding tracks only private state");
     assertEqual((await preview()).initialState.threshold, 55, "rehearsal action changes private threshold");
     assertEqual((await saved()).state.threshold, 65, "private action leaves the live threshold alone");
     const reset = changed.elements.find(e => e.role === "button" && e.name === "Reset");
@@ -119,6 +164,7 @@ export default async function run() {
     await screen(r => r?.next && r.messages === 1, "scenario stops at first step");
     await click("Next step");
     await screen(r => r?.messages === 2, "step forward");
+    await screen((r,s) => r?.take === 0 && s.texts.some(t=>t.startsWith("Current: ")), "active take name");
     await click("Play 1");
     await screen(r => r?.playing, "play from start");
     await screen(r => r?.feedback.endsWith("Complete"), "scenario passes");
@@ -126,6 +172,8 @@ export default async function run() {
     await screen(r => r?.messages === 0, "private state reset");
     await click("Background chatter");
     await screen(r => r?.messages > 0, "background chat");
+    await click("Speed: 1×");
+    await screen(r => r?.chatterRate === 2, "chatter rate changes");
     await click("Stop chatter");
     await screen(r => !r?.chatter, "background chat stopped");
     let socket;
@@ -148,10 +196,12 @@ export default async function run() {
       socket?.close();
     }
     assertEqual((await saved()).state.meter, 1, "live meter unchanged");
-    await open("Live stop");
+    const automation = await open("Live stop");
+    assert(!automation.studio.texts.includes("Overlay placement"), "nonvisual goof skips placement");
+    assert(automation.started.texts.includes("Simulated activity") && !automation.started.texts.includes("Open private preview"), "nonvisual rehearsal uses activity instead of an empty browser");
     await input("message", "obs-stop-secret");
     await click("Send test message");
-    await screen(r => r?.changes.includes("Simulated obs.stream.stop"), "stream stop is simulated");
+    await screen(r => r?.changes.includes("Would stop the OBS stream"), "stream stop is simulated");
     assertEqual((await d.rpc("instances.get", { instanceId: "live-stop" })).state.chats, 0, "live automation received no rehearsal chat");
     assertEqual((await d.rpc("instances.list")).instances.length, 2, "practice never creates a durable instance");
     await click("End rehearsal");

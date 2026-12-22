@@ -1615,22 +1615,52 @@ pub struct TwitchRuntime {
     backend: RwLock<TwitchBackend>,
 }
 
-fn push_chat_cache(
-    chat: &Arc<Mutex<Vec<Value>>>,
-    channel: &str,
-    author: &str,
-    body: &str,
-    badges: &[String],
-) {
-    let mut guard = chat.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    guard.push(json!({
-        "id": format!("chat-{}", uuid::Uuid::new_v4()),
-        "author": author,
-        "body": body,
+fn push_chat_cache(chat: &Arc<Mutex<Vec<Value>>>, event: &TwitchEvent) {
+    let TwitchEvent::ChatMessage {
+        channel,
+        user,
+        text,
+        badges,
+        id,
+        author_id,
+        subscription_tier,
+    } = event
+    else {
+        return;
+    };
+    let id = id
+        .as_ref()
+        .cloned()
+        .filter(|id| !id.is_empty())
+        .unwrap_or_else(|| format!("chat-{}", uuid::Uuid::new_v4()));
+    let is_mod = badges
+        .iter()
+        .any(|badge| badge == "moderator" || badge == "broadcaster");
+    let is_subscriber = badges
+        .iter()
+        .any(|badge| badge == "subscriber" || badge == "founder");
+    let mut message = json!({
+        "id": id,
+        "author": user,
+        "body": text,
         "channel": channel,
         "badges": badges,
+        "isMod": is_mod,
+        "isSubscriber": is_subscriber,
         "atMs": now_ms(),
-    }));
+    });
+    if let Some(author_id) = author_id.as_ref().filter(|id| !id.is_empty())
+        && let Some(object) = message.as_object_mut()
+    {
+        object.insert("authorId".to_string(), json!(author_id));
+    }
+    if let Some(tier) = (*subscription_tier).filter(|tier| (1..=3).contains(tier))
+        && let Some(object) = message.as_object_mut()
+    {
+        object.insert("subscriptionTier".to_string(), json!(tier));
+    }
+    let mut guard = chat.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    guard.push(message);
     if guard.len() > 200 {
         let excess = guard.len() - 200;
         guard.drain(0..excess);
@@ -1642,14 +1672,8 @@ fn wrap_twitch_sink(
     chat: Arc<Mutex<Vec<Value>>>,
 ) -> Option<TwitchEventSink> {
     Some(Arc::new(move |event| {
-        if let TwitchEvent::ChatMessage {
-            channel,
-            user,
-            text,
-            badges,
-        } = &event
-        {
-            push_chat_cache(&chat, channel, user, text, badges);
+        if matches!(&event, TwitchEvent::ChatMessage { .. }) {
+            push_chat_cache(&chat, &event);
         }
         if let Some(inner) = &inner {
             inner(event);
@@ -1745,6 +1769,10 @@ impl TwitchRuntime {
             identity.trim().to_string()
         };
         let service = build_twitch_service(&self.core, self.sink.clone(), client_id, identity)?;
+        if let Some(previous) = self.live_service() {
+            previous.disconnect();
+        }
+        self.chat.lock().unwrap_or_else(|e| e.into_inner()).clear();
         *self
             .backend
             .write()
@@ -1774,6 +1802,7 @@ impl TwitchRuntime {
         if let Some(service) = self.live_service() {
             service.disconnect();
         }
+        self.chat.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.status_json()
     }
 
@@ -2585,6 +2614,12 @@ impl TwitchRuntime {
         {
             *reward = value.to_string();
         }
+        if let TwitchEvent::ChatMessage { text, .. } = &mut event {
+            if let Some(body) = params.get("text").and_then(Value::as_str) {
+                *text = body.chars().take(500).collect();
+            }
+            push_chat_cache(&self.chat, &event);
+        }
         Ok((format!("{kind:?}"), event, Value::Object(extra)))
     }
 }
@@ -2654,7 +2689,10 @@ fn twitch_event_parts(event: &TwitchEvent) -> (String, Value, Value) {
     let short = short_kind(kind.split_whitespace().next().unwrap_or(&kind));
     let mut payload = serde_json::to_value(event).unwrap_or(Value::Null);
     let at_ms = now_ms();
-    let id = format!("twitch-{}", uuid::Uuid::new_v4());
+    let id = match event {
+        TwitchEvent::ChatMessage { id: Some(id), .. } if !id.is_empty() => id.to_string(),
+        _ => format!("twitch-{}", uuid::Uuid::new_v4()),
+    };
     let user = match event {
         TwitchEvent::ChatMessage { user, .. }
         | TwitchEvent::Subscription { user, .. }

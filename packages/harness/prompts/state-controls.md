@@ -36,3 +36,8 @@ Represent changing collections as arrays of records.
 
 Use stable control ids. Provide numeric slider bounds and a non-empty list of strings for
 select options. Keep editable values in controls and rendered values in state.
+
+For assignments before a run, use group "ready.setting" on toggles or selects, or group
+"ready.voice", "ready.audio" or "ready.image" on selects. Offer supported voice IDs or matching bundled asset names
+as string options. Choose a valid default. Read the assignment from ctx.controls; use a
+separate button for the live trigger. Ready choices apply to new rehearsals and fresh starts.

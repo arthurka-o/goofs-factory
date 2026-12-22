@@ -46,6 +46,8 @@ const TICK: Duration = Duration::from_millis(1500);
 #[derive(Debug, Clone)]
 pub enum Command {
     Rehearse(String, Action),
+    LoadSetup(String),
+    Assign(String, String, String, Value),
     Refresh,
     Focus {
         session_id: Option<String>,
@@ -359,6 +361,7 @@ enum PendingTwitch {
 
 /// The background worker: the only place that reads the core.
 struct Worker {
+    setup: Option<crate::instances::setup::Setup>,
     rehearsal: Option<Rehearsal>,
     state: AppState,
     ctx: CoreCtx,
@@ -393,6 +396,7 @@ impl Worker {
             panels: Vec::new(),
             panels_at: 0,
             pending: None,
+            setup: None,
             rehearsal: None,
             probed_obs: false,
             obs_retry_until: None,
@@ -517,7 +521,12 @@ impl Worker {
             self.goofs = model::load_library(&self.ctx);
             self.recommended = model::load_recommended(&self.ctx);
             self.goofs_at = now;
-            for goof in &self.goofs {
+            for goof in &mut self.goofs {
+                match self.state.services().goofs.runtime_consent(&goof.id) {
+                    Ok(Some(grants)) => goof.grants = grants,
+                    Err(e) => goof.consent_error = Some(e.message.to_string()),
+                    Ok(None) => {}
+                }
                 if let Some(error) = goof.generated_error.as_deref() {
                     let manifest = format!("{}/goof.json", goof.path.trim_end_matches('/'));
                     crate::opencode_session::report(
@@ -575,11 +584,46 @@ impl Worker {
             self.panels.clone(),
         );
         let instances = self.state.services().instances.clone();
+        for goof in &mut snapshot.goofs {
+            if let Some(visual) = snapshot
+                .creation
+                .iter()
+                .find(|job| {
+                    job.stage == "done"
+                        && job.goof_id.as_ref() == Some(&goof.id)
+                        && job.result_text("version") == Some(goof.version.as_str())
+                })
+                .and_then(|job| job.viewer_overlay)
+            {
+                goof.visual = Some(visual);
+            }
+        }
+        snapshot.setup = self.setup.clone();
         snapshot.rehearsal = self.rehearsal.as_ref().map(|s| s.view.clone());
+        if let Some(view) = &mut snapshot.rehearsal
+            && snapshot
+                .goofs
+                .iter()
+                .any(|goof| goof.id == view.goof_id && goof.visual == Some(false))
+        {
+            view.visual = false;
+        }
         for instance in &mut snapshot.instances {
             instance.stream_stop_armed = instances.stream_stop_armed(&instance.id);
             instance.can_arm_stream_stop = instances.can_arm_stream_stop(&instance.id);
             instance.placement = self.state.services().obs.placement_view(&instance.id);
+        }
+        if snapshot
+            .instances
+            .iter()
+            .any(|instance| instance.status == "running")
+        {
+            let raw = self
+                .state
+                .services()
+                .twitch
+                .chat_read(&serde_json::json!({ "limit": model::MAX_LIVE_CHAT }));
+            snapshot.live_chat = model::live_chat_rows(&raw);
         }
         snapshot
     }
@@ -591,6 +635,29 @@ impl Worker {
 
     fn apply(&mut self, command: Command) -> Vec<Notice> {
         match command {
+            Command::LoadSetup(id) => match self.state.services().instances.load_setup(&id) {
+                Ok(setup) => {
+                    self.setup = Some(setup);
+                    Vec::new()
+                }
+                Err(e) => vec![Notice::error(
+                    "Could not check settings",
+                    e.message.to_string(),
+                )],
+            },
+            Command::Assign(goof, tree, id, value) => {
+                let Some(setup) = self
+                    .setup
+                    .as_mut()
+                    .filter(|s| s.goof == goof && s.tree == tree)
+                else {
+                    return Vec::new();
+                };
+                match self.state.services().instances.assign(setup, &id, value) {
+                    Ok(()) => Vec::new(),
+                    Err(e) => vec![Notice::error("Setting not saved", e.message.to_string())],
+                }
+            }
             Command::Rehearse(id, action) => self.rehearse(&id, action),
             Command::Refresh => {
                 self.invalidate();
@@ -3097,7 +3164,7 @@ fn publish(worker: &Arc<Mutex<Worker>>, events: &Sender<Event>, waker: &WakerSlo
         let endpoint = worker
             .rehearsal
             .as_ref()
-            .filter(|s| s.view.visual)
+            .filter(|_| snapshot.rehearsal.as_ref().is_some_and(|view| view.visual))
             .filter(|_| {
                 worker
                     .state

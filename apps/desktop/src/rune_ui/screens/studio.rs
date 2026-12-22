@@ -77,18 +77,7 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
     if running.is_some_and(|i| i.stream_stop_armed) {
         nav = nav.child(badge(pal, "Stream stop armed", Tone::Warning));
     }
-    let visual = state
-        .snapshot
-        .creation
-        .iter()
-        .find(|job| {
-            job.stage == "done"
-                && job.goof_id.as_ref() == Some(&goof.id)
-                && job.result_text("version") == Some(goof.version.as_str())
-        })
-        .and_then(|job| job.viewer_overlay)
-        .or(goof.visual)
-        != Some(false);
+    let visual = goof.visual != Some(false);
     let mut body = col().w_full().min_w(0.).gap(8.);
     match state.workspace {
         Workspace::Ready => {
@@ -110,6 +99,7 @@ pub fn view(state: &Ui, pal: &Pal, layout: Layout) -> El {
                 body = body.child(rename_card(state, pal, goof));
             }
             body = body.child(super::rehearsal::participation(state, pal, goof));
+            body = body.child(super::setup::card(state, pal, goof));
             if let Some(live) = running.filter(|i| visual || i.placement.following) {
                 body = body.child(placement_card(state, pal, live));
             } else if visual {

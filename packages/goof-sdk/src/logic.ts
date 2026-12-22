@@ -14,12 +14,13 @@ export interface ControlOption {
 export interface ControlDef {
   readonly id: string;
   readonly kind: ControlKind;
+  readonly group?: string;
   readonly label?: string;
   readonly min?: number;
   readonly max?: number;
   readonly step?: number;
   readonly default?: JsonValue;
-  readonly options?: readonly ControlOption[];
+  readonly options?: readonly (ControlOption | string)[];
   readonly placeholder?: string;
   readonly maxLength?: number;
   readonly unit?: string;
@@ -57,6 +58,7 @@ export interface ChatMessage {
   readonly badges?: readonly string[];
   readonly isMod?: boolean;
   readonly isSubscriber?: boolean;
+  readonly subscriptionTier?: 1 | 2 | 3;
 }
 
 export interface ChatSendRequest {

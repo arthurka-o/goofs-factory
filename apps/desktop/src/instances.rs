@@ -2,6 +2,7 @@
 
 #[cfg(feature = "rune-ui")]
 pub mod rehearsal;
+pub mod setup;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -1047,6 +1048,7 @@ impl InstanceManager {
             .map(|(_, _, rev)| rev.saturating_add(i64::from(fresh)))
             .unwrap_or(1)
             .max(1);
+        let first_start = stored.is_none();
         let state = if fresh {
             accepted
                 .filter(|a| a.tree_sha256 == build_id)
@@ -1062,11 +1064,8 @@ impl InstanceManager {
                 .map(|(state, _, _)| state)
                 .unwrap_or_else(|| boot.initial_state.clone())
         };
-        let controls = boot.controls.clone();
+        let mut controls = boot.controls.clone();
         state::validate_value(&state_schema, &state)?;
-        validate_controls(&boot.control_defs, &controls)?;
-        runner.preset_host_state(state.clone(), controls.clone());
-        runner.start().map_err(runner_error)?;
         let mut boot = boot;
         // Switch only on Start, and only to a view verified with the accepted logic.
         if let Some(expected) = approved_view
@@ -1086,6 +1085,17 @@ impl InstanceManager {
         } else {
             self.ensure_view_asset(instance_id, &mut boot)?;
         }
+        if fresh || first_start {
+            self.configure(
+                &goof_record,
+                &boot.control_defs,
+                &boot.assets,
+                &mut controls,
+            )?;
+        }
+        validate_controls(&boot.control_defs, &controls)?;
+        runner.preset_host_state(state.clone(), controls.clone());
+        runner.start().map_err(runner_error)?;
         boot.initial_state = state.clone();
         boot.controls = controls.clone();
         boot.scene_spec = None;
@@ -2872,6 +2882,24 @@ pub(crate) fn grants_for_digest(
     Ok(grants)
 }
 
+fn chat_subscription_tier(value: &Value) -> Option<u8> {
+    value
+        .get("subscription_tier")
+        .or_else(|| value.get("subscriptionTier"))
+        .and_then(Value::as_u64)
+        .and_then(|tier| u8::try_from(tier).ok())
+        .filter(|tier| (1..=3).contains(tier))
+}
+
+fn chat_author_id(value: &Value) -> Option<String> {
+    value
+        .get("author_id")
+        .or_else(|| value.get("authorId"))
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty())
+        .map(str::to_string)
+}
+
 fn chat_event_from_twitch_payload(payload: &Value) -> HostEvent {
     let channel = payload
         .get("channel")
@@ -2909,6 +2937,8 @@ fn chat_event_from_twitch_payload(payload: &Value) -> HostEvent {
     let is_subscriber = badges
         .iter()
         .any(|badge| badge == "subscriber" || badge == "founder");
+    let author_id = chat_author_id(payload);
+    let subscription_tier = chat_subscription_tier(payload);
     HostEvent::Chat {
         channel,
         user,
@@ -2917,6 +2947,8 @@ fn chat_event_from_twitch_payload(payload: &Value) -> HostEvent {
         badges,
         is_mod,
         is_subscriber,
+        author_id,
+        subscription_tier,
     }
 }
 
@@ -3031,6 +3063,12 @@ fn host_event_from_value(value: &Value, at_ms: i64) -> GoofResult<HostEvent> {
                 .or_else(|| value.get("is_subscriber"))
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
+            let author_id = message
+                .and_then(chat_author_id)
+                .or_else(|| chat_author_id(value));
+            let subscription_tier = message
+                .and_then(chat_subscription_tier)
+                .or_else(|| chat_subscription_tier(value));
             Ok(HostEvent::Chat {
                 channel,
                 user,
@@ -3039,6 +3077,8 @@ fn host_event_from_value(value: &Value, at_ms: i64) -> GoofResult<HostEvent> {
                 badges,
                 is_mod,
                 is_subscriber,
+                author_id,
+                subscription_tier,
             })
         }
         "command" => {

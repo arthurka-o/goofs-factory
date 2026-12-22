@@ -6,6 +6,7 @@ mod library;
 mod obs;
 mod rehearsal;
 mod settings;
+mod setup;
 mod studio;
 mod workbench;
 

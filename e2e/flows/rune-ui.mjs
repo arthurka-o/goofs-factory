@@ -510,7 +510,7 @@ export default async function run() {
     await clickWait("role:button:Begin rehearsal", snap => snap.rehearsal?.messages === 0, "private copy starts while Live is armed", 20000);
     await desktop.rpc("ui.setInput", { key: "practice.message", value: "obs-stop-secret" });
     const simulated = await clickWait("role:button:Send test message",
-      snap => snap.rehearsal?.changes.includes("Simulated obs.stream.stop"), "simulate a stop while the live copy is armed");
+      snap => snap.rehearsal?.changes.includes("Would stop the OBS stream"), "simulate a stop while the live copy is armed");
     assert(stopRow(simulated).streamStopArmed && stopRow(simulated).state.chats === 0, "simulation neither consumes the live arm nor sends live chat");
     const ended = await clickWait("role:button:End rehearsal", snap => !snap.rehearsal, "end only the private copy");
     const liveTab = ended.elements.find(e => e.role === "button" && e.name === "Live");

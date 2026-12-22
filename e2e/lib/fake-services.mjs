@@ -493,6 +493,14 @@ export async function startFakeTwitch(options = {}) {
       }
       const denied = verifyHeaders(req);
       if (denied) return json(401, { error: "Unauthorized", status: 401, message: denied });
+      if (path === "/helix/subscriptions" && options.subscription) {
+        const id = url.searchParams.get("user_id");
+        const broadcaster_id = url.searchParams.get("broadcaster_id");
+        return Promise.resolve(options.subscription(id, broadcaster_id)).then(
+          tier => json(200, { data: tier ? [{ user_id: id, broadcaster_id, tier }] : [] }),
+          () => json(500, { error: "server_error", message: "lookup down" }),
+        );
+      }
       if (path === "/helix/users") {
         return json(200, { data: [{ id: userId, login: userName, display_name: userName }] });
       }

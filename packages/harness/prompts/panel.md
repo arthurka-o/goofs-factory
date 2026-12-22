@@ -37,7 +37,10 @@ maxItems within 1–64 and the expanded tree within 256 nodes.
 Rules:
 
 - Title the panel with the goof name.
-- Expose every control from controls.ts. Match input IDs to controls. Use explicit action IDs
+- Expose operating controls from controls.ts. Leave ready.* groups in Ready.
+- Choose button variant primary, secondary or destructive. Add compact or tile for layout,
+  e.g. primary-tile. The host assigns shortcuts to unique, non-destructive buttons outside lists.
+- Match input IDs to controls. Use explicit action IDs
   when several buttons send values to one control. Use distinct panel node IDs.
 - Bound controls read a state field. Handle the matching `control` event in logic and publish
   the value into that state field so the control displays its current value.
