@@ -213,6 +213,8 @@ pub struct Ui {
     pub library_import_open: bool,
     /// Whether the Library shows per-goof management actions.
     pub library_manage: bool,
+    pub media_open: bool,
+    pub editing_media: Option<String>,
     /// What the window looks at.
     pub focus: Focus,
     /// The selected Settings page.
@@ -282,6 +284,8 @@ impl Ui {
             import_error: None,
             library_import_open: false,
             library_manage: false,
+            media_open: false,
+            editing_media: None,
             focus: Focus::default(),
             settings_page: SettingsPage::General,
             tts_catalog_open: false,
@@ -351,6 +355,8 @@ impl Ui {
         {
             self.workbench_selected = None;
         }
+        self.media_open = false;
+        self.editing_media = None;
         self.screen = screen;
         self.integrations_open = false;
         self.alerts_open = false;

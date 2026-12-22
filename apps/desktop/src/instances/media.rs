@@ -1,5 +1,7 @@
 //! Streamer media is copied into the profile, separate from the signed package and shared asset catalog.
 use super::*;
+#[path = "media_manage.rs"]
+pub mod manage;
 use crate::goofs::fsutil::{read_bounded, resolve_confined, write_atomic};
 use std::path::{Path, PathBuf};
 

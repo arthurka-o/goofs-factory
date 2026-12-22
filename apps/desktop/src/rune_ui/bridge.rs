@@ -47,6 +47,7 @@ const TICK: Duration = Duration::from_millis(1500);
 pub enum Command {
     Rehearse(String, Action),
     LoadSetup(String),
+    Media(crate::instances::media::manage::Change),
     ImportMedia(String, String, String, std::path::PathBuf),
     Assign(String, String, String, Value),
     Refresh,
@@ -363,6 +364,7 @@ enum PendingTwitch {
 /// The background worker: the only place that reads the core.
 struct Worker {
     setup: Option<crate::instances::setup::Setup>,
+    media: Option<crate::instances::media::manage::Library>,
     rehearsal: Option<Rehearsal>,
     state: AppState,
     ctx: CoreCtx,
@@ -398,6 +400,7 @@ impl Worker {
             panels_at: 0,
             pending: None,
             setup: None,
+            media: None,
             rehearsal: None,
             probed_obs: false,
             obs_retry_until: None,
@@ -600,6 +603,7 @@ impl Worker {
             }
         }
         snapshot.setup = self.setup.clone();
+        snapshot.media = self.media.clone();
         snapshot.rehearsal = self.rehearsal.as_ref().map(|s| s.view.clone());
         if let Some(view) = &mut snapshot.rehearsal
             && snapshot
@@ -636,6 +640,20 @@ impl Worker {
 
     fn apply(&mut self, command: Command) -> Vec<Notice> {
         match command {
+            Command::Media(change) => {
+                use crate::instances::media::manage::{Change, update};
+                let editing = !matches!(change, Change::List);
+                match update(&self.state.services().instances, change) {
+                    Ok(items) => {
+                        self.media = Some(items);
+                        if editing {
+                            self.setup = None;
+                        }
+                        Vec::new()
+                    }
+                    Err(e) => vec![Notice::error("Media library", e.message.to_string())],
+                }
+            }
             Command::LoadSetup(id) => match self.state.services().instances.load_setup(&id) {
                 Ok(setup) => {
                     self.setup = Some(setup);
