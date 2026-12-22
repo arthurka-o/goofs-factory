@@ -9,6 +9,11 @@ pub const KEY_SHORTCUT_NEW_GOOF: &str = "ui.shortcut.newGoof";
 pub const KEY_SHORTCUT_SETTINGS: &str = "ui.shortcut.settings";
 pub const KEY_SHORTCUT_QUIT: &str = "ui.shortcut.quit";
 
+/// Stable chords assigned to eligible panel action buttons.
+pub const PANEL_SHORTCUT_SPECS: [&str; 10] = [
+    "mod+1", "mod+2", "mod+3", "mod+4", "mod+5", "mod+6", "mod+7", "mod+8", "mod+9", "mod+0",
+];
+
 struct Def {
     key: &'static str,
     label: &'static str,
