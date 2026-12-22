@@ -297,7 +297,7 @@ fn jpeg_image(bytes: &[u8]) -> Option<Vec<u8>> {
     }
 }
 
-fn wav(bytes: &[u8]) -> Option<Vec<u8>> {
+pub(super) fn wav(bytes: &[u8]) -> Option<Vec<u8>> {
     if bytes.starts_with(b"RIFF") {
         return wav_pcm(bytes);
     }

@@ -136,6 +136,8 @@ pub struct Candidate {
 /// What the candidate is compared against.
 #[derive(Debug, Clone, Default)]
 pub struct StageOptions {
+    /// Installed Studio previews render the actual view rather than capturing Workbench screenshots.
+    pub(crate) studio_only: bool,
     pub base_contract: Option<StateContract>,
     pub approved_test_digest: Option<String>,
     pub approved_test_file: Option<String>,
@@ -712,6 +714,11 @@ impl Pipeline {
                     capability_free: true,
                 };
                 match host.run_scenarios(&request) {
+                    Ok(run) if options.studio_only && candidate.kind == CandidateKind::Validate => {
+                        report.test_host = "ok".into();
+                        report.tests = run.results;
+                        report.preview_status = "not_requested".into();
+                    }
                     Ok(run) => {
                         report.test_host = "ok".to_string();
                         report.tests = run.results;

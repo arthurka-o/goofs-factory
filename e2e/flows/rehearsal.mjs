@@ -173,8 +173,8 @@ export default async function run() {
     await screen(r => r?.messages === 2, "step forward");
     await screen((r,s) => r?.take === 0 && s.texts.includes(r.takes[0]), "active take name");
     await click("Resume playback");
-    await screen(r => r?.playing, "play from start");
-    await screen(r => r?.feedback.endsWith("Complete"), "scenario passes");
+    // The last two steps may finish between snapshots.
+    await screen(r => r?.messages === 3 && !r.playing && r.feedback.endsWith("Complete"), "resumed scenario completes");
     await click("More options");
     await click("Reset rehearsal");
     await screen(r => r?.messages === 0, "private state reset");

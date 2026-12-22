@@ -949,7 +949,11 @@ fn poll(state: &mut Ui, now: f64, tx: &mut Tx) -> bool {
                     != snapshot.rehearsal.as_ref().map(|r| &r.id)
                 {
                     state.slider_drag = None;
-                    state.simulation = Default::default();
+                    if state.snapshot.rehearsal.as_ref().map(|r| &r.goof_id)
+                        != snapshot.rehearsal.as_ref().map(|r| &r.goof_id)
+                    {
+                        state.simulation = Default::default();
+                    }
                     if snapshot.rehearsal.is_some() {
                         state.practice_stopped = false;
                     }

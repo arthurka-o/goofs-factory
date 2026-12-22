@@ -37,6 +37,7 @@ jobs:
       - run: rustup toolchain install
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:harness && pnpm build:overlay
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev
       - run: pnpm check
         timeout-minutes: 30
       - name: Cache Playwright Chromium
