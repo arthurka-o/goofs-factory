@@ -42,6 +42,7 @@ export function validPanelImageAlias(value: string): boolean {
 /** Bundled image aliases from the fixed assets directory; no paths or URLs are authored. */
 export function panelImageAliases(root: string): Set<string> {
   const aliases = new Set<string>();
+  const ambiguous = new Set<string>();
   const assets = join(root, "assets");
   try {
     const meta = lstatSync(assets);
@@ -58,7 +59,6 @@ export function panelImageAliases(root: string): Set<string> {
     } catch {
       continue;
     }
-    entries.sort((left, right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0));
     for (const entry of entries) {
       const full = join(current.dir, entry.name);
       if (entry.isSymbolicLink()) continue;
@@ -80,10 +80,13 @@ export function panelImageAliases(root: string): Set<string> {
       if (size <= 0 || size > MAX_PANEL_IMAGE_BYTES) continue;
       const stem = entry.name.slice(0, dot);
       for (const alias of [entry.name, stem]) {
-        if (validPanelImageAlias(alias)) aliases.add(alias);
+        if (!validPanelImageAlias(alias)) continue;
+        if (aliases.has(alias)) ambiguous.add(alias);
+        aliases.add(alias);
       }
     }
   }
+  for (const alias of ambiguous) aliases.delete(alias);
   return aliases;
 }
 
@@ -381,7 +384,7 @@ function lowerElement(
       }
       if (context.imageAliases && !context.imageAliases.has(value)) {
         context.diagnostics.push(
-          diagnostic("panel_image_alias", "image alias is not a bundled image: " + value, {
+          diagnostic("panel_image_alias", "image alias must identify exactly one bundled image: " + value, {
             path: context.path,
             expected: "bundled image under assets/",
           }),

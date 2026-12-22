@@ -325,7 +325,7 @@ export const emitPanelPrompt = (panelKinds: ReadonlyArray<string>): string =>
     "  e.g. primary-tile. The host assigns shortcuts to unique, non-destructive buttons outside lists.",
     "- Back a tile button with a bundled image by passing a literal alias, for example",
     "  image=\"sun\" for assets/sun.png. Use PNG, JPEG or SVG files under assets/. Pass only",
-    "  asset names or stems: no URLs, paths or bindings, and unknown aliases fail compilation.",
+    "  a unique filename or stem. If two files share a stem, use the filename with its extension.",
     "- Match input IDs to controls. Use explicit action IDs",
     "  when several buttons send values to one control. Use distinct panel node IDs.",
     "- Bound controls read a state field. Handle the matching `control` event in logic and publish",

@@ -154,7 +154,11 @@ export default function Panel() {
     assert(!(await state()).bingo_free, "hidden toggle never fired");
     await d.rpc("instances.stop", { instanceId: "composition" });
     const installed = readFileSync(join(dir, "panel.json"), "utf8");
+    cpSync(join(repoRoot, "e2e", "fixtures", "personal-media", "red.jpg"), join(dir, "assets", "sun.jpg"));
+    cpSync(join(dir, "assets", "sun.png"), join(dir, "assets", "other", "moon.png"));
     for (const [label, body] of [
+      ["ambiguous stem", 'export default function Panel() { return <ui.screen><ui.button label="Bad" action="action.pad_1" image="sun" /></ui.screen>; }'],
+      ["ambiguous filename", 'export default function Panel() { return <ui.screen><ui.button label="Bad" action="action.pad_1" image="moon.png" /></ui.screen>; }'],
       ["recursive", "function Loop() { return <Loop />; } export default function Panel() { return <Loop />; }"],
       ["dynamic prop", "function Cell({name}) { return <ui.text value={name} />; } export default function Panel() { return <Cell name={read()} />; }"],
       ["indirect recursion", "function A() { return <B />; } function B() { return <A />; } export default function Panel() { return <A />; }"],
@@ -175,6 +179,12 @@ export default function Panel() {
       assertEqual(rejected?.code, "panel_compile_failed", label + " panel rejected during lowering");
       assertEqual(readFileSync(join(dir, "panel.json"), "utf8"), installed, "preserve accepted panel after " + label);
     }
+    writeFileSync(join(dir, "panel.tsx"), `import { ui } from "@goofs/goof-sdk";
+export default function Panel() {
+  return <ui.screen><ui.button label="Sun" action="action.pad_1" image="sun.png" /></ui.screen>;
+}`);
+    await d.rpc("panel.compile", { goofId });
+    assert(readFileSync(join(dir, "panel.json"), "utf8").includes("sun.png"), "unique filename resolves a shared stem");
   } finally {
     await d.close();
   }
