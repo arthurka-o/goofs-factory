@@ -1280,6 +1280,11 @@
             "type": "string",
             "maxLength": 256,
             "minLength": 1
+          },
+          "cheer": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000000
           }
         },
         "required": [
@@ -1287,7 +1292,7 @@
           "kind"
         ],
         "additionalProperties": false,
-        "maxProperties": 14
+        "maxProperties": 15
       },
       "ControlKind": {
         "type": "string",

@@ -709,7 +709,7 @@ impl Worker {
                 let mut setup = setup;
                 let instances = &self.state.services().instances;
                 for (id, text) in edits {
-                    if let Err(e) = instances.assign(&mut setup, &id, Value::String(text)) {
+                    if let Err(e) = instances.edit_setup(&mut setup, &id, text) {
                         return vec![Notice::error("Settings not saved", e.message.to_string())];
                     }
                 }

@@ -26,9 +26,14 @@ pub struct Field {
     pub range: Option<(f64, f64, f64)>,
     pub text: bool,
     pub argument: Option<(String, String)>,
+    pub binding: Option<String>,
 }
 
 impl Field {
+    pub fn input(&self) -> bool {
+        self.text || (self.group == "trigger" && self.range.is_some())
+    }
+
     fn accepts(&self, value: &Value) -> bool {
         if self.text {
             value.is_string()
@@ -61,6 +66,11 @@ impl Setup {
             self.images.get(self.selected(f).as_str()?)
         }
     }
+    #[cfg(feature = "rune-ui")]
+    pub(crate) fn controls(&self) -> (&Value, &Value) {
+        (&self.defs, &self.values)
+    }
+
     pub fn selected(&self, field: &Field) -> &Value {
         let v = &self.values[&field.id];
         v.get("slot").unwrap_or(v)
@@ -174,7 +184,8 @@ impl Setup {
 pub(crate) fn assignment(def: &Value) -> Option<&str> {
     let group = def["group"].as_str()?.strip_prefix("ready.")?;
     match (def["kind"].as_str()?, group) {
-        ("slider", "argument")
+        ("text" | "toggle" | "select" | "slider", "trigger")
+        | ("slider", "argument")
         | ("select", "audio" | "image" | "voice" | "setting")
         | ("toggle" | "slider" | "text", "setting") => Some(group),
         _ => None,
@@ -186,7 +197,7 @@ fn fields(defs: &Value, assets: &BTreeMap<String, BootAsset>) -> Vec<Field> {
     list.filter_map(|def| {
         let group = assignment(def)?;
         let mime = match group {
-            "argument" | "setting" | "voice" => None,
+            "trigger" | "argument" | "setting" | "voice" => None,
             "audio" => Some("audio/"),
             "image" => Some("image/"),
             _ => return None,
@@ -231,12 +242,14 @@ fn fields(defs: &Value, assets: &BTreeMap<String, BootAsset>) -> Vec<Field> {
             options,
             range,
             text: kind == "text",
+            binding: def["bindingId"].as_str().map(str::to_owned),
             argument: if group == "argument" {
                 Some((
                     def["command"]
                         .as_str()
-                        .or_else(|| def["reward"].as_str())?
-                        .into(),
+                        .or_else(|| def["reward"].as_str())
+                        .map(str::to_owned)
+                        .or_else(|| def["cheer"].as_u64().map(|n| format!("Cheer · {n}+ bits")))?,
                     def["actionLabel"].as_str()?.into(),
                 ))
             } else {
@@ -280,6 +293,20 @@ fn validate_setup(setup: &Setup) -> GoofResult<()> {
             ));
         }
         validate_control_update(&setup.defs, &field.id, value)?;
+    }
+    let mut commands = HashSet::new();
+    for field in setup
+        .fields
+        .iter()
+        .filter(|f| f.group == "trigger" && f.text)
+    {
+        let command = setup.selected(field).as_str().unwrap_or_default();
+        if !commands.insert(command.to_ascii_lowercase()) {
+            return Err(GoofError::new(
+                "setup",
+                "Choose a different command for each chat trigger.",
+            ));
+        }
     }
     setup.overrides()?;
     setup.voice_bindings()?;
@@ -527,6 +554,34 @@ impl InstanceManager {
         if !self.test_mode {
             player.play(bytes, 1., true);
         }
+        Ok(())
+    }
+
+    #[cfg(feature = "rune-ui")]
+    pub(crate) fn edit_setup(&self, setup: &mut Setup, id: &str, text: String) -> GoofResult<()> {
+        let field = setup
+            .fields
+            .iter()
+            .find(|f| f.id == id && f.input())
+            .ok_or_else(|| GoofError::new("setup", "Reopen Configure."))?;
+        let value = if let Some((min, max, _)) = field.range {
+            let number = text
+                .trim()
+                .parse::<u64>()
+                .ok()
+                .filter(|n| (*n as f64) >= min && (*n as f64) <= max)
+                .ok_or_else(|| {
+                    GoofError::new(
+                        "setup",
+                        format!("{} needs a whole number from {min} to {max}.", field.label),
+                    )
+                })?;
+            json!(number)
+        } else {
+            Value::String(text)
+        };
+        validate_control_update(&setup.defs, id, &value)?;
+        setup.values[id] = value;
         Ok(())
     }
 

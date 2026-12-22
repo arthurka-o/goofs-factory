@@ -1,4 +1,4 @@
-export type ThrowSource = "chat" | "reward" | "manual";
+export type ThrowSource = "chat" | "reward" | "cheer" | "manual";
 
 export type ThrowRecord = {
   id: string;
@@ -23,25 +23,26 @@ export type State = {
   seq: number;
   tomato: string;
   sound: string;
-  cooldown: number;
+  lastChatMs: number;
   lastAuthor: string;
   lastSource: string;
   lastCount: number;
   lastAtMs: number;
   recent: ThrowRecord[];
   cooldowns: CooldownRecord[];
+  seen: string[];
 };
 
 export const DEFAULT_TOMATO = "red";
 export const TOMATO_CHOICES = ["red", "green"] as const;
 export const DEFAULT_SOUND = "splat";
 export const SOUND_CHOICES = ["splat", "squeak"] as const;
-export const DEFAULT_COOLDOWN = 5;
 export const MIN_COOLDOWN = 0;
-export const MAX_COOLDOWN = 60;
-export const REWARD_COST = 250;
+export const MAX_COOLDOWN = 3600;
+export const MAX_CHEER_BITS = 1000000;
 export const RECENT_LIMIT = 12;
 export const COOLDOWN_VIEWERS = 64;
+export const SEEN_LIMIT = 64;
 export const MAX_TIME = 4102444800000;
 export const MAX_HITS = 999999;
 export const MAX_REWARDS = 99999;
@@ -54,7 +55,7 @@ const recentEntry = {
   properties: {
     id: { type: "string", maxLength: 64 },
     author: { type: "string", maxLength: 64 },
-    source: { type: "string", enum: ["chat", "reward", "manual"] },
+    source: { type: "string", enum: ["chat", "reward", "cheer", "manual"] },
     count: { type: "integer", minimum: 1, maximum: 99 },
     atMs: { type: "integer", minimum: 0, maximum: MAX_TIME },
   },
@@ -85,13 +86,14 @@ export const stateContract = {
       "seq",
       "tomato",
       "sound",
-      "cooldown",
+      "lastChatMs",
       "lastAuthor",
       "lastSource",
       "lastCount",
       "lastAtMs",
       "recent",
       "cooldowns",
+      "seen",
     ],
     properties: {
       splats: { type: "integer", minimum: 0, maximum: MAX_HITS },
@@ -103,13 +105,14 @@ export const stateContract = {
       seq: { type: "integer", minimum: 0, maximum: MAX_SEQ },
       tomato: { type: "string", maxLength: 64 },
       sound: { type: "string", maxLength: 32 },
-      cooldown: { type: "integer", minimum: MIN_COOLDOWN, maximum: MAX_COOLDOWN },
+      lastChatMs: { type: "integer", minimum: -1, maximum: MAX_TIME },
       lastAuthor: { type: "string", maxLength: 64 },
-      lastSource: { type: "string", enum: ["", "chat", "reward", "manual"] },
+      lastSource: { type: "string", enum: ["", "chat", "reward", "cheer", "manual"] },
       lastCount: { type: "integer", minimum: 0, maximum: 99 },
       lastAtMs: { type: "integer", minimum: 0, maximum: MAX_TIME },
       recent: { type: "array", items: recentEntry },
       cooldowns: { type: "array", items: cooldownEntry },
+      seen: { type: "array", items: { type: "string", maxLength: 64 } },
     },
   },
 };
@@ -126,12 +129,13 @@ export function hydrate(raw: Partial<State>): State {
     seq: raw.seq ?? 0,
     tomato: raw.tomato ?? DEFAULT_TOMATO,
     sound: raw.sound ?? DEFAULT_SOUND,
-    cooldown: raw.cooldown ?? DEFAULT_COOLDOWN,
+    lastChatMs: raw.lastChatMs ?? -1,
     lastAuthor: raw.lastAuthor ?? "",
     lastSource: raw.lastSource ?? "",
     lastCount: raw.lastCount ?? 0,
     lastAtMs: raw.lastAtMs ?? 0,
     recent: raw.recent ?? [],
     cooldowns: raw.cooldowns ?? [],
+    seen: raw.seen ?? [],
   };
 }

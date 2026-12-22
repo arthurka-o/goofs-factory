@@ -176,6 +176,8 @@ pub struct ControlDef {
     pub command: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reward: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cheer: Option<i64>,
 }
 
 impl ControlDef {
@@ -219,6 +221,9 @@ impl ControlDef {
         }
         if let Some(value) = &self.reward {
             check_string(value, "reward", 1, 256)?;
+        }
+        if let Some(value) = &self.cheer {
+            check_integer(value, "cheer", 1, 1000000)?;
         }
         Ok(())
     }

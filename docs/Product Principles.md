@@ -34,6 +34,9 @@ Let the builder propose the interface and Rune present it consistently. Edit val
 locally. Use “Ask for a change” for new behavior. Keep the approved behavior, runtime grants and
 one-shot arming independent. Pin choices to a run; restart private rehearsal on saved changes and apply edits to fresh Live starts.
 
+Check the [trigger editor](../apps/desktop/src/rune_ui/screens/triggers.rs) against the
+[contract flow](../e2e/flows/trigger-contract.mjs) and [Tomato Throw rehearsal](../e2e/flows/tomato-studio.mjs).
+
 Start with fixed arguments. Treat event-derived values, dynamic targets, multiple effects and
 shared conditions as future extensions. A working game or tool is the goal, not a programming editor.
 

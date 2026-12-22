@@ -88,6 +88,7 @@ export const ControlDef = Schema.Struct({
   bindingId: Optional(Identifier()),
   command: Optional(ShortText()),
   reward: Optional(ShortText()),
+  cheer: Optional(BoundedInt(1, 1_000_000)),
 }).annotate({ identifier: "ControlDef" })
 
 /** The controls a goof exposes. */

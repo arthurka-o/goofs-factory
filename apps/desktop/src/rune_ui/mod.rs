@@ -1117,11 +1117,18 @@ fn seed_fields(state: &mut Ui) {
         }
     }
     if let Some(setup) = state.snapshot.setup.as_ref() {
-        for f in setup.fields.iter().filter(|f| f.text) {
+        for f in setup.fields.iter().filter(|f| f.input()) {
             state
                 .inputs
                 .entry(format!("setting.{}.{}", setup.draft, f.id))
-                .or_insert_with(|| TextEdit::new(setup.selected(f).as_str().unwrap_or_default()));
+                .or_insert_with(|| {
+                    let v = setup.selected(f);
+                    if f.text {
+                        TextEdit::new(v.as_str().unwrap_or_default())
+                    } else {
+                        TextEdit::new(v.to_string())
+                    }
+                });
         }
     }
     let integrations = &state.snapshot.integrations;

@@ -10,21 +10,78 @@ export interface ControlOption {
   readonly label?: string;
 }
 
+/** Audience allowed to trigger an editable action binding. */
+export type ActionAudience = "Everyone" | "Subscribers" | "VIPs" | "Moderators";
+
+export interface ActionParameterDefinition {
+  readonly id: string;
+  readonly label: string;
+  readonly min: number;
+  readonly max: number;
+  readonly default: number;
+}
+
+export interface ActionBindingBase {
+  readonly id: string;
+  readonly values?: Readonly<Record<string, number>>;
+}
+
+export interface ActionCommandBinding extends ActionBindingBase {
+  readonly command: string;
+  readonly reward?: never;
+  readonly cheer?: never;
+  readonly editable?: never;
+  readonly enabled?: never;
+  readonly cooldown?: never;
+  readonly globalCooldown?: never;
+  readonly audience?: never;
+}
+
+export interface ActionEditableCommandBinding extends ActionBindingBase {
+  readonly command: string;
+  readonly editable: true;
+  readonly enabled?: boolean;
+  readonly cooldown?: number;
+  readonly globalCooldown?: number;
+  readonly audience?: ActionAudience;
+  readonly reward?: never;
+  readonly cheer?: never;
+}
+
+export interface ActionRewardBinding extends ActionBindingBase {
+  readonly reward: string;
+  readonly command?: never;
+  readonly cheer?: never;
+  readonly editable?: never;
+  readonly enabled?: never;
+  readonly cooldown?: never;
+  readonly globalCooldown?: never;
+  readonly audience?: never;
+}
+
+export interface ActionCheerBinding extends ActionBindingBase {
+  readonly cheer: number;
+  readonly enabled?: boolean;
+  readonly command?: never;
+  readonly reward?: never;
+  readonly editable?: never;
+  readonly cooldown?: never;
+  readonly globalCooldown?: never;
+  readonly audience?: never;
+}
+
+export type ActionDefinitionBinding =
+  | ActionCommandBinding
+  | ActionEditableCommandBinding
+  | ActionRewardBinding
+  | ActionCheerBinding;
+
 /** Optional static actions in controls.ts. Each binding supplies independent integer arguments. */
 export interface ActionDefinition {
   readonly id: string;
   readonly label: string;
-  readonly parameters: readonly {
-    readonly id: string;
-    readonly label: string;
-    readonly min: number;
-    readonly max: number;
-    readonly default: number;
-  }[];
-  readonly bindings: readonly ({
-    readonly id: string;
-    readonly values?: Readonly<Record<string, number>>;
-  } & ({ readonly command: string; readonly reward?: never } | { readonly reward: string; readonly command?: never }))[];
+  readonly parameters: readonly ActionParameterDefinition[];
+  readonly bindings: readonly ActionDefinitionBinding[];
 }
 
 /** One control in the goofy control panel. */

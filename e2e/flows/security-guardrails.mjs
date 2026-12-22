@@ -191,6 +191,7 @@ export default async function run() {
     "host-timers.mjs", "live-integrations.mjs", "obs-placement.mjs", "obs-twitch-usage.mjs",
     "overlay-scene.mjs", "panel-composition.mjs", "perf-soak.mjs", "qa-revision.mjs", "rehearsal.mjs",
     "rune-ui.mjs", "security-behavior.mjs", "security-guardrails.mjs", "server.mjs", "studio-setup.mjs",
+    "tomato-studio.mjs", "trigger-contract.mjs",
   ];
   assert(JSON.stringify(flowFiles) === JSON.stringify(expectedFlows), "the e2e suite holds the expected flows");
   for (const file of flowFiles) {

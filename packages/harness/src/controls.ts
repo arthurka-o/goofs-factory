@@ -24,6 +24,7 @@ export interface ControlDef {
   bindingId?: string;
   command?: string;
   reward?: string;
+  cheer?: number;
 }
 
 export interface ControlsContract {
@@ -49,11 +50,70 @@ function fields(value: unknown, keys: string[]): value is Record<string, JsonVal
   return isJsonObject(value) && Object.keys(value).every(key => keys.includes(key));
 }
 
+const TRIGGER_AUDIENCES = ["Everyone", "Subscribers", "VIPs", "Moderators"] as const;
+type TriggerAudience = (typeof TRIGGER_AUDIENCES)[number];
+const EDITABLE_COMMAND_PATTERN = /^![a-zA-Z0-9_]{1,32}$/;
+const MAX_TRIGGER_COOLDOWN = 3600;
+const MAX_CHEER_BITS = 1_000_000;
+
+function validEditableCommand(value: unknown): value is string {
+  return typeof value === "string" && EDITABLE_COMMAND_PATTERN.test(value);
+}
+
+function validAudience(value: unknown): value is TriggerAudience {
+  return typeof value === "string" && (TRIGGER_AUDIENCES as readonly string[]).includes(value);
+}
+
+function validTriggerCooldown(value: unknown): value is number {
+  return integer(value) && value >= 0 && value <= MAX_TRIGGER_COOLDOWN;
+}
+
+function validCheerBits(value: unknown): value is number {
+  return integer(value) && value >= 1 && value <= MAX_CHEER_BITS;
+}
+
+interface BindingPlanBase {
+  id: string;
+  values: Record<string, JsonValue>;
+}
+
+interface StaticCommandPlan extends BindingPlanBase {
+  kind: "command";
+  command: string;
+}
+
+interface EditableCommandPlan extends BindingPlanBase {
+  kind: "editableCommand";
+  command: string;
+  enabled: boolean;
+  cooldown: number;
+  globalCooldown: number;
+  audience: TriggerAudience;
+}
+
+interface RewardPlan extends BindingPlanBase {
+  kind: "reward";
+  reward: string;
+}
+
+interface CheerPlan extends BindingPlanBase {
+  kind: "cheer";
+  cheer: number;
+  enabled: boolean;
+}
+
+type BindingPlan = StaticCommandPlan | EditableCommandPlan | RewardPlan | CheerPlan;
+
 // Reject the product before expanding: authoring input is untrusted.
 function expandActions(raw: JsonValue | undefined, controls: ControlDef[], seen: Set<string>): string | undefined {
   if (!Array.isArray(raw)) return "Export actions as a static array";
   const actions = new Set<string>();
   const bindings = new Set<string>();
+  const claim = (id: string): boolean => {
+    if (seen.has(id) || !validControlId(id)) return false;
+    seen.add(id);
+    return true;
+  };
   for (const action of raw) {
     if (!fields(action, ["id", "label", "parameters", "bindings"]) || !validId(action.id) || !label(action.label)) {
       return "Each action needs a valid id and label, parameters and bindings";
@@ -63,9 +123,6 @@ function expandActions(raw: JsonValue | undefined, controls: ControlDef[], seen:
     actions.add(actionId);
     if (!Array.isArray(parameters) || !parameters.length || !Array.isArray(triggers) || !triggers.length) {
       return actionId + ": supply non-empty parameters and bindings";
-    }
-    if (controls.length + parameters.length * triggers.length > MAX_CONTROLS) {
-      return actionId + ": controls and bound arguments together exceed " + MAX_CONTROLS;
     }
     const params = new Map<string, { label: string; min: number; max: number; initial: number }>();
     for (const p of parameters) {
@@ -79,32 +136,99 @@ function expandActions(raw: JsonValue | undefined, controls: ControlDef[], seen:
       }
       params.set(p.id, { label: p.label, min, max, initial });
     }
+    const plans: BindingPlan[] = [];
     for (const b of triggers) {
-      if (!fields(b, ["id", "command", "reward", "values"]) || !validId(b.id)) {
-        return actionId + ": expected binding id, command or reward, and optional values";
+      if (!isJsonObject(b) || !validId(b.id)) {
+        return actionId + ": expected binding id, trigger and optional values";
       }
       if (bindings.has(b.id)) return "Duplicate binding: " + b.id;
       bindings.add(b.id);
-      const source = label(b.command) && b.reward === undefined ? { command: b.command }
-        : label(b.reward) && b.command === undefined ? { reward: b.reward } : undefined;
-      if (!source) return b.id + ": specify exactly one command or reward";
+      let kind: BindingPlan["kind"];
+      if (Object.hasOwn(b, "cheer")) kind = "cheer";
+      else if (b.editable === true) kind = "editableCommand";
+      else if (Object.hasOwn(b, "reward") && !Object.hasOwn(b, "command")) kind = "reward";
+      else kind = "command";
+      const allowed = kind === "cheer" ? ["id", "cheer", "enabled", "values"]
+        : kind === "editableCommand" ? ["id", "command", "editable", "enabled", "cooldown", "globalCooldown", "audience", "values"]
+        : kind === "reward" ? ["id", "reward", "values"]
+        : ["id", "command", "values"];
+      if (!Object.keys(b).every(key => allowed.includes(key))) return b.id + ": invalid binding fields for " + kind;
       const values = b.values === undefined ? {} : b.values;
       if (!isJsonObject(values) || Object.keys(values).some(key => !params.has(key))) {
         return b.id + ": values must map declared parameter ids to integers";
       }
+      if (kind === "cheer") {
+        if (!validCheerBits(b.cheer)) return b.id + ": cheer must be an integer from 1 to " + MAX_CHEER_BITS;
+        const enabled = b.enabled === undefined ? true : b.enabled;
+        if (typeof enabled !== "boolean") return b.id + ": enabled must be a boolean";
+        plans.push({ id: b.id, kind, cheer: b.cheer, enabled, values });
+      } else if (kind === "editableCommand") {
+        if (!validEditableCommand(b.command)) return b.id + ": command must match !name with 1-32 letters, digits or underscores";
+        const enabled = b.enabled === undefined ? true : b.enabled;
+        if (typeof enabled !== "boolean") return b.id + ": enabled must be a boolean";
+        const cooldown = b.cooldown === undefined ? 0 : b.cooldown;
+        if (!validTriggerCooldown(cooldown)) return b.id + ": cooldown must be an integer from 0 to " + MAX_TRIGGER_COOLDOWN;
+        const globalCooldown = b.globalCooldown === undefined ? 0 : b.globalCooldown;
+        if (!validTriggerCooldown(globalCooldown)) return b.id + ": globalCooldown must be an integer from 0 to " + MAX_TRIGGER_COOLDOWN;
+        const audience = b.audience === undefined ? "Everyone" : b.audience;
+        if (!validAudience(audience)) return b.id + ": audience must be Everyone, Subscribers, VIPs or Moderators";
+        plans.push({ id: b.id, kind, command: b.command, enabled, cooldown, globalCooldown, audience, values });
+      } else if (kind === "reward") {
+        if (!label(b.reward)) return b.id + ": specify a reward";
+        plans.push({ id: b.id, kind, reward: b.reward, values });
+      } else {
+        if (!label(b.command)) return b.id + ": specify a command";
+        plans.push({ id: b.id, kind, command: b.command, values });
+      }
+    }
+    let actionControls = 0;
+    for (const plan of plans) {
+      actionControls += params.size + (plan.kind === "editableCommand" ? 5 : plan.kind === "cheer" ? 2 : 0);
+    }
+    if (controls.length + actionControls > MAX_CONTROLS) {
+      return actionId + ": controls and bound arguments together exceed " + MAX_CONTROLS;
+    }
+    for (const plan of plans) {
+      const source: Pick<ControlDef, "command" | "reward" | "cheer"> =
+        plan.kind === "cheer" ? { cheer: plan.cheer }
+          : plan.kind === "reward" ? { reward: plan.reward }
+            : { command: plan.command };
       for (const [key, p] of params) {
-        const id = b.id + "_" + key;
-        if (!validControlId(id) || seen.has(id)) return "Invalid or duplicate control id: " + id;
-        seen.add(id);
-        const value = Object.hasOwn(values, key) ? values[key] : p.initial;
+        const id = plan.id + "_" + key;
+        if (!claim(id)) return "Invalid or duplicate control id: " + id;
+        const value = Object.hasOwn(plan.values, key) ? plan.values[key] : p.initial;
         if (!integer(value) || value < p.min || value > p.max) {
           return id + ": expected an integer from " + p.min + " to " + p.max;
         }
         controls.push({
           id, kind: "slider", group: "ready.argument", label: p.label,
           min: p.min, max: p.max, step: 1, default: value,
-          actionId, actionLabel, bindingId: b.id, ...source,
+          actionId, actionLabel, bindingId: plan.id, ...source,
         });
+      }
+      if (plan.kind === "editableCommand") {
+        const meta = { actionId, actionLabel, bindingId: plan.id, command: plan.command };
+        const triggerDefs: ControlDef[] = [
+          { id: plan.id + "_enabled", kind: "toggle", group: "ready.trigger", label: "Enabled", default: plan.enabled, ...meta },
+          { id: plan.id + "_command", kind: "text", group: "ready.trigger", label: "Command", default: plan.command, ...meta },
+          { id: plan.id + "_audience", kind: "select", group: "ready.trigger", label: "Audience", options: [...TRIGGER_AUDIENCES], default: plan.audience, ...meta },
+          { id: plan.id + "_cooldown", kind: "slider", group: "ready.trigger", label: "Cooldown (seconds)", min: 0, max: MAX_TRIGGER_COOLDOWN, step: 1, default: plan.cooldown, ...meta },
+          { id: plan.id + "_global_cooldown", kind: "slider", group: "ready.trigger", label: "Global cooldown (seconds)", min: 0, max: MAX_TRIGGER_COOLDOWN, step: 1, default: plan.globalCooldown, ...meta },
+        ];
+        for (const def of triggerDefs) {
+          if (!claim(def.id)) return "Invalid or duplicate control id: " + def.id;
+          controls.push(def);
+        }
+      } else if (plan.kind === "cheer") {
+        const meta = { actionId, actionLabel, bindingId: plan.id, cheer: plan.cheer };
+        const triggerDefs: ControlDef[] = [
+          { id: plan.id + "_enabled", kind: "toggle", group: "ready.trigger", label: "Enabled", default: plan.enabled, ...meta },
+          { id: plan.id + "_bits", kind: "slider", group: "ready.trigger", label: "Cheer bits", min: 1, max: MAX_CHEER_BITS, step: 1, default: plan.cheer, ...meta },
+        ];
+        for (const def of triggerDefs) {
+          if (!claim(def.id)) return "Invalid or duplicate control id: " + def.id;
+          controls.push(def);
+        }
       }
     }
   }
@@ -218,6 +342,10 @@ export function extractControls(
     const group = entry["group"];
     if (group === "ready.argument") {
       diagnostics.push(diagnostic("control_group", "Declare action arguments in the actions export", { path: filePath }));
+      return;
+    }
+    if (group === "ready.trigger") {
+      diagnostics.push(diagnostic("control_group", "Declare action triggers in the actions export", { path: filePath }));
       return;
     }
     if (typeof group === "string") control.group = group;
